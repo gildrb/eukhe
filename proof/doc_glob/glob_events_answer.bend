@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW glob_events_answer
-#
-# The open is the state of no hit; each event moves the state of the
-# spec's ranking R of the hits sent whole as the spec says
-# (base/steps.bend): a time answers Wants and keeps it, a hit whole is put
-# in, the page is the spec's page and keeps it.
-
 import Base
 import ../../bend/ffi_doc_glob.bend as FGb
 import ../../bend/wire.bend as Wr
@@ -14,11 +7,9 @@ import ./base/rank.bend as GR
 import ./base/state.bend as GS
 import ./base/steps.bend as GT
 
-# the replies to the rest after the step r of one event
 def gea.after(+t: List<&2, DocGlob.glob.Ev>, +out: String, +st: FGb.St) -> List<&2, String>:
   out <> DocGlob.glob.Steps(t, st)
 
-# one event e before t, its step r from st
 def gea.step(+e: DocGlob.glob.Ev, +t: List<&2, DocGlob.glob.Ev>, +st: FGb.St, +st2: FGb.St, +out: String, +r: {FGb.step(st, DocGlob.glob.spell_ev(e)) == (st2, out) : FGb.St & String}) -> {DocGlob.glob.Steps(e <> t, st) == out <> DocGlob.glob.Steps(t, st2) : List<&2, String>}:
   +e1 = Equal.cong(FGb.St & String, String, q => DocGlob.glob.Snd(q), FGb.step(st, DocGlob.glob.spell_ev(e)), (st2, out), r)
   +e2 = Equal.cong(FGb.St & String, FGb.St, q => DocGlob.glob.Fst(q), FGb.step(st, DocGlob.glob.spell_ev(e)), (st2, out), r)
@@ -32,7 +23,6 @@ def gea.cons(+x: String, +a: List<&2, String>, +b: List<&2, String>, e: {a == b 
 def gea.hit(+h: DocGlob.glob.Hit, +t: List<&2, DocGlob.glob.Ev>, f: {Bool.and(DocGlob.glob.HitsFit([h]), DocGlob.glob.EvsFit(t)) == True{} : Bool}) -> {DocGlob.glob.HitsFit([h]) == True{} : Bool}:
   GR.gp.and_l(DocGlob.glob.HitsFit([h]), DocGlob.glob.EvsFit(t), f)
 
-# the events from the state of the ranking R
 def gea.events(es: List<&2, DocGlob.glob.Ev>, +s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>, +h: {DocGlob.glob.EvsFit(es) == True{} : Bool}) -> {DocGlob.glob.Steps(es, GS.gp.St(s, k, R)) == DocGlob.glob.Answers(es, s, k, 1n+Nat.add(s, k), R) : List<&2, String>}:
   match es:
     case Nil{}:

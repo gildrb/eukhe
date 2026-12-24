@@ -13,7 +13,6 @@ import { install, InstallFailed, platformAlias } from "../src/install.ts";
 const run = promisify(execFile);
 const alias = platformAlias(process.platform, process.arch);
 
-/** A release archive whose `eukhe` prints `reports`, packed as the release workflow does. */
 async function release(reports: string): Promise<Buffer> {
   const dir = await mkdtemp(join(tmpdir(), "eukhe-release-"));
   await writeFile(join(dir, "eukhe"), `#!/bin/sh\necho ${reports}\n`);
@@ -24,7 +23,6 @@ async function release(reports: string): Promise<Buffer> {
   return readFile(archive);
 }
 
-/** Serve `files` (path → body) on a local port. */
 async function serve(files: ReadonlyMap<string, Buffer | string>): Promise<{ server: Server; base: string }> {
   const server = createServer((request, response) => {
     const body = files.get(request.url ?? "");

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW flight_open_refuses
-# A non-empty open reads as not empty (the premise); the refused stepper's
-# step computes.
-
 import Base
 import ../../bend/ffi_auth_flight.bend as FA
 import ../../laws/auth_flight/entry.bend as AuthFlightEntry

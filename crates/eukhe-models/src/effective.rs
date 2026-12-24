@@ -5,13 +5,8 @@ use eukhe_bend::{call, expect_core, Entry, Error};
 
 use crate::Model;
 
-/// The optional fields, in the order of [`Ent::opts`] (the model's `Fld`).
 const FIELDS: usize = 4;
 
-/// One entry of a source as the rule reads it (the model's `Ent`): the
-/// key and the api interned, `data` the entry's place (a bundled entry's
-/// index, or the bundle's length plus a compiled entry's index), and each
-/// optional field the place of the entry it comes from, when stated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ent {
   key: usize,
@@ -20,10 +15,6 @@ struct Ent {
   opts: [Option<usize>; FIELDS],
 }
 
-/// The union of the projected bundle `bs` and compiled catalog `cs`
-/// (`fast` in `bend/catalog_union.bend`, which law `union_fast` pins to the
-/// rule `union`), run as the compiled Bend core: an entry crosses as seven
-/// Nats (key, api, data, then each field: 0 none, 1 + v the place v).
 fn union(bs: &[Ent], cs: &[Ent]) -> Result<Vec<Ent>, Error> {
   let mut writer = Writer::new();
   for ents in [bs, cs] {
@@ -65,7 +56,6 @@ fn union(bs: &[Ent], cs: &[Ent]) -> Result<Vec<Ent>, Error> {
   )
 }
 
-/// The source entries projected for the core rule, with ids interned in source order.
 fn project_all<'a>(bundled: &'a [Model], compiled: &'a [Model]) -> (Vec<Ent>, Vec<Ent>) {
   let mut keys: HashMap<(&'a str, &'a str), usize> = HashMap::new();
   let mut apis: HashMap<&'a str, usize> = HashMap::new();
@@ -97,8 +87,6 @@ fn project_all<'a>(bundled: &'a [Model], compiled: &'a [Model]) -> (Vec<Ent>, Ve
   (bs, cs)
 }
 
-/// The places of `model`'s optional fields that it states (`place` is its
-/// own place).
 fn stated(model: &Model, place: usize) -> [Option<usize>; FIELDS] {
   [
     model.thinking_level_map.is_some().then_some(place),
@@ -108,8 +96,6 @@ fn stated(model: &Model, place: usize) -> [Option<usize>; FIELDS] {
   ]
 }
 
-/// The model at `place`: a bundled one not yet taken from `owned`, or a
-/// compiled one (`owned.len()` and on).
 fn source<'a>(
   compiled: &'a [Model],
   owned: &'a [Option<Model>],
@@ -121,15 +107,11 @@ fn source<'a>(
   }
 }
 
-/// The effective catalog of `bundled` (pinned) and `compiled` (see the
-/// module docs for the precedence of each field).
 #[must_use]
 pub fn effective_catalog(bundled: Vec<Model>, compiled: &[Model]) -> Vec<Model> {
   expect_core(Entry::CatalogUnion, assemble(bundled, compiled))
 }
 
-/// The union of the sources, projected, decided by the core and assembled
-/// back into models.
 fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error> {
   let base = bundled.len();
   let (bs, cs) = project_all(&bundled, compiled);
@@ -148,8 +130,6 @@ fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error
       Some(index) => compiled.get(index).cloned(),
       None => owned.get_mut(ent.data).and_then(Option::take),
     };
-    // The union answers each entry of its sources once, at its place
-    // (laws/catalog_union.bend).
     let Some(mut model) = model else {
       return Err(Error::Wire(WireError::Malformed {
         at: 0,

@@ -197,8 +197,6 @@ fn long_previews_truncate_with_ellipsis() {
   let rows = render_queue(&theme(), &queue, "alt+up", 30);
   assert_eq!(rows.len(), 3);
   let text: String = rows[1].iter().map(|span| span.content.as_str()).collect();
-  // The row pads to the width like TS (a trailing pad column follows
-  // the ellipsis), so the check strips the pad.
   assert!(
     text.trim_end().ends_with("..."),
     "truncated with ellipsis: {text}"
@@ -370,12 +368,10 @@ fn internal_prompts_stay_browseable_when_condensed() {
 #[test]
 fn browse_walks_newest_first_and_ends_on_the_draft() {
   let mut selection = QueueSelection::default();
-  // Leaving the draft stashes it.
   let text = selection.browse(&queue(), "current draft", QueueBrowseDirection::Older);
   assert_eq!(text.as_deref(), Some("then summarize"));
   assert!(selection.is_browsing());
   assert_eq!(selection.selected().map(|item| item.text.clone()), text);
-  // Older walks toward the steering lane.
   let text = selection.browse(&queue(), "", QueueBrowseDirection::Older);
   assert_eq!(text.as_deref(), Some("turn right"));
   let text = selection.browse(&queue(), "", QueueBrowseDirection::Older);
@@ -383,7 +379,6 @@ fn browse_walks_newest_first_and_ends_on_the_draft() {
     text, None,
     "older than the oldest steering message is a noop"
   );
-  // Newer walks back to the draft and restores it.
   let text = selection.browse(&queue(), "", QueueBrowseDirection::Newer);
   assert_eq!(text.as_deref(), Some("then summarize"));
   let text = selection.browse(&queue(), "", QueueBrowseDirection::Newer);
@@ -398,17 +393,12 @@ fn browse_stashes_the_draft_once_and_reset_returns_it() {
   let mut selection = QueueSelection::default();
   selection.browse(&queue(), "draft one", QueueBrowseDirection::Older);
   assert!(selection.has_draft());
-  // A deeper browse ignores the editor text: the stash keeps the
-  // draft the browse left.
   selection.browse(&queue(), "", QueueBrowseDirection::Older);
-  // Walking back to the draft restores the stashed draft and clears
-  // the stash.
   selection.browse(&queue(), "", QueueBrowseDirection::Newer);
   let restored = selection.browse(&queue(), "", QueueBrowseDirection::Newer);
   assert_eq!(restored.as_deref(), Some("draft one"));
   assert!(!selection.is_browsing());
   assert!(!selection.has_draft());
-  // Reset on a fresh browse returns the newly stashed draft.
   selection.browse(&queue(), "fresh draft", QueueBrowseDirection::Older);
   assert_eq!(selection.reset(), "fresh draft");
   assert!(!selection.has_draft());
@@ -422,14 +412,11 @@ fn refresh_keeps_a_matching_selection_and_drops_a_stale_one() {
     selection.selected().map(|i| (i.lane, i.index)),
     Some((QueueLane::FollowUp, 0))
   );
-  // Unchanged queue + item keeps the cursor.
   assert_eq!(
     selection.refresh_at(&queue(), QueueLane::FollowUp, 0, "then summarize"),
     None
   );
   assert_eq!(selection.selected().map(|item| item.index), Some(0));
-  // A moved item (queue changed) drops the selection and returns the
-  // stashed draft.
   let changed = QueuedMessages {
     steering: vec![user("turn right")],
     follow_ups: vec![user("edited")],
@@ -632,11 +619,7 @@ fn mixed_origins_count_child_status_in_the_fixed_order() {
     ],
     starting: None,
   };
-  // Width 120 so the four-origin row reads untruncated (the row
-  // text is 88 chars; at 80 the strip's ellipsis cut it).
   let rows = render_queue(&theme(), &queue, "alt+up", 120);
-  // spacer + the one human preview (the follow-up lane's "edit
-  // this") + the condensed row + the hint.
   assert_eq!(rows.len(), 4);
   let texts: Vec<String> = rows
     .iter()
@@ -884,7 +867,6 @@ fn browse_items_carry_their_origin_for_the_edit_gate() {
     starting: None,
   };
   let mut selection = QueueSelection::default();
-  // Newest-first: draft -> follow-ups -> steering, oldest last.
   assert_eq!(
     selection
       .browse(&queue, "draft", QueueBrowseDirection::Older)

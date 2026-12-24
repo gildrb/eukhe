@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW gateway_answer_entry_exact
-#
-# PROOF: each decoder of bend/ffi_gateway_answer.bend answers Got{x, rest}
-# only for an input that is the spec's spelling of x before rest, with x
-# within the wire (gax.*: a predicate per decoder answer, carried stage by
-# stage with wire_bool_exact and the Nat, string and list exactness lemmas
-# of the doc_commit entry: dcw.nat, dcw.str, dcw.strs.list). The entry
-# answers a value only for a request read whole with nothing left: that
-# input is the spelled request (gax.top).
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/ffi_gateway_answer.bend as FGa
@@ -22,9 +12,6 @@ import ../base/bool.bend as LBool
 import ../base/wire_dec.bend as LE
 import ../base/wire_strs.bend as LS
 import ./base.bend as LA
-
-# Bools
-# -----
 
 def gax.BP(s: String, d: Wr.Dec<Bool>) -> Type:
   match d:
@@ -42,9 +29,6 @@ def gax.bool.at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
 
 def gax.bool(+s: String) -> gax.BP(s, Wr.get_bool(s)):
   gax.bool.at(s, Wr.get_bool(s), {==})
-
-# Errors (Maybe<String>)
-# ----------------------
 
 def gax.MP(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
@@ -80,9 +64,6 @@ def gax.maybe.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> gax.MP(s, F
 def gax.maybe(+s: String) -> gax.MP(s, FGa.get_maybe(Wr.get_nat(s))):
   gax.maybe.go(s, Wr.get_nat(s), LE.dcw.nat(s))
 
-# Stops
-# -----
-
 def gax.StP(s: String, d: Wr.Dec<Ga.Stop>) -> Type:
   match d:
     case Wr.Got{st, r}:
@@ -114,9 +95,6 @@ def gax.stop.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> gax.StP(s, F
 
 def gax.stop(+s: String) -> gax.StP(s, FGa.get_stop(Wr.get_nat(s))):
   gax.stop.go(s, Wr.get_nat(s), LE.dcw.nat(s))
-
-# The request
-# -----------
 
 def gax.RP(s: String, d: Wr.Dec<Ga.Ev>) -> Type:
   match d:
@@ -193,7 +171,6 @@ def gax.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> gax.RP(s, FGa.get
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def gax.top(-s: String, d: Wr.Dec<Ga.Ev>, rp: gax.RP(s, d), ok: {LawsBase.wire_opens_err(FGa.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, Ga.Ev, v => {s == GatewayAnswer.ga_w_req(v, "") : String} & {GatewayAnswer.ga_fit(v) == True{} : Bool}>:
   match d:
     case Wr.Got{+ev, rest}:

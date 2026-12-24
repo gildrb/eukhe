@@ -1,5 +1,3 @@
-# eukhe: proof of WA2, including earlier misses and later duplicates.
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Old

@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-/**
- * Ask eukhe to do something in the current directory and print the turn.
- *   node examples/cli.ts "add a --verbose flag to the CLI"
- * Ctrl-C cancels the turn.
- */
 import { Eukhe, EukheError } from "eukhe";
 
 const prompt = process.argv.slice(2).join(" ");

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_parse_ignores_wrappers
-#
-# PROOF: the answer reads the cleaned text only (LC.rcl.parse), which trims both chars (LC.rcl.wrapped).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

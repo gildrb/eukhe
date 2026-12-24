@@ -1,18 +1,12 @@
 use crate::wire::{saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 
-/// Why a stream refuses a text or a skip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StreamError {
-  /// The whole output would pass [`NAT_MAX`] bytes or newlines: the core
-  /// counts it whole and would stop the process past 2^48 - 1, so it is
-  /// not asked.
   #[error("the output passes {NAT_MAX} bytes or newlines, more than the bounder counts")]
   TooLarge,
 }
 
-/// A cap: at most `bytes` bytes in at most `lines` lines, from the start of
-/// the output or (`tail`) from its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cap {
   pub bytes: usize,
@@ -20,8 +14,6 @@ pub struct Cap {
   pub tail: bool,
 }
 
-/// The window of a whole text: the bytes `from..to` it keeps, and the
-/// bytes and lines it drops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slice {
   pub from: usize,
@@ -30,7 +22,6 @@ pub struct Slice {
   pub dropped_lines: usize,
 }
 
-/// The window of `text` under `cap` (`slice`).
 #[must_use]
 pub fn slice(text: &str, cap: Cap) -> Slice {
   expect_core(Entry::Bound, slice_call(text, cap))
@@ -53,18 +44,12 @@ fn slice_call(text: &str, cap: Cap) -> Result<Slice, Error> {
   })
 }
 
-/// Where a truncation notice says the output was cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum At {
-  /// A head cap kept the start.
   End,
-  /// A tail cap kept the end.
   Start,
 }
 
-/// The truncation notice of an output that dropped `dropped` bytes under
-/// a head or (`tail`) a tail cap, while the result still holds that output
-/// (`still`): `None` when there is none (`notice`).
 #[must_use]
 pub fn notice(tail: bool, dropped: u64, still: bool) -> Option<At> {
   expect_core(Entry::Bound, notice_call(tail, dropped, still))
@@ -86,20 +71,13 @@ fn notice_call(tail: bool, dropped: u64, still: bool) -> Result<Option<At>, Erro
   }
 }
 
-/// What to do with a text of a streaming output (`Act`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-  /// Drop it: the head window is full.
   Drop,
-  /// Store it.
   Store,
-  /// Store it, then [`Stream::look`] at the stored text and trim it.
   Trim,
 }
 
-/// What [`Stream::look`] reads of the stored text: the bytes `from..to` of
-/// it in the window, the bytes and lines the whole output dropped, and
-/// where the stored text now starts (`cut`: the bytes before it go).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
   pub from: usize,
@@ -109,20 +87,16 @@ pub struct Look {
   pub cut: usize,
 }
 
-/// One streaming output under a cap, its state in the compiled core.
 #[derive(Debug)]
 pub struct Stream {
   core: Stepper,
   cap: Cap,
   skips: bool,
-  /// The whole output's bytes, as the core counts them.
   bytes: u64,
-  /// The whole output's newlines, as the core counts them.
   newlines: u64,
 }
 
 impl Stream {
-  /// A new output under `cap`: nothing came, nothing is stored.
   #[must_use]
   pub fn open(cap: Cap) -> Stream {
     expect_core(Entry::Bound, Self::open_call(cap))
@@ -147,14 +121,11 @@ impl Stream {
     })
   }
 
-  /// Whether it takes the output a shell left out (a tail does).
   #[must_use]
   pub fn takes_skips(&self) -> bool {
     self.skips
   }
 
-  /// The whole output's counts with `bytes` more bytes of `newlines`
-  /// more newlines, when neither passes [`NAT_MAX`].
   fn grown(&self, bytes: u64, newlines: u64) -> Result<(u64, u64), StreamError> {
     let bytes = self.bytes.checked_add(bytes).filter(|n| *n <= NAT_MAX);
     let newlines = self
@@ -164,13 +135,7 @@ impl Stream {
     bytes.zip(newlines).ok_or(StreamError::TooLarge)
   }
 
-  /// A text of `bytes` bytes and `newlines` newlines comes, after which
-  /// the output ends inside a line or not (`open`) (`out`).
-  ///
   /// # Errors
-  ///
-  /// [`StreamError::TooLarge`] when the whole output would pass
-  /// [`NAT_MAX`] bytes or newlines; the stream is as before.
   pub fn out(&mut self, bytes: usize, newlines: usize, open: bool) -> Result<Act, StreamError> {
     let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
     let newlines = u64::try_from(newlines).unwrap_or(u64::MAX);
@@ -196,17 +161,8 @@ impl Stream {
     )
   }
 
-  /// A shell left out `bytes` bytes of `newlines` newlines, after which
-  /// the output ends inside a line or not (`open`); `true`: clear the
-  /// stored text (`skip`).
-  ///
   /// # Errors
-  ///
-  /// [`StreamError::TooLarge`] when a tail would count the whole output
-  /// past [`NAT_MAX`] bytes or newlines; the stream is as before.
   pub fn skip(&mut self, bytes: u64, newlines: u64, open: bool) -> Result<bool, StreamError> {
-    // The core counts a skip of a byte or more under a tail; a head, or
-    // a skip of no byte, changes nothing.
     let counts = if self.skips && bytes > 0 {
       self.grown(bytes, newlines)?
     } else {
@@ -230,8 +186,6 @@ impl Stream {
     )
   }
 
-  /// The window of the whole output, read from the text it stores
-  /// (`look`).
   #[must_use]
   pub fn look(&mut self, stored: &str) -> Look {
     expect_core(Entry::Bound, self.look_call(stored))
@@ -272,16 +226,10 @@ fn write_cap(request: &mut Writer, cap: Cap) {
     .nat(bit(cap.tail));
 }
 
-/// The lines of `text`: each ends after its newline, and the last one
-/// without when the text does not end with one.
 fn lines_of(text: &str) -> usize {
   text.split_inclusive('\n').count()
 }
 
-/// The body of `text` (`Body`): whether it ends inside a line, the bytes
-/// of its longest start and of its longest end within `bytes`, of its
-/// shortest end past them (all of it when it is not longer), then each
-/// line's bytes.
 fn write_body(request: &mut Writer, text: &str, bytes: usize) {
   let all = text.as_bytes();
   let len = all.len();
@@ -303,7 +251,6 @@ fn write_body(request: &mut Writer, text: &str, bytes: usize) {
   }
 }
 
-/// The last character boundary at or before `index`.
 fn character_end(bytes: &[u8], index: usize) -> usize {
   let mut end = index;
   while end > 0 && (bytes.get(end).copied().unwrap_or(0) & 0xc0) == 0x80 {
@@ -312,7 +259,6 @@ fn character_end(bytes: &[u8], index: usize) -> usize {
   end
 }
 
-/// The first character boundary at or after `index`.
 fn character_start(bytes: &[u8], index: usize) -> usize {
   let mut start = index;
   while start < bytes.len() && (bytes[start] & 0xc0) == 0x80 {
@@ -321,12 +267,10 @@ fn character_start(bytes: &[u8], index: usize) -> usize {
   start
 }
 
-/// The list of Nats a reply is.
 fn get_nats(reader: &mut Reader<'_>) -> Result<Vec<u64>, WireError> {
   reader.list(Reader::nat)
 }
 
-/// A reply of exactly N byte counts.
 fn sizes<const N: usize>(xs: &[u64], expected: &'static str) -> Result<[usize; N], WireError> {
   let xs: &[u64; N] = xs.try_into().map_err(|_| WireError::malformed(expected))?;
   let mut out = [0; N];
@@ -336,7 +280,6 @@ fn sizes<const N: usize>(xs: &[u64], expected: &'static str) -> Result<[usize; N
   Ok(out)
 }
 
-/// A reply of one Bool (0 or 1).
 fn flag(xs: &[u64], expected: &'static str) -> Result<bool, WireError> {
   match xs {
     [0] => Ok(false),
@@ -345,7 +288,6 @@ fn flag(xs: &[u64], expected: &'static str) -> Result<bool, WireError> {
   }
 }
 
-/// The window `from..to` of `text`, at character boundaries.
 fn span(text: &str, from: usize, to: usize) -> Result<(usize, usize), WireError> {
   if text.get(from..to).is_some() {
     Ok((from, to))
@@ -358,9 +300,6 @@ fn span(text: &str, from: usize, to: usize) -> Result<(usize, usize), WireError>
 mod tests {
   use super::*;
 
-  /// Each decision comes from the compiled core: a head and a tail
-  /// window of a whole text, a notice, and a tail stream that stores,
-  /// trims and reads its window.
   #[test]
   fn the_bounder_decisions_come_from_the_compiled_core() {
     let head = Cap {
@@ -409,9 +348,6 @@ mod tests {
     );
   }
 
-  /// The core counts the whole output: a stream at [`NAT_MAX`] bytes or
-  /// newlines refuses more before the core is asked (past 2^48 - 1 the
-  /// core would stop the process), and goes on as before.
   #[test]
   fn a_stream_refuses_output_past_what_the_core_counts() {
     let max = usize::try_from(NAT_MAX).expect("a 64-bit usize");

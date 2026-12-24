@@ -1,5 +1,3 @@
-# eukhe: lemmas of the progress term laws (laws/progress_terms.bend)
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch
@@ -7,10 +5,6 @@ import ../../laws/progress_terms.bend as ProgressTerms
 import ../base/terms.bend as LT
 import ../progress/base.bend as LA
 
-# Positions
-# ---------
-
-# an act at a position of a list is an act of it
 def pgt.in_at(a: List<&2, Nat>, +x: Nat, +b: List<&2, Nat>) -> Pr.In(x, List.append(&2, Nat, a, x <> b)):
   match a:
     case Nil{}:
@@ -18,7 +12,6 @@ def pgt.in_at(a: List<&2, Nat>, +x: Nat, +b: List<&2, Nat>) -> Pr.In(x, List.app
     case h <> t:
       Inr{pgt.in_at(t, x, b)}
 
-# mem finds an act at a position of a list
 def pgt.mem_at(a: List<&2, Nat>, +x: Nat, +b: List<&2, Nat>) -> {Pr.mem(x, List.append(&2, Nat, a, x <> b)) == True{} : Bool}:
   match a:
     case Nil{}:
@@ -32,7 +25,6 @@ def pgt.only_at.cons(+x: Nat, +h: Nat, -t: List<&2, Nat>, p: ProgressTerms.At(x,
   (b, e) = r
   (h <> a, (b, Equal.cong(List<&2, Nat>, List<&2, Nat>, z => h <> z, t, List.append(&2, Nat, a, x <> b), e)))
 
-# an act of xs is at a position of xs
 def pgt.only_at(+x: Nat, xs: List<&2, Nat>, i: Pr.In(x, xs)) -> ProgressTerms.At(x, xs):
   match xs:
     case Nil{}:
@@ -44,16 +36,12 @@ def pgt.only_at(+x: Nat, xs: List<&2, Nat>, i: Pr.In(x, xs)) -> ProgressTerms.At
         case Inr{it}:
           pgt.only_at.cons(x, h, t, pgt.only_at(x, t, it))
 
-# mem holds of an act of xs only
 def pgt.mem_in(+x: Nat, xs: List<&2, Nat>, c: {Pr.mem(x, xs) == True{} : Bool}) -> Pr.In(x, xs):
   match xs:
     case Nil{}:
       LT.lt.absurd(Pr.In(x, Nil{}), c)
     case +h <> t:
       LT.lt.or_elim({Nat.is_eq(h, x) == True{} : Bool}, {Pr.mem(x, t) == True{} : Bool}, Pr.In(x, h <> t), LT.lt.or_cases(Nat.is_eq(h, x), Pr.mem(x, t), c), e => Inl{Equal.sym(Nat, h, x, LT.lt.eq_true(h, x, e))}, r => Inr{pgt.mem_in(x, t, r)})
-
-# Runs of acts
-# ------------
 
 def pgt.within_split.cons(+h: Nat, -t: List<&2, Nat>, -b: List<&2, Nat>, +s: List<&2, Nat>, i: Pr.In(h, s), p: Pr.Within(t, s) & Pr.Within(b, s)) -> Pr.Within(h <> t, s) & Pr.Within(b, s):
   (r, wb) = p
@@ -117,10 +105,6 @@ def pgt.flat_loops(ps: List<&2, Pr.Peek>, +s: List<&2, Nat>, w: Pr.Within(List.c
         case Pr.Peek{+seg, dt}:
           pgt.flat_loops.cons(seg, dt, rest, s, pgt.within_split(seg, List.concat(&2, Nat, ProgressTerms.pt_segs(rest)), s, w), wr => pgt.flat_loops(rest, s, wr))
 
-# The child watch
-# ---------------
-
-# a verdict that owes a report stays over any polls
 def pgt.watch_owe(ps: List<&2, Pr.Peek>, +cfg: Ch.Cfg, +hist: List<&2, Nat>, +k: Ch.Report) -> {Pr.watch(ps, cfg, hist, Ch.Owe{k}) == Ch.Owe{k} : Ch.Next}:
   match ps:
     case Nil{}:
@@ -130,7 +114,6 @@ def pgt.watch_owe(ps: List<&2, Pr.Peek>, +cfg: Ch.Cfg, +hist: List<&2, Nat>, +k:
         case Pr.Peek{+seg, dt}:
           pgt.watch_owe(rest, cfg, List.append(&2, Nat, hist, seg), k)
 
-# a quiet verdict stays over any polls
 def pgt.watch_quiet(ps: List<&2, Pr.Peek>, +cfg: Ch.Cfg, +hist: List<&2, Nat>) -> {Pr.watch(ps, cfg, hist, Ch.Quiet{}) == Ch.Quiet{} : Ch.Next}:
   match ps:
     case Nil{}:
@@ -140,10 +123,6 @@ def pgt.watch_quiet(ps: List<&2, Pr.Peek>, +cfg: Ch.Cfg, +hist: List<&2, Nat>) -
         case Pr.Peek{+seg, dt}:
           pgt.watch_quiet(rest, cfg, List.append(&2, Nat, hist, seg))
 
-# The run's loop
-# --------------
-
-# a stopped run stays stopped
 def pgt.run_stop(segs: List<&2, List<&2, Nat>>, +cap: Nat, +hist: List<&2, Nat>, +s: Nat) -> {Pr.run(segs, cap, hist, Pr.Stop{s}) == Pr.Stop{s} : Pr.Run}:
   match segs:
     case Nil{}:
@@ -151,7 +130,6 @@ def pgt.run_stop(segs: List<&2, List<&2, Nat>>, +cap: Nat, +hist: List<&2, Nat>,
     case seg <> rest:
       {==}
 
-# 1 + n is never at most n
 def pgt.succ_le(n: Nat) -> {Nat.is_le(1n+n, n) == False{} : Bool}:
   match n:
     case 0n:
@@ -159,7 +137,6 @@ def pgt.succ_le(n: Nat) -> {Nat.is_le(1n+n, n) == False{} : Bool}:
     case 1n+p:
       pgt.succ_le(p)
 
-# acts the session did before are no growth of its work
 def pgt.no_growth(+hist: List<&2, Nat>, +seg: List<&2, Nat>, w: Pr.Within(seg, hist)) -> {Pr.grew(hist, seg) == False{} : Bool}:
   %Equal.sym(Nat, Pr.work(List.append(&2, Nat, hist, seg)), Pr.work(hist), LA.pp.repeat(hist, seg, w)) : {Nat.is_le(1n+Pr.work(hist), _) == False{} : Bool}
   pgt.succ_le(Pr.work(hist))

@@ -52,8 +52,6 @@ mod tests {
   use crate::protocol::response_success;
   use crate::worker::{Worker, WorkerConfig};
 
-  /// A supervisor stand-in at `socket` that answers every command with
-  /// success and keeps the `resume_workers` ones.
   async fn supervisor(socket: PathBuf) -> (Arc<Mutex<Vec<Value>>>, Arc<Notify>) {
     let listener = bind_transport(&socket, eukhe_bend::rules::fsmode::peer_verdict)
       .await
@@ -96,9 +94,6 @@ mod tests {
     (resumes, arrival)
   }
 
-  /// The user's `@worker` message wakes main's paused worker: the worker
-  /// tells main, whose tree pause ends, so main's `workers` row follows
-  /// the worker's real state.
   #[tokio::test]
   async fn a_message_that_wakes_the_worker_ends_mains_pause() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -138,7 +133,6 @@ mod tests {
       )
       .await;
     assert!(created.success, "create failed: {created:?}");
-    // Main paused its tree (`ownRun` on its worker).
     let paused = worker
       .dispatch("pause_workers", &json!({ "ownRun": true }))
       .await;

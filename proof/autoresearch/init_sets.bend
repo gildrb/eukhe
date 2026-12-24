@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW init_sets
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../spec/autoresearch/metric_line.bend as SL

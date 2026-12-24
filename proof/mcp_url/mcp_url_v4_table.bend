@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW mcp_url_v4_table
-#
-# PROOF: each octet's spelling reads as that octet, holds no bracket,
-# uppercase letter or `.`, and starts and ends with a digit (LO.mvo.of,
-# per octet), so the quad reads as itself, is no localhost name and splits
-# into its four octets; the model's ranges then answer as R4's blocks for
-# every pair of first octets (LTB.mvt.tab, per pair that matters).
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl

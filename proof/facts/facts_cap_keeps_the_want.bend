@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_cap_keeps_the_want
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

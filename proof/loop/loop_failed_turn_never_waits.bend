@@ -1,20 +1,9 @@
-# eukhe: the proof of LAW loop_failed_turn_never_waits
-#
-# PROOF: the turn is the loop's own (lj.settled_own), so the step is
-# Lp.settled.mine, which computes to the gate with 1 + f failed turns.
-# lfw.gate splits the condition: with one, the loop is judging and asks
-# the check, the failed turns kept; with none, lfw.adv splits the bound
-# the advance found: ended with its report, or in the next turn with its
-# submission, the failed turns kept too.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S
 import ../../laws/loop/model.bend as Loop
 import ./base/judged.bend as LALoopJudged
 
-# the step r moves on (a phase with its own act) and keeps the failed
-# turns it was given (f)
 def lfw.Goes(r: Lp.St & Lp.Act, f: Nat) -> Type:
   {(S.moves_on(S.phase(S.state(r)), S.act(r)), S.fails(S.state(r))) == (True{}, f) : Bool & Nat}
 

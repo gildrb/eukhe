@@ -102,9 +102,6 @@ pub(super) async fn run_cancel_stop(
   let _ = stop.done.send(true);
 }
 
-/// TS `stopSessionWork`: abort the worker's running and queued work, stop
-/// the owned admission (a prompt sent before the stop but committed after
-/// the abort), wait the idle, then cancel the RLM children.
 async fn stop_session_work(
   link: &Arc<DaemonLink>,
   state: &Arc<Mutex<DaemonAcpState>>,
@@ -135,11 +132,6 @@ async fn stop_session_work(
   Ok(lease)
 }
 
-/// TS `cancelOutstandingRlmChildren`: cancel every roster row, no status
-/// filter — a row already settling keeps its own settle, and the cancels
-/// run one after another (TS `Promise.allSettled` is the declared
-/// divergence). A failed roster fetch or the first failed cancel fails the
-/// stop; every row still gets its cancel.
 async fn cancel_outstanding_rlm_children(
   link: &Arc<DaemonLink>,
   daemon_session_id: &str,
@@ -167,8 +159,6 @@ async fn cancel_outstanding_rlm_children(
   failure.map_or(Ok(()), Err)
 }
 
-/// TS `cancel_prompt_admission` with `cancelOwned`: a committed prompt's
-/// running turn aborts.
 async fn cancel_owned_admission(
   link: &Arc<DaemonLink>,
   daemon_session_id: &str,
@@ -298,13 +288,9 @@ pub(super) async fn handle_session_close(
       admission_id.as_deref(),
     )
     .await?;
-    // The serialized config work settles before the
-    // producer fences (TS `await configTask`).
     let _ = config.queue.lock().await;
     producer.close().await;
     let released = state.lock().await.take_hosted(&session_id);
-    // The stop's pause ends with the attachment: the
-    // session stays resumable by id.
     let unpaused = release_session_input_pause(link, &daemon_session_id, &lease.pause_id).await;
     if let Some(hosted) = released {
       super::sessions::release(link, connection, &hosted.daemon_session()).await;
@@ -334,10 +320,6 @@ pub(super) async fn handle_session_close(
   }
 }
 
-/// Release the connection's hold after stdin closes (TS dispose): the
-/// running prompt is cancelled (TS EOF abort → `cancel_prompt_admission`
-/// with `cancelOwned`), the producer fences and the hosted session is let
-/// go (`sessions::release`).
 pub(super) async fn teardown(
   link: &Arc<DaemonLink>,
   state: &Arc<Mutex<DaemonAcpState>>,
@@ -358,8 +340,6 @@ pub(super) async fn teardown(
   if let Some(pause_id) = hosted.input_pause_id.as_ref() {
     let _ = release_session_input_pause(link, &daemon.active_session_id, pause_id).await;
   }
-  // The session is let go before the config queue drains: a stalled
-  // config operation holding the queue on a wire request fails fast.
   super::sessions::release(link, connection, &daemon).await;
   let _ = hosted.config.queue.lock().await;
   hosted.producer.close().await;

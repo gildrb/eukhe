@@ -55,7 +55,6 @@ fn moving_clock() -> u64 {
 struct Received {
   max_tokens: Option<u64>,
   tool_choice: Option<ToolChoice>,
-  /// The text of the last message, when it is a user's text.
   last: Option<String>,
 }
 
@@ -69,11 +68,8 @@ struct Fixture {
 }
 
 enum Answer {
-  /// The faux provider's scripted responses.
   Faux,
-  /// This stream function instead of the faux provider's.
   Row(StreamSimpleFn),
-  /// This stream function, and this fetch of deferred responses.
   Deferred(StreamSimpleFn, FetchDeferredFn),
 }
 
@@ -81,7 +77,6 @@ enum Answer {
 enum Clock {
   Real,
   Fixed,
-  /// [`moving_clock`].
   Moving,
 }
 
@@ -492,8 +487,6 @@ async fn a_side_request_is_no_turn_of_the_agent() {
 #[tokio::test]
 async fn a_request_that_fits_with_a_reduced_cap_is_sent_with_that_cap() {
   let fixture = Fixture::new();
-  // An agent turn keeps its own final answer free: 16384 needs more than
-  // 23552 tokens free, 8192 at most 15960.
   fixture.gate.set(tokens(20_000)).unwrap();
   fixture.request(agent("summarize")).await;
   assert_eq!(
@@ -785,7 +778,6 @@ async fn a_work_turn_stopped_at_its_granted_time_gives_the_final_answer() {
       let stream = AssistantMessageEventStream::new();
       let sink = stream.clone();
       if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-        // The work turn: the provider never answers until stopped.
         let aborted_at = Arc::clone(&aborted_at);
         let started = tokio::time::Instant::now();
         let signal = options
@@ -830,7 +822,6 @@ async fn a_work_turn_stopped_at_its_granted_time_gives_the_final_answer() {
     })
     .unwrap();
   let reply = fixture.send(agent("build it")).await;
-  // The ledger's clock stands still: the notice shows the whole budget.
   let notice = "[budget] The time budget of this task is used up for work: 3m 0s left, too little for another step beside the final answer. Tools are no longer available. Give your final answer now: what is done, what is left, and that the time limit ended the work. At most 2048 output tokens.";
   let received = received.lock().unwrap().clone();
   assert_eq!(
@@ -877,7 +868,6 @@ async fn kept_for_the_final_answer(
         match call {
           0 => tokio::time::sleep(std::time::Duration::from_millis(first_ms)).await,
           1 => {
-            // The second work request answers only when stopped.
             let started = tokio::time::Instant::now();
             signal.expect("the gate's stop signal").cancelled().await;
             *aborted_at.lock().unwrap() = Some(started.elapsed());
@@ -891,7 +881,6 @@ async fn kept_for_the_final_answer(
             sink.end(None);
             return;
           }
-          // Its final answer.
           2.. => {}
         }
         sink.push(AssistantMessageEvent::Done {
@@ -977,7 +966,6 @@ async fn stopped_at_the_deadline(
             });
           }
           signal.cancelled().await;
-          // The ledger's clock moves with the stop.
           let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap();
           MOVING_MS.fetch_add(elapsed + late_ms, Ordering::SeqCst);
           sink.push(AssistantMessageEvent::Error {
@@ -1130,7 +1118,6 @@ async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it()
         ..message("", Usage::default())
       };
       if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-        // The work turn: it streams, then waits until stopped.
         let signal = options
           .stream
           .request
@@ -1234,8 +1221,6 @@ async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it()
     .events()
     .collect()
     .await;
-  // The consumer's frames replay into one message: one start, every
-  // block where its events say.
   let mut encoder = AssistantMessageFrameEncoder::new();
   let frames: Vec<_> = events
     .iter()
@@ -1271,9 +1256,7 @@ async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it()
         ("toolcall_end", Some(1)),
         ("text_start", Some(2)),
         ("text_delta", Some(2)),
-        // Closed at the stop.
         ("text_end", Some(2)),
-        // The final answer, after what streamed.
         ("text_start", Some(3)),
         ("text_delta", Some(3)),
         ("text_end", Some(3)),
@@ -1285,7 +1268,6 @@ async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it()
         faux_text("Running the probe"),
         faux_text("wrapped up"),
       ]),
-      // No tool call: none of the cut turn runs.
       Some(vec![
         faux_thinking("Plan the build."),
         faux_text("Running the probe"),
@@ -1332,7 +1314,6 @@ async fn a_refused_request_is_typed_and_never_retried() {
 async fn a_shared_child_cannot_take_its_parents_final_answer_reserve() {
   let fixture = Fixture::new();
   fixture.gate.set(tokens(9_000)).unwrap();
-  // The parent's last turn kept 8000 tokens for its final answer.
   let parent = fixture.gate.ledger();
   let parent_keep = BudgetAmounts {
     tokens: 8_000,
@@ -1364,8 +1345,6 @@ async fn a_shared_child_cannot_take_its_parents_final_answer_reserve() {
   models.set_provider(fixture.faux.provider.clone());
   wrap_models_with_budget(&models, &child);
   let context = chat("summarize");
-  // The smallest offer of the child's request: its input and the floor
-  // cap.
   let smallest = fixture.input_tokens(&context) + 1_024;
   let reply = models
     .complete_simple(
@@ -1529,7 +1508,6 @@ async fn worked_then_left(fixture: &Fixture, free: u64) -> u64 {
 #[tokio::test]
 async fn an_agent_turn_refused_as_work_is_sent_as_the_final_answer() {
   let fixture = Fixture::new();
-  // No work cap fits 4000 tokens; a final answer of 2048 does.
   let limit = worked_then_left(&fixture, 4_000).await;
   let reply = fixture.request(agent("build it")).await;
   let notice = "[budget] The tokens budget of this task is used up for work: 4.0k tokens left, too little for another step beside the final answer. Tools are no longer available. Give your final answer now: what is done, what is left, and that the tokens limit ended the work. At most 2048 output tokens.";
@@ -1629,8 +1607,6 @@ async fn an_exhausted_budget_sends_nothing_until_budget_is_added() {
 #[tokio::test]
 async fn a_hold_that_fills_what_is_free_does_not_make_the_budget_run_low() {
   let fixture = Fixture::new();
-  // The largest cap fits (2 * input + 16384 + 7168 tokens), and another
-  // request of its size, started when it ends, would not.
   fixture.gate.set(tokens(30_000)).unwrap();
   fixture.request(agent("build it")).await;
   fixture.request(agent("build it")).await;
@@ -1690,8 +1666,6 @@ async fn the_budget_runs_low_once_two_steps_of_the_largest_spend_no_longer_fit()
     .iter()
     .map(|notice| notice.text.clone())
     .collect();
-  // The grant of the third request finds the budget low; the fourth
-  // request is the next one, which reads it.
   assert_eq!(
     told,
     vec![
@@ -1701,8 +1675,6 @@ async fn the_budget_runs_low_once_two_steps_of_the_largest_spend_no_longer_fit()
       vec![set, low],
     ]
   );
-  // 20000 tokens less two steps of 3250 spent; the request in flight
-  // holds the rest of what it may spend
   assert!(
     texts[1].starts_with("[budget] Low: 13.5k tokens left, of which the final answer keeps 7."),
     "{texts:?}"
@@ -1728,7 +1700,6 @@ async fn the_budget_runs_low_before_work_is_refused_when_a_hold_is_larger_than_a
   fixture.gate.set(tokens(20_000)).unwrap();
   let mut low_before_refusal = None;
   for _ in 0..200 {
-    // What the budget's extension writes before the request.
     fixture.deliver_due();
     let low = fixture
       .told()

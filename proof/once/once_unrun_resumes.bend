@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_unrun_resumes
-#
-# PROOF: of every world (so of every world a history reaches): only a
-# pending effect with nothing in flight waits, and the restart's verdict
-# for a pending effect whose run resumes is a launch, whatever the world
-# shows and whatever its policy.
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

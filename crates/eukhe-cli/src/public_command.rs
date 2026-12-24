@@ -13,14 +13,12 @@ use crate::global_flags::{extract_help_command_path, rotate_global_flags_before_
 use crate::mcp_command::run_mcp_management_command;
 use crate::package_command::handle_package_command;
 
-/// The outcome of routing the argv through the public command layer.
 #[derive(Debug, Clone)]
 pub struct PublicCommandResult {
   pub handled: bool,
   pub args: Vec<String>,
   pub explicit_agents_view: bool,
   pub attach_agent: Option<String>,
-  /// The process exit code to use once handled.
   pub exit_code: Option<i32>,
 }
 
@@ -40,7 +38,6 @@ fn continue_with(args: Vec<String>) -> PublicCommandResult {
   }
 }
 
-/// Usage diagnostics shared by commands with registry-backed subcommands.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ArgumentError {
   #[error("Missing {0} command.")]
@@ -55,7 +52,6 @@ pub(crate) enum ArgumentError {
   OutWithoutPath,
   #[error("unknown option: {0}")]
   UnknownOption(String),
-  /// A flag that takes a value came last (or with no value at all).
   #[error("{0} requires a value")]
   MissingValue(String),
   #[error("unknown option {0:?}")]
@@ -74,8 +70,6 @@ impl ArgumentError {
   }
 }
 
-/// Only chat and factory consume a path after --out. Its value is literal,
-/// even if it looks like another flag. The last occurrence wins.
 #[derive(Default)]
 pub(crate) struct CommandOptions {
   pub json: bool,
@@ -107,8 +101,6 @@ impl CommandOptions {
   }
 }
 
-/// Validate the name before looking at flags. The same spec supplies the
-/// usage line if the operands don't fit the selected command.
 pub(crate) fn parse_subcommand(
   parent: &'static str,
   args: &[String],
@@ -126,9 +118,6 @@ pub(crate) fn usage_failure(command: &str, error: impl std::fmt::Display) -> i32
   )
 }
 
-/// A usage failure whose guidance is a printed line of its own (the
-/// command's usage line rather than the help path): the message, then the
-/// guidance, exit `2`.
 pub(crate) fn usage_failure_line(
   error: impl std::fmt::Display,
   guidance: impl std::fmt::Display,
@@ -144,7 +133,6 @@ fn print_failure(message: impl std::fmt::Display, hint: Option<impl std::fmt::Di
   }
 }
 
-/// Run a parsed command or report its argument error with the command's help path.
 pub(crate) fn run_parsed<T, E: std::fmt::Display>(
   name: &str,
   parsed: Result<T, E>,
@@ -153,19 +141,11 @@ pub(crate) fn run_parsed<T, E: std::fmt::Display>(
   parsed.map_or_else(|error| usage_failure(name, error), run)
 }
 
-/// An operational failure: the error with its whole context chain on
-/// stderr, exit `1`. The one place the CLI decides how a failed run
-/// reports (a usage failure is [`usage_failure`], a shaped error
-/// [`exit_code_for`]).
 pub(crate) fn fail(error: impl std::fmt::Display) -> i32 {
   eprintln!("Error: {error:#}");
   1
 }
 
-/// A provider auth flow's answer on the plain terminal: the status line on
-/// stdout (exit `0`), else the failure as `Error: ...` on stderr (exit `1`).
-/// A cancelled flow has no answer of its own, so its surface names what it
-/// cancelled, or passes `None` when it has nothing to add.
 pub(crate) fn report_auth_outcome(
   outcome: eukhe_tui::provider_auth::ProviderAuthOutcome,
   cancelled: Option<&str>,
@@ -181,36 +161,26 @@ pub(crate) fn report_auth_outcome(
   }
 }
 
-/// A command that prints its own output and reports operational errors with context.
 pub(crate) fn finish(result: Result<(), impl std::fmt::Display>) -> i32 {
   result.map_or_else(fail, |()| 0)
 }
 
-/// The runtime a one-shot command runs its async work on: a current-thread
-/// runtime with every driver enabled. Its failure is the caller's to
-/// report, since each command words it for its own surface.
 pub(crate) fn current_thread_runtime() -> std::io::Result<tokio::runtime::Runtime> {
   tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
 }
 
-/// Run one future on a fresh current-thread runtime: how a one-shot command
-/// reaches the async APIs without keeping a runtime alive. The failure is
-/// the runtime's, for the caller to word.
 pub(crate) fn block_on<T>(future: impl std::future::Future<Output = T>) -> std::io::Result<T> {
   Ok(current_thread_runtime()?.block_on(future))
 }
 
-/// The runtime a long-lived mode runs on: a multi-thread runtime with every
-/// driver enabled. Its failure is the caller's to report.
 pub(crate) fn multi_thread_runtime() -> std::io::Result<tokio::runtime::Runtime> {
   tokio::runtime::Builder::new_multi_thread()
     .enable_all()
     .build()
 }
 
-/// Report a startup failure before dropping any services already started.
 pub(crate) fn reported<T>(result: Result<T, impl std::fmt::Display>) -> Option<T> {
   match result {
     Ok(value) => Some(value),
@@ -221,7 +191,6 @@ pub(crate) fn reported<T>(result: Result<T, impl std::fmt::Display>) -> Option<T
   }
 }
 
-/// Both services start logging before the runtime, then resolve the launcher.
 pub(crate) fn foreground_service(
   name: &str,
   socket: &std::path::Path,
@@ -245,7 +214,6 @@ pub(crate) fn foreground_service(
   Some((runtime, launcher))
 }
 
-/// Verification seam: a scripted model for sessions created by a service.
 pub(crate) fn service_create_config() -> serde_json::Map<String, serde_json::Value> {
   let mut config = serde_json::Map::new();
   if let Some(script) = std::env::var_os("EUKHE_FAUX_SCRIPT") {
@@ -257,17 +225,12 @@ pub(crate) fn service_create_config() -> serde_json::Map<String, serde_json::Val
   config
 }
 
-/// The current-thread runtime for kernel and tiny-model downloads.
 pub(crate) fn async_runtime() -> Option<tokio::runtime::Runtime> {
   reported(
     current_thread_runtime().map_err(|error| format!("cannot start the async runtime: {error}")),
   )
 }
 
-/// A usage error (unknown command or option, missing or invalid input,
-/// conflicting flags): the CLI contract exits `2` for these, `1` for
-/// operational failures. Carriers embed it in an `anyhow` chain; the
-/// router downcasts it to pick the exit code.
 #[derive(Debug, Clone)]
 pub(crate) struct UsageError(pub String);
 
@@ -279,13 +242,10 @@ impl std::fmt::Display for UsageError {
 
 impl std::error::Error for UsageError {}
 
-/// Wrap a message as a usage error inside an `anyhow` chain.
 pub(crate) fn usage_error(message: impl std::fmt::Display) -> anyhow::Error {
   anyhow::Error::new(UsageError(message.to_string()))
 }
 
-/// The exit code for an `anyhow` failure: `2` when its root is a
-/// [`UsageError`], `1` for every operational failure.
 pub(crate) fn exit_code_for(error: &anyhow::Error) -> i32 {
   i32::from(error.downcast_ref::<UsageError>().is_some()) + 1
 }
@@ -295,15 +255,10 @@ fn failure(code: i32, message: impl AsRef<str>, hint: Option<String>) -> PublicC
   handled_with_exit(code)
 }
 
-/// A usage failure (unknown command or option, missing or invalid
-/// arguments, a declined or impossible confirmation): exit `2`.
 fn fail_usage(message: impl AsRef<str>, hint: Option<String>) -> PublicCommandResult {
   failure(2, message, hint)
 }
 
-/// Whether the invocation asked for the machine format (`--json` before
-/// the `--` handoff): a router-side usage failure then reports through the
-/// one-line JSON error document instead of the human `Error:` line.
 pub(crate) fn wants_json(args: &[impl AsRef<str>]) -> bool {
   args
     .iter()
@@ -311,8 +266,6 @@ pub(crate) fn wants_json(args: &[impl AsRef<str>]) -> bool {
     .any(|arg| arg.as_ref() == "--json")
 }
 
-/// A router-side usage failure for an invocation that may have asked for
-/// JSON: same exit class, machine format when selected.
 fn fail_usage_json(
   args: &[impl AsRef<str>],
   message: String,
@@ -325,13 +278,10 @@ fn fail_usage_json(
   fail_usage(message, hint)
 }
 
-/// A shaped argument error exits 2, an operational failure 1.
 fn command_failure(error: &anyhow::Error) -> PublicCommandResult {
   failure(exit_code_for(error), error.to_string(), None)
 }
 
-/// A handled invocation whose driver already printed everything, with its own
-/// process exit code (shutdown failures exit 1).
 fn handled_with_exit(exit_code: i32) -> PublicCommandResult {
   PublicCommandResult {
     exit_code: Some(exit_code),
@@ -339,9 +289,6 @@ fn handled_with_exit(exit_code: i32) -> PublicCommandResult {
   }
 }
 
-/// Route the argv through the public command layer, mirroring
-/// `handlePublicCommand`. All errors are printed directly; the result reports
-/// whether the invocation was fully handled and with which exit code.
 pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
   let public: HashSet<&str> = public_command_names()
     .into_iter()
@@ -444,7 +391,6 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
   handled_with_exit(code)
 }
 
-/// A command's alias (`eukhe models ...`, `eukhe help tiny`) as its command.
 pub(crate) fn with_command_alias(mut args: Vec<String>) -> Vec<String> {
   let at = usize::from(args.first().map(String::as_str) == Some("help"));
   let command = args
@@ -457,7 +403,6 @@ pub(crate) fn with_command_alias(mut args: Vec<String>) -> Vec<String> {
   args
 }
 
-/// `eukhe acp [options]`: the ACP agent, `--mode acp` with the other flags kept.
 fn run_acp(rest: &[String]) -> PublicCommandResult {
   if rest
     .iter()
@@ -531,9 +476,6 @@ fn reject_removed_command(args: &[String]) -> PublicCommandResult {
   )
 }
 
-/// The internal daemon client command behind a public command: `list` stays
-/// `list`, `stop` becomes `kill`, and nested `schedule` becomes `cron`, like
-/// `runInternalAgentCommand`/`runNestedAgentCommand` in public-command.ts.
 fn run_internal_agent_command(command: &str, args: &[String]) -> PublicCommandResult {
   crate::daemon_command::run_daemon_command(command, args).map_or_else(
     |error| command_failure(&error),
@@ -633,11 +575,6 @@ fn validate_boolean_options(
   Ok(())
 }
 
-/// The options of a daemon-discovery command (`status`, `doctor`,
-/// `shutdown`): its boolean flags plus the `--daemon-socket <path>` that
-/// scopes the invocation to that daemon alone (else `EUKHE_DAEMON_SOCKET`,
-/// else `EUKHE_CODING_AGENT_DIR`, else this user's default scope; see
-/// `daemon_discovery::current_state_root`).
 fn run_discovery(command: &str, args: &[String]) -> PublicCommandResult {
   let mut flags = Vec::new();
   let mut daemon_socket = None;
@@ -662,8 +599,6 @@ fn run_discovery(command: &str, args: &[String]) -> PublicCommandResult {
   }
   let root = daemon_discovery::current_state_root(daemon_socket);
   let json = flags.contains(&"--json");
-  // The discovery driver knows whether there are daemons to stop and
-  // owns the confirmation decision (including the non-TTY failure).
   let code = if command == "shutdown" {
     daemon_discovery::run_shutdown_all(json, flags.contains(&"--force"), &root)
   } else if flags.contains(&"--fix") {
@@ -674,12 +609,8 @@ fn run_discovery(command: &str, args: &[String]) -> PublicCommandResult {
   handled_with_exit(code)
 }
 
-/// `eukhe incident` (TS `runIncidentCommand`): parse the options,
-/// resolve the window once, and print the timeline.
 fn run_incident_command(args: &[String]) -> PublicCommandResult {
   let hint = || Some(format!("Run \"{APP_NAME} help incident\" for usage."));
-  // Resolve once: re-resolving later can cross UTC midnight and render a
-  // different window than the one that was validated.
   let parsed = crate::incident::parse_incident_options(args).and_then(|options| {
     let now_ms = crate::util_time::now_ms() as i64;
     crate::incident::resolve_incident_window(&options, now_ms).map(|window| (options, window))
@@ -692,8 +623,6 @@ fn run_incident_command(args: &[String]) -> PublicCommandResult {
     .map_or_else(|error| failure(1, error.to_string(), hint()), |()| HANDLED)
 }
 
-/// `eukhe update`: installs the newest release; `--check` (alias
-/// `--version`) prints the running and the newest version.
 fn run_update(args: &[String]) -> PublicCommandResult {
   let options: Vec<_> = args.iter().map(String::as_str).collect();
   if let Err(failure) = validate_boolean_options(&options, &["--check", "--version"], "update") {
@@ -789,9 +718,6 @@ fn valid_operands(args: &[String], count: std::ops::RangeInclusive<usize>) -> bo
   count.contains(&operands)
 }
 
-/// The incident command's dispatch contract (the TS public-command.test.ts
-/// incident suite): parsed options and a once-resolved window reach
-/// `run_incident`; usage errors fail with exit code 1 and the help hint.
 #[cfg(test)]
 mod incident_dispatch_tests {
   use super::*;
@@ -869,8 +795,6 @@ mod incident_dispatch_tests {
     );
   }
 
-  /// `effects` is a public command with its `resolve` subcommand, both
-  /// with their usage.
   #[test]
   fn the_effects_help_names_both_commands() {
     assert!(public_command_names().contains(&"effects"));
@@ -890,8 +814,6 @@ mod incident_dispatch_tests {
     );
   }
 
-  /// `eukhe acp` is `--mode acp`; the other flags ride along, a second
-  /// mode is a usage error.
   #[test]
   fn acp_is_the_acp_mode() {
     let outcomes = [

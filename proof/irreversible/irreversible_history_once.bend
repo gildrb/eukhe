@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW irreversible_history_once
-#
-# PROOF: a record of a known key leaves the ledger (LA.irb.keep_known); a
-# new key is appended to a ledger that lacks it, and a ledger where each
-# key appears once still has each key once with a key it lacks appended
-# (iho.last: LA.irb.has_app, LA.irb.eq_comm). By induction on the
-# records.
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible
@@ -33,7 +25,6 @@ def iho.not_true(+a: Bool, h: {Bool.not(a) == True{} : Bool}) -> {a == False{} :
     case False{}:
       {==}
 
-# each key once, and k not among them: each key still once with k last
 def iho.last(es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, +ho: {Irreversible.ir_once(es) == True{} : Bool}, +hn: {Irreversible.ir_has(es, k) == False{} : Bool}) -> {Irreversible.ir_once(List.append(&2, Ir.Entry, es, [Ir.Entry{k, r}])) == True{} : Bool}:
   match es:
     case Nil{}:
@@ -54,7 +45,6 @@ def iho.last(es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, +ho: {Irreversible.ir_onc
           %Equal.sym(Bool, Irreversible.ir_has(List.append(&2, Ir.Entry, t, x), j), False{}, hx) : {Bool.and(Bool.not(_), Irreversible.ir_once(List.append(&2, Ir.Entry, t, x))) == True{} : Bool}
           iho.last(t, k, r, hot, htk)
 
-# one record keeps each key once (b: whether the ledger held k)
 def iho.keep(+es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, ho: {Irreversible.ir_once(es) == True{} : Bool}, b: Bool, +eb: {Irreversible.ir_has(es, k) == b : Bool}) -> {Irreversible.ir_once(Ir.keep(es, k, r)) == True{} : Bool}:
   match b:
     case True{}:

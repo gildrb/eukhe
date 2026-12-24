@@ -91,8 +91,6 @@ async fn places_a_reset_queued_after_the_summary_last_and_makes_a_summary_queued
   }
 }
 
-/// A failed run ends at a final boundary: the summary queued behind it is
-/// placed there, and the next input's request starts from it.
 #[tokio::test]
 async fn places_a_summary_queued_behind_a_failed_run_at_the_failure_before_the_next_input() {
   let chat = open(OpenOptions::default()).await;
@@ -170,8 +168,6 @@ async fn loses_an_application_edit_placed_while_a_compaction_summarizes() {
     .unwrap();
   gate.resolve(());
   result(&chat, id).await;
-  // The summary was made from the unredacted entry, and the edit's target
-  // left the range.
   assert!(user_text(chat.faux.summary_requests()[0].messages.get(1)).contains("[User]: u1 "));
   assert!(!chat
     .root
@@ -207,10 +203,6 @@ async fn keeps_the_kept_entries_mounted_in_the_conversation_view() {
   chat.harness.close(context()).await.unwrap();
 }
 
-// ─── Blocking and manual compaction together ──────────────────────────────
-
-/// A run whose generation waits on a blocking compaction whose summary is
-/// held.
 struct BlockingRun {
   input: SubmissionHandle,
   gate: Deferred,
@@ -247,8 +239,6 @@ async fn places_a_manual_summary_selected_before_the_blocking_one_landed_its_equ
 {
   let chat = open(small()).await;
   let run = blocking_run(&chat).await;
-  // Selected from the same context as the blocking compaction, so it cuts
-  // at the same entry.
   let handle = queued_summary(&chat, "MANUAL").await;
   assert_eq!(status(&handle).await, SubmissionStatus::Queued);
   chat.faux.agent(answer("a4"));
@@ -257,8 +247,6 @@ async fn places_a_manual_summary_selected_before_the_blocking_one_landed_its_equ
     run.input.wait(context()).await.unwrap().state.status(),
     SubmissionStatus::Done
   );
-  // The request after the blocking compaction used its summary; the manual
-  // one landed at the final boundary.
   assert!(first_user_text(&chat.faux.last_agent_messages()).contains("BLOCKING"));
   assert_eq!(
     handle.wait(context()).await.unwrap().state.status(),
@@ -403,8 +391,6 @@ async fn places_a_summary_that_survived_esc_at_the_next_submission_before_its_in
   chat.harness.close(context()).await.unwrap();
 }
 
-// ─── Context contributions ────────────────────────────────────────────────
-
 #[tokio::test]
 async fn apply_edits_carried_by_an_older_head_marker_in_the_range() {
   let chat = open(OpenOptions::default()).await;
@@ -419,8 +405,6 @@ async fn apply_edits_carried_by_an_older_head_marker_in_the_range() {
         };
         let a = tx.append_entry(id, note("a")).await?;
         let b = tx.append_entry(id, note("b")).await?;
-        // An older marker that omits b, then a newer one whose range
-        // still contains the older marker.
         tx.append_entry(
           id,
           EntryDraft {
@@ -481,7 +465,6 @@ async fn apply_edits_carried_by_an_older_head_marker_in_the_range() {
     ]
   );
   assert_eq!(texts(&view.messages), ["H", "a", "c"]);
-  // The summarizer sees the same contributions: the omitted entry stays out.
   chat.set_policy(CompactionPolicy {
     keep_recent_tokens: 1.0,
     ..MANUAL

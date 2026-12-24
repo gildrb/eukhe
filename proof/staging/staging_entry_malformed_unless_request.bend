@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW staging_entry_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (ex.req of staging_entry_exact); when it reads none the
-# entry answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_staging.bend as FSg
 import ../../bend/wire.bend as Wr

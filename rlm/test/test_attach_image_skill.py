@@ -52,8 +52,6 @@ class AttachImageSkillTest(unittest.TestCase):
     return path
 
   def test_a_large_screenshot_keeps_png_at_the_1568_pixel_long_side(self) -> None:
-    # Flat UI colors: the resized PNG fits the byte limit, so thin lines
-    # stay lossless.
     image = Image.new("RGB", (2880, 1800), "white")
     image.paste((30, 30, 30), (0, 0, 2880, 1))
     path = self._save("shot.png", image)

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_cfg_project_wins
-# The stores read x as the project's layer on the lower stores'
-# (LS.sv.stores); the project's layer sets w, which it answers from any
-# current value (LS.sv.or).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

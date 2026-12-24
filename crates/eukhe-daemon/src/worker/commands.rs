@@ -1,6 +1,3 @@
-//! The dispatch surface: command routing, the getters, the queue and abort
-//! family, and the session close (`kill`, `rename`).
-
 use crate::session_stats::totals;
 use anyhow::Context;
 use std::sync::Arc;
@@ -33,8 +30,6 @@ use crate::rlm_children::ChildCloseReason;
 use crate::setting_switches::{cvar_failure, enabled, queue_mode, transport, CvarReply};
 use crate::side_question::SideQuestionManager;
 
-/// How long a kill waits for every attached client to take its
-/// `session_closed` notice before it answers anyway.
 const KILL_NOTICE_BUDGET: Duration = Duration::from_secs(1);
 
 const INITIALIZING: &str = "Session is still initializing";
@@ -44,7 +39,6 @@ impl Worker {
     let reply = |result: CommandResult| result_response(None, command_type, result);
     let data =
       |result: Result<Value, CommandFailure>| result_response(None, command_type, result.map(Some));
-    // These commands include the causes of the error on the wire.
     let detailed = |result: CommandResult| {
       result_response(
         None,
@@ -243,8 +237,6 @@ impl Worker {
       "restore_next_turn" => detailed(self.handle_restore_next_turn(payload).await),
       "restore_actions" => reply(self.handle_restore_actions(payload).await),
       "refine" => detailed(self.handle_refine(payload).await),
-      // Settings, provider auth and MCP user servers reload on use.
-      // `reload` only needs to acknowledge a ready session.
       "reload" => reply(self.ready().map(|()| None)),
       "cancel_rlm_child" => detailed(self.handle_cancel_rlm_child(payload).await),
       "delete_rlm_subagent" => detailed(self.handle_delete_rlm_subagent(payload).await),
@@ -293,14 +285,12 @@ impl Worker {
     if !core.created {
       anyhow::bail!(INITIALIZING);
     }
-    // Work admitted during graceful stop would be orphaned at exit.
     if core.shutdown_requested {
       anyhow::bail!("Session is shutting down");
     }
     Ok(())
   }
 
-  /// `replace_acp_mcp_servers`: the session's owner-fenced ACP MCP store.
   fn handle_replace_acp_mcp_servers(&self, payload: &Value) -> CommandResult {
     let owner_id = payload
       .get("ownerId")
@@ -313,15 +303,12 @@ impl Worker {
       .get("servers")
       .cloned()
       .map_or_default(|servers| serde_json::from_value(servers).unwrap_or_default());
-    // The agent cannot adopt a different MCP tool list mid-run.
     let busy = lock_core(&self.core).is_busy();
     if !servers.is_empty() && busy {
       return Err(anyhow::Error::msg(
         "Cannot replace ACP MCP servers while the agent is running",
       ));
     }
-    // The hosted session owns the MCP manager its prompt gating reads;
-    // before create the worker-level store serves.
     let manager = self.session.get().map_or_else(
       || Arc::clone(&self.acp_mcp),
       |hosted| Arc::clone(&hosted.deps().mcp),
@@ -330,7 +317,6 @@ impl Worker {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Err(error) = manager.replace_acp_servers(&servers, owner_id) {
-      // Roll back any partially applied configuration.
       if manager.can_release_acp_servers(owner_id) {
         let _ = manager.replace_acp_servers(&[], owner_id);
       }
@@ -339,22 +325,12 @@ impl Worker {
     Ok(None)
   }
 
-  /// Abort the main conversation's run. Durable `abort` withdraws the
-  /// queued inputs; the worker keeps them per `queue`: suspended (shown,
-  /// resubmitted by `resume_queue` or the next steered prompt), sent
-  /// again at once, or dropped. The withdrawn inputs live in the durable
-  /// `eukhe.daemon.suspended` document on the main conversation, so a
-  /// worker restart keeps them.
   async fn handle_abort(&self, queue: AbortQueue) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;
-    // The inbox as committed (the bridge's preview mirror may lag a
-    // just-queued input): the inputs the abort withdraws.
     let withdrawn =
       super::durable_host::bridge::inbox_previews(hosted.harness(), main.id(), &BACKGROUND_CONTEXT)
         .await?;
-    // The user's interrupt pauses a running `/loop` before the abort;
-    // every other abort of the run is a failed turn of the loop.
     eukhe_core::durable::loop_mode::interrupt_loop(hosted.harness(), &main, &BACKGROUND_CONTEXT)
       .await?;
     main
@@ -409,9 +385,6 @@ impl Worker {
     Ok(data)
   }
 
-  /// `get_state`: the session summary, its `waitingOn` read fresh (a
-  /// failed read keeps the last one the summary showed), with what the
-  /// last run found left (`left`).
   async fn handle_get_state(&self) -> CommandResult {
     self.ready()?;
     let waiting_on = super::summary::read_waiting_on(&self.session).await;
@@ -426,9 +399,6 @@ impl Worker {
     Ok(Some(serde_json::to_value(&summary).unwrap_or(Value::Null)))
   }
 
-  /// `get_session_header`: the session header (`{ header: ... }`), in the
-  /// TS `SessionHeader` key order (`type`, `version`, `id`, `timestamp`,
-  /// `cwd`, `rlmDepth`); TS headers carry `rlmDepth` at every depth.
   fn handle_get_session_header(&self) -> CommandResult {
     self.ready()?;
     let core = lock_core(&self.core);
@@ -443,8 +413,6 @@ impl Worker {
     Ok(Some(json!({ "header": header })))
   }
 
-  /// `get_session_stats`: message counts, the main conversation's
-  /// cumulative usage (`pi.usage`), and the tray's context usage.
   fn handle_get_session_stats(&self) -> CommandResult {
     self.ready()?;
     let (history, usage, catalog, path, session_id) = {
@@ -470,9 +438,6 @@ impl Worker {
       counts.cost += usage.cost.total;
     }
     let mut stats = totals(path.as_deref(), &session_id, &counts);
-    // The tray's context usage, the count the attach snapshot carries;
-    // omitted without a model context window (TS sessions without a
-    // model).
     if let Some(meter) = catalog
       .as_ref()
       .and_then(crate::state_getters::ContextMeter::of_model)
@@ -498,8 +463,6 @@ impl Worker {
     Ok(Some(texts))
   }
 
-  /// `clear_queue`: withdraw every queued input (inbox, suspended, and
-  /// held) and answer their texts. The durable store clears with them.
   async fn handle_clear_queue(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let inbox = {
@@ -538,19 +501,12 @@ impl Worker {
     Ok(Some(json!({ "text": text })))
   }
 
-  /// `kill`: abort the run, close the session (Harness close, lease
-  /// release), and announce `session_closed`. `killed` cancels the
-  /// session's scheduled jobs and archives it; `replaced` cancels its RLM
-  /// heartbeats; `shutdown` keeps both (the later wake resumes it). The
-  /// kill answers once the announcement is on every connection's socket.
   async fn handle_kill(&self, payload: &Value) -> CommandResult {
     let reason = ChildCloseReason::from_payload(payload);
     self
       .side_questions
       .abort_all_and_settle(super::SIDE_QUESTION_SETTLE_TIMEOUT)
       .await;
-    // The store cancel is durable, so the stopped session's own
-    // heartbeats can never revive it; a failed cancel fails the kill.
     let closed = match reason {
       ChildCloseReason::Killed => {
         self.cancel_session_scheduled_jobs().await?;
@@ -589,7 +545,6 @@ impl Worker {
                 KILL_NOTICE_BUDGET.as_millis()
             );
     }
-    // The pane reporter releases its pane as the last write.
     let reporter = std::mem::take(
       &mut *self
         .herdr
@@ -600,19 +555,13 @@ impl Worker {
     Ok(None)
   }
 
-  /// Abort the run and close the hosted session (the Harness flushes,
-  /// the lease releases).
   pub(crate) async fn close_hosted_session(&self) {
     let Some(hosted) = self.session.take() else {
       return;
     };
     self.stop_memory_updates().await;
-    // The session closed: its state tree and budget forwarders stop.
     self.follow_state_tree(None).await;
     self.follow_budget(None).await;
-    // Closing begins before the abort: the abort withdraws the queued
-    // inputs (a child's report), and their owners must leave them to
-    // the reopened session, not start a run on this closing one.
     hosted.deps().begin_close().await;
     if let Ok(main) = hosted.main() {
       if let Err(error) = main
@@ -628,7 +577,6 @@ impl Worker {
     }
   }
 
-  /// `mark_anthropic_warning_shown`: the once-per-session marker.
   async fn handle_mark_anthropic_warning_shown(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     if !lock_core(&self.core).anthropic_warning_shown {
@@ -685,13 +633,7 @@ impl Worker {
     Ok(summary)
   }
 
-  /// Write `name` as the session name and tell everyone: the durable
-  /// name, the core mirror, the own summary, the `session_info_changed`
-  /// event, the roster. The caller holds [`Worker::rename_gate`].
-  ///
   /// # Errors
-  ///
-  /// The durable commit's failure.
   pub(crate) async fn commit_session_name(
     &self,
     hosted: &HostedSession,
@@ -710,7 +652,6 @@ impl Worker {
     }
     .finish();
     self.publish_own_summary(&summary);
-    // Every attached client re-reads the name.
     self.emit_worker_event(SessionEvent::SessionInfoChanged {
       name: Some(name.to_string()),
     });
@@ -719,21 +660,13 @@ impl Worker {
   }
 }
 
-/// What an abort does with the queued inputs it withdraws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AbortQueue {
-  /// `abort`: keep them suspended.
   Suspend,
-  /// `abort_and_send_queued`: submit them again at once.
   Send,
-  /// `abort_and_clear_queue`: drop them.
   Clear,
 }
 
-/// Submit the withdrawn `inputs` again on the main conversation, in order,
-/// each under its request id: a resubmission a crash repeated (the store
-/// still held the inputs) dedupes onto the one admitted before it. The
-/// caller passed the run gate (`_admission`).
 async fn resubmit(
   hosted: &HostedSession,
   inputs: Vec<WithdrawnInput>,
@@ -757,7 +690,6 @@ async fn resubmit(
   Ok(())
 }
 
-/// `{ steering: [...], followUp: [...] }` of `inputs`.
 fn lane_texts(inputs: impl Iterator<Item = (QueuedMode, String)>) -> Value {
   let (steering, follow_up) =
     QueuedMode::split(inputs.map(|(mode, text)| (mode, Value::String(text))));
@@ -767,7 +699,6 @@ fn lane_texts(inputs: impl Iterator<Item = (QueuedMode, String)>) -> Value {
   ]))
 }
 
-/// The cached withdrawn-input state as the durable document's value.
 fn withdrawn_of(core: &super::SessionCore) -> SuspendedState {
   SuspendedState {
     suspended: core.suspended.iter().map(WithdrawnInput::from).collect(),
@@ -775,8 +706,6 @@ fn withdrawn_of(core: &super::SessionCore) -> SuspendedState {
   }
 }
 
-/// Install `state` into the caches (the durable write already succeeded)
-/// and announce the queue change.
 fn install_withdrawn(
   core: &mut super::SessionCore,
   events: &Arc<super::EventPump>,
@@ -787,12 +716,6 @@ fn install_withdrawn(
   super::emit_action_update_locked(core, events);
 }
 
-/// One serialized read-modify-write of the durable withdrawn-input store
-/// (the `eukhe.daemon.suspended` document on the main conversation):
-/// `decide` maps the cached state to `(next, outcome)`, the next state is
-/// committed, and the caches follow. The whole exchange holds the core's
-/// mutation gate, so concurrent mutations cannot lose one another's
-/// writes.
 pub(crate) async fn mutate_withdrawn<T, F>(
   hosted: &HostedSession,
   core: &Arc<std::sync::Mutex<super::SessionCore>>,
@@ -821,8 +744,6 @@ where
   Ok(outcome)
 }
 
-/// Replace the whole durable withdrawn-input store (the caller computed
-/// the complete next state) under the same mutation gate.
 pub(crate) async fn set_withdrawn(
   hosted: &HostedSession,
   core: &Arc<std::sync::Mutex<super::SessionCore>>,
@@ -832,9 +753,6 @@ pub(crate) async fn set_withdrawn(
   mutate_withdrawn(hosted, core, events, move |_| (state, ())).await
 }
 
-/// Which withdrawn list a resume drains: the abort-suspended inputs
-/// (`resume_queue`, a fire's resume site) or the ones an input-pause
-/// lease holds (the pause release).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WithdrawnList {
   Suspended,
@@ -842,7 +760,6 @@ pub(crate) enum WithdrawnList {
 }
 
 impl WithdrawnList {
-  /// The value paired with this list.
   fn select<T>(self, suspended: T, held: T) -> T {
     match self {
       Self::Suspended => suspended,
@@ -851,16 +768,6 @@ impl WithdrawnList {
   }
 }
 
-/// Drain one withdrawn list back into the conversation: the inputs leave
-/// the durable store and resubmit, in order, each under its request id.
-/// `false` when the list was empty. The resubmission happens inside the
-/// mutation gate and before the store clears, so a crash mid-resume leaves
-/// the inputs in the store (re-drained on the next resume), never lost
-/// silently, and a re-drained input dedupes onto its first resubmission.
-/// An input is resubmitted only while its delivery is still owed
-/// ([`still_owed`]): a queue edit stashes inputs before it withdraws them,
-/// so after a crash the store may name one that was never withdrawn (it is
-/// still queued, or it ran since); it only leaves the store.
 pub(crate) async fn drain_withdrawn(
   hosted: &HostedSession,
   core: &Arc<std::sync::Mutex<super::SessionCore>>,
@@ -902,10 +809,6 @@ pub(crate) async fn drain_withdrawn(
   Ok(true)
 }
 
-/// Whether the withdrawn `input` still owes its delivery: it has no
-/// submission of its own (a held admission), or its submission was
-/// withdrawn from the queue before it was placed. A submission still
-/// queued, placed, answered or ended otherwise was delivered, or will be.
 async fn still_owed(hosted: &HostedSession, input: &WithdrawnInput) -> SessionResult<bool> {
   let Some(id) = input.id else {
     return Ok(true);
@@ -917,8 +820,6 @@ async fn still_owed(hosted: &HostedSession, input: &WithdrawnInput) -> SessionRe
   Ok(state.entry().is_none() && state.reason() == Some("aborted"))
 }
 
-/// Resubmit the abort-suspended inputs on the main conversation; `false`
-/// when there was nothing to resume.
 pub(crate) async fn resubmit_suspended(
   hosted: &HostedSession,
   core: &Arc<std::sync::Mutex<super::SessionCore>>,

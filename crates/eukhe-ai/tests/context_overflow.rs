@@ -9,7 +9,6 @@ use eukhe_ai::utils::overflow::is_context_overflow;
 use eukhe_types::pi_ai::{AssistantMessage, Context, Model, StopReason, Usage};
 use serde_json::json;
 
-/// Lorem ipsum paragraph: varied text, so the overflow prompt tokenizes like prose.
 const LOREM_IPSUM: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum. ";
 
 fn env_value(name: &str) -> Option<String> {
@@ -34,8 +33,6 @@ fn now_ms() -> u64 {
   .expect("epoch millis fit u64")
 }
 
-/// A string that exceeds the context window by 10k tokens, counted with the
-/// model's own tokenizer.
 fn generate_overflow_content(model: &Model) -> String {
   let tokenizer = model_tokenizer(model);
   let target_tokens = model.context_window + 10_000;
@@ -106,9 +103,6 @@ fn log_result(result: &OverflowResult) {
   println!("  hasUsageData: {}", result.has_usage_data);
 }
 
-/// `expect(result.errorMessage).toMatch(pattern)`, the pattern spelled as
-/// alternatives of phrases: the lowercased message holds one alternative's
-/// phrases in order.
 #[track_caller]
 fn assert_error_matches(result: &OverflowResult, expected: &[&[&str]]) {
   let message = result
@@ -140,8 +134,6 @@ fn assert_overflow(result: &OverflowResult, model: &Model) {
   );
 }
 
-/// The common shape: `stopReason` "error", optional message pattern, and
-/// overflow detection.
 async fn expect_error_overflow(model: &Model, api_key: &str, expected: Option<&[&[&str]]>) {
   let result = test_context_overflow(model, api_key).await;
   log_result(&result);
@@ -153,9 +145,6 @@ async fn expect_error_overflow(model: &Model, api_key: &str, expected: Option<&[
   assert_overflow(&result, model);
 }
 
-/// Xiaomi silently truncates oversized input to fill the context window
-/// exactly, then returns `finish_reason` "length" with output=0 (no room left
-/// to generate). A detectable overflow signal with `stopReason` "length".
 async fn expect_length_overflow(model: &Model, api_key: &str) {
   let result = test_context_overflow(model, api_key).await;
   log_result(&result);
@@ -308,7 +297,6 @@ async fn cerebras_available_model_should_detect_overflow_via_is_context_overflow
     .cloned()
     .expect("No Cerebras models available");
 
-  // Cerebras returns status code with no body (400, 413, or 429 for token rate limit).
   expect_error_overflow(
     &model,
     &api_key,
@@ -533,7 +521,6 @@ fn assert_local_llm_enabled() {
   );
 }
 
-/// `curl -s --max-time 1 <url>` succeeding.
 async fn probe(url: &str) -> bool {
   reqwest::Client::new()
     .get(url)
@@ -543,7 +530,6 @@ async fn probe(url: &str) -> bool {
     .is_ok()
 }
 
-/// `ollama serve`, stopped with SIGTERM on drop (TS `afterAll`).
 struct OllamaServer(tokio::process::Child);
 
 impl Drop for OllamaServer {
@@ -556,9 +542,6 @@ impl Drop for OllamaServer {
   }
 }
 
-/// TS `beforeAll`: pull `gpt-oss:20b` if missing, start `ollama serve`, and
-/// wait until `/api/tags` answers OK. `None` when the pull fails (the TS
-/// suite then runs against no server).
 async fn start_ollama() -> Option<OllamaServer> {
   let listed = tokio::process::Command::new("sh")
     .args(["-c", "ollama list | grep -q 'gpt-oss:20b'"])
@@ -630,7 +613,6 @@ async fn ollama_gpt_oss_20b_should_detect_overflow_via_is_context_overflow_ollam
   log_result(&result);
 
   if result.stop_reason == StopReason::Stop && result.has_usage_data {
-    // A "silent overflow"; Ollama gives no way to detect it, accepted as is.
     println!(
       "  Ollama silently truncated input to {} tokens",
       result.usage.input
@@ -660,7 +642,6 @@ async fn lm_studio_should_detect_overflow_via_is_context_overflow() {
   expect_error_overflow(&model, "lm-studio", None).await;
 }
 
-/// TS probe: `/health` answers and `POST /v1/completions` is not 404/405/000.
 async fn llama_cpp_running() -> bool {
   if !probe("http://localhost:8081/health").await {
     return false;
@@ -679,7 +660,6 @@ async fn llama_cpp_running() -> bool {
 #[tokio::test]
 #[ignore = "needs a llama.cpp server on localhost:8081 exposing /v1/completions and PI_NO_LOCAL_LLM unset; run with --ignored"]
 async fn llama_cpp_should_detect_overflow_via_is_context_overflow() {
-  // Small context (4096) to match the server --ctx-size setting.
   let model = local_model(
     "local-model",
     "llama.cpp",

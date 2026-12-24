@@ -1,23 +1,6 @@
-# ffi_child_env: the entry of the child environment (bend/child_env.bend)
-# in the compiled Bend core. Rust (crates/eukhe-core/src/kernel/manager/
-# startup.rs, `child_env`) sends the registry, the keep list, the base and
-# the overlay, and reads the environment of the child.
-#
-# Request (crates/eukhe-bend/WIRE.md): a record
-#   reg: List<String>, keep: List<String>, base: List<Var>, over: List<Var>
-# with Var = a record (name: String, value: String).
-# Reply: List<Var>, the environment of the child (Env.child).
-#
-# The model never reads a value (the laws: a variable reaches the child
-# with its value, and no variable is invented), so the Rust code sends a
-# short token for each value and maps the tokens of the reply back.
-
 import Base
 import ./wire.bend as W
 import ./child_env.bend as Env
-
-# Variables
-# ---------
 
 def put_var(v: Env.Var, rest: String) -> String:
   match v:
@@ -40,9 +23,6 @@ def get_var.name(r: W.Dec<String>) -> W.Dec<Env.Var>:
 
 def get_var(s: String) -> W.Dec<Env.Var>:
   get_var.name(W.get_str(s))
-
-# The request
-# -----------
 
 type Req is Data:
   Req{reg: List<&2, String>, keep: List<&2, String>, base: List<&2, Env.Var>, over: List<&2, Env.Var>}
@@ -83,9 +63,6 @@ def get_req.reg(d: W.Dec<List<&2, String>>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.reg(W.get_list(~String, ~W.get_str, s))
 
-# The entry
-# ---------
-
 def ffi.run(q: Req) -> String:
   match q:
     case Req{r, k, b, o}:
@@ -105,6 +82,5 @@ def ffi.go(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("child_env: malformed request")
 
-# the environment of a child: the request in, the variables out
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

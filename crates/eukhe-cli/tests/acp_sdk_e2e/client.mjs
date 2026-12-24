@@ -1,8 +1,3 @@
-// The client side of the `eukhe acp` acceptance test (main.rs here runs it,
-// one scenario per process): the real @agentclientprotocol/sdk client,
-// pinned by package-lock.json, drives the real binary over stdio, and ajv
-// checks every `_eukhe/` payload against crates/eukhe-sdk/acp.schema.json.
-// A failed assertion exits non-zero with its message.
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -24,8 +19,6 @@ const BIN = env("EUKHE_BIN");
 const SOCKET = env("EUKHE_ACP_SOCKET");
 const WORKSPACE = env("EUKHE_ACP_WORKSPACE");
 
-// The SDK only logs a frame it cannot parse or a handler that failed:
-// every such line fails the scenario.
 const sdkErrors = [];
 const consoleError = console.error.bind(console);
 console.error = (...args) => {
@@ -33,8 +26,6 @@ console.error = (...args) => {
   consoleError(...args);
 };
 
-// What the scenario did and received, one short line each: printed when
-// it fails or hangs.
 const trace = [];
 function note(line) {
   trace.push(line.length > 300 ? `${line.slice(0, 300)}...` : line);
@@ -45,7 +36,6 @@ process.on("exit", (code) => {
   }
 });
 
-// The scenario's deadline: a hang fails with this message, not nextest's kill.
 setTimeout(() => {
   consoleError("acp-sdk-e2e: the scenario did not finish within 3 minutes");
   process.exit(2);
@@ -56,19 +46,16 @@ const ajv = new Ajv2020({ allErrors: true });
 const schema = JSON.parse(readFileSync(env("EUKHE_ACP_SCHEMA"), "utf8"));
 ajv.addSchema(schema);
 
-/** Assert `value` matches the schema at `pointer` (below `$defs`). */
 function validate(pointer, value) {
   const check = ajv.getSchema(`${schema.$id}#/$defs/${pointer}`);
   assert.ok(check, `the schema defines ${pointer}`);
   assert.ok(check(value), `${pointer}: ${ajv.errorsText(check.errors)}\n${JSON.stringify(value)}`);
 }
 
-/** Assert a `_eukhe/` request's params or result matches its schema. */
 function validateRequest(method, part, value) {
   validate(`requests/properties/${method.replaceAll("/", "~1")}/${part}`, value);
 }
 
-/** The error a promise rejects with. */
 async function rejection(promise, what) {
   try {
     const value = await promise;
@@ -81,7 +68,6 @@ async function rejection(promise, what) {
   }
 }
 
-/** One `eukhe acp` process on the sandbox daemon, scripted by `script` (none: no model). */
 function startAgent(script) {
   const childEnv = { ...process.env };
   delete childEnv.EUKHE_FAUX_SCRIPT;
@@ -98,7 +84,6 @@ function startAgent(script) {
   return { child, stream, exited };
 }
 
-/** The connection's agent side, each request and its answer traced. */
 function traced(agent) {
   return {
     async request(method, params) {
@@ -115,7 +100,6 @@ function traced(agent) {
   };
 }
 
-/** Assertions that failed inside a handler (the SDK would only log them). */
 const handlerFailures = [];
 function guarded(what, handle) {
   return (context) => {
@@ -130,11 +114,6 @@ function guarded(what, handle) {
   };
 }
 
-/**
- * A client app recording what the agent sends: `session/update`s, the
- * permission questions (each allowed), and, when `extensions`, the
- * `_eukhe/` notifications, each checked against the schema.
- */
 function recordingClient({ extensions, onUpdate = () => {} }) {
   const log = { updates: [], permissions: [], reports: [], infos: [] };
   const app = acp
@@ -185,7 +164,6 @@ async function initialize(agent, clientCapabilities = {}) {
   return init;
 }
 
-/** End the connection: EOF, then the process exits 0. */
 async function stop({ connection, child, exited }) {
   connection.close();
   child.stdin.end();
@@ -204,12 +182,6 @@ const textOf = (update) =>
     .map((item) => item.content?.text ?? "")
     .join("\n");
 
-/**
- * The whole embedding flow: initialize, session/new, the `_eukhe/`
- * budget and acceptance set, a prompt whose bash calls stream and push,
- * the run report, effects, diff, undo, close; then a fresh process
- * resumes the session by id and answers the next prompt.
- */
 async function full() {
   const bashStream = env("EUKHE_ACP_BASH_STREAM");
   const bashPush = env("EUKHE_ACP_BASH_PUSH");
@@ -218,8 +190,6 @@ async function full() {
   const first = startAgent(env("EUKHE_ACP_SCRIPT"));
   const { app, log } = recordingClient({
     extensions: true,
-    // The streamed script waits on the gate: it opens once its first line
-    // reached the client while the call still runs.
     onUpdate: ({ update }) => {
       if (
         !opened &&
@@ -258,7 +228,6 @@ async function full() {
     return result;
   };
 
-  // The budget and the checks for the next run, set before it.
   assert.deepEqual(await ext("_eukhe/budget/get", { sessionId }), { budget: null });
   const set = await ext("_eukhe/budget/set", { sessionId, limits: { tokens: 500000 } });
   assert.equal(set.budget.next.limits.tokens, 500000, JSON.stringify(set));
@@ -278,7 +247,6 @@ async function full() {
   });
   assert.equal(response.stopReason, "end_turn");
 
-  // The run report came before the response.
   assert.equal(log.reports.length, 1, JSON.stringify(log.reports));
   const report = log.reports[0];
   assert.equal(report.sessionId, sessionId);
@@ -298,8 +266,6 @@ async function full() {
     "no eukhe-only state rides session/update",
   );
 
-  // The bash calls: their command as rawInput, the first one's output
-  // streamed while it ran, the push asked and allowed.
   const calls = updatesOf(log, sessionId, "tool_call");
   assert.equal(calls.length, 2, JSON.stringify(calls));
   assert.equal(calls[0].rawInput.command, bashStream);
@@ -322,8 +288,6 @@ async function full() {
     cwd: WORKSPACE,
   });
 
-  // The acceptance check as a plan, completed once confirmed; the usage
-  // and the commands a prompt may start with.
   const plans = updatesOf(log, sessionId, "plan");
   assert.ok(plans.length > 0, "the checks show as a plan");
   assert.deepEqual(
@@ -334,8 +298,6 @@ async function full() {
   assert.ok(updatesOf(log, sessionId, "usage_update").length > 0, "usage_update");
   assert.ok(updatesOf(log, sessionId, "available_commands_update").length > 0, "available_commands_update");
 
-  // The effects ledger holds the report's effect; the turn's diff the
-  // note; undo restores the note and names the push it cannot undo.
   const effects = await ext("_eukhe/effects", { sessionId });
   assert.deepEqual(
     effects.ran.map((effect) => effect.id),
@@ -347,8 +309,6 @@ async function full() {
   const budget = await ext("_eukhe/budget/get", { sessionId });
   assert.equal(budget.budget.limits.tokens, 501000, "the set limit plus the added tokens");
   assert.ok(budget.budget.spent.requests >= 1, JSON.stringify(budget));
-  // The run's verdict stays on the check; the live label is the next
-  // run's and starts over (`unverified`), the run's is in its report.
   const checks = await ext("_eukhe/acceptance/get", { sessionId });
   assert.equal(checks.acceptance.checks[0].result.verdict, "confirmed", JSON.stringify(checks));
   assert.equal(report.label, "checks_passed_not_certified");
@@ -360,7 +320,6 @@ async function full() {
   );
   assert.ok(!existsSync(join(WORKSPACE, "note.txt")), "undo removed the note");
 
-  // Errors: an unknown extension, bad params, an unknown session.
   const unknown = await rejection(agent.request("_eukhe/nothing", { sessionId }), "_eukhe/nothing");
   assert.equal(unknown.code, -32601);
   const bad = await rejection(agent.request("_eukhe/budget/set", { sessionId }), "budget/set without limits");
@@ -372,13 +331,11 @@ async function full() {
   assert.equal(missing.code, -32002);
   assert.deepEqual(missing.data, { sessionId: "no-such-session" });
 
-  // The undone note would fail the check on the next run: clear it.
   const cleared = await ext("_eukhe/acceptance/set", { sessionId, checks: [], intent: false });
   assert.deepEqual(cleared.acceptance.checks, []);
   assert.deepEqual(await agent.request("session/close", { sessionId }), {});
   await stop({ connection, ...first });
 
-  // A fresh process resumes the session by id and answers the next prompt.
   const second = startAgent(env("EUKHE_ACP_RESUME_SCRIPT"));
   const resumed = recordingClient({ extensions: true });
   const reconnection = resumed.app.connect(second.stream);
@@ -398,15 +355,12 @@ async function full() {
   assert.equal(next.stopReason, "end_turn");
   assert.equal(resumed.log.reports.length, 1);
   assert.equal(resumed.log.reports[0].sessionId, sessionId);
-  // The scripted answer echoes the user text the model got: the resumed
-  // history's first prompt (with the budget's note), then this one.
   const echoed = resumed.log.reports[0].answer;
   assert.ok(echoed.startsWith("write the note, then push") && echoed.endsWith(question), echoed);
   assert.deepEqual(await again.request("session/close", { sessionId }), {});
   await stop({ connection: reconnection, ...second });
 }
 
-/** A plain ACP client handles no `_eukhe/` method and still runs a turn. */
 async function plain() {
   const agentProcess = startAgent(env("EUKHE_ACP_SCRIPT"));
   const { app, log } = recordingClient({ extensions: false });
@@ -427,7 +381,6 @@ async function plain() {
   await stop({ connection, ...agentProcess });
 }
 
-/** No model provider logged in: the session start asks for a login. */
 async function noLogin() {
   const agentProcess = startAgent(null);
   const { app } = recordingClient({ extensions: true });

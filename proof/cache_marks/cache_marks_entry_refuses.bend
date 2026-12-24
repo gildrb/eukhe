@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cache_marks_entry_refuses
-#
-# PROOF: the entry answers either a decision, which opens with a count or
-# a Nat (never 'E': wire_nat_not_err), or the one error form; so an answer
-# that opens with 'E' is that error form.
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm

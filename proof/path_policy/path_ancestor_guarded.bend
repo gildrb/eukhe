@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW path_ancestor_guarded
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl

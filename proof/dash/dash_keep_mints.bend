@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW dash_keep_mints
-#
-# PROOF: both cases compute.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash

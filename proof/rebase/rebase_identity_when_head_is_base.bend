@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW rebase_identity_when_head_is_base
-#
-# PROOF: the rule is the spec's (rr.refines); valid edits have no
-# first bad edit (rb.none_true) and the base has its own lines
-# (rb.same_refl), so the spec answers the edits.
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec
 import ../../laws/rebase.bend as Rebase
 import ./base.bend as LR
 import ./base/refines.bend as LRR
-
 
 def Rebase.rebase_identity_when_head_is_base(b, es, ok):
   +n = List.length(&2, Nat, b)

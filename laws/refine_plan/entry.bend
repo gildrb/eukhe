@@ -1,42 +1,8 @@
-# eukhe: the laws of area refine_plan: the entry (bend/ffi_refine_plan.bend)
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../bend/ffi_refine_plan.bend as FRp
 import ../../bend/wire.bend as Wr
 import ../base.bend as LawsBase
-
-# (D2) The entry
-# --------------
-# R9: the entry answers each request spelled by the grammar below with
-#     the model's answer, reads exactly the request and nothing after it, and answers any other
-#     input with the exact error form `E refine_plan: malformed request`.
-#     A request: its tag then its fields: 0 ids: the edits; 1 plan: the
-#     options (factory opt-in, baseline given: Bools), the edits; 2 back:
-#     the result's id, its rows (applied, with a before, with an after:
-#     Bools); 3 norm: the summary, rationale and expected outcome (each a
-#     Maybe<String>); 4 scan: the text; 5 fit: the window (context window,
-#     max tokens, output reserve, system prompt length: Nats), the
-#     conversation's length, where the walk is (0 full | 1 probe: low,
-#     high, length | 2 final), the prompt's length. An edit: its action
-#     (Maybe of 0 create | 1 update | 2 delete), its kind (Maybe of 0
-#     prompt | 1 memory | 2 skill | 3 subagent | 4 factory), its id and
-#     title (Maybe<String>), has content (Bool), its reference (Maybe of
-#     type, import, python_import, callable, call_pattern: each a
-#     Maybe<String>), its arguments (Maybe of dag, machine: each 0 missing
-#     | 1 null | 2 object | 3 other), stored, changed since the baseline,
-#     held (Bools); a list is its count then its items; every count,
-#     length and Nat within the wire. A reply: ids: the computed ids
-#     (List<Maybe<String>>); plan: the rows (each the action, the kind,
-#     the id, then 0 invalid: the message | 1 refused: the message | 2
-#     removed | 3 written), then the change lines (List<String>); back:
-#     the summary, rationale, expected outcome, reason (Strings), then the
-#     edits (each the row's index, the action); norm: the three texts;
-#     scan: the Bool; fit: 0 try: the length, where the walk then is | 1
-#     the max tokens | 2 the refusal text.
-
-# Spellers
-# --------
 
 def rp_w_verb(x: Rp.Verb, rest: String) -> String:
   match x:
@@ -265,8 +231,6 @@ def rp_w_step(x: Rp.Step, rest: String) -> String:
     case Rp.TNo{text}:
       Wr.put_nat(2n, Wr.put_str(text, rest))
 
-# the reply: the model's answer (pinned by the R1-R8 laws), spelled by
-# R9's reply grammar
 def rp_w_reply(q: FRp.Req) -> String:
   match q:
     case FRp.QIds{eds}:
@@ -281,9 +245,6 @@ def rp_w_reply(q: FRp.Req) -> String:
       Wr.put_bool(Rp.incomplete(text), "")
     case FRp.QFit{win, conv, search, plen}:
       rp_w_step(Rp.fit(win, conv, search, plen), "")
-
-# Fits: every count, length and Nat of a request within the wire
-# ---------------------------------------------------------------
 
 def rp_fit_ms(m: Maybe<&2, String>) -> Bool:
   match m:
@@ -351,26 +312,11 @@ def rp_fit_req(x: FRp.Req) -> Bool:
     case FRp.QFit{win, conv, search, plen}:
       Bool.and(rp_fit_win(win), Bool.and(LawsBase.wire_fits(conv), Bool.and(rp_fit_search(search), LawsBase.wire_fits(plen))))
 
-# Laws: the entry (R9)
-# --------------------
-
-# LAW refine_plan_entry_answers (R9): the entry answers every request the
-# R9 grammar spells (rp_w_req), every count, length and Nat within the
-# wire, with the model's answer (Rp.ids, Rp.plan, Rp.back, Rp.norm,
-# Rp.incomplete, Rp.fit, pinned by the R1-R8 laws) spelled by R9's reply
-# grammar (rp_w_reply; its spellers follow the grammar the entry's put_*
-# follow, and no law ties either grammar to Rust's reader or writer)
-# EXCLUDES: fields read in another order, a tag misread, a Bool fact
-#   swapped with another, an edit lost, a default, an answer other than
-#   the model's
 law refine_plan_entry_answers:
   for +q: FRp.Req
   for fit: {rp_fit_req(q) == True{} : Bool}
   {FRp.ffi(rp_w_req(q, "")) == rp_w_reply(q) : String}
 
-# LAW refine_plan_entry_left_over (R9): a spelled request followed by more
-# input answers the error form
-# EXCLUDES: the input after the request ignored or read into a field
 law refine_plan_entry_left_over:
   for +q: FRp.Req
   for +c: Char
@@ -378,34 +324,19 @@ law refine_plan_entry_left_over:
   for fit: {rp_fit_req(q) == True{} : Bool}
   {FRp.ffi(rp_w_req(q, SCon{c, t})) == Wr.err("refine_plan: malformed request") : String}
 
-# LAW refine_plan_entry_exact (R9): every input the entry does not answer
-# with the error form is a spelled request that fits the wire
-# EXCLUDES: an answer for input that is no request (an unknown tag, an
-#   action tag past 2, a kind tag past 4, a spec key tag past 3, a walk tag
-#   past 2, a Maybe tag past 1, a count past the items, a short field,
-#   input left over)
 law refine_plan_entry_exact:
   for +s: String
   for ok: {LawsBase.wire_opens_err(FRp.ffi(s)) == False{} : Bool}
   exs q: FRp.Req
   {s == rp_w_req(q, "") : String} & {rp_fit_req(q) == True{} : Bool}
 
-# LAW refine_plan_entry_refuses (R9): every error the entry answers is
-# exactly `E refine_plan: malformed request`
-# EXCLUDES: an error text that varies with the input, a second error form
 law refine_plan_entry_refuses:
   for +s: String
   for bad: {LawsBase.wire_opens_err(FRp.ffi(s)) == True{} : Bool}
   {FRp.ffi(s) == Wr.err("refine_plan: malformed request") : String}
 
-# LAW refine_plan_entry_example (R9): anchor: the wire strings Rust sends
-# and the replies it reads
-# EXCLUDES: another spelling of a request or of a reply
 law refine_plan_entry_example:
   {[FRp.ffi("0,1,1,0,1,1,1,1,m0,T0,0,FFT"), FRp.ffi("1,FF1,1,0,1,4,1,1,f1,1,TT0,1,0,2,FFT"), FRp.ffi("2,1,r2,TFTFTT"), FRp.ffi("3,0,1,1,r0,"), FRp.ffi("4,2,{\""), FRp.ffi("5,9,0,0,0,0,0,0,"), FRp.ffi("6,"), FRp.ffi("4,1,ab"), FRp.ffi("0,1,1,3,")] == ["1,1,1,m", "1,0,4,1,f1,53,the factory is disabled; run /factory on to enable it0,", "21,Rollback refinement r61,Restores continual harness state snapshots from refinement r.37,Faulty refinement edits are reverted.10,Rollback r1,0,2,", "31,Refined continual harness state1,r0,", "T", "2,104,Refinement prompt leaves no room for output in the model's context window; retry with a smaller request.", Wr.err("refine_plan: malformed request"), Wr.err("refine_plan: malformed request"), Wr.err("refine_plan: malformed request")] : List<&2, String>}
 
-# LAW refine_plan_entry_witness: the entry laws' premises hold for a
-# request, and a malformed input exists
-# EXCLUDES: vacuous entry laws
 law refine_plan_entry_witness:
   {rp_fit_req(FRp.QScan{"x"}) == True{} : Bool} & {FRp.ffi("6,") == Wr.err("refine_plan: malformed request") : String}

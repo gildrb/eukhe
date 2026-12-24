@@ -1,9 +1,3 @@
-# eukhe: lemmas the proofs of area color share: the entry's reader answers
-# what the laws' reader answers on every input (one lemma per stage, each a
-# case split on the stage's input), the entry reads back what the laws'
-# spellers write, and its reply writers write what the laws' spellers
-# write.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/ffi_color.bend as FCo
@@ -16,9 +10,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/wire.bend as LWire
 import ../wire/wire_u32_round_trip.bend as PWireU32RoundTrip
 
-# Logic
-# -----
-
 def ce.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
     case None{}:
@@ -26,13 +17,9 @@ def ce.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       Unit
 
-# a claim that Some is None proves anything
 def ce.some_none(-A: Data, -x: A, -G: Type, e: {Some{x} == None{} : Maybe<&2, A>}) -> G:
   %e : ce.if_none(A, _, G)
   Unit{}
-
-# The reader, stage by stage
-# --------------------------
 
 def ce.ch_in(ok: Bool, x: U32, s: String) -> {Color.co_read_ch.in(ok, x, s) == FCo.get_ch.in(ok, x, s) : Wr.Dec<U32>}:
   match ok:
@@ -138,7 +125,6 @@ def ce.req_tag(t: Nat, +s: String) -> {Color.co_read_req.tag(t, s) == FCo.get_re
     case 3n+p:
       {==}
 
-# the entry reads every input as the laws' reader does
 def ce.req(r: Wr.Dec<Nat>) -> {Color.co_read_req.go(r) == FCo.get_req.go(r) : Wr.Dec<FCo.Req>}:
   match r:
     case Wr.Got{t, s}:
@@ -146,16 +132,11 @@ def ce.req(r: Wr.Dec<Nat>) -> {Color.co_read_req.go(r) == FCo.get_req.go(r) : Wr
     case Wr.Bad{}:
       {==}
 
-# Round trips
-# -----------
-
-# a channel of at most 255 reads back, whatever follows it
 def ce.ch_rt(+x: U32, +rest: String, h: {U32.is_le(x, 255) == True{} : Bool}) -> {Wr.Got{x, rest} == FCo.get_ch(Wr.get_u32(Wr.put_u32(x, rest))) : Wr.Dec<U32>}:
   %Equal.sym(Wr.Dec<U32>, Wr.get_u32(Wr.put_u32(x, rest)), Wr.Got{x, rest}, Wire.wire_u32_round_trip(x, rest)) : {Wr.Got{x, rest} == FCo.get_ch(_) : Wr.Dec<U32>}
   %Equal.sym(Bool, U32.is_le(x, 255), True{}, h) : {Wr.Got{x, rest} == FCo.get_ch.in(_, x, rest) : Wr.Dec<U32>}
   {==}
 
-# a color the laws spell reads back, whatever follows it
 def ce.rgb_rt(c: Co.Rgb, +rest: String, +h: {Color.co_fits_rgb(c) == True{} : Bool}) -> {Wr.Got{c, rest} == FCo.get_rgb(Color.co_spell_rgb(c, rest)) : Wr.Dec<Co.Rgb>}:
   match c:
     case Co.Rgb{+r, +g, +b}:
@@ -168,7 +149,6 @@ def ce.rgb_rt(c: Co.Rgb, +rest: String, +h: {Color.co_fits_rgb(c) == True{} : Bo
       %ce.ch_rt(b, rest, hb) : {Wr.Got{Co.Rgb{r, g, b}, rest} == FCo.get_rgb.b(r, g, _) : Wr.Dec<Co.Rgb>}
       {==}
 
-# the colors after the first read back, the first one being c
 def ce.rgbs_rt(t: List<&2, Co.Rgb>, +c: Co.Rgb, +rest: String, +h: {Color.co_fits_rgbs(c <> t) == True{} : Bool}) -> {Wr.Got{c <> t, rest} == FCo.get_rgbs.go(List.length(&2, Co.Rgb, t), FCo.get_rgb(Color.co_spell_rgb(c, Color.co_spell_rgbs.items(t, rest)))) : Wr.Dec<List<&2, Co.Rgb>>}:
   match t:
     case Nil{}:
@@ -182,7 +162,6 @@ def ce.rgbs_rt(t: List<&2, Co.Rgb>, +c: Co.Rgb, +rest: String, +h: {Color.co_fit
       %ce.rgbs_rt(u, x, rest, ht) : {Wr.Got{c <> x <> u, rest} == FCo.get_rgbs.cons(c, _) : Wr.Dec<List<&2, Co.Rgb>>}
       {==}
 
-# a list of colors the laws spell reads back, whatever follows it
 def ce.list_rt(cs: List<&2, Co.Rgb>, +rest: String, hl: {LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)) == True{} : Bool}, h: {Color.co_fits_rgbs(cs) == True{} : Bool}) -> {Wr.Got{cs, rest} == FCo.get_rgbs(Wr.get_nat(Color.co_spell_rgbs(cs, rest))) : Wr.Dec<List<&2, Co.Rgb>>}:
   match cs:
     case Nil{}:
@@ -190,9 +169,6 @@ def ce.list_rt(cs: List<&2, Co.Rgb>, +rest: String, hl: {LawsBase.wire_fits(List
     case +c <> +t:
       %LWire.pc.nat(1n+List.length(&2, Co.Rgb, t), Color.co_spell_rgb(c, Color.co_spell_rgbs.items(t, rest)), hl) : {Wr.Got{c <> t, rest} == FCo.get_rgbs(_) : Wr.Dec<List<&2, Co.Rgb>>}
       ce.rgbs_rt(t, c, rest, h)
-
-# Writers
-# -------
 
 def ce.idxs(cs: List<&2, Co.Rgb>, -rest: String) -> {FCo.put_idxs.items(cs, rest) == Color.co_spell_idxs(cs, rest) : String}:
   match cs:

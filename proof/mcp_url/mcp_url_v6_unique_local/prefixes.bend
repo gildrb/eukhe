@@ -1,6 +1,3 @@
-# Both high bytes of fc00::/7 admit the same low bytes. For each low
-# byte, check the two concrete words with the suffix left symbolic.
-
 import Base
 import ../../../bend/mcp_url.bend as Mu
 import ../../../laws/mcp_url.bend as McpUrl

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tui_roles_resolve
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
@@ -26,9 +24,6 @@ def pu.and_r(+a: Bool, +b: Bool, +h: {Bool.and(a, b) == True{} : Bool}) -> {b ==
     case False{}:
       LLogicLogic.absurd({b == True{} : Bool}, h)
 
-# The roles
-# ---------
-
 def pu.fill_len(+cols: List<&2, TFile.Ent>, +bg: Co.Rgb, +ts: List<&2, U32>) -> {List.length(&2, Maybe<&2, TFile.Val>, TPalette.fill.map(cols, bg, ts)) == List.length(&2, U32, ts) : Nat}:
   match ts:
     case Nil{}:
@@ -44,7 +39,6 @@ def pu.all_lt(rs: List<&2, Nat>, +n: Nat) -> Bool:
     case Con{r, rest}:
       Bool.and(Nat.is_lt(r, n), pu.all_lt(rest, n))
 
-# a complete palette has a value at every index below its length
 def pu.get_found(+p: List<&2, Maybe<&2, TFile.Val>>, +r: Nat, +hc: {TPalette.complete(p) == True{} : Bool}, +hl: {Nat.is_lt(r, List.length(&2, Maybe<&2, TFile.Val>, p)) == True{} : Bool})
   -> {TC.found(TFile.Val, List.get(&2, Maybe<&2, TFile.Val>, p, r)) == True{} : Bool}:
   match p r:

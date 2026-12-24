@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW catalog_union_ffi_request_round_trip
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../bend/ffi_catalog_union.bend as FCu
@@ -9,9 +7,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
-
-# catalog_union
-# -------------
 
 def fe.opt_rt(m: Maybe<&2, Nat>) -> {m == FCu.opt.of(FCu.opt(m)) : Maybe<&2, Nat>}:
   match m:

@@ -121,7 +121,6 @@ async fn logs_in_with_the_device_authorization_flow() {
       expires_in_seconds: Some(600.0),
     }]
   );
-  // waitBeforeFirstPoll: first poll happens after the 5s interval.
   assert_eq!(
     *poll_times.lock().unwrap_or_else(PoisonError::into_inner),
     vec![5000, 10_000]
@@ -257,7 +256,6 @@ async fn refreshes_tokens_and_returns_a_bearer_header_for_requests() {
 
 #[tokio::test(start_paused = true)]
 async fn retries_refresh_on_429_and_fails_unauthorized_on_invalid_grant() {
-  // 429 once, then success.
   let calls = Arc::new(Mutex::new(0));
   let count = Arc::clone(&calls);
   let guard = install(move |_| {
@@ -285,7 +283,6 @@ async fn retries_refresh_on_429_and_fails_unauthorized_on_invalid_grant() {
   assert_eq!(*calls.lock().unwrap_or_else(PoisonError::into_inner), 2);
   drop(guard);
 
-  // invalid_grant is not retried.
   let _guard = install(|_| {
     Ok(FetchResponse::json_response(
       &json!({ "error": "invalid_grant" }),

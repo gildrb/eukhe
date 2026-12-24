@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW progress_terms_exact
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

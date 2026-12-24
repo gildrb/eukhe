@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW rows_entry_left_over: the request reads back
-# (as in rows_entry_answers) up to the rest, which is not empty
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr

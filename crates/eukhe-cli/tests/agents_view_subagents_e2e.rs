@@ -26,8 +26,6 @@ mod legacy_fixture;
 
 use legacy_fixture::write_fixture;
 
-/// The first frame showing `marker` (the state before the plan's later
-/// keystrokes mutate it).
 fn first_frame_of(frames: &[String], marker: &str) -> String {
   frames
     .iter()
@@ -41,7 +39,6 @@ fn first_frame_of(frames: &[String], marker: &str) -> String {
     .clone()
 }
 
-/// The last frame showing `marker`.
 fn frame_of(frames: &[String], marker: &str) -> String {
   frames
     .iter()
@@ -118,8 +115,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     &[("dig deeper", "nested work complete")],
   );
 
-  // View run 1: the collapsed parent carries its `N subagents` summary
-  // row; alt+right expands it; the child row opens its transcript.
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2_000 },
@@ -159,8 +154,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     "the grandchild stays hidden until the child expands:\n{expanded}"
   );
 
-  // The drill-in opened the child's session file, carrying the ancestor
-  // chain for the return re-expansion and the child's depth for its tray.
   assert_eq!(
     view.selection,
     Some(SessionSelection::Resume(child_path.clone())),
@@ -304,11 +297,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
   drop(supervisor);
 }
 
-/// User-keybinding verifier for the standalone agents view (the #184
-/// follow-up): a `keybindings.json` fixture rebinding the view's open
-/// action (`app.agents.open` right -> ctrl+g) drives the whole surface —
-/// the hint row renders the OVERRIDE key, the override key opens the
-/// selection, and the default key no longer does.
 #[tokio::test]
 async fn agents_view_fires_user_keybindings_from_settings() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -330,8 +318,6 @@ async fn agents_view_fires_user_keybindings_from_settings() {
     &[("hello", "ok")],
   );
 
-  // Run 1: the override opens the selection; the hint row renders it
-  // (TS `renderHints` keyText slots).
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2_000 },
@@ -362,8 +348,6 @@ async fn agents_view_fires_user_keybindings_from_settings() {
     "the default open hint is gone after the override:\n{hints}"
   );
 
-  // Run 2: the default key is inert — a plan pressing it ends without
-  // an open.
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2_000 },

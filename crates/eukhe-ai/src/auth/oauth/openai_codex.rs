@@ -378,7 +378,6 @@ async fn login_openai_codex(
       .as_deref()
       .unwrap_or("pi"),
   )?;
-  // Port 1455 is shared with the Codex CLI; when it is taken, fall back to the pasted redirect URL.
   let callback = start_oauth_callback_server(OAuthCallbackServerOptions {
     provider_name: "OpenAI".to_owned(),
     host: callback_host(),
@@ -435,7 +434,6 @@ async fn login_openai_codex(
   result
 }
 
-/// Refresh `OpenAI` Codex OAuth token.
 async fn refresh_openai_codex_token(
   refresh_token: &str,
   signal: &AbortSignal,
@@ -494,7 +492,6 @@ impl OAuthAuth for OpenAICodexOAuth {
   }
 }
 
-/// The `OpenAI` Codex (`ChatGPT` Plus/Pro) OAuth flow (`openaiCodexOAuth`).
 #[must_use]
 pub fn openai_codex_oauth() -> Arc<dyn OAuthAuth> {
   shared(OpenAICodexOAuth)

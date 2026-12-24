@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_plain_usage
-#
-# PROOF: as gateway_commands_plain; with a word after it the code's table refuses the arguments and answers the usage line, for each k of the nine.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

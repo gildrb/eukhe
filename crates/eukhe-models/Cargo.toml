@@ -9,7 +9,6 @@ description = "Built-in model catalog: the union of the bundled snapshot and the
 [dependencies]
 eukhe-ai = { path = "../eukhe-ai" }
 eukhe-types = { path = "../eukhe-types" }
-# The catalog union runs as the compiled Bend core (bend/ffi_catalog_union.bend).
 eukhe-bend.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }

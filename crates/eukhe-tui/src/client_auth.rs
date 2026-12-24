@@ -1,29 +1,14 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-/// The boxed-future shape of [`ClientAuthCommands`] methods (the same
-/// contract the eukhe-core login UI uses for dyn dispatch across crates).
 pub type AuthFuture = Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>>;
 
-/// `/mcp login` and `/mcp logout`, implemented by the composition root.
 pub trait ClientAuthCommands: Send + Sync {
-  /// Run one interactive MCP OAuth login (browser plus paste fallback)
-  /// against the inline auth panel (the flow's progress, URL block,
-  /// and prompts render there). Resolves with the status line to show
-  /// (TS: `Connected <name>.`) or the error to surface.
   fn login(&self, server: &str, panel: crate::auth_panel::AuthPanelHandle) -> AuthFuture;
-  /// The inline paste panel's client surface: prompt (masked, TS
-  /// `McpTokenPastePanelComponent`) for one pasted static token, store
-  /// it bound to the service endpoint, and verify. Resolves with the
-  /// status line (TS: `Connected <name>.`).
   fn paste_token(&self, server: &str, panel: crate::auth_panel::AuthPanelHandle) -> AuthFuture;
-  /// Remove a stored MCP credential. Resolves with the status line
-  /// (TS: `<name> is not connected.` / `Disconnected <name>.`).
   fn logout(&self, server: &str) -> AuthFuture;
 }
 
-/// The handle the interactive options carry (a manual `Debug`: the hook
-/// is opaque to the options printer).
 #[derive(Clone)]
 pub struct ClientAuthCommandsHandle(pub Arc<dyn ClientAuthCommands>);
 
@@ -33,12 +18,6 @@ impl std::fmt::Debug for ClientAuthCommandsHandle {
   }
 }
 
-/// Run `/mcp login` / `/mcp paste` / `/mcp logout` against the hook and
-/// return the note line to show (status, surfaced error, or the TS usage
-/// wording). Argument shapes and wording follow the TS interactive
-/// client's `handleMcpCommand` login/logout branches. The login and paste
-/// flows drive the inline auth `panel` (the TUI mounts it before spawning
-/// the flow).
 pub async fn run_mcp_auth_command(
   auth: &dyn ClientAuthCommands,
   args: &str,
@@ -78,14 +57,11 @@ mod tests {
   use super::*;
   use std::sync::Mutex;
 
-  /// A panel handle over a dead channel: the dispatch tests script the
-  /// hook, so no request ever crosses the channel.
   fn panel() -> crate::auth_panel::AuthPanelHandle {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     crate::auth_panel::AuthPanelHandle::new(tx)
   }
 
-  /// A scripted hook recording the calls it served.
   struct ScriptedAuth {
     log: Arc<Mutex<Vec<(String, String)>>>,
   }
@@ -122,7 +98,6 @@ mod tests {
     }
   }
 
-  /// A hook that fails, to cover the error surfacing.
   struct FailingAuth;
 
   impl ClientAuthCommands for FailingAuth {
@@ -162,7 +137,6 @@ mod tests {
         ("logout".to_string(), "notion".to_string()),
       ]
     );
-    // TS usage wording: missing server, extra args, unknown subcommand.
     assert_eq!(
       run_mcp_auth_command(&auth, "login", panel()).await,
       "Usage: /mcp login <name> (e.g. /mcp login linear)"
@@ -183,7 +157,6 @@ mod tests {
       run_mcp_auth_command(&auth, "add http://x", panel()).await,
       "Usage: /mcp login <name> | /mcp paste <name> | /mcp logout <name>"
     );
-    // Errors surface with their chain.
     assert_eq!(
       run_mcp_auth_command(&FailingAuth, "login nope", panel()).await,
       "Unknown MCP integration: nope"

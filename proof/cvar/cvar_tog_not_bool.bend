@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cvar_tog_not_bool
-# A declared cvar (an undeclared one has no value) the layer allows: the
-# verdict flips the value (LV.tg.allowed), a Nat: not a Bool.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW glob_ignore_last_wins
-#
-# PROOF: with as many codes as texts, the rule list of ps ++ [p] is the
-# rule of (p, c) before the others (GI.ig.irs_snoc); each entry spelled as
-# Rust spells it splits back to its path and kind (GI.ig.split), and the
-# rule decides it as sp_ig_rule, else the rules after it (GI.ig.rule). No
-# rule: every entry is answered not ignored.
-
 import Base
 import ../../bend/glob/queries.bend as GQuery
 import ../../laws/glob.bend as Glob

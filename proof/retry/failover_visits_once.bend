@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW failover_visits_once
-# A switch is the fresh pick, whose provider was not tried, or the return
-# pick, made only once every provider of the chain was tried
-# (LW.fw.split, LW.fw.all_seen).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

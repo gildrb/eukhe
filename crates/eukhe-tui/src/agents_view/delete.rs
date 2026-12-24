@@ -136,8 +136,6 @@ pub(super) fn spawn_delete_dispatch(
         failure(&response.error.as_deref().unwrap_or("the command failed"))
       }
       Ok(response) if !action.effect_happened(&response) => {
-        // The wire ran but changed nothing: the status carries
-        // what the wire said, never the button's hope.
         let summary = no_effect_summary(response.data.as_ref());
         (
           format!("{} did not change anything: {summary}", action.fail_word()),
@@ -177,8 +175,6 @@ impl AgentsViewMode {
 
   pub(super) fn delete_arm_target(&self) -> Option<PendingDelete> {
     let row = self.rows.get(self.selected)?;
-    // Arming tests field presence, not the dispatch's string
-    // conversion. A promoted child still needs its parent's session.
     let session_key = self.armed_session_key(row);
     let eligible = if row.summary.get("rlmChildId").is_some() {
       matches!(row.kind, RowKind::Agent | RowKind::Subagent) && session_key.is_some()
@@ -230,16 +226,12 @@ impl AgentsViewMode {
   pub(super) fn delete_action_for_selected(&self) -> Option<DeleteAction> {
     let row = self.rows.get(self.selected)?;
     let name = row.title.clone();
-    // A promoted direct child (an Agent-kind row carrying rlmChildId)
-    // rides the child arms with its own id.
     let child_id = row
       .summary
       .get("rlmChildId")
       .and_then(Value::as_str)
       .map(str::to_string);
     let active_session_id = row.summary.get("activeSessionId").and_then(Value::as_str);
-    // Subagent rows (and promoted children) target the child through
-    // the parent's live session.
     if let Some(child_id) = child_id {
       if row.kind == RowKind::SubagentSummary {
         return None;
@@ -285,8 +277,6 @@ impl AgentsViewMode {
     deleted_saved_path: Option<String>,
   ) {
     self.set_status_tone(message, tone);
-    // A deleted saved row leaves the catalog by its own path (the
-    // key the daemon deleted), never by the display name.
     if let Some(path) = deleted_saved_path {
       self.deleted_saved_paths.insert(path.clone());
       self.saved.retain(|saved| {

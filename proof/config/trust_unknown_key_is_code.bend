@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW trust_unknown_key_is_code
-# An induction on the table: no rule's path starts with the key's first
-# name, so none is a prefix of the key's path.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

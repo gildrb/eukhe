@@ -1,7 +1,3 @@
-# eukhe: the split of a whole list of pieces (laws/shape/match.bend R6): a split
-# from no place reaches none, the end of a split, a Many's parts followed
-# by more parts, and the steps of Same, the zero-width pieces and Ahead.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
@@ -40,7 +36,6 @@ def shn.end_none(ps: List<&2, S.Piece>) -> {Shape.sp_split.end(ps, None{}) == No
     case p <> t:
       {==}
 
-# a split from no place reaches none
 def shn.none(ws: List<&2, Shape.Part>, ps: List<&2, S.Piece>, +base: Nat) -> {Shape.sp_split(ws, ps, base, None{}) == None{} : Maybe<&2, S.St>}:
   match ws:
     case Nil{}:
@@ -91,7 +86,6 @@ def shn.none(ws: List<&2, Shape.Part>, ps: List<&2, S.Piece>, +base: Nat) -> {Sh
                 case S.End{}:
                   shn.none(wt, t, base)
 
-# a split some place reaches came from some place
 def shn.bind(-G: Type, +wt: List<&2, Shape.Part>, +t: List<&2, S.Piece>, +b: Nat, m: Maybe<&2, S.St>, -r: S.St, h: {Shape.sp_split(wt, t, b, m) == Some{r} : Maybe<&2, S.St>}, k: @z: S.St -> {m == Some{z} : Maybe<&2, S.St>} -> {Shape.sp_split(wt, t, b, Some{z}) == Some{r} : Maybe<&2, S.St>} -> G) -> G:
   match m:
     case None{}:
@@ -99,7 +93,6 @@ def shn.bind(-G: Type, +wt: List<&2, Shape.Part>, +t: List<&2, S.Piece>, +b: Nat
     case Some{+z}:
       k(z, {==}, h)
 
-# a split of no pieces is no parts
 def shn.end_ws(ws: List<&2, Shape.Part>, -b: Nat, -m: Maybe<&2, S.St>, -x: S.St, h: {Shape.sp_split(ws, Nil{}, b, m) == Some{x} : Maybe<&2, S.St>}) -> {ws == Nil{} : List<&2, Shape.Part>}:
   match ws:
     case Nil{}:
@@ -118,8 +111,6 @@ def shn.end_m(ws: List<&2, Shape.Part>, -b: Nat, -m: Maybe<&2, S.St>, -x: S.St, 
         case Shape.Part{took, u, wi}:
           LP.shp.none_some({m == Some{x} : Maybe<&2, S.St>}, x, h)
 
-# a Many's parts, then more parts: the more parts go on from where the
-# Many's parts end
 def shn.many_app(ws1: List<&2, Shape.Part>, +i: List<&2, S.Piece>, +min: Nat, +t: List<&2, S.Piece>, +base: Nat, +m: Maybe<&2, S.St>, -x: S.St, +ws2: List<&2, Shape.Part>, +h: {Shape.sp_split(ws1, [S.Many{i, min}], base, m) == Some{x} : Maybe<&2, S.St>}) -> {Shape.sp_split(List.append(&2, Shape.Part, ws1, ws2), S.Many{i, min} <> t, base, m) == Shape.sp_split(ws2, t, Nat.add(base, Shape.sp_ncaps(i)), Some{x}) : Maybe<&2, S.St>}:
   match ws1:
     case Nil{}:
@@ -137,9 +128,6 @@ def shn.many_app(ws1: List<&2, Shape.Part>, +i: List<&2, S.Piece>, +min: Nat, +t
               %Equal.sym(Maybe<&2, S.St>, sm, Some{x}, shn.end_m(wt, b2, sm, x, h)) : {Shape.sp_split(ws2, t, b2, _) == Shape.sp_split(ws2, t, b2, Some{x}) : Maybe<&2, S.St>}
               {==}
 
-# Same
-# ----
-
 def shn.same_s(t: Maybe<&2, String>, +s: S.St, -z: S.St, h: Shape.sp_has(z, Shape.sp_same.at(t, s))) -> &u: String -> {Shape.sp_when(Shape.sp_is(t, u), Shape.sp_go_on(u, Some{s})) == Some{z} : Maybe<&2, S.St>}:
   match t:
     case None{}:
@@ -156,16 +144,12 @@ def shn.same_c(t: Maybe<&2, String>, +u: String, +s: S.St, -z: S.St, +h: {Shape.
       %Equal.sym(String, v, u, e) : Shape.sp_has(z, Shape.sp_eat(_, False{}, s))
       LP.shp.head_has(Shape.sp_eat(u, False{}, s), z, LP.shp.when_m(Shape.sp_text_eq(False{}, v, u), Shape.sp_go_on(u, Some{s}), z, h))
 
-# Bound, Begin, End: at most one place
 def shn.one_head(b: Bool, +x: S.St, -z: S.St, h: Shape.sp_has(z, Shape.sp_if(b, [x]))) -> {Shape.sp_head(Shape.sp_if(b, [x])) == Some{z} : Maybe<&2, S.St>}:
   match b:
     case True{}:
       Equal.cong(S.St, Maybe<&2, S.St>, w => Some{w}, x, z, LH.shh.single(z, x, h))
     case False{}:
       match h:
-
-# Ahead
-# -----
 
 def shn.ahead_is(neg: Bool, xs: List<&2, S.St>, +s: S.St, -z: S.St, h: Shape.sp_has(z, Shape.sp_ahead(neg, xs, s))) -> {s == z : S.St}:
   match xs:
@@ -209,9 +193,6 @@ def shn.some_of(r: Maybe<&2, S.St>, -z: S.St, h: {Shape.sp_some(r) == True{} : B
       Logic.absurd(&y: S.St -> {None{} == Some{y} : Maybe<&2, S.St>}, h)
     case Some{+y}:
       (y, {==})
-
-# Many
-# ----
 
 def shn.round_m(+s: S.St, r: Maybe<&2, S.St>, -y: S.St, h: {Shape.sp_part_round(Some{s}, r) == Some{y} : Maybe<&2, S.St>}) -> {r == Some{y} : Maybe<&2, S.St>}:
   match r:

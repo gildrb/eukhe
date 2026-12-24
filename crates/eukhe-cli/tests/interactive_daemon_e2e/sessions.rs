@@ -1,7 +1,5 @@
 use super::*;
 
-/// The empty `prompt`/`prompt_and_wait` input payload (no content, images, or
-/// admission): every optional field stays absent on the wire.
 fn empty_prompt_input() -> eukhe_types::daemon::PromptInput {
   eukhe_types::daemon::PromptInput {
     content: None,
@@ -20,10 +18,6 @@ fn empty_prompt_input() -> eukhe_types::daemon::PromptInput {
   }
 }
 
-/// Create a live session over the daemon wire and settle one scripted turn
-/// in it, so the session ends IDLE with a durable transcript and no owner
-/// client (the "settled session a `eukhe --resume <id>` attach
-/// opens" fixture).
 async fn create_idle_session_with_settled_turn(
   socket: &Path,
   script_path: &Path,
@@ -50,13 +44,6 @@ async fn create_idle_session_with_settled_turn(
   session
 }
 
-/// The attach-render regression (the blank-pane bug class from the live
-/// dogfood): attaching to an IDLE settled session must paint the settled
-/// transcript from the attach snapshot alone — no key, submit, or resize
-/// input. TS `renderInitialMessages` ends in `requestRender` after the
-/// session load; the Rust equivalent is `rebuild_view`'s dirty flag, and
-/// this verifier pins that path (the run's only step is a settle window,
-/// so any frame below comes from the attach's own render scheduling).
 #[tokio::test]
 async fn tui_attach_to_idle_session_renders_without_input() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -108,15 +95,8 @@ async fn tui_attach_to_idle_session_renders_without_input() {
   drop(supervisor);
 }
 
-/// The Anthropic subscription ban-risk warning's detection text: the fake
-/// auth resolves it for the e2e (the product text the login-completed arm
-/// draws is the `ANTHROPIC_SUBSCRIPTION_AUTH_WARNING` constant; the two
-/// stay distinguishable).
 const E2E_SUBSCRIPTION_WARNING: &str = "E2E anthropic subscription ban-risk warning";
 
-/// The e2e's fake auth surface: the credential-detection arm resolves a
-/// subscription warning (the product's `getAnthropicSubscriptionAuthWarning`
-/// seam — a stored OAuth credential answers the warning text).
 struct E2ESubscriptionAuth;
 
 impl eukhe_tui::provider_auth::ProviderAuthCommands for E2ESubscriptionAuth {
@@ -161,8 +141,6 @@ impl eukhe_tui::provider_auth::ProviderAuthCommands for E2ESubscriptionAuth {
   }
 }
 
-/// The interactive options for a session on an Anthropic model with the
-/// fake subscription credential surface (the detection arm's two inputs).
 fn subscription_options(
   supervisor: &Supervisor,
   dir: &Path,
@@ -184,15 +162,6 @@ fn subscription_options(
   options
 }
 
-/// The Anthropic subscription warning fires once per session LIFECYCLE,
-/// not on every open (operator directive 2026-09-29): a new session on an
-/// Anthropic subscription credential draws the ban-risk warning once and
-/// marks the session's persisted gate with the daemon — the marker row is
-/// durable in the session file and `get_state` serves it — and a FRESH
-/// TUI process attaching to that session draws NO warning: the reattach
-/// reads the gate. This is the end-to-end composition of the client gate
-/// and the daemon's marker (the supervisor routes the new
-/// `mark_anthropic_warning_shown` frame to the worker).
 #[tokio::test]
 async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silently() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -201,7 +170,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // Run one: the fresh session warns once and marks the gate.
   let options = subscription_options(
     &supervisor,
     dir.path(),
@@ -253,8 +221,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
     "the daemon serves the open gate: {state}"
   );
 
-  // Run two: a FRESH TUI process attaches to the same session — the
-  // gate holds, no warning renders anywhere in the run.
   let options = subscription_options(
     &supervisor,
     dir.path(),
@@ -285,17 +251,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
   drop(supervisor);
 }
 
-/// Regression (the v0.10.67 harness: tui/startup-pong, slash/tree,
-/// cli/rpc): in the first session of an install without the Python
-/// kernel the open wrote a `kernel_unavailable` row into the session, so
-/// the new session was not empty: the start banner (version, model, cwd)
-/// was gone, `/tree` opened an empty panel instead of saying "No entries
-/// in session", and the state counted one message. The kernel's absence
-/// is a notification of the interactive client (the Python warning goes
-/// to the UI's startup notifications), shown
-/// once per install state: the first TUI shows it beside the banner and
-/// the session stays empty; a second TUI on a second session of the same
-/// install shows nothing.
 #[tokio::test]
 async fn tui_kernel_unavailable_is_a_notification_shown_once_and_no_session_entry() {
   const NOTICE: &str = "Warning: The Python kernel";
@@ -305,11 +260,7 @@ async fn tui_kernel_unavailable_is_a_notification_shown_once_and_no_session_entr
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The client keeps the notification's marker in the agent dir the
-  // daemon serves.
   std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
-  // No interpreter override, no fetched Python and offline: the kernel
-  // cannot start.
   let no_kernel = dir.path().join("no-kernel");
   let supervisor = spawn_supervisor_with(dir.path(), |command| {
     command
@@ -328,7 +279,6 @@ async fn tui_kernel_unavailable_is_a_notification_shown_once_and_no_session_entr
     timeout_ms: 15_000,
   };
 
-  // Run one: the first session of the install.
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![wait(NOTICE), tree(), wait(EMPTY_TREE)],
     width: 100,
@@ -373,7 +323,6 @@ async fn tui_kernel_unavailable_is_a_notification_shown_once_and_no_session_entr
     "the session stores no kernel-unavailable row"
   );
 
-  // Run two: a second session of the same install, a new TUI.
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![tree(), wait(EMPTY_TREE)],
     width: 100,
@@ -395,12 +344,6 @@ async fn tui_kernel_unavailable_is_a_notification_shown_once_and_no_session_entr
   drop(supervisor);
 }
 
-/// The idle-session event repaint regression: a daemon event that lands on
-/// an attached, idle TUI (a `session_info_changed` rename from a second
-/// wire client) must repaint the frame on its own — TS `handleEvent`'s
-/// `session_info_changed` arm ends in `requestRender`. No key or resize
-/// ever reaches the run; the renamed tray label only appears when the
-/// event's render scheduling works.
 #[tokio::test]
 async fn tui_idle_session_event_repaints_without_input() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -460,13 +403,6 @@ async fn tui_idle_session_event_repaints_without_input() {
   drop(supervisor);
 }
 
-/// The bare-launch safety regression (the P6 continue-recent trap): a plain
-/// `eukhe` interactive run (no session flags) must open a FRESH
-/// session even when a newer saved session exists for the cwd — the saved
-/// file's content is never reopened, appended, or resumed blindly. A bare
-/// launch that resumed the newest session would resurrect whatever that
-/// session is (on a shared session dir: an orchestrator's context and its
-/// scheduled jobs).
 #[tokio::test]
 async fn tui_bare_launch_opens_a_fresh_session_when_a_newer_saved_one_exists_for_the_cwd() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -483,8 +419,6 @@ async fn tui_bare_launch_opens_a_fresh_session_when_a_newer_saved_one_exists_for
     );
   std::fs::write(&poisoned_path, &poisoned_bytes).expect("write poisoned session");
 
-  // The bare launch's scripted turn: the TUI creates a fresh session and
-  // submits the first prompt to it.
   let script = serde_json::json!({ "responses": [
         { "text": "fresh session reply" },
     ] });
@@ -503,8 +437,6 @@ async fn tui_bare_launch_opens_a_fresh_session_when_a_newer_saved_one_exists_for
     .await
     .expect("interactive run");
 
-  // The fresh session ran the turn; the poisoned session was never the
-  // opened one.
   let rendered = outcome.frames.join("\n");
   assert!(
     rendered.contains("fresh session reply"),
@@ -518,14 +450,11 @@ async fn tui_bare_launch_opens_a_fresh_session_when_a_newer_saved_one_exists_for
     !poisoned_id.starts_with(&outcome.session_id),
     "the fresh session has its own id"
   );
-  // The saved file is byte-identical: no reopen, no append, no resume.
   let after = std::fs::read_to_string(&poisoned_path).expect("read poisoned session back");
   assert_eq!(
     after, poisoned_bytes,
     "the bare launch never wrote to the saved session file"
   );
-  // A fresh session storage appeared next to it (the saved file was
-  // never imported).
   let storages = session_dirs(&session_dir);
   assert_eq!(
     storages.len(),
@@ -544,14 +473,6 @@ async fn tui_bare_launch_opens_a_fresh_session_when_a_newer_saved_one_exists_for
   drop(supervisor);
 }
 
-/// The backgrounded submit keeps the WIRE in submit order (the ordered
-/// submit worker): two back-to-back submissions — the first starting its
-/// turn, the second arriving while the first's round trip is still in
-/// flight — reach the daemon in submit order, so the session transcript
-/// holds the first prompt before the second and both scripted
-/// turns render. A per-submit task would schedule the two wire writes
-/// independently; the ordered channel pins the order the blocked loop
-/// and TS's single-threaded event loop guaranteed.
 #[tokio::test]
 async fn tui_two_back_to_back_submits_reach_the_daemon_in_order() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -623,8 +544,6 @@ async fn tui_two_back_to_back_submits_reach_the_daemon_in_order() {
     rendered.contains("second scripted reply"),
     "the queued second turn rendered:\n{rendered}"
   );
-  // The daemon received the two prompts in submit order: the session's
-  // transcript holds "first submit" before "second submit".
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session storage: {storages:?}");
   let texts = read_transcript(&storages[0]).message_texts();
@@ -641,13 +560,6 @@ async fn tui_two_back_to_back_submits_reach_the_daemon_in_order() {
   drop(supervisor);
 }
 
-/// A submit that outlived its session (the backgrounded round trip
-/// straddled a `/switch`): the outcome stays SILENT on the newly mounted
-/// session — no turn bookkeeping, no loader, no error row, no draft
-/// clobber — while the daemon still ran the submitted turn for the
-/// switched-away session (TS's staleness guard: a superseded submit's
-/// success never touches the new session; interactive-mode.ts guards
-/// the catch on `promptStashSessionId`/`inputSubmissionGeneration`).
 #[tokio::test]
 async fn tui_submit_outlived_by_switch_stays_silent_on_the_new_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -767,13 +679,6 @@ async fn tui_submit_outlived_by_switch_stays_silent_on_the_new_session() {
   );
 }
 
-/// A headless run whose plan completes while the submitted turn is still
-/// settling: the driver drops its input sender after `HeadlessDone`, and a
-/// closed `ui_rx` is select-ready forever. The loop must park the closed arm
-/// (the run's exit gate waits on the turn's events) — an unparked
-/// always-ready arm hot-spins the select and starves the very turn events the
-/// gate needs (the outlived-submit stall), while the pending streamed reply
-/// still lands and the run ends on its own.
 #[tokio::test]
 async fn tui_headless_done_with_a_turn_settling_parks_the_closed_input_channel() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -782,8 +687,6 @@ async fn tui_headless_done_with_a_turn_settling_parks_the_closed_input_channel()
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The reply lands well after the plan's only step, so `HeadlessDone`
-  // arrives while the turn is provably still active.
   let script = serde_json::json!({ "responses": [
         { "text": "slow scripted reply", "delayMs": 400 },
     ] });
@@ -825,8 +728,6 @@ async fn tui_headless_done_with_a_turn_settling_parks_the_closed_input_channel()
     daemon_launcher: None,
     restart: None,
   };
-  // No trailing WaitIdle: the plan ends at the submit, and the run's
-  // exit gate must hold on its own until the turn settles.
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
       "hello there".to_string(),
@@ -856,13 +757,6 @@ async fn tui_headless_done_with_a_turn_settling_parks_the_closed_input_channel()
   drop(supervisor);
 }
 
-/// A refused submit restores the draft through the backgrounded outcome:
-/// killing the session's worker (and removing its storage, so neither the
-/// re-attach nor the durable-id rebind can resurrect it) makes the
-/// prompt's round trip settle as a
-/// refusal, and the outcome folds back as the `⚠ Error` row plus the
-/// draft back in the editor (TS `onSubmit`'s catch: showError + the
-/// restore/retain ladder) — the turn never ran.
 #[tokio::test]
 async fn tui_refused_submit_restores_the_draft_after_the_round_trip() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -1014,13 +908,6 @@ async fn tui_refused_submit_restores_the_draft_after_the_round_trip() {
   drop(supervisor);
 }
 
-/// `/new` typed with its menu open, then Enter: a frame with the
-/// submitted `/new` cleared and its menu closed paints before the fresh
-/// session starts (TS clears the submitted text and renders while
-/// `handleClearCommand` awaits) -- the menu never stays on screen for the
-/// length of the create and attach. The documented arguments
-/// (`/new [--name "session name" --] [prompt]`) name the next fresh
-/// session and send its first prompt in it.
 #[tokio::test]
 async fn tui_new_paints_the_cleared_prompt_then_starts_a_named_session_with_its_prompt() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -1038,7 +925,6 @@ async fn tui_new_paints_the_cleared_prompt_then_starts_a_named_session_with_its_
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Type("/new".to_string()),
-      // The menu opens before Enter, as after a real user's pause.
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       wait_render("Start a new session"),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),

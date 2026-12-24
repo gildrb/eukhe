@@ -90,16 +90,12 @@ fn keys_edit_the_scope() {
       "openai-codex/gpt-6-sol"
     ]))
   );
-  // The provider key on a row of a provider not wholly enabled
-  // enables it, appended in catalog order.
   assert_eq!(
     selector.handle_key("ctrl+p", &kb()),
     ScopedModelsAction::Changed(Scope::All)
   );
   selector.handle_key("ctrl+x", &kb());
   assert_eq!(selector.scope(), &Scope::Only(Vec::new()));
-  // Select the codex row (the third listed) and enable it, then
-  // Haiku; move Haiku first.
   selector.handle_key("down", &kb());
   selector.handle_key("down", &kb());
   selector.handle_key("enter", &kb());

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW flag_needs_logged: the code's walk finds a run
-# exactly when a logged row has its id (FL.fl.found)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/line.bend as ArL

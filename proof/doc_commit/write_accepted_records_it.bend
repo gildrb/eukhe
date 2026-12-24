@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW write_accepted_records_it
-#
-# PROOF: a write that wrote took the seen arm: the disk holds the new content and the seen versions are saw, which on digests is the shipped seen list (dcl.seen_dg).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit

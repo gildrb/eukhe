@@ -1,14 +1,7 @@
-# eukhe: the proof of LAW roster_step_spec
-# A quit's drop is the spec's (by induction on the dynamic tools, with
-# the head test as a parameter); every other event computes to the same
-# session.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 
-# the head y of the dynamic tools, with test h: the drop keeps it as the
-# spec does
 def prs.keep(h: Bool, y: Nat, +rest: List<&2, Nat>, +t: Nat, ih: {Tl.drop(rest, t) == Tools.tr_drop(rest, t) : List<&2, Nat>}) -> {Tl.drop.go(y <> rest, t, h) == Tools.tr_keep(h, y, Tools.tr_drop(rest, t)) : List<&2, Nat>}:
   match h:
     case True{}:

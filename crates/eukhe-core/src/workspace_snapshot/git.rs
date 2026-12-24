@@ -3,33 +3,22 @@ use std::path::{Path, PathBuf};
 
 use super::SnapshotError;
 
-/// Hard cap on `git status` output kept in memory. Past it the snapshot
-/// aborts rather than silently truncating the capture set; the entry limit
-/// normally trips first.
 const MAX_STATUS_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 
-/// Cap on captured git stderr (diagnostic text only).
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
-/// The submodule gitlink mode: a reference to a nested commit rather than
-/// a file whose content can be captured.
 const GITLINK_MODE: &str = "160000";
 
-/// One `git status --porcelain=v2` record a snapshot cares about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StatusEntry {
-  /// A tracked path with changes staged, unstaged, or both (`1`
-  /// records), or an unmerged conflict path (`u` records). `gitlink`
-  /// marks a submodule reference (mode `160000` in the index or the
-  /// worktree), whose content is never captured.
   Tracked {
     path: String,
     xy: String,
     gitlink: bool,
   },
-  /// A nonignored untracked path (`?` records). Paths ending in `/` are
-  /// directories git declined to recurse into (nested repositories).
-  Untracked { path: String },
+  Untracked {
+    path: String,
+  },
 }
 
 impl StatusEntry {
@@ -40,16 +29,12 @@ impl StatusEntry {
   }
 }
 
-/// The parsed status: the HEAD commit (absent on an unborn branch) and the
-/// delta entries, sorted by path.
 #[derive(Clone, Debug)]
 pub(crate) struct GitStatus {
   pub(crate) head_commit: Option<String>,
   pub(crate) entries: Vec<StatusEntry>,
 }
 
-/// Resolve `dir` to the root of the git worktree it sits in; porcelain
-/// paths are relative to that root, so it is the base for every read.
 pub(crate) async fn resolve_worktree_root(
   dir: &Path,
   timeout_ms: u64,
@@ -69,8 +54,6 @@ pub(crate) async fn resolve_worktree_root(
   Ok(PathBuf::from(top))
 }
 
-/// Read the worktree delta with one `git status --porcelain=v2` run
-/// (NUL-separated, no rename detection, all untracked files enumerated).
 pub(crate) async fn read_worktree_status(
   root: &Path,
   timeout_ms: u64,
@@ -92,20 +75,6 @@ pub(crate) async fn read_worktree_status(
   parse_status(&output)
 }
 
-/// Run one git command, capturing stdout (bounded) and failing with a
-/// classified [`SnapshotError`] on a non-zero exit or a timeout.
-///
-/// The pipes are drained concurrently with the wait: a child that writes
-/// more than the OS pipe capacity would otherwise block forever on write
-/// (the status output of a large untracked tree easily exceeds it), so
-/// the drain futures, the wait, and one shared deadline race together.
-/// The git child commands' environment: git-discovery variables inherited
-/// from the caller would redirect every command to a different repository
-/// or index than `cwd` (`GIT_DIR`/`GIT_WORK_TREE` select the tree the manifest
-/// claims to describe), so they are scrubbed and the snapshot's git view
-/// is always `cwd`'s own. The children also run under `LC_ALL=C`: a
-/// failure is classified from git's message, which a translated git
-/// (a German `LANG`) would otherwise word in the user's language.
 pub(crate) fn git_command(args: &[&str], cwd: &Path) -> tokio::process::Command {
   const GIT_SELECTION_VARS: [&str; 7] = [
     "GIT_DIR",
@@ -182,9 +151,6 @@ async fn run_git(args: &[&str], cwd: &Path, timeout_ms: u64) -> Result<Vec<u8>, 
   })?
 }
 
-/// Read one output pipe to EOF, keeping at most `cap` bytes; the remainder
-/// is drained so a full pipe never blocks the child. Truncation is
-/// reported so callers can fail instead of acting on partial output.
 async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
   mut pipe: Option<R>,
   cap: usize,
@@ -214,34 +180,15 @@ async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
   (kept, truncated)
 }
 
-/// One entry of HEAD's tree, from `git ls-tree -r`: a path with its mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeadTreeEntry {
   pub(crate) path: String,
-  /// The git mode string (`100644`, `100755`, `120000`, `160000`).
   pub(crate) mode: String,
-  /// A submodule gitlink rather than a file.
   pub(crate) gitlink: bool,
-  /// The index marks the path skip-worktree (a sparse checkout, or
-  /// `update-index --skip-worktree`): `git status` never reports its
-  /// worktree state, so an absent leaf is by design, not a mutation.
   pub(crate) skip_worktree: bool,
-  /// The object id HEAD records for the path (a blob id, or the
-  /// gitlink commit id); the baseline verifies captured bytes against
-  /// it, `git hash-object` equivalent.
   pub(crate) oid: String,
 }
 
-/// Read every path in `commit`'s tree, where `commit` is the object id
-/// the preceding `git status` reported for HEAD. Enumerating that id
-/// (instead of re-resolving `HEAD`) pins the baseline to the commit the
-/// manifest will state: a concurrent commit between the two commands
-/// can no longer pair the old head commit with a newer HEAD's tree, and
-/// a vanished or rewritten object fails `ls-tree` loudly here. The
-/// baseline stages these contents from the (unmodified) worktree, so
-/// this is enumeration only - no history, no object payloads. The
-/// index's skip-worktree bits ride along so the baseline can tell an
-/// absent sparse path from a vanished one.
 pub(crate) async fn read_head_tree(
   root: &Path,
   commit: &str,
@@ -255,8 +202,6 @@ pub(crate) async fn read_head_tree(
   parse_head_tree(&output, &skip_worktree)
 }
 
-/// All three listings use NUL separators. Validate the entire output
-/// before interpreting a record, so encoding errors take precedence.
 fn records<'a>(
   output: &'a [u8],
   command: &str,
@@ -267,8 +212,6 @@ fn records<'a>(
   Ok(text.split('\0').filter(|record| !record.is_empty()))
 }
 
-/// Parse NUL-separated `git ls-tree -r -z` records:
-/// `<mode> <type> <object>\t<path>`.
 fn parse_head_tree(
   output: &[u8],
   skip_worktree: &HashSet<&str>,
@@ -303,21 +246,18 @@ fn parse_head_tree(
   Ok(entries)
 }
 
-/// Parse NUL-separated `git status --porcelain=v2 --branch` output into a
-/// [`GitStatus`]. Records are sorted by path for deterministic capture.
 pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatus, SnapshotError> {
   let mut head_commit = None;
   let mut entries = Vec::new();
   for record in records(output, "status")? {
     if let Some(oid) = record.strip_prefix("# branch.oid ") {
-      // An unborn branch reports "(initial)"; no commit exists yet.
       if oid != "(initial)" {
         head_commit = Some(oid.to_string());
       }
       continue;
     }
     if record.starts_with('#') || record.starts_with("! ") {
-      continue; // Other branch headers and ignored paths.
+      continue;
     }
     if let Some(path) = record.strip_prefix("? ") {
       entries.push(StatusEntry::Untracked {
@@ -340,13 +280,6 @@ pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatus, SnapshotError> {
   })
 }
 
-/// Parse one `1` (changed tracked) or `u` (unmerged conflict) record. The
-/// path is the last field in both, but the field counts differ:
-/// `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>` (nine fields) —
-/// gitlink when the index (`mI`) or worktree (`mW`) mode is `160000`;
-/// `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>` (eleven
-/// fields) — gitlink when the stage-3 (`m3`) or worktree (`mW`) mode is
-/// `160000`.
 fn parse_tracked_record(record: &str) -> Result<StatusEntry, SnapshotError> {
   let malformed = |detail: String| SnapshotError::MalformedStatus {
     detail: format!("malformed status record {record:?}: {detail}"),
@@ -371,8 +304,6 @@ fn parse_tracked_record(record: &str) -> Result<StatusEntry, SnapshotError> {
   if path.is_empty() {
     return Err(malformed("empty path".to_string()));
   }
-  // Field 2 is the submodule state; the mode fields follow, ending at
-  // the worktree mode right before the hash fields.
   let gitlink = fields[gitlink_modes].contains(&GITLINK_MODE);
   Ok(StatusEntry::Tracked {
     path: path.to_string(),

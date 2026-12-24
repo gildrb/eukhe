@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_never_launches_twice
-#
-# PROOF: the invariant LW.ol.inv holds of the first world and after every
-# event of a history in which the world is never asked (LW.ol.run); a
-# world it holds of made at most one launch (LW.ol.outw).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

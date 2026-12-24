@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW catalog_union_ffi_exact
-# The entry reads every input as the spec's reader does and answers the
-# spec's union: the fast union is the model's (union_fast), and the
-# model's lookup, merge, bundled and extra parts are the spec's.
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../bend/ffi_catalog_union.bend as FCu
 import ../../bend/wire.bend as Wr
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./union_fast.bend as PUnionFast
-
-# The union
-# ---------
 
 def cx.pick(b: Bool, -e: CU.Ent, -rest: List<&2, CU.Ent>, -k: Nat, ih: {CU.find(rest, k) == CatalogUnion.cu_sp_find(rest, k) : Maybe<&2, CU.Ent>}) -> {CU.find.go(e <> rest, k, b) == CatalogUnion.cu_sp_pick(b, e, CatalogUnion.cu_sp_find(rest, k)) : Maybe<&2, CU.Ent>}:
   match b:
@@ -95,9 +87,6 @@ def cx.union(+bs: List<&2, CU.Ent>, +cs: List<&2, CU.Ent>) -> {CU.fast(bs, cs) =
   %Equal.sym(List<&2, CU.Ent>, CU.bundled(bs, cs), CatalogUnion.cu_sp_bundled(bs, cs), cx.bundled(bs, cs)) : {List.append(&2, CU.Ent, _, CU.extra(cs, bs)) == CatalogUnion.cu_sp_union(bs, cs) : List<&2, CU.Ent>}
   %Equal.sym(List<&2, CU.Ent>, CU.extra(cs, bs), CatalogUnion.cu_sp_extra(cs, bs), cx.extra(cs, bs)) : {List.append(&2, CU.Ent, CatalogUnion.cu_sp_bundled(bs, cs), _) == CatalogUnion.cu_sp_union(bs, cs) : List<&2, CU.Ent>}
   {==}
-
-# The codec
-# ---------
 
 def cx.opt(m: Maybe<&2, Nat>) -> {FCu.opt(m) == CatalogUnion.cu_sp_opt(m) : Nat}:
   match m:
@@ -196,9 +185,6 @@ def cx.read_b(r: Wr.Dec<List<&2, Nat>>) -> {FCu.get_req.b(r) == CatalogUnion.cu_
       cx.read_c(b, Wr.get_list(~Nat, ~Wr.get_nat, s))
     case Wr.Bad{}:
       {==}
-
-# The entry
-# ---------
 
 def cx.end(b: Bool, q: FCu.Req) -> {FCu.reply(b, q) == CatalogUnion.cu_sp.end(b, q) : String}:
   match b:

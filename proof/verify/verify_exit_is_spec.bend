@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_exit_is_spec
-#
-# PROOF: every check holds exactly when as many are confirmed as there are
-# (LL.vl.holds); then the cases of that and of the run's code (LL.vl.exit).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

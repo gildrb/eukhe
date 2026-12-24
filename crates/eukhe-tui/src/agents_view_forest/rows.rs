@@ -70,8 +70,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
   let hierarchy = row_hierarchy(records, &base, scope_root);
   tally(&mut base, &hierarchy, rollups);
 
-  // A query shows all hits and retained ancestors flat, still carrying
-  // parent identities for drill-in. Otherwise only roots start a tree.
   let flat = records.iter().any(|record| record.search_score.is_some());
   let mut visible: Vec<_> = (0..base.len())
     .filter(|&index| Some(index) != scope_root && (flat || hierarchy.parents[index].is_none()))
@@ -206,8 +204,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     }
     let depth = depth + 1;
     if let Some(trunk) = trunk {
-      // Running children (or those with running descendants) stay
-      // visible in spawn order. A fold closes the tree when present.
       let (mut live, mut settled): (Vec<_>, Vec<_>) = children
         .iter()
         .copied()
@@ -223,7 +219,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
       if matches!(end, BranchEnd::Closes) {
         return;
       }
-      // Sort before summing: the display order also fixes floating-point addition order.
       settled.sort_by(spawn_order);
       let guide = Some(format!("{trunk}{TREE_LAST}"));
       if self.push_summary(row, &settled, depth, guide, rows) {
@@ -238,8 +233,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
         );
       }
     } else if self.push_summary(row, children, depth, None, rows) {
-      // A running descendant makes its whole tree live, so no
-      // running child can be here.
       let mut sorted = children.clone();
       sorted.sort_by(|&a, &b| compare_base(&self.base[a], &self.base[b], self.anchor));
       self.emit_branches(row, sorted, depth, None, BranchEnd::Closes, 0, rows);
@@ -424,8 +417,6 @@ fn spawn_code_rows(
   };
   let mut lines = code.trim_end().split('\n');
   let mut rows: Vec<AgentsViewRow> = Vec::new();
-  // A blank panel line above and below pads the program into a clean
-  // block (TS :1081-1082).
   rows.push(make_row("", "pad-top"));
   for (line_index, line) in lines.by_ref().take(MAX_SPAWN_CODE_LINES).enumerate() {
     rows.push(make_row(line, &line_index.to_string()));
@@ -461,8 +452,6 @@ fn compare_base(a: &BaseRow<'_>, b: &BaseRow<'_>, anchor: Option<&str>) -> std::
       |row: &BaseRow<'_>| crate::agents_view_state::timestamp_ms(get_str(row.summary, field));
     time(b).cmp(&time(a))
   };
-  // Scored hits outrank unscored ancestors. Only unscored rows use
-  // section order; within Running, creation is the first time key.
   let priority = match (a.search_score, b.search_score) {
     (Some(left), Some(right)) => left
       .total_cmp(&right)

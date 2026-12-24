@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW effort_offered_wired
-# A wire entry passes the filter's test, and a level of the ladder that
-# passes it is offered (LA.pe.ladder_kept).
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort

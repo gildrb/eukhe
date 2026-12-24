@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_fill_map_each: induction on the first run
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

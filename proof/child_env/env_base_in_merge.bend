@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW env_base_in_merge
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
@@ -19,7 +17,6 @@ def pce.under_put_in(b: Bool, +h: Env.Var, +r: List<&2, Env.Var>, +v: Env.Var, i
     case False{}:
       Inr{i}
 
-# a member of the base the overlay does not name is in the filtered base
 def pce.under_in(base: List<&2, Env.Var>, +over: List<&2, Env.Var>, +v: Env.Var, i: Env.In(v, base), +free: {Env.named(Env.Var.name(v), over) == False{} : Bool}) -> Env.In(v, Env.under(base, over)):
   match base:
     case Nil{}:

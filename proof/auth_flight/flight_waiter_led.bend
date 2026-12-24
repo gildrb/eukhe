@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW flight_waiter_led
-# Every run keeps the model's invariant (LA.pf.inv_run), whose clause for a
-# waiting caller (LA.pf.Wt) is that its flight landed or is the flight in
-# flight, numbered |landed|; read it as the law's Bool (pw.of).
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight

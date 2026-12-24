@@ -1,45 +1,7 @@
-# ffi_verify: the compiled Bend core's entry for verified completion
-# (bend/verify.bend). Rust `eukhe_bend::rules::verify` calls it through
-# `eukhe_bend::call` from eukhe-core durable/acceptance (every decision of
-# the verifier) and eukhe-cli print_runtime (the exit code of a headless
-# run).
-#
-# Request (crates/eukhe-bend/WIRE.md): a tag, then its fields.
-#   0 act:     who, the act, the acceptance
-#   1 advance: the state now (Nat), the cap of returns in a row (Nat), the
-#              acceptance
-#   2 label:   the state now, the slots (List<Slot>)
-#   3 exit:    the run's own exit code (Nat), the state now, the slots
-#   4 command: the expected exit code (Nat), whether the protected files
-#              are intact (Bool), the evidence
-#   5 until:   the evidence
-#   6 judge:   the judge's answer
-#   7 claims:  held, checked, claimed, ended (four Bools)
-# Who: 0 the owner, 1 the worker, 2 the verifier. An act: 0 assign (the
-# number of checks, a Nat), 1 claim, 2 record (the revision, the index,
-# the verdict, the state it judged). An acceptance: the revision (Nat),
-# the slots (List<Slot>), claimed (Bool), the tries (Nat). A slot: 0 open,
-# 1 judged (the verdict, then the state it judged, a Nat). A verdict: 0
-# confirmed, 1 refuted, 2 broken, 3 unjudged. Evidence: 0 exited (then the
-# code, a Nat), 1 no status, 2 timed out, 3 could not start, 4 cancelled.
-# An answer: 0 yes, 1 no, 2 unreadable, 3 unavailable, 4 stopped.
-# Reply: act: admitted (Bool), then the acceptance; advance: the action (0
-# rest, 1 run then the index, 2 return, 3 end then the label), then the
-# acceptance; label: 0 verified, 1 failed, 2 unverified, 3 passed (checks
-# passed, unconfined); exit: the code (Nat); command, until, judge: the
-# verdict; claims: whether the final answer is a claim (Bool). The label
-# and the advance answer for programs run as V.confined says (never
-# confined: no request yields verified).
-# Any other input (an unknown tag, a malformed field, input left after the
-# request) answers the error form "verify: malformed request", never a
-# default. laws/verify.bend (section entry) states this file's laws. Pure:
-# no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./verify.bend as V
 
-# A request of the entry
 type Req is Data:
   QAct{who: V.Actor, op: V.Op, a: V.Acc}
   QAdvance{now: Nat, cap: Nat, a: V.Acc}
@@ -49,9 +11,6 @@ type Req is Data:
   QUntil{ev: V.Evidence}
   QJudge{ans: V.Answer}
   QClaims{held: Bool, checked: Bool, claimed: Bool, ended: Bool}
-
-# Decoders
-# --------
 
 def get_verdict(r: W.Dec<Nat>) -> W.Dec<V.Verdict>:
   match r:
@@ -97,11 +56,9 @@ def get_slot.tag(r: W.Dec<Nat>) -> W.Dec<V.Slot>:
     case W.Bad{}:
       W.Bad{}
 
-# the slot at the start of s
 def get_slot(s: String) -> W.Dec<V.Slot>:
   get_slot.tag(W.get_nat(s))
 
-# the slots at the start of s
 def get_slots(s: String) -> W.Dec<List<&2, V.Slot>>:
   W.get_list(~V.Slot, ~get_slot, s)
 
@@ -133,7 +90,6 @@ def get_acc.rev(r: W.Dec<Nat>) -> W.Dec<V.Acc>:
     case W.Bad{}:
       W.Bad{}
 
-# the acceptance at the start of s
 def get_acc(s: String) -> W.Dec<V.Acc>:
   get_acc.rev(W.get_nat(s))
 
@@ -387,7 +343,6 @@ def get_req.claims(r: W.Dec<Bool>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request whose tag r read
 def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
   match r:
     case W.Got{t, s}:
@@ -412,9 +367,6 @@ def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
           W.Bad{}
     case W.Bad{}:
       W.Bad{}
-
-# Encoders
-# --------
 
 def put_verdict(v: V.Verdict, rest: String) -> String:
   match v:
@@ -469,7 +421,6 @@ def put_advanced(r: V.Action & V.Acc) -> String:
   (x, a) = r
   put_action(x, put_acc(a, ""))
 
-# the reply of a request: the model's decision, encoded
 def answer(q: Req) -> String:
   match q:
     case QAct{who, op, a}:
@@ -489,9 +440,6 @@ def answer(q: Req) -> String:
     case QClaims{held, checked, claimed, ended}:
       W.put_bool(V.claims(held, checked, claimed, ended), "")
 
-# The entry
-# ---------
-
 def ffi.done(q: Req, end: Bool) -> String:
   match end:
     case True{}:
@@ -506,6 +454,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("verify: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(W.get_nat(input)))

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW tool_surface_reaches_present
-# The tool is an element of the dynamic tools (LATs.ts.elem_at).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tool_surface.bend as ToolSurface

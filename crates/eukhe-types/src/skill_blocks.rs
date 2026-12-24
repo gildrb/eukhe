@@ -1,30 +1,13 @@
-/// A parsed skill block from a user message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedSkillBlock {
-  /// The invoked skill's name (`<skill name="...">`).
   pub name: String,
-  /// The skill file path (`<skill location="...">`).
   pub location: String,
-  /// The block body (the skill content, frontmatter stripped).
   pub content: String,
-  /// The user text that followed the block (`None` when the submission
-  /// carried no arguments).
   pub user_message: Option<String>,
 }
 
-/// The block opener both sides emit byte-identically (TS
-/// `AgentSession._expandSkillCommand`).
 const BLOCK_OPEN: &str = "<skill name=\"";
 
-/// Parse a skill block from message text.
-///
-/// Mirrors the TS `parseSkillBlock` anchored match: the text must BE one
-/// block (`^<skill name="..." location="...">\n[body]\n</skill>`), with an
-/// optional `\n\n`-separated user message after it. Like the TS regex's
-/// non-greedy body group, the body closes at the FIRST `\n</skill>` whose
-/// tail can still satisfy the match (empty, or `\n\n` plus trailing text);
-/// a body containing earlier close tags keeps them. Returns `None` when
-/// the text is not a skill block.
 #[must_use]
 pub fn parse_skill_block(text: &str) -> Option<ParsedSkillBlock> {
   let rest = text.strip_prefix(BLOCK_OPEN)?;
@@ -43,8 +26,6 @@ pub fn parse_skill_block(text: &str) -> Option<ParsedSkillBlock> {
         (!trimmed.is_empty()).then(|| trimmed.to_string())
       }
       _ if tail.is_empty() => None,
-      // This close tag cannot satisfy the anchored match; the TS
-      // regex extends its non-greedy body past it.
       _ => {
         search_from = end + 1;
         continue;
@@ -92,7 +73,6 @@ mod tests {
 
   #[test]
   fn a_whitespace_only_user_message_is_none() {
-    // TS: `match[4]?.trim() || undefined`.
     let text = "<skill name=\"edit\" location=\"/e/SKILL.md\">\nUse it.\n</skill>\n\n   ";
     let parsed = parse_skill_block(text).expect("parses");
     assert_eq!(parsed.user_message, None);
@@ -100,8 +80,6 @@ mod tests {
 
   #[test]
   fn rejects_non_block_text() {
-    // Plain prompts and partial blocks never parse: the TS match is
-    // anchored to the whole text.
     for text in [
       "",
       "hello world",
@@ -110,8 +88,6 @@ mod tests {
       "prefix <skill name=\"x\" location=\"/x\">\nb\n</skill>",
       "<skill name=\"x\" location=\"/x\">\nb\n</skill> trailing",
       "<skill name=\"x\" location=\"/x\">\nb\n</skill>\nsingle-newline tail",
-      // The trailing user-message group needs content: a block
-      // ending with exactly the separator does not match.
       "<skill name=\"x\" location=\"/x\">\nb\n</skill>\n\n",
     ] {
       assert!(parse_skill_block(text).is_none(), "parsed {text:?}");

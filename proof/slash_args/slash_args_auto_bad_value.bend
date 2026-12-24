@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_bad_value
-#
-# PROOF: after the on word the options of the words are read
-# (LAA.saa.on); the option's words read its value first (LAO.sao.one),
-# which R8 refuses: its error, whatever follows (LAO.sao.bad).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../laws/slash_args/model.bend as SlashArgs

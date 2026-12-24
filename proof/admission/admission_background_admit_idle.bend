@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW admission_background_admit_idle
-#
-# PROOF: the newest ticket is the one the admit appends (pat.lasted); it
-# holds a slot only when the model's test holds (pbi.held), whose first
-# two parts say no interactive ticket holds a slot or waits, in the
-# model's counts (pbi.zero), which are the laws' (br.held, br.queued).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

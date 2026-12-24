@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW stream_failure_entry_refuses
-#
-# PROOF: every answer opens with a count, a tag or a string length (never 'E':
-# wire_nat_not_err), or is the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_tags_example
-
 import Base
 import ../../laws/tree.bend as Tree
 

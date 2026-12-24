@@ -7,20 +7,12 @@ use crate::{Line, Span};
 use eukhe_types::acceptance::{AcceptanceLabel, AcceptanceState, CheckVerdict};
 use eukhe_types::budget::BudgetPhase;
 
-/// The widest the path segment's text gets (omp `path.maxLength`).
 const PATH_MAX_WIDTH: usize = 35;
 
-/// The narrowest cut of the speed segment worth showing; with less room
-/// the segment drops.
 const SPEED_MIN_WIDTH: usize = 12;
 
-/// The narrowest cut of the session title worth showing; with less room
-/// the title drops.
 const TITLE_MIN_WIDTH: usize = 8;
 
-/// The status line row for `width` columns: one margin column on each
-/// side, the left segments, and the context usage flush right. The left
-/// side gives way first when the row is short.
 #[must_use]
 pub fn render_status_line(
   state: &ChromeState,
@@ -50,8 +42,6 @@ pub fn render_status_line(
   if let Some(model) = model_segment(state, theme) {
     segments.push(model);
   }
-  // The speed segment sits after the model; it and the session title
-  // are the segments that give way when the row is short (`fit`).
   let speed_at = state.speed.as_ref().map(|speed| {
     segments.push(vec![
       theme.fg(ThemeColor::Muted, speed.text(std::time::Instant::now()))
@@ -80,7 +70,6 @@ pub fn render_status_line(
   if let Some(hit) = state.cache_hit {
     segments.push(vec![theme.fg(ThemeColor::Dim, format!("cache {hit}%"))]);
   }
-  // `limits on` while the principal's limits toggle is on.
   if state.limits_on {
     segments.push(vec![theme.fg(ThemeColor::Dim, "limits on")]);
   }
@@ -143,8 +132,6 @@ pub fn render_status_line(
     }
     left.extend(segment);
   }
-  // The last resort for a row too short even for the fixed segments:
-  // the composed left side cuts at the edge.
   let left = crate::chrome::truncate_spans_to_width(&left, room);
   let mut row: Line = vec![Span::raw(" ")];
   let used = line_width(&left) + line_width(&right);
@@ -156,18 +143,12 @@ pub fn render_status_line(
   row
 }
 
-/// The segments that give way when the row is short, as indexes into
-/// the segment list.
 #[derive(Clone, Copy)]
 struct Yielding {
-  /// The session title.
   title: Option<usize>,
-  /// The generation speed.
   speed: Option<usize>,
 }
 
-/// The columns `segments` take, joined by separators of `separator`
-/// columns.
 fn segments_width(segments: &[Line], separator: usize) -> usize {
   segments
     .iter()
@@ -176,8 +157,6 @@ fn segments_width(segments: &[Line], separator: usize) -> usize {
     + separator * segments.len().saturating_sub(1)
 }
 
-/// Cut the segment at `index` (never below `min` columns) by the
-/// columns the row overflows `room`.
 fn shrink(segments: &mut [Line], index: usize, min: usize, room: usize, separator: usize) {
   let overflow = segments_width(segments, separator).saturating_sub(room);
   let width = line_width(&segments[index]);
@@ -187,12 +166,6 @@ fn shrink(segments: &mut [Line], index: usize, min: usize, room: usize, separato
   }
 }
 
-/// Fit `segments` into `room` columns: the title cuts first (down to
-/// its narrowest cut), then the speed text (down to its narrowest cut),
-/// then the title drops and the speed takes the room that frees -- or
-/// drops too when that is less than its narrowest cut. The model, its
-/// thinking level, the path, the `mem` gauge, the detail label and the
-/// activity never cut here.
 fn fit(segments: &mut Vec<Line>, yielding: Yielding, room: usize, separator: usize) {
   let speed_full = yielding.speed.map(|index| segments[index].clone());
   if let Some(title) = yielding.title {
@@ -222,23 +195,15 @@ fn fit(segments: &mut Vec<Line>, yielding: Yielding, room: usize, separator: usi
   }
 }
 
-/// The acceptance of the session's task as the verification segment
-/// reads it (`state.acceptance`, then each `acceptance_update`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Verification {
-  /// The label of the result on the session's state now.
   pub label: AcceptanceLabel,
-  /// A claim of "done" waits for its verdict.
   pub checking: bool,
-  /// The checks confirmed on the session's state now.
   pub confirmed: usize,
-  /// The checks of the task.
   pub total: usize,
 }
 
 impl Verification {
-  /// The segment's reading of `state`; `None` when the task has no
-  /// checks. A verdict counts only when it judged the state now.
   #[must_use]
   pub fn of(state: &AcceptanceState) -> Option<Self> {
     if state.checks.is_empty() {
@@ -262,10 +227,6 @@ impl Verification {
   }
 }
 
-/// The verification segment: `ok checks passed, unconfined 2/2` green
-/// (`ok verified 2/2` once programs run confined), `x failed 1/2` red,
-/// `checking... 1/2` while a claim waits for its verdict, else
-/// `unverified 0/2`; the count is the checks confirmed on the state now.
 fn verification_segment(verification: Verification, theme: &Theme) -> Line {
   let (tone, label) = if verification.checking {
     (
@@ -300,8 +261,6 @@ fn verification_segment(verification: Verification, theme: &Theme) -> Line {
   )]
 }
 
-/// `[M] <model>`, the service-tier badge, and the thinking level in the
-/// model color (omp `statusLineModel`).
 fn model_segment(state: &ChromeState, theme: &Theme) -> Option<Line> {
   let model = state.model_id.as_ref()?;
   let mut text = format!("[M] {model}");
@@ -320,7 +279,6 @@ fn model_segment(state: &ChromeState, theme: &Theme) -> Option<Line> {
   Some(vec![theme.fg(ThemeColor::Muted, text)])
 }
 
-/// The bracketed thinking-level label (omp's ascii `thinking.*` symbols).
 fn thinking_label(level: &str) -> String {
   use eukhe_types::ai::ModelThinkingLevel;
   let Some(parsed) = ModelThinkingLevel::parse(level) else {
@@ -338,18 +296,11 @@ fn thinking_label(level: &str) -> String {
   .to_string()
 }
 
-/// The directories the path segment shortens against.
 struct PathRoots<'a> {
   home: Option<&'a str>,
   temp: &'a str,
 }
 
-/// The path segment's text (omp `path` with `abbreviate` and
-/// `stripWorkPrefix`): a linked worktree reads `project/worktree` (the
-/// project alone when the branch is named like the worktree); a scratch
-/// directory reads relative to its temp root; any other cwd drops a
-/// `~/Projects` or `/work` prefix and abbreviates the home directory.
-/// Longer text keeps its tail behind a leading `...`.
 fn path_label(cwd: &str, git: Option<&GitPlacement>, roots: &PathRoots) -> String {
   if let Some(worktree) = git.and_then(|git| git.worktree.as_ref()) {
     let label = if git.and_then(|git| git.branch.as_deref()) == Some(worktree.name.as_str()) {
@@ -389,7 +340,6 @@ fn path_label(cwd: &str, git: Option<&GitPlacement>, roots: &PathRoots) -> Strin
   format!("{icon} {}", clamp_path(&path))
 }
 
-/// `path` relative to `root` when it is `root` or inside it.
 fn relative_to<'a>(path: &'a str, root: &str) -> Option<&'a str> {
   let root = root.trim_end_matches('/');
   if root.is_empty() {
@@ -402,7 +352,6 @@ fn relative_to<'a>(path: &'a str, root: &str) -> Option<&'a str> {
   rest.strip_prefix('/')
 }
 
-/// Keep the tail of a path longer than the segment's limit.
 fn clamp_path(path: &str) -> String {
   let chars = path.chars().count();
   if chars <= PATH_MAX_WIDTH {
@@ -413,8 +362,6 @@ fn clamp_path(path: &str) -> String {
   format!("{}{tail}", crate::glyphs::ELLIPSIS)
 }
 
-/// `ctx: <pct>%/<window>` (omp `context_pct`): the label bright, the
-/// usage in the context color, warning and error tones as it fills.
 fn context_segment(context: crate::chrome::ContextUsage, theme: &Theme) -> Line {
   let percent = context.percent();
   let value = if context.context_window == 0 {
@@ -428,11 +375,6 @@ fn context_segment(context: crate::chrome::ContextUsage, theme: &Theme) -> Line 
   ]
 }
 
-/// The tone of each usage band (omp `getContextUsageLevel`): dim below the
-/// first band, then the tone of the highest band reached. The compiled
-/// core decides the band (`bend/tui_color.bend` `band`: the shares 1/2,
-/// 7/10 and 9/10 of the window the daemon serves; an unknown window
-/// reaches none).
 const CONTEXT_TONES: [ThemeColor; 4] = [
   ThemeColor::Dim,
   ThemeColor::Warning,
@@ -440,12 +382,10 @@ const CONTEXT_TONES: [ThemeColor; 4] = [
   ThemeColor::Error,
 ];
 
-/// The usage tone of `tokens` in a `window`-token context.
 fn context_color(tokens: u64, window: u64) -> ThemeColor {
   CONTEXT_TONES[eukhe_bend::rules::tui_color::band(tokens, window)]
 }
 
-/// omp `formatNumber`: 999, 1.5K, 128K, 1M, 2.5M, 1B.
 pub(crate) fn format_count(count: u64) -> String {
   let (scale, unit) = match count {
     0..1_000 => return count.to_string(),
@@ -462,12 +402,6 @@ pub(crate) fn format_count(count: u64) -> String {
   }
 }
 
-/// The live activity segments: the session's loop label first (a paused
-/// loop reads amber), then the groups. A group renders while it counts
-/// something (live subagents, heartbeats, running shells, live factory
-/// or workflow runs). A focused dock renders every group, the selected
-/// one behind the selection band, so the arrows always land on a
-/// visible segment.
 fn activity_segments(dock: &ActivityDock, theme: &Theme) -> Vec<Line> {
   let running = dock.subagents_running_direct + dock.subagents_running_nested;
   let color = |count: usize| {
@@ -493,8 +427,6 @@ fn activity_segments(dock: &ActivityDock, theme: &Theme) -> Vec<Line> {
     let (live, spans) = match group {
       ActivityGroup::Subagents => {
         let mut spans = vec![theme.fg(color(running), plural(running, "subagent", "subagents"))];
-        // Running agents waiting for their provider's admission
-        // slot (`providerMaxInFlight`).
         if dock.subagents_queued > 0 {
           spans.push(theme.fg(ThemeColor::Dim, crate::glyphs::SEP));
           spans.push(theme.fg(
@@ -518,8 +450,6 @@ fn activity_segments(dock: &ActivityDock, theme: &Theme) -> Vec<Line> {
         }
         (dock.heartbeats > 0, spans)
       }
-      // The session's running jobs ride the shells group: a long
-      // detached cell reads `1 job`, never `0 shells`.
       ActivityGroup::Bash => {
         let shells = (dock.bash_running > 0 || dock.jobs_running == 0).then(|| {
           theme.fg(

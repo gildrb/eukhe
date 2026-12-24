@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW staging_entry_errors_example
-
 import Base
 import ../../laws/staging.bend as Staging
 

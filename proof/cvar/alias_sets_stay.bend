@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW alias_sets_stay
-# A list that only sets or toggles is plain (LE.ex.plain); a plain list
-# expands to itself reversed onto the accumulator at any depth
-# (PRB.pv.flat), and fin reverses it back.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as CvarEntry

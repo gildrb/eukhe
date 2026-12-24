@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cron_entry_answers
-# Each request the laws spell reads back field by field (the fact:
-# LCe.crr.fact; a Bool: LCe.crr.bool; a Nat that fits: LWire.pw6.nat), and
-# the entry's answer to the request read is the laws' reply (LAn.cran.answer:
-# each decision is its spec, and the entry's writers write the laws'
-# spelling).
-
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/ffi_cron.bend as FC

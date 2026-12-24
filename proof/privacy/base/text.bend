@@ -1,16 +1,8 @@
-# eukhe: lemmas shared by the proofs of area privacy, section token: the
-# values of one text scrubbed in one step (the map after them keeps every
-# index, scrubbing them again changes nothing), and a text scrubbed and
-# restored piece by piece
-
 import Base
 import ../../../bend/privacy/token.bend as Tk
 import ../../../spec/harness/privacy.bend as S
 import ./token.bend as LTk
 import ./scrub.bend as LSc
-
-# Steps
-# -----
 
 def ptx.vals_m(-t: Tk.Tok, r: Tk.Toks) -> {Tk.Toks.m(Tk.scrub_vals.cons(t, r)) == Tk.Toks.m(r) : Tk.Book}:
   match r:
@@ -42,7 +34,6 @@ def ptx.out_eta(r: Tk.Out) -> {r == Tk.Out{Tk.Out.m(r), Tk.Out.ys(r)} : Tk.Out}:
     case Tk.Out{m, ys}:
       {==}
 
-# the values of one text keep the value of every token the map holds
 def ptx.keep(vs: List<&2, Tk.Val>, +m: Tk.Book, +k: Tk.Class, +i: Nat, +x: String, +h: {Tk.restore_tok(m, k, i) == Some{x} : Maybe<&2, String>}) -> {Tk.restore_tok(Tk.Toks.m(Tk.scrub_vals(vs, m)), k, i) == Some{x} : Maybe<&2, String>}:
   match vs:
     case Nil{}:
@@ -54,7 +45,6 @@ def ptx.keep(vs: List<&2, Tk.Val>, +m: Tk.Book, +k: Tk.Class, +i: Nat, +x: Strin
           +e = ptx.vals_m(Tk.Step.t(r), Tk.scrub_vals(rest, Tk.Step.m(r)))
           Equal.trans(Maybe<&2, String>, Tk.restore_tok(Tk.Toks.m(Tk.scrub_vals.cons(Tk.Step.t(r), Tk.scrub_vals(rest, Tk.Step.m(r)))), k, i), Tk.restore_tok(Tk.Toks.m(Tk.scrub_vals(rest, Tk.Step.m(r))), k, i), Some{x}, Equal.cong(Tk.Book, Maybe<&2, String>, z => Tk.restore_tok(z, k, i), Tk.Toks.m(Tk.scrub_vals.cons(Tk.Step.t(r), Tk.scrub_vals(rest, Tk.Step.m(r)))), Tk.Toks.m(Tk.scrub_vals(rest, Tk.Step.m(r))), e), ptx.keep(rest, Tk.Step.m(r), k, i, x, LSc.psc.keep1(m, c, v, k, i, x, h)))
 
-# the values of one text keep the index of every value the map holds
 def ptx.find(vs: List<&2, Tk.Val>, +m: Tk.Book, +k: Tk.Class, +x: String, +i: Nat, +h: {Tk.find(Tk.Book.es(m), k, x) == Some{i} : Maybe<&2, Nat>}) -> {Tk.find(Tk.Book.es(Tk.Toks.m(Tk.scrub_vals(vs, m))), k, x) == Some{i} : Maybe<&2, Nat>}:
   match vs:
     case Nil{}:
@@ -88,8 +78,6 @@ def ptx.stable.s(s: Tk.Step, +c: Tk.Class, +v: String, +m: Tk.Book, +rest: List<
           %ih(m1) : {Tk.scrub_vals.cons(Tk.OneWay{}, Tk.scrub_vals(rest, mm)) == Tk.scrub_vals.cons(Tk.OneWay{}, _) : Tk.Toks}
           {==}
 
-# the values of one text scrubbed again, against the map after them,
-# give the same tokens and the same map
 def ptx.stable(vs: List<&2, Tk.Val>, +m: Tk.Book) -> {Tk.scrub_vals(vs, Tk.Toks.m(Tk.scrub_vals(vs, m))) == Tk.scrub_vals(vs, m) : Tk.Toks}:
   match vs:
     case Nil{}:
@@ -102,9 +90,6 @@ def ptx.stable(vs: List<&2, Tk.Val>, +m: Tk.Book) -> {Tk.scrub_vals(vs, Tk.Toks.
           %Equal.sym(Tk.Book, Tk.Toks.m(Tk.scrub_vals.cons(Tk.Step.t(r), Tk.scrub_vals(rest, Tk.Step.m(r)))), Tk.Toks.m(Tk.scrub_vals(rest, Tk.Step.m(r))), e) : {Tk.scrub_vals(Tk.Val{c, v} <> rest, _) == Tk.scrub_vals.cons(Tk.Step.t(r), Tk.scrub_vals(rest, Tk.Step.m(r))) : Tk.Toks}
           ptx.stable.s(r, c, v, m, rest, LSc.psc.tok_ok(m, c, v), m1 => ptx.stable(rest, m1))
 
-# Texts
-# -----
-
 def ptx.restore1.tok(+c: Tk.Class, +i: Nat, f: Maybe<&2, String>) -> Tk.Seg:
   match f:
     case None{}:
@@ -112,7 +97,6 @@ def ptx.restore1.tok(+c: Tk.Class, +i: Nat, f: Maybe<&2, String>) -> Tk.Seg:
     case Some{v}:
       Tk.Clear{c, v}
 
-# a piece restored
 def ptx.restore1(+m: Tk.Book, y: Tk.Seg) -> Tk.Seg:
   match y:
     case Tk.Txt{s}:
@@ -131,7 +115,6 @@ def ptx.rc_tok(f: Maybe<&2, String>, +c: Tk.Class, +i: Nat, -ys: List<&2, Tk.Seg
     case Some{v}:
       {==}
 
-# a text restores piece by piece
 def ptx.restore_cons(+m: Tk.Book, y: Tk.Seg, +ys: List<&2, Tk.Seg>) -> {Tk.restore(m, y <> ys) == ptx.restore1(m, y) <> Tk.restore(m, ys) : List<&2, Tk.Seg>}:
   match y:
     case Tk.Txt{s}:
@@ -143,7 +126,6 @@ def ptx.restore_cons(+m: Tk.Book, y: Tk.Seg, +ys: List<&2, Tk.Seg>) -> {Tk.resto
     case Tk.Hash{c, v}:
       {==}
 
-# a text scrubbed from m, restored against the map after it
 def ptx.RT(xs: List<&2, Tk.Piece>, m: Tk.Book) -> Type:
   {Tk.restore(Tk.Toks.m(Tk.scrub_vals(Tk.vals(xs), m)), Tk.fill(xs, Tk.Toks.ts(Tk.scrub_vals(Tk.vals(xs), m)))) == S.mask(xs) : List<&2, Tk.Seg>}
 
@@ -188,7 +170,6 @@ def ptx.round_trip(xs: List<&2, Tk.Piece>, +m: Tk.Book) -> ptx.RT(xs, m):
           %Equal.sym(List<&2, Tk.Tok>, Tk.Toks.ts(Tk.scrub_vals.cons(Tk.Step.t(r), rr)), Tk.Step.t(r) <> Tk.Toks.ts(rr), ptx.vals_ts(Tk.Step.t(r), rr)) : {Tk.restore(Tk.Toks.m(rr), Tk.fill(Tk.Value{c, v} <> rest, _)) == S.mask(Tk.Value{c, v} <> rest) : List<&2, Tk.Seg>}
           ptx.rt.s(r, c, v, m, rest, LSc.psc.tok_ok(m, c, v), m1 => ptx.round_trip(rest, m1))
 
-# a text scrubbed from m, indexes erased
 def ptx.SH(xs: List<&2, Tk.Piece>, m: Tk.Book) -> Type:
   {S.erase(Tk.fill(xs, Tk.Toks.ts(Tk.scrub_vals(Tk.vals(xs), m)))) == S.shape(xs) : List<&2, Tk.Seg>}
 
@@ -225,9 +206,6 @@ def ptx.shape(xs: List<&2, Tk.Piece>, +m: Tk.Book) -> ptx.SH(xs, m):
           %Equal.sym(List<&2, Tk.Tok>, Tk.Toks.ts(Tk.scrub_vals.cons(Tk.Step.t(r), rr)), Tk.Step.t(r) <> Tk.Toks.ts(rr), ptx.vals_ts(Tk.Step.t(r), rr)) : {S.erase(Tk.fill(Tk.Value{c, v} <> rest, _)) == S.shape(Tk.Value{c, v} <> rest) : List<&2, Tk.Seg>}
           ptx.sh.s(r, c, v, m, rest, LSc.psc.tok_ok(m, c, v), m1 => ptx.shape(rest, m1))
 
-# Credentials
-# -----------
-
 def ptx.cr_some.r(r: Bool, +c: Tk.Class, +i: Nat, +v: String, +m: Tk.Book, -x: List<&2, Tk.Seg>,
   +er: {S.reversible(c) == r : Bool},
   +h: {Tk.restore_tok(m, c, i) == Some{v} : Maybe<&2, String>}) ->
@@ -259,7 +237,6 @@ def ptx.cr1(+m: Tk.Book, y: Tk.Seg, -x: List<&2, Tk.Seg>) -> {S.creds.keep(S.sec
     case Tk.Hash{c, v}:
       {==}
 
-# restoring keeps every piece of a one-way class
 def ptx.creds(+m: Tk.Book, ys: List<&2, Tk.Seg>) -> {S.creds(Tk.restore(m, ys)) == S.creds(ys) : List<&2, Tk.Seg>}:
   match ys:
     case Nil{}:
@@ -268,9 +245,6 @@ def ptx.creds(+m: Tk.Book, ys: List<&2, Tk.Seg>) -> {S.creds(Tk.restore(m, ys)) 
       %Equal.sym(List<&2, Tk.Seg>, Tk.restore(m, y <> rest), ptx.restore1(m, y) <> Tk.restore(m, rest), ptx.restore_cons(m, y, rest)) : {S.creds(_) == S.creds(y <> rest) : List<&2, Tk.Seg>}
       %Equal.sym(List<&2, Tk.Seg>, S.creds(Tk.restore(m, rest)), S.creds(rest), ptx.creds(m, rest)) : {S.creds.keep(S.secret_seg(ptx.restore1(m, y)), ptx.restore1(m, y), _) == S.creds(y <> rest) : List<&2, Tk.Seg>}
       ptx.cr1(m, y, S.creds(rest))
-
-# Failover
-# --------
 
 def ptx.raw(xs: List<&2, Tk.Piece>) -> {Tk.raw(xs) == S.raw(xs) : List<&2, Tk.Seg>}:
   match xs:
@@ -290,15 +264,12 @@ def ptx.sent_cons(-y: List<&2, Tk.Seg>, r: Tk.Sent) -> {Tk.Sent.yss(Tk.send.cons
     case Tk.Sent{m, yss}:
       {==}
 
-# the same text scrubbed again against the map after it
 def ptx.scrub_stable(+m: Tk.Book, +xs: List<&2, Tk.Piece>) -> {Tk.scrub(Tk.Out.m(Tk.scrub(m, xs)), xs) == Tk.scrub(m, xs) : Tk.Out}:
   +r = Tk.scrub_vals(Tk.vals(xs), m)
   %Equal.sym(Tk.Book, Tk.Out.m(Tk.scrub.fill(xs, r)), Tk.Toks.m(r), ptx.out_m(xs, r)) : {Tk.scrub(_, xs) == Tk.scrub(m, xs) : Tk.Out}
   %Equal.sym(Tk.Toks, Tk.scrub_vals(Tk.vals(xs), Tk.Toks.m(r)), r, ptx.stable(Tk.vals(xs), m)) : {Tk.scrub.fill(xs, _) == Tk.scrub(m, xs) : Tk.Out}
   {==}
 
-# from a map the text's scrub does not grow, every attempt sends the one
-# scrub y or the raw text
 def ptx.sends(ts: List<&2, Bool>, +m: Tk.Book, +xs: List<&2, Tk.Piece>, +y: List<&2, Tk.Seg>, +e: {Tk.scrub(m, xs) == Tk.Out{m, y} : Tk.Out}) -> {Tk.Sent.yss(Tk.send(ts, m, xs)) == S.sends(ts, y, S.raw(xs)) : List<&2, List<&2, Tk.Seg>>}:
   match ts:
     case Nil{}:
@@ -316,7 +287,6 @@ def ptx.sends(ts: List<&2, Bool>, +m: Tk.Book, +xs: List<&2, Tk.Piece>, +y: List
           %Equal.sym(List<&2, List<&2, Tk.Seg>>, Tk.Sent.yss(Tk.send(rest, m, xs)), S.sends(rest, y, S.raw(xs)), ptx.sends(rest, m, xs, y, e)) : {S.raw(xs) <> _ == S.sends(False{} <> rest, y, S.raw(xs)) : List<&2, List<&2, Tk.Seg>>}
           {==}
 
-# every attempt sends the one scrub of the raw text, or the raw text
 def ptx.failover(ts: List<&2, Bool>, +m: Tk.Book, +xs: List<&2, Tk.Piece>) -> {Tk.Sent.yss(Tk.send(ts, m, xs)) == S.sends(ts, Tk.Out.ys(Tk.scrub(m, xs)), S.raw(xs)) : List<&2, List<&2, Tk.Seg>>}:
   match ts:
     case Nil{}:
@@ -335,7 +305,6 @@ def ptx.failover(ts: List<&2, Bool>, +m: Tk.Book, +xs: List<&2, Tk.Piece>) -> {T
           %Equal.sym(List<&2, List<&2, Tk.Seg>>, Tk.Sent.yss(Tk.send(rest, m, xs)), S.sends(rest, Tk.Out.ys(Tk.scrub(m, xs)), S.raw(xs)), ptx.failover(rest, m, xs)) : {S.raw(xs) <> _ == S.sends(False{} <> rest, Tk.Out.ys(Tk.scrub(m, xs)), S.raw(xs)) : List<&2, List<&2, Tk.Seg>>}
           {==}
 
-# a text with no credential is its mask
 def ptx.mask_raw(xs: List<&2, Tk.Piece>, +ok: {S.no_secret(xs) == True{} : Bool}) -> {S.mask(xs) == S.raw(xs) : List<&2, Tk.Seg>}:
   match xs:
     case Nil{}:

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_kind_before_text
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

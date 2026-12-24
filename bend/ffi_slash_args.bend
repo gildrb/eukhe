@@ -1,34 +1,7 @@
-# ffi_slash_args: the entry of the compiled Bend core for the arguments of
-# `/auto` (typed as `/auto` or `/autonomous`), the one answer of the
-# removed `/goal` and the words of a command's argument text
-# (bend/slash_args.bend; Rust: eukhe-bend rules/slash_args.rs). Grammar:
-# crates/eukhe-bend/WIRE.md.
-#
-#   request  a question, its tag then the text (String):
-#            0 /goal | 1 /auto | 2 words | 4 /autonomous (3 is no
-#            question: the removed goal objective's tag stays unused)
-#   reply    /goal: the pointer `/goal is removed: use /auto` (String),
-#              whatever the text
-#            /auto, /autonomous: the answer
-#            answer: 0 status | 1 on, the options | 2 off
-#                  | 3 error, its text (String)
-#                  | 4 task, its text (String)
-#              options: four limits (continuations, turns, tokens,
-#                timeout), each Maybe of 0 unlimited | 1 digits (String);
-#                the gates, Maybe of: the commands (Maybe<List<String>>),
-#                the retries and the timeout digits (Maybe<String> each);
-#                the keep-alive digits (Maybe<String>)
-#            words: the words (List<String>)
-#
-# Malformed input, or input left after the request, answers
-# `E slash_args: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./slash_args.bend as Sa
 
-# A request of the entry
 type Req is Data:
   QGoal{args: String}
   QAuto{args: String}
@@ -85,12 +58,8 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
-
-# Replies
-# -------
 
 def put_mstr(m: Maybe<&2, String>, rest: String) -> String:
   match m:
@@ -144,7 +113,6 @@ def put_auto(a: Sa.Auto) -> String:
     case Sa.ATask{t}:
       W.put_nat(4n, W.put_str(t, ""))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QGoal{a}:
@@ -170,6 +138,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("slash_args: malformed request")
 
-# the entry: decode the request, answer the model's answer
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

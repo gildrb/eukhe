@@ -27,7 +27,6 @@ use crate::admission::{
 };
 use crate::durable::settings::EukheSettings;
 
-/// A settings pair whose global document sets the admission limits.
 fn settings(document: &serde_json::Value) -> (Arc<EukheSettings>, TempDir) {
   let dir = TempDir::new().unwrap();
   let agent_dir = dir.path().join("agent");
@@ -38,8 +37,6 @@ fn settings(document: &serde_json::Value) -> (Arc<EukheSettings>, TempDir) {
   (Arc::new(EukheSettings::new(cwd, agent_dir)), dir)
 }
 
-/// The provider side: every call counts while its stream is open; the
-/// test ends streams through `open`.
 #[derive(Default)]
 struct Provider {
   in_flight: AtomicUsize,
@@ -61,7 +58,6 @@ impl Provider {
     })
   }
 
-  /// End the oldest open stream with a stop.
   fn finish_one(&self) {
     let stream = self.open.lock().unwrap().remove(0);
     self.in_flight.fetch_sub(1, Ordering::SeqCst);
@@ -188,8 +184,6 @@ async fn sessions_share_the_limit_and_a_waiting_session_reports_queued() {
   );
 }
 
-/// An unlimited provider admits every request at once; the session still
-/// reports its requests as generating.
 #[tokio::test]
 async fn an_unlimited_provider_admits_every_request_at_once() {
   let (settings, _dir) = settings(&serde_json::json!({ "providerMaxInFlight": { "test": 1 } }));
@@ -218,7 +212,6 @@ async fn an_unlimited_provider_admits_every_request_at_once() {
   );
 }
 
-/// An authority that cannot be asked (an unreachable supervisor).
 struct Unreachable;
 
 impl ProviderAdmission for Unreachable {
@@ -233,8 +226,6 @@ impl ProviderAdmission for Unreachable {
   }
 }
 
-/// Without an authority, a request to an unlimited provider goes out (its
-/// slot would only hold the compactor back); a limited one fails.
 #[tokio::test]
 async fn without_an_authority_only_an_unlimited_provider_is_served() {
   let (settings, _dir) = settings(&serde_json::json!({ "providerMaxInFlight": { "test": 1 } }));
@@ -388,9 +379,6 @@ async fn a_legacy_queue_rejection_has_local_capacity_identity_not_provider_quota
   assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
 
-/// A request that waits for its slot longer than its stream-idle deadline
-/// is not a stall: the idle clock runs from the grant on (H6.3). The clock
-/// that started at the request failed it as stalled while it queued.
 #[tokio::test(start_paused = true)]
 async fn a_queue_longer_than_the_idle_deadline_is_not_a_stall() {
   let faux = faux_provider(RegisterFauxProviderOptions {
@@ -414,7 +402,6 @@ async fn a_queue_longer_than_the_idle_deadline_is_not_a_stall() {
     FauxAssistantMessageOptions::default(),
   )
   .into()]);
-  // Another request holds the provider's only slot.
   let held = admission
     .acquire(AdmissionRequest {
       provider_id: "test".to_owned(),
@@ -469,7 +456,6 @@ struct ParkedRequest {
   sink: AssistantMessageEventStream,
 }
 
-/// One parked request is observed before the next may enter the provider.
 struct ParkedGate {
   stream: StreamFn,
   requests: tokio::sync::mpsc::Receiver<ParkedRequest>,

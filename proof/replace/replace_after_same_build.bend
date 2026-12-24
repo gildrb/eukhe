@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW replace_after_same_build: equal build ids make
-# the relation Same, whose verdict keeps the daemon for every caller
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

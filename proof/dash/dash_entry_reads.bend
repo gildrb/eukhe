@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dash_entry_reads
-#
-# PROOF: tags and rotations compute; a text reads back by
-# wire_str_round_trip and the mode by wire_nat_round_trip (their sizes fit
-# by the premise), so each stage of the decoder hands the next one exactly
-# the rest after its field.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

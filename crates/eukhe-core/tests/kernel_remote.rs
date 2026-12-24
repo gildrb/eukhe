@@ -168,7 +168,6 @@ async fn a_remote_function_registers_answers_calls_and_fails_typed() {
     ]
   );
 
-  // The errors compare by their rendered text (they carry no `PartialEq`).
   let call = |function: &'static str, args: Value, timeout_ms: u64| {
     let manager = manager.clone();
     async move {
@@ -228,8 +227,6 @@ async fn a_remote_function_registers_answers_calls_and_fails_typed() {
     )
   );
 
-  // A NaN result and wrong arguments to an async function answer typed
-  // errors with their text; the kernel is not replaced.
   let nan = manager
     .remote_call("__main__", "not_a_number", &json!({}), 10_000)
     .await;
@@ -253,7 +250,6 @@ async fn a_remote_function_registers_answers_calls_and_fails_typed() {
     )
   );
 
-  // The hung function holds only its own thread: cells and calls go on.
   assert_eq!(cell(&manager, "1 + 1").await.as_deref(), Some("2"));
   assert_eq!(
     call("add", json!({ "a": 1, "b": 1 }), 10_000).await,
@@ -266,8 +262,6 @@ async fn a_remote_function_registers_answers_calls_and_fails_typed() {
     .expect("shutdown");
 }
 
-/// A kernel that exits during a call answers `Stopped` (the kernel is
-/// unreachable) at once, not a timeout at the end of the call's bound.
 #[tokio::test]
 async fn a_remote_call_whose_kernel_exits_is_unreachable_not_a_timeout() {
   let mut handlers = HostRequestHandlers::new();

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_menu_spells
-#
-# PROOF of LAW command_ffi_menu_spells: by the menu tag; the places are
-# spelled as the entry writes a list of Nats (Wire.wire_nats_spells), the
-# path as it writes a list of strings (LACommandEntry.ce_strs).
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

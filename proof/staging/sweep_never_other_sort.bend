@@ -1,12 +1,8 @@
-# eukhe: the proof of LAW sweep_never_other_sort
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ./base.bend as LA
 
-# a node whose sort the sweep never takes is never removed, whatever its
-# reach, lock and age
 def ns.zero(o: Bool, h: Bool, s: Bool) -> {False{} == Bool.and(o, Bool.and(Bool.not(h), Bool.and(s, False{}))) : Bool}:
   match o:
     case True{}:

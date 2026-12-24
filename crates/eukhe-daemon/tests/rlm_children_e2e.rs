@@ -33,7 +33,6 @@ use serde_json::{json, Value};
 mod supervisor;
 use supervisor::spawn_daemon;
 
-/// Minimal JSONL supervisor client (list / kill / `get_last_assistant_text`).
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -77,11 +76,6 @@ impl Client {
     self.read_line_with_budget(Duration::from_secs(15))
   }
 
-  /// `read_line` with a caller-chosen budget: a raw `create` that
-  /// launches a worker answers after the worker's connect budget (TS
-  /// `WORKER_CONNECT_TIMEOUT_MS`: up to 30s), which the shared 15s line
-  /// budget turns into a false timeout under the binary's
-  /// parallel-test load.
   fn read_line_with_budget(&mut self, budget: Duration) -> Value {
     let mut line = String::new();
     let deadline = Instant::now() + budget;
@@ -116,10 +110,6 @@ impl Client {
     }
   }
 
-  /// `read_response` with a worker-boot budget (the raw-create path's
-  /// reader): every line waits on the remaining wall budget, so a
-  /// worker-launching create answers inside the same window the host's
-  /// `CREATE_TIMEOUT_MS` covers.
   fn read_response_slow(&mut self, id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -133,7 +123,6 @@ impl Client {
   }
 }
 
-/// One scripted-response script file (the child worker's scripted engine).
 fn write_script(dir: &Path, answer: &str) -> PathBuf {
   let script = dir.join("script.json");
   std::fs::write(
@@ -144,8 +133,6 @@ fn write_script(dir: &Path, answer: &str) -> PathBuf {
   script
 }
 
-/// Children registry bound to the running supervisor, with a parent identity
-/// rooted at `agent_dir`.
 fn children(socket: &Path, agent_dir: &Path, script: &Path, depth: u32) -> SupervisorChildSessions {
   let sessions = SupervisorChildSessions::new(
     Arc::new(SupervisorLink::new(socket.to_path_buf())),
@@ -155,7 +142,6 @@ fn children(socket: &Path, agent_dir: &Path, script: &Path, depth: u32) -> Super
   sessions.set_identity(ParentIdentity {
     rlm_depth: depth,
     rlm_max_depth: 2,
-    // Off-catalog on purpose: scripted children do not resolve models.
     model: Some("scripted/faux-1".to_string()),
     cwd: Some(agent_dir.to_string_lossy().to_string()),
     session_id: Some("parent-session-uuid".to_string()),
@@ -166,7 +152,6 @@ fn children(socket: &Path, agent_dir: &Path, script: &Path, depth: u32) -> Super
   sessions
 }
 
-/// Poll a sync probe (JSONL supervisor client) until it yields a value.
 fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
   let deadline = Instant::now() + deadline;
   loop {
@@ -178,8 +163,6 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
   }
 }
 
-/// A durable session's storage directory: it holds the store's
-/// `main.jsonl` commit log.
 fn is_durable_storage(path: &Path) -> bool {
   path.join("main.jsonl").is_file()
 }
@@ -209,7 +192,6 @@ fn spawn_request(name: &str, prompt: &str) -> RlmChildSpawnRequest {
   }
 }
 
-/// The subagent rows of the supervisor roster.
 fn subagent_rows(client: &mut Client, id: &str) -> Vec<Value> {
   client.send_command(id, &json!({ "type": "list" }));
   let list = client.read_response(id);
@@ -224,9 +206,6 @@ fn subagent_rows(client: &mut Client, id: &str) -> Vec<Value> {
     })
 }
 
-/// Spawn a child through the supervisor, observe it in the supervisor
-/// roster, prompt it and wait for its settled answer, then delete it and
-/// watch the supervisor roster drop it. Every keyed call repeats as a no-op.
 #[tokio::test]
 async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -239,7 +218,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   let script = write_script(dir.path(), "child answer");
   let children = children(&socket, &agent_dir, &script, 0);
 
-  // Spawn: one child worker session created through the supervisor.
   let child = children
     .spawn(spawn_request("worker-a", "ship the lane"))
     .await
@@ -247,8 +225,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   assert_eq!(child.session_name, "worker-a");
   assert_eq!(child.session_id, CHILD_SESSION_ID);
   assert_eq!(child.model, "scripted/faux-1");
-  // TS child-session layout: the child persists inside its per-child
-  // directory under the parent's session-artifacts tree.
   let expected_dir = agent_dir
     .join("session-artifacts")
     .join("parent-session-uuid")
@@ -278,7 +254,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
     child_sessions[0].to_string_lossy().to_string()
   );
 
-  // The supervisor roster shows the child as a depth-1 subagent session.
   let roster_summary = wait_until(Duration::from_secs(10), || {
     subagent_rows(&mut client, "l1").into_iter().next()
   });
@@ -293,8 +268,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
     child_sessions[0].to_string_lossy().to_string()
   );
 
-  // A repeated spawn key answers the first spawn's child: no second
-  // worker is created.
   let again = children
     .spawn(spawn_request("worker-a", "ship the lane"))
     .await
@@ -302,8 +275,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   assert_eq!(again, child);
   assert_eq!(subagent_rows(&mut client, "l2").len(), 1);
 
-  // Prompt the task, then long-poll the child until it settles with
-  // its answer preview.
   let prompt = RlmChildPromptRequest::task(
     "rlm:1:prompt".to_string(),
     CHILD_SESSION_ID.to_string(),
@@ -337,14 +308,11 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
       answer_preview: Some("child answer".to_string()),
     }
   );
-  // The settled run completes the child's display entry.
   let display: Value =
     serde_json::from_str(&std::fs::read_to_string(&display_file).expect("display file"))
       .expect("parse display file");
   assert_eq!(display["status"], "completed");
 
-  // Delete: the child dies and leaves the supervisor roster; a repeated
-  // delete key is a no-op.
   let delete = RlmChildDeleteRequest {
     idempotency_key: "rlm:1:delete".to_string(),
     session_id: CHILD_SESSION_ID.to_string(),
@@ -366,13 +334,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   );
 }
 
-/// TS #2396's daemon-wide half (`createRlmSubagentRuntime`): the
-/// supervisor holds a subagent spawn's name under a reservation for the
-/// whole fresh-launch admission, so parallel same-name same-parent creates
-/// cannot both admit - exactly one create lands and the rest fail closed
-/// with the TS unavailability error before the durable ledger edge is
-/// appended. The reservation releases with the admission: once the winner
-/// is gone, the same name admits again.
 #[tokio::test]
 async fn parallel_same_name_subagent_creates_admit_exactly_one() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -385,8 +346,6 @@ async fn parallel_same_name_subagent_creates_admit_exactly_one() {
   let parent_file = agent_dir.join("parent.jsonl");
   let parent_file = parent_file.to_string_lossy().to_string();
 
-  // The raw create a worker's `rlm.spawn` routes: a scripted subagent
-  // child of one parent scope, with the name the reservations key on.
   let subagent_create = |child_id: &str| {
     let session_dir = agent_dir
       .join("session-artifacts")
@@ -452,8 +411,6 @@ async fn parallel_same_name_subagent_creates_admit_exactly_one() {
   assert_eq!(successes.len(), 1, "exactly one same-name create admits");
   assert_eq!(failures, 3, "every racing create fails closed");
 
-  // The reservation released with the admission: once the winner is
-  // gone, the same name admits again.
   let winner = &successes[0];
   let active_id = winner["data"]["activeSessionId"]
     .as_str()

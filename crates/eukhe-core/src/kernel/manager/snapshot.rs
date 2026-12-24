@@ -7,19 +7,11 @@ use super::{
 };
 use crate::kernel::transport::KernelTransport;
 
-/// The runtime snapshot writer's reason for a name above the per-variable
-/// cap (rlm/src/rlm/repl.py): such a skipped name is a live
-/// over-cap survivor unless the same capture also pruned it.
 const OVER_CAP_SKIP_REASON: &str = "exceeds per-variable snapshot size cap";
 
-/// Bound on the witness stat pair's await: a stalled (network/FUSE)
-/// artifacts filesystem must not wedge a capture; a timed-out stat reads
-/// as "not fresh" (the consult skips the skip, the arm never matches).
 const STAT_TIMEOUT: Duration = Duration::from_millis(250);
 
 impl Inner {
-  /// State operations report a failed cell differently from a transport
-  /// error. Only a settled success can commit a capture or restore.
   fn state_result(
     &self,
     operation: &str,
@@ -46,10 +38,6 @@ impl Inner {
     None
   }
 
-  /// The kernel's view of the host path `host`: itself for a local
-  /// kernel, its sandbox path for a wrapped one. `None` (with a
-  /// diagnostic) when no shared mount holds it: the snapshot of a wrapped
-  /// kernel lives only where both sides see it.
   fn kernel_path(&self, host: &std::path::Path) -> Option<String> {
     match &self.options.transport {
       KernelTransport::Local => Some(host.to_string_lossy().into_owned()),
@@ -63,9 +51,6 @@ impl Inner {
     }
   }
 
-  /// Serialize the user namespace to disk (best-effort, per-variable).
-  /// `None` when the kernel isn't running or no snapshot target was
-  /// configured. Never fails on kernel errors; they land in diagnostics.
   pub(crate) async fn capture_snapshot(
     self: &Arc<Self>,
     execution_timeout_ms: Option<u64>,
@@ -143,9 +128,6 @@ impl Inner {
     lock(&self.guarded).state == KernelState::Running
   }
 
-  /// The recurring capture-freshness skip (see `CaptureFreshness`).
-  /// `Some(result)` replays the last committed capture — the caller sees
-  /// exactly what a fresh capture of the unchanged namespace would report.
   async fn fresh_capture(
     self: &Arc<Self>,
     cfg: &crate::kernel::shared::KernelSnapshotConfig,
@@ -162,7 +144,6 @@ impl Inner {
     if prune_oversized && memo.live_over_cap {
       return None;
     }
-    // A stalled or unavailable filesystem read cannot vouch for the payload.
     let current = stats_after_commit(&self.freshness_stat_probe, cfg).await?;
     if current != (memo.payload_stat, memo.manifest_stat) {
       return None;
@@ -174,17 +155,10 @@ impl Inner {
       }
     }
     let mut result = memo.result;
-    // The pruned names left the live namespace with the commit that
-    // pruned them; a fresh prune finds nothing to disclose.
     result.pruned = None;
     Some(result)
   }
 
-  /// Arm the freshness memo with a committed capture: the namespace on
-  /// disk is the live one again, and stays provably unchanged until the
-  /// next settled USER execution, a settled request that runs namespace
-  /// code or replaces the namespace (see `resolve_execution`), or an
-  /// external replacement of the committed payload or manifest.
   async fn record_capture_freshness(
     self: &Arc<Self>,
     cfg: &crate::kernel::shared::KernelSnapshotConfig,
@@ -218,18 +192,12 @@ impl Inner {
     }
   }
 
-  /// Revive a previously snapshotted namespace into the kernel.
-  /// `None` when no snapshot is configured or the restore failed.
-  /// Repair restores bypass the repair gate; every restore is bounded so a
-  /// wedged kernel cannot stall start()/worker recovery forever.
   pub(crate) async fn perform_restore(
     self: &Arc<Self>,
     protocol_repair: bool,
   ) -> Option<RestoreResult> {
     let cfg = self.options.snapshot.clone()?;
     if !protocol_repair {
-      // Off the executor: a stalled (network/FUSE) artifacts filesystem
-      // must not wedge the async worker during startup or recovery.
       let manifest_path = cfg.manifest_path.clone();
       let stat = tokio::task::spawn_blocking(move || manifest_stat_of(&manifest_path))
         .await
@@ -264,8 +232,6 @@ impl Inner {
       g.restore_boot_hold = Some(g.completed_executions);
     }
     let Some(reply) = self.state_result("restore", result) else {
-      // The namespace never got the saved state, so the on-disk
-      // payload must stay the fresher copy.
       if !protocol_repair {
         let mut g = lock(&self.guarded);
         g.pending_restore = true;
@@ -293,14 +259,8 @@ impl Inner {
     })
   }
 
-  /// Arm the one-shot post-restore snapshot skip: the bootstrap-scheduled
-  /// snapshot would rewrite identical content, or after a failed restore
-  /// clobber the healthy on-disk copy with a skills-only payload. Call after
-  /// the bootstrap succeeds — its own settled execution must not defeat the
-  /// arm.
   pub(crate) fn mark_restored_namespace_fresh(self: &Arc<Self>) {
     let mut g = lock(&self.guarded);
-    // No attempted non-repair restore to match.
     let Some(manifest_stat) = g.restored_manifest_stat.take() else {
       return;
     };
@@ -310,9 +270,6 @@ impl Inner {
     });
   }
 
-  /// One-shot: consumed whether or not it fires. The skip holds only when no
-  /// execution settled since the arm AND the manifest stat still matches the
-  /// one recorded before the restore attempt.
   async fn consume_restored_snapshot_skip(self: &Arc<Self>) -> bool {
     let skip = lock(&self.guarded).restored_namespace_skip.take();
     let Some(skip) = skip else {
@@ -329,7 +286,6 @@ impl Inner {
     else {
       return false;
     };
-    // Off the executor, like the arming stat in perform_restore.
     let stat = tokio::task::spawn_blocking(move || manifest_stat_of(&manifest_path))
       .await
       .ok()
@@ -337,8 +293,6 @@ impl Inner {
     stat == skip.manifest_stat
   }
 
-  /// Debounced auto-snapshot after a successful execution: a later resume
-  /// (or a crash before graceful shutdown) revives the most recent namespace.
   pub(crate) fn schedule_snapshot(self: &Arc<Self>) {
     let Some(cfg) = &self.options.snapshot else {
       return;
@@ -369,9 +323,6 @@ impl Inner {
     }));
   }
 
-  /// Concurrent teardowns (dispose vs a signal-handler shutdown) join one
-  /// flush: a second flusher would clear the execution guard while the first
-  /// is still snapshotting and enqueue a duplicate final snapshot behind it.
   pub(crate) async fn flush_snapshot_for_dispose(self: &Arc<Self>) {
     let slot = lock(&self.flush_memo)
       .get_or_insert_with(MemoSlot::new)
@@ -396,19 +347,14 @@ impl Inner {
     if lock(&self.guarded).pending_restore || lock(&self.guarded).restore_incomplete {
       return;
     }
-    // Block new external executions so none can splice ahead of the final
-    // snapshot and stall dispose.
     lock(&self.guarded).flushing_snapshot_for_dispose = true;
     async {
       if lock(&self.guarded).active_execution.is_some() {
         let _ = self.interrupt(None).await;
       }
-      // Wait for the execution queue to drain, bounded by the snapshot
-      // execution timeout.
       let deadline = Instant::now() + Duration::from_millis(SNAPSHOT_EXECUTION_TIMEOUT_MS);
       let drained = loop {
         if let Ok(guard) = self.execution_queue.try_lock() {
-          // Release immediately: the snapshot's own request takes the slot next.
           drop(guard);
           break true;
         }
@@ -425,14 +371,10 @@ impl Inner {
         .await;
     }
     .await;
-    // Reset: a superseding start() can revive this kernel for new work.
     lock(&self.guarded).flushing_snapshot_for_dispose = false;
   }
 }
 
-/// File-stat identity of a snapshot manifest; `None` when it cannot be stated.
-/// Releases the probe claim on any exit path, including a dropped future
-/// (see [`stats_after_commit`]).
 struct ProbeClaimGuard<'a>(&'a std::sync::atomic::AtomicBool);
 
 impl Drop for ProbeClaimGuard<'_> {
@@ -441,19 +383,10 @@ impl Drop for ProbeClaimGuard<'_> {
   }
 }
 
-/// Stat the committed payload + manifest pair, off the executor, bounded,
-/// and SERIALIZED: a stalled (network/FUSE) artifacts filesystem must not
-/// wedge the capture path, and a stalled `fs::metadata` cannot be
-/// interrupted — repeated unbounded probes would accumulate blocked pool
-/// tasks. One probe is in flight at a time; a probe that is already in
-/// flight (or times out) reads as `None`, which NEVER matches —
-/// the consult treats it as not-fresh and the arm refuses to memoize.
 async fn stats_after_commit(
   claim: &std::sync::atomic::AtomicBool,
   cfg: &crate::kernel::shared::KernelSnapshotConfig,
 ) -> Option<(ManifestStat, ManifestStat)> {
-  // Serialize: a stalled probe keeps exactly one pool task blocked, not
-  // one per capture; every other caller reads as no-stats.
   if claim.swap(true, std::sync::atomic::Ordering::AcqRel) {
     return None;
   }

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW compactor_ffi_spec
-# The laws' reader reads every input as the entry does, projected to its
-# numbers (PMal.cme.go). On a whole request the entry's answer is the
-# spec's: a line opens and a call of a pending line ends by computation,
-# one case per constructor; a reply to a line is PStep.cst.decide, the
-# entry's decision on the lengths, with the text of n one-byte characters
-# a length stands for (its bytes are n: csp.ones).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/ffi_compactor.bend as FC
@@ -14,7 +6,6 @@ import ../../laws/compactor.bend as Compactor
 import ./compactor_ffi_malformed_exact.bend as PMal
 import ./compactor_ffi_step.bend as PStep
 
-# a text of n one-byte characters has n bytes
 def csp.ones(n: Nat) -> {Compactor.bytes(Compactor.ones(n)) == n : Nat}:
   match n:
     case 0n:
@@ -30,7 +21,6 @@ def csp.open(t: Nat) -> {FC.put_next(C.line.open(t, 0n, Nil{})) == Compactor.spe
     case 1n+q:
       {==}
 
-# the best reply's length as read: the entry's decision on it is the spec's
 def csp.best(l: Nat, m: Nat, n: Nat, b: Maybe<&2, Nat>, r: C.Reply) -> {FC.put_next(FC.reply(l, m, n, b, PStep.cst.rep(r))) == Compactor.spell_next(Compactor.step_spec(C.Lst{l, m, n, Compactor.ask_best(b), Compactor.ask_bl(b), Nil{}}, r)) : String}:
   match b:
     case None{}:
@@ -68,7 +58,6 @@ def csp.after(p: C.Pend, o: C.Outcome) -> {FC.put_pend(C.Pend.after(p, o)) == Co
     case C.Owed{k}:
       csp.owed(o, k)
 
-# the entry's answer to a whole request is the spec's
 def csp.answer(q: FC.Req) -> {FC.answer(q) == Compactor.spec_answer(PMal.cme.ask(q)) : String}:
   match q:
     case FC.QOpen{t}:

@@ -1,7 +1,3 @@
-# eukhe: the matcher's first reading is the spec's (shk.seek): the
-# frames a search keeps stand for the readings of what is still to read
-# (shk.kd), every place's count of chars after it below the fuel F.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
@@ -13,10 +9,6 @@ import ./fuel.bend as LU
 import ./first.bend as LF
 import ./sound.bend as LS
 
-# What the frames stand for
-# -------------------------
-
-# the readings X taken through the frames K, fuel F
 def shk.kd(+F: Nat, K: S.Fr, X: List<&2, S.St>) -> List<&2, S.St>:
   match K:
     case S.FEnd{}:
@@ -28,8 +20,6 @@ def shk.kd(+F: Nat, K: S.Fr, X: List<&2, S.St>) -> List<&2, S.St>:
     case S.FRound{q, b, l, k}:
       shk.kd(F, k, Shape.sp_reads(F, S.many.next(q), Shape.sp_moved(l, X), S.val(b)))
 
-# the first reading of the pieces ps from the places X (captures from B),
-# then of the frames K, whose end condition holds
 def shk.G(+F: Nat, K: S.Fr, +e: Bool, ps: List<&2, S.Piece>, +B: Nat, X: List<&2, S.St>) -> Maybe<&2, S.St>:
   Shape.sp_head(Shape.sp_keep(e, shk.kd(F, K, Shape.sp_reads(F, ps, X, B))))
 
@@ -40,7 +30,6 @@ def shk.or(x: Maybe<&2, S.St>, y: Maybe<&2, S.St>) -> Maybe<&2, S.St>:
     case Some{r}:
       Some{r}
 
-# the spec's answer to a call of the matcher
 def shk.ans(+F: Nat, w: S.W, ps: List<&2, S.Piece>, b: S.Base, K: S.Fr, +e: Bool) -> Maybe<&2, S.St>:
   match w:
     case S.Want{s}:
@@ -50,7 +39,6 @@ def shk.ans(+F: Nat, w: S.W, ps: List<&2, S.Piece>, b: S.Base, K: S.Fr, +e: Bool
     case S.Nothing{}:
       None{}
 
-# the place of w, as a list of none or one place
 def shk.wl(w: S.W) -> List<&2, S.St>:
   match w:
     case S.Want{s}:
@@ -59,9 +47,6 @@ def shk.wl(w: S.W) -> List<&2, S.St>:
       Nil{}
     case S.Nothing{}:
       Nil{}
-
-# Lists
-# -----
 
 def shk.app_nil_reads(f: Nat, ps: List<&2, S.Piece>, +B: Nat, +X: List<&2, S.St>) -> {List.append(&2, S.St, X, Shape.sp_reads(f, ps, Nil{}, B)) == X : List<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, Shape.sp_reads(f, ps, Nil{}, B), Nil{}, LH.shh.reads_nil(f, ps, B)) : {List.append(&2, S.St, X, _) == X : List<&2, S.St>}
@@ -154,15 +139,10 @@ def shk.ans_prefer(+F: Nat, x: Maybe<&2, S.St>, +m: Maybe<&2, S.St>, +ps: List<&
     case Some{r}:
       {==}
 
-# Steps
-# -----
-
-# the readings of a piece list from one place, the rest (no places) none
 def shk.G_tail(+F: Nat, +K: S.Fr, +e: Bool, +t: List<&2, S.Piece>, +B2: Nat, +R: List<&2, S.St>, ps: List<&2, S.Piece>, +B: Nat) -> {Shape.sp_head(Shape.sp_keep(e, shk.kd(F, K, List.append(&2, S.St, Shape.sp_reads(F, t, R, B2), Shape.sp_reads(F, ps, Nil{}, B))))) == shk.G(F, K, e, t, B2, R) : Maybe<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, List.append(&2, S.St, Shape.sp_reads(F, t, R, B2), Shape.sp_reads(F, ps, Nil{}, B)), Shape.sp_reads(F, t, R, B2), shk.app_nil_reads(F, ps, B, Shape.sp_reads(F, t, R, B2))) : {Shape.sp_head(Shape.sp_keep(e, shk.kd(F, K, _))) == shk.G(F, K, e, t, B2, R) : Maybe<&2, S.St>}
   {==}
 
-# a frame of pieces stands for their readings (none for no pieces)
 def shk.push(+g: Nat, t: List<&2, S.Piece>, +c: S.Base, +K: S.Fr, +X: List<&2, S.St>) -> {shk.kd(1n+g, S.push(t, c, K), X) == shk.kd(1n+g, K, Shape.sp_reads(1n+g, t, X, S.val(c))) : List<&2, S.St>}:
   match t:
     case Nil{}:
@@ -173,7 +153,6 @@ def shk.push(+g: Nat, t: List<&2, S.Piece>, +c: S.Base, +K: S.Fr, +X: List<&2, S
 def shk.G_push(+g: Nat, +t: List<&2, S.Piece>, +c: S.Base, +K: S.Fr, +e: Bool, +ps: List<&2, S.Piece>, +B: Nat, +X: List<&2, S.St>) -> {shk.G(1n+g, S.push(t, c, K), e, ps, B, X) == shk.G(1n+g, K, e, t, S.val(c), Shape.sp_reads(1n+g, ps, X, B)) : Maybe<&2, S.St>}:
   Equal.cong(List<&2, S.St>, Maybe<&2, S.St>, z => Shape.sp_head(Shape.sp_keep(e, z)), shk.kd(1n+g, S.push(t, c, K), Shape.sp_reads(1n+g, ps, X, B)), shk.kd(1n+g, K, Shape.sp_reads(1n+g, t, Shape.sp_reads(1n+g, ps, X, B), S.val(c))), shk.push(g, t, c, K, Shape.sp_reads(1n+g, ps, X, B)))
 
-# a place every piece and frame has read
 def shk.done(e: Bool, s: S.St) -> {S.done(e, s) == Shape.sp_head(Shape.sp_keep(e, [s])) : Maybe<&2, S.St>}:
   match e:
     case False{}:
@@ -244,8 +223,6 @@ def shk.run_next(c: S.Cls, min: Nat, max: Maybe<&2, Nat>, t: List<&2, S.Piece>) 
             case 1n+m:
               {==}
 
-# Many: the repetition then t from places Y, as the repetition's
-# readings, then t
 def shk.seq(+g: Nat, +i: List<&2, S.Piece>, +m: Nat, +t: List<&2, S.Piece>, Y: List<&2, S.St>, +B: Nat) -> {Shape.sp_reads(1n+g, S.Many{i, m} <> t, Y, B) == Shape.sp_reads(1n+g, t, Shape.sp_reads(1n+g, [S.Many{i, m}], Y, B), Nat.add(B, Shape.sp_ncaps(i))) : List<&2, S.St>}:
   match Y:
     case Nil{}:
@@ -257,10 +234,6 @@ def shk.seq(+g: Nat, +i: List<&2, S.Piece>, +m: Nat, +t: List<&2, S.Piece>, Y: L
       %Equal.sym(List<&2, S.St>, Shape.sp_reads(1n+g, t, List.append(&2, S.St, A, R2), B2), List.append(&2, S.St, Shape.sp_reads(1n+g, t, A, B2), Shape.sp_reads(1n+g, t, R2, B2)), LH.shh.reads_app(1n+g, t, A, R2, B2)) : {Shape.sp_reads(1n+g, S.Many{i, m} <> t, y <> rest, B) == _ : List<&2, S.St>}
       Equal.cong(List<&2, S.St>, List<&2, S.St>, z => List.append(&2, S.St, Shape.sp_reads(1n+g, t, A, B2), z), Shape.sp_reads(1n+g, S.Many{i, m} <> t, rest, B), Shape.sp_reads(1n+g, t, R2, B2), shk.seq(g, i, m, t, rest, B))
 
-# The fallback
-# ------------
-
-# the fallback's frames compute what they stand for
 def shk.frames(+f: Nat, K: S.Fr, +xs: List<&2, S.St>) -> {S.frames(f, K, xs) == shk.kd(f, K, xs) : List<&2, S.St>}:
   match K:
     case S.FEnd{}:
@@ -276,7 +249,6 @@ def shk.frames(+f: Nat, K: S.Fr, +xs: List<&2, S.St>) -> {S.frames(f, K, xs) == 
       %Equal.sym(List<&2, S.St>, S.go(f, S.many.next(q), Shape.sp_moved(l, xs), S.val(b)), Shape.sp_reads(f, S.many.next(q), Shape.sp_moved(l, xs), S.val(b)), LAll.shall.all(f, S.many.next(q), Shape.sp_moved(l, xs), S.val(b))) : {S.frames(f, k, _) == shk.kd(f, S.FRound{q, b, l, k}, xs) : List<&2, S.St>}
       shk.frames(f, k, Shape.sp_reads(f, S.many.next(q), Shape.sp_moved(l, xs), S.val(b)))
 
-# what the frames stand for does not depend on a fuel past every count
 def shk.kd_fi(+F1: Nat, +F2: Nat, K: S.Fr, +X: List<&2, S.St>, +h1: {LU.shu.fits(F1, X) == True{} : Bool}, +h2: {LU.shu.fits(F2, X) == True{} : Bool}) -> {shk.kd(F1, K, X) == shk.kd(F2, K, X) : List<&2, S.St>}:
   match K:
     case S.FEnd{}:
@@ -293,7 +265,6 @@ def shk.kd_fi(+F1: Nat, +F2: Nat, K: S.Fr, +X: List<&2, S.St>, +h1: {LU.shu.fits
       %Equal.sym(List<&2, S.St>, Shape.sp_reads(F1, S.many.next(q), M, S.val(b)), Shape.sp_reads(F2, S.many.next(q), M, S.val(b)), LU.shu.fi(F1, F2, S.many.next(q), M, S.val(b), m1, m2)) : {shk.kd(F1, k, _) == shk.kd(F2, k, Shape.sp_reads(F2, S.many.next(q), M, S.val(b))) : List<&2, S.St>}
       shk.kd_fi(F1, F2, k, Shape.sp_reads(F2, S.many.next(q), M, S.val(b)), LU.shu.pf(F2, S.many.next(q), M, S.val(b), F1, m1), LU.shu.pf(F2, S.many.next(q), M, S.val(b), F2, m2))
 
-# with no budget left, the fallback answers the spec's first reading
 def shk.out(+F: Nat, +s: S.St, +ps: List<&2, S.Piece>, +b: S.Base, +K: S.Fr, +e: Bool, +h: {Nat.is_lt(Shape.sp_left(s), F) == True{} : Bool}) -> {S.out(S.Want{s}, ps, b, K, e) == shk.G(F, K, e, ps, S.val(b), [s]) : Maybe<&2, S.St>}:
   +f = {1n+S.remain(s) : Nat}
   +B = {S.val(b) : Nat}
@@ -305,9 +276,6 @@ def shk.out(+F: Nat, +s: S.St, +ps: List<&2, S.Piece>, +b: S.Base, +K: S.Fr, +e:
   %Equal.sym(List<&2, S.St>, Shape.sp_reads(f, ps, [s], B), Shape.sp_reads(F, ps, [s], B), LU.shu.fi(f, F, ps, [s], B, hf, hF)) : {Shape.sp_head(Shape.sp_keep(e, shk.kd(f, K, _))) == shk.G(F, K, e, ps, B, [s]) : Maybe<&2, S.St>}
   %Equal.sym(List<&2, S.St>, shk.kd(f, K, Shape.sp_reads(F, ps, [s], B)), shk.kd(F, K, Shape.sp_reads(F, ps, [s], B)), shk.kd_fi(f, F, K, Shape.sp_reads(F, ps, [s], B), LU.shu.pf(F, ps, [s], B, f, hf), LU.shu.pf(F, ps, [s], B, F, hF))) : {Shape.sp_head(Shape.sp_keep(e, _)) == shk.G(F, K, e, ps, B, [s]) : Maybe<&2, S.St>}
   {==}
-
-# Combinators
-# -----------
 
 def shk.fits_m(+F: Nat, m: Maybe<&2, S.St>, -P: List<&2, S.St>, hm: {S.m2l(m) == P : List<&2, S.St>}, hp: {LU.shu.fits(F, P) == True{} : Bool}) -> {LU.shu.fits(F, shk.wl(S.want(m))) == True{} : Bool}:
   match m:
@@ -331,16 +299,13 @@ def shk.fits_zero(+F: Nat, min: Nat, +s: S.St, h: {LU.shu.fits(F, [s]) == True{}
     case 1n+k:
       {==}
 
-# an answer from the place m, as the readings of t from P
 def shk.via(-M: Maybe<&2, S.St>, +F: Nat, +m: Maybe<&2, S.St>, +t: List<&2, S.Piece>, +b: S.Base, +K: S.Fr, +e: Bool, +P: List<&2, S.St>, ih: {M == shk.ans(F, S.want(m), t, b, K, e) : Maybe<&2, S.St>}, hm: {S.m2l(m) == P : List<&2, S.St>}) -> {M == shk.G(F, K, e, t, S.val(b), P) : Maybe<&2, S.St>}:
   +A = {shk.ans(F, S.want(m), t, b, K, e) : Maybe<&2, S.St>}
   Equal.trans(Maybe<&2, S.St>, M, A, shk.G(F, K, e, t, S.val(b), P), ih, Equal.trans(Maybe<&2, S.St>, A, shk.G(F, K, e, t, S.val(b), S.m2l(m)), shk.G(F, K, e, t, S.val(b), P), shk.ans_want(F, m, t, b, K, e), Equal.cong(List<&2, S.St>, Maybe<&2, S.St>, z => shk.G(F, K, e, t, S.val(b), z), S.m2l(m), P, hm)))
 
-# the spec's answer for a piece then t from one place, its own readings P
 def shk.fin(-M: Maybe<&2, S.St>, +g: Nat, +K: S.Fr, +e: Bool, +t: List<&2, S.Piece>, +B2: Nat, +P: List<&2, S.St>, +ps: List<&2, S.Piece>, +B: Nat, h: {M == shk.G(1n+g, K, e, t, B2, P) : Maybe<&2, S.St>}) -> {M == Shape.sp_head(Shape.sp_keep(e, shk.kd(1n+g, K, List.append(&2, S.St, Shape.sp_reads(1n+g, t, P, B2), Shape.sp_reads(1n+g, ps, Nil{}, B))))) : Maybe<&2, S.St>}:
   Equal.trans(Maybe<&2, S.St>, M, shk.G(1n+g, K, e, t, B2, P), Shape.sp_head(Shape.sp_keep(e, shk.kd(1n+g, K, List.append(&2, S.St, Shape.sp_reads(1n+g, t, P, B2), Shape.sp_reads(1n+g, ps, Nil{}, B))))), h, Equal.sym(Maybe<&2, S.St>, Shape.sp_head(Shape.sp_keep(e, shk.kd(1n+g, K, List.append(&2, S.St, Shape.sp_reads(1n+g, t, P, B2), Shape.sp_reads(1n+g, ps, Nil{}, B))))), shk.G(1n+g, K, e, t, B2, P), shk.G_tail(1n+g, K, e, t, B2, P, ps, B)))
 
-# two answers in turn: the first, else the second
 def shk.or2(-M: Maybe<&2, S.St>, +F: Nat, +K: S.Fr, +e: Bool, +t: List<&2, S.Piece>, +B: Nat, -X: Maybe<&2, S.St>, +P1: List<&2, S.St>, +P2: List<&2, S.St>, h: {M == shk.or(X, shk.G(F, K, e, t, B, P2)) : Maybe<&2, S.St>}, hx: {X == shk.G(F, K, e, t, B, P1) : Maybe<&2, S.St>}) -> {M == shk.G(F, K, e, t, B, List.append(&2, S.St, P1, P2)) : Maybe<&2, S.St>}:
   %Equal.sym(Maybe<&2, S.St>, shk.G(F, K, e, t, B, List.append(&2, S.St, P1, P2)), shk.or(shk.G(F, K, e, t, B, P1), shk.G(F, K, e, t, B, P2)), shk.G_app(F, K, e, t, B, P1, P2)) : {M == _ : Maybe<&2, S.St>}
   %Equal.sym(Maybe<&2, S.St>, shk.G(F, K, e, t, B, P1), X, Equal.sym(Maybe<&2, S.St>, X, shk.G(F, K, e, t, B, P1), hx)) : {M == shk.or(_, shk.G(F, K, e, t, B, P2)) : Maybe<&2, S.St>}
@@ -352,11 +317,6 @@ def shk.ncaps(+B: Nat, +i: List<&2, S.Piece>) -> {Nat.add(B, S.ncaps(i)) == Nat.
 def shk.G_base(+F: Nat, +K: S.Fr, +e: Bool, +t: List<&2, S.Piece>, -B1: Nat, -B2: Nat, +P: List<&2, S.St>, h: {B1 == B2 : Nat}) -> {shk.G(F, K, e, t, B1, P) == shk.G(F, K, e, t, B2, P) : Maybe<&2, S.St>}:
   Equal.cong(Nat, Maybe<&2, S.St>, z => shk.G(F, K, e, t, z, P), B1, B2, h)
 
-# Run
-# ---
-
-# the spec's run readings past one more char (the longest first), none
-# at the text end
 def shk.run_more(+c: S.Cls, min: Nat, +max: Maybe<&2, Nat>, s: S.St) -> List<&2, S.St>:
   match s:
     case S.St{pos, left, word, rest, caps}:
@@ -382,7 +342,6 @@ def shk.run_step.at(+g: Nat, +K: S.Fr, +e: Bool, +c: S.Cls, +min: Nat, +max: May
     case False{}:
       Equal.trans(Maybe<&2, S.St>, shk.G(1n+g, K, e, S.Run{c, min, max} <> t, B, Nil{}), None{}, shk.G(1n+g, K, e, t, B, Nil{}), shk.G_nil(1n+g, K, e, S.Run{c, min, max} <> t, B), Equal.sym(Maybe<&2, S.St>, shk.G(1n+g, K, e, t, B, Nil{}), None{}, shk.G_nil(1n+g, K, e, t, B)))
 
-# Run: the readings past one more char, as the spec's
 def shk.run_step(+g: Nat, +K: S.Fr, +e: Bool, +c: S.Cls, +min: Nat, +max: Maybe<&2, Nat>, +t: List<&2, S.Piece>, +B: Nat, s: S.St) -> {shk.G(1n+g, K, e, S.Run{c, Shape.sp_dec(min), Shape.sp_less(max)} <> t, B, S.m2l(S.run.step(c, max, s))) == shk.G(1n+g, K, e, t, B, shk.run_more(c, min, max, s)) : Maybe<&2, S.St>}:
   match s:
     case S.St{+pos, +left, +word, +rest, +caps}:
@@ -415,10 +374,6 @@ def shk.fits_step(+F: Nat, c: S.Cls, max: Maybe<&2, Nat>, s: S.St, h: {Nat.is_lt
           +hl = {Equal.trans(Bool, Nat.is_lt(S.pred(left), F), Nat.is_lt(Shape.sp_dec(left), F), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, F), S.pred(left), Shape.sp_dec(left), LL.shl.pred(left)), LU.shu.lt_dec(left, F, h)) : {Nat.is_lt(S.pred(left), F) == True{} : Bool}}
           shk.fits_keep(F, Bool.and(S.run.room(max), S.is_in(c, x)), S.St{1n+pos, S.pred(left), S.is_word(x), u, caps}, hl)
 
-# Cases
-# -----
-
-# a piece that reads no inner pieces: the place m its reading, P the spec's
 def shk.leaf(-M: Maybe<&2, S.St>, +g: Nat, +m: Maybe<&2, S.St>, +t: List<&2, S.Piece>, +b: S.Base, +K: S.Fr, +e: Bool, +P: List<&2, S.St>, +ps: List<&2, S.Piece>, ih: {M == shk.ans(1n+g, S.want(m), t, b, K, e) : Maybe<&2, S.St>}, hm: {S.m2l(m) == P : List<&2, S.St>}) -> {M == Shape.sp_head(Shape.sp_keep(e, shk.kd(1n+g, K, List.append(&2, S.St, Shape.sp_reads(1n+g, t, P, S.val(b)), Shape.sp_reads(1n+g, ps, Nil{}, S.val(b)))))) : Maybe<&2, S.St>}:
   shk.fin(M, g, K, e, t, S.val(b), P, ps, S.val(b), shk.via(M, 1n+g, m, t, b, K, e, P, ih, hm))
 
@@ -432,11 +387,6 @@ def shk.fits_set(+F: Nat, s: S.St, +n: Nat, +at: Nat, +from: String, h: {LU.shu.
     case S.St{pos, left, word, rest, caps}:
       h
 
-# The matcher
-# -----------
-
-# the matcher answers the spec's first reading, for every fuel past the
-# count of chars after its place
 def shk.seek(T: Nat, w: S.W, +F: Nat, +ps: List<&2, S.Piece>, +b: S.Base, +K: S.Fr, +e: Bool, +h: {LU.shu.fits(F, shk.wl(w)) == True{} : Bool}) -> {S.seek(T, w, ps, b, K, e) == shk.ans(F, w, ps, b, K, e) : Maybe<&2, S.St>}:
   match T:
     case 0n:

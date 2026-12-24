@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (SX.sx.req); when it reads none the entry answers the
-# malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/wire.bend as Wr

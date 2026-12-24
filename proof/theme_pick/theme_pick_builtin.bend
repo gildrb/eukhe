@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW theme_pick_builtin: no registered file offers
-# the name, so the search passes them (LA.pk.skip) and reaches the
-# builtins, which answer by their names (LA.pk.bi); the empty name names
-# no builtin
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName

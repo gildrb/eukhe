@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW quirk_compile_order_free
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer

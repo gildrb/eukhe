@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tag_from_text_rows
-#
-# PROOF: by induction on rs: the first row's test is anded before the
-# rest (and is associative); one row is its test and True.
-
 import Base
 import ../../bend/doc_tags.bend as Dt
 import ../../laws/doc_tags.bend as DocTags

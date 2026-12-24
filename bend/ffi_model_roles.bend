@@ -1,26 +1,6 @@
-# ffi_model_roles: the entry of the compiled Bend core for the source of
-# every model role's model (bend/model_roles.bend `resolve`, the Rust
-# `eukhe_bend::rules::model_roles::role_sources`). The codec is the wire
-# format of bend/wire.bend:
-#
-#   request  the own Choice of every role, in the Role order (chat,
-#            memory, auxiliary, image, subagent, worker, gateway, query,
-#            titles, judge, translate, speech, dictation), then the
-#            all-roles Choice
-#   Choice   0 (unset) | 1, n: Nat (the selector n)
-#   reply    a list of Rows (W.put_list: the count, then the rows)
-#   Row      the Role's tag (0..12, the Role order), then Src
-#   Src      0, n: Nat (own) | 1, n: Nat (all roles) | 2 (the default)
-#
-# A malformed request, or one with input left over, answers the wire's
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./model_roles.bend as M
-
-# Encoders
-# --------
 
 def put_choice(c: M.Choice, rest: String) -> String:
   match c:
@@ -39,7 +19,6 @@ def put_in(x: M.In, rest: String) -> String:
     case M.In{owns, all}:
       put_owns(owns, put_choice(all, rest))
 
-# the wire tag of a role: its place in M.roles()
 def role_tag(r: M.Role) -> Nat:
   match r:
     case M.Chat{}:
@@ -86,12 +65,8 @@ def put_row(x: M.Row, rest: String) -> String:
     case M.Row{role, src}:
       put_role(role, put_src(src, rest))
 
-# the reply: the rows of the table
 def put_res(rs: List<&2, M.Row>, rest: String) -> String:
   W.put_list(~M.Row, ~put_row, rs, rest)
-
-# Decoders
-# --------
 
 def get_choice.n(r: W.Dec<Nat>) -> W.Dec<M.Choice>:
   match r:
@@ -232,9 +207,6 @@ def get_in.go(r: W.Dec<M.Owns>) -> W.Dec<M.In>:
 def get_in(s: String) -> W.Dec<M.In>:
   get_in.go(get_owns(s))
 
-# The replies, as the Rust Reader reads them
-
-# the role at place n of rs
 def get_role.at(rs: List<&2, M.Role>, n: Nat, s: String) -> W.Dec<M.Role>:
   match rs:
     case Nil{}:
@@ -315,9 +287,6 @@ def get_row(s: String) -> W.Dec<M.Row>:
 def get_res(s: String) -> W.Dec<List<&2, M.Row>>:
   W.get_list(~M.Row, ~get_row, s)
 
-# The entry
-# ---------
-
 def ffi.end(done: Bool, x: M.In) -> String:
   match done:
     case True{}:
@@ -332,7 +301,5 @@ def ffi.go(r: W.Dec<M.In>) -> String:
     case W.Bad{}:
       W.err("model_roles: malformed request")
 
-# One resolution: every role's own setting and the all-roles setting in,
-# the table (every role's source, in the role order) out.
 def ffi(input: String) -> String:
   ffi.go(get_in(input))

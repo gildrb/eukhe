@@ -14,16 +14,13 @@ use serde_json::{json, Value};
 
 use crate::worker::InputRequest;
 
-/// Why an agent message is not delivered.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DeliveryRefusal {
-  /// The message is empty or past the message limit.
   #[error("{source}")]
   Message {
     #[source]
     source: anyhow::Error,
   },
-  /// The recipient's inbox holds as many queued messages as it takes.
   #[error("{source}")]
   QueueFull {
     #[source]
@@ -31,48 +28,30 @@ pub(crate) enum DeliveryRefusal {
   },
 }
 
-/// The recipient's durable identity, which a sender's parent edge is read
-/// against.
 pub(crate) struct Recipient<'a> {
-  /// The persisted session id (`None` when not known yet).
   pub(crate) session_id: Option<&'a str>,
-  /// The live session id.
   pub(crate) active_session_id: &'a str,
-  /// The session's storage.
   pub(crate) session_file: Option<&'a Path>,
 }
 
-/// Whether the recipient's main conversation runs a turn when the message
-/// arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipientRun {
-  /// A run is busy: the message waits for its boundary.
   Busy,
-  /// Idle: the message wakes the conversation into a turn.
   Idle,
 }
 
-/// One message ready to admit, and its receipt.
 pub(crate) struct AgentMessageDelivery {
-  /// The input that carries the message (its card is the entry).
   pub(crate) request: InputRequest,
   id: String,
   message: String,
   sender: Value,
   target: Value,
-  /// The lane's wire name (`steer` or `follow_up`).
   delivery_mode: &'static str,
-  /// The sender's ids when it is one of the recipient's children.
   child_sender_ids: Option<Vec<String>>,
 }
 
 impl AgentMessageDelivery {
-  /// The message a delivery payload carries, once it passes the message
-  /// limits.
-  ///
   /// # Errors
-  ///
-  /// [`DeliveryRefusal::Message`] for an empty or oversized message.
   pub(crate) fn validated_message(payload: &Value) -> Result<&str, DeliveryRefusal> {
     let message = payload
       .get("message")
@@ -83,14 +62,7 @@ impl AgentMessageDelivery {
     Ok(message)
   }
 
-  /// The delivery of `message` (from [`Self::validated_message`] over
-  /// `payload`, which also carries the `sender` block and the
-  /// `deliveryMode`) to `recipient`, which holds `pending` queued inputs;
-  /// `target` is the receipt's description of the recipient.
-  ///
   /// # Errors
-  ///
-  /// [`DeliveryRefusal::QueueFull`] when the recipient's inbox is full.
   pub(crate) fn prepare(
     payload: &Value,
     message: &str,
@@ -99,8 +71,6 @@ impl AgentMessageDelivery {
     target: Value,
   ) -> Result<Self, DeliveryRefusal> {
     let sender = payload.get("sender").cloned().unwrap_or(Value::Null);
-    // Sender label precedence: session name, session id, active session
-    // id, client id.
     let sender_name = ["sessionName", "sessionId", "activeSessionId", "clientId"]
       .iter()
       .find_map(|key| sender.get(*key).and_then(Value::as_str))
@@ -174,11 +144,6 @@ impl AgentMessageDelivery {
     })
   }
 
-  /// A child's message to this parent is its reply: its settle owes no
-  /// no-reply notice (and so no extra parent turn restating it). The
-  /// mark commits on the child's durable row before the receipt answers,
-  /// so the child's own settle can never overtake it. A failed mark is
-  /// logged; the message still delivers.
   pub(crate) async fn record_child_reply(
     &self,
     harness: &Harness,
@@ -197,10 +162,6 @@ impl AgentMessageDelivery {
     }
   }
 
-  /// The receipt of the admitted message, by whether the recipient was
-  /// running when it arrived: the landing is the compiled Bend core's
-  /// (`eukhe_bend::rules::kin::land`, anchor `kin_land_table_example`); a
-  /// woken parked recipient arrives here idle.
   pub(crate) fn receipt(&self, run: RecipientRun) -> Value {
     use eukhe_bend::rules::kin::{land, Landing, TargetState};
     let timestamp = crate::util::now_iso();
@@ -232,9 +193,6 @@ impl AgentMessageDelivery {
   }
 }
 
-/// Whether a delivery's sender is one of `recipient`'s children, by the
-/// sender block's recorded durable parent edge: the persisted session id
-/// first, then the live active id, then the session-storage alias.
 fn sender_parent_edge_is(sender: &Value, recipient: &Recipient<'_>) -> bool {
   let text = |key: &str| sender.get(key).and_then(Value::as_str);
   if let (Some(parent), Some(own)) = (text("parentSessionId"), recipient.session_id) {

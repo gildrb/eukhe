@@ -4,62 +4,42 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-/// The interpreter a wrapped kernel runs when the setting names none.
 const DEFAULT_SANDBOX_PYTHON: &str = "python3";
 
-/// The kernel's environment entries that hold a host path: a wrapped
-/// kernel gets them mapped into the sandbox, or not at all.
 const PATH_VALUED_ENV: [&str; 2] = ["EUKHE_CODING_AGENT_DIR", "EUKHE_BASH_SHELL"];
 
-/// The environment entry that selects the runtime's owner watch.
 pub const KERNEL_OWNER_ENV: &str = "EUKHE_KERNEL_OWNER";
 
-/// [`KERNEL_OWNER_ENV`]'s value for a wrapped kernel: EOF on stdin is the
-/// owner's end.
 pub const KERNEL_OWNER_STDIN: &str = "stdin";
 
-/// How the wrapper takes the kernel command.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WrapperCommand {
-  /// The wrapper runs its trailing arguments as an argv (`docker exec`,
-  /// `podman exec`, `docker run`): the kernel command goes as
-  /// `sh -c <script>`.
   #[default]
   Argv,
-  /// The wrapper joins its trailing arguments into one remote shell line
-  /// (`ssh`): the kernel command goes as one quoted script.
   Shell,
 }
 
-/// One shared mount: the same directory at `sandbox` in the sandbox and at
-/// `host` on the host.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PathMount {
   pub sandbox: PathBuf,
   pub host: PathBuf,
 }
 
-/// The `kernelTransport` setting: absent is a local child process.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KernelTransportSettings {
-  /// The wrapper's argv; the kernel command follows it.
   pub argv_prefix: Vec<String>,
   #[serde(default)]
   pub command: WrapperCommand,
-  /// The interpreter in the sandbox (with eukhe-runtime installed).
   #[serde(default)]
   pub python: Option<String>,
-  /// The shared mounts.
   #[serde(default)]
   pub path_map: Vec<PathMount>,
-  /// Names of host environment variables passed into the sandbox.
   #[serde(default)]
   pub env: Vec<String>,
 }
 
-/// Why a `kernelTransport` setting is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum KernelTransportError {
   #[error("kernelTransport is not valid: {0}")]
@@ -72,7 +52,6 @@ pub enum KernelTransportError {
   BadEnvName(String),
 }
 
-/// A path the kernel transport cannot map.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathMapError {
   #[error("{} is outside every path the kernel shares with the host", .0.display())]
@@ -85,13 +64,11 @@ pub enum PathMapError {
   Unresolved(PathBuf, String),
 }
 
-/// The shared mounts of a wrapped kernel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathMap {
   mounts: Vec<PathMount>,
 }
 
-/// One side of a [`PathMount`].
 #[derive(Debug, Clone, Copy)]
 enum Side {
   Sandbox,
@@ -113,26 +90,16 @@ impl PathMap {
     Self { mounts }
   }
 
-  /// The host path of the absolute sandbox path `sandbox`.
-  ///
   /// # Errors
-  ///
-  /// [`PathMapError::Outside`] when no mount holds it.
   pub fn to_host(&self, sandbox: &Path) -> Result<PathBuf, PathMapError> {
     self.translate(sandbox, Side::Sandbox, Side::Host)
   }
 
-  /// The sandbox path of the absolute host path `host`.
-  ///
   /// # Errors
-  ///
-  /// [`PathMapError::Outside`] when no mount holds it.
   pub fn to_sandbox(&self, host: &Path) -> Result<PathBuf, PathMapError> {
     self.translate(host, Side::Host, Side::Sandbox)
   }
 
-  /// The mount holding `path` on `side`: the deepest one, so a nested
-  /// mount wins over its parent.
   fn mount_of(&self, path: &Path, side: Side) -> Option<(usize, PathBuf)> {
     let normal = normalize(path);
     self
@@ -163,12 +130,6 @@ impl PathMap {
     })
   }
 
-  /// One path argument of an `fs.*` request, from the sandbox's view to
-  /// the host's. An internal URL passes. A relative path that stays in
-  /// the mount of `sandbox_cwd` passes as written (the host resolves it
-  /// against the mapped cwd); any other path becomes its host path.
-  /// The path the host opens must stay in a mount after its symlinks
-  /// resolve.
   fn path_arg_to_host(&self, sandbox_cwd: &Path, text: &str) -> Result<String, PathMapError> {
     if text.contains("://") {
       return Ok(text.to_owned());
@@ -187,8 +148,6 @@ impl PathMap {
           .mount_of(sandbox_cwd, Side::Sandbox)
           .map(|(index, _)| index);
     if as_written {
-      // The host opens the text as written in the mapped cwd: check
-      // that path, with a `..` after a symlink resolved on disk.
       self.require_inside_on_disk(&self.to_host(sandbox_cwd)?.join(written), &joined)?;
       Ok(text.to_owned())
     } else {
@@ -197,9 +156,6 @@ impl PathMap {
     }
   }
 
-  /// [`PathMapError::Outside`] (naming the sandbox path `sandbox`) when
-  /// the host path `host`, with its existing part resolved on disk, is
-  /// in no mount's resolved host directory.
   fn require_inside_on_disk(&self, host: &Path, sandbox: &Path) -> Result<(), PathMapError> {
     let resolved = resolve_on_disk(host)?;
     let mounts = self
@@ -214,15 +170,7 @@ impl PathMap {
     }
   }
 
-  /// Map the `cwd` and the path arguments of one `fs.*` host request
-  /// (`data`: `{type, cwd, args}`) from the sandbox's paths to the
-  /// host's.
-  ///
   /// # Errors
-  ///
-  /// A cwd or a path outside every mount (also after its symlinks
-  /// resolve on the host), one relative to the sandbox's home, or one
-  /// the host cannot resolve.
   pub fn fs_request_to_host(
     &self,
     request_type: &str,
@@ -258,7 +206,6 @@ impl PathMap {
     Ok(())
   }
 
-  /// A path argument: one path, `;`-separated paths, or a list of them.
   fn map_path_value(&self, sandbox_cwd: &Path, value: &mut Value) -> Result<(), PathMapError> {
     match value {
       Value::String(text) => {
@@ -283,8 +230,6 @@ impl PathMap {
     }
   }
 
-  /// An `edit` patch: the path of each `[PATH]`/`[PATH#TAG]` section
-  /// header and of each `MV DEST` row.
   fn patch_to_host(&self, sandbox_cwd: &Path, patch: &str) -> Result<String, PathMapError> {
     let mut out = String::with_capacity(patch.len());
     for line in patch.split_inclusive('\n') {
@@ -331,9 +276,6 @@ impl PathMap {
     Ok(out)
   }
 
-  /// Map the host paths of an `fs.*` reply (`absolute`, `destination`)
-  /// back to the sandbox's paths. A path no mount holds stays as the
-  /// host wrote it.
   pub fn fs_reply_to_sandbox(&self, reply: &mut Value) {
     match reply {
       Value::Object(fields) => {
@@ -359,8 +301,6 @@ impl PathMap {
   }
 }
 
-/// What one `fs.*` argument holds; the keys are the functions' dialects
-/// (`durable/documents/contract.rs`): the canonical key and its aliases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FsArgument {
   Path,
@@ -368,7 +308,6 @@ enum FsArgument {
   Other,
 }
 
-/// The `fs.*` requests whose arguments map differently.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FsRequest {
   Grep,
@@ -405,7 +344,6 @@ fn fs_argument(request: FsRequest, key: &str) -> FsArgument {
   }
 }
 
-/// `path` with `.` and `..` resolved lexically (no filesystem access).
 fn normalize(path: &Path) -> PathBuf {
   let mut out = PathBuf::new();
   for component in path.components() {
@@ -422,9 +360,6 @@ fn normalize(path: &Path) -> PathBuf {
   out
 }
 
-/// The absolute `path` as the host's filesystem resolves it: its longest
-/// existing ancestor canonicalized (symlinks and `..` resolved on disk),
-/// then the rest of `path` resolved lexically.
 fn resolve_on_disk(path: &Path) -> Result<PathBuf, PathMapError> {
   let components: Vec<Component<'_>> = path.components().collect();
   for existing in (1..=components.len()).rev() {
@@ -446,8 +381,6 @@ fn resolve_on_disk(path: &Path) -> Result<PathBuf, PathMapError> {
   Err(PathMapError::Outside(path.to_path_buf()))
 }
 
-/// A wrapped kernel: the wrapper, the interpreter in the sandbox, the
-/// shared mounts and the host variables it may see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelWrapper {
   pub argv_prefix: Vec<String>,
@@ -457,26 +390,15 @@ pub struct KernelWrapper {
   pub env: Vec<String>,
 }
 
-/// Where the kernel runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum KernelTransport {
-  /// A child process of the host in its own process group, with the
-  /// host's environment.
   #[default]
   Local,
-  /// The kernel command runs under `argv_prefix`; the paths map through
-  /// `path_map`.
   Wrapped(KernelWrapper),
 }
 
 impl KernelTransport {
-  /// The transport the `kernelTransport` setting names: `None` (or JSON
-  /// `null`) is [`KernelTransport::Local`].
-  ///
   /// # Errors
-  ///
-  /// The setting does not parse, names no wrapper, has a relative mount
-  /// or an entry of `env` that is not a variable name.
   pub fn from_setting(value: Option<&Value>) -> Result<Self, KernelTransportError> {
     let Some(value) = value.filter(|value| !value.is_null()) else {
       return Ok(Self::Local);
@@ -524,27 +446,14 @@ fn is_env_name(name: &str) -> bool {
     && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }
 
-/// The kernel command of a wrapped kernel, before it reaches the wrapper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrappedLaunch {
-  /// The full argv: the wrapper's, then the kernel command.
   pub argv: Vec<String>,
-  /// Kernel environment entries left out: their host path is outside
-  /// every mount.
   pub unmapped_env: Vec<String>,
 }
 
 impl KernelWrapper {
-  /// The argv that starts the kernel in the sandbox: `cd` to the mapped
-  /// `cwd`, then `exec env <entries> <python> -P -m rlm.repl`. The
-  /// entries are `kernel_env` (path-valued ones mapped, unmappable ones
-  /// left out), the allow-listed host variables, the stdin owner mode,
-  /// and `PYTHONPATH` with the mapped `python_paths` in front of the
-  /// sandbox's own.
-  ///
   /// # Errors
-  ///
-  /// The cwd is outside every mount.
   pub fn launch(
     &self,
     cwd: &Path,
@@ -603,7 +512,6 @@ impl KernelWrapper {
   }
 }
 
-/// `text` as one POSIX shell word.
 fn shell_quote(text: &str) -> String {
   if !text.is_empty()
     && text

@@ -10,17 +10,13 @@ use crate::task::spawn_detached;
 
 use super::handle::SlotTarget;
 
-/// One live keyed instance incarnation.
 pub(crate) trait InstanceDirectoryEntry: Send + Sync {
   fn key(&self) -> &str;
   fn generation(&self) -> u64;
-  /// The service handed to observers.
   fn service(&self) -> SlotTarget;
   fn deactivate(&self);
 }
 
-/// Observes one keyed instance: `(service, context)`. The context is
-/// cancelled when the instance retires or the observation stops.
 pub(crate) type InstanceObserver = Arc<dyn Fn(SlotTarget, Context) -> Outcome + Send + Sync>;
 
 struct Observer<E> {
@@ -30,8 +26,6 @@ struct Observer<E> {
 }
 
 impl<E> Observer<E> {
-  /// Close the observer and hand back its tasks, to cancel once the lock is
-  /// released. A closed observer yields none.
   fn close(&mut self) -> Vec<(Arc<E>, CancelContext)> {
     self.closed = true;
     std::mem::take(&mut self.tasks)
@@ -45,8 +39,6 @@ struct DirectoryState<E> {
   disposed: bool,
 }
 
-/// Owns keyed instance lifetime and the cancellable tasks observing those
-/// instances.
 pub(crate) struct InstanceDirectory<E: InstanceDirectoryEntry + 'static> {
   state: Arc<Mutex<DirectoryState<E>>>,
   report: ErrorReporter,
@@ -61,22 +53,18 @@ impl<E: InstanceDirectoryEntry + 'static> Clone for InstanceDirectory<E> {
   }
 }
 
-/// Whether observers start on insertion right away.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Readiness {
   Ready,
   Pending,
 }
 
-/// A local spawn needs a vacant key; a remote update can supersede an
-/// earlier generation.
 #[derive(Clone, Copy)]
 pub(crate) enum ExistingInstance {
   Reject,
   Replace,
 }
 
-/// An observer start prepared under the lock and run after releasing it.
 struct Start {
   handler: InstanceObserver,
   service: SlotTarget,
@@ -277,8 +265,6 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
   }
 }
 
-/// An entry removed under the lock; deactivation and cancellation run
-/// after releasing it.
 struct Removed<E> {
   entry: Arc<E>,
   cancels: Vec<CancelContext>,
@@ -349,7 +335,6 @@ fn start<E: InstanceDirectoryEntry>(
   })
 }
 
-/// Cancel the contexts of the tasks an observer held.
 fn cancel_tasks<E>(tasks: Vec<(Arc<E>, CancelContext)>) {
   for (_, cancel) in tasks {
     cancel.cancel(None);

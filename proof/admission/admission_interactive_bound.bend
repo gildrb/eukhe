@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW admission_interactive_bound
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission
@@ -29,7 +27,6 @@ def aw.le_add_l(f: Nat, -x: Nat, -y: Nat, e: {Ad.le(x, y) == True{} : Bool}) -> 
     case 1n+p:
       aw.le_add_l(p, x, y, e)
 
-# the interactive slots held are part of it
 def aw.held_pot(t: List<&2, Ad.Tk>, +w: Nat) -> {Ad.le(Ad.cnt(Ad.Holding{}, Ad.Ia{}, t), AT.pot(t, w)) == True{} : Bool}:
   match t w:
     case Nil{} _:
@@ -53,8 +50,6 @@ def aw.room00(-l: Ad.Lim, -hi: Nat, -hb: Nat, zh: {hi == 0n : Nat}, zb: {hb == 0
   %zb : {Ad.room(l, Nat.add(hi, _)) == False{} : Bool}
   rf
 
-# with no interactive slot held, an interactive waiter would have a
-# free slot
 def aw.no_idle(-X: Type, +l: Ad.Lim, +hi: Nat, +wi: Nat, +hb: Nat, +wb: Nat, zh: {hi == 0n : Nat}, nz: {Ad.isz(wi) == False{} : Bool}, +h: {LALogic.ad.ok.n(l, hi, wi, hb, wb) == True{} : Bool}) -> X:
   match wi:
     case 0n:
@@ -77,14 +72,10 @@ def aw.pos_go(p: Nat, +l: Ad.Lim, +ts: List<&2, Ad.Tk>, +w: Nat, ep: {AT.pot(ts,
       +hi = Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts)
       aw.no_idle({Ad.le(1n, 0n) == True{} : Bool}, l, hi, Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts), Ad.cnt(Ad.Holding{}, Ad.Bg{}, ts), Ad.cnt(Ad.Waiting{}, Ad.Bg{}, ts), aw.le0(hi, aw.held_le0(ts, w, ep)), LAAdmissionIsz.aw.wait_cnt(ts, w, ws), inv)
 
-# while w waits, it waits for something
 def aw.pot_pos(s: Ad.St, +w: Nat, inv: {LALogic.ad.okS(s) == True{} : Bool}, ws: {Admission.adm_waits_ia(Admission.adm_status(s, w)) == True{} : Bool}) -> {Ad.le(1n, AT.ahead(s, w)) == True{} : Bool}:
   match s:
     case Ad.St{+l, q, +ts}:
       aw.pos_go(AT.pot(ts, w), l, ts, w, {==}, inv, ws)
-
-# A run
-# -----
 
 def aw.thru_head(os: List<&2, Ad.Op>, +s: Ad.St, +w: Nat, e: {Admission.adm_waits_thru(os, s, w) == True{} : Bool}) -> {Admission.adm_waits_ia(Admission.adm_status(s, w)) == True{} : Bool}:
   match os:

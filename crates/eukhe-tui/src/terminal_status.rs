@@ -1,12 +1,3 @@
-//! Program status reports on the TUI's terminal: OSC 7501 (the Program
-//! Status Protocol) for the session (the root record) and one child record
-//! per running subagent, and OSC 9;4 progress for terminals that know only
-//! that.
-//!
-//! [`push_report`] appends one OSC record. [`Reporter`] remembers what the
-//! terminal holds and returns the reports that move it to a new state, so
-//! a frame that changes nothing writes nothing.
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -18,39 +9,22 @@ use crate::agents_panel::AgentRow;
 use crate::chat::{ChatEntry, MessageBlock, StatusKind};
 use crate::view::AgentView;
 
-/// The `app` key of every record.
 const APP: &str = "eukhe";
-/// Bytes of a `msg`: one short line (the protocol allows 2048).
 pub(crate) const MSG_MAX: usize = 160;
-/// Bytes of a `title` (the protocol's decoded cap).
 const TITLE_MAX: usize = 192;
-/// Bytes of one id segment.
 const SEGMENT_MAX: usize = 32;
-/// Bytes of a whole id.
 const ID_MAX: usize = 128;
-/// Segments of an id.
 const ID_DEPTH_MAX: usize = 8;
-/// Child records at most: with the root, the 64 records every terminal
-/// holds. A terminal past its own cap drops its least recent record, which
-/// could be the root.
 const CHILDREN_MAX: usize = 63;
 const ELLIPSIS: char = '\u{2026}';
 
-/// OSC 9;4 indeterminate progress.
 const PROGRESS_BUSY: &str = "\x1b]9;4;3;0\x07";
-/// OSC 9;4 progress removed.
 const PROGRESS_CLEAR: &str = "\x1b]9;4;0;0\x07";
 
-/// One line of text for a `msg` or `title`: no control characters, within
-/// its byte cap, never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Text<'a>(Cow<'a, str>);
 
 impl<'a> Text<'a> {
-  /// `raw` as one line of at most `max` bytes: control characters
-  /// (newlines and tabs included) become spaces, whitespace runs one
-  /// space, and a longer line ends in an ellipsis at a character
-  /// boundary. `None` when nothing printable remains.
   pub(crate) fn line(raw: &'a str, max: usize) -> Option<Self> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -87,7 +61,6 @@ impl<'a> Text<'a> {
     Some(Text(Cow::Owned(line)))
   }
 
-  /// A fixed text (a literal that already is one clean line).
   const fn fixed(text: &'static str) -> Text<'static> {
     Text(Cow::Borrowed(text))
   }
@@ -105,14 +78,10 @@ impl<'a> Text<'a> {
   }
 }
 
-/// What a blocked record waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-  /// Approval to do something (a yes/no confirm).
   Permission,
-  /// An answer the user types or picks.
   Question,
-  /// A login or credential.
   Auth,
 }
 
@@ -126,18 +95,12 @@ impl Kind {
   }
 }
 
-/// One record's state, each with its own fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum State<'a> {
-  /// At the prompt, nothing to look at.
   Idle,
-  /// A turn runs; `msg` names what it works on.
   Working { msg: Option<Text<'a>> },
-  /// Waiting on the user.
   Blocked { kind: Kind, msg: Text<'a> },
-  /// A turn finished and its answer is unread.
   Done { msg: Text<'a> },
-  /// A turn failed and stopped.
   Error { msg: Text<'a> },
 }
 
@@ -171,7 +134,6 @@ impl State<'_> {
     }
   }
 
-  /// Whether the terminal drops the record when the process exits.
   fn lasts_past_exit(&self) -> bool {
     match self {
       State::Idle | State::Done { .. } | State::Error { .. } => true,
@@ -180,14 +142,10 @@ impl State<'_> {
   }
 }
 
-/// A record id: `/`-joined segments of `[A-Za-z0-9_.+-]{1,32}`, at most 8
-/// deep and 128 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RecordId(String);
 
 impl RecordId {
-  /// The id of `segments` (each already a [`segment`]); `None` past the
-  /// depth or length cap.
   fn of_segments(segments: &[String]) -> Option<Self> {
     if segments.is_empty() || segments.len() > ID_DEPTH_MAX {
       return None;
@@ -196,7 +154,6 @@ impl RecordId {
     (id.len() <= ID_MAX).then_some(RecordId(id))
   }
 
-  /// This id or one beneath it: a clear of `parent` removes it.
   fn is_within(&self, parent: &RecordId) -> bool {
     self
       .0
@@ -205,8 +162,6 @@ impl RecordId {
   }
 }
 
-/// `name` as an id segment: characters outside the segment set become
-/// `-`, cut at 32 bytes.
 fn segment(name: &str) -> String {
   let segment: String = name
     .chars()
@@ -223,23 +178,17 @@ fn segment(name: &str) -> String {
   }
 }
 
-/// One running subagent's record: always `working`, labelled by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChildRecord {
   id: RecordId,
   title: Text<'static>,
 }
 
-/// One report.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Status<'r> {
-  /// The session's own record.
   Root(&'r State<'r>),
-  /// A running subagent's record.
   Child(&'r ChildRecord),
-  /// Remove a record and every record beneath it.
   Clear(&'r RecordId),
-  /// Remove every record.
   ClearAll,
 }
 
@@ -284,7 +233,6 @@ fn push_report(out: &mut String, status: &Status<'_>) {
   out.push_str("\x1b\\");
 }
 
-/// The `terminal.showTerminalProgress` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TerminalProgress {
   Shown,
@@ -301,7 +249,6 @@ impl TerminalProgress {
   }
 }
 
-/// What OSC 9;4 shows now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Progress {
   #[default]
@@ -328,24 +275,18 @@ impl Progress {
   }
 }
 
-/// The running subagents, when they changed since the last step.
 #[derive(Debug)]
 pub(crate) enum Family {
   Unchanged,
   Now(Vec<ChildRecord>),
 }
 
-/// How the surface leaves the terminal.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Leave<'a> {
-  /// The process exits; `last_run` is how the latest run this process
-  /// saw ended, if one did.
   Process { last_run: Option<&'a RunEnd> },
-  /// Another surface takes the terminal and the process stays.
   Handoff,
 }
 
-/// What the terminal holds from this surface.
 #[derive(Debug, Default)]
 pub(crate) struct Reporter {
   root: Option<State<'static>>,
@@ -354,8 +295,6 @@ pub(crate) struct Reporter {
 }
 
 impl Reporter {
-  /// The reporter after the terminal moved to `root` and `family`, and
-  /// the reports that move it there (empty when nothing changed).
   pub(crate) fn step(
     self,
     root: State<'_>,
@@ -376,7 +315,6 @@ impl Reporter {
           push_report(&mut out, &Status::Clear(id));
         }
         for child in &children {
-          // A clear above a record removed it too.
           let stale =
             cleared.iter().any(|id| child.id.is_within(id)) || !self.children.contains(child);
           if stale {
@@ -406,9 +344,6 @@ impl Reporter {
     )
   }
 
-  /// The reports that leave the terminal as `leave` needs: a process
-  /// exit after work leaves how its latest run ended (the terminal drops
-  /// `working` and `blocked` itself); a handoff removes every record.
   pub(crate) fn leave(self, leave: Leave<'_>) -> String {
     let mut out = String::new();
     match leave {
@@ -429,19 +364,14 @@ impl Reporter {
   }
 }
 
-/// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RunEnd {
-  /// It answered; the answer's last line.
   Answered(Text<'static>),
-  /// It failed and stopped; the failure.
   Failed(Text<'static>),
-  /// The user stopped it.
   Interrupted,
 }
 
 impl RunEnd {
-  /// The root state this end leaves while it is unread.
   pub(crate) fn state(&self) -> State<'_> {
     match self {
       RunEnd::Answered(msg) => State::Done {
@@ -458,9 +388,6 @@ impl RunEnd {
 const TURN_FINISHED: Text<'static> = Text::fixed("Turn finished");
 const TURN_FAILED: Text<'static> = Text::fixed("Turn failed");
 
-/// How the run whose rows end `chat` ended: the newest row after the last
-/// user message that tells it (an aborted reply, a failure, the answer's
-/// last line).
 pub(crate) fn run_end(chat: &[ChatEntry]) -> RunEnd {
   for entry in chat.iter().rev() {
     match entry {
@@ -504,8 +431,6 @@ fn owned_line(text: &str) -> Option<Text<'static>> {
   Text::line(text, MSG_MAX).map(Text::into_owned)
 }
 
-/// The last line of an answer with words in it (a code fence's closing
-/// line has none).
 fn last_line(text: &str) -> Option<Text<'static>> {
   text
     .lines()
@@ -515,7 +440,6 @@ fn last_line(text: &str) -> Option<Text<'static>> {
     .and_then(owned_line)
 }
 
-/// The first line of `text`, for a `msg`.
 pub(crate) fn first_line(text: &str) -> Option<Text<'_>> {
   text
     .lines()
@@ -524,8 +448,6 @@ pub(crate) fn first_line(text: &str) -> Option<Text<'_>> {
     .and_then(|line| Text::line(line, MSG_MAX))
 }
 
-/// What the open panel waits for from the user, if one does: the yes/no
-/// confirm, a login, the branch-summary question of `/tree`.
 pub(crate) fn blocked(view: &AgentView) -> Option<State<'_>> {
   let (kind, msg, fallback) = if let Some(confirm) = &view.confirm {
     (Kind::Permission, confirm.question(), "Confirm")
@@ -541,10 +463,6 @@ pub(crate) fn blocked(view: &AgentView) -> Option<State<'_>> {
   })
 }
 
-/// The records of the running subagents of the pinned agents block's
-/// trees: each node's id is the path of names from the session down to it,
-/// unique among its siblings, and its title its name. At most
-/// [`CHILDREN_MAX`], sorted by id.
 pub(crate) fn child_records(agents: &[AgentRow]) -> Vec<ChildRecord> {
   let mut ancestors: Vec<String> = Vec::new();
   let mut taken: BTreeSet<RecordId> = BTreeSet::new();
@@ -570,7 +488,6 @@ pub(crate) fn child_records(agents: &[AgentRow]) -> Vec<ChildRecord> {
   records
 }
 
-/// The node runs: listed as running and not a paused or idle worker.
 fn runs(row: &AgentRow) -> bool {
   let active = match row.activity {
     AgentActivity::Idle => false,
@@ -586,8 +503,6 @@ fn runs(row: &AgentRow) -> bool {
   running && active
 }
 
-/// `name`'s segment below `ancestors`, suffixed `+2`, `+3`, ... when a
-/// sibling already holds it.
 fn unique_segment(ancestors: &[String], name: &str, taken: &BTreeSet<RecordId>) -> String {
   let base = segment(name);
   let free = |candidate: &str| {

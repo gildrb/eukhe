@@ -102,7 +102,6 @@ fn python_preview_line(
       return format!("{} {}", js_trim(previous), js_trim(line));
     }
   }
-  // python_preview_index has already descended every compound with a child.
   simplify_python_preview_line(line, paths)
 }
 
@@ -128,8 +127,6 @@ fn first_python_child_line(lines: &[String], parent_index: usize) -> Option<usiz
   None
 }
 
-/// The signal score of line `index`, given `later`: the scores of the lines
-/// after it (a compound statement takes its first child's).
 fn python_line_score(
   lines: &[String],
   index: usize,
@@ -155,8 +152,6 @@ fn python_line_score(
   if python_file_operation(line, paths).is_some() {
     return 95;
   }
-  // A line is a subprocess command exactly when one of the two subprocess
-  // shapes fits it (`python_subprocess_command` then always answers).
   if first_of(
     &[PreviewShape::SubprocessString, PreviewShape::SubprocessList],
     trimmed,
@@ -226,7 +221,6 @@ struct PythonStringScan {
   value: String,
   end: usize,
   closed: bool,
-  /// Saw a cooked escape whose value is not computed here.
   unsupported_escape: bool,
 }
 
@@ -237,9 +231,6 @@ fn is_unsupported_escape_char(ch: char) -> bool {
   )
 }
 
-/// Walk a python string-literal body from just after the opening delimiter,
-/// following python's escape rules (in raw strings backslash-quote never
-/// closes). Offsets index bytes into `code`.
 fn scan_python_string_literal(
   code: &str,
   start: usize,
@@ -260,7 +251,7 @@ fn scan_python_string_literal(
       } else {
         unsupported_escape |= is_unsupported_escape_char(next);
         match next {
-          '\n' => {} // backslash-newline is a line continuation
+          '\n' => {}
           '"' | '\'' | '\\' => value.push(next),
           'n' => value.push('\n'),
           'r' => value.push('\r'),
@@ -283,7 +274,7 @@ fn scan_python_string_literal(
       };
     }
     if quote.len() == 1 && ch == '\n' {
-      break; // single-quoted literals cannot span lines
+      break;
     }
     value.push(ch);
     i += ch.len_utf8();
@@ -296,13 +287,7 @@ fn scan_python_string_literal(
   }
 }
 
-/// Keep source-line positions while masking multiline-string continuations.
-///
 /// # Panics
-///
-/// Cannot panic for any valid `code`: the `expect` guards the scanner
-/// invariant that the loop only ever advances to a char start (whole
-/// chars, escapes, or quote delimiters).
 pub fn python_statement_lines(code: &str) -> Vec<String> {
   let mut lines: Vec<String> = code.split('\n').map(String::from).collect();
   let mut line = 0usize;
@@ -348,22 +333,18 @@ fn extract_bash_skill_command(code: &str) -> Option<String> {
   let m = PreviewShape::BashCall.captures(code)?;
   let quote = m.get(1)?;
   let start = m.end();
-  // The character before the quote (r/R) marks a raw literal.
   let raw = code[..start - quote.len()].ends_with(['r', 'R']);
   let scan = scan_python_string_literal(code, start, quote, raw);
   if !scan.closed || scan.unsupported_escape {
     return None;
   }
   let rest = code[scan.end..].trim_start();
-  // Require a plain literal first argument; concatenation or other
-  // expressions fall back.
   if !rest.starts_with(',') && !rest.starts_with(')') {
     return None;
   }
   Some(scan.value)
 }
 
-/// Pick the highest-signal line of a python cell as its preview.
 pub fn preview_python_code(code: &str) -> CodePreview {
   let lines: Vec<String> = python_statement_lines(code)
     .into_iter()
@@ -372,13 +353,10 @@ pub fn preview_python_code(code: &str) -> CodePreview {
   let paths = python_path_vars(&lines);
   let mut best_index: Option<usize> = None;
   let mut best_score: i64 = -1;
-  // Scored last to first: a compound statement's score takes its first
-  // child's, a later line.
   let mut scores = vec![0i64; lines.len()];
   for i in (0..lines.len()).rev() {
     let score = python_line_score(&lines, i, &paths, &scores);
     scores[i] = score;
-    // Reverse traversal: a tie goes to the earlier source line.
     if score >= 0 && score >= best_score {
       best_index = Some(i);
       best_score = score;
@@ -387,8 +365,6 @@ pub fn preview_python_code(code: &str) -> CodePreview {
 
   if let Some(best_index) = best_index {
     let preview_index = python_preview_index(&lines, best_index);
-    // Keep the original tail for multiline commands, excluding any
-    // preceding string continuation.
     let mut joined = lines[preview_index].clone();
     for raw in code.split('\n').skip(preview_index + 1) {
       joined.push('\n');
@@ -403,7 +379,6 @@ pub fn preview_python_code(code: &str) -> CodePreview {
   CodePreview::python(String::new())
 }
 
-/// Preview an python cell: %%bash cells preview as bash, the rest as python.
 #[must_use]
 pub fn preview_ipython_code(code: &str) -> CodePreview {
   let trimmed = js_trim_end(code);

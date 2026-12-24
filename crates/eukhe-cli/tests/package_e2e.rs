@@ -54,11 +54,8 @@ CMD="${CMD#git-}"
 exec git "$CMD" "{GITBASE}$PATHARG"
 "#;
 
-/// One scripted step of the e2e corpus.
 enum Step {
-  /// Run the binary with these args.
   Run(&'static [&'static str]),
-  /// Mutate the fixture state between runs (same mutation for both binaries).
   Setup(&'static str),
 }
 
@@ -79,7 +76,6 @@ fn steps() -> Vec<Step> {
     Step::Run(&["package", "remove", "npm:fake-pkg"]),
     Step::Run(&["package", "install", "npm:fake-pkg", "--local"]),
     Step::Run(&["package", "list"]),
-    // Move the reported npm version, then reinstall through update.
     Step::Setup("bump-npm-version"),
     Step::Run(&["package", "update"]),
     Step::Run(&["package", "remove", "npm:fake-pkg", "--local"]),
@@ -90,7 +86,6 @@ fn steps() -> Vec<Step> {
     ]),
     Step::Run(&["package", "list"]),
     Step::Run(&["package", "update"]),
-    // Move git main, then update: fetch + reset output must match too.
     Step::Setup("move-git-main"),
     Step::Run(&["package", "update"]),
     Step::Run(&["package", "remove", "git:ssh://localhost/fixtures/repo.git"]),
@@ -106,7 +101,6 @@ struct Fixtures {
   #[allow(dead_code)]
   gitbase: PathBuf,
   work: PathBuf,
-  /// Hash of the initial `main` commit; each binary run starts from here.
   initial_main: String,
 }
 
@@ -124,13 +118,10 @@ fn run_git(cwd: &Path, args: &[&str]) {
   assert!(status.success(), "git {args:?} failed");
 }
 
-/// Build the shared fixture root: local package, npm shim + fixture package,
-/// bare git repo with a work clone, ssh shim.
 fn make_fixtures() -> Fixtures {
   let root = tempfile::tempdir_in(std::env::temp_dir()).unwrap();
   let root_path = root.path().to_path_buf();
 
-  // Local package in the sandbox cwd (created per-run, see below).
   let npm_dir = root_path.join("npm");
   std::fs::create_dir_all(npm_dir.join("fake-pkg")).unwrap();
   std::fs::write(
@@ -140,7 +131,6 @@ fn make_fixtures() -> Fixtures {
   .unwrap();
   std::fs::write(npm_dir.join("fake-pkg").join("version.txt"), "\"1.0.0\"").unwrap();
 
-  // Bare git repo + work clone with one commit on main.
   let gitbase = root_path.join("gitbase");
   let work = root_path.join("work");
   std::fs::create_dir_all(gitbase.join("fixtures")).unwrap();
@@ -186,7 +176,6 @@ fn make_fixtures() -> Fixtures {
     &["symbolic-ref", "HEAD", "refs/heads/main"],
   );
 
-  // Shims (paths embedded; stateful dirs are per-sandbox).
   let npm_shim = root_path.join("npm.sh");
   write_executable(
     &npm_shim,
@@ -210,7 +199,7 @@ fn make_fixtures() -> Fixtures {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
   };
 
-  std::mem::forget(root); // keep the fixture root for the whole test
+  std::mem::forget(root);
   Fixtures {
     root: root_path,
     gitbase,
@@ -219,8 +208,6 @@ fn make_fixtures() -> Fixtures {
   }
 }
 
-/// Per-binary sandbox: HOME, cwd with a local package, agent dir pre-seeded
-/// with the npm shim as the configured npm command.
 struct Sandbox {
   home: PathBuf,
   cwd: PathBuf,
@@ -237,7 +224,6 @@ impl Sandbox {
     for dir in [&home, &cwd, &agent_dir, &global_root] {
       std::fs::create_dir_all(dir).unwrap();
     }
-    // Local fixture package in the sandbox cwd.
     std::fs::create_dir_all(cwd.join("local-pkg").join("skills")).unwrap();
     std::fs::write(
       cwd.join("local-pkg").join("package.json"),
@@ -246,15 +232,12 @@ impl Sandbox {
     .unwrap();
     std::fs::write(cwd.join("local-pkg").join("skills").join("hi.md"), "# hi\n").unwrap();
 
-    // The npm shim needs the sandbox global root; derive a per-sandbox copy.
     let npm_shim = base.join("npm.sh");
     let template = std::fs::read_to_string(fixtures.root.join("npm.sh")).unwrap();
     write_executable(
       &npm_shim,
       &template.replace("{SANDBOX_GLOBAL_ROOT}", &global_root.display().to_string()),
     );
-    // The sandbox project is trusted: its `--local` packages take part
-    // in `package update` like the recorded flow expects.
     std::fs::write(
       agent_dir.join("settings.json"),
       serde_json::to_string_pretty(&serde_json::json!({
@@ -297,8 +280,6 @@ fn run(binary: &Path, args: &[&str], sandbox: &Sandbox) -> Output {
   }
 }
 
-/// Replace sandbox paths, fixture paths, dotted version numbers, and git
-/// commit hashes so the two binaries' transcripts compare equal.
 fn normalize(text: &str, sandbox: &Path) -> String {
   let text = text
     .replace(&sandbox.display().to_string(), "<SANDBOX>")
@@ -348,8 +329,6 @@ fn normalize_versions(text: &str) -> String {
   out
 }
 
-/// Git abbreviates commits to 7 hex chars in fetch/reset output; both runs
-/// commit at different times, so hashes are normalized to a placeholder.
 fn normalize_hashes(text: &str) -> String {
   let mut out = String::with_capacity(text.len());
   let bytes = text.as_bytes();
@@ -375,21 +354,11 @@ fn normalize_hashes(text: &str) -> String {
   out
 }
 
-/// Git fetch ranges (`<old>..<new>`) must survive version normalization
-/// regardless of where digits appear in the commit hashes; `normalize_hashes`
-/// then reduces both sides to `<HASH>..<HASH>`. Regression: the old
-/// normalizer trimmed a `..` to `.` whenever the old hash ended in a digit
-/// and the new one started with a letter, which made the two drives'
-/// transcripts differ for ~29% of runs (the `move` commits are new every
-/// run, so the fetch line normalized asymmetrically).
 #[test]
 fn normalize_keeps_git_fetch_ranges_for_all_hash_shapes() {
   let fetch_ranges = [
-    // Old hash ends in a digit, new hash starts with a letter.
     "bbcac419e0abdc1240759f79111401e5e752bdc6..b3eb69bbb53ea3eaa2dd4ee957b572c2b598b346",
-    // Old hash ends in a digit, new hash starts with a digit.
     "bbcac419e0abdc1240759f79111401e5e752bdc6..5ded43e37d19d1150f0c51cd6077b810ab876a24",
-    // Old hash ends in a letter.
     "239ee46d9d33bb4ffebacbbca200b05116a1b0eb..ba60bc927f0cfc1fa2f10d7edd33c6f10d7c582b",
   ];
   for range in fetch_ranges {
@@ -399,7 +368,6 @@ fn normalize_keeps_git_fetch_ranges_for_all_hash_shapes() {
       "range: {range}"
     );
   }
-  // Real dotted versions still collapse to the placeholder.
   assert_eq!(normalize_versions("version 1.0.0\n"), "version X.X.X\n");
   assert_eq!(normalize_versions("9.9.9"), "X.X.X");
 }
@@ -408,11 +376,7 @@ fn ts_binary() -> Option<PathBuf> {
   std::env::var_os("EUKHE_TS_BINARY").map(PathBuf::from)
 }
 
-/// Run the whole scripted corpus against one binary, returning the combined
-/// transcript.
 fn drive(binary: &Path, base: &Path, fixtures: &Fixtures) -> (String, Sandbox) {
-  // Reset the shared fixtures to their per-run initial state so both
-  // binaries drive identical state transitions.
   std::fs::write(
     fixtures
       .root
@@ -457,7 +421,6 @@ fn drive(binary: &Path, base: &Path, fixtures: &Fixtures) -> (String, Sandbox) {
           .join("fake-pkg")
           .join("version.txt");
         std::fs::write(&version_file, "\"9.9.9\"").unwrap();
-        // The installed copy still reports 1.0.0 for the next view.
       }
       Step::Setup("move-git-main") => {
         let gitwork = fixtures.work.clone();
@@ -523,11 +486,9 @@ fn package_manager_corpus_matches_ts_binary() {
     )
   );
 
-  // Project npm prefix survives the earlier npm --local round trip.
   let npm_root = rust_sandbox.cwd.join(".eukhe").join("npm");
   assert!(npm_root.join("package.json").exists());
   assert!(npm_root.join(".gitignore").exists());
-  // Git installs are fully pruned, leaving only the gitignore guard file.
   let git_root = rust_sandbox.agent_dir.join("git");
   assert!(git_root.join(".gitignore").exists());
   assert_eq!(

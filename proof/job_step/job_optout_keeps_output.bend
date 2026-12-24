@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_optout_keeps_output
-# Below the bound the entry steps the whole output (job_feed_fits); the
-# opt-out takes all of it, so n - n = 0 is dropped.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

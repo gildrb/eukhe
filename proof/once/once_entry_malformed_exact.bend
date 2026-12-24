@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_entry_malformed_exact
-#
-# PROOF: the entry reads every input as the laws' reader does
-# (LE.oe.read); where that reader finds no whole event, the entry keeps
-# the life and answers its error form.
-
 import Base
 import ../../bend/once.bend as O
 import ../../bend/ffi_once.bend as FO

@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW cut_is_a_start_within
-# The rest is what the cut leaves (ccs.rest, character by character as
-# cut goes): the cut then the rest is the text (ccs.app), and each
-# character the cut keeps fits what is left of the room (ccs.le).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 
-# what a cut to room bytes leaves of t
 def ccs.rest(t: List<&2, C.W>, room: Nat) -> List<&2, C.W>:
   match t:
     case Nil{}:

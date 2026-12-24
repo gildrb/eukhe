@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_answers
-#
-# PROOF: the shipped decoder reads the spelled event back whole with
-# nothing left (dash_conn_entry_reads), so the step answers the model's
-# step with its verdict spelled (LA.dcn.reply).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

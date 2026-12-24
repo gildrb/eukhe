@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW optchat_message_quiet
-# With no batch (the model's batch test is the spec's: LB.ob.batch), a
-# message takes msg.go's quiet arm: no merge, the grown view, shrink off,
-# and the compaction view's sawtooth step (LAC.ch.saw).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/bits.bend as OBits
@@ -16,7 +11,6 @@ import ./base/step.bend as LA
 import ./base/batch.bend as LB
 import ./base/chain.bend as LAC
 
-# what a quiet message's result r holds, from the view and compaction view it had
 def mq.Q(r: OState.St & List<&2, ONode.Node>, +cfg: OState.Cfg, +info: OInfo.Info, +view: List<&2, ONode.Node>, +cv: List<&2, ONode.Node>) -> Type:
   {Pair.snd(OState.St, List<&2, ONode.Node>, r) == Nil{} : List<&2, ONode.Node>} & ({OState.St.view(Pair.fst(OState.St, List<&2, ONode.Node>, r)) == view : List<&2, ONode.Node>} & ({OState.St.shrink(Pair.fst(OState.St, List<&2, ONode.Node>, r)) == False{} : Bool} & S.Saw(cfg, OState.St.t(Pair.fst(OState.St, List<&2, ONode.Node>, r)), info, cv, OState.St.cview(Pair.fst(OState.St, List<&2, ONode.Node>, r)))))
 

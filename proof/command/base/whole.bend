@@ -1,6 +1,3 @@
-# eukhe: lemmas of area command: the model's walk, resolve, menu and key
-# are the spec's of laws/command/whole.bend, step by step
-
 import Base
 import ../../../bend/command.bend as Cmd
 import ../../../laws/command/paths.bend as Command
@@ -73,7 +70,6 @@ def pwh.step(s: Cmd.St, +t: List<&2, Cmd.Ent>, w: List<&2, Nat>) -> {Cmd.step(s,
     case Con{+c, +r}:
       pwh.word(s, t, c <> r)
 
-# the model's walk is the spec's
 def pwh.walk(ws: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +s: Cmd.St) -> {Cmd.walk(ws, t, s) == CommandWhole.cmd_sp_walk(ws, t, s) : Cmd.St}:
   match ws:
     case Nil{}:
@@ -105,12 +101,10 @@ def pwh.finish(s: Cmd.St, +t: List<&2, Cmd.Ent>) -> {Cmd.finish(s, t) == Command
     case Cmd.Stray{}:
       {==}
 
-# the model's resolve is the spec's
 def pwh.resolve(+t: List<&2, Cmd.Ent>, +line: List<&2, Nat>) -> {Cmd.resolve(t, line) == CommandWhole.cmd_sp_resolve(t, line) : Cmd.Res}:
   %Equal.sym(Cmd.St, Cmd.walk(Cmd.words(line), t, Cmd.Top{}), CommandWhole.cmd_sp_walk(Cmd.words(line), t, Cmd.Top{}), pwh.walk(Cmd.words(line), t, Cmd.Top{})) : {Cmd.finish(_, t) == CommandWhole.cmd_sp_finish(CommandWhole.cmd_sp_walk(Cmd.words(line), t, Cmd.Top{}), t) : Cmd.Res}
   pwh.finish(CommandWhole.cmd_sp_walk(Cmd.words(line), t, Cmd.Top{}), t)
 
-# the model's cut is the words before the last, and the last
 def pwh.cut_go(zs: List<&2, List<&2, Nat>>, +z: List<&2, Nat>) -> {Cmd.cut.go(zs, z) == (Command.cmd_init.go(zs, z), Command.cmd_last.go(zs, z)) : List<&2, List<&2, Nat>> & List<&2, Nat>}:
   match zs:
     case Nil{}:
@@ -149,7 +143,6 @@ def pwh.menu_go(d: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, +t: List<&2, Cmd.
       %Equal.sym(Cmd.St, Cmd.walk(w <> rest, t, Cmd.Top{}), CommandWhole.cmd_sp_walk(w <> rest, t, Cmd.Top{}), pwh.walk(w <> rest, t, Cmd.Top{})) : {Cmd.menu.at(_, t, p) == CommandWhole.cmd_sp_menu.at(CommandWhole.cmd_sp_walk(w <> rest, t, Cmd.Top{}), t, p) : Cmd.Menu}
       pwh.menu_at(CommandWhole.cmd_sp_walk(w <> rest, t, Cmd.Top{}), t, p)
 
-# the model's menu is the spec's
 def pwh.menu(+t: List<&2, Cmd.Ent>, +line: List<&2, Nat>) -> {Cmd.menu(t, line) == CommandWhole.cmd_sp_menu(t, line) : Cmd.Menu}:
   +W = Cmd.words(line)
   %Equal.sym(List<&2, List<&2, Nat>> & List<&2, Nat>, Cmd.cut(W), (Command.cmd_init(W), Command.cmd_last(W)), pwh.cut(W)) : {Cmd.menu.cut(_, t) == CommandWhole.cmd_sp_menu.go(Command.cmd_init(W), Command.cmd_last(W), t) : Cmd.Menu}
@@ -168,7 +161,6 @@ def pwh.key_at(s: Cmd.St, +t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, +p: List<
     case Cmd.Stray{}:
       LANamed.nm_bare(k, t, line)
 
-# the model's key is the spec's
 def pwh.key(+t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, +sel: Cmd.Sel, +k: Cmd.Press) -> {Cmd.key(t, line, sel, k) == CommandWhole.cmd_sp_key(t, line, sel, k) : Cmd.Out}:
   +W = Cmd.words(line)
   %Equal.sym(List<&2, List<&2, Nat>> & List<&2, Nat>, Cmd.cut(W), (Command.cmd_init(W), Command.cmd_last(W)), pwh.cut(W)) : {Cmd.key.cut(_, t, line, sel, k) == CommandWhole.cmd_sp_key(t, line, sel, k) : Cmd.Out}

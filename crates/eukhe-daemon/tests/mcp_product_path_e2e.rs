@@ -28,9 +28,6 @@ use supervisor::spawn_local as spawn_supervisor;
 mod command_client;
 type Client = command_client::Client<120, 240>;
 
-/// The kernel cell: list the fixture server's tools, call `echo`, record the
-/// round trip on disk for the test (and print it so the tool result carries
-/// the same proof).
 fn mcp_cell(receipt_path: &Path) -> String {
   format!(
         "from rlm import mcp\nimport json, traceback\ntry:\n    tools = await mcp.list_tools(\"fixture-echo\")\n    result = await mcp.call_tool(\"fixture-echo\", \"echo\", {{\"message\": \"hello from the daemon e2e\"}})\n    payload = {{\"tools\": tools, \"result\": result}}\n    open({receipt_path:?}, \"w\").write(json.dumps(payload))\n    print(json.dumps(payload))\nexcept Exception:\n    open({error_path:?}, \"w\").write(traceback.format_exc())\n    raise",
@@ -39,7 +36,6 @@ fn mcp_cell(receipt_path: &Path) -> String {
     )
 }
 
-/// The session's messages through the supervisor route.
 fn messages(client: &mut Client, id: &str, active_session_id: &str) -> Vec<Value> {
   client.send_command(
     id,
@@ -53,7 +49,6 @@ fn messages(client: &mut Client, id: &str, active_session_id: &str) -> Vec<Value
     .expect("messages array")
 }
 
-/// The tool-result message rows the session recorded (TS `role: "toolResult"`).
 fn tool_result_texts(session_messages: &[Value]) -> Vec<String> {
   session_messages
     .iter()
@@ -81,8 +76,6 @@ fn tool_result_texts(session_messages: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// Settings-declared stdio server -> prompt gating -> `mcp.config` host
-/// request -> kernel MCP client spawn -> `tools/list` -> `tools/call`.
 #[test]
 fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -90,15 +83,12 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-  // The committed stdio echo fixture (test env isolation: absolute paths,
-  // because the kernel spawns the server process itself).
   let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     .join("tests")
     .join("fixtures")
     .join("mcp_echo_server.py");
   assert!(fixture.exists(), "fixture missing: {fixture:?}");
 
-  // The settings declaration the mcp gating reads at session create.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({
@@ -114,8 +104,6 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
   )
   .expect("write settings.json");
 
-  // The turn script: one python cell that runs the MCP round trip, then
-  // a closing text turn.
   let receipts_dir = dir.path().join("receipts");
   std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
   let receipt = receipts_dir.join("mcp.json");
@@ -174,8 +162,6 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
   let idle = client.read_response("w1");
   assert_eq!(idle["success"], true, "wait_for_idle failed: {idle}");
 
-  // The kernel cell recorded the round trip (or its failure, with the
-  // traceback).
   let error_path = receipt.with_extension("error");
   let deadline = Instant::now() + Duration::from_secs(5);
   let payload = loop {
@@ -192,7 +178,6 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
     );
     std::thread::sleep(Duration::from_millis(50));
   };
-  // tools/list: the fixture's single `echo` tool.
   let tools = payload["tools"].as_array().expect("tools array");
   assert_eq!(tools.len(), 1, "one tool: {payload}");
   assert_eq!(tools[0]["name"], "echo", "tool payload: {payload}");
@@ -200,14 +185,11 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
     tools[0]["description"], "Echoes the message argument back.",
     "tool payload: {payload}"
   );
-  // tools/call: the echoed argument.
   assert_eq!(
     payload["result"], "hello from the daemon e2e",
     "echo result: {payload}"
   );
 
-  // The same proof reached the session: the python tool result (cell
-  // output) carries the tool name and the echoed argument.
   let session_messages = messages(&mut client, "m1", &session_id);
   let tool_results = tool_result_texts(&session_messages);
   let python_result = tool_results
@@ -220,9 +202,6 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
   );
 }
 
-/// A run never starts an interactive login: the kernel's `begin_login`
-/// host request in the daemon worker product path is refused at once with
-/// the text that names the user's `/mcp login`, and the cell goes on.
 #[test]
 fn begin_login_host_request_is_refused_in_the_worker() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -330,7 +309,6 @@ fn begin_login_host_request_is_refused_in_the_worker() {
     }
     std::thread::sleep(Duration::from_millis(50));
   };
-  // The worker refused the login at once, then the missing server.
   let outcomes = outcomes.as_array().expect("outcomes array");
   assert_eq!(outcomes.len(), 2, "probe outcomes: {outcomes:?}");
   assert_eq!(

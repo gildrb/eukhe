@@ -31,21 +31,16 @@ use crate::types::{
   TaskOutcome, TaskOutcomeError, TaskOwnership,
 };
 
-/// Checkpoint of a one-phase task (TS `Step`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub(super) enum Step {
   Run,
 }
 
-/// A one-phase task with a `null` input.
 pub(super) type StepTask<R = ()> = Task<(), Step, R, ()>;
-/// Runtime of a [`StepTask`] (TS `StepRuntime<R>`).
 pub(super) type StepRuntime<R = ()> = TaskRuntime<(), Step, R, ()>;
-/// The running task a [`StepTask`] phase receives.
 pub(super) type StepRun<R = ()> = RunningTask<(), Step, R>;
 
-/// Value shared between a test and its task handlers.
 pub(super) type Shared<T> = Arc<Mutex<T>>;
 
 pub(super) fn shared<T>(value: T) -> Shared<T> {
@@ -56,8 +51,6 @@ pub(super) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
   value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A one-phase task whose abort handler settles `aborted` with reason
-/// "test" (TS `oneStep(name, run)`).
 pub(super) fn one_step<R, F, Fut>(name: &str, run: F) -> StepTask<R>
 where
   R: TaskValue,
@@ -71,7 +64,6 @@ where
   )
 }
 
-/// A one-phase task with its own abort handler (TS `oneStep(name, run, abort)`).
 pub(super) fn one_step_with_abort<R, F, Fut, A, AFut>(name: &str, run: F, abort: A) -> StepTask<R>
 where
   R: TaskValue,
@@ -91,7 +83,6 @@ where
   )
 }
 
-/// A one-phase task that waits for `gate` and completes with `null`.
 pub(super) fn gated(name: &str, gate: &Deferred) -> StepTask {
   let gate = gate.clone();
   one_step(name, move |_task, runtime: StepRuntime, cx| {
@@ -103,7 +94,6 @@ pub(super) fn gated(name: &str, gate: &Deferred) -> StepTask {
   })
 }
 
-/// Commit `completed(result)`.
 pub(super) fn complete<I, S, R, H>(
   runtime: &TaskRuntime<I, S, R, H>,
   result: R,
@@ -121,7 +111,6 @@ where
   )
 }
 
-/// Commit `abortedWith(reason)`.
 pub(super) fn abort_with<I, S, R, H>(
   runtime: &TaskRuntime<I, S, R, H>,
   reason: &str,
@@ -137,7 +126,6 @@ where
   runtime.commit(move |_tx, _current| async move { Ok(Some(next)) }, cx)
 }
 
-/// Commit progress to `checkpoint`.
 pub(super) fn advance<I, S, R, H>(
   runtime: &TaskRuntime<I, S, R, H>,
   checkpoint: S,
@@ -155,7 +143,6 @@ where
   )
 }
 
-/// Create a conversation-owned task of `task` in `conversation`.
 pub(super) async fn create<I, S, R, H>(
   conversation: &Conversation,
   task: &Task<I, S, R, H>,
@@ -206,7 +193,6 @@ where
   TaskId::from_number(id.get())
 }
 
-/// TS `start(conversation, task)`.
 pub(super) async fn start<R: TaskValue>(
   conversation: &Conversation,
   task: &StepTask<R>,
@@ -214,7 +200,6 @@ pub(super) async fn start<R: TaskValue>(
   create(conversation, task, &()).await
 }
 
-/// TS `start(conversation, task, { background: true })`.
 pub(super) async fn start_background<R: TaskValue>(
   conversation: &Conversation,
   task: &StepTask<R>,
@@ -222,7 +207,6 @@ pub(super) async fn start_background<R: TaskValue>(
   create_with(conversation, task, &(), Some(true)).await
 }
 
-/// What [`open_root`] opened: [`open_tasks`] plus the root conversation.
 pub(super) struct OpenedRoot {
   pub(super) harness: Harness,
   pub(super) registry: Registry,
@@ -230,7 +214,6 @@ pub(super) struct OpenedRoot {
   pub(super) root: Conversation,
 }
 
-/// TS `openRoot(tasks)` over a fresh memory storage.
 pub(super) async fn open_root(tasks: &[AnyTask]) -> OpenedRoot {
   open_root_with(
     Arc::new(MemoryStorage::new()),
@@ -240,7 +223,6 @@ pub(super) async fn open_root(tasks: &[AnyTask]) -> OpenedRoot {
   .await
 }
 
-/// TS `openRoot(tasks, { storage, ...options })`.
 pub(super) async fn open_root_with(
   storage: Arc<dyn Storage>,
   tasks: &[AnyTask],
@@ -263,8 +245,6 @@ pub(super) async fn open_root_with(
   }
 }
 
-/// Start `abort_task()` and return once its mark is durable, before it has
-/// joined the run (TS `markDurably`).
 pub(super) async fn mark_durably(
   harness: &Harness,
   id: TaskId,
@@ -276,7 +256,6 @@ pub(super) async fn mark_durably(
   aborting
 }
 
-/// Whether the committed record of `id` carries the abort mark.
 pub(super) async fn abort_requested(harness: &Harness, id: TaskId) -> bool {
   harness
     .get_task(id, context())
@@ -285,17 +264,14 @@ pub(super) async fn abort_requested(harness: &Harness, id: TaskId) -> bool {
     .is_some_and(|record| record.abort_requested)
 }
 
-/// The test context with `signal` (TS `withSignal`).
 pub(super) fn with_signal(signal: &AbortSignal) -> Context {
   with_abort_signal(signal, context())
 }
 
-/// TS `new Error(message)` as an abort reason.
 pub(super) fn reason(message: &str) -> AbortReason {
   Arc::new(SessionError::error(message))
 }
 
-/// TS `error.name`: `AbortError` for a default abort reason.
 pub(super) fn error_name(error: &SessionError) -> &'static str {
   match error {
     SessionError::Aborted(reason) if reason.is::<AbortError>() => "AbortError",
@@ -303,19 +279,16 @@ pub(super) fn error_name(error: &SessionError) -> &'static str {
   }
 }
 
-/// TS `await expect(promise).rejects.toThrow(needle)`.
 #[track_caller]
 pub(super) fn assert_rejects<T: std::fmt::Debug>(result: SessionResult<T>, needle: &str) {
   let error = result.expect_err(needle);
   assert!(error.to_string().contains(needle), "{error}");
 }
 
-/// Result of a spawned operation.
 pub(super) async fn joined<T>(handle: JoinHandle<T>) -> T {
   handle.await.expect("the spawned operation does not panic")
 }
 
-/// The terminal outcome of `id`.
 pub(super) async fn outcome<R>(harness: &Harness, id: TaskId<R>) -> TaskOutcome {
   harness
     .wait_for_task(id, context())
@@ -350,13 +323,11 @@ pub(super) fn json(text: &str) -> JsonValue {
   JsonValue::parse(text).expect("valid JSON")
 }
 
-/// `{ text: string }` documents of the tests.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Text {
   pub(super) text: String,
 }
 
-/// `value?.text` of a `{ text }` document value.
 pub(super) fn text_of(value: Option<Arc<JsonObject>>) -> Option<String> {
   value.map(|value| {
     from_json::<Text>(&JsonValue::Object(value))
@@ -365,7 +336,6 @@ pub(super) fn text_of(value: Option<Arc<JsonObject>>) -> Option<String> {
   })
 }
 
-/// Task records of `id` written by `commits`, in order.
 pub(super) fn task_writes(commits: &[Vec<StorageWrite>], id: TaskId) -> Vec<AnyTaskRecord> {
   commits
     .iter()
@@ -377,8 +347,6 @@ pub(super) fn task_writes(commits: &[Vec<StorageWrite>], id: TaskId) -> Vec<AnyT
     .collect()
 }
 
-/// Queue an entry commit of kind `blocker` in `conversation` without waiting
-/// for it (TS `void harness.commit(...)`).
 pub(super) fn queue_blocker(harness: &Harness, conversation: ConversationId) {
   drop(tokio::spawn(harness.commit(
     move |tx| async move {
@@ -390,7 +358,6 @@ pub(super) fn queue_blocker(harness: &Harness, conversation: ConversationId) {
   )));
 }
 
-/// Wait until a handler stored its commit gate and a commit entered it.
 pub(super) async fn held_gate(held: &Shared<Option<Gate>>) {
   eventually(|| std::future::ready(lock(held).is_some())).await;
   let entered = lock(held)
@@ -400,7 +367,6 @@ pub(super) async fn held_gate(held: &Shared<Option<Gate>>) {
   entered.await;
 }
 
-/// Release the gate a handler stored.
 pub(super) fn release_gate(held: &Shared<Option<Gate>>) {
   lock(held)
     .as_ref()
@@ -408,9 +374,6 @@ pub(super) fn release_gate(held: &Shared<Option<Gate>>) {
     .release();
 }
 
-/// Run a test body as a spawned task: `#[tokio::test]` polls its main future
-/// only after a batch of ready spawned tasks, while a TS test continuation is
-/// an ordinary microtask; a spawned body gets FIFO fairness like one.
 pub(super) async fn as_task(body: impl Future<Output = ()> + Send + 'static) {
   joined(tokio::spawn(body)).await;
 }

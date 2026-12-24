@@ -3,21 +3,14 @@ use eukhe_bend::{decide, Entry};
 
 use crate::catalog::{CatalogModel, CATALOG};
 
-/// The prefix of a local model selector (`local/lfm2.5-230m`).
 pub const LOCAL_PREFIX: &str = "local/";
 
-/// A workload with its own model selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
-  /// Session titles.
   Tiny,
-  /// Typed judgments (classification).
   Judge,
-  /// Translation.
   Translate,
-  /// Text to speech.
   Speech,
-  /// Speech to text.
   Dictation,
 }
 
@@ -30,7 +23,6 @@ impl Role {
     Role::Dictation,
   ];
 
-  /// The id in `modelRoles.<id>` and `retry.fallbackChains.<id>`.
   #[must_use]
   pub fn id(self) -> &'static str {
     match self {
@@ -42,7 +34,6 @@ impl Role {
     }
   }
 
-  /// Whether a provider (text) model can serve the role.
   #[must_use]
   pub fn takes_remote(self) -> bool {
     match self {
@@ -52,17 +43,13 @@ impl Role {
   }
 }
 
-/// One model of a chain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Candidate {
-  /// A catalog model, by id.
   Local(String),
-  /// A provider model selector (`provider/model`).
   Remote(String),
 }
 
 impl Candidate {
-  /// Parses a selector: `local/<id>` is local, anything else remote.
   #[must_use]
   pub fn parse(selector: &str) -> Candidate {
     match selector.strip_prefix(LOCAL_PREFIX) {
@@ -71,7 +58,6 @@ impl Candidate {
     }
   }
 
-  /// The catalog entry of a local candidate.
   #[must_use]
   pub fn local_model(&self) -> Option<&'static CatalogModel> {
     match self {
@@ -81,33 +67,24 @@ impl Candidate {
   }
 }
 
-/// The fallback chain setting of a role.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallbackChain {
-  /// Unset: the built-in priority.
   Unset,
-  /// An explicit list of selectors; `[]` keeps the role on its primary.
   Explicit(Vec<String>),
 }
 
-/// A role's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleSettings {
-  /// `modelRoles.<role>`; empty: unset.
   pub primary: String,
   pub fallback: FallbackChain,
 }
 
-/// The outcome of a pick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick<T> {
   Use(T),
   Unavailable,
 }
 
-/// The first model of `chain` that `up` holds (`pick` in `bend/tiny.bend`,
-/// run as the compiled Bend core: a model crosses as the index of its
-/// first equal one in `chain` then `up`).
 #[must_use]
 pub fn pick<'a, T: PartialEq>(chain: &'a [T], up: &[T]) -> Pick<&'a T> {
   let all: Vec<&T> = chain.iter().chain(up).collect();
@@ -146,16 +123,8 @@ pub fn pick<'a, T: PartialEq>(chain: &'a [T], up: &[T]) -> Pick<&'a T> {
   )
 }
 
-/// The catalog model the `translate` role's built-in priority takes first:
-/// on the S9 translation eval LFM2.5-230M scores well
-/// below LFM2.5-350M.
 const TRANSLATE_FIRST: &str = "lfm2.5-350m";
 
-/// The chain of `role`: the primary, then the fallback chain. With an
-/// unset fallback, the built-in priority: the role's catalog models (in
-/// catalog order, but [`TRANSLATE_FIRST`] first for `translate`), then
-/// `session_model` (a provider selector; empty: none) for a text role.
-/// A candidate appears once, at its first place.
 #[must_use]
 pub fn chain(role: Role, settings: &RoleSettings, session_model: &str) -> Vec<Candidate> {
   let mut selectors: Vec<Candidate> = Vec::new();

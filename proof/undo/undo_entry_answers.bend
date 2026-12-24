@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (LAR.unq.req), so the entry answers the model's decision, encoded as the spec spells it (una.reply: the answer codes are the spec's, each list of Nats by wire_nats_spells).
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (gateway_backoff_entry_reads), so the entry answers the code's wait.
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../bend/ffi_gateway_backoff.bend as FGb

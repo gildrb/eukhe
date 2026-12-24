@@ -122,9 +122,6 @@ fn jsonl(rows: &[Value]) -> String {
   out
 }
 
-/// The legacy session's model context for `content`: the default leaf's
-/// session context through `convert_to_llm`, in pi-ai shapes, shared as a
-/// context view holds them.
 fn old_context(content: &str) -> Vec<Arc<Message>> {
   let mut entries = parse_session_entries(content);
   migrate_to_current_version(&mut entries);
@@ -161,7 +158,6 @@ async fn import(content: &str) -> Imported {
   }
 }
 
-/// No staging directory survives an import.
 fn assert_only_storage_and_legacy(dir: &Path) {
   let mut names: Vec<String> = std::fs::read_dir(dir)
     .unwrap()
@@ -194,7 +190,6 @@ async fn reopen(storage: &Path) -> (Harness, Conversation) {
   (harness, root)
 }
 
-/// Every entry of the conversation, oldest first.
 async fn all_entries(root: &Conversation) -> Vec<EntryRecord> {
   let mut entries = root
     .entries(ConversationEntryQuery::default(), 10_000, None, &cx())
@@ -243,10 +238,8 @@ fn branching_session() -> String {
     tool_call("a1", Some("u1"), "call-1", 4),
     tool_result("r1", Some("a1"), "call-1", 5),
     assistant("a2", Some("r1"), "two", 6),
-    // An abandoned branch.
     user("u2", Some("a2"), "branch A", 7),
     assistant("a3", Some("u2"), "answer A", 8),
-    // The active branch: the file's last row is its leaf.
     user("u3", Some("a2"), "branch B", 9),
     row(
       "label",
@@ -314,7 +307,6 @@ async fn imports_the_active_branch_with_tool_results_and_agent_state() {
   assert!(imported.legacy.exists());
 }
 
-/// A tool result row without `toolName` (foreign tool, older build).
 fn nameless_tool_result(id: &str, parent: &str, call_id: &str, second: u32) -> Value {
   let mut row = tool_result(id, Some(parent), call_id, second);
   row["message"].as_object_mut().unwrap().remove("toolName");
@@ -328,15 +320,12 @@ async fn a_tool_result_without_a_tool_name_takes_its_calls_name() {
     user("u1", None, "hi", 1),
     tool_call("a1", Some("u1"), "call-1", 2),
     nameless_tool_result("r1", "a1", "call-1", 3),
-    // No assistant call answers this one: the legacy session sent "".
     nameless_tool_result("r2", "r1", "call-orphan", 4),
     assistant("a2", Some("r2"), "done", 5),
   ]);
   let imported = import(&content).await;
   assert_eq!(imported.report.entries, 5);
   let (harness, root) = reopen(&imported.storage).await;
-  // The stored entries carry what the legacy session sent for each row (the
-  // context view leaves the orphan result out).
   let names: Vec<String> = all_entries(&root)
     .await
     .into_iter()
@@ -450,7 +439,6 @@ fn compaction_head_starts_at_the_first_imported_entry_from_first_kept() {
   ]);
   let plan = plan_import(&content).unwrap();
   let heads: Vec<PlannedHead> = plan.entries.iter().map(|entry| entry.head).collect();
-  // u1, a1, c1 (from the label: a1), u2, c2 (first kept missing: itself).
   assert_eq!(
     heads,
     [
@@ -595,8 +583,6 @@ async fn imports_custom_rows_bash_runs_and_branch_summaries() {
   let has_model: Vec<bool> = entries.iter().map(|entry| entry.model.is_some()).collect();
   assert_eq!(
     has_model,
-    // The legacy digests, the display-only outcome, the excluded bash
-    // run, and the state row never reach the model.
     [true, false, true, true, false, true, false, true, true, false, false, true, true]
   );
   let data: Vec<Option<Value>> = entries
@@ -608,7 +594,6 @@ async fn imports_custom_rows_bash_runs_and_branch_summaries() {
     Some(json!({"customType": "agent_message", "display": true,
             "details": {"source": "n1"}}))
   );
-  // Display-only rows and legacy digests keep their content in data.
   assert_eq!(
     data[4],
     Some(json!({"customType": COMPACTION_OUTCOME_CUSTOM_TYPE,
@@ -632,12 +617,9 @@ async fn imports_custom_rows_bash_runs_and_branch_summaries() {
     data[9],
     Some(json!({"customType": "thread_goal_state", "data": goal_row()}))
   );
-  // The removed goal's row stays an inert state row: nothing reads it.
   harness.close(&cx()).await.unwrap();
 }
 
-/// Legacy harness digests (rows and compaction snapshots) never reach the
-/// imported context.
 #[tokio::test(flavor = "multi_thread")]
 async fn legacy_harness_digests_never_reach_the_model() {
   let content = jsonl(&[
@@ -743,10 +725,6 @@ async fn a_failed_import_leaves_nothing_behind() {
   assert_eq!(std::fs::read_to_string(&legacy).unwrap(), headless);
 }
 
-/// A crash mid-append left the legacy file's last row unterminated and cut
-/// inside a multi-byte character: the import skips the torn row (an
-/// uncommitted append) and imports every complete one, leaving the legacy
-/// bytes untouched.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_torn_utf_8_tail_is_skipped_not_fatal() {
   let complete = jsonl(&[
@@ -757,7 +735,6 @@ async fn a_torn_utf_8_tail_is_skipped_not_fatal() {
   let torn_row = user("u2", Some("a1"), "€uro", 3).to_string();
   let euro = torn_row.find('€').unwrap();
   let mut bytes = complete.clone().into_bytes();
-  // Cut after the euro sign's first byte: the tail is invalid UTF-8.
   bytes.extend_from_slice(&torn_row.as_bytes()[..=euro]);
   assert!(std::str::from_utf8(&bytes).is_err());
 
@@ -786,8 +763,6 @@ async fn a_torn_utf_8_tail_is_skipped_not_fatal() {
   harness.close(&cx()).await.unwrap();
 }
 
-/// Invalid UTF-8 inside a complete (newline-terminated) row is corruption,
-/// not a torn append: the import fails and leaves nothing behind.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_utf_8_in_a_complete_row_fails_the_import() {
   let mut bytes = jsonl(&[header()]).into_bytes();

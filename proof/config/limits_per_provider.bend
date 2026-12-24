@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW limits_per_provider
-# An induction on the providers asked.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

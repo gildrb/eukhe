@@ -45,10 +45,6 @@ use crate::harness::{Conversation, Harness};
 use crate::storage::MemoryStorage;
 use crate::types::{AnyTaskRecord, ConversationId, Storage, SubmissionStatus, TaskId, TaskOutcome};
 
-/// Text of exactly `tokens` `o200k_base` tokens (the faux model's
-/// tokenizer: the catalog names none), starting with `label`: each ` the`
-/// is its own pre-token and one token, and four characters, the faux
-/// provider's token.
 pub(super) fn text(label: &str, tokens: usize) -> String {
   let label_tokens =
     usize::try_from(eukhe_tokens::Encoding::O200kBase.count(label)).unwrap_or(usize::MAX);
@@ -58,7 +54,6 @@ pub(super) fn text(label: &str, tokens: usize) -> String {
   )
 }
 
-/// One provider request the script answered.
 #[derive(Clone)]
 pub(super) struct Request {
   pub(super) messages: Vec<Message>,
@@ -69,7 +64,6 @@ pub(super) struct Request {
 type StepFn =
   Arc<dyn Fn(Request) -> BoxFuture<'static, Result<AssistantMessage, Thrown>> + Send + Sync>;
 
-/// A scripted answer, or a function of the request.
 #[derive(Clone)]
 pub(super) enum Step {
   Message(Box<AssistantMessage>),
@@ -82,7 +76,6 @@ impl From<AssistantMessage> for Step {
   }
 }
 
-/// A step computed from the request.
 pub(super) fn step<F, Fut>(run: F) -> Step
 where
   F: Fn(Request) -> Fut + Send + Sync + 'static,
@@ -102,8 +95,6 @@ struct ScriptState {
   summary_requests: Vec<Request>,
 }
 
-/// Scripted faux model that answers agent requests and summarization
-/// requests from separate queues.
 #[derive(Clone, Default)]
 pub(super) struct Script(Arc<Mutex<ScriptState>>);
 
@@ -128,7 +119,6 @@ impl Script {
     self.state().summary_requests.clone()
   }
 
-  /// Messages of the newest agent request.
   pub(super) fn last_agent_messages(&self) -> Vec<Message> {
     self
       .state()
@@ -187,7 +177,6 @@ pub(super) fn script(setup: &ChatSetup) -> Script {
   script
 }
 
-/// A step that waits for `gate`, or rejects when the request is cancelled.
 pub(super) fn gated(
   gate: &Deferred,
   message: AssistantMessage,
@@ -254,7 +243,6 @@ pub(super) fn summary(content: &str) -> AssistantMessage {
 
 pub(super) const OVERFLOW: &str = "prompt is too long: 250000 tokens > 200000 maximum";
 
-/// Small thresholds: no automatic compaction unless a test enables it.
 pub(super) const MANUAL: CompactionPolicy = CompactionPolicy {
   enabled: false,
   reserve_tokens: 1000.0,
@@ -265,8 +253,6 @@ pub(super) const MANUAL: CompactionPolicy = CompactionPolicy {
   max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
-/// Background threshold at 500 and blocking threshold at 1500 tokens of a
-/// 2000-token window.
 pub(super) const BACKGROUND: CompactionPolicy = CompactionPolicy {
   enabled: true,
   reserve_tokens: 500.0,
@@ -277,9 +263,6 @@ pub(super) const BACKGROUND: CompactionPolicy = CompactionPolicy {
   max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
-/// Blocking threshold at 600 tokens of a 1000-token window, no background
-/// compaction: the last turn of [`history`] (about 620 tokens as the faux
-/// provider counts it) crosses it, so the next request blocks to compact.
 pub(super) const BLOCKING: CompactionPolicy = CompactionPolicy {
   enabled: true,
   reserve_tokens: 400.0,
@@ -290,7 +273,6 @@ pub(super) const BLOCKING: CompactionPolicy = CompactionPolicy {
   max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
-/// A chat over the scripted model.
 pub(super) struct Chat {
   pub(super) harness: Harness,
   pub(super) root: Conversation,
@@ -299,17 +281,14 @@ pub(super) struct Chat {
 }
 
 impl Chat {
-  /// TS `setup.settings.compaction = policy`.
   pub(super) fn set_policy(&self, policy: CompactionPolicy) {
     set_policy(&self.setup, policy);
   }
 
-  /// TS `setup.settings.retry = { enabled: true, maxRetries, baseDelayMs }`.
   pub(super) fn set_retry(&self, max_retries: u32, base_delay_ms: f64) {
     set_retry(&self.setup, max_retries, base_delay_ms);
   }
 
-  /// TS `setup.settings.stream = stream`.
   pub(super) fn set_stream(&self, stream: ConversationStreamOptions) {
     self
       .setup
@@ -347,7 +326,6 @@ pub(super) fn set_retry(setup: &ChatSetup, max_retries: u32, base_delay_ms: f64)
   });
 }
 
-/// TS `chatSetup({ models: [{ id: "faux-1", contextWindow, maxTokens: 900 }] })`.
 pub(super) fn window_setup(context_window: u64) -> ChatSetup {
   chat_setup(RegisterFauxProviderOptions {
     models: Some(vec![FauxModelDefinition {
@@ -359,7 +337,6 @@ pub(super) fn window_setup(context_window: u64) -> ChatSetup {
   })
 }
 
-/// Options of [`open`].
 #[derive(Default)]
 pub(super) struct OpenOptions {
   pub(super) policy: Option<CompactionPolicy>,
@@ -388,8 +365,6 @@ pub(super) async fn open(options: OpenOptions) -> Chat {
     .unwrap_or_else(|| Arc::new(MemoryStorage::new()));
   let policy = options.policy.unwrap_or(MANUAL);
   open_scripted(setup, storage, move |setup| {
-    // These tests exercise compaction accounting and thresholds, not the
-    // faux provider's cache simulation.
     setup.settings.update(|settings| {
       settings.stream = Some(ConversationStreamOptions {
         cache_retention: Some(CacheRetention::None),
@@ -402,8 +377,6 @@ pub(super) async fn open(options: OpenOptions) -> Chat {
   .await
 }
 
-/// Script `setup`, add the preamble, open a chat over `storage`, apply
-/// `configure`, and resume scheduling.
 pub(super) async fn open_scripted(
   setup: ChatSetup,
   storage: Arc<dyn Storage>,
@@ -423,7 +396,6 @@ pub(super) async fn open_scripted(
   }
 }
 
-/// Submit `content` as input.
 pub(super) async fn submit(chat: &Chat, content: &str) -> crate::harness::SubmissionHandle {
   chat
     .root
@@ -432,7 +404,6 @@ pub(super) async fn submit(chat: &Chat, content: &str) -> crate::harness::Submis
     .unwrap()
 }
 
-/// Run one turn: `user` answered by `reply`.
 pub(super) async fn turn(chat: &Chat, user: &str, reply: &str) {
   chat.faux.agent(answer(reply));
   let submission = submit(chat, user).await;
@@ -442,9 +413,6 @@ pub(super) async fn turn(chat: &Chat, user: &str, reply: &str) {
   );
 }
 
-/// Wait for `input` after the three [`history`] turns and check that its
-/// blocking compaction failed the run with `model_error` and `detail`
-/// before any request: nothing reached the model and no summary landed.
 pub(super) async fn fails_before_the_request(
   chat: &Chat,
   input: &crate::harness::SubmissionHandle,
@@ -471,14 +439,12 @@ pub(super) async fn fails_before_the_request(
   assert_eq!(live(chat).await, LiveState::default());
 }
 
-/// Three turns of about 100-token messages.
 pub(super) async fn history(chat: &Chat) {
   turn(chat, &text("u1", 100), &text("a1", 100)).await;
   turn(chat, &text("u2", 100), &text("a2", 100)).await;
   turn(chat, &text("u3", 100), &text("a3", 100)).await;
 }
 
-/// Admit a manual compaction.
 pub(super) async fn compact(chat: &Chat, instructions: Option<&str>) -> TaskId<CompactionResult> {
   chat
     .root
@@ -487,7 +453,6 @@ pub(super) async fn compact(chat: &Chat, instructions: Option<&str>) -> TaskId<C
     .unwrap()
 }
 
-/// The outcome of compaction `id` once terminal.
 pub(super) async fn result(
   chat: &Chat,
   id: TaskId<CompactionResult>,
@@ -496,7 +461,6 @@ pub(super) async fn result(
   settled.decode::<CompactionResult>().unwrap().outcome
 }
 
-/// The submission ID of a completed conversation-owned compaction.
 pub(super) fn submission_id(outcome: &TaskOutcome<CompactionResult>) -> crate::types::SubmissionId {
   match outcome {
     TaskOutcome::Completed { result } => result.submission_id.expect("a summary submission"),
@@ -504,7 +468,6 @@ pub(super) fn submission_id(outcome: &TaskOutcome<CompactionResult>) -> crate::t
   }
 }
 
-/// The handle of submission `id`.
 pub(super) async fn submission(
   chat: &Chat,
   id: crate::types::SubmissionId,
@@ -517,7 +480,6 @@ pub(super) async fn submission(
     .expect("the submission exists")
 }
 
-/// Status of submission `id` now.
 pub(super) async fn status_of(chat: &Chat, id: crate::types::SubmissionId) -> SubmissionStatus {
   submission(chat, id)
     .await
@@ -537,7 +499,6 @@ pub(super) async fn kinds(conversation: &Conversation) -> Vec<String> {
     .collect()
 }
 
-/// A committed document of `conversation`, decoded.
 pub(super) async fn doc<D, T>(
   harness: &Harness,
   token: &D,
@@ -566,7 +527,6 @@ pub(super) async fn usage(chat: &Chat) -> UsageState {
     .expect("pi.usage exists")
 }
 
-/// Input tokens of `faux/faux-1` in the ledger.
 pub(super) async fn input_tokens(chat: &Chat) -> u64 {
   usage(chat).await.models["faux/faux-1"].input
 }
@@ -575,8 +535,6 @@ pub(super) fn user_text<M: Borrow<Message>>(message: Option<&M>) -> String {
   text_of(message).unwrap_or_default()
 }
 
-/// Text of the first user message; a leading baseline system message comes
-/// before it.
 pub(super) fn first_user_text<M: Borrow<Message>>(messages: &[M]) -> String {
   user_text(
     messages
@@ -585,7 +543,6 @@ pub(super) fn first_user_text<M: Borrow<Message>>(messages: &[M]) -> String {
   )
 }
 
-/// Compaction tasks that are still live.
 pub(super) async fn compaction_tasks(chat: &Chat) -> Vec<AnyTaskRecord> {
   chat
     .harness
@@ -599,7 +556,6 @@ pub(super) async fn compaction_tasks(chat: &Chat) -> Vec<AnyTaskRecord> {
     .collect()
 }
 
-/// TS `defineTool({ name, description: name, parameters: Type.Object({}), execute })`.
 pub(super) fn tool_with<F, Fut>(name: &str, execute: F) -> Arc<ToolRegistration>
 where
   F: Fn() -> Fut + Send + Sync + 'static,
@@ -622,7 +578,6 @@ where
   ))
 }
 
-/// A tool whose result is `result`.
 pub(super) fn text_tool(name: &str, result: &str) -> Arc<ToolRegistration> {
   let result = result.to_owned();
   tool_with(name, move || {

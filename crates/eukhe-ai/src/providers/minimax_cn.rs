@@ -4,7 +4,6 @@ use crate::api::builtin::anthropic_messages_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `minimaxCnProvider()`.
 #[must_use]
 pub fn minimax_cn_provider() -> Provider {
   build_provider(CreateProviderOptions {

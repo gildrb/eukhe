@@ -1,8 +1,3 @@
-# eukhe: equal codes are equal chars (U32.is_eq is real equality: the
-# argument of proof/wire/wire_bool_exact.bend, wr_eq_sound), every char
-# equals itself, and the spec's text comparison (Shape.sp_text_eq) on
-# chars and texts.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
@@ -64,7 +59,6 @@ def shq.sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
     case GT{}:
       Logic.absurd({a == b : U32}, e)
 
-# U32.is_eq is real equality
 def shq.eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
   shq.sound_fin(a, b, U32.cmp(a, b), {==}, e)
 
@@ -75,7 +69,6 @@ def shq.bool_cmp(b: Bool) -> {Bool.cmp(b, b) == EQ{} : Cmp}:
     case False{}:
       {==}
 
-# every word equals itself
 def shq.word_refl(n: Nat, a: Word(n)) -> {Word.cmp(n, a, a) == EQ{} : Cmp}:
   match n:
     case 0n:
@@ -92,7 +85,6 @@ def shq.u32_refl(a: U32) -> {U32.is_eq(a, a) == True{} : Bool}:
       %Equal.sym(Cmp, Word.cmp(32n, w, w), EQ{}, shq.word_refl(32n, w)) : {Cmp.is_eq(_) == True{} : Bool}
       {==}
 
-# every char equals itself, with or without case
 def shq.ch_refl(ci: Bool, x: Char) -> {Shape.sp_ch_eq(ci, x, x) == True{} : Bool}:
   match ci:
     case True{}:
@@ -104,7 +96,6 @@ def shq.ch_refl(ci: Bool, x: Char) -> {Shape.sp_ch_eq(ci, x, x) == True{} : Bool
         case Chr{+a}:
           shq.u32_refl(a)
 
-# chars equal as the spec compares them without case are the same char
 def shq.ch_sound(x: Char, y: Char, h: {Shape.sp_ch_eq(False{}, x, y) == True{} : Bool}) -> {x == y : Char}:
   match x y:
     case Chr{+a} Chr{+b}:

@@ -32,8 +32,6 @@ mod legacy_fixture;
 use durable_store::legacy_storage;
 use legacy_fixture::write_fixture;
 
-/// The client the agents view stands in for: a JSONL protocol client that
-/// keeps every `roster_update` push it reads while awaiting a response.
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -107,8 +105,6 @@ impl Client {
       .unwrap_or_else(|error| panic!("write command {id}: {error}"));
   }
 
-  /// The response for one command id; roster pushes read on the way are
-  /// kept, and the stream frames of a saved-catalog scan are drained.
   fn request(&mut self, id: &str) -> Value {
     loop {
       let line = self.read_line();
@@ -125,8 +121,6 @@ impl Client {
     }
   }
 
-  /// Drain buffered and live `roster_update` pushes until the socket
-  /// stays quiet for the window.
   fn drain_roster_pushes(&mut self, quiet: Duration) {
     self.roster_updates.clear();
     let mut last_line = Instant::now();
@@ -141,9 +135,6 @@ impl Client {
   }
 }
 
-/// The rows of one roster snapshot whose summary carries the dead
-/// family's marker (a `rlmChildId` under the parent, or the parent's own
-/// session).
 fn family_rows(roster: &[Value], parent_file: &Path, child_prefix: &str) -> usize {
   roster
     .iter()
@@ -156,9 +147,6 @@ fn family_rows(roster: &[Value], parent_file: &Path, child_prefix: &str) -> usiz
     .count()
 }
 
-/// Whether `entry` is the parent's own row. The resumed parent's session
-/// is the durable storage its legacy file imported into on the open
-/// (`<sessions>/flash-parent/`), so its row names that storage.
 fn is_parent_row(entry: &Value, parent_file: &Path) -> bool {
   entry["summary"]["sessionFile"].as_str() == Some(&legacy_storage(parent_file).to_string_lossy())
 }
@@ -170,9 +158,6 @@ fn roster_of(response: &Value) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-/// The first frame of one headless view run (the mount draw happens
-/// before the saved-catalog fetch even spawns, so this is the frame the
-/// live roster alone produced).
 fn first_frame(frames: &[String]) -> String {
   frames
     .first()
@@ -180,7 +165,6 @@ fn first_frame(frames: &[String]) -> String {
     .unwrap_or_else(|| panic!("no frame rendered"))
 }
 
-/// The last frame containing `marker`.
 fn frame_of(frames: &[String], marker: &str) -> String {
   frames
     .iter()
@@ -218,7 +202,6 @@ fn view_options(socket: &Path, session_dir: &Path) -> AgentsViewOptions {
   }
 }
 
-/// The dead family's children count: hundreds, like the operator's box.
 const DEAD_CHILDREN: usize = 300;
 
 #[tokio::test]
@@ -231,8 +214,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("session dir");
 
-  // The mock provider registers without any prompt ever running (the
-  // create and the stop are turn-free paths).
   std::fs::write(
     agent_dir.join("models.json"),
     json!({
@@ -293,8 +274,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
   let supervisor = spawn_supervisor(&root);
   let mut client = Client::connect(&supervisor.0.socket);
 
-  // Before the family's worker ever registers, the roster snapshot is
-  // clean of the dead family (nothing anchors it).
   client.send_command("r0", &json!({ "type": "roster_subscribe" }));
   let before = client.request("r0");
   assert_eq!(before["success"], true, "roster_subscribe: {before}");
@@ -367,16 +346,12 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
     "the stopped parent's row passivated: {passivated_parent}"
   );
 
-  // The saved catalog keeps every dead row resumable (the passive
-  // ledger walk): the parent plus its hundreds of children.
   client.send_command(
     "s1",
     &json!({ "type": "list_saved_sessions", "cwd": root.to_string_lossy() }),
   );
   let saved = client.request("s1");
   assert_eq!(saved["success"], true, "list_saved_sessions: {saved}");
-  // The resumed parent was imported into its durable storage: the
-  // children's legacy parent link resolves to it.
   let parent_path = legacy_storage(&parent_file).to_string_lossy().to_string();
   let children = saved["data"]["sessions"].as_array().map_or_default(|rows| {
     rows
@@ -421,14 +396,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
   );
 }
 
-/// A stopped session's row STAYS visible in the view (TS
-/// `flipWorkerRosterEntriesInactive` keeps every stopped non-ephemeral
-/// row passivated; the Rust stop used to delete the top-level row, so
-/// the session vanished until a later catalog scan re-listed it - the
-/// operator's rows-disappear report). The stop's push passivates the
-/// row in place, the roster snapshot serves it, and the view's first
-/// frame shows it in the Inactive section - no catalog wait, no
-/// vanishing.
 #[tokio::test]
 async fn a_stopped_session_stays_visible_in_the_view() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -503,7 +470,6 @@ async fn a_stopped_session_stays_visible_in_the_view() {
   assert_eq!(killed["success"], true, "kill failed: {killed}");
   client.drain_roster_pushes(Duration::from_millis(500));
 
-  // The snapshot serves the passivated row (the view's roster half).
   client.send_command("r1", &json!({ "type": "roster_subscribe" }));
   let roster = client.request("r1");
   assert_eq!(roster["success"], true, "roster_subscribe: {roster}");
@@ -526,8 +492,6 @@ async fn a_stopped_session_stays_visible_in_the_view() {
     "lifecycle stays live (TS passivation): {entry}"
   );
 
-  // The view's FIRST frame shows the stopped session in the Inactive
-  // section - from the roster alone, before the catalog even loads.
   let plan = AgentsHeadlessPlan {
     steps: vec![AgentsStep::WaitSettle { timeout_ms: 2_000 }],
     width: 120,

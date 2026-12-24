@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cow_entry_answers_spelled
-# The entry reads back each content Rust writes (cse.rt_get), finds no
-# input left, and spells the plan as the laws do (cw.put_plan).
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/sandbox.bend as Sb

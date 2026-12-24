@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_plan_wraps_first
-#
-# PROOF: the code counts the place up as it goes, the spec adds one on the way back: equal from any start (lw.go).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
@@ -9,7 +5,6 @@ import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 
-# a place found after the first i windows is i on
 def lw.addm(i: Nat, m: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match m:
     case None{}:

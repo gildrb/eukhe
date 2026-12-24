@@ -13,61 +13,33 @@ use crate::util::iso_to_unix_ms;
 use crate::worker::AuthOutcome;
 use crate::worker::Worker;
 
-/// TS `PEER_GRANT_TTL_LIMIT_MS`: a grant whose expiry is further out than
-/// this is invalid at registration, so a supervisor cannot mint long-lived
-/// credentials even if compromised.
 pub(crate) const PEER_GRANT_TTL_LIMIT_MS: i64 = 30_000;
-/// TS `PEER_GRANT_LIMIT`: maximum concurrently live grants (expired grants
-/// are swept first).
 pub(crate) const PEER_GRANT_LIMIT: usize = 1024;
 
-/// TS failure strings (wire parity).
 pub(crate) const PEER_AUTH_FAILED: &str = "Peer authentication failed";
 pub(crate) const PEER_GRANT_INVALID: &str = "Peer transport grant is invalid";
 pub(crate) const PEER_COMMAND_NOT_ALLOWED: &str =
   "Command is not allowed on this direct peer transport";
 
-/// TS purposes plus the Rust `worker` grant: a `worker` grant admits a
-/// peer worker (agent-message delivery), not a session client.
 pub(crate) const PEER_PURPOSE_SESSION_CLIENT: &str = "session_client";
 pub(crate) const PEER_PURPOSE_WORKER: &str = "worker";
 
-/// Whether a grant purpose is one this worker accepts.
 pub(crate) fn peer_purpose_valid(purpose: &str) -> bool {
   purpose == PEER_PURPOSE_SESSION_CLIENT || purpose == PEER_PURPOSE_WORKER
 }
 
-/// The authenticated role one worker-socket connection holds.
 #[derive(Debug, Clone)]
 pub(crate) enum ConnectionRole {
   Unauthenticated,
-  /// The supervisor: owns the worker, may send every worker command.
-  Supervisor {
-    generation: String,
-  },
-  /// A session client admitted through `peer_auth` with a single-use
-  /// grant bound to one session.
-  SessionClient {
-    session: Arc<PeerSession>,
-  },
-  /// A peer worker admitted through `peer_auth` with a single-use
-  /// `worker`-purpose grant: agent-message delivery only, no session
-  /// events (thin-supervisor stage 3).
-  PeerWorker {
-    session: Arc<PeerSession>,
-  },
+  Supervisor { generation: String },
+  SessionClient { session: Arc<PeerSession> },
+  PeerWorker { session: Arc<PeerSession> },
 }
 
 impl ConnectionRole {
-  /// Whether event fan-out may stream a frame of `outbound_type` to this
-  /// connection. A `state_tree_update` goes to the supervisor only: it
-  /// routes the frame to the client connections that subscribed. A
-  /// `cron_changed` is the supervisor's own catalog invalidation.
   pub(crate) fn streams(&self, outbound_type: OutboundType) -> bool {
     match self {
       ConnectionRole::Supervisor { .. } => true,
-      // A direct session client is never an editor (an ACP editor
-      // attaches through the supervisor, which routes its questions).
       ConnectionRole::SessionClient { session } => {
         session.is_attached()
           && match outbound_type {
@@ -85,7 +57,6 @@ impl ConnectionRole {
   }
 }
 
-/// One admitted session client: the burned grant plus its attach state.
 #[derive(Debug)]
 pub(crate) struct PeerSession {
   pub(crate) grant: DaemonWorkerPeerGrant,
@@ -113,17 +84,12 @@ impl PeerSession {
   }
 }
 
-/// The worker identity a grant must match (TS compares against the live
-/// worker's own instance id and its known sessions).
 pub(crate) struct GrantContext {
   pub(crate) worker_instance_id: String,
   pub(crate) active_session_id: String,
-  /// The grant's session exists (the worker's create has completed).
   pub(crate) session_created: bool,
 }
 
-/// In-memory grant store: worker-memory only, never persisted, swept on
-/// every registration.
 #[derive(Default)]
 pub(crate) struct PeerGrantStore {
   grants: Mutex<HashMap<String, DaemonWorkerPeerGrant>>,
@@ -134,11 +100,6 @@ impl PeerGrantStore {
     Self::default()
   }
 
-  /// TS `worker_register_peer_transport` validation: the grant must name
-  /// this exact worker instance and one of its live sessions, expire in
-  /// the future but no further out than the TTL limit, and fit under the
-  /// grant cap after the expired sweep. Rejected grants return the TS
-  /// error string; the reason is logged by the caller.
   pub(crate) fn register(
     &self,
     grant: DaemonWorkerPeerGrant,
@@ -172,10 +133,6 @@ impl PeerGrantStore {
     Ok(())
   }
 
-  /// TS `peer_auth`: the grant burns first (single use, even on a failed
-  /// presentation), then the token, instance, purpose, and expiry are
-  /// checked against the burned grant. Success returns the grant so the
-  /// connection can be bound to its session.
   pub(crate) fn authenticate(
     &self,
     presented: &DaemonPeerCommand,
@@ -194,8 +151,6 @@ impl PeerGrantStore {
       return Err(PEER_AUTH_FAILED);
     };
     let expires_ok = matches!(iso_to_unix_ms(&grant.expires_at), Some(expires) if expires > now_ms);
-    // The local instance id must match too: a grant minted for a dead
-    // worker incarnation is useless here.
     let token_ok = grant_token_matches(token, &grant.token);
     let instance_ok = worker_instance_id.as_str() == grant.worker_instance_id.as_str()
       && grant.worker_instance_id == context.worker_instance_id;
@@ -211,9 +166,6 @@ impl PeerGrantStore {
   }
 }
 
-/// Timing-safe grant-token comparison: both sides are hashed (sha256, the
-/// same digest TS compares) so the comparison never short-circuits on a
-/// matching prefix.
 fn grant_token_matches(presented: &str, expected: &str) -> bool {
   use sha2::{Digest, Sha256};
   let presented = Sha256::digest(presented.as_bytes());
@@ -232,20 +184,16 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
   difference == 0
 }
 
-/// Parse one `peer_auth` presentation from the wire.
 pub(crate) fn parse_peer_auth(payload: &Value) -> Result<DaemonPeerCommand, &'static str> {
   serde_json::from_value::<DaemonPeerCommand>(payload.clone()).map_err(|_| PEER_AUTH_FAILED)
 }
 
-/// Parse one `worker_register_peer_transport` command from the wire.
 pub(crate) fn parse_grant_registration(
   payload: &Value,
 ) -> Result<DaemonWorkerCommand, &'static str> {
   serde_json::from_value::<DaemonWorkerCommand>(payload.clone()).map_err(|_| PEER_GRANT_INVALID)
 }
 
-/// Command gate for a peer-worker connection (stage 3): agent-message
-/// delivery only, addressed to the grant's session.
 pub(crate) fn worker_peer_command_allowed(
   command_type: &str,
   payload: &Value,
@@ -256,8 +204,6 @@ pub(crate) fn worker_peer_command_allowed(
       == Some(grant.active_session_id.as_str())
 }
 
-/// Session-plane gate for a direct peer command (TS `peerClaims` branch):
-/// the command must be session-plane and address the grant's session.
 pub(crate) fn peer_command_allowed(
   command_type: &str,
   payload: &Value,
@@ -268,8 +214,6 @@ pub(crate) fn peer_command_allowed(
       == Some(grant.active_session_id.as_str())
 }
 
-/// The grant fields a peer-auth success response echoes (TS `peer_auth`
-/// response data).
 pub(crate) fn peer_auth_success_data(grant: &DaemonWorkerPeerGrant) -> Value {
   serde_json::json!({
       "workerInstanceId": grant.worker_instance_id,
@@ -279,9 +223,6 @@ pub(crate) fn peer_auth_success_data(grant: &DaemonWorkerPeerGrant) -> Value {
 }
 
 impl Worker {
-  /// One `peer_auth` presentation on an unauthenticated connection: burn
-  /// the grant, validate it, promote the connection to a session client,
-  /// and write the response. Failure ends the connection.
   pub(crate) async fn handle_peer_auth(
     self: &Arc<Self>,
     payload: &Value,
@@ -329,9 +270,6 @@ impl Worker {
     }
   }
 
-  /// `worker_register_peer_transport` (supervisor role only): accept one
-  /// single-use grant into the worker-memory store. The grant's issuer
-  /// generation must match the authenticated supervisor's.
   pub(crate) fn handle_worker_register_peer_transport(
     &self,
     payload: &Value,
@@ -359,8 +297,6 @@ impl Worker {
     }
   }
 
-  /// The worker identity grants are validated against, read under the
-  /// core lock (the session-known check is the live `created` state).
   fn grant_context(&self) -> GrantContext {
     let core = self.core.lock().unwrap();
     GrantContext {
@@ -423,7 +359,6 @@ mod tests {
       .authenticate(&peer_auth("secret"), &context, NOW)
       .expect("auth");
     assert_eq!(admitted.active_session_id, "abc123");
-    // Single use: the second presentation of the same grant fails.
     let replay = store.authenticate(&peer_auth("secret"), &context, NOW);
     assert_eq!(replay.unwrap_err(), PEER_AUTH_FAILED);
   }
@@ -441,7 +376,6 @@ mod tests {
         .unwrap_err(),
       PEER_AUTH_FAILED
     );
-    // Burned by the failed attempt: the correct token no longer works.
     assert_eq!(
       store
         .authenticate(&peer_auth("secret"), &context, NOW)
@@ -457,7 +391,6 @@ mod tests {
     store
       .register(grant(&soon(NOW, 10_000)), &context, "sup:1", NOW)
       .expect("register");
-    // Past the TTL window: the grant is expired.
     let later = NOW + 10_001;
     assert_eq!(
       store
@@ -471,28 +404,24 @@ mod tests {
   fn grant_registration_rejects_bad_shape() {
     let store = PeerGrantStore::new();
     let context = grant_context();
-    // Expired at registration time.
     let mut expired = grant(&soon(NOW, 10_000));
     expired.expires_at = soon(NOW, -1);
     assert_eq!(
       store.register(expired, &context, "sup:1", NOW).unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // TTL over the limit (31s out).
     assert_eq!(
       store
         .register(grant(&soon(NOW, 31_000)), &context, "sup:1", NOW)
         .unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // Wrong purpose.
     let mut purpose = grant(&soon(NOW, 10_000));
     purpose.purpose = "supervisor".to_string();
     assert_eq!(
       store.register(purpose, &context, "sup:1", NOW).unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // Wrong worker instance.
     let mut instance = grant(&soon(NOW, 10_000));
     instance.worker_instance_id = "inst-2".to_string();
     assert_eq!(
@@ -501,14 +430,12 @@ mod tests {
         .unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // Unknown session.
     let mut session = grant(&soon(NOW, 10_000));
     session.active_session_id = "other".to_string();
     assert_eq!(
       store.register(session, &context, "sup:1", NOW).unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // Not yet created session.
     let mut uncreated = grant_context();
     uncreated.session_created = false;
     assert_eq!(
@@ -517,14 +444,12 @@ mod tests {
         .unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // Issued by a different supervisor generation.
     assert_eq!(
       store
         .register(grant(&soon(NOW, 10_000)), &context, "sup:2", NOW)
         .unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // A fresh grant is still accepted after the rejects.
     store
       .register(grant(&soon(NOW, 10_000)), &context, "sup:1", NOW)
       .expect("register");
@@ -547,15 +472,12 @@ mod tests {
       store.register(over, &context, "sup:1", NOW).unwrap_err(),
       PEER_GRANT_INVALID
     );
-    // Advance past the live grants' expiry: the registration sweep
-    // frees the cap for fresh grants.
     let later = NOW + 10_001;
     let mut fresh = grant(&soon(later, 10_000));
     fresh.grant_id = "fresh".to_string();
     store
       .register(fresh, &context, "sup:1", later)
       .expect("swept the expired grants");
-    // The swept grants are gone: presenting one no longer authenticates.
     let mut stale_auth = peer_auth("secret");
     let DaemonPeerCommand::PeerAuth {
       grant_id: stale_id, ..
@@ -576,8 +498,6 @@ mod tests {
     let wrong = serde_json::json!({ "activeSessionId": "other" });
     assert!(peer_command_allowed("attach", &attach, &grant));
     assert!(peer_command_allowed("prompt", &attach, &grant));
-    // The abort-and-send interrupt rides the session plane too (TS
-    // `abort_and_send_queued: "session"`).
     assert!(peer_command_allowed(
       "abort_and_send_queued",
       &attach,
@@ -618,15 +538,12 @@ mod tests {
       .authenticate(&presentation, &context, NOW)
       .expect("worker grant authenticates");
     assert_eq!(admitted.purpose, "worker");
-    // Single use, like the session-client grant.
     assert_eq!(
       store
         .authenticate(&presentation, &context, NOW)
         .unwrap_err(),
       PEER_AUTH_FAILED
     );
-    // The peer-worker gate: only worker_deliver_message, only for the
-    // grant's session.
     let delivery = serde_json::json!({ "targetActiveSessionId": "abc123" });
     let wrong = serde_json::json!({ "targetActiveSessionId": "other" });
     assert!(worker_peer_command_allowed(
@@ -642,7 +559,6 @@ mod tests {
     assert!(!worker_peer_command_allowed("get_state", &delivery, &grant));
     assert!(!worker_peer_command_allowed("list", &delivery, &grant));
     assert!(!worker_peer_command_allowed("shutdown", &delivery, &grant));
-    // Worker connections never stream session events.
     let role = ConnectionRole::PeerWorker {
       session: Arc::new(PeerSession::new(grant)),
     };
@@ -671,8 +587,6 @@ mod tests {
     if let ConnectionRole::SessionClient { session } = &role {
       session.mark_detached();
     }
-    // A direct client never gets the state tree frames: only the
-    // supervisor routes them, to the subscribed connections.
     assert_eq!(
       [
         not_attached,

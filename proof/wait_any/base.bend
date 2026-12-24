@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area wait_any share: Nat facts and the cap;
-# the route; what is left to deliver (the laws' count of the code's
-# steps); a spelled request that fits reads back whole through the
-# entry's decoder
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../bend/ffi_wait_any.bend as FWa
@@ -15,9 +10,6 @@ import ../../spec/durable/wait_any_wire.bend as SpW
 import ../base/staging.bend as LStg
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
-
-# Nat
-# ---
 
 def wa.add_zero_r(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -35,7 +27,6 @@ def wa.add_succ_r(n: Nat, +m: Nat) -> {Nat.add(n, 1n+m) == 1n+Nat.add(n, m) : Na
       %wa.add_succ_r(p, m) : {1n+Nat.add(p, 1n+m) == 1n+_ : Nat}
       {==}
 
-# the first of a and b as c says
 def wa.pick(c: Bool, a: Nat, b: Nat) -> Nat:
   match c:
     case True{}:
@@ -50,7 +41,6 @@ def wa.pick_succ(c: Bool, a: Nat, b: Nat) -> {wa.pick(c, 1n+a, 1n+b) == 1n+wa.pi
     case False{}:
       {==}
 
-# the min is the smaller one
 def wa.min_pick(+a: Nat, +b: Nat) -> {Nat.min(a, b) == wa.pick(Nat.is_le(a, b), a, b) : Nat}:
   match a b:
     case 0n 0n:
@@ -85,7 +75,6 @@ def wa.le_zero(n: Nat) -> {Nat.is_le(0n, n) == True{} : Bool}:
     case 1n+p:
       {==}
 
-# the min is at most its right side
 def wa.min_le_r(+a: Nat, +b: Nat) -> {Nat.is_le(Nat.min(a, b), b) == True{} : Bool}:
   match a b:
     case 0n q:
@@ -95,7 +84,6 @@ def wa.min_le_r(+a: Nat, +b: Nat) -> {Nat.is_le(Nat.min(a, b), b) == True{} : Bo
     case 1n+p 1n+q:
       wa.min_le_r(p, q)
 
-# at most none is at most one
 def wa.le01(n: Nat, h: {Nat.is_le(n, 0n) == True{} : Bool}) -> {Nat.is_le(n, 1n) == True{} : Bool}:
   match n:
     case 0n:
@@ -103,7 +91,6 @@ def wa.le01(n: Nat, h: {Nat.is_le(n, 0n) == True{} : Bool}) -> {Nat.is_le(n, 1n)
     case 1n+p:
       LStg.stg.absurdF({Nat.is_le(1n+p, 1n) == True{} : Bool}, h)
 
-# S3: the route
 def wa.route_eq(watched: Bool, wake: Bool) -> {Wa.route(watched, wake) == WaSpec.route(watched, wake) : Wa.Route}:
   match watched:
     case True{}:
@@ -115,10 +102,6 @@ def wa.route_eq(watched: Bool, wake: Bool) -> {Wa.route(watched, wake) == WaSpec
         case False{}:
           {==}
 
-# R4: what is left to deliver
-# ---------------------------
-
-# the deliveries a job in phase p may still make: one until it is sent
 def wa.left(d: Wa.D) -> Nat:
   match d:
     case Wa.D{+w, p}:
@@ -130,7 +113,6 @@ def wa.left(d: Wa.D) -> Nat:
         case Wa.Sent{}:
           0n
 
-# a delivery state of w watchers placed as route r says
 def wa.after_route(r: Wa.Route, +w: Nat, rest: List<&2, Wa.Ev>, +wake: Bool,
   ih: @d: Wa.D -> {Nat.is_le(WaitAny.wa_count(rest, wake, d), wa.left(d)) == True{} : Bool})
   -> {Nat.is_le(Nat.add(WaSpec.out_k(Wa.deliver(r, w)), WaitAny.wa_count(rest, wake, WaSpec.out_d(Wa.deliver(r, w)))), 1n) == True{} : Bool}:
@@ -140,7 +122,6 @@ def wa.after_route(r: Wa.Route, +w: Nat, rest: List<&2, Wa.Ev>, +wake: Bool,
     case Wa.ToNotice{}:
       ih(Wa.D{w, Wa.Sent{}})
 
-# no events deliver more than what is left, counted on the laws' side
 def wa.once_go(es: List<&2, Wa.Ev>, +wake: Bool, d: Wa.D) -> {Nat.is_le(WaitAny.wa_count(es, wake, d), wa.left(d)) == True{} : Bool}:
   match es:
     case Nil{}:
@@ -188,10 +169,6 @@ def wa.once_go(es: List<&2, Wa.Ev>, +wake: Bool, d: Wa.D) -> {Nat.is_le(WaitAny.
                 case Wa.Sent{}:
                   wa.once_go(rest, wake, Wa.D{w, Wa.Sent{}})
 
-# Read back (R5): the entry's decoder reads a spelled request
-# ------------------------------------------------------------
-
-# the target codes read back as the targets
 def wa.tgts_back(ts: List<&2, Wa.Tgt>) -> {FWa.tgts(SpW.c_tgts(ts)) == Some{ts} : Maybe<&2, List<&2, Wa.Tgt>>}:
   match ts:
     case Nil{}:
@@ -208,7 +185,6 @@ def wa.tgts_back(ts: List<&2, Wa.Tgt>) -> {FWa.tgts(SpW.c_tgts(ts)) == Some{ts} 
           %Equal.sym(Maybe<&2, List<&2, Wa.Tgt>>, FWa.tgts(SpW.c_tgts(rest)), Some{rest}, wa.tgts_back(rest)) : {FWa.tgts.cons(Some{Wa.Read{}}, _) == Some{Wa.Read{} <> rest} : Maybe<&2, List<&2, Wa.Tgt>>}
           {==}
 
-# a target's code fits the wire
 def wa.tgt_fits(t: Wa.Tgt) -> {LawsBase.wire_fits(SpW.c_tgt(t)) == True{} : Bool}:
   match t:
     case Wa.Runs{}:
@@ -218,7 +194,6 @@ def wa.tgt_fits(t: Wa.Tgt) -> {LawsBase.wire_fits(SpW.c_tgt(t)) == True{} : Bool
     case Wa.Read{}:
       {==}
 
-# every target code fits the wire
 def wa.tgts_fit(ts: List<&2, Wa.Tgt>) -> {LawsBase.wire_nats_fit(SpW.c_tgts(ts)) == True{} : Bool}:
   match ts:
     case Nil{}:
@@ -227,7 +202,6 @@ def wa.tgts_fit(ts: List<&2, Wa.Tgt>) -> {LawsBase.wire_nats_fit(SpW.c_tgts(ts))
       %Equal.sym(Bool, LawsBase.wire_fits(SpW.c_tgt(t)), True{}, wa.tgt_fits(t)) : {Bool.and(_, LawsBase.wire_nats_fit(SpW.c_tgts(rest))) == True{} : Bool}
       wa.tgts_fit(rest)
 
-# there are as many codes as targets
 def wa.tgts_len(ts: List<&2, Wa.Tgt>) -> {List.length(&2, Nat, SpW.c_tgts(ts)) == List.length(&2, Wa.Tgt, ts) : Nat}:
   match ts:
     case Nil{}:
@@ -236,14 +210,11 @@ def wa.tgts_len(ts: List<&2, Wa.Tgt>) -> {List.length(&2, Nat, SpW.c_tgts(ts)) =
       %wa.tgts_len(rest) : {1n+List.length(&2, Nat, SpW.c_tgts(rest)) == 1n+_ : Nat}
       {==}
 
-# the codes of the targets of a request that fits fit the wire, their
-# count too
 def wa.list_fit(+ts: List<&2, Wa.Tgt>, h: {LawsBase.wire_fits(List.length(&2, Wa.Tgt, ts)) == True{} : Bool}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, SpW.c_tgts(ts))), LawsBase.wire_nats_fit(SpW.c_tgts(ts))) == True{} : Bool}:
   %Equal.sym(Nat, List.length(&2, Nat, SpW.c_tgts(ts)), List.length(&2, Wa.Tgt, ts), wa.tgts_len(ts)) : {Bool.and(LawsBase.wire_fits(_), LawsBase.wire_nats_fit(SpW.c_tgts(ts))) == True{} : Bool}
   %Equal.sym(Bool, LawsBase.wire_fits(List.length(&2, Wa.Tgt, ts)), True{}, h) : {Bool.and(_, LawsBase.wire_nats_fit(SpW.c_tgts(ts))) == True{} : Bool}
   wa.tgts_fit(ts)
 
-# a phase's code fits the wire and reads back
 def wa.phase_fits(p: Wa.Phase) -> {LawsBase.wire_fits(SpW.c_phase(p)) == True{} : Bool}:
   match p:
     case Wa.Live{}:
@@ -262,7 +233,6 @@ def wa.phase_back(p: Wa.Phase) -> {FWa.phase_of(SpW.c_phase(p)) == Some{p} : May
     case Wa.Sent{}:
       {==}
 
-# an event's code fits the wire and reads back
 def wa.ev_fits(e: Wa.Ev) -> {LawsBase.wire_fits(SpW.c_ev(e)) == True{} : Bool}:
   match e:
     case Wa.Watch{}:
@@ -291,7 +261,6 @@ def wa.nat_rt(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool
 def wa.bool_rt(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
 
-# a poll request that fits reads back, and the rest is untouched
 def wa.poll_rt(+n: Bool, +c: Bool, +l: Bool, +ts: List<&2, Wa.Tgt>, +rest: String, h: {LawsBase.wire_fits(List.length(&2, Wa.Tgt, ts)) == True{} : Bool}) -> {FWa.get_req(SpW.w_req(FWa.QPoll{n, c, l, ts}, rest)) == Wr.Got{FWa.QPoll{n, c, l, ts}, rest} : Wr.Dec<FWa.Req>}:
   +cs = SpW.c_tgts(ts)
   +r4 = Wr.put_list(~Nat, ~Wr.put_nat, cs, rest)
@@ -307,7 +276,6 @@ def wa.poll_rt(+n: Bool, +c: Bool, +l: Bool, +ts: List<&2, Wa.Tgt>, +rest: Strin
   %Equal.sym(Maybe<&2, List<&2, Wa.Tgt>>, FWa.tgts(cs), Some{ts}, wa.tgts_back(ts)) : {FWa.get_poll.ok(n, c, l, _, rest) == g : Wr.Dec<FWa.Req>}
   {==}
 
-# a step request that fits reads back, and the rest is untouched
 def wa.step_rt(+k: Bool, +w: Nat, +p: Wa.Phase, +e: Wa.Ev, +rest: String, h: {LawsBase.wire_fits(w) == True{} : Bool}) -> {FWa.get_req(SpW.w_req(FWa.QStep{k, Wa.D{w, p}, e}, rest)) == Wr.Got{FWa.QStep{k, Wa.D{w, p}, e}, rest} : Wr.Dec<FWa.Req>}:
   +r4 = Wr.put_nat(SpW.c_ev(e), rest)
   +r3 = Wr.put_nat(SpW.c_phase(p), r4)
@@ -323,7 +291,6 @@ def wa.step_rt(+k: Bool, +w: Nat, +p: Wa.Phase, +e: Wa.Ev, +rest: String, h: {La
   %Equal.sym(Maybe<&2, Wa.Ev>, FWa.ev_of(SpW.c_ev(e)), Some{e}, wa.ev_back(e)) : {FWa.get_step.ok(k, w, Some{p}, _, rest) == g : Wr.Dec<FWa.Req>}
   {==}
 
-# a timeout request that fits reads back, and the rest is untouched
 def wa.timeout_rt(+a: Maybe<&2, Nat>, +rest: String, h: {SpW.fit_asked(a) == True{} : Bool}) -> {FWa.get_req(SpW.w_req(FWa.QTimeout{a}, rest)) == Wr.Got{FWa.QTimeout{a}, rest} : Wr.Dec<FWa.Req>}:
   match a:
     case None{}:
@@ -339,8 +306,6 @@ def wa.timeout_rt(+a: Maybe<&2, Nat>, +rest: String, h: {SpW.fit_asked(a) == Tru
       %wa.nat_rt(t, rest, h) : {FWa.get_timeout.ms(_) == Wr.Got{FWa.QTimeout{Some{t}}, rest} : Wr.Dec<FWa.Req>}
       {==}
 
-# a spelled request that fits reads back through the entry's decoder,
-# and the rest is untouched
 def wa.req_rt(+q: FWa.Req, +rest: String, h: {SpW.fit(q) == True{} : Bool}) -> {FWa.get_req(SpW.w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FWa.Req>}:
   match q:
     case FWa.QPoll{+n, +c, +l, +ts}:

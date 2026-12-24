@@ -1,8 +1,6 @@
 use crate::wire::{read_optional_string, read_string, Writer};
 use crate::Entry;
 
-/// The AWS partitions, in the order the rule tries them (the SDK's
-/// `partitions.json`).
 pub const PARTITIONS: [&str; 8] = [
   "aws",
   "aws-cn",
@@ -14,20 +12,13 @@ pub const PARTITIONS: [&str; 8] = [
   "aws-us-gov",
 ];
 
-/// What the base64 rule says of a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Base64 {
-  /// A base64 text.
   Valid,
-  /// Its length in UTF-16 code units is no multiple of 4.
   BadPadding,
-  /// A char outside the alphabet, or `=` other than a final run of at
-  /// most two.
   Invalid,
 }
 
-/// The index in [`PARTITIONS`] of the partition whose region shape
-/// `region` has (`<prefix>-<word>-<number>`); `None` for no partition.
 #[must_use]
 pub fn partition(region: &str) -> Option<usize> {
   let mut request = Writer::new();
@@ -35,8 +26,6 @@ pub fn partition(region: &str) -> Option<usize> {
   index_answer(&mut request, 8)
 }
 
-/// The index of the first of `names` that is a request-id header name
-/// (`x-<word chars or ->-request-id`, the last `-` optional).
 #[must_use]
 pub fn request_id_header(names: &[&str]) -> Option<usize> {
   let mut request = Writer::new();
@@ -48,8 +37,6 @@ pub fn request_id_header(names: &[&str]) -> Option<usize> {
   index_answer(&mut request, below)
 }
 
-/// The base64 rule over `text` (sent in chunks of at most [`STR_MAX`]
-/// chars; the rule reads them as one text).
 #[must_use]
 pub fn base64(text: &str) -> Base64 {
   let mut request = Writer::new();
@@ -62,8 +49,6 @@ pub fn base64(text: &str) -> Base64 {
   })
 }
 
-/// The region of a standard Bedrock runtime endpoint host
-/// (`bedrock-runtime[-fips].<region>.amazonaws.com[.cn]`).
 #[must_use]
 pub fn endpoint_region(host: &str) -> Option<String> {
   let mut request = Writer::new();
@@ -71,7 +56,6 @@ pub fn endpoint_region(host: &str) -> Option<String> {
   Entry::AwsText.evaluate(&mut request, read_optional_string)
 }
 
-/// The region of a Bedrock ARN (`arn:aws[-<x>]:bedrock:<region>:…`).
 #[must_use]
 pub fn arn_region(id: &str) -> Option<String> {
   let mut request = Writer::new();
@@ -79,9 +63,6 @@ pub fn arn_region(id: &str) -> Option<String> {
   Entry::AwsText.evaluate(&mut request, read_optional_string)
 }
 
-/// `region` without its first FIPS part: the first place where
-/// `fips-dkr-`, `fips-prod-` or `fips-` (the longest at that place) or
-/// `-fips` stands is cut out (the SDK's `getRealRegion` replace).
 #[must_use]
 pub fn without_fips(region: &str) -> String {
   let mut request = Writer::new();
@@ -89,7 +70,6 @@ pub fn without_fips(region: &str) -> String {
   Entry::AwsText.evaluate(&mut request, read_string)
 }
 
-/// A `Maybe` index below `below`.
 fn index_answer(request: &mut Writer, below: u32) -> Option<usize> {
   Entry::AwsText.evaluate(request, |reader| {
     reader.optional(|r| Ok(r.tag_of(below, "an index")? as usize))

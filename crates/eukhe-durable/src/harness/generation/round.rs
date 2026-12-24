@@ -49,7 +49,6 @@ fn completed(entry_id: EntryId) -> Next {
   }
 }
 
-/// The calls `call_ids` of the assistant entry, in the given order.
 pub(super) async fn read_calls(
   runtime: &Runtime,
   assistant: EntryId,
@@ -80,7 +79,6 @@ pub(super) async fn read_calls(
   )
 }
 
-/// A tool task for call `call_id`, owned by the generation.
 async fn create_tool_task(
   tx: &Tx,
   tool: &AnyTask,
@@ -103,7 +101,6 @@ async fn create_tool_task(
   .await
 }
 
-/// Sequential round: start the next call and wait for it.
 pub(super) async fn start_next_call(
   runtime: &Runtime,
   assistant: EntryId,
@@ -157,7 +154,6 @@ pub(super) async fn start_next_call(
     .await
 }
 
-/// The wording of a reply's output limit, by the output tokens the provider reported.
 pub(super) fn output_limit(tokens: u64) -> String {
   match tokens {
     0 => "the output limit".to_owned(),
@@ -165,10 +161,6 @@ pub(super) fn output_limit(tokens: u64) -> String {
   }
 }
 
-/// The rows that show the warning of an answer that hit the output limit
-/// and that the stop walk kept (laws/stop/cut.bend): one per
-/// `on_truncated` handler, with the notice of a kept truncated turn. None
-/// for a whole answer.
 async fn truncated_rows(
   runtime: &Runtime,
   message: &AssistantMessage,
@@ -206,9 +198,6 @@ async fn truncated_rows(
   Ok(rows)
 }
 
-/// A corrective continuation gets a new generation (and hence a fresh
-/// request key) but keeps the run and its tool-round count. Appending the
-/// feedback and retiring the partial are one cancellable commit.
 pub(super) async fn retry_with_feedback(
   runtime: &Runtime,
   feedback: EntryDraft,
@@ -236,15 +225,6 @@ pub(super) async fn retry_with_feedback(
     .await
 }
 
-/// A final answer; the final boundary places queued items (spec §6). The
-/// first `onYield` continuation appends a user message and hands the run to
-/// a successor generation, but only when the boundary selected no user item
-/// and no reset. Otherwise the run's inputs settle `done`, and selected user
-/// items start the next run. The rows of a kept truncated answer's warning
-/// ([`truncated_rows`]) follow it in the commit. A `dropped` reply (a cut
-/// reply the stop walk dropped, laws/stop/cut.bend) ends the run the same
-/// way, but stays in the transcript only: a `pi.drop` entry omits it from
-/// the model's context, and no warning row follows it.
 pub(super) async fn answer(
   runtime: &Runtime,
   message: AssistantMessage,
@@ -270,8 +250,6 @@ pub(super) async fn answer(
     .commit(
       move |tx, current| async move {
         let runtime = commit_runtime;
-        // Queue modes are read on the Session line, when the boundary
-        // is decided.
         let mut boundary = prepare_boundary(&tx, conversation_id, queue_modes(&runtime)).await?;
         let live = tx.doc(&LIVE_DOC, conversation_id).await?;
         let entry = append_assistant(&tx, conversation_id, message).await?;
@@ -322,8 +300,6 @@ pub(super) async fn answer(
               },
             )
             .await?;
-            // A continuation is a new turn for the round cap and
-            // the loop guard (H4); its hook bounds continuations.
             let next =
               create_generation(&tx, &generation, conversation_id, JsonValue::object()).await?;
             hand_over(&live, task_id, next)?;
@@ -367,7 +343,6 @@ async fn omit_reply(
   Ok(())
 }
 
-/// The continuation of the first `onYield` hook that returns one, if any.
 async fn yield_continuation(
   runtime: &Runtime,
   message: &AssistantMessage,
@@ -403,14 +378,6 @@ async fn yield_continuation(
   Ok(continuation)
 }
 
-/// Append the tool-calling answer and start its tool round in one commit
-/// (spec §8.3). A call to a tool the request did not offer gets its
-/// `tool_unavailable` result here, and so does each call of a reply that
-/// hit the output limit: its arguments may be cut, so it never runs and
-/// its `truncated` result asks for it again (H4.1); every other call gets
-/// a tool task owned by the generation, only the first one now when the
-/// round is sequential. The generation then waits for them in its `tools`
-/// phase, keeping the run.
 pub(super) async fn start_tool_round(
   runtime: &Runtime,
   request: Request,
@@ -421,7 +388,6 @@ pub(super) async fn start_tool_round(
 ) -> SessionResult<()> {
   let conversation_id = runtime.conversation_id();
   let offered: HashSet<String> = request.history.offered_tools(cx).await?;
-  // Read as the round starts; a tool is resolved as its tool task resolves it.
   let tools = runtime.agent(cx).await?.tools.clone();
   let sequential = runtime.settings().tool_execution == ToolExecutionMode::Sequential
     || calls.iter().any(|call| {
@@ -526,10 +492,6 @@ fn slot(
   }
 }
 
-/// The round's tools are terminal: apply their controls and either end the
-/// run at the final boundary (`terminate`, `handoff`, a queued reset, the
-/// round cap, or a loop) or hand it to the next generation at the
-/// `postTools` boundary (spec §8.5, LAWS.bend H4).
 #[expect(
   clippy::too_many_lines,
   reason = "one TS function, kept whole to read against it"
@@ -551,7 +513,6 @@ pub(super) async fn finish_tool_round(
   let mut controls: IndexMap<TaskId, Option<ToolControl>> = IndexMap::with_capacity(tools.len());
   for (id, outcome) in tools.iter().zip(outcomes) {
     let control = match outcome {
-      // Version 1 results have no kind; every result a generation's round reads is a model-issued call's.
       TaskOutcome::Completed {
         result: ToolTaskResult::Model { control, .. },
       } => control,
@@ -580,8 +541,6 @@ pub(super) async fn finish_tool_round(
     )
     .await?;
   let control_of = |task_id: TaskId| controls.get(&task_id).and_then(Option::as_ref);
-  // Every call of the round, including those answered without a task, must
-  // ask to terminate.
   let terminate = !slots.is_empty()
     && slots.iter().all(|slot| {
       slot
@@ -594,7 +553,6 @@ pub(super) async fn finish_tool_round(
     .filter_map(Option::as_ref)
     .flat_map(|control| control.add_tools.iter().flatten().cloned())
     .collect();
-  // The last handoff in call order wins.
   let handoff = controls
     .values()
     .rev()
@@ -648,7 +606,6 @@ pub(super) async fn finish_tool_round(
             .await?;
           boundary.head = Some(entry.id);
         }
-        // Only a round that hands the run on stops at `postTools`.
         let at = if matches!(end, RoundEnd::Next(_)) {
           BoundaryAt::PostTools
         } else {
@@ -690,7 +647,6 @@ pub(super) async fn finish_tool_round(
             return Ok(Some(completed(assistant)));
           }
           RoundEnd::Stop => (SubmissionSettlement::Done { answer: assistant }, None),
-          // The queued reset cut the run's context before an answer.
           RoundEnd::Reset => (
             SubmissionSettlement::Unanswered {
               reason: "reset".to_owned(),

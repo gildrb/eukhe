@@ -1,29 +1,8 @@
-# ffi_autonomous: the entry of the compiled Bend core that decides what
-# an autonomous run does at a final answer (bend/autonomous.bend; Rust:
-# eukhe-bend rules/autonomous.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  whether the run is autonomous (a Bool), the answer: 0 settled
-#            | 1 broken, the checks: 0 none | 1 returned | 2 ended then
-#            the label (0 verified | 1 failed | 2 unverified | 3 passed),
-#            the budget: 0 working | 1 short, the final-answer judge's
-#            reading: 0 not read | 1 no work left | 2 work left | 3 no
-#            verdict
-#   reply    the step: 0 off | 1 hold | 2 continue | 3 stop then the
-#            cause: 0 checks then the label | 1 budget | 4 ask the judge
-#            | 5 finish (go on with the work left)
-#
-# Malformed input, or input left after the request, answers
-# `E autonomous: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./verify.bend as V
 import ./autonomous.bend as Au
 import ./work_left.bend as Wl
-
-# Requests
-# --------
 
 def get_answer(r: W.Dec<Nat>) -> W.Dec<Au.Answer>:
   match r:
@@ -142,12 +121,8 @@ def get_facts.on(d: W.Dec<Bool>) -> W.Dec<Au.Facts>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_facts(s: String) -> W.Dec<Au.Facts>:
   get_facts.on(W.get_bool(s))
-
-# Replies
-# -------
 
 def put_label(l: V.Label, rest: String) -> String:
   match l:
@@ -167,7 +142,6 @@ def put_cause(c: Au.Cause, rest: String) -> String:
     case Au.ByBudget{}:
       W.put_nat(1n, rest)
 
-# the spelling of a step
 def put_step(t: Au.Step, rest: String) -> String:
   match t:
     case Au.Off{}:
@@ -197,6 +171,5 @@ def ffi.got(r: W.Dec<Au.Facts>) -> String:
     case W.Bad{}:
       W.err("autonomous: malformed request")
 
-# the entry: decode the facts, answer the step
 def ffi(input: String) -> String:
   ffi.got(get_facts(input))

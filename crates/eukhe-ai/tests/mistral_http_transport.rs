@@ -341,9 +341,6 @@ async fn parses_native_thinking_text_fragmented_tool_calls_and_cached_token_usag
   );
 }
 
-/// #9674: GLM models on Mistral send empty content deltas at the start,
-/// around tool calls, and sometimes mid-thinking. They must not open blocks
-/// or split thinking.
 #[tokio::test]
 async fn ignores_empty_content_deltas() {
   let model = mistral_model("zai-glm-5-3");
@@ -526,7 +523,6 @@ async fn aborts_while_waiting_for_an_sse_chunk() {
 
   let stream = stream_mistral(&model, &hello_context(), options);
   let mut events = stream.events();
-  // Abort once the request is in flight and streaming (`start` arrived).
   let first = futures::StreamExt::next(&mut events)
     .await
     .expect("start event");
@@ -555,7 +551,6 @@ async fn applies_the_request_timeout_while_waiting_for_response_headers() {
   );
 }
 
-/// Regression test for #10609: an active stream must not be cut off after `timeoutMs`.
 #[tokio::test(start_paused = true)]
 async fn does_not_abort_an_active_stream_that_lasts_longer_than_the_request_timeout() {
   let model = mistral_model("mistral-large-latest");

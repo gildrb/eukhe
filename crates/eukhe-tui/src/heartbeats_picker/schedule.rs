@@ -1,6 +1,3 @@
-/// The interpreted form of one cron field: `*`, `*/n`, a single value,
-/// or anything else the small interpreter below does not cover (lists,
-/// ranges -- those keep the raw expression).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CronField {
   Any,
@@ -23,8 +20,6 @@ fn parse_cron_field(field: &str) -> CronField {
   }
 }
 
-/// The day name for one cron day-of-week value (`0`/`7` Sunday through
-/// `6` Saturday).
 fn cron_day_name(value: u32) -> Option<&'static str> {
   const DAYS: [&str; 8] = [
     "Sunday",
@@ -39,17 +34,6 @@ fn cron_day_name(value: u32) -> Option<&'static str> {
   DAYS.get(value as usize).copied()
 }
 
-/// The human-readable form of one schedule expression for the interval
-/// column (the operator's 2026-09-24 ruling: "cron format is not human
-/// readable"). The storage format stays the raw cron -- this is
-/// render-side only, and the drill-in keeps the raw expression beside
-/// the interpretation. The natural-language schedules (`every 10m`,
-/// `in 2h`, `at <date>`) pass through unchanged, the five-field cron
-/// forms interpret into their plain-English meaning (`*/2 * * * *` is
-/// "every 2 minutes", `0 9 * * 1` is "Mondays 09:00", the stored
-/// `@hourly`/`@daily` aliases expand at creation into the five-field
-/// forms they mean), and anything the interpreter cannot cover falls
-/// back to the raw expression.
 #[must_use]
 pub fn human_schedule(expression: &str) -> String {
   use CronField::{Any, Step, Value};
@@ -62,7 +46,6 @@ pub fn human_schedule(expression: &str) -> String {
     "@yearly" | "@annually" => return "yearly".to_string(),
     _ => {}
   }
-  // Exactly five fields, with no restriction on the month.
   let mut fields = trimmed.split_whitespace();
   let [Some(minute), Some(hour), Some(day), Some("*"), Some(weekday), None] =
     std::array::from_fn(|_| fields.next())

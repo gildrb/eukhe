@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW rows_entry_left_over_spelled
-#
-# PROOF: as rows_entry_answers, every field of the spelled request reads
-# back with the rest after it untouched (the wire's round trips,
-# rea_sel_rt, fdlrt_proj); the end check then sees the char left and
-# answers the left-over error.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr
@@ -19,7 +12,6 @@ import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../base/ffi_doc_lines/round_trip.bend as LFdlRoundTrip
 import ./rows_entry_answers.bend as PRowsEntryAnswers
 
-# a gate: the tag and four Bools read back, the rest is left
 def rlo_gate(+raw: Bool, +u8: Bool, +u16: Bool, +nul: Bool, +rest: String) -> {Fdr.ffi(DocRows.rows.spell_req_then(DocRows.rows.GateReq{raw, u8, u16, nul}, rest)) == Fdr.gate.done(raw, u8, u16, nul, Wr.end(rest)) : String}:
   +s4 = Wr.put_bool(nul, rest)
   +s3 = Wr.put_bool(u16, s4)
@@ -33,8 +25,6 @@ def rlo_gate(+raw: Bool, +u8: Bool, +u16: Bool, +nul: Bool, +rest: String) -> {F
   %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(s4), Wr.Got{nul, rest}, Wire.wire_bool_round_trip(nul, rest)) : {Fdr.gate.nul(raw, u8, u16, _) == ans : String}
   {==}
 
-# a view: the tag, the selector, two Bools and the projection read back,
-# the rest is left
 def rlo_view(+sel: Dr.Sel, +u8: Bool, +over: Bool, +p: Dl.Proj, +rest: String, +h: {Bool.and(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p)) == True{} : Bool}) -> {Fdr.ffi(DocRows.rows.spell_req_then(DocRows.rows.ViewReq{sel, u8, over, p}, rest)) == Fdr.view.done(sel, u8, over, p, Wr.end(rest)) : String}:
   +s3 = LawsBase.proj_spell(p, rest)
   +s2 = Wr.put_bool(over, s3)

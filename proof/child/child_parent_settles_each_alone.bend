@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_parent_settles_each_alone
-# Each of the four events acts on every submission by itself
-# (LAR.pcr.act_app).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

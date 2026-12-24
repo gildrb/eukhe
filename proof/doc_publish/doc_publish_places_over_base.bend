@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW doc_publish_places_over_base
-#
-# PROOF: the base equals itself (dpb.eq_refl), so the re-read meets the
-# base and the code places the change; the run then ends, whatever
-# re-reads are left (dpb.done).
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../laws/doc_publish.bend as DocPublish

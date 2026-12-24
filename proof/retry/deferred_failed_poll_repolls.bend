@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW deferred_failed_poll_repolls
-# The two premises pass the repoll test, which polls with one more failure
-# in a row.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred

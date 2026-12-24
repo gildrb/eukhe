@@ -15,7 +15,6 @@ struct CancelState {
   generation: AtomicU64,
   lock: Mutex<()>,
   wake: Condvar,
-  /// Takeover input the user's physical Escape stopped.
   escapes: AtomicU32,
 }
 
@@ -27,12 +26,10 @@ impl CancelState {
   }
 }
 
-/// Cancels a session's current and queued operations.
 #[derive(Clone, Default)]
 pub(crate) struct CancelSource(Arc<CancelState>);
 
 impl CancelSource {
-  /// A token for an operation queued now.
   pub(crate) fn token(&self) -> Token {
     Token {
       state: Arc::clone(&self.0),
@@ -41,24 +38,18 @@ impl CancelSource {
     }
   }
 
-  /// Stops the current operation and every one queued before this call.
   pub(crate) fn cancel(&self) {
     self.0.cancel();
   }
 
-  /// The handle an Escape monitor stops this session through.
   pub(crate) fn emergency_stop(&self) -> EmergencyStop {
     EmergencyStop(Arc::downgrade(&self.0))
   }
 }
 
-/// The physical Escape's way into a session; weak, so a monitor never keeps
-/// a closed session alive.
 pub(crate) struct EmergencyStop(Weak<CancelState>);
 
 impl EmergencyStop {
-  /// The user's physical Escape: counted before the cancel, so whoever
-  /// sees the cancelled operation sees the stop that caused it.
   pub(crate) fn escape(&self) {
     if let Some(state) = self.0.upgrade() {
       state.escapes.fetch_add(1, Ordering::AcqRel);
@@ -67,14 +58,12 @@ impl EmergencyStop {
   }
 }
 
-/// One operation's view of its session's cancellation.
 pub(crate) struct Token {
   state: Arc<CancelState>,
   generation: u64,
   escapes: u32,
 }
 
-/// Whether an operation has sent any input yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sent {
   Nothing,
@@ -86,9 +75,6 @@ impl Token {
     self.state.generation.load(Ordering::Acquire) != self.generation
   }
 
-  /// Refuses once the operation was cancelled, saying whether input
-  /// already went out: `Cancelled` before any input, an interruption after
-  /// some.
   pub(crate) fn check_sent(&self, sent: Sent) -> Result<(), Error> {
     match (self.cancelled(), sent) {
       (false, _) => Ok(()),
@@ -105,7 +91,6 @@ impl Token {
     }
   }
 
-  /// Sleeps `duration`, ending early with `Cancelled` on a cancel.
   pub(crate) fn wait(&self, duration: Duration) -> Result<(), Error> {
     let deadline = Instant::now() + duration;
     let mut guard = self
@@ -129,22 +114,15 @@ impl Token {
   }
 }
 
-/// How long input waits for another session to release the lease.
 const LEASE_WAIT: Duration = Duration::from_secs(5);
-/// How often a waiting session tries the lease again.
 const LEASE_POLL: Duration = Duration::from_millis(50);
-/// Characters of a holder's name its record keeps.
 const HOLDER_CHARS: usize = 64;
 
-/// The input lease: an exclusive lock on one per-user file, held while a
-/// session sends input. Dropping it closes the file, which unlocks it.
 pub(crate) struct InputLease {
   _file: File,
 }
 
 impl InputLease {
-  /// Takes the lease at `path`, recording `holder` for sessions that find
-  /// it taken; waits up to [`LEASE_WAIT`] for another holder to let go.
   pub(crate) fn acquire(path: &Path, holder: &str, token: &Token) -> Result<Self, Error> {
     let file = open_lock(path)?;
     let limit = Instant::now() + LEASE_WAIT;
@@ -177,8 +155,6 @@ fn platform(action: &str, error: &io::Error) -> Error {
   })
 }
 
-/// Opens the lock file, refusing anything but a private regular file: never
-/// a symlink, a hard link, or a file other users can write.
 fn open_lock(path: &Path) -> Result<File, Error> {
   let file = OpenOptions::new()
     .read(true)
@@ -204,7 +180,6 @@ fn open_lock(path: &Path) -> Result<File, Error> {
   Ok(file)
 }
 
-/// Writes `pid\nholder` over the record a former holder left.
 fn record(file: &File, holder: &str) -> io::Result<()> {
   let name: String = holder
     .chars()
@@ -215,7 +190,6 @@ fn record(file: &File, holder: &str) -> io::Result<()> {
   file.write_all_at(format!("{}\n{name}", std::process::id()).as_bytes(), 0)
 }
 
-/// The holder a locked file's record names; unnamed when it names none.
 fn holder_of(file: &File) -> Holder {
   let mut buffer = [0u8; 10 + 1 + HOLDER_CHARS * 4];
   let Ok(length) = file.read_at(&mut buffer, 0) else {
@@ -234,12 +208,7 @@ fn holder_of(file: &File) -> Holder {
   }
 }
 
-/// The input lease path for this user: in `$XDG_RUNTIME_DIR` on Linux, in
-/// the per-user temporary directory on macOS.
-///
 /// # Errors
-///
-/// `Platform` when Linux sets no `XDG_RUNTIME_DIR`.
 pub fn default_input_lock() -> Result<PathBuf, Error> {
   const NAME: &str = "eukhe-desktop-input.lock";
   if cfg!(target_os = "macos") {

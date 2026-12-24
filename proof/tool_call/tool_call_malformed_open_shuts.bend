@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_call_malformed_open_shuts
-# An open answered with the error form opened the refused state (a whole
-# Bool answers its record, no error form); the refused state answers
-# every input with the refusal and stays refused (by induction).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tool_call.bend as Tc
@@ -29,7 +24,6 @@ def tms.main(d: Wr.Dec<Bool>, bad: {String.eq(ToolCall.tc_reply(FTc.open.first(d
     case Wr.Bad{}:
       {==}
 
-# the refused state refuses every input
 def tms.shut(xs: List<&2, String>) -> {ToolCall.tc_raw_replies(xs, FTc.Refused{}) == ToolCall.tc_refusals(xs) : List<&2, String>}:
   match xs:
     case Nil{}:

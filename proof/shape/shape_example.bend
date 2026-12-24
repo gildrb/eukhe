@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW shape_example
-#
-# PROOF: both sides compute.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

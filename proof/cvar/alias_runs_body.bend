@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW alias_runs_body
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
 import ./base.bend as LA
-
-# Lists
-# -----
 
 def pv.app_nil(xs: List<&2, Cv.Cmd>) -> {List.append(&2, Cv.Cmd, xs, Nil{}) == xs : List<&2, Cv.Cmd>}:
   match xs:
@@ -15,7 +10,6 @@ def pv.app_nil(xs: List<&2, Cv.Cmd>) -> {List.append(&2, Cv.Cmd, xs, Nil{}) == x
     case +h <> t:
       Equal.cong(List<&2, Cv.Cmd>, List<&2, Cv.Cmd>, z => h <> z, List.append(&2, Cv.Cmd, t, Nil{}), t, pv.app_nil(t))
 
-# reversing twice: rev(rev(b, o), p) is o reversed onto b ++ p
 def pv.rev_rev(b: List<&2, Cv.Cmd>, +o: List<&2, Cv.Cmd>, +p: List<&2, Cv.Cmd>) -> {Cv.rev(Cv.rev(b, o), p) == Cv.rev(o, List.append(&2, Cv.Cmd, b, p)) : List<&2, Cv.Cmd>}:
   match b:
     case Nil{}:
@@ -23,8 +17,6 @@ def pv.rev_rev(b: List<&2, Cv.Cmd>, +o: List<&2, Cv.Cmd>, +p: List<&2, Cv.Cmd>) 
     case +x <> rest:
       pv.rev_rev(rest, x <> o, p)
 
-# a plain list expands to itself (reversed onto the accumulator) at any
-# depth
 def pv.flat(b: List<&2, Cv.Cmd>, k: Nat, +as: List<&2, Cv.Alias>, +out: List<&2, Cv.Cmd>, h: {Cv.plain(b) == True{} : Bool}) -> {Cv.expand.go(k, b, as, Cv.Flat{out}) == Cv.Flat{Cv.rev(b, out)} : Cv.Exp}:
   match b:
     case Nil{}:

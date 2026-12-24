@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW job_tick_changes_nothing
-# The entry answers a tick with the job it got and no end.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

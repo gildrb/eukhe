@@ -25,8 +25,6 @@ use crate::harness::{watch_events, AgentEvent, AgentEventStream, Conversation, H
 use crate::session::SessionError;
 use crate::types::{AnyTaskRecord, EntryRecord, TaskId, TaskQuery};
 
-/// TS `blockingTool(name)`: a sequential tool that prints `partial`, reports
-/// that it started, and blocks until its call is aborted.
 pub(super) struct Blocking {
   pub(super) started: Deferred,
   pub(super) registration: ToolRegistration,
@@ -58,7 +56,6 @@ pub(super) fn blocking_tool(name: &str) -> Blocking {
   }
 }
 
-/// `{ ...registration, executionMode }`.
 pub(super) fn with_mode(
   registration: &ToolRegistration,
   mode: ToolExecutionMode,
@@ -69,7 +66,6 @@ pub(super) fn with_mode(
   }
 }
 
-/// The `noop` tool: `{ content: [] }`.
 pub(super) fn noop() -> ToolRegistration {
   ToolRegistration::new(
     "noop",
@@ -84,7 +80,6 @@ pub(super) fn noop() -> ToolRegistration {
   )
 }
 
-/// TS `toolCalls(...ids)`: one tool-use answer calling `[name, id]` pairs.
 pub(super) fn tool_calls(ids: &[(&str, &str)]) -> AssistantMessage {
   faux_assistant_message(
     ids
@@ -98,7 +93,6 @@ pub(super) fn tool_calls(ids: &[(&str, &str)]) -> AssistantMessage {
   )
 }
 
-/// `fauxAssistantMessage([fauxText(text)])`.
 pub(super) fn text_message(text: &str) -> AssistantMessage {
   faux_assistant_message(
     vec![faux_text(text)],
@@ -106,12 +100,10 @@ pub(super) fn text_message(text: &str) -> AssistantMessage {
   )
 }
 
-/// `{ type: "input", content }`.
 pub(super) fn input(content: &str) -> InputSubmissionDraft {
   InputSubmissionDraft::new(content)
 }
 
-/// The committed `pi.live` value.
 pub(super) async fn live(harness: &Harness, conversation: &Conversation) -> Option<LiveState> {
   harness
     .snapshot(&LIVE_DOC, conversation.id(), context())
@@ -120,7 +112,6 @@ pub(super) async fn live(harness: &Harness, conversation: &Conversation) -> Opti
     .map(|value| from_json(&JsonValue::Object(value)).expect("a pi.live value"))
 }
 
-/// `live.run.taskId`.
 pub(super) async fn run_task(harness: &Harness, conversation: &Conversation) -> Option<TaskId> {
   live(harness, conversation)
     .await
@@ -128,12 +119,10 @@ pub(super) async fn run_task(harness: &Harness, conversation: &Conversation) -> 
     .map(|run| run.task_id)
 }
 
-/// TS `ToolResultEntry.is(entry)`.
 pub(super) fn is_tool_result(entry: &EntryRecord) -> bool {
   entry.kind == TOOL_RESULT_ENTRY.kind()
 }
 
-/// `harness.commit((tx) => tx.scanTasks(query, limit))` items.
 pub(super) async fn scan(harness: &Harness, query: TaskQuery, limit: usize) -> Vec<AnyTaskRecord> {
   harness
     .commit(
@@ -145,7 +134,6 @@ pub(super) async fn scan(harness: &Harness, query: TaskQuery, limit: usize) -> V
     .items
 }
 
-/// Events delivered to a started stream, in order.
 pub(super) type Events = Arc<Mutex<Vec<AgentEvent>>>;
 
 pub(super) fn events_of(events: &Events) -> Vec<AgentEvent> {
@@ -155,7 +143,6 @@ pub(super) fn events_of(events: &Events) -> Vec<AgentEvent> {
     .clone()
 }
 
-/// TS `listen(harness, conversation)`.
 pub(super) async fn listen(
   harness: &Harness,
   conversation: &Conversation,
@@ -186,8 +173,6 @@ fn role(message: &Message) -> &'static str {
   }
 }
 
-/// Event types, with tool ends and message ends labelled by call ID and
-/// whether an entry came along (TS `labels`).
 pub(super) fn labels(events: &[AgentEvent]) -> Vec<String> {
   events
     .iter()
@@ -208,7 +193,6 @@ pub(super) fn labels(events: &[AgentEvent]) -> Vec<String> {
     .collect()
 }
 
-/// TS `events.filter((event) => event.type.startsWith("turn_")).map((event) => event.type)`.
 pub(super) fn turns(events: &[AgentEvent]) -> Vec<&'static str> {
   events
     .iter()
@@ -217,20 +201,12 @@ pub(super) fn turns(events: &[AgentEvent]) -> Vec<&'static str> {
     .collect()
 }
 
-/// `setup.models` with the faux provider's `stream_simple` replaced (TS a
-/// `Proxy` over `models`).
 pub(super) fn with_stream(setup: &ChatSetup, stream_simple: StreamSimpleFn) {
   let mut provider = setup.faux.provider.clone();
   provider.stream_simple = stream_simple;
   setup.models.set_provider(provider);
 }
 
-/// TS `invalidFinalStream`: a stream whose final message is not strict JSON,
-/// so the classification commit throws and the task faults.
-///
-/// TS adds a function property to the final message. Rust messages are
-/// typed, so the closest value that fails the same commit is a usage count
-/// beyond `Number.MAX_SAFE_INTEGER`, which is not exact JSON.
 pub(super) fn invalid_final_stream() -> StreamSimpleFn {
   Arc::new(|_, _, _| {
     let stream = AssistantMessageEventStream::new();
@@ -255,9 +231,6 @@ pub(super) fn invalid_final_stream() -> StreamSimpleFn {
   })
 }
 
-/// An extension hook's work: `opened.commit((tx) => tx.createTask(Node, {
-/// name: "hooked" }, owned(owner)), callContext)`. The hook holds the script
-/// weakly, as the registry that keeps the hook is the Harness's own.
 pub(super) fn start_hooked(script: &Weak<Script>, owner: TaskId, cx: &Context) -> HookDone {
   let (script, cx) = (script.upgrade(), cx.clone());
   async move {

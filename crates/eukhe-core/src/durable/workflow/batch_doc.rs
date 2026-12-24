@@ -1,8 +1,3 @@
-//! The `eukhe.workflow.batches` conversation document: every writing
-//! batch of the conversation's workflow and factory runs, keyed by its
-//! batch key (`<owner>:<first agent>`). Running batches hold their files:
-//! a new batch takes only paths none of them holds.
-
 use eukhe_bend::rules::agent_tree::Patch;
 use eukhe_chord::json::{from_json, to_json};
 use eukhe_durable::documents::ConversationDoc;
@@ -15,7 +10,6 @@ use super::batch::{plan, wave, Batch, BatchRefusal, Outcome, Wave};
 use super::tree::Facts;
 use crate::durable::{v1_doc, Checkpoint};
 
-/// The batches of one conversation, by key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Batches {
   pub(crate) batches: IndexMap<String, Batch>,
@@ -23,19 +17,15 @@ pub(crate) struct Batches {
 
 pub(crate) static BATCHES_DOC: ConversationDoc<Batches> = v1_doc(
   "eukhe.workflow.batches",
-  // Batches belong to the conversation whose runs started them; a fork
-  // starts without any.
   LatestFork::Initial,
   Checkpoint::Default,
 );
 
-/// The batches of `conversation_id` inside a commit.
 pub(crate) async fn tx_batches(tx: &Tx, conversation_id: ConversationId) -> SessionResult<Batches> {
   let doc = tx.doc(&BATCHES_DOC, conversation_id).await?;
   Ok(from_json(&doc.value()?)?)
 }
 
-/// Drop a genuinely unstarted batch inside a commit.
 pub(crate) async fn tx_remove_batch(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -48,7 +38,6 @@ pub(crate) async fn tx_remove_batch(
   Ok(())
 }
 
-/// Write batch `key` inside a commit.
 pub(crate) async fn tx_put_batch(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -63,7 +52,6 @@ pub(crate) async fn tx_put_batch(
 }
 
 impl Batches {
-  /// The batches that did not settle.
   fn running(&self) -> Vec<&Batch> {
     self
       .batches
@@ -72,12 +60,7 @@ impl Batches {
       .collect()
   }
 
-  /// Plan the batch of `agents` (ordinal and scope, in call order) in
-  /// the session's `facts`, all or none, beside every running batch.
-  ///
   /// # Errors
-  ///
-  /// The batch's refusal.
   pub(crate) fn admit(
     &self,
     facts: &Facts,
@@ -92,12 +75,7 @@ impl Batches {
     )
   }
 
-  /// The next wave of the writing group `agents` (ordinal and scope, in
-  /// call order) in the session's `facts`, beside every running batch.
-  ///
   /// # Errors
-  ///
-  /// The group's refusal.
   pub(crate) fn wave(
     &self,
     facts: &Facts,
@@ -115,8 +93,6 @@ impl Batches {
   }
 }
 
-/// Record agent `ordinal`'s end in batch `key` inside a commit; whether
-/// the batch settled with it.
 pub(crate) async fn tx_end(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -137,7 +113,6 @@ pub(crate) async fn tx_end(
   Ok(ended.settled())
 }
 
-/// Cancel every batch of `keys` that did not settle, inside a commit.
 pub(crate) async fn tx_cancel(
   tx: &Tx,
   conversation_id: ConversationId,

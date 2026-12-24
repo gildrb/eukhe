@@ -1,7 +1,6 @@
 use super::*;
 use crate::slash_commands::SlashCommandRegistry;
 
-/// The names of a menu's rows, `*` for the live values.
 fn names(grammar: &str, text: &str) -> (Vec<&'static str>, Option<&'static str>) {
   let menu = menu(grammar_at(grammar), text);
   let rows = menu

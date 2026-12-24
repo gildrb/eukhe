@@ -7,33 +7,16 @@ use serde_json::{json, Value};
 use crate::kernel::shared::{host_handler, HostRequestHandlers};
 
 pub const AGENT_MESSAGE_CUSTOM_TYPE: &str = "agent_message";
-/// TS `AGENT_MESSAGE_RECEIVED_PREVIEW_LABEL`: the queue-strip preview label
-/// for a delivered agent message (`queuedAgentMessagePreview` renders
-/// "<label>: <details.message>").
 pub const AGENT_MESSAGE_RECEIVED_PREVIEW_LABEL: &str = "Agent message received";
 pub const AGENT_MESSAGE_SOURCE: &str = "agent_message";
 pub const AGENT_MESSAGE_ID_PREFIX: &str = "agentmsg_";
 pub const DEFAULT_AGENT_MESSAGE_MAX_CHARS: usize = 16_384;
 pub const DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION: usize = 20;
-/// The per-sender token bucket capacity (TS
-/// `DEFAULT_AGENT_MESSAGE_RATE_LIMIT_CAPACITY`): three deliveries burst
-/// before the refill paces them.
 pub const DEFAULT_AGENT_MESSAGE_RATE_LIMIT_CAPACITY: usize = 3;
-/// One rate-limit token per sender per this window (TS
-/// `DEFAULT_AGENT_MESSAGE_RATE_LIMIT_REFILL_MS`).
 pub const DEFAULT_AGENT_MESSAGE_RATE_LIMIT_REFILL_MS: u64 = 1_000;
-/// The row an agent's final answer to a user's `@name` message leaves in
-/// the session the user sent it from: shown to the user, logged to chat
-/// memory as `[name] answer`, model context for the next turn, never a
-/// turn of its own.
 pub const AGENT_REPLY_CUSTOM_TYPE: &str = "agent_reply";
-/// The answering agent's own bookkeeping row (display-only, hidden): its
-/// run owes the user's session the final answer (`details.id`,
-/// `details.replyTo`).
 pub const AGENT_REPLY_OWED_CUSTOM_TYPE: &str = "agent_reply_owed";
 
-/// The two relationships an agent messages along: its parent and its own
-/// children. Agents never reach siblings, relatives, or other trees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFamilyRelationship {
   Parent,
@@ -65,7 +48,6 @@ impl AgentFamilyRelationship {
   }
 }
 
-/// Delivery status for a sent agent message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentMessageDeliveryStatus {
   Delivered,
@@ -82,7 +64,6 @@ impl AgentMessageDeliveryStatus {
   }
 }
 
-/// `agent_message.send` input.
 #[derive(Debug, Clone)]
 pub struct AgentMessageSendInput {
   pub target: String,
@@ -117,13 +98,10 @@ impl AgentMessageSendInput {
   }
 }
 
-/// The receipt returned after sending an agent message.
 #[derive(Debug, Clone)]
 pub struct AgentMessageReceipt {
   pub id: String,
-  /// The target's active session id (TS `target.activeSessionId`).
   pub target: String,
-  /// The target endpoint's session id (TS `target.sessionId`).
   pub target_session_id: Option<String>,
   pub target_session_name: Option<String>,
   pub target_runtime_kind: Option<String>,
@@ -135,36 +113,21 @@ pub struct AgentMessageReceipt {
   pub queued_at: Option<String>,
 }
 
-/// One addressable member (TS `AgentFamilyMember`): the caller's parent or
-/// one of its own children, keyed by a routable target selector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentFamilyMember {
   pub relationship: AgentFamilyRelationship,
-  /// The target selector the controller can deliver to (session id for
-  /// local family members, the active session id for peers served by
-  /// another worker).
   pub id: String,
   pub name: Option<String>,
-  /// Extra selector forms that resolve to this same member (empty for
-  /// the TS shape). The supervisor-backed controller lists a child's
-  /// RLM child id and persisted session id here so every identifier the
-  /// roster exposes addresses the child, while broadcast sends stay
-  /// one-per-member.
   pub aliases: Vec<String>,
-  /// The `parent/child` path form (the parent's name, `/`, this
-  /// member's name); `None` for a member without a named parent.
   pub path: Option<String>,
 }
 
 impl AgentFamilyMember {
-  /// TS `agentFamilyMemberName`: the name, else the id.
   #[must_use]
   pub fn member_name(&self) -> &str {
     self.name.as_deref().unwrap_or(&self.id)
   }
 
-  /// Whether `selector` addresses this member by name, id, alias, or
-  /// `parent/child` path.
   fn matches_selector(&self, selector: &str) -> bool {
     self.member_name() == selector
       || self.id == selector
@@ -173,10 +136,7 @@ impl AgentFamilyMember {
   }
 }
 
-/// The controller the daemon supplies for `agent_message.*` requests.
 pub trait AgentMessageController: Send + Sync {
-  /// The addressable members (TS `controller.family()`): this session's
-  /// parent and its own children, never the session itself.
   fn family(&self) -> impl Future<Output = anyhow::Result<Vec<AgentFamilyMember>>> + Send;
   fn send_agent_message(
     &self,
@@ -184,12 +144,10 @@ pub trait AgentMessageController: Send + Sync {
   ) -> impl Future<Output = anyhow::Result<AgentMessageReceipt>> + Send;
 }
 
-/// Message payload for the rendered `[agent-message from ...]` prompt.
 #[derive(Debug, Clone)]
 pub struct AgentMessagePromptPayload {
   pub message: String,
   pub sender_name: String,
-  /// Who the sender is to the recipient.
   pub from: Kin,
 }
 
@@ -198,23 +156,12 @@ pub fn create_agent_session_message_id() -> String {
   format!("{AGENT_MESSAGE_ID_PREFIX}{}", uuid::Uuid::new_v4())
 }
 
-/// Normalize and validate an outgoing message body.
-///
 /// # Errors
-///
-/// Returns an error when the message is empty after trimming or longer
-/// than the default message limit.
 pub fn normalize_agent_session_message(message: &str) -> anyhow::Result<String> {
   normalize_agent_session_message_limited(message, DEFAULT_AGENT_MESSAGE_MAX_CHARS)
 }
 
-/// Normalize and validate an outgoing message body with an explicit
-/// character limit.
-///
 /// # Errors
-///
-/// Returns an error when the message is empty after trimming or longer
-/// than `max_chars`.
 pub fn normalize_agent_session_message_limited(
   message: &str,
   max_chars: usize,
@@ -232,13 +179,7 @@ pub fn normalize_agent_session_message_limited(
   Ok(trimmed.to_string())
 }
 
-/// Reject broadcast targets: only direct messaging is supported.
-/// Normalize a direct-messaging target and reject broadcast wildcards.
-///
 /// # Errors
-///
-/// Returns an error when the target is empty after trimming or names the
-/// broadcast wildcard.
 pub fn assert_direct_agent_message_target(target: &str) -> anyhow::Result<String> {
   let normalized = target.trim();
   if normalized.is_empty() {
@@ -253,12 +194,7 @@ pub fn assert_direct_agent_message_target(target: &str) -> anyhow::Result<String
   Ok(normalized.to_string())
 }
 
-/// Guard the target session's pending-work capacity.
-///
 /// # Errors
-///
-/// Returns an error when the target's unfinished action count has reached
-/// the pending-work limit.
 pub fn assert_agent_message_queue_capacity(
   unfinished_action_count: usize,
   max_pending: usize,
@@ -271,10 +207,6 @@ pub fn assert_agent_message_queue_capacity(
   Ok(())
 }
 
-/// Names interpolated into a `[<kind> ...]` header line must not carry the
-/// characters that delimit the header itself (brackets, newlines, commas,
-/// or the relationship separator ":"): runs of those collapse into one
-/// space, then the value trims (TS `sanitizeMessageHeaderValue`).
 pub(crate) fn sanitize_message_header_value(value: &str) -> String {
   let mut out = String::with_capacity(value.len());
   let mut pending_space = false;
@@ -293,8 +225,6 @@ pub(crate) fn sanitize_message_header_value(value: &str) -> String {
   out
 }
 
-/// The name a `[<kind> from ...]` header shows for `name`: its sanitized
-/// form, or `unknown` when nothing is left (a header never reads empty).
 fn header_name(name: &str) -> String {
   let sanitized = sanitize_message_header_value(name);
   if sanitized.is_empty() {
@@ -304,8 +234,6 @@ fn header_name(name: &str) -> String {
   }
 }
 
-/// The report a receiving context gets; its prompt is
-/// `report.render(&payload.message)`.
 #[must_use]
 pub fn agent_session_message_report(payload: &AgentMessagePromptPayload) -> Report {
   Report::AgentMessage {
@@ -314,40 +242,22 @@ pub fn agent_session_message_report(payload: &AgentMessagePromptPayload) -> Repo
   }
 }
 
-/// The model text of an [`AGENT_REPLY_CUSTOM_TYPE`] row:
-/// `[agent-reply from <name>]`, a blank line, the answer.
 #[must_use]
 pub fn create_agent_reply_prompt(from: &str, answer: &str) -> String {
   format!("[agent-reply from {}]\n\n{answer}", header_name(from))
 }
 
-/// The receiving side's custom-row inputs (TS
-/// `AgentSessionMessagePayload` at `createAgentSessionMessage` time).
 #[derive(Debug, Clone)]
 pub struct AgentSessionMessageRowPayload<'a> {
   pub id: &'a str,
-  /// The rendered prompt (TS stores `createAgentSessionMessagePrompt`'s
-  /// output as the row `content`; the model context reads it).
   pub prompt: &'a str,
-  /// The raw delivered body (TS `details.message`).
   pub message: &'a str,
-  /// The sender endpoint (TS `details.from`).
   pub from: &'a Value,
-  /// Who the sender is to the recipient (`details.fromRelationship`
-  /// names a parent or a child; a user's message carries none).
   pub from_kin: Kin,
-  /// The receiver endpoint (TS `details.target`); `None` omits the key
-  /// (TS `spawnMessage` carries none).
   pub target: Option<&'a Value>,
-  /// Unix timestamp in milliseconds (TS `Date.now()`).
   pub timestamp: u64,
 }
 
-/// TS `createAgentSessionMessage`: the `role: "custom"` agent-message row
-/// the receiving session's transcript holds. `content` is the rendered
-/// prompt, so the turn's model context (the loop-boundary user-role
-/// conversion of the custom row) matches the plain-prompt delivery, while
-/// the details carry the identity the `agent_message` UI reads.
 #[must_use]
 pub fn create_agent_session_message_row(payload: &AgentSessionMessageRowPayload<'_>) -> Value {
   let mut details = serde_json::Map::new();
@@ -379,7 +289,6 @@ pub fn create_agent_session_message_row(payload: &AgentSessionMessageRowPayload<
   })
 }
 
-/// The TS `AgentSessionMessageEndpoint` the receipt carries as `target`.
 fn receipt_target_value(receipt: &AgentMessageReceipt) -> Value {
   let mut target = json!({
       "activeSessionId": receipt.target,
@@ -416,24 +325,13 @@ fn receipt_value(receipt: &AgentMessageReceipt) -> Value {
   })
 }
 
-/// The receiver an addressed `agent_message.send` names: the parent, or
-/// one of the caller's own children.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentMessageReceiver {
-  /// The parent (`receiver_role="parent"`, no name).
   Parent,
-  /// One own child by selector (`receiver_name`, with or without
-  /// `receiver_role="child"`): its name, one of its ids, or its
-  /// `parent/child` path.
   Child { selector: String },
 }
 
-/// Parse the addressed-send fields of an `agent_message.send` payload.
-///
 /// # Errors
-///
-/// Returns the contract error for an unknown `receiver_role`, a parent
-/// send carrying a name, or a child send without a `receiver_name`.
 pub fn parse_receiver(data: &Value) -> anyhow::Result<AgentMessageReceiver> {
   let role = data
         .get("receiver_role")
@@ -470,14 +368,7 @@ pub fn parse_receiver(data: &Value) -> anyhow::Result<AgentMessageReceiver> {
     }
 }
 
-/// Resolve `receiver` against the caller's parent and children: exactly
-/// one member resolves; none or several is an error. Spawn names are
-/// unique per parent only by convention, so a name two children share is
-/// ambiguous and the error lists the id that addresses each.
-///
 /// # Errors
-///
-/// Returns an error when no member or more than one member matches.
 pub fn resolve_receiver(
   family: Vec<AgentFamilyMember>,
   receiver: &AgentMessageReceiver,
@@ -510,12 +401,6 @@ pub fn resolve_receiver(
     })
 }
 
-/// Register `agent_message.*` handlers onto a handler map. The `send`
-/// contract matches the kernel skill: `receiver_role="parent"` addresses
-/// the parent, `receiver_name` (with or without `receiver_role="child"`)
-/// one of the caller's own children (name, id, or `parent/child` path),
-/// and `target: "all"` sends to every own child. Positional targets other
-/// than `"all"` are rejected exactly like the TS handler.
 pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>(
   controller: std::sync::Arc<C>,
   handlers: &mut HostRequestHandlers,
@@ -537,11 +422,7 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
             let controller = std::sync::Arc::clone(&send_controller);
             Box::pin(async move {
                 let data = payload.data;
-                // TS normalizes inside every send (broadcast included), so
-                // normalizing up front is behaviorally identical.
                 let message = normalized_message_field(&data, "agent_message.send")?;
-                // Broadcast form (`target: "all"`): one send per own
-                // child, all-settled into a receipts array.
                 if let Some(target) = data.get("target").and_then(Value::as_str) {
                     if target != "all" {
                         return Err(anyhow::anyhow!(
@@ -578,8 +459,6 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
                     }
                     return Ok(json!({ "receipts": receipts }));
                 }
-                // Addressed form: resolve the receiver among the parent
-                // and the own children, then send once.
                 let receiver = parse_receiver(&data)?;
                 let family = controller.family().await?;
                 let member = resolve_receiver(family, &receiver)?;
@@ -616,8 +495,6 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
   );
 }
 
-/// Extract and normalize the outgoing message body of an agent-message
-/// send payload.
 fn normalized_message_field(data: &Value, command: &str) -> anyhow::Result<String> {
   let Some(message) = data.get("message").and_then(Value::as_str) else {
     return Err(anyhow::anyhow!("{command} message must be a string"));
@@ -625,8 +502,6 @@ fn normalized_message_field(data: &Value, command: &str) -> anyhow::Result<Strin
   normalize_agent_session_message(message)
 }
 
-/// The family lifecycle status every observation row carries (TS #2493
-/// `AgentFamilyStatus`, the roster's `AgentRosterStatus`): `running` while
 mod observe;
 pub use observe::{
   create_agent_observe_message_preview, normalize_observe_limit, normalize_observe_max_chars,
@@ -634,7 +509,5 @@ pub use observe::{
   AgentObserveController, AgentObserveMessagePreview, AgentObserveSummary, AgentPeerSummary,
 };
 
-// The unit battery lives in the child module (agent_messaging::tests);
-// its use-super glob resolves through this facade's bindings and re-exports.
 #[cfg(test)]
 mod tests;

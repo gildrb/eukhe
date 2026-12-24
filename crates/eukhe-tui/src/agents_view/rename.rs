@@ -66,8 +66,6 @@ impl AgentsViewMode {
       return;
     };
     let Some((target, name)) = Self::rename_target_of(row) else {
-      // An agent or subagent row with neither target reports (TS
-      // :1876-1878); any other selection stays silent (:1871).
       self.set_status("This session cannot be renamed");
       return;
     };

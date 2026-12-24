@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_answer_partial_by_counts
-#
-# PROOF: a reply that is not an error carries unwritten (dcq.partial_go), true exactly when the unwritten count is not 0 (dcq.unwritten).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

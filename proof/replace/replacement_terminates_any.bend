@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW replacement_terminates_any
-#
-# PROOF of LAW replacement_terminates_any: the laws' own build equality
-# implies the model's (rtb.build: equal ids and item-wise equal numbers
-# are build_eq), so every start's build in bs by rp_all_built is in bs by
-# Rp.covers (rtb.covers), and replacement_terminates gives the bound.
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
@@ -43,7 +36,6 @@ def rtb.has.at(p: Bool, +e0: Rp.Build, +t: List<&2, Rp.Build>, +b: Rp.Build, ep:
     case False{}:
       rtb.or_r(Rp.build_eq(e0, b), Rp.has(t, b), ih(m))
 
-# a build in bs by the laws' equality is in bs by the model's
 def rtb.has(bs: List<&2, Rp.Build>, +b: Rp.Build, m: {Replace.rp_built(bs, b) == True{} : Bool}) -> {Rp.has(bs, b) == True{} : Bool}:
   match bs:
     case Nil{}:
@@ -51,7 +43,6 @@ def rtb.has(bs: List<&2, Rp.Build>, +b: Rp.Build, m: {Replace.rp_built(bs, b) ==
     case +e0 <> +t:
       rtb.has.at(Replace.rp_build_same(e0, b), e0, t, b, {==}, m, i => rtb.has(t, b, i))
 
-# every start's build in bs by the laws' equality: Rp.covers holds
 def rtb.covers(+bs: List<&2, Rp.Build>, ss: List<&2, Rp.Start>, +e: {Replace.rp_all_built(bs, ss) == True{} : Bool}) -> {Rp.covers(bs, ss) == True{} : Bool}:
   match ss:
     case Nil{}:

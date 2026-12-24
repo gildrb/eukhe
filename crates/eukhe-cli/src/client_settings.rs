@@ -19,23 +19,16 @@ use eukhe_tui::client_settings::{
 use eukhe_types::cvar::Command;
 use eukhe_types::model_roles::ModelRole;
 
-/// The agent-log component theme warnings go to.
 const THEME_LOG_COMPONENT: &str = "coding-agent.theme";
 
-/// The agent-log component rejected frames go to.
 const RENDER_LOG_COMPONENT: &str = "tui-render";
 
-/// The run's theme flags (TS `additionalThemePaths`/`noThemes`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliThemeFlags {
-  /// `--theme <path>` entries, cwd-resolved.
   pub paths: Vec<PathBuf>,
-  /// `--no-themes`: the resource system's themes stay unregistered.
   pub no_themes: bool,
 }
 
-/// The seam handle the interactive run carries (TS injects the same
-/// settings manager into the interactive mode).
 #[derive(Clone)]
 pub struct CliClientSettings {
   cwd: PathBuf,
@@ -81,8 +74,6 @@ macro_rules! str_setting {
   };
 }
 
-/// Where the config layer takes setting `decl` from (the hub's source
-/// column): no file, the global files, or the project's.
 fn config_source(manager: &SettingsManager, decl: &Decl) -> ModelRoleSource {
   match manager.config_scope(decl) {
     None => ModelRoleSource::Unset,
@@ -126,8 +117,6 @@ impl ClientSettings for CliClientSettings {
   }
 
   fn default_service_tier(&self) -> String {
-    // The wire name of the persisted default tier (TS
-    // `getDefaultServiceTier()`).
     self
       .manager()
       .get_default_service_tier()
@@ -223,8 +212,6 @@ impl ClientSettings for CliClientSettings {
         session_model.to_owned()
       }
     };
-    // The role's own setting, else the all-roles model, else its
-    // default (`role_model`, the compiled core's rule).
     let resolved = role_model(manager.cvars(), role);
     let (decl, fallback) = match role_target(role) {
       RoleTarget::Chat => (
@@ -252,8 +239,6 @@ impl ClientSettings for CliClientSettings {
         (decl, fallback)
       }
       RoleTarget::Local(tiny, decl) => {
-        // What runs once the primary is unset: the role's chain
-        // without it (`pick` in bend/tiny.bend, compiled).
         let settings = eukhe_core::tiny::RoleSettings {
           primary: String::new(),
           ..eukhe_core::tiny::role_settings(manager.cvars(), tiny)
@@ -478,8 +463,6 @@ impl ClientSettings for CliClientSettings {
 mod tests {
   use super::*;
 
-  /// `terminal.streamPace` in the settings file reaches the TUI rate; a
-  /// `minChars` of 0 reads as 1.
   #[test]
   fn stream_pace_reads_the_terminal_settings() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -501,9 +484,6 @@ mod tests {
     );
   }
 
-  /// The seam over the real settings store: every write persists through
-  /// the eukhe-core manager and the next read (a fresh manager over the same
-  /// dirs, exactly what every call does) sees it.
   #[test]
   fn seam_round_trips_through_the_settings_store() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -515,7 +495,6 @@ mod tests {
       CliThemeFlags::default(),
     );
 
-    // The TS defaults read first.
     assert!(settings.show_images());
     assert!(!settings.quiet_startup());
     assert_eq!(settings.idle_eviction_minutes(), "15");
@@ -526,7 +505,6 @@ mod tests {
     assert_eq!(settings.chat_detail(), "overview");
     assert!(settings.fullscreen());
 
-    // Writes persist (the settings file lands in the agent dir).
     settings.set_theme("dark").expect("theme");
     settings.set_idle_eviction_minutes("off").expect("idle");
     settings.set_tree_filter_mode("all").expect("tree filter");
@@ -540,7 +518,6 @@ mod tests {
     assert!(!settings.show_images());
     assert!(!settings.fullscreen());
 
-    // The persisted file the real consumers read: the global config.cfg.
     assert_eq!(
       std::fs::read_to_string(agent_dir.join("config.cfg")).expect("config.cfg"),
       "set theme dark\nset idleEvictionMinutes off\nset treeFilterMode all\n\
@@ -562,7 +539,6 @@ mod tests {
     assert_eq!(value["factory"]["enabled"], false);
   }
 
-  /// Every non-chat role's global key, in `ModelRole::ALL` order.
   const ROLE_KEYS: [(ModelRole, &str); 12] = [
     (ModelRole::Memory, "memory.model"),
     (ModelRole::Auxiliary, "auxiliaryModel"),
@@ -584,8 +560,6 @@ mod tests {
     CliClientSettings::new(dir.to_path_buf(), agent_dir, CliThemeFlags::default())
   }
 
-  /// The hub's role list reads each role's own key from the global
-  /// settings.json; `chat` reads the default provider and model.
   #[test]
   fn each_model_role_reads_its_key() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -627,10 +601,6 @@ mod tests {
     }
   }
 
-  /// Assigning a role writes its key to the global config.cfg (the
-  /// `/set --global` path) and the next read sees it; `memory` keeps
-  /// its thinking in the same write; `chat` and a stray thinking level
-  /// are refused.
   #[test]
   fn assigning_a_model_role_writes_its_global_key() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -680,9 +650,6 @@ mod tests {
       .is_err());
   }
 
-  /// Clearing a role unsets it in both global files: it reads unset and
-  /// falls back (a text tiny role to the session model its chain picks;
-  /// with no installed local model and no session model, none).
   #[test]
   fn clearing_a_model_role_falls_back() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -721,10 +688,6 @@ mod tests {
     assert!(settings.clear_model_role(ModelRole::Chat).is_err());
   }
 
-  /// With the all-roles model set, the hub reads every role's source:
-  /// its own model where it has one, the all-roles model for the others
-  /// that take it, the default for speech and dictation; clearing the
-  /// all-roles model returns them to their defaults.
   #[test]
   fn roles_without_their_own_model_read_the_all_roles_model() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -786,10 +749,6 @@ mod tests {
     );
   }
 
-  /// Regression (audit M2, then v0.10.61): a theme pick while the global
-  /// config.cfg sets the theme was saved to settings.json, where the cfg
-  /// line shadowed it. The pick replaces the cfg line and applies; only a
-  /// project's config.cfg sets over it, and the setter says so.
   #[test]
   fn a_setting_picked_in_the_ui_sticks_and_a_project_override_says_so() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -832,9 +791,6 @@ mod tests {
     );
   }
 
-  /// The registered themes are the resource system's (here an
-  /// auto-discovered agent-dir theme) plus the `--theme` paths;
-  /// `--no-themes` keeps only the `--theme` paths.
   #[test]
   fn theme_sources_register_the_resource_themes_and_the_cli_paths() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -876,7 +832,6 @@ mod tests {
     );
   }
 
-  /// A theme warning lands in the agent log under the theme component.
   #[test]
   fn theme_warnings_go_to_the_agent_log() {
     let dir = tempfile::TempDir::new().expect("temp dir");

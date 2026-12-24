@@ -1,8 +1,3 @@
-// Produces `ts_records.json`: durable record JSON written by the TS package
-// (`@earendil-works/pi-durable` v1.0.4, `@earendil-works/chord` v1.0.4), for
-// the Rust serde round-trip tests. Regenerate from a directory with the npm
-// packages installed (Node 22.18 or later):
-//   node --input-type=module-typescript < ts_records.ts > ts_records.json
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Context, JsonValue } from "@earendil-works/chord";
 import {
@@ -23,7 +18,6 @@ import type { ConversationId, EntryId, Seq, StorageWrite, SubmissionId, TaskId, 
 
 class LoggingStorage extends MemoryStorage {
 	batches: string[] = [];
-	/** The sequence number of each commit, in order. */
 	seqs: Seq[] = [];
 	override async commit(writes: readonly StorageWrite[], ctx: Context): Promise<Seq> {
 		this.batches.push(JSON.stringify(writes));
@@ -42,7 +36,6 @@ const LatestDoc = defineDoc({ kind: "t.latest", version: 1, scope: "conversation
 const RewindableDoc = defineDoc({ kind: "t.rewindable", version: 2, scope: "conversation", history: "rewindable", fork: "asOf", initial });
 const InitialDoc = defineDoc({ kind: "t.initial", version: 1, scope: "conversation", history: "rewindable", fork: "initial", initial });
 const TaskDoc = defineDoc({ kind: "t.task", version: 1, scope: "task", initial });
-/** A family document; the second commit adds `list`. */
 type FamilyValue = { value: number; "2": string; "1": string; list?: JsonValue[] };
 const Family = defineDocFamily({
 	kind: "t.family",
@@ -72,7 +65,6 @@ const usage = {
 	cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
 };
 
-/** The records the later commits and reads name, filled by the first commits. */
 type Ids = {
 	root?: ConversationId;
 	user?: EntryId;
@@ -86,7 +78,6 @@ type Ids = {
 	fork?: ConversationId;
 };
 
-/** `value`, which an earlier commit set. */
 function known<T>(value: T | undefined): T {
 	if (value === undefined) throw new Error("a record the first commits create is missing");
 	return value;
@@ -191,10 +182,8 @@ await session.commit(async (tx) => {
 	ids.fork = fork.id;
 }, context);
 
-// Task state transitions are scheduler work; write TS-shaped records directly.
 const stored = known(await storage.task(known(ids.task), context));
 if (stored.state.status !== "pending") throw new Error(`task ${stored.id} is ${stored.state.status}, not pending`);
-// A settled task holds no memos.
 const { memos, ...settled } = stored;
 if (memos !== undefined) throw new Error(`task ${stored.id} holds memos`);
 const variants: TaskRecord<JsonValue, JsonValue, JsonValue>[] = [

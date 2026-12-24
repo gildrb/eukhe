@@ -8,12 +8,7 @@ use super::chat::Chat;
 use super::store::Store;
 use super::view::{NodeTexts, Part};
 
-/// The tree level `node` opens (`None`: the view's lines).
-///
 /// # Errors
-///
-/// Returns an error when a message under a one-message line cannot be
-/// read back.
 pub(crate) fn level(
   chat: &Chat,
   store: &Store,
@@ -48,12 +43,9 @@ pub(crate) fn level(
   })
 }
 
-/// One line of the tree: its span's dates, its kinds (most frequent
-/// first, ties by name) and its summary when built.
 fn tree_node(chat: &Chat, part: Part) -> MemoryTreeNode {
   let (first_date, last_date) = chat.dates(part);
   let mut kinds: BTreeMap<&'static str, u64> = BTreeMap::new();
-  // Both the folded view and Part::at contain only complete nodes.
   for meta in &chat.messages()[part.start() as usize..part.end() as usize] {
     *kinds.entry(meta.kind.as_str()).or_default() += 1;
   }
@@ -64,7 +56,6 @@ fn tree_node(chat: &Chat, part: Part) -> MemoryTreeNode {
       count,
     })
     .collect();
-  // Stable: equal counts keep the name order.
   kinds.sort_by_key(|kind| std::cmp::Reverse(kind.count));
   MemoryTreeNode {
     id: part.start(),
@@ -96,9 +87,6 @@ mod tests {
       .collect()
   }
 
-  /// The view level lists every view line dated and labelled; a line
-  /// opens into its two halves, a one-message line into the message,
-  /// and a bad line answers `NoLine`.
   #[tokio::test]
   async fn levels_open_down_to_the_message() {
     let dir = tempfile::tempdir().unwrap();
@@ -118,7 +106,6 @@ mod tests {
       ])
       .await
       .unwrap();
-    // Short messages are their own lines: settled once built.
     memory.settled_history(SETTLE_TIMEOUT, 0).await.unwrap();
 
     let node = |id: u64, text: &str, kind: &str, date: &str| MemoryTreeNode {
@@ -185,9 +172,6 @@ mod tests {
     }
   }
 
-  /// A wide line counts its kinds, most frequent first (ties by name),
-  /// spans the dates of its first and last message, and carries its
-  /// (here free) merged summary.
   #[tokio::test]
   async fn wide_lines_count_kinds_and_span_dates() {
     let dir = tempfile::tempdir().unwrap();

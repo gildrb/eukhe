@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW init_accepted: the configuration has no error
-# (AE.ev.err_none); the harness is there when it is needed, and the kind
-# is kept on the same segment (AE.ev.same), so the init sets the state,
-# whose rows are the old ones and the abandoned pending run
-# (AE.ev.abandons)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS

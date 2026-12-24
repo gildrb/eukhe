@@ -42,15 +42,11 @@ use crate::types::{
   TaskOutcome, TaskOutcomeError, TaskOutcomeStatus, TaskOwnership, TaskState, TaskStatus,
 };
 
-// ─── A scriptable task ──────────────────────────────────────────────────────
-
-/// Input of `test.node`: the name that selects its behavior.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct NodeInput {
   pub(super) name: String,
 }
 
-/// Checkpoint of `test.node`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub(super) enum NodeCheckpoint {
@@ -70,7 +66,6 @@ type ResumeHandler = Arc<
     + Sync,
 >;
 
-/// Per-name behavior of `test.node`; unscripted parts use the defaults.
 #[derive(Clone, Default)]
 pub(super) struct Behavior {
   run: Option<Handler>,
@@ -115,8 +110,6 @@ impl Behavior {
     self
   }
 
-  /// An abort handler that waits for the gate `gate`, then commits
-  /// `aborted`.
   #[must_use]
   pub(super) fn gated_abort(self, gate: &'static str) -> Self {
     self.abort(move |script, runtime, cx| async move {
@@ -128,8 +121,6 @@ impl Behavior {
   }
 }
 
-/// How a default run ends once its gate opens: its outcome, or a throw that
-/// faults it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ending {
   Completed,
@@ -137,7 +128,6 @@ pub(super) enum Ending {
   Throw,
 }
 
-/// The committed outcome of [`end`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum End {
   Completed,
@@ -148,14 +138,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One test's script: the `test.node` task, the behaviors and gates it runs
-/// with, the handler log, and the values behaviors record for the test.
 pub(super) struct Script {
   node: AnyTask,
   unregistered: AnyTask,
   behaviors: Mutex<HashMap<String, Behavior>>,
   gates: Mutex<HashMap<String, Deferred<Ending>>>,
-  /// Handler starts and ends in order, such as `run:a`, `abort:a`.
   log: Mutex<Vec<String>>,
   slots: Mutex<HashMap<String, Deferred<TaskId>>>,
   conversations: Mutex<HashMap<String, Deferred<ConversationId>>>,
@@ -180,12 +167,10 @@ impl Script {
     })
   }
 
-  /// The `test.node` task (TS `Node`).
   pub(super) fn node(&self) -> &AnyTask {
     &self.node
   }
 
-  /// Never registered: aborting it can only orphan it (TS `Unregistered`).
   pub(super) fn unregistered(&self) -> &AnyTask {
     &self.unregistered
   }
@@ -197,12 +182,10 @@ impl Script {
       .clone()
   }
 
-  /// TS `open(name)`.
   pub(super) fn open(&self, name: &str) {
     self.open_with(name, Ending::Completed);
   }
 
-  /// TS `open(name, ending)`.
   pub(super) fn open_with(&self, name: &str, ending: Ending) {
     self.gate(name).resolve(ending);
   }
@@ -223,12 +206,10 @@ impl Script {
     lock(&self.log).clone()
   }
 
-  /// TS `log.includes(line)`.
   pub(super) fn logged(&self, line: &str) -> bool {
     lock(&self.log).iter().any(|entry| entry == line)
   }
 
-  /// TS `log.filter((line) => line.startsWith(prefix))`.
   pub(super) fn log_starting(&self, prefix: &str) -> Vec<String> {
     lock(&self.log)
       .iter()
@@ -237,22 +218,18 @@ impl Script {
       .collect()
   }
 
-  /// The recorded task ID of `key`, once recorded (TS `until(() => child
-  /// !== undefined)`, then `child!`).
   pub(super) async fn id(&self, key: &str) -> TaskId {
     let slot = &self.slot(key);
     until(|| async move { slot.is_settled() }).await;
     slot.wait().await
   }
 
-  /// The recorded conversation ID of `key`, once recorded.
   pub(super) async fn conversation_id(&self, key: &str) -> ConversationId {
     let slot = &self.conversation_slot(key);
     until(|| async move { slot.is_settled() }).await;
     slot.wait().await
   }
 
-  /// A task ID a behavior records once (TS `let child: TaskId | undefined`).
   pub(super) fn slot(&self, key: &str) -> Deferred<TaskId> {
     lock(&self.slots)
       .entry(key.to_owned())
@@ -260,7 +237,6 @@ impl Script {
       .clone()
   }
 
-  /// A conversation ID a behavior records once.
   pub(super) fn conversation_slot(&self, key: &str) -> Deferred<ConversationId> {
     lock(&self.conversations)
       .entry(key.to_owned())
@@ -291,24 +267,20 @@ impl Script {
     lock(&self.outcomes).get(key).cloned().unwrap_or_default()
   }
 
-  /// The Harness the test opened last.
   pub(super) fn harness(&self) -> Harness {
     lock(&self.harness)
       .clone()
       .expect("the test opened a Harness")
   }
 
-  /// Record the Harness the test opened (TS `opened = harness`).
   pub(super) fn set_harness(&self, harness: &Harness) {
     *lock(&self.harness) = Some(harness.clone());
   }
 
-  /// A child task named `name`, owned by `owner` (TS `spawn`).
   pub(super) async fn spawn(&self, tx: &Tx, owner: TaskId, name: &str) -> SessionResult<TaskId> {
     create(tx, &self.node, name, owned(owner)).await
   }
 
-  /// TS `start(conversation, name, options)`, rejecting.
   pub(super) async fn try_start(
     &self,
     conversation: &Conversation,
@@ -324,12 +296,10 @@ impl Script {
       .await
   }
 
-  /// TS `start(conversation, name)`.
   pub(super) async fn start(&self, conversation: &Conversation, name: &str) -> TaskId {
     self.start_with(conversation, name, OWN_CONVERSATION).await
   }
 
-  /// TS `start(conversation, name, options)`.
   pub(super) async fn start_with(
     &self,
     conversation: &Conversation,
@@ -343,7 +313,6 @@ impl Script {
   }
 }
 
-/// `tx.createTask(task, { name }, options)`.
 pub(super) async fn create(
   tx: &Tx,
   task: &AnyTask,
@@ -361,7 +330,6 @@ fn alive(script: Option<Arc<Script>>) -> SessionResult<Arc<Script>> {
   script.ok_or_else(|| SessionError::error("The test script was dropped"))
 }
 
-/// Wait for the gate or the abort signal, then end as the gate says.
 async fn default_run(
   script: Arc<Script>,
   runtime: NodeRuntime,
@@ -385,7 +353,6 @@ async fn default_run(
     .await
 }
 
-/// A task that runs its name's behavior.
 fn node_task(script: Weak<Script>) -> Task<NodeInput, NodeCheckpoint, String, ()> {
   let (run_script, resume_script) = (script.clone(), script.clone());
   define_task(
@@ -453,7 +420,6 @@ fn node_task(script: Weak<Script>) -> Task<NodeInput, NodeCheckpoint, String, ()
   )
 }
 
-/// Never registered: aborting it can only orphan it.
 fn unregistered_task() -> Task<NodeInput, NodeCheckpoint, String, ()> {
   define_task(
     TaskDefinition::new(
@@ -466,7 +432,6 @@ fn unregistered_task() -> Task<NodeInput, NodeCheckpoint, String, ()> {
   )
 }
 
-/// The value of [`TASK_NOTES`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TaskNotes {
   pub(super) text: String,
@@ -483,9 +448,6 @@ pub(super) static TASK_NOTES: TaskDoc<TaskNotes> = match TaskDoc::define(DocDefi
   Err(_) => panic!("valid definition"),
 };
 
-// ─── Next states and options ────────────────────────────────────────────────
-
-/// TS `end(ending, name)`.
 pub(super) fn end(ending: End, name: &str) -> Next {
   NextTaskState::Terminal {
     outcome: match ending {
@@ -503,7 +465,6 @@ pub(super) fn end(ending: End, name: &str) -> Next {
   }
 }
 
-/// `{ status: "terminal", outcome: { status: "aborted" } }`.
 pub(super) fn aborted_next() -> Next {
   NextTaskState::Terminal {
     outcome: TaskOutcome::Aborted {
@@ -513,14 +474,12 @@ pub(super) fn aborted_next() -> Next {
   }
 }
 
-/// `{ status: "running", checkpoint: { phase: "resume", round } }`.
 pub(super) fn running(round: u64) -> Next {
   NextTaskState::Running {
     checkpoint: NodeCheckpoint::Resume { round },
   }
 }
 
-/// Wait on `on`, resuming in round `round` (TS `waitOn`).
 pub(super) fn wait_on(on: Vec<TaskId>, policy: JoinPolicy, round: u64) -> Next {
   NextTaskState::Waiting {
     checkpoint: NodeCheckpoint::Resume { round },
@@ -536,7 +495,6 @@ pub(super) const OWN_CONVERSATION: TaskOptions = TaskOptions {
   abandon_on_restart: None,
 };
 
-/// `{ ...OWN_CONVERSATION, conversationId }`.
 pub(super) fn in_conversation(conversation_id: ConversationId) -> TaskOptions {
   TaskOptions {
     conversation_id: Some(conversation_id),
@@ -544,13 +502,11 @@ pub(super) fn in_conversation(conversation_id: ConversationId) -> TaskOptions {
   }
 }
 
-/// `{ ...OWN_CONVERSATION, background: true }`.
 pub(super) const BACKGROUND: TaskOptions = TaskOptions {
   background: Some(true),
   ..OWN_CONVERSATION
 };
 
-/// TS `owned(owner)`.
 pub(super) fn owned(owner: TaskId) -> TaskOptions {
   TaskOptions {
     ownership: TaskOwnership::Task { task_id: owner },
@@ -560,14 +516,10 @@ pub(super) fn owned(owner: TaskId) -> TaskOptions {
   }
 }
 
-/// `{ ownership: { kind: "task", taskId } }` of a conversation.
 pub(super) fn owned_conversation(owner: TaskId) -> ConversationOwnership {
   ConversationOwnership::Task { task_id: owner }
 }
 
-/// Script `parent` to spawn `children` in one commit and wait on them with
-/// `policy`; it records their IDs in the list `parent` and their outcome
-/// statuses under `parent` (TS `parentOf`).
 pub(super) fn parent_of(
   script: &Script,
   parent: &'static str,
@@ -605,8 +557,6 @@ pub(super) fn parent_of(
   );
 }
 
-/// Script `name` to spawn `child` and then complete, holding while the child
-/// lives; the child's ID goes to the slot `name` (TS `spawnAndFinish`).
 pub(super) fn spawn_and_finish(script: &Script, name: &'static str, child: &'static str) {
   script.script(
     name,
@@ -626,8 +576,6 @@ pub(super) fn spawn_and_finish(script: &Script, name: &'static str, child: &'sta
   );
 }
 
-// ─── Harness helpers ────────────────────────────────────────────────────────
-
 pub(super) struct Opened {
   pub(super) harness: Harness,
   pub(super) root: Conversation,
@@ -635,7 +583,6 @@ pub(super) struct Opened {
   pub(super) reports: Reports,
 }
 
-/// TS `openNodes(storage)`: a Harness running `test.node`, its root, resumed.
 pub(super) async fn open_nodes(script: &Script, storage: Arc<dyn Storage>) -> Opened {
   let opened = open_tasks(
     storage,
@@ -658,7 +605,6 @@ pub(super) async fn open_nodes(script: &Script, storage: Arc<dyn Storage>) -> Op
   }
 }
 
-/// TS `openNodes()` over a fresh `MemoryStorage`.
 pub(super) async fn open_memory_nodes(script: &Script) -> Opened {
   open_nodes(script, Arc::new(MemoryStorage::new())).await
 }
@@ -671,7 +617,6 @@ pub(super) async fn record(harness: &Harness, id: TaskId) -> AnyTaskRecord {
     .expect("the task exists")
 }
 
-/// TS `state(harness, id)`.
 pub(super) async fn state(harness: &Harness, id: TaskId) -> TaskState {
   record(harness, id).await.state
 }
@@ -680,12 +625,10 @@ pub(super) async fn status(harness: &Harness, id: TaskId) -> TaskStatus {
   state(harness, id).await.status()
 }
 
-/// TS `outcomeOf(harness, id)`.
 pub(super) async fn outcome_of(harness: &Harness, id: TaskId) -> TaskOutcomeStatus {
   settle(harness, id).await.status()
 }
 
-/// The terminal outcome of `id`, once settled.
 pub(super) async fn settle(harness: &Harness, id: TaskId) -> TaskOutcome {
   harness
     .wait_for_task(id, context())
@@ -694,12 +637,10 @@ pub(super) async fn settle(harness: &Harness, id: TaskId) -> TaskOutcome {
     .outcome
 }
 
-/// TS `abortRequested` of the committed record.
 pub(super) async fn marked(harness: &Harness, id: TaskId) -> bool {
   record(harness, id).await.abort_requested
 }
 
-/// TS `until(check)` (`waitFor`, 5 s).
 pub(super) async fn until<F, Fut>(check: F)
 where
   F: FnMut() -> Fut,
@@ -708,12 +649,10 @@ where
   wait_for(check, 5000).await;
 }
 
-/// `until(async () => (await state(harness, id)).status === status)`.
 pub(super) async fn until_status(harness: &Harness, id: TaskId, expected: TaskStatus) {
   until(|| async move { status(harness, id).await == expected }).await;
 }
 
-/// The inspected state of `id`, if it is live.
 pub(super) async fn inspected(harness: &Harness, id: TaskId) -> Option<TaskInspectionState> {
   harness
     .inspect(context())
@@ -725,7 +664,6 @@ pub(super) async fn inspected(harness: &Harness, id: TaskId) -> Option<TaskInspe
     .map(|task| task.state)
 }
 
-/// `expect(outcome).toMatchObject({ status: "faulted", error: { message: expect.stringContaining(text) } })`.
 pub(super) fn assert_faulted(outcome: &TaskOutcome, text: &str) {
   match outcome {
     TaskOutcome::Faulted { error } => assert!(
@@ -737,7 +675,6 @@ pub(super) fn assert_faulted(outcome: &TaskOutcome, text: &str) {
   }
 }
 
-/// `expect(promise).rejects.toThrow(text)`.
 pub(super) fn assert_rejects<T: std::fmt::Debug>(result: SessionResult<T>, text: &str) {
   match result {
     Ok(value) => panic!("expected a rejection containing {text:?}, got {value:?}"),
@@ -748,15 +685,11 @@ pub(super) fn assert_rejects<T: std::fmt::Debug>(result: SessionResult<T>, text:
   }
 }
 
-// ─── Recovery helpers ───────────────────────────────────────────────────────
-
-/// What a crash left: `parent` with its children.
 pub(super) struct Seeded {
   pub(super) parent: TaskId,
   pub(super) children: Vec<TaskId>,
 }
 
-/// One internal task write of [`seed`]: replaces the named fields.
 pub(super) struct Patch {
   pub(super) id: TaskId,
   pub(super) abort_requested: Option<bool>,
@@ -764,7 +697,6 @@ pub(super) struct Patch {
 }
 
 impl Patch {
-  /// `{ state }`.
   pub(super) fn state(id: TaskId, state: TaskState) -> Self {
     Self {
       id,
@@ -774,9 +706,6 @@ impl Patch {
   }
 }
 
-/// Write records a crash could leave, without a Harness: `parent` with
-/// children named `children`, then `edit`'s patches replace states through
-/// the internal task write, one commit each.
 pub(super) async fn seed(
   script: &Script,
   path: &Path,
@@ -825,12 +754,10 @@ pub(super) async fn seed(
   seeded
 }
 
-/// A JSON value of a JSON literal.
 pub(super) fn json(text: &str) -> JsonValue {
   JsonValue::parse(text).expect("valid JSON literal")
 }
 
-/// `{ status: "terminal", outcome: { status: "completed", result: "done" } }`.
 pub(super) fn completed_state() -> TaskState {
   TaskState::Terminal {
     outcome: TaskOutcome::Completed {
@@ -839,7 +766,6 @@ pub(super) fn completed_state() -> TaskState {
   }
 }
 
-/// `{ status: "terminal", outcome: { status: "failed", error: { message: "declined" } } }`.
 pub(super) fn failed_state() -> TaskState {
   TaskState::Terminal {
     outcome: TaskOutcome::Failed {
@@ -852,7 +778,6 @@ pub(super) fn failed_state() -> TaskState {
   }
 }
 
-/// `{ status: "waiting", checkpoint: { phase: "resume", round: 1 }, on, policy }`.
 pub(super) fn waiting_state(on: Vec<TaskId>, policy: JoinPolicy) -> TaskState {
   TaskState::Waiting {
     checkpoint: to_json(&NodeCheckpoint::Resume { round: 1 }).expect("JSON checkpoint"),

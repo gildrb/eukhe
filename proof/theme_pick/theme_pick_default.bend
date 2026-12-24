@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW theme_pick_default: the empty name resolves to
-# the default before any search, quietly; a name no file offers and no
-# builtin has passes every candidate (LA.pk.skip, LA.pk.bn) and ends at the
-# default, with a warning
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName

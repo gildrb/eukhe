@@ -28,9 +28,6 @@ mod process;
 use daemon::daemon_command;
 use process::{wait_socket_file, Daemon};
 
-/// Spawn the real `eukhe-daemon worker` binary with no create-config model
-/// (the restore path runs) and a nonexistent supervisor socket (the two
-/// authenticated clients below disarm the orphan monitor).
 fn spawn_worker(dir: &Path, socket: &Path, token: &str) -> Daemon {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   Daemon::spawn(
@@ -55,8 +52,6 @@ fn spawn_worker(dir: &Path, socket: &Path, token: &str) -> Daemon {
       .env("EUKHE_CODING_AGENT_DIR", dir.join("agent"))
       .env_remove("EUKHE_MODEL")
       .env_remove("EUKHE_MODEL_PROVIDER")
-      // A supervisor killed at teardown must not leak this worker into
-      // later test binaries: the orphan exit runs on this short window.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -68,8 +63,6 @@ fn spawn_worker(dir: &Path, socket: &Path, token: &str) -> Daemon {
   )
 }
 
-/// A raw private-frame client for the worker socket (the same wire the
-/// supervisor's request pump speaks).
 #[path = "support/worker_frames.rs"]
 mod worker_frames;
 type WorkerClient = worker_frames::WorkerClient<20>;
@@ -97,8 +90,6 @@ impl WorkerClient {
     client
   }
 
-  /// Fire a request and return without waiting for its response (the
-  /// concurrent creates must both be in flight before either answer).
   fn fire(&mut self, command_type: &str, payload: &Value) -> String {
     let request_id = format!("req-{command_type}-{}", std::process::id());
     self.send_frame(
@@ -131,9 +122,6 @@ impl WorkerClient {
   }
 }
 
-/// A models.json custom provider whose apiKey rides the file (registry
-/// auth without env or auth.json), pinned by the session file below so
-/// the create's session-model restore resolves on the registry fast path.
 fn write_models_json(agent_dir: &Path) {
   std::fs::create_dir_all(agent_dir).expect("agent dir");
   std::fs::write(
@@ -161,10 +149,6 @@ fn write_models_json(agent_dir: &Path) {
   .expect("write models.json");
 }
 
-/// The legacy session file the two racing creates both open: it pins the
-/// battery model (the import carries the pin) and carries filler messages
-/// so the first open's legacy import holds the create open long enough for
-/// the second create to land inside the window the create gate guards.
 fn write_padded_session_file(dir: &Path) -> PathBuf {
   let id = uuid::Uuid::now_v7().to_string();
   let mut lines = vec![
@@ -208,8 +192,6 @@ fn concurrent_creates_join_the_first_create() {
       "sessionPath": session_path.to_string_lossy(),
       "cwd": dir.to_string_lossy(),
   });
-  // Two authenticated clients race the same create: both frames land
-  // while the first create is still inside its restore awaits.
   let mut first = WorkerClient::connect(&socket, token);
   let mut second = WorkerClient::connect(&socket, token);
   let first_id = first.fire("create", &payload);
@@ -224,15 +206,11 @@ fn concurrent_creates_join_the_first_create() {
     second_response["success"], true,
     "second create failed: {second_response}"
   );
-  // The join answer is the created summary: both creates serve the
-  // same session.
   assert_eq!(
     first_response["data"]["sessionId"], second_response["data"]["sessionId"],
     "both creates answer the same created session"
   );
 
-  // The worker is shut down through its own dispose path before the
-  // file is inspected, so the creation-prefix writes are final.
   let shutdown = first.request("shutdown", &json!({}));
   assert_eq!(shutdown["success"], true, "shutdown failed: {shutdown}");
   let deadline = Instant::now() + Duration::from_secs(10);

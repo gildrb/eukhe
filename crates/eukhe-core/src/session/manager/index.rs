@@ -10,11 +10,7 @@ fn apply_label(labels: &mut HashMap<String, String>, target_id: &str, label: Opt
 }
 
 impl SessionManager {
-  /// Append a label change for a target entry.
-  ///
   /// # Panics
-  ///
-  /// Asserts that the target entry exists.
   pub fn append_label_change(&mut self, target_id: &str, label: Option<&str>) -> String {
     assert!(
       self.get_entry_by_id(target_id).is_some(),

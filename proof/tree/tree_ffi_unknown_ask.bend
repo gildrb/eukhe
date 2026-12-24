@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_unknown_ask
-#
-# PROOF: the ask tag reads as itself or Bad (ws_nat_read); a tag of 3 or
-# more is no ask: Bad, the malformed error, the core kept.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

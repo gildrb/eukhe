@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cron_edit_reschedules
-# A case split on the status: the model gives an active or a paused job
-# the schedule, the jobs the store's edit answers Edited.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

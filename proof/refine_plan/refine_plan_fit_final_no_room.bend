@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_fit_final_no_room
-#
-# PROOF: the code's max tokens are 0 (LFit.rpf.no_room).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk

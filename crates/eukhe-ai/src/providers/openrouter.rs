@@ -14,13 +14,6 @@ use crate::auth::{env_api_key_auth, lazy_oauth, LazyOAuthInput, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 use crate::types::{Model, ModelCompat, OpenAIResponsesCompat};
 
-/// Every `OpenRouter` chat model streams over `OpenRouter`'s Responses API,
-/// the Anthropic models included. The
-/// catalog names chat completions, or Anthropic Messages at `/api` for the
-/// `anthropic/` models; every request goes out as a Responses request at
-/// `/api/v1`, with the settings the catalog and the rulebook give the model
-/// (developer role, strict tools, mid-conversation system messages, session
-/// affinity, long cache retention).
 fn openrouter_responses(model: &Model) -> Model {
   let compat = get_compat(model);
   let mut routed = model.clone();
@@ -39,7 +32,6 @@ fn openrouter_responses(model: &Model) -> Model {
   routed
 }
 
-/// TS `openrouterProvider()`.
 #[must_use]
 pub fn openrouter_provider() -> Provider {
   build_provider(CreateProviderOptions {
@@ -78,7 +70,6 @@ pub fn openrouter_provider() -> Provider {
       "openrouter-images".to_owned(),
       openrouter_images_api(),
     )])),
-    // OpenRouter serves TypeSafe's System One protocol at /api/v1/systemone.
     classifiers: Some(IndexMap::from([(
       "typesafe-system-one".to_owned(),
       typesafe_system_one_api(),

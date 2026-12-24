@@ -14,10 +14,8 @@ const PRELUDE_LENGTH: usize = PRELUDE_MEMBER_LENGTH * 2;
 const CHECKSUM_LENGTH: usize = 4;
 const MINIMUM_MESSAGE_LENGTH: usize = PRELUDE_LENGTH + CHECKSUM_LENGTH * 2;
 
-/// V8's `DataView` bounds error.
 const OUT_OF_BOUNDS: &str = "Offset is outside the bounds of the DataView";
 
-/// One event-stream header value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HeaderValue<'a> {
   Bool(bool),
@@ -28,7 +26,6 @@ pub(crate) enum HeaderValue<'a> {
 }
 
 impl HeaderValue<'_> {
-  /// JS `String(header.value)` (timestamps as their epoch milliseconds).
   pub(crate) fn to_js_string(&self) -> String {
     match self {
       Self::Bool(value) => value.to_string(),
@@ -40,8 +37,6 @@ impl HeaderValue<'_> {
   }
 }
 
-/// A decoded message: headers (a later duplicate replaces an earlier one, as
-/// in the SDK's header object) and the body bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EventMessage<'a> {
   pub(crate) headers: IndexMap<Cow<'a, str>, HeaderValue<'a>>,
@@ -52,8 +47,6 @@ fn range_error() -> ErrorObject {
   ErrorObject::named("RangeError", OUT_OF_BOUNDS)
 }
 
-/// `getChunkedStream`: reassembles whole messages from response body chunks
-/// by their length prelude.
 #[derive(Default)]
 pub(crate) struct MessageChunker {
   buffer: Vec<u8>,
@@ -61,14 +54,12 @@ pub(crate) struct MessageChunker {
 }
 
 impl MessageChunker {
-  /// Compact only when another chunk is needed, never between frames.
   pub(crate) fn append(&mut self, chunk: &[u8]) {
     self.buffer.drain(..self.consumed);
     self.consumed = 0;
     self.buffer.extend_from_slice(chunk);
   }
 
-  /// The length prelude bounds the frame before any checksum or header read.
   pub(crate) fn next_message(&mut self) -> Result<Option<EventMessage<'_>>, ErrorObject> {
     let remaining = &self.buffer[self.consumed..];
     if remaining.len() < PRELUDE_MEMBER_LENGTH {
@@ -85,8 +76,6 @@ impl MessageChunker {
     decode_message(frame).map(Some)
   }
 
-  /// After draining all complete messages, the SDK ignores a partial
-  /// length prefix but rejects a truncated frame with a known length.
   pub(crate) fn finish(&self) -> Result<(), ErrorObject> {
     if self.buffer.len() - self.consumed >= PRELUDE_MEMBER_LENGTH {
       return Err(ErrorObject::new("Truncated event message received."));
@@ -99,7 +88,6 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
   u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
-/// `EventStreamCodec.decode` of exactly one length-delimited frame.
 fn decode_message(message: &[u8]) -> Result<EventMessage<'_>, ErrorObject> {
   let byte_length = message.len();
   if byte_length < MINIMUM_MESSAGE_LENGTH {
@@ -135,7 +123,6 @@ fn decode_message(message: &[u8]) -> Result<EventMessage<'_>, ErrorObject> {
   })
 }
 
-/// A bounds-checked reader over the header section.
 struct HeaderReader<'a>(&'a [u8]);
 
 impl<'a> HeaderReader<'a> {
@@ -157,7 +144,6 @@ impl<'a> HeaderReader<'a> {
   }
 }
 
-/// `HeaderMarshaller.parse`.
 fn parse_headers(bytes: &[u8]) -> Result<IndexMap<Cow<'_, str>, HeaderValue<'_>>, ErrorObject> {
   let mut out = IndexMap::new();
   let mut reader = HeaderReader(bytes);
@@ -171,7 +157,6 @@ fn parse_headers(bytes: &[u8]) -> Result<IndexMap<Cow<'_, str>, HeaderValue<'_>>
       2 => HeaderValue::Integer(i64::from(i8::from_be_bytes(reader.read()?))),
       3 => HeaderValue::Integer(i64::from(i16::from_be_bytes(reader.read()?))),
       4 => HeaderValue::Integer(i64::from(i32::from_be_bytes(reader.read()?))),
-      // Timestamps (epoch milliseconds) and longs both render as signed integers.
       5 | 8 => HeaderValue::Integer(i64::from_be_bytes(reader.read()?)),
       6 => HeaderValue::Binary(reader.length_prefixed()?),
       7 => HeaderValue::String(String::from_utf8_lossy(reader.length_prefixed()?)),
@@ -183,8 +168,6 @@ fn parse_headers(bytes: &[u8]) -> Result<IndexMap<Cow<'_, str>, HeaderValue<'_>>
   Ok(out)
 }
 
-/// `EventStreamCodec.encode` for string headers: frames one message (used by
-/// tests and mock servers).
 #[cfg(test)]
 pub(crate) fn encode_message(headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
   let mut header_bytes = Vec::new();

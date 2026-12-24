@@ -1,14 +1,8 @@
-# eukhe: the proof of LAW launcher_commit_waits_open_gate
-#
-# A worker with an open gate makes `all_closed` False (induction on the
-# workers and j together), so the commit keeps the state.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher
 import ./base.bend as LLa
 
-# a worker before workers that are not all closed
 def lcw.and(w: La.Wk, -t: List<&2, La.Wk>, e: {La.all_closed(t) == False{} : Bool}) -> {La.all_closed(w <> t) == False{} : Bool}:
   match w:
     case La.Wk{x, c}:

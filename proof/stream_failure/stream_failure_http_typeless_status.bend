@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_http_typeless_status
-#
-# PROOF: with no type the message is classified; the code's test for a cause only a type may give is sf_auth_like (LA.sfh.needs), which the premise fixes, so the code gives way to the status.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

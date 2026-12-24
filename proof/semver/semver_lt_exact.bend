@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW semver_lt_exact
-#
-# PROOF of LAW semver_lt_exact: Ver.lt(u, v) is not Ver.le(v, u); the walk
-# of Ver.le3 over the swapped majors (then Ver.le2 over the minors, Num.le
-# over the patches) answers the negation of the strict native compare
-# (induction on each pair).
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver

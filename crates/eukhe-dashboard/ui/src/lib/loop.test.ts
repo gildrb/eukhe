@@ -1,8 +1,3 @@
-// The `/loop` twin: the open reply seeds `state.loop`, every `loop_update`
-// replaces it, a loop that ends leaves one note of why, and the loop line
-// shows the phase, the iteration, what is left, the condition and the last
-// check with its iteration (the TUI's label, eukhe-tui `loop_surface.rs`).
-
 import { describe, expect, test } from "vite-plus/test";
 import { loopCountsDown, loopLine, timeLeft } from "./loop.ts";
 import { openSession, reduce, type Session } from "./turn.ts";
@@ -25,7 +20,6 @@ function open(state: AgentState): Session {
   );
 }
 
-/** A wire payload as eukhe-types serializes it (`loop_update_roundtrips`). */
 const judging: LoopStatus = JSON.parse(
   '{"phase":{"state":"judging"},"iteration":2,"remaining":8,"deadlineMs":90000,"condition":{"command":"test -f done","until":true},"prompt":"fix it","failures":1,"lastCheck":{"iteration":1,"evidence":{"kind":"exited","code":1}},"limit":{"kind":"iterations","iterations":10},"startedAtMs":5,"verdict":1,"message":"Loop mode enabled."}',
 ) as LoopStatus;

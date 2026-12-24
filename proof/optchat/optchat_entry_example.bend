@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW optchat_entry_example
-
 import Base
 import ../../laws/optchat.bend as Optchat
 

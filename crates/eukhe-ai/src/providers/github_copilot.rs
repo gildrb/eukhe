@@ -9,8 +9,6 @@ use crate::auth::oauth::load_github_copilot_oauth;
 use crate::auth::{env_api_key_auth, lazy_oauth, Credential, LazyOAuthInput, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// OAuth credentials carry `availableModelIds`; models outside the list are
-/// unavailable. Any other credential, or a malformed list, keeps every model.
 fn filter_models(models: Vec<Model>, credential: Option<&Credential>) -> Vec<Model> {
   let Some(Credential::OAuth(credential)) = credential else {
     return models;
@@ -32,7 +30,6 @@ fn filter_models(models: Vec<Model>, credential: Option<&Credential>) -> Vec<Mod
     .collect()
 }
 
-/// TS `githubCopilotProvider()`.
 #[must_use]
 pub fn github_copilot_provider() -> Provider {
   build_provider(CreateProviderOptions {

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cron_ids_distinct
-# Every reachable file keeps an invariant: no two job records share an id,
-# and every id is below the next fresh id. A step's `recs` keeps every id,
-# a new job takes the fresh id (then the next one is fresh), a corrupt file
-# holds none, a record this build cannot read has none.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -12,9 +6,6 @@ import ../../laws/cron_file/entry.bend as CronFileEntry
 import ../../laws/cron_file/view.bend as CronFileView
 import ./base/file.bend as LCfd
 import ./base/logic.bend as LCfl
-
-# The invariant
-# -------------
 
 def cfi.below(+n: Nat, rs: List<&2, Cr.Rec>) -> Bool:
   match rs:
@@ -34,9 +25,6 @@ def cfi.ids(s: Cr.S) -> Nat:
 
 def cfi.ok(+s: Cr.S) -> Bool:
   Bool.and(CronFileView.distinct(Cr.S.recs(s)), cfi.below(cfi.ids(s), Cr.S.recs(s)))
-
-# Nats
-# ----
 
 def cfi.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
@@ -65,9 +53,6 @@ def cfi.lt_self(n: Nat) -> {Nat.is_lt(n, 1n+n) == True{} : Bool}:
     case 1n+p:
       cfi.lt_self(p)
 
-# A step keeps every id
-# ---------------------
-
 def cfi.below_recs(+n: Nat, +e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, rs: List<&2, Cr.Rec>) -> {cfi.below(n, Cr.recs(e, c, dead, rs)) == cfi.below(n, rs) : Bool}:
   match rs:
     case Nil{}:
@@ -92,9 +77,6 @@ def cfi.alive_recs(b: Bool, +e: Cr.Ev, +b1: Maybe<&2, Nat>, +a1: List<&2, Nat>, 
       cfi.ok_recs(e, b1, rs, rd, dead, dead, c, n, a1, inv)
     case True{}:
       inv
-
-# A new job takes the fresh id
-# ----------------------------
 
 def cfi.has_below(+n: Nat, rs: List<&2, Cr.Rec>, +h: {cfi.below(n, rs) == True{} : Bool}) -> {CronFileView.has_id(n, rs) == False{} : Bool}:
   match rs:
@@ -160,9 +142,6 @@ def cfi.create(b: Bool, +sc: Cr.Sched, +bad: Maybe<&2, Nat>, +rs: List<&2, Cr.Re
     case True{}:
       inv
 
-# A record this build cannot read has no id
-# -----------------------------------------
-
 def cfi.has_raw(+x: Nat, rs: List<&2, Cr.Rec>, +t: Nat) -> {CronFileView.has_id(x, List.append(&2, Cr.Rec, rs, [Cr.Raw{t}])) == CronFileView.has_id(x, rs) : Bool}:
   match rs:
     case Nil{}:
@@ -215,9 +194,6 @@ def cfi.raw_claim(bad: Maybe<&2, Nat>, +t: Nat, +rs: List<&2, Cr.Rec>, +rd: List
       inv
     case Some{y}:
       inv
-
-# Every step keeps the invariant
-# ------------------------------
 
 def cfi.step(s: Cr.S, +e: Cr.Ev, +inv: {cfi.ok(s) == True{} : Bool}) -> {cfi.ok(Cr.step(s, e)) == True{} : Bool}:
   match s:

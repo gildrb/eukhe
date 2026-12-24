@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shape_entry_unknown_shape
-#
-# PROOF: both requests are answered as decided (shape_entry_decides); the
-# spelled reply of an unknown id is the error.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/ffi_shape.bend as FS

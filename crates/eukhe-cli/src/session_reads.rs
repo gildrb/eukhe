@@ -12,30 +12,21 @@ use eukhe_durable::types::EntryRecord;
 use crate::public_command::usage_error;
 use eukhe_daemon::worker::durable_host::wire_messages::transcript_messages;
 
-/// How long `events --follow` waits between reads of the storage.
 const FOLLOW_POLL: Duration = Duration::from_millis(500);
 
 const USAGE_MESSAGES: &str = "Usage: eukhe messages <session> [--limit <N>] [--json]";
 const USAGE_EVENTS: &str =
   "Usage: eukhe events <session> [--from <ID>] [--limit <N>] [--follow] [--json]";
 
-/// The parsed invocation of one read command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ReadCommand {
   selector: String,
-  /// `events --from <id>`: the first entry id the lines may carry.
   from: Option<u64>,
-  /// `--limit <n>`: at most this many lines.
   limit: Option<u64>,
-  /// `events --follow`: keep printing appended entries until Ctrl-C.
   follow: bool,
-  /// `--json`: a failure reports through the one-line JSON error
-  /// document on stderr (stdout keeps the lines it already printed).
   json: bool,
 }
 
-/// Parse one read command's arguments. `from`/`follow` name the flags the
-/// command accepts (`messages` has neither).
 fn parse_read_command(
   name: &str,
   usage: &str,
@@ -88,7 +79,6 @@ fn parse_read_command(
   Ok(command)
 }
 
-/// `eukhe messages <session>`: the process exit code.
 pub(crate) fn run_messages_command(args: &[String]) -> i32 {
   run_read_command(
     "messages",
@@ -100,15 +90,10 @@ pub(crate) fn run_messages_command(args: &[String]) -> i32 {
   )
 }
 
-/// `eukhe events <session>`: the process exit code.
 pub(crate) fn run_events_command(args: &[String]) -> i32 {
   run_read_command("events", USAGE_EVENTS, args, true, true, print_event_lines)
 }
 
-/// The one runner behind both commands: parse, print the lines, and map a
-/// failure to the exit code through the command's error format. A parse
-/// failure honors a `--json` before it, like the router's own usage
-/// errors.
 fn run_read_command(
   name: &str,
   usage: &str,
@@ -128,8 +113,6 @@ fn run_read_command(
   }
 }
 
-/// Print `eukhe messages`' lines: the session's transcript mapped like the
-/// daemon's attach snapshot, `--limit` lines at most.
 fn print_message_lines(command: &ReadCommand) -> Result<()> {
   let runtime = command_runtime()?;
   let location = resolve_location(&runtime, &command.selector)?;
@@ -139,9 +122,6 @@ fn print_message_lines(command: &ReadCommand) -> Result<()> {
   Ok(())
 }
 
-/// Print `eukhe events`' lines: the session's recorded entries in append
-/// order, then, with `--follow`, each entry the session appends, until
-/// Ctrl-C.
 fn print_event_lines(command: &ReadCommand) -> Result<()> {
   let runtime = command_runtime()?;
   let location = resolve_location(&runtime, &command.selector)?;
@@ -164,21 +144,16 @@ fn print_event_lines(command: &ReadCommand) -> Result<()> {
   }
 }
 
-/// The one current-thread runtime a read command's storage reads run on.
 fn command_runtime() -> Result<tokio::runtime::Runtime> {
   crate::public_command::current_thread_runtime().map_err(|error| anyhow!("{error}"))
 }
 
-/// `--limit <n>` as an iterator take: at most `n` lines, unbounded
-/// without the flag.
 fn limit_take(limit: Option<u64>) -> usize {
   limit.map_or(usize::MAX, |limit| {
     usize::try_from(limit).unwrap_or(usize::MAX)
   })
 }
 
-/// The transcript as attach-shaped jsonl lines, oldest first, `--limit`
-/// lines at most.
 fn message_lines(
   runtime: &tokio::runtime::Runtime,
   location: &SessionLocation,
@@ -192,9 +167,6 @@ fn message_lines(
     .collect()
 }
 
-/// The recorded entries as jsonl lines in append order (ids ascending),
-/// from `from` on, `--limit` lines at most; also the last line's entry id
-/// (0 without lines), where `--follow` resumes.
 fn event_lines(
   runtime: &tokio::runtime::Runtime,
   location: &SessionLocation,
@@ -215,13 +187,10 @@ fn event_lines(
   Ok((lines, last))
 }
 
-/// One entry record as its compact jsonl line.
 fn entry_line(entry: &EntryRecord) -> Result<String> {
   crate::json_out::json_line(entry)
 }
 
-/// The main conversation's recorded entries, oldest first, read through a
-/// view that never writes (the session may be open in another process).
 fn transcript_entries(
   runtime: &tokio::runtime::Runtime,
   location: &SessionLocation,
@@ -234,10 +203,6 @@ fn transcript_entries(
   })
 }
 
-/// The `SessionLocation` a selector names: a path (a durable storage
-/// directory or a legacy `<id>.jsonl` file) as-is, else the saved session
-/// the id matches in the sessions root (local-first, exact before
-/// partial).
 fn resolve_location(runtime: &tokio::runtime::Runtime, selector: &str) -> Result<SessionLocation> {
   if looks_like_session_path(selector) {
     let path = absolute(selector);
@@ -267,7 +232,6 @@ fn resolve_location(runtime: &tokio::runtime::Runtime, selector: &str) -> Result
   }
 }
 
-/// `selector` against the process's working directory, tilde expanded.
 fn absolute(selector: &str) -> PathBuf {
   let path = crate::config::expand_tilde_path(selector);
   if path.is_absolute() {
@@ -286,21 +250,15 @@ mod tests {
   use serde_json::{json, Value};
   use tempfile::TempDir;
 
-  /// The legacy fixture's header row.
   const HEADER: &str = r#"{"type":"session","version":3,"id":"readfix","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}"#;
-  /// One user turn, its answer (a text block and a tool call), and the
-  /// tool result the call asked for: the fixture's three message rows.
   const USER_ROW: &str = r#"{"type":"message","id":"m0u","parentId":"info","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"hi","timestamp":0}}"#;
   const ASSISTANT_ROW: &str = r#"{"type":"message","id":"m0a","parentId":"m0u","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"},{"type":"toolCall","id":"call-1","name":"bash","arguments":{"cmd":"ls"}}],"api":"openai-completions","provider":"battery","model":"mock-1","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.0}},"stopReason":"toolUse","timestamp":1}}"#;
   const TOOL_RESULT_ROW: &str = r#"{"type":"message","id":"m0t","parentId":"m0a","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"toolResult","toolCallId":"call-1","toolName":"bash","content":[{"type":"text","text":"out"}],"isError":false,"timestamp":2}}"#;
 
-  /// `argv` as owned strings.
   fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
   }
 
-  /// The fixture's legacy file: the header, then the exchange. The rows
-  /// form the version-3 tree the import follows from its leaf.
   fn write_legacy_fixture(dir: &Path) -> PathBuf {
     let file = dir.join("readfix.jsonl");
     std::fs::write(
@@ -313,8 +271,6 @@ mod tests {
     file
   }
 
-  /// The durable storage the fixture imports into (`<stem>/`), created
-  /// through the real import so the bytes are eukhe's own.
   fn import_fixture(dir: &Path) -> PathBuf {
     let legacy = write_legacy_fixture(dir);
     let storage = dir.join("readfix");
@@ -336,8 +292,6 @@ mod tests {
     storage
   }
 
-  /// Every line parses alone, carries no embedded newline, and is the
-  /// compact form of its own value (jq and fx round-trip it).
   fn assert_jsonl(lines: &[String]) -> Vec<Value> {
     lines
       .iter()
@@ -370,7 +324,6 @@ mod tests {
     assert_eq!(parsed[1]["content"][1]["type"], "toolCall");
     assert_eq!(parsed[2]["role"], "toolResult");
     assert_eq!(parsed[2]["toolCallId"], "call-1");
-    // The golden user line, exactly as the wire carries it.
     assert_eq!(lines[0], r#"{"role":"user","content":"hi","timestamp":0}"#);
   }
 
@@ -403,7 +356,6 @@ mod tests {
         json!("pi.tool-result")
       ],
     );
-    // Entry ids are append order: strictly ascending.
     let ids: Vec<u64> = parsed
       .iter()
       .map(|row| row["id"].as_u64().expect("numeric entry id"))
@@ -413,8 +365,6 @@ mod tests {
       "ids ascend: {ids:?}"
     );
     assert_eq!(last, ids[2]);
-    // The record names its conversation and carries the entry's model
-    // messages, the shape the state tree's entry nodes reference.
     for row in &parsed {
       assert!(row["conversationId"].is_u64(), "{row}");
     }
@@ -508,14 +458,11 @@ mod tests {
     assert!(error.to_string().contains("File not found"), "{error}");
   }
 
-  /// An id no stored session matches fails without printing lines.
   #[test]
   fn unknown_selector_fails_cleanly() {
     let dir = TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
-    // Nextest runs one process per test, so the env write races no
-    // other test of this crate.
     std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
     let runtime = command_runtime().expect("runtime");
     let error =
@@ -526,8 +473,6 @@ mod tests {
     );
   }
 
-  /// An imported fixture resolves by its session id through the sessions
-  /// root, and its transcript reads through the resolved location.
   #[test]
   fn session_id_selector_resolves_through_the_sessions_root() {
     let dir = TempDir::new().expect("temp dir");
@@ -535,8 +480,6 @@ mod tests {
     let sessions = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions).expect("sessions dir");
     import_fixture(&sessions);
-    // Nextest runs one process per test, so the env write races no
-    // other test of this crate.
     std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
     let runtime = command_runtime().expect("runtime");
     let location =

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW trust_trusted_applies_project_keys
-# A trusted project admits every class.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

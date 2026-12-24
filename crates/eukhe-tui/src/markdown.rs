@@ -9,8 +9,6 @@ use crate::style::{Modifier, Style};
 use crate::width::str_width;
 use crate::{Line, Span};
 
-/// Styling hooks resolved from a theme (plus the settings-driven
-/// `code_block_indent`; not `Copy` because of the indent `String`).
 #[derive(Debug, Clone)]
 pub struct MarkdownStyle {
   pub body: Style,
@@ -27,15 +25,7 @@ pub struct MarkdownStyle {
   pub bold: Modifier,
   pub italic: Modifier,
   pub strikethrough: Modifier,
-  /// The fenced-code indent string (`markdown.codeBlockIndent` in
-  /// settings, TS `codeBlockIndent` on the markdown theme; default "  ").
   pub code_block_indent: String,
-  /// The `syntax*` palette for fenced-code token colors (TS
-  /// `highlightCode`, cli-highlight over the highlight.js grammar).
-  /// `None` renders every code line uniform in `code_block` -- the TS
-  /// no-valid-language fallback, and the quiet thinking theme (TS
-  /// `getThinkingMarkdownTheme` replaces `highlightCode` with dim
-  /// uniform lines).
   pub(crate) syntax: Option<crate::tool_card::highlight::SyntaxPalette>,
 }
 
@@ -75,15 +65,11 @@ impl MarkdownStyle {
   }
 }
 
-/// Rendered markdown document as styled lines.
 #[must_use]
 pub fn render_markdown(text: &str, width: usize, style: &MarkdownStyle) -> Vec<Line> {
   render_markdown_tagged(text, width, style, "", &mut MarkdownBlockCache::default())
 }
 
-/// Cached render with a style discriminator (see [`MarkdownBlockCache`]):
-/// the same raw text rendered under different styles (the dim thinking
-/// block) must not hit the other style's rows.
 pub fn render_markdown_tagged(
   text: &str,
   width: usize,
@@ -104,8 +90,6 @@ pub fn render_markdown_tagged(
       lines.push(Vec::new());
     }
     let Some(next) = next else {
-      // Every block only appends, so the changing final block can
-      // render straight into the caller's buffer.
       render_block(block, content_width, style, &mut lines);
       break;
     };
@@ -137,36 +121,15 @@ pub fn render_markdown_tagged(
   lines
 }
 
-/// Per-block render cache (TS `Markdown.blockCache`, markdown.ts): a
-/// streaming append re-renders only the changing final block -- every
-/// earlier block replays its rendered rows by [`BlockKey`] instead of
-/// re-running inline styling, wrapping, and code highlighting. Entries
-/// are never pruned within a message: the cache is shared by the entry's
-/// text and thinking renders, so TS's per-render `nextCache` swap would
-/// evict the other block's entries every frame. Size stays bounded
-/// without it -- entries are keyed by settled (non-final) blocks (raw
-/// text that no later append can change), the whole map drops when the
-/// message settles (`view.rs`) or the layout width or render options
-/// change (`prepare_layout`), and the final block is never cached:
-/// while streaming, appended text can reinterpret an open block
-/// (unterminated fences, growing lists).
 #[derive(Default)]
 pub struct MarkdownBlockCache(std::collections::HashMap<BlockKey, Vec<Line>>);
 
-/// The cache key: every `render_block` input a streamed append can
-/// change -- the style discriminator (the dim thinking block), the width,
-/// the parsed block itself, and the following block's trailing-blank
-/// effect. Keying on the parsed `BlockKind` covers each of the block's
-/// own render inputs structurally (list start, the code
-/// lang), so a field added later is covered automatically.
 #[derive(PartialEq, Eq, Hash)]
 struct BlockKey {
   style_tag: String,
   width: usize,
   kind: BlockKind,
   lines: Vec<String>,
-  /// Keep separate cache entries for adjacent lists, other adjacent
-  /// blocks, and blocks separated by a source blank.
   following: geometry::Following,
 }
 
@@ -191,9 +154,7 @@ enum BlockKind {
 #[derive(Debug, Clone)]
 struct Block {
   kind: BlockKind,
-  /// True when a blank line precedes this block (TS emits a `space` token).
   sep_blank: bool,
-  /// Raw lines of the block (for code: literal lines; for others: unwrapped content).
   lines: Vec<String>,
 }
 
@@ -209,7 +170,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       continue;
     }
     let sep_blank = i > 0 && src_lines[i - 1].trim().is_empty();
-    // Fenced code
     if let Some(fence) = trimmed.strip_prefix("```") {
       let lang = (!fence.is_empty()).then(|| fence.trim().to_owned());
       let mut code = Vec::new();
@@ -218,7 +178,7 @@ fn parse_blocks(text: &str) -> Vec<Block> {
         code.push(src_lines[i].to_string());
         i += 1;
       }
-      i += 1; // skip closing fence
+      i += 1;
       blocks.push(Block {
         kind: BlockKind::Code { lang },
         sep_blank,
@@ -226,7 +186,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       });
       continue;
     }
-    // Heading
     let hashes = trimmed.chars().take_while(|&c| c == '#').count();
     if hashes > 0 && trimmed.len() > hashes && trimmed.as_bytes()[hashes] == b' ' {
       blocks.push(Block {
@@ -237,7 +196,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       i += 1;
       continue;
     }
-    // hr
     if is_hr(trimmed) {
       blocks.push(Block {
         kind: BlockKind::Hr,
@@ -247,7 +205,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       i += 1;
       continue;
     }
-    // Quote
     if let Some(q) = trimmed.strip_prefix('>') {
       let mut qlines = vec![q.trim_start().to_string()];
       i += 1;
@@ -268,7 +225,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       });
       continue;
     }
-    // List
     if let Some((start, body)) = list_marker(trimmed) {
       let mut items = Vec::new();
       let mut item = body.to_owned();
@@ -298,8 +254,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       });
       continue;
     }
-    // Table (marked's table rule: header row + delimiter row +
-    // body rows; tried after the other block starts).
     if crate::markdown_table::is_table_start(trimmed, src_lines.get(i + 1)) {
       let table = crate::markdown_table::parse_table_block(&src_lines, &mut i);
       blocks.push(Block {
@@ -332,7 +286,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       last_raw = l;
       i += 1;
     }
-    // The trailing whitespace rides on the block's LAST source line.
     let last = para_lines.last_mut().expect("paragraph has a line");
     last.push_str(&last_raw[last_raw.trim_end().len()..]);
     blocks.push(Block {
@@ -349,7 +302,6 @@ pub(crate) fn is_hr(t: &str) -> bool {
   marks.clone().nth(2).is_some() && marks.all(|b| matches!(b, b'-' | b'*' | b'_'))
 }
 
-/// The optional starting number and the text after the marker.
 pub(crate) fn list_marker(t: &str) -> Option<(Option<usize>, &str)> {
   if let Some(body) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
     return Some((None, body));
@@ -359,24 +311,12 @@ pub(crate) fn list_marker(t: &str) -> Option<(Option<usize>, &str)> {
   Some((Some(t[..digits].parse().ok()?), body))
 }
 
-/// The fence languages the port highlights. TS `highlightCode` validates
-/// through cli-highlight's `supportsLanguage` = highlight.js
-/// `getLanguage(name)`, which lowercases and matches the grammar's
-/// registered names and aliases: python 10.7.3 registers `python` with
-/// aliases `py`, `gyp`, `python`. `lang` here is marked's whole trimmed
-/// info string, so ```` ```python foo=1 ```` stays uniform (hljs has no such
-/// language); only these exact spellings highlight.
 fn is_highlighted_lang(lang: &str) -> bool {
   ["python", "py", "gyp", "ipython"]
     .iter()
     .any(|name| lang.eq_ignore_ascii_case(name))
 }
 
-/// The block's highlighted lines (TS `theme.highlightCode(text, lang)`:
-/// one highlight.js pass over the whole block, so multi-line strings
-/// carry across lines; the fallback paths -- no palette (the quiet
-/// thinking theme), an unsupported language, or no language -- render
-/// `None` so the caller keeps the uniform `mdCodeBlock` rows).
 fn highlighted_code_lines(
   block: &Block,
   lang: Option<&str>,
@@ -392,9 +332,6 @@ fn highlighted_code_lines(
   ))
 }
 
-/// The block's unwrapped rows (TS `renderCodeBlock`): the indent outside
-/// each highlighted or uniform code line; an empty block is one indented
-/// empty row. Paint wraps these rows and the count measures the same rows.
 fn code_rows(block: &Block, lang: Option<&str>, style: &MarkdownStyle) -> Vec<Line> {
   let indent = style.code_block_indent.as_str();
   if block.lines.is_empty() {
@@ -417,18 +354,8 @@ fn code_rows(block: &Block, lang: Option<&str>, style: &MarkdownStyle) -> Vec<Li
     .collect()
 }
 
-/// Heading spans: inline-rendered, tapered to the heading color with
-/// the link affordance kept -- an underlined label stays underlined and
-/// the URL bracket keeps its dim `link_url` slot, tracked by origin
-/// (the inline pass reports the bracket indices). A code or body span
-/// that merely renders in the `link_url` style (a theme whose colors
-/// collide) tapers to the heading color like any other span. Shared by
-/// the paint path and the row count, so a wrapped heading counts
-/// exactly what it paints.
 fn heading_spans(text: &str, style: &MarkdownStyle) -> Vec<Span> {
   let (mut spans, url_slots) = inline::render_inline_with_url_slots(text, style);
-  // The slot indices arrive ascending, so one cursor walks them in
-  // step with the span iteration -- a link-heavy heading stays linear.
   let mut url_slot = 0;
   for (i, s) in spans.iter_mut().enumerate() {
     if url_slots.get(url_slot) == Some(&i) {
@@ -451,8 +378,6 @@ fn render_block(block: &Block, width: usize, style: &MarkdownStyle, out: &mut Ve
       wrap_spans(&spans, width, style.heading, out);
     }
     BlockKind::Paragraph => {
-      // Each soft-break line renders and wraps on its own (TS's
-      // paragraph token carries the newlines through the width pass).
       for text in &block.lines {
         let spans = render_inline(text, style);
         wrap_spans(&spans, width, style.body, out);
@@ -489,16 +414,12 @@ fn render_block(block: &Block, width: usize, style: &MarkdownStyle, out: &mut Ve
   }
 }
 
-/// Wrap styled spans to `width`. Words break at whitespace; leading spaces are
-/// dropped after a wrap break. Adjacent same-style output pieces merge.
 pub fn wrap_spans(spans: &[Span], width: usize, base: Style, out: &mut Vec<Line>) {
   let _ = base;
   wrap_spans_into(spans, width, &mut geometry::WrapOutput::render(out));
 }
 
 fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<'_>) {
-  // TS `wrapSingleLine` returns a fitting line UNCHANGED (`visibleLength
-  // <= width`), so its spacing never re-tokenizes.
   if width == 0 || crate::width::line_width(spans) <= width {
     for span in spans {
       out.push(&span.content, span.style);
@@ -528,18 +449,14 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
     if col + w > width && out.has_content {
       out.finish_row(/*trim*/ true);
       col = 0;
-      // drop leading whitespace at the new line start
       if text.trim().is_empty() {
         continue;
       }
     }
-    // break overlong words; escape sequences copy through atomically
-    // at zero width (OSC 8 sequences must never split mid-sequence)
     let mut rest: &str = text.as_str();
     let mut rest_width = w;
     loop {
       if rest_width + col <= width {
-        // A non-additive cluster split may have drifted the arithmetic.
         rest_width = str_width(rest);
         if rest_width + col <= width {
           break;

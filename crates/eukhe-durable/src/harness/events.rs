@@ -34,7 +34,6 @@ use crate::types::{
 
 const GENERATION_KIND: &str = "pi.generation";
 
-/// One segment of a tool-call argument path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PathSegment {
@@ -51,7 +50,6 @@ impl From<&Seg> for PathSegment {
   }
 }
 
-/// One change to the in-flight assistant message, relative to that message.
 #[expect(
   clippy::large_enum_variant,
   reason = "changes move once into their event; boxing would allocate per change"
@@ -99,46 +97,33 @@ pub enum MessageChange {
   },
 }
 
-/// A queued inbox item: its submission and mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedItem {
   pub id: SubmissionId,
-  /// `"steer"`, `"followUp"`, or `"write"`.
   pub mode: String,
 }
 
-/// The run of a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotRun {
   pub inputs: Vec<SubmissionId>,
 }
 
-/// The state of one conversation at attachment, or at an overflow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotEvent {
-  /// Shared: the stream, its observer and every reader's mirror hold the
-  /// same records.
   pub entries: Vec<Arc<EntryRecord>>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub run: Option<SnapshotRun>,
-  /// Current generation attempt: its in-flight partial, retry backoff, or
-  /// deferred poll.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub generation: Option<LiveGeneration>,
   pub tools: Vec<ToolSlot>,
-  /// `pi.live.nestedTools`: nested calls of running tool calls.
   #[serde(rename = "nestedTools")]
   pub nested_tools: Vec<NestedToolSlot>,
-  /// `pi.live.compactions`: live compactions with their attempt and retry backoff.
   pub compactions: Vec<CompactionStatus>,
   pub inbox: Vec<QueuedItem>,
-  /// `pi.agent`; `{}` when absent.
   pub agent: AgentState,
   pub usage: UsageState,
 }
 
-/// Output change of a running tool slot: a front trim and then an append of
-/// the retained window, or its replacement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ToolOutputUpdate {
@@ -154,12 +139,6 @@ pub enum ToolOutputUpdate {
   },
 }
 
-/// Which call a tool event is about. `tool_call_id` is the call's ID in the
-/// transcript and in tool events: the provider's ID for a model-issued call,
-/// `<parent call ID>/<key>` for a nested one. Match events by it; do not
-/// parse it. `task_id` is the call's tool task, absent for a call that never
-/// got one (not offered, or not started in a sequential round). A nested call
-/// also names the call that made it, by call ID and by tool task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolEventCall {
@@ -173,8 +152,6 @@ pub struct ToolEventCall {
   pub parent_task_id: Option<TaskId>,
 }
 
-/// Experimental agent event, shaped like the coding agent's session events
-/// (spec §9.4).
 #[expect(
   clippy::large_enum_variant,
   reason = "events move once into their batch; boxing would allocate per event"
@@ -198,13 +175,10 @@ pub enum AgentEvent {
   MessageStart {
     message: Message,
   },
-  /// `usage` is the partial's current usage, as in the coding agent's JSON mode.
   MessageUpdate {
     usage: Usage,
     changes: Vec<MessageChange>,
   },
-  /// `entry` is the committed record, shared with the view (as in every
-  /// event that carries one).
   MessageEnd {
     entry: Arc<EntryRecord>,
   },
@@ -218,16 +192,11 @@ pub enum AgentEvent {
     call: ToolEventCall,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output: Option<ToolOutputUpdate>,
-    /// `Some(null)` when a safe replay removed the details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     details: Option<JsonValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     diagnostics: Option<Vec<ToolDiagnostic>>,
   },
-  /// A model-issued call ends with its result `entry`, a nested call with
-  /// its `result`. Both are absent when the tool task faulted or was
-  /// orphaned, or when the call's slot left `pi.live` unfinished: its run
-  /// ended, or its parent settled first.
   ToolExecutionEnd {
     #[serde(flatten)]
     call: ToolEventCall,
@@ -272,8 +241,6 @@ pub enum AgentEvent {
     reason: CompactionReason,
     blocking: bool,
   },
-  /// The task's receipt tells whether it produced a summary; the summary
-  /// entry has its own events.
   CompactionEnd {
     task_id: TaskId,
     reason: CompactionReason,
@@ -281,7 +248,6 @@ pub enum AgentEvent {
 }
 
 impl AgentEvent {
-  /// The TS `type` string.
   #[must_use]
   pub fn kind(&self) -> &'static str {
     match self {
@@ -311,7 +277,6 @@ impl AgentEvent {
   }
 }
 
-/// One commit's events.
 pub type AgentEventBatch = Arc<[AgentEvent]>;
 
 impl ObservedValue for AgentEventBatch {
@@ -320,19 +285,16 @@ impl ObservedValue for AgentEventBatch {
   }
 
   fn to_json(&self) -> JsonValue {
-    // Events hold committed JSON records only.
     eukhe_chord::json::to_json(&**self).expect("agent events are JSON")
   }
 }
 
-/// The sole asynchronous listener of an event stream: `(events, context)`.
 pub type AgentEventListener = Arc<
   dyn Fn(AgentEventBatch, Context) -> BoxFuture<'static, Result<(), WatchListenerError>>
     + Send
     + Sync,
 >;
 
-/// Serialized stream of one conversation's event batches, one per commit.
 #[derive(Debug, Clone)]
 pub struct AgentEventStream {
   snapshot: SnapshotEvent,
@@ -340,39 +302,26 @@ pub struct AgentEventStream {
 }
 
 impl AgentEventStream {
-  /// The `snapshot` event at attachment.
   #[must_use]
   pub fn snapshot(&self) -> &SnapshotEvent {
     &self.snapshot
   }
 
-  /// Install the sole listener. Never invokes it inline.
-  ///
   /// # Errors
-  ///
-  /// `Watch is already started`, or `Watch is stopped` after termination.
   pub fn start(&self, listener: AgentEventListener) -> SessionResult<()> {
     self
       .watch
       .start(Arc::new(move |events, _ops, cx| listener(events, cx)))
   }
 
-  /// Idempotently stop future batches and return the terminal result.
   pub fn stop(&self) -> impl Future<Output = WatchEnd> + Send + 'static {
     self.watch.stop()
   }
 
-  /// eukhe addition (TS has no counterpart): resolves once every batch
-  /// queued when this is called has been passed to the listener and its
-  /// future has settled; at once when the stream has terminated, and as
-  /// soon as it terminates later. Commits queue their batches before their
-  /// commit future resolves, so after `wait_for_idle()` this is a barrier
-  /// for every batch committed so far. See [`CommittedWatch::delivered`].
   pub fn delivered(&self) -> impl Future<Output = ()> + Send + 'static {
     self.watch.delivered()
   }
 
-  /// Settles when the stream terminates.
   pub fn closed(&self) -> impl Future<Output = WatchEnd> + Send + 'static {
     self.watch.closed()
   }
@@ -382,9 +331,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Decode committed JSON into its typed form.
 fn decode<T: DeserializeOwned>(json: &JsonValue) -> T {
-  // Built-in documents and their parts were validated when committed.
   from_json(json).expect("committed built-in documents decode")
 }
 
@@ -392,7 +339,6 @@ fn get<'a>(value: Option<&'a JsonValue>, key: &str) -> Option<&'a JsonValue> {
   value.and_then(|value| value.get(key))
 }
 
-/// JS `===` of two possibly absent values.
 fn same(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
   match (left, right) {
     (Some(left), Some(right)) => left.strict_equals(right),
@@ -401,7 +347,6 @@ fn same(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
   }
 }
 
-/// The typed parts of a view the events read.
 struct Parts<'a> {
   live: Option<&'a JsonValue>,
   inbox: Option<&'a JsonValue>,
@@ -443,7 +388,6 @@ impl<'a> Parts<'a> {
   }
 }
 
-/// The mutable progress fields shared by model-issued and nested slots.
 struct ProgressFields<'a> {
   output: &'a mut Option<String>,
   dropped_bytes: &'a mut Option<u64>,
@@ -452,7 +396,6 @@ struct ProgressFields<'a> {
   diagnostics: &'a mut Option<Vec<ToolDiagnostic>>,
 }
 
-/// A slot that can receive the progress of its running call.
 trait ProgressSlot {
   fn task_id(&self) -> Option<TaskId>;
   fn status(&self) -> ToolSlotStatus;
@@ -499,7 +442,6 @@ impl ProgressSlot for NestedToolSlot {
   }
 }
 
-/// Overlay the last published progress on every running slot that has one.
 fn overlay_progress<Slot: ProgressSlot>(
   slots: &mut [Slot],
   progress: &HashMap<TaskId, SlotProgress>,
@@ -525,8 +467,6 @@ fn overlay_progress<Slot: ProgressSlot>(
   }
 }
 
-/// The view's snapshot, with the last published progress of each running
-/// call in its slot.
 fn snapshot_of(current: &Current) -> SnapshotEvent {
   let parts = Parts::of(&current.view);
   let mut tools: Vec<ToolSlot> = parts.live("tools").map_or_default(decode);
@@ -548,7 +488,6 @@ fn snapshot_of(current: &Current) -> SnapshotEvent {
   }
 }
 
-/// The running slot of call `task_id` in `view`, model-issued or nested.
 fn running_slot(view: &ConversationView, task_id: TaskId) -> Option<&JsonValue> {
   let parts = Parts::of(view);
   parts.slots().iter().chain(parts.nested()).find(|slot| {
@@ -569,24 +508,17 @@ fn queued(inbox: Option<&JsonValue>) -> Vec<QueuedItem> {
     .collect()
 }
 
-/// What an events observer shows: the newest view, and the last published
-/// progress of its running calls.
 struct Current {
   view: ConversationView,
   progress: HashMap<TaskId, SlotProgress>,
 }
 
-/// The view observer translating each publication into one batch, and
-/// each published progress of a running call into one batch.
 #[derive(Clone)]
 struct EventsObserver {
   conversation_id: ConversationId,
   watch: CommittedWatch<AgentEventBatch>,
   current: Arc<Mutex<Current>>,
-  /// Held while a batch is decided and handed to the watch, so a call's
-  /// progress never follows its end.
   order: Arc<Mutex<()>>,
-  /// Generations whose held outcome already ended their turn.
   held: Arc<Mutex<HashSet<TaskId>>>,
   snapshot: SnapshotEvent,
 }
@@ -631,13 +563,6 @@ impl ViewObserver<ConversationView> for EventsObserver {
   }
 }
 
-/// Experimental: attach to one conversation's agent events (spec §9.4). The
-/// snapshot and the registration for later commits are captured atomically
-/// on the Session line; overflow replaces undelivered batches with one
-/// snapshot. A running call's progress comes from the live board: the
-/// snapshot holds what each running call published last, and every later
-/// publication is one `tool_execution_update` batch, never after the
-/// call's end.
 #[must_use = "the stream is attached only when the future runs"]
 pub fn watch_events(
   harness: &Harness,
@@ -655,7 +580,6 @@ pub fn watch_events(
     conversation_id,
     Box::new(move |initial, release, storage: Arc<dyn Storage>| {
       async move {
-        // Generations whose held outcome already ended their turn, read on the line with the snapshot.
         let query = TaskQuery {
           conversation_id: Some(conversation_id),
           kind: Some(GENERATION_KIND.to_owned()),
@@ -673,7 +597,6 @@ pub fn watch_events(
           view: initial,
           progress: HashMap::new(),
         }));
-        // Batches are the watch's values; an overflow delivers a snapshot of the newest view instead.
         let replace_current = Arc::clone(&current);
         let stop: Arc<Mutex<Option<StopWatch>>> = Arc::default();
         let stop_on_release = Arc::clone(&stop);
@@ -717,7 +640,6 @@ pub fn watch_events(
         *lock(&stop) = Some(stop_watch);
         let snapshot = {
           let mut current = lock(&current);
-          // A publication since the watch began is newer than what the watch found.
           for (task_id, progress) in published {
             current.progress.entry(task_id).or_insert(progress);
           }
@@ -739,7 +661,6 @@ pub fn watch_events(
   let signal = cx.abort_signal();
   async move {
     let (observer, _detach) = attached.await?;
-    // Like a watch, the acquisition context governs the stream's lifetime.
     observer.watch.bind_cancellation(signal.as_ref())?;
     Ok(AgentEventStream {
       snapshot: observer.snapshot,
@@ -749,7 +670,6 @@ pub fn watch_events(
   .boxed()
 }
 
-/// The tool result for `call_id` among `entries`.
 fn result_of<'a>(entries: &[&'a Arc<EntryRecord>], call_id: &str) -> Option<&'a Arc<EntryRecord>> {
   entries.iter().copied().find(|entry| {
     matches!(
@@ -779,7 +699,6 @@ fn call_id(slot: &JsonValue) -> &str {
   str_at(slot, "callId")
 }
 
-/// The identifying fields of a slot's tool events, model-issued or nested.
 fn call_of(slot: &JsonValue) -> ToolEventCall {
   ToolEventCall {
     tool_call_id: call_id(slot).to_owned(),
@@ -803,7 +722,6 @@ impl ProgressChange {
   }
 }
 
-/// One `tool_execution_end` of a model-issued call before its entry is placed.
 struct ToolEnd<'a> {
   slot: &'a JsonValue,
   entry: Option<&'a Arc<EntryRecord>>,
@@ -819,8 +737,6 @@ impl ToolEnd<'_> {
   }
 }
 
-/// A pending or running slot ends when done or removed. A slot created
-/// done follows those ends. Both iterators are in delivery order.
 fn ending_slots<'a>(
   existing: impl Iterator<Item = (&'a JsonValue, Option<&'a JsonValue>)>,
   added: impl Iterator<Item = &'a JsonValue>,
@@ -832,7 +748,6 @@ fn ending_slots<'a>(
     .chain(added.filter(move |slot| done(slot)))
 }
 
-/// Every event one publication causes, in the order of spec §9.4.
 #[expect(
   clippy::too_many_lines,
   reason = "one-to-one port of the TS translation, whose order is the spec's"
@@ -846,10 +761,8 @@ fn translate(
   held: &mut HashSet<TaskId>,
 ) -> Vec<AgentEvent> {
   let mut entries: Vec<&Arc<EntryRecord>> = Vec::new();
-  // Insertion-ordered, as a JS Map: a later record replaces an earlier one in place.
   let mut tasks: IndexMap<TaskId, &AnyTaskRecord> = IndexMap::new();
   let mut submissions: Vec<&SubmissionRecord> = Vec::new();
-  // Nested results this commit stored, by nested task ID; read now, since the caller's documents may retire next.
   let mut nested_results: HashMap<&str, NestedToolExecutionResult> = HashMap::new();
   for change in &publication.changes {
     match change {
@@ -882,13 +795,11 @@ fn translate(
   if view_ops.is_empty() && entries.is_empty() && tasks.is_empty() && submissions.is_empty() {
     return Vec::new();
   }
-  // Entries are appended in ID order; submission records are published in the order the commit first touched them.
   submissions.sort_by_key(|record| record.id);
   let was = Parts::of(before);
   let now = Parts::of(after);
   let mut events: Vec<AgentEvent> = Vec::new();
 
-  // Progress: tool starts, the in-flight message, tool updates, retry and deferred state.
   let slots_before: IndexMap<_, _> = was
     .slots()
     .iter()
@@ -909,7 +820,6 @@ fn translate(
     if !is_status(Some(slot), "running") || is_status(previous, "running") {
       continue;
     }
-    // A nested slot carries the arguments the call runs with; a model-issued call's are in its intent checkpoint.
     let args = if nested_call {
       slot["arguments"].clone()
     } else {
@@ -999,7 +909,6 @@ fn translate(
         let id = slot.get("entry").and_then(decode::<Option<EntryId>>);
         entries.iter().copied().find(|entry| Some(entry.id) == id)
       } else {
-        // A slot whose run ended in this commit may have had its result appended with it, as for unstarted calls.
         result_of(&entries, call_id(slot))
       };
       ToolEnd { slot, entry }
@@ -1023,7 +932,6 @@ fn translate(
     });
   }
 
-  // Entries in append order; a tool's end directly precedes its result's message, as in the coding agent.
   let mut started_partial = partial_before;
   for entry in &entries {
     events.extend(
@@ -1038,7 +946,6 @@ fn translate(
       });
       continue;
     };
-    // A streamed answer already started with its first partial.
     let streamed = matches!(message, Message::Assistant(_)) && started_partial.take().is_some();
     if !streamed {
       events.push(AgentEvent::MessageStart {
@@ -1049,7 +956,6 @@ fn translate(
       entry: Arc::clone(entry),
     });
   }
-  // Ends without a result entry: a faulted or orphaned tool, or one whose run ended.
   events.extend(
     tool_ends
       .iter()
@@ -1057,7 +963,6 @@ fn translate(
       .map(ToolEnd::event),
   );
 
-  // Compaction ends, task failures, then turn and run ends.
   let compactions_before = was.compactions();
   let compactions = now.compactions();
   let has_compaction = |list: &[JsonValue], task_id: &JsonValue| {
@@ -1114,7 +1019,6 @@ fn translate(
     }
   }
 
-  // Submissions, document state, then what began.
   events.extend(submissions.iter().map(|record| AgentEvent::Submission {
     record: (*record).clone(),
   }));
@@ -1123,7 +1027,6 @@ fn translate(
       items: queued(now.inbox),
     });
   }
-  // A retired document reads as its initial value, as in a snapshot.
   if !same(now.agent, was.agent) {
     events.push(AgentEvent::AgentChanged {
       agent: now.agent.map_or_default(decode),
@@ -1161,7 +1064,6 @@ fn translate(
   events
 }
 
-/// `["docs", "pi.live", "generation", "message"]`.
 fn partial_path() -> [Seg; 4] {
   [
     Seg::from("docs"),
@@ -1175,8 +1077,6 @@ fn is_key(segment: Option<&Seg>, key: &str) -> bool {
   matches!(segment, Some(Seg::Key(other)) if &**other == key)
 }
 
-/// Translate the view operations on the in-flight message into message
-/// changes (spec §9.4).
 fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageChange> {
   let whole_message = || {
     vec![MessageChange::Message {
@@ -1185,13 +1085,10 @@ fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageCh
   };
   let partial_path = partial_path();
   let mut changes = Vec::new();
-  // A block sent whole already holds every later change to it in this batch.
   let mut whole: HashSet<usize> = HashSet::new();
   for op in view_ops {
-    // View operations never replace the root.
     let path = op.path();
     if !path.starts_with(&partial_path) {
-      // The whole message or generation was replaced.
       if partial_path.starts_with(path) {
         return whole_message();
       }
@@ -1265,7 +1162,6 @@ fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageCh
       | Op::Move(..) => {
         whole.insert(content_index);
         let Some(block) = message.content.get(content_index) else {
-          // The block no longer exists in this revision: the whole message carries the batch.
           return whole_message();
         };
         changes.push(MessageChange::Block {
@@ -1278,14 +1174,10 @@ fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageCh
   changes
 }
 
-/// Nested slots by task ID, in list order.
 fn nested_by_task(list: &[JsonValue]) -> IndexMap<TaskId, &JsonValue> {
   list.iter().map(|slot| (nested_task(slot), slot)).collect()
 }
 
-/// Output, details, and diagnostics changes of a running slot at `at` in
-/// `pi.live` (`tools` or `nestedTools`, and its index), from the view
-/// operations on it.
 fn tool_update(
   view_ops: &[Op],
   (list, index): (&'static str, usize),
@@ -1330,7 +1222,6 @@ fn tool_update(
   } else {
     None
   };
-  // A safe replay clears a running slot's progress: removed details send `null`, removed diagnostics `[]`.
   let details = (!same(slot.get("details"), previous.get("details")))
     .then(|| slot.get("details").cloned().unwrap_or(JsonValue::Null));
   let diagnostics = (!same(slot.get("diagnostics"), previous.get("diagnostics")))

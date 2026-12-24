@@ -1,21 +1,9 @@
 use super::KernelPythonSkill;
 
-/// Line the runtime bootstrap prints (once, after the skill import loop) when
-/// one or more pre-imported Python skills failed to import. The host scans
-/// the bootstrap cell's stdout for this marker so unavailable skills reach
-/// the model instead of failing only on first call.
 pub const PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER: &str = "__EUKHE_PYTHON_SKILL_IMPORT_ERRORS__";
 
-/// Failed skill imports reported by a bootstrap cell: `(import name, import
-/// error)` pairs in import order (TS `UnavailablePythonSkills =
-/// Record<string, string>`; the marker's JSON preserves insertion order,
-/// which the notice keeps).
 pub type UnavailablePythonSkills = Vec<(String, String)>;
 
-/// Extract the unavailable-skill report a bootstrap cell printed, or
-/// `None` when it printed none: the marker must be followed by a JSON
-/// object of `{import name: error}` with at least one non-empty string
-/// value (TS `parseUnavailablePythonSkills`).
 #[must_use]
 pub fn parse_unavailable_python_skills(stdout: &str) -> Option<UnavailablePythonSkills> {
   let at = stdout.find(PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER)?;
@@ -128,14 +116,6 @@ except Exception as _eukhe_rlm_error:
 _EUKHE_BOOTSTRAP_NAMES = frozenset({"budget"})
 "#;
 
-/// The code the session injects right after kernel start/restore: binds the
-/// `rlm`, `bash`, `budget`, and MCP surfaces, imports every Python skill (wrapping
-/// callable ones, replacing broken imports with a stub that raises, and
-/// recording the skill names in `_EUKHE_BOOTSTRAP_NAMES`, which the runtime's
-/// snapshot never saves: the bootstrap re-creates them on every start), and —
-/// when any import failed — ends by printing
-/// [`PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER`] plus the errors as JSON so
-/// the host can tell the model, matching the TS `buildRlmBootstrapCode`.
 #[must_use]
 pub fn build_rlm_bootstrap_code(python_skills: &[KernelPythonSkill]) -> String {
   let base_code = format!("{RLM_BOOTSTRAP_HEADER_CODE}\n\n{RLM_BOOTSTRAP_RUNTIME_CODE}");
@@ -259,9 +239,6 @@ mod tests {
     assert!(code.contains("_EukheUnavailableSkill"));
   }
 
-  /// The TS #2381 parser table: marker+JSON, noise-prefixed marker,
-  /// no marker, non-JSON payload, and the empty dict all land where the
-  /// host-side report decides notice vs silence.
   #[test]
   fn parse_unavailable_python_skills_table() {
     let cases: Vec<(String, Option<UnavailablePythonSkills>)> = vec![
@@ -296,8 +273,6 @@ mod tests {
 
   #[test]
   fn parse_unavailable_python_skills_drops_non_string_and_empty_values() {
-    // Non-string values and empty messages drop (TS keeps only
-    // non-empty string entries); ordering follows the marker's JSON.
     let stdout = format!(
             "{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"edit\":\"boom\",\"null_skill\":null,\"list_skill\":[1],\"empty_skill\":\"\",\"lookup\":\"No module named 'lookup'\"}}"
         );
@@ -308,7 +283,6 @@ mod tests {
         ("lookup".into(), "No module named 'lookup'".into()),
       ])
     );
-    // A report whose every value drops stays silent.
     let stdout = format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"empty_skill\":\"\"}}");
     assert_eq!(parse_unavailable_python_skills(&stdout), None);
   }

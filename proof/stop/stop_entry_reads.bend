@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_entry_reads
-#
-# PROOF: a spelled request that fits reads back, the rest untouched (LAStop.stb.req).
-
 import Base
 import ../../laws/stop/entry.bend as StopEntry
 import ./base.bend as LAStop

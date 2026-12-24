@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW failover_visits_once
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

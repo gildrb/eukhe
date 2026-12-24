@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/waits
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ./isz.bend as LAAdmissionIsz
@@ -40,7 +38,6 @@ def aw.wait_pre_on(l: Ad.Lim, t: List<&2, Ad.Tk>, w: Nat) -> {Admission.adm_wait
     case Ad.Cap{p}:
       aw.wait_pre(t, w)
 
-# a grant never makes a ticket wait
 def aw.wait_mark(t: List<&2, Ad.Tk>, +c: Ad.Cls, +w: Nat, e: {Admission.adm_waits_ia(Ad.get(Ad.mark(c, t), w)) == True{} : Bool}) -> {Admission.adm_waits_ia(Ad.get(t, w)) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -114,7 +111,6 @@ def aw.pot_grant(+n: Nat, +d: Maybe<&2, Ad.Cls>, +l: Ad.Lim, +t: List<&2, Ad.Tk>
       +t2 = Ad.mark(Ad.Bg{}, t)
       Equal.trans(Nat, AT.pot(Ad.grant.go(f, Ad.pick(l, t2), l, t2), w), AT.pot(t2, w), AT.pot(t, w), aw.pot_grant(f, Ad.pick(l, t2), l, t2, w, e), LAAdmissionPot.aw.pot_mark_bg(t, w))
 
-# a new interactive request waits behind w
 def aw.st_ia(+l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>, +w: Nat, +ws: {Admission.adm_waits_ia(Ad.get(ts, w)) == True{} : Bool}) -> {Ad.le(AT.pot(Ad.admit.ia(l, q, ts), w), AT.pot(ts, w)) == True{} : Bool}:
   +hi = Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts)
   +wi = Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)

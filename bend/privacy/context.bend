@@ -1,18 +1,8 @@
-# privacy/context: whether the line before a candidate position of the
-# outbound scrubber reads as a version's context (an IPv4 there is a
-# version: bend/privacy/ip.bend). The line before it, blanks dropped, ends
-# with a requirement operator (`==` `>=` `<=` `~=` `!=` `^` `~`), or,
-# quotes, `=`, `:`, `(`, `<`, `>`, `[`, `,` dropped too, its last word
-# (ASCII letters, digits, `_`) holds `version` or is `ver`, `v`, `release`
-# or `tag`, in any case. laws/privacy/ip.bend pins it.
-
 import Base
 
-# lo <= x <= hi
 def in(+x: U32, lo: U32, hi: U32) -> Bool:
   Bool.and(U32.is_ge(x, lo), U32.is_le(x, hi))
 
-# a char of the line before a position, by what the context asks of it
 type VSym is Data:
   Bl{}
   Eq{}
@@ -33,9 +23,6 @@ def VSym.when(hit: Bool, y: VSym, miss: VSym) -> VSym:
     case False{}:
       miss
 
-# Bl: space, tab; Eq Gt Lt Ti Ba Ca: `=` `>` `<` `~` `!` `^`; Pu: `"` `'`
-# `:` `(` `[` `,`; Wc: an ASCII letter (lowercase), digit or `_`; Nl: a
-# newline; Ot: the rest
 def VSym.of(c: Char) -> VSym:
   match c:
     case Chr{+x}:
@@ -48,7 +35,6 @@ def VSym.list(s: String) -> List<&2, VSym>:
     case SCon{c, t}:
       VSym.of(c) <> VSym.list(t)
 
-# the line before the position, last char first: up to its first newline
 def line(vs: List<&2, VSym>) -> List<&2, VSym>:
   match vs:
     case Nil{}:
@@ -78,7 +64,6 @@ def line(vs: List<&2, VSym>) -> List<&2, VSym>:
         case Ot{}:
           Ot{} <> line(t)
 
-# without its trailing blanks (the line is last char first)
 def blanks(vs: List<&2, VSym>) -> List<&2, VSym>:
   match vs:
     case Nil{}:
@@ -108,8 +93,6 @@ def blanks(vs: List<&2, VSym>) -> List<&2, VSym>:
         case Ot{}:
           Ot{} <> t
 
-# the line ends with `==` `>=` `<=` `~=` `!=` (last char first: `=` and
-# one of `=` `>` `<` `~` `!`), `^` or `~`
 def op.eq(vs: List<&2, VSym>) -> Bool:
   match vs:
     case Nil{}:
@@ -168,7 +151,6 @@ def op(vs: List<&2, VSym>) -> Bool:
         case Ot{}:
           False{}
 
-# without its trailing blanks, quotes, `=`, `:`, `(`, `<`, `>`, `[`, `,`
 def punct(vs: List<&2, VSym>) -> List<&2, VSym>:
   match vs:
     case Nil{}:
@@ -198,7 +180,6 @@ def punct(vs: List<&2, VSym>) -> List<&2, VSym>:
         case Ot{}:
           Ot{} <> t
 
-# its last word, lowercase, last char first
 def word(vs: List<&2, VSym>) -> String:
   match vs:
     case Nil{}:
@@ -228,7 +209,6 @@ def word(vs: List<&2, VSym>) -> String:
         case Ot{}:
           SNil{}
 
-# k is a prefix of w
 def starts(k: String, w: String) -> Bool:
   match k:
     case SNil{}:
@@ -240,7 +220,6 @@ def starts(k: String, w: String) -> Bool:
         case SCon{b, wt}:
           Bool.and(Char.is_eq(a, b), starts(kt, wt))
 
-# k is in w
 def holds(w: String, +k: String) -> Bool:
   match w:
     case SNil{}:
@@ -248,14 +227,11 @@ def holds(w: String, +k: String) -> Bool:
     case SCon{+c, +t}:
       Bool.or(starts(k, SCon{c, t}), holds(t, k))
 
-# a version word, last char first: holds `version`, or is `ver`, `v`,
-# `release` or `tag`
 def vword(+w: String) -> Bool:
   Bool.or(holds(w, "noisrev"), Bool.or(String.eq(w, "rev"), Bool.or(String.eq(w, "v"), Bool.or(String.eq(w, "esaeler"), String.eq(w, "gat")))))
 
 def vctx.go(+vs: List<&2, VSym>) -> Bool:
   Bool.or(op(vs), vword(word(punct(vs))))
 
-# the line before the position reads as a version's context
 def vctx(before: String) -> Bool:
   vctx.go(blanks(line(VSym.list(String.reverse(before)))))

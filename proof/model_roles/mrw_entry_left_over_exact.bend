@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW mrw_entry_left_over_exact
-#
-# PROOF: the entry answers the left-over error only for a decoder answer
-# Got{x, r} with r not empty (a table is no error, LME.mee.not_err; a
-# malformed request answers another text); then the input is the spec's
-# spelling of x before r, with x within the wire (LME.mee.rp).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr

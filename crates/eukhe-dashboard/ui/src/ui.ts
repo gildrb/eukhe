@@ -16,15 +16,12 @@ import {
 
 const appear = stylex.keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 
-/** Light passing over the words of a live status, right to left. */
 const sweep = stylex.keyframes({
   from: { backgroundPosition: "100% 0" },
   to: { backgroundPosition: "-100% 0" },
 });
 
-/** Shared styles: text roles, controls, and the one look of every menu and popover. */
 export const ui = stylex.create({
-  /** The one live-status look: the words, with a sweep of light over them (no spinner, no dots). */
   shimmer: {
     color: "transparent",
     backgroundImage: `linear-gradient(90deg, ${colors.tertiary} 0%, ${colors.tertiary} 40%, ${colors.primary} 50%, ${colors.tertiary} 60%, ${colors.tertiary} 100%)`,
@@ -86,11 +83,6 @@ export const ui = stylex.create({
   icon: { display: "block", flexShrink: 0, width: size.icon, height: size.icon },
   iconSmall: { display: "block", flexShrink: 0, width: size.iconSmall, height: size.iconSmall },
 
-  /**
-   * A menu or popover: the page's raised ground, a hairline edge, a soft
-   * shadow, 6px of padding inside a 14px corner so 8px rows sit concentric
-   * (as introspectum.si's logo menu); it fades in.
-   */
   menu: {
     zIndex: layer.popover,
     boxSizing: "border-box",
@@ -111,7 +103,6 @@ export const ui = stylex.create({
     animationDuration: motion.appear,
     animationTimingFunction: "ease-out",
   },
-  /** One choice: the whole row answers the pointer and the arrow keys, on a shade of its own. */
   menuItem: {
     position: "relative",
     display: "flex",

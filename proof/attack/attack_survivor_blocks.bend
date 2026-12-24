@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_survivor_blocks
-#
-# PROOF: a survivor anywhere among the outcomes is seen (LA.am.survived_around), so
-# done is not certified (LA.am.cert_survivor).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

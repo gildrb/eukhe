@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area undo: the backward count of
-# undos (laws/undo.bend sp_live) with k undos to go is the list with k
-# turns dropped; the state after a history; the code's content equality is
-# the spec's; the entry's encoders are the spec's spellings
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/undo.bend as U
@@ -11,14 +6,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/undo.bend as Undo
 
-# Logic
-# -----
-
-
-# Snapshots
-# ---------
-
-# xs with its first k items dropped
 def unb.drop(k: Nat, xs: List<&2, Nat>) -> List<&2, Nat>:
   match k:
     case 0n:
@@ -37,7 +24,6 @@ def unb.drop_nil(k: Nat) -> {unb.drop(k, Nil{}) == Nil{} : List<&2, Nat>}:
     case 1n+j:
       {==}
 
-# dropping 1 + k is dropping 1, then k
 def unb.drop_succ(xs: List<&2, Nat>, +k: Nat) -> {unb.drop(1n+k, xs) == unb.drop(k, unb.drop(1n, xs)) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -45,8 +31,6 @@ def unb.drop_succ(xs: List<&2, Nat>, +k: Nat) -> {unb.drop(1n+k, xs) == unb.drop
     case Con{x, t}:
       {==}
 
-# the backward count with k undos still to take back a turn drops k of
-# the turns the count with none keeps
 def unb.live_drop(h: List<&2, U.Ev>, +k: Nat) -> {Undo.sp_live(h, k) == unb.drop(k, Undo.sp_live(h, 0n)) : List<&2, Nat>}:
   match h:
     case Nil{}:
@@ -68,7 +52,6 @@ def unb.live_drop(h: List<&2, U.Ev>, +k: Nat) -> {Undo.sp_live(h, k) == unb.drop
         case U.Diff{s}:
           unb.live_drop(older, k)
 
-# the state after one more event, from the spec's state
 def unb.step_turn(+live: List<&2, Nat>, m: Maybe<&2, Nat>, +t: Nat) -> {Undo.sp_state(U.step(U.St{live, m}, U.TurnStart{t})) == U.St{t <> live, Undo.sp_first.of(m, U.TurnStart{t})} : U.St}:
   match m:
     case None{}:
@@ -106,7 +89,6 @@ def unb.step_diff(+live: List<&2, Nat>, +m: Maybe<&2, Nat>, s: U.Scope) -> {Undo
         case U.All{}:
           {==}
 
-# R1: the state after every history
 def unb.state(h: List<&2, U.Ev>) -> {Undo.sp_replay(h) == U.St{Undo.sp_live(h, 0n), Undo.sp_first(h)} : U.St}:
   match h:
     case Nil{}:
@@ -129,9 +111,6 @@ def unb.state(h: List<&2, U.Ev>) -> {Undo.sp_replay(h) == U.St{Undo.sp_live(h, 0
           +f = Undo.sp_first(older)
           %Equal.sym(U.St, Undo.sp_replay(older), U.St{l, f}, unb.state(older)) : {Undo.sp_state(U.step(_, U.Diff{s})) == U.St{l, Undo.sp_first.of(f, U.Diff{s})} : U.St}
           unb.step_diff(l, f, s)
-
-# Rows
-# ----
 
 def unb.nat_eq(a: Nat, b: Nat) -> {Nat.is_eq(a, b) == Undo.sp_nat_eq(a, b) : Bool}:
   match a b:
@@ -156,10 +135,6 @@ def unb.nat_eq_true(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a
       %unb.nat_eq_true(x, y, e) : {1n+x == 1n+_ : Nat}
       {==}
 
-# Wire
-# ----
-
-# a Nat read as a Maybe spells back as that Nat
 def unb.wm(n: Nat) -> {Undo.sp_w_maybe(FU.maybe_of(n)) == n : Nat}:
   match n:
     case 0n:
@@ -167,7 +142,6 @@ def unb.wm(n: Nat) -> {Undo.sp_w_maybe(FU.maybe_of(n)) == n : Nat}:
     case 1n+t:
       {==}
 
-# a Nat read as an event spells back as that Nat
 def unb.we(n: Nat) -> {Undo.sp_w_ev(FU.ev_of(n)) == n : Nat}:
   match n:
     case 0n:
@@ -179,7 +153,6 @@ def unb.we(n: Nat) -> {Undo.sp_w_ev(FU.ev_of(n)) == n : Nat}:
     case 3n+t:
       {==}
 
-# a Maybe spelled as a Nat reads back
 def unb.mw(m: Maybe<&2, Nat>) -> {FU.maybe_of(Undo.sp_w_maybe(m)) == m : Maybe<&2, Nat>}:
   match m:
     case None{}:
@@ -187,7 +160,6 @@ def unb.mw(m: Maybe<&2, Nat>) -> {FU.maybe_of(Undo.sp_w_maybe(m)) == m : Maybe<&
     case Some{t}:
       {==}
 
-# an event spelled as a Nat reads back
 def unb.ew(e: U.Ev) -> {FU.ev_of(Undo.sp_w_ev(e)) == e : U.Ev}:
   match e:
     case U.Undo{}:
@@ -205,7 +177,6 @@ def unb.under(-s: String, -s1: String, -y: String, -f: String -> String, e: {s =
   %p : {s == f(_) : String}
   e
 
-# rows spelled as Nats read back
 def unb.rows_back(rows: List<&2, U.Row>) -> {FU.rows_of(Undo.sp_flat(rows)) == Some{rows} : Maybe<&2, List<&2, U.Row>>}:
   match rows:
     case Nil{}:
@@ -225,7 +196,6 @@ def unb.rows_back(rows: List<&2, U.Row>) -> {FU.rows_of(Undo.sp_flat(rows)) == S
               %Equal.sym(Maybe<&2, Nat>, FU.maybe_of(Undo.sp_w_maybe(n)), n, unb.mw(n)) : {FU.rows_of.cons(U.Row{b, _, True{}}, Some{t}) == Some{U.Row{b, n, True{}} <> t} : Maybe<&2, List<&2, U.Row>>}
               {==}
 
-# what the rows decoder reads: rows whose spelling is the Nats it read
 def unb.RX(ns: List<&2, Nat>, m: Maybe<&2, List<&2, U.Row>>) -> Type:
   match m:
     case None{}:

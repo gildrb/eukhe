@@ -1,8 +1,6 @@
 use eukhe_daemon::protocol::parse_supervisor_command_line;
 use eukhe_daemon::protocol::KNOWN_COMMAND_TYPES;
 
-/// TS `DAEMON_COMMAND_TYPES`, verbatim and in declaration order
-/// (modes/daemon/daemon-supervisor.ts).
 const TS_DAEMON_COMMAND_TYPES: &[&str] = &[
   "ack_result",
   "list",
@@ -111,10 +109,6 @@ const TS_DAEMON_COMMAND_TYPES: &[&str] = &[
   "shutdown",
 ];
 
-/// Minimal wire fixture per command type: the fields the `eukhe-types`
-/// `DaemonCommand` union requires on the wire (everything else is optional
-/// or captured by the lossless `rest` map). The session selector is `"sess"`
-/// everywhere a command carries one.
 const WIRE_FIXTURES: &[(&str, &str)] = &[
   ("ack_result", r#"{"type": "ack_result", "commandId": "c1"}"#),
   ("list", r#"{"type": "list"}"#),
@@ -627,8 +621,6 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
   ),
 ];
 
-/// The accept list is the TS list, in TS order, followed by the Rust-native
-/// supervisor/worker frames.
 #[test]
 fn known_command_types_match_the_ts_list() {
   assert!(KNOWN_COMMAND_TYPES.len() > TS_DAEMON_COMMAND_TYPES.len());
@@ -638,7 +630,6 @@ fn known_command_types_match_the_ts_list() {
     "accept list must start with the TS list"
   );
   for extra in tail {
-    // Rust-native frames only; a new TS type must extend the TS constant.
     assert!(
       matches!(
         *extra,
@@ -689,15 +680,9 @@ fn known_command_types_match_the_ts_list() {
   }
 }
 
-/// Every fixture parses, keeps its exact wire `type`, and routes by the
-/// session selector it carries (commands with a `activeSessionId` selector
-/// report it; commands without one report none, matching the TS
-/// `findWorkerForClient` gate `!("activeSessionId" in command)`).
 #[test]
 fn every_command_type_parses_and_routes() {
   for (type_name, wire) in WIRE_FIXTURES {
-    // String concat keeps the raw fixture braces intact (a format! call
-    // would treat them as placeholders).
     let line =
       r#"{"type":"command","id":"c1","protocol":{"name":"eukhe.daemon","version":7},"command":"#
         .to_string()
@@ -721,15 +706,12 @@ fn every_command_type_parses_and_routes() {
   }
 }
 
-/// Unknown types keep the TS wire error, not a parse accident.
 #[test]
 fn unknown_type_keeps_the_ts_error_string() {
   let line = r#"{"type":"command","id":"c1","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"not_a_command"}}"#;
   let error = parse_supervisor_command_line(line).unwrap_err();
   assert_eq!(error.to_string(), "Unknown daemon command: not_a_command");
 
-  // A known type with a malformed body is a malformed command, not
-  // unknown (the TS second-pass error class).
   let line = r#"{"type":"command","id":"c2","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"kill"}}"#;
   let error = parse_supervisor_command_line(line).unwrap_err();
   assert_eq!(

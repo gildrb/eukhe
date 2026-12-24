@@ -12,9 +12,6 @@ const LEVELS: [ResolvedGoogleThinkingLevel; 4] = [
   ResolvedGoogleThinkingLevel::High,
 ];
 
-/// The old format rule: Gemini 3 Pro/Flash ids (`gemini-3`, an optional
-/// `.<digits>`, then `-pro` or `-flash`), the two `-latest` aliases and
-/// Gemma 4 (`gemma4`, `gemma-4`) take `thinkingLevel`.
 fn old_uses_level(model: &Model) -> bool {
   let id = model.id.to_lowercase();
   let gemini_3 = id.match_indices("gemini-3").any(|(at, head)| {
@@ -35,7 +32,6 @@ fn old_uses_level(model: &Model) -> bool {
     || id.contains("gemma-4")
 }
 
-/// The old `[minimal, low, medium, high]` table entry of `level`.
 const fn entry(budgets: [i64; 4], level: ResolvedGoogleThinkingLevel) -> i64 {
   match level {
     ResolvedGoogleThinkingLevel::Minimal => budgets[0],
@@ -45,12 +41,8 @@ const fn entry(budgets: [i64; 4], level: ResolvedGoogleThinkingLevel) -> i64 {
   }
 }
 
-/// The default ladder: the budgets sent for a Google budget
-/// model with no Gemini 2.5 table (deep research, Gemini before 2.5 such
-/// as `gemini-2.5-computer-use`'s legacy line, the `-latest` aliases).
 const LADDER: [i64; 4] = [1024, 2048, 8192, 16384];
 
-/// Whether `model` takes the default ladder (no Gemini 2.5 table).
 fn takes_the_ladder(model: &Model) -> bool {
   let id = model.id.to_lowercase();
   id.starts_with("deep-research-")
@@ -59,8 +51,6 @@ fn takes_the_ladder(model: &Model) -> bool {
     || old_gemini_major(model).is_some_and(|major| major < 3)
 }
 
-/// The Gemini API budget rule (no custom budgets): the old 2.5 tables,
-/// the default ladder for the other budget models.
 fn old_generative_ai_budget(model: &Model, level: ResolvedGoogleThinkingLevel) -> i64 {
   let budgets: [i64; 4] = if model.id.contains("2.5-pro") {
     [128, 2048, 8192, 32768]
@@ -76,7 +66,6 @@ fn old_generative_ai_budget(model: &Model, level: ResolvedGoogleThinkingLevel) -
   entry(budgets, level)
 }
 
-/// The old Vertex budget rule (no custom budgets): no flash-lite table.
 fn old_vertex_budget(model: &Model, level: ResolvedGoogleThinkingLevel) -> i64 {
   let budgets: [i64; 4] = if model.id.contains("2.5-pro") {
     [128, 2048, 8192, 32768]
@@ -208,8 +197,6 @@ fn vertex_flash_lite_takes_the_flash_lite_minimum() {
       )
     })
     .collect();
-  // The old Vertex copy had no flash-lite table: flash-lite took the
-  // flash minimum (128) where the model accepts 512 at least.
   let lite: Vec<(String, i64, i64)> = catalog
     .iter()
     .chain(&crafted)
@@ -239,8 +226,6 @@ fn a_custom_budget_stays_inside_the_range_of_the_model() {
   );
 }
 
-/// The old `Number.parseInt` of the leading `gemini[-live]-<digits>`
-/// (`gemini-live-` or `gemini-`, then a run of ASCII digits).
 fn old_gemini_major(model: &Model) -> Option<u64> {
   let lowered = model.id.to_lowercase();
   let digits = ["gemini-live-", "gemini-"].into_iter().find_map(|head| {
@@ -251,21 +236,16 @@ fn old_gemini_major(model: &Model) -> Option<u64> {
   Some(digits.parse::<u64>().unwrap_or(u64::MAX))
 }
 
-/// The old id rule of the tool-call id: Claude, gpt-oss, Gemini 3 and later.
 fn old_tool_call_id(model: &Model) -> bool {
   model.id.starts_with("claude-")
     || model.id.starts_with("gpt-oss-")
     || old_gemini_major(model).is_some_and(|major| major >= 3)
 }
 
-/// The old multimodal function response rule: every model but Gemini < 3.
 fn old_multimodal(model: &Model) -> bool {
   old_gemini_major(model).is_none_or(|major| major >= 3)
 }
 
-/// Every Google model of the compiled catalog and crafted ids: the
-/// rulebook's `google_tool_call_ids` and
-/// `google_multimodal_function_response` answer as the old id rules did.
 #[test]
 fn the_tool_call_id_and_image_routing_are_the_rulebook_answers_of_the_old_rules() {
   let catalog = catalog();

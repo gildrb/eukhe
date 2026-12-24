@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW infer_force_after_exact
-# A miss on attempt i retries when i < r, which is 1 + i <= r.
-
 import Base
 import ../../bend/infer_force.bend as M
 import ../../laws/infer_force.bend as InferForce

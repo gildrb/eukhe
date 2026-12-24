@@ -3,16 +3,12 @@ use eukhe_theme::ThemeSources;
 use crate::client_settings::ClientSettings;
 use crate::theme::{detect_color_mode, ColorMode, Theme};
 
-/// A resolved theme and the problems met on the way.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedTheme {
   pub theme: Theme,
-  /// One line per problem, the requested theme's failure first.
   pub warnings: Vec<String>,
 }
 
-/// Resolve `name` through `sources` (empty: the default theme; a missing
-/// or invalid theme: the default theme and a warning) for `mode`.
 #[must_use]
 pub fn resolve_theme(sources: &ThemeSources, name: &str, mode: ColorMode) -> ResolvedTheme {
   let resolved = sources.resolve(name, crate::theme_rules::THEME_RULES);
@@ -22,9 +18,6 @@ pub fn resolve_theme(sources: &ThemeSources, name: &str, mode: ColorMode) -> Res
   }
 }
 
-/// The theme a client surface mounts: resolved through the settings
-/// seam's sources (its warnings also go to the agent log), or through the
-/// builtins alone when the surface runs without a seam.
 #[must_use]
 pub fn load_client_theme(settings: Option<&dyn ClientSettings>, name: &str) -> ResolvedTheme {
   let mode = detect_color_mode();
@@ -46,9 +39,6 @@ mod tests {
   const DUSK_APPLE: &str = include_str!("../../eukhe-theme/tests/fixtures/dusk-apple-theme.json");
   const MODE: ColorMode = ColorMode::TrueColor;
 
-  /// The omp/pi theme file (`$schema`, vars, an `export` section)
-  /// renders its var-resolved colors; the refinement pair it leaves out
-  /// comes from the dark builtin (its background is dark).
   #[test]
   fn a_custom_theme_renders_its_colors() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -62,7 +52,6 @@ mod tests {
       MODE,
     );
     assert_eq!(resolved.warnings, Vec::<String>::new());
-    // The same colors written as hex in a theme file of their own.
     let written = crate::theme::theme_with_colors(
       &serde_json::json!({
           "muted": "#d9d0c6",
@@ -85,8 +74,6 @@ mod tests {
     );
   }
 
-  /// Without the registration (`--no-themes` drops the resource
-  /// themes), a theme only a registered path provides is not found.
   #[test]
   fn an_unregistered_theme_falls_back_to_the_default() {
     assert_eq!(

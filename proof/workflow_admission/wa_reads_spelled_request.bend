@@ -1,5 +1,3 @@
-# eukhe: proof that the no-pool request grammar reads back exactly.
-
 import Base
 import ../../laws/workflow_admission.bend as Laws
 import ./base.bend as P

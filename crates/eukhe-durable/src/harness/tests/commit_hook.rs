@@ -7,12 +7,9 @@ use futures::FutureExt;
 use crate::errors::StorageError;
 use crate::types::{Seq, Storage, StorageWrite};
 
-/// Runs before each commit reaches the inner storage, with its writes; an
-/// error fails the commit without storing it.
 pub(crate) type CommitHook =
   Arc<dyn Fn(&[StorageWrite]) -> BoxFuture<'static, Result<(), StorageError>> + Send + Sync>;
 
-/// Storage whose commits await [`CommitHook`] first.
 pub(crate) struct CommitHooked {
   inner: Arc<dyn Storage>,
   hook: CommitHook,

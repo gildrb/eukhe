@@ -9,10 +9,8 @@ use eukhe_types::incident::{
 };
 use std::path::{Path, PathBuf};
 
-/// TS `DEFAULT_WINDOW_MS`: the default `--since` is 24 hours ago.
 const DEFAULT_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// The parsed `incident` arguments (TS `IncidentCommandOptions`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IncidentCommandOptions {
   pub(crate) since: Option<String>,
@@ -20,8 +18,6 @@ pub(crate) struct IncidentCommandOptions {
   pub(crate) session: Option<String>,
 }
 
-/// A usage error carrying the operator-facing message (TS
-/// `IncidentUsageError`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IncidentUsageError(pub(crate) String);
 
@@ -33,20 +29,13 @@ impl std::fmt::Display for IncidentUsageError {
 
 impl std::error::Error for IncidentUsageError {}
 
-/// The resolved `--since`/`--until` window (TS `IncidentWindow`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IncidentWindow {
   pub(crate) since_ms: i64,
   pub(crate) until_ms: i64,
 }
 
-/// Parse `incident [--since <time>] [--until <time>] [--session <id>]`
-/// arguments (TS `parseIncidentOptions`).
-///
 /// # Errors
-///
-/// Returns [`IncidentUsageError`] for an unknown option, a missing or
-/// empty option value, or a value that is only whitespace.
 pub(crate) fn parse_incident_options(
   args: &[String],
 ) -> Result<IncidentCommandOptions, IncidentUsageError> {
@@ -75,12 +64,7 @@ pub(crate) fn parse_incident_options(
   Ok(options)
 }
 
-/// Resolve `--since`/`--until` (default: last 24h until now) (TS
-/// `resolveIncidentWindow`).
-///
 /// # Errors
-///
-/// Returns [`IncidentUsageError`] for a bad bound or an unordered window.
 pub(crate) fn resolve_incident_window(
   options: &IncidentCommandOptions,
   now_ms: i64,
@@ -101,7 +85,6 @@ pub(crate) fn resolve_incident_window(
   Ok(IncidentWindow { since_ms, until_ms })
 }
 
-/// The logs the incident command reads (TS `IncidentLogSource`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct IncidentLogSource {
   pub(crate) entries: Vec<IncidentLogEntry>,
@@ -110,16 +93,10 @@ pub(crate) struct IncidentLogSource {
   pub(crate) source: String,
 }
 
-/// The agent log directory (`getLogsDir`).
 fn incident_logs_dir() -> PathBuf {
   get_agent_dir().join("logs")
 }
 
-/// Read the daemon logs: agent.jsonl (plus its `.old` rotation) when it
-/// yields entries, otherwise the newest per-daemon log file in the logs
-/// directory (TS `readIncidentLogEntries`). The fallback covers a
-/// missing, empty, or unreadable agent.jsonl and picks only the newest
-/// per-daemon log; rotated per-daemon generations are not included.
 pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
   let logs_dir = incident_logs_dir();
   let agent_log_path = logs_dir.join("agent.jsonl");
@@ -142,8 +119,6 @@ pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
     .unwrap_or(structured)
 }
 
-/// Scan every non-empty line of the files; unreadable files are skipped
-/// whole (TS `scanIncidentLogFiles`).
 fn scan_incident_log_files(
   files: &[PathBuf],
   parse: impl Fn(&str) -> Option<IncidentLogEntry>,
@@ -172,10 +147,6 @@ fn scan_incident_log_files(
   }
 }
 
-/// The newest per-daemon log file in the logs directory (TS
-/// `newestDaemonLogPath`), skipping non-file entries: a directory whose
-/// name matches the log pattern would otherwise be picked as the
-/// fallback and hide older valid daemon logs.
 fn newest_daemon_log_path(logs_dir: &Path) -> Option<PathBuf> {
   std::fs::read_dir(logs_dir)
     .ok()?
@@ -183,22 +154,16 @@ fn newest_daemon_log_path(logs_dir: &Path) -> Option<PathBuf> {
     .filter(|entry| is_daemon_log_file_name(&entry.file_name().to_string_lossy()))
     .filter_map(|entry| {
       let path = entry.path();
-      // Lost a race with log rotation or permissions; skip the
-      // candidate.
       let stat = std::fs::metadata(&path).ok()?;
       stat
         .is_file()
         .then(|| mtime_ms(&stat).map(|mtime| (path, mtime)))
         .flatten()
     })
-    // As with a stable sort, the first entry wins millisecond ties.
     .min_by_key(|(_, mtime)| std::cmp::Reverse(*mtime))
     .map(|(path, _)| path)
 }
 
-/// `<socket basename>.<hash8>.log` (TS `DAEMON_LOG_FILE_PATTERN`): the
-/// socket basename itself may lack `.sock` for custom sockets, so the hash
-/// suffix carries the match.
 fn is_daemon_log_file_name(name: &str) -> bool {
   let Some(stem) = name.strip_suffix(".log") else {
     return false;
@@ -211,8 +176,6 @@ fn is_daemon_log_file_name(name: &str) -> bool {
   hash.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && bytes[bytes.len() - 9] == b'.'
 }
 
-/// The file's mtime in milliseconds (TS `stat.mtimeMs`); pre-epoch mtimes
-/// sort as negative.
 fn mtime_ms(stat: &std::fs::Metadata) -> Option<i128> {
   let modified = stat.modified().ok()?;
   Some(modified.duration_since(std::time::UNIX_EPOCH).map_or_else(
@@ -221,13 +184,7 @@ fn mtime_ms(stat: &std::fs::Metadata) -> Option<i128> {
   ))
 }
 
-/// The report text for the resolved window, or `None` when no daemon logs
-/// exist under the agent dir at all (TS `runIncident`'s early return).
-///
 /// # Errors
-///
-/// Returns [`IncidentUsageError`] when the caller passed no
-/// pre-resolved window and the options do not resolve to one.
 pub(crate) fn incident_report_text(
   options: &IncidentCommandOptions,
   window: Option<IncidentWindow>,
@@ -256,15 +213,7 @@ pub(crate) fn incident_report_text(
   Ok(report.map(|report| report.text))
 }
 
-/// Entry point for `eukhe incident`; prints the timeline (or the
-/// missing-logs message) to stdout (TS `runIncident`). Callers that
-/// validate the window pass it back so relative `HH:MM` bounds resolve
-/// exactly once instead of again against a later clock reading.
-///
 /// # Errors
-///
-/// Returns [`IncidentUsageError`] when the window must be resolved here
-/// and does not resolve; the message is the operator-facing usage error.
 pub(crate) fn run_incident(
   options: &IncidentCommandOptions,
   window: Option<IncidentWindow>,
@@ -329,7 +278,7 @@ mod tests {
 
   #[test]
   fn resolves_the_default_window_and_rejects_unordered_bounds() {
-    let now_ms = 1_789_597_800_000i64; // 2026-09-16T22:30:00Z
+    let now_ms = 1_789_597_800_000i64;
     let window = resolve_incident_window(&IncidentCommandOptions::default(), now_ms)
       .expect("the default window");
     assert_eq!(
@@ -356,14 +305,11 @@ mod tests {
   fn daemon_log_file_names_match_the_hash_suffix() {
     assert!(is_daemon_log_file_name("daemon.sock.98ed5cb2.log"));
     assert!(is_daemon_log_file_name("old-sock.a1b2c3d4.log"));
-    // A custom socket basename without `.sock`.
     assert!(is_daemon_log_file_name("custom-daemon.a1b2c3d4.log"));
     assert!(!is_daemon_log_file_name("agent.jsonl"));
     assert!(!is_daemon_log_file_name("agent.jsonl.old"));
     assert!(!is_daemon_log_file_name("daemon.sock.log"));
     assert!(!is_daemon_log_file_name("daemon.sock.98ED5CB2.log"));
-    // The TS pattern needs only `.` + 8 hex before `.log`, so a bare
-    // hash-only name matches too.
     assert!(is_daemon_log_file_name(".98ed5cb2.log"));
   }
 }

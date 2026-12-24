@@ -1,7 +1,3 @@
-# eukhe: a lemma the start laws of area autoresearch share: after any
-# history, the code's count of started runs is the number of starts the
-# history had accepted (from the proof of run_conservation)
-
 import Base
 import ../../../bend/autoresearch/state.bend as ArS
 import ../../../laws/autoresearch/model.bend as ArM

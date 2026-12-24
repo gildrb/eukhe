@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_spec
-#
-# PROOF: the bare host is the spec's (mub.bare), so is the localhost test (the same Base calls), and the rest of the check is the spec's stage by stage (mub.refused.at).
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../bend/ffi_mcp_url.bend as FMu

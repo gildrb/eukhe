@@ -47,7 +47,6 @@ use super::zai_coding_cn::zai_coding_cn_provider;
 use crate::models::{create_models, CreateModelsOptions, Models, Provider};
 use crate::models_generated::{CLASSIFIER_MODELS, IMAGE_MODELS, MODELS};
 
-/// One model of one type from a built-in provider's catalog, by model id.
 fn lookup_builtin_model<T: Clone>(
   catalog: &IndexMap<&'static str, &'static IndexMap<String, T>>,
   provider: &str,
@@ -58,7 +57,6 @@ fn lookup_builtin_model<T: Clone>(
     .and_then(|models| models.get(model_id).cloned())
 }
 
-/// Every model of one type in a built-in provider's catalog.
 fn lookup_builtin_models<T: Clone>(
   catalog: &IndexMap<&'static str, &'static IndexMap<String, T>>,
   provider: &str,
@@ -68,50 +66,41 @@ fn lookup_builtin_models<T: Clone>(
     .map_or_default(|models| models.values().cloned().collect())
 }
 
-/// Typed read of one generated built-in chat model.
 #[must_use]
 pub fn get_builtin_model(provider: &str, model_id: &str) -> Option<Model> {
   lookup_builtin_model(&MODELS, provider, model_id)
 }
 
-/// Typed read of one generated built-in image model.
 #[must_use]
 pub fn get_builtin_image_model(provider: &str, model_id: &str) -> Option<ImageModel> {
   lookup_builtin_model(&IMAGE_MODELS, provider, model_id)
 }
 
-/// Typed read of one generated built-in classifier model.
 #[must_use]
 pub fn get_builtin_classifier_model(provider: &str, model_id: &str) -> Option<ClassifierModel> {
   lookup_builtin_model(&CLASSIFIER_MODELS, provider, model_id)
 }
 
-/// Providers present in the generated catalog. Purely dynamic providers
-/// without a static catalog entry are not listed.
 #[must_use]
 pub fn get_builtin_providers() -> Vec<&'static str> {
   MODELS.keys().copied().collect()
 }
 
-/// Generated chat models of a built-in provider (none for unknown ids).
 #[must_use]
 pub fn get_builtin_models(provider: &str) -> Vec<Model> {
   lookup_builtin_models(&MODELS, provider)
 }
 
-/// Generated image models of a built-in provider.
 #[must_use]
 pub fn get_builtin_image_models(provider: &str) -> Vec<ImageModel> {
   lookup_builtin_models(&IMAGE_MODELS, provider)
 }
 
-/// Generated classifier models of a built-in provider.
 #[must_use]
 pub fn get_builtin_classifier_models(provider: &str) -> Vec<ClassifierModel> {
   lookup_builtin_models(&CLASSIFIER_MODELS, provider)
 }
 
-/// Generated models of every type of a built-in provider.
 #[must_use]
 pub fn get_all_builtin_models(provider: &str) -> Vec<AnyModel> {
   let mut models: Vec<AnyModel> = get_builtin_models(provider)
@@ -131,7 +120,6 @@ pub fn get_all_builtin_models(provider: &str) -> Vec<AnyModel> {
   models
 }
 
-/// All built-in providers, freshly constructed.
 #[must_use]
 pub fn builtin_providers() -> Vec<Provider> {
   vec![
@@ -181,7 +169,6 @@ pub fn builtin_providers() -> Vec<Provider> {
   ]
 }
 
-/// A `Models` collection with every built-in provider registered.
 #[must_use]
 pub fn builtin_models(options: CreateModelsOptions) -> Models {
   let models = create_models(options);

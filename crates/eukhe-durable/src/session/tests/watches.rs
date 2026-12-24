@@ -78,7 +78,6 @@ fn error(message: &str) -> Arc<std::io::Error> {
   Arc::new(std::io::Error::other(message.to_owned()))
 }
 
-/// `value?.value ?? -1`.
 fn number(value: &ObservedDocumentValue) -> f64 {
   value
     .as_ref()
@@ -87,7 +86,6 @@ fn number(value: &ObservedDocumentValue) -> f64 {
     .unwrap_or(-1.0)
 }
 
-/// TS `toBe` on `Readonly<State> | null`.
 fn same(left: &ObservedDocumentValue, right: &ObservedDocumentValue) -> bool {
   match (left, right) {
     (Some(left), Some(right)) => Arc::ptr_eq(left, right),
@@ -100,7 +98,6 @@ fn as_json(value: &ObservedDocumentValue) -> JsonValue {
   value.clone().map_or(JsonValue::Null, JsonValue::Object)
 }
 
-/// `[["r", value]]`.
 fn root_replacement(value: &ObservedDocumentValue) -> JsonValue {
   JsonValue::Array(Arc::new(vec![JsonValue::Array(Arc::new(vec![
     JsonValue::from("r"),
@@ -191,8 +188,6 @@ async fn keeps_the_acquisition_revision_until_start_and_delivers_exact_committed
   assert!(same(&watch.value(), &initial));
 
   let inline = Arc::new(AtomicBool::new(true));
-  // Listener assertions are recorded and checked here: a panic inside the
-  // spawned delivery would not fail the test.
   let violations = Arc::new(AtomicUsize::new(0));
   let deliveries: Shared<Vec<(ObservedDocumentValue, Ops)>> = Arc::default();
   {
@@ -617,8 +612,6 @@ async fn supports_idempotent_stop_and_rejects_repeated_or_late_start() {
   started.start(noop()).unwrap();
   let error = started.start(noop()).unwrap_err();
   assert!(error.to_string().contains("already started"), "{error}");
-  // TS `second toBe first` (one shared promise): Rust futures have no
-  // identity, so both stops must settle to the same terminal result.
   let first = started.stop();
   let second = started.stop();
   assert_eq!(second.await, WatchEnd::Stopped);

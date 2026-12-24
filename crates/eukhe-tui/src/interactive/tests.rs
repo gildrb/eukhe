@@ -26,10 +26,6 @@ async fn headless_error_returns_never_touch_the_terminal() {
   );
 }
 
-/// A daemon that never starts ends the run with the start's own error,
-/// and the run never connects to the socket: the start future is the
-/// only gate in front of the connect. A headless run never owned the
-/// terminal, so the error return attempts no restore.
 #[tokio::test]
 async fn a_failed_daemon_start_ends_the_run_with_its_error() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -65,10 +61,6 @@ async fn a_failed_daemon_start_ends_the_run_with_its_error() {
   );
 }
 
-/// TS #2458's shutdown recovery constants: the announced non-update
-/// closing waits the TS reconnect timeout (60s) on the TS fixed poll
-/// (100ms, never doubling) -- not the hiccup loop's window or the
-/// hiccup loop's doubling backoff.
 #[test]
 fn the_shutdown_recovery_uses_the_ts_window_and_poll() {
   let before = tokio::time::Instant::now();
@@ -81,23 +73,17 @@ fn the_shutdown_recovery_uses_the_ts_window_and_poll() {
     "the window is TS #2458's 60s reconnect timeout"
   );
   assert_eq!(state.delay, SHUTDOWN_RECONNECT_RETRY);
-  // The first poll is the TS 100ms cadence off the same arming
-  // instant, inside the same two clock reads.
   assert!(
     state.next_attempt >= before + SHUTDOWN_RECONNECT_RETRY
       && state.next_attempt <= after + SHUTDOWN_RECONNECT_RETRY,
     "the first poll is the TS 100ms cadence"
   );
-  // The fixed poll never doubles.
   let state = state.next_attempt();
   assert_eq!(state.delay, SHUTDOWN_RECONNECT_RETRY);
-  // The hiccup loop doubles: 1s -> 2s.
   let lost = ReconnectLoop::start_lost().next_attempt();
   assert_eq!(lost.delay, Duration::from_secs(2));
 }
 
-/// Only an unexpected loss relaunches the daemon, and only after its
-/// first failed connect; an announced shutdown never does.
 #[test]
 fn a_lost_recovery_relaunches_after_its_first_failed_connect() {
   use super::reconnect::{connect_leg, ConnectLeg};
@@ -192,8 +178,6 @@ fn create_config_binds_a_new_child_to_its_parent() {
   );
 }
 
-/// The launch budget rides a root session's create, never a child's (a
-/// child's budget is carved from its parent's).
 #[test]
 fn create_config_carries_the_budget_of_a_root_session_only() {
   let mut opts = options(ModelSelection::default());
@@ -223,8 +207,6 @@ fn create_config_carries_the_budget_of_a_root_session_only() {
   );
 }
 
-/// The hint is one line in the theme's dim color (forge: #a9a098), not a
-/// raw SGR attribute written by the composition root.
 #[test]
 fn resume_hint_names_a_flushed_session() {
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
@@ -241,8 +223,6 @@ fn resume_hint_names_a_flushed_session() {
     crate::session_ui::resume_hint_from_stats(&stats, &theme),
     Some("\x1b[38;2;169;160;152mResume this session with: eukhe --resume s1\x1b[0m".to_string())
   );
-  // An unflushed empty session and a missing session file are both
-  // unresumable (TS omits the hint for either).
   assert_eq!(
     crate::session_ui::resume_hint_from_stats(
       &json!({
@@ -267,17 +247,11 @@ fn resume_hint_names_a_flushed_session() {
   );
 }
 
-/// The headless settle snapshot: `settled()` is exactly the old exit
-/// gate (every member clear), and each member that sticks is named in
-/// the bound's failure -- the diagnostic IS the wedge family's
-/// failure name.
 #[test]
 fn the_headless_settle_names_every_stuck_member() {
-  // Everything clear: settled, no blockers.
   let settled = HeadlessSettle::default();
   assert!(settled.settled(), "the default snapshot is the open gate");
   assert_eq!(settled.blockers().len(), 0);
-  // One member at a time: each blocker names exactly its member.
   for stuck in [
     HeadlessSettle {
       pending_inputs: 2,
@@ -331,7 +305,6 @@ fn the_headless_settle_names_every_stuck_member() {
       "each stuck member names exactly one blocker"
     );
   }
-  // The wedge family's member: a latched turn names the turn.
   let wedge = HeadlessSettle {
     turn_active: true,
     ..Default::default()
@@ -341,7 +314,6 @@ fn the_headless_settle_names_every_stuck_member() {
     vec!["a turn still active".to_string()],
     "the exit-gate wedge's failure names its stuck member"
   );
-  // Everything stuck at once: every member is reported.
   let all = HeadlessSettle {
     pending_inputs: 1,
     turn_active: true,
@@ -365,9 +337,6 @@ fn the_headless_settle_names_every_stuck_member() {
   );
 }
 
-/// The pre-attach placeholder (painted for a NEW chat before the attach
-/// lands) is the composer the fresh session mounts: the empty prompt and
-/// the status line, with no activity segments while nothing is live.
 #[test]
 fn the_startup_placeholder_is_the_prompt_and_the_status_line() {
   let mut view = AgentView::new(crate::theme::Theme::builtin(
@@ -380,17 +349,11 @@ fn the_startup_placeholder_is_the_prompt_and_the_status_line() {
     .iter()
     .map(|line| line.iter().map(|span| span.content.as_str()).collect())
     .collect();
-  // The empty prompt shows the cursor cell; `/tmp` is a scratch root.
   assert_eq!(rows, [">  ", " [T] /tmp"]);
 }
 
-/// A fullscreen exit leaves the alternate screen first, then prints the
-/// transcript (every entry, in order) to the normal screen and leaves
-/// the cursor visible on the line below it.
 #[test]
 fn a_fullscreen_exit_prints_the_transcript_after_leaving_the_alternate_screen() {
-  // The alternate-screen flag is process-global: hold the shared
-  // terminal-state lock while this test moves it.
   let _state = crate::exit_restore::TEST_STATE_LOCK.lock();
   let mut view = AgentView::new(crate::theme::Theme::builtin(
     "forge",
@@ -415,9 +378,7 @@ fn a_fullscreen_exit_prints_the_transcript_after_leaving_the_alternate_screen() 
   let first = text.find("first question").expect("first entry printed");
   let second = text.find("second question").expect("second entry printed");
   assert!(entered < left && left < first && first < second, "{text:?}");
-  // Wheel reporting goes off with the alternate screen.
   assert!(text[..left].contains("\x1b[?1000l"), "{text:?}");
-  // The last row ends its line; the cursor shows below it.
   assert!(text[second..].contains("\r\n"), "{text:?}");
   assert!(text.ends_with("\x1b[?25h"), "{text:?}");
 }

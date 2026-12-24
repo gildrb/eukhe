@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW shell_effects_own_split
-# The plain codes of xs then ys are those of xs then those of ys
-# (shes.plain); a one-part step's effects are its part's (append nil).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

@@ -14,13 +14,11 @@ use crate::session::SessionError;
 use crate::tasks::{define_task, AnyTask, Migrated, NextTaskState, Task, TaskDefinition};
 use crate::types::{JoinPolicy, TaskId, TaskOutcome, TaskOutcomeStatus, TaskStatus};
 
-/// Input of `test.versioned`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct VersionedInput {
   on: Vec<TaskId>,
 }
 
-/// Checkpoint of `test.versioned`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 enum VersionedCheckpoint {
@@ -48,7 +46,6 @@ fn aborted<S>() -> NextTaskState<S, String> {
   }
 }
 
-/// A waiter of its own kind, so its definition can be removed or replaced.
 fn versioned(version: u64) -> Versioned {
   let definition = TaskDefinition::<VersionedInput, VersionedCheckpoint, String, ()>::new(
     "test.versioned",
@@ -97,7 +94,6 @@ fn versioned(version: u64) -> Versioned {
   })
 }
 
-/// `root.commit((tx) => tx.createTask(versioned(1), { on }, OWN_CONVERSATION))`.
 async fn start_waiter(opened: &Opened, on: TaskId) -> TaskId {
   opened
     .root
@@ -178,14 +174,12 @@ async fn orphans_an_aborted_waiting_task_without_its_definition_at_once_leaving_
   harness.close(context()).await.unwrap();
 }
 
-/// Checkpoint of `test.holder`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 enum HolderCheckpoint {
   Run,
 }
 
-/// `test.holder` of `version`: spawns `child`, then completes with `held`.
 fn holder(node: &AnyTask, version: u64) -> Task<(), HolderCheckpoint, String, ()> {
   let node = node.clone();
   define_task(
@@ -243,7 +237,6 @@ async fn never_migrates_a_held_outcome_a_newer_definition_leaves_it_and_its_vers
     .await
     .unwrap();
   until_status(&harness, parent, TaskStatus::Completing).await;
-  // The same extension name replaces the old one in place.
   add_task(&registry, holder(script.node(), 2).erase(), None).unwrap();
   script.open("child");
   let settled_parent = harness.wait_for_task(parent, context()).await.unwrap();

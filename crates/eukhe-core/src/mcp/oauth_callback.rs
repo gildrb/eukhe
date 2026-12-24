@@ -8,14 +8,10 @@ use anyhow::{anyhow, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// `EUKHE_OAUTH_CALLBACK_HOST` (default `127.0.0.1`).
 fn callback_host() -> String {
   std::env::var("EUKHE_OAUTH_CALLBACK_HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
 }
 
-/// A range (not one port) so a leaked or concurrent login cannot wedge all
-/// logins with one occupied socket. Distinct from the Anthropic callback
-/// port (53692); every candidate is a registered redirect URI.
 pub(crate) const CALLBACK_PORT_BASE: u16 = 53_700;
 pub(crate) const CALLBACK_PORT_COUNT: u16 = 10;
 const CALLBACK_PATH: &str = "/callback";
@@ -24,33 +20,23 @@ pub(crate) fn redirect_uri_for(port: u16) -> String {
   format!("http://localhost:{port}{CALLBACK_PATH}")
 }
 
-/// Every redirect URI a login registers (dynamic client registration
-/// offers them all).
 pub fn all_redirect_uris() -> Vec<String> {
   (0..CALLBACK_PORT_COUNT)
     .map(|offset| redirect_uri_for(CALLBACK_PORT_BASE + offset))
     .collect()
 }
 
-/// Serializes this crate's tests that bind the callback range: one holding
-/// every candidate would otherwise starve another's start.
 #[cfg(test)]
 pub(crate) static CALLBACK_PORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// The range's staging probe: `true` when this run can bind every
-/// candidate (another process holding one makes the fallback layout
-/// unpredictable). Call it under the lock above.
 #[cfg(test)]
 pub(crate) fn callback_range_stages() -> bool {
   (0..CALLBACK_PORT_COUNT)
     .all(|offset| std::net::TcpListener::bind(("127.0.0.1", CALLBACK_PORT_BASE + offset)).is_ok())
 }
 
-/// One callback-route hit: the code with this login's state, or why it
-/// cannot complete the login (an OAuth error, no code, another state).
 pub type CallbackResult = Result<VerifiedAuthorization, RedirectInputError>;
 
-/// One settled outcome per take; the first settle into an empty slot wins.
 #[derive(Default, Debug)]
 struct CallbackShared {
   result: tokio::sync::Mutex<Option<CallbackResult>>,
@@ -68,16 +54,10 @@ impl CallbackShared {
   }
 }
 
-/// A running callback server: its redirect URI plus the settled result.
-///
-/// The server owns the only strong handle on its listener (the accept
-/// loop upgrades a weak one per poll), so dropping the server closes the
-/// socket synchronously: a finished login never holds its port.
 #[derive(Debug)]
 pub struct CallbackServer {
   shared: Arc<CallbackShared>,
   port: u16,
-  /// Held, never read: the one strong handle (see above).
   _listener: Arc<TcpListener>,
   task: tokio::task::JoinHandle<()>,
 }
@@ -89,13 +69,7 @@ impl Drop for CallbackServer {
 }
 
 impl CallbackServer {
-  /// Bind the first free candidate port; a hit must echo
-  /// `expected_state`.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when every candidate port is busy (the login goes
-  /// on with the paste when it has one).
   pub async fn start(label: &str, expected_state: &str) -> Result<Self> {
     let host = callback_host();
     let mut last_error: Option<String> = None;
@@ -144,12 +118,10 @@ impl CallbackServer {
     ))
   }
 
-  /// The local URL the authorization redirect must land on.
   pub fn redirect_uri(&self) -> String {
     redirect_uri_for(self.port)
   }
 
-  /// Wait for the next callback-route hit; taking it re-arms the slot.
   pub async fn wait_for_code(&self) -> CallbackResult {
     loop {
       if let Some(result) = self.shared.result.lock().await.take() {
@@ -159,16 +131,12 @@ impl CallbackServer {
     }
   }
 
-  /// Whether a hit is waiting to be taken (tests observe the
-  /// non-settling routes).
   #[cfg(test)]
   async fn is_settled(&self) -> bool {
     self.shared.result.lock().await.is_some()
   }
 }
 
-/// One browser request: read it, answer it, settle the login's waiter
-/// (unknown routes answer 404 and settle nothing).
 async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShared, state: &str) {
   let Some(request) = read_request_head(&mut stream).await else {
     let _ = write_response(
@@ -197,8 +165,6 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
     return;
   }
   let query = target.split_once('?').map_or("", |(_, query)| query);
-  // The browser hit must echo the state: a missing one fails the CSRF
-  // check like a foreign one (a paste may omit it, a redirect never).
   let outcome = parse_redirect_input(&format!("?{query}")).and_then(|pasted| {
     if pasted.state.is_none() {
       Err(RedirectInputError::StateMismatch)
@@ -236,8 +202,6 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
   let _ = write_response(&mut stream, status, page).await;
 }
 
-/// Read one request head (until the connection goes quiet); the callback
-/// browser request carries no body worth parsing.
 async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
   let mut buffer = [0u8; 8192];
   let read = stream.read(&mut buffer).await.ok()?;
@@ -261,7 +225,6 @@ async fn write_response(
   stream.flush().await
 }
 
-/// The callback pages: a dark minimal page carrying the login's outcome.
 fn render_page(title: &str, message: &str) -> String {
   format!(
     r#"<!doctype html>
@@ -317,10 +280,8 @@ mod tests {
   async fn falls_back_to_the_next_free_port() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
     if !callback_range_stages() {
-      return; // the range is busy: this run cannot stage it.
+      return;
     }
-    // The base port is occupied, so the login lands on a later
-    // candidate (a leaked login cannot wedge all of them).
     let blocker = std::net::TcpListener::bind(("127.0.0.1", CALLBACK_PORT_BASE)).unwrap();
     let server = CallbackServer::start("Linear", "st").await.unwrap();
     assert_ne!(server.redirect_uri(), redirect_uri_for(CALLBACK_PORT_BASE));
@@ -331,7 +292,6 @@ mod tests {
   #[tokio::test]
   async fn all_candidates_bound_fails_clearly() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
-    // Whatever this run cannot bind is held elsewhere: busy either way.
     let _blockers: Vec<std::net::TcpListener> = (0..CALLBACK_PORT_COUNT)
       .filter_map(|offset| {
         std::net::TcpListener::bind(("127.0.0.1", CALLBACK_PORT_BASE + offset)).ok()
@@ -344,13 +304,11 @@ mod tests {
     assert!(error.contains("Could not start the OAuth callback server"));
   }
 
-  /// Every callback-route hit settles its outcome, and taking one
-  /// re-arms the slot for the next hit (a retried browser login).
   #[tokio::test]
   async fn callback_hits_settle_their_outcomes_in_turn() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
     if !callback_range_stages() {
-      return; // the range is busy: this run cannot stage it.
+      return;
     }
     let server = CallbackServer::start("Linear", "the-state").await.unwrap();
     assert_eq!(hit(&server, "/callback?code=x&state=other").await, 400);
@@ -395,20 +353,18 @@ mod tests {
   async fn unknown_route_is_404_without_settling() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
     if !callback_range_stages() {
-      return; // the range is busy: this run cannot stage it.
+      return;
     }
     let server = CallbackServer::start("Linear", "st").await.unwrap();
     assert_eq!(hit(&server, "/other").await, 404);
     assert!(!server.is_settled().await);
   }
 
-  /// Dropping the server frees its port at once, even while the accept
-  /// loop waits: the next login rebinds the same candidate.
   #[tokio::test]
   async fn a_dropped_server_releases_its_port() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
     if !callback_range_stages() {
-      return; // the range is busy: this run cannot stage it.
+      return;
     }
     let server = CallbackServer::start("Linear", "st").await.unwrap();
     let port = server.port;

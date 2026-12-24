@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW refine_plan_incomplete_lex
-#
-# PROOF: from each spec mode (outside a string, in one, after a backslash
-# in one) and counts o and k, the code's scan of a text answers the spec's
-# lexed text with o and k added (rpi.go, by induction on the text); a char
-# opens or closes a bracket, never both (rpi.excl).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/refine_plan.bend as Rp
@@ -25,7 +18,6 @@ def rpi.add_succ(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat
     case 1n+p:
       Equal.cong(Nat, Nat, z => 1n+z, Nat.add(p, 1n+b), 1n+Nat.add(p, b), rpi.add_succ(p, b))
 
-# the code's scan state of a spec mode, with o brackets opened and k closed
 def rpi.st(m: RefinePlanWalk.RsMode, o: Nat, k: Nat) -> Rp.Scan:
   match m:
     case RefinePlanWalk.RsOut{}:
@@ -35,7 +27,6 @@ def rpi.st(m: RefinePlanWalk.RsMode, o: Nat, k: Nat) -> Rp.Scan:
     case RefinePlanWalk.RsEsc{}:
       Rp.Scan{True{}, True{}, o, k}
 
-# the spec's answer of a lexed text with o openers and k closers before it
 def rpi.cut(l: RefinePlanWalk.RsLex, o: Nat, k: Nat) -> Bool:
   match l:
     case RefinePlanWalk.RsLex{+out, op}:
@@ -59,12 +50,9 @@ def rpi.excl.a(+x: U32, a: Bool, ea: {U32.is_eq(x, 123) == a : Bool}) -> {Bool.a
       %Equal.sym(Bool, U32.is_eq(x, 123), False{}, ea) : {Bool.and(Bool.or(_, U32.is_eq(x, 91)), Bool.or(U32.is_eq(x, 125), U32.is_eq(x, 93))) == False{} : Bool}
       rpi.excl.b(x, U32.is_eq(x, 91), {==})
 
-# a char opens a bracket or closes one, never both
 def rpi.excl(+x: U32) -> {Bool.and(Bool.or(U32.is_eq(x, 123), U32.is_eq(x, 91)), Bool.or(U32.is_eq(x, 125), U32.is_eq(x, 93))) == False{} : Bool}:
   rpi.excl.a(x, U32.is_eq(x, 123), {==})
 
-# a char kept outside strings: an opener counts on the opened side, a
-# closer on the closed side
 def rpi.kept(op: Bool, cl: Bool, -bs: Bool, ex: {Bool.and(op, cl) == False{} : Bool}, +t: String, +o: Nat, +k: Nat, +C1: Nat, +C2: Nat, +opn: Bool, ih: {Rp.scan.done(Rp.scan(t, Rp.Scan{False{}, False{}, o, k})) == Bool.or(opn, Nat.is_gt(Nat.add(C1, o), Nat.add(C2, k))) : Bool}, ih_o: {Rp.scan.done(Rp.scan(t, Rp.Scan{False{}, False{}, 1n+o, k})) == Bool.or(opn, Nat.is_gt(Nat.add(C1, 1n+o), Nat.add(C2, k))) : Bool}, ih_k: {Rp.scan.done(Rp.scan(t, Rp.Scan{False{}, False{}, o, 1n+k})) == Bool.or(opn, Nat.is_gt(Nat.add(C1, o), Nat.add(C2, 1n+k))) : Bool}) -> {Rp.scan.done(Rp.scan(t, Rp.scan.out(False{}, bs, False{}, op, cl, o, k))) == Bool.or(opn, Nat.is_gt(Nat.add(RefinePlanWalk.rs_count.at(op, C1), o), Nat.add(RefinePlanWalk.rs_count.at(cl, C2), k))) : Bool}:
   match op:
     case True{}:
@@ -87,7 +75,6 @@ def rpi.out.kept(l: RefinePlanWalk.RsLex, +x: U32, -bs: Bool, +t: String, +o: Na
     case RefinePlanWalk.RsLex{+out, +opn}:
       rpi.kept(Bool.or(U32.is_eq(x, 123), U32.is_eq(x, 91)), Bool.or(U32.is_eq(x, 125), U32.is_eq(x, 93)), bs, rpi.excl(x), t, o, k, RefinePlanWalk.rs_count(out, '{', '['), RefinePlanWalk.rs_count(out, '}', ']'), opn, ih, ih_o, ih_k)
 
-# outside a string: a `"` opens one, any other char is kept
 def rpi.out(q: Bool, +x: U32, +t: String, +o: Nat, +k: Nat, ih_s: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsStr{}, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsStr{}), o, k) : Bool}, ih: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsOut{}, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsOut{}), o, k) : Bool}, ih_o: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsOut{}, 1n+o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsOut{}), 1n+o, k) : Bool}, ih_k: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsOut{}, o, 1n+k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsOut{}), o, 1n+k) : Bool}) -> {Rp.scan.done(Rp.scan(t, Rp.scan.out(False{}, U32.is_eq(x, 92), q, Bool.or(U32.is_eq(x, 123), U32.is_eq(x, 91)), Bool.or(U32.is_eq(x, 125), U32.is_eq(x, 93)), o, k))) == rpi.cut(RefinePlanWalk.rs_lex.keep(Bool.not(q), Chr{x}, RefinePlanWalk.rs_lex(t, RefinePlanWalk.rs_lex.next(RefinePlanWalk.RsOut{}, U32.is_eq(x, 92), q))), o, k) : Bool}:
   match q:
     case True{}:
@@ -95,7 +82,6 @@ def rpi.out(q: Bool, +x: U32, +t: String, +o: Nat, +k: Nat, ih_s: {Rp.scan.done(
     case False{}:
       rpi.out.kept(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsOut{}), x, U32.is_eq(x, 92), t, o, k, ih, ih_o, ih_k)
 
-# in a string: a `\` escapes the next char, an unescaped `"` closes it
 def rpi.str(bs: Bool, q: Bool, +t: String, +o: Nat, +k: Nat, -op: Bool, -cl: Bool, ih_e: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsEsc{}, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsEsc{}), o, k) : Bool}, ih_o: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsOut{}, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsOut{}), o, k) : Bool}, ih_s: {Rp.scan.done(Rp.scan(t, rpi.st(RefinePlanWalk.RsStr{}, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.RsStr{}), o, k) : Bool}) -> {Rp.scan.done(Rp.scan(t, Rp.scan.out(True{}, bs, q, op, cl, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(t, RefinePlanWalk.rs_lex.next(RefinePlanWalk.RsStr{}, bs, q)), o, k) : Bool}:
   match bs:
     case True{}:
@@ -107,8 +93,6 @@ def rpi.str(bs: Bool, q: Bool, +t: String, +o: Nat, +k: Nat, -op: Bool, -cl: Boo
         case False{}:
           ih_s
 
-# from a spec mode m with o and k counted, the code's scan answers the
-# spec's lexed text with o and k added
 def rpi.go(s: String, +m: RefinePlanWalk.RsMode, +o: Nat, +k: Nat) -> {Rp.scan.done(Rp.scan(s, rpi.st(m, o, k))) == rpi.cut(RefinePlanWalk.rs_lex(s, m), o, k) : Bool}:
   match s:
     case SNil{}:

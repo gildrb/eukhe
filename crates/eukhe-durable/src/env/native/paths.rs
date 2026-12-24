@@ -1,8 +1,5 @@
 use percent_encoding::percent_decode_str;
 
-/// The segments of `path` after removing `.`, empty segments, and resolving
-/// `..`; with `allow_above_root`, leading `..` segments are kept. Node's
-/// `normalizeString`.
 fn normalize_segments(path: &str, allow_above_root: bool) -> String {
   let mut segments: Vec<&str> = Vec::new();
   for segment in path.split('/') {
@@ -21,7 +18,6 @@ fn normalize_segments(path: &str, allow_above_root: bool) -> String {
   segments.join("/")
 }
 
-/// `process.cwd()`, or `/` when it cannot be read.
 fn process_cwd() -> String {
   std::env::current_dir().map_or_else(
     |_| "/".to_owned(),
@@ -29,7 +25,6 @@ fn process_cwd() -> String {
   )
 }
 
-/// Node's `path.posix.resolve(...paths)`.
 pub(crate) fn resolve(paths: &[&str]) -> String {
   let mut resolved = String::new();
   let mut absolute = false;
@@ -58,7 +53,6 @@ pub(crate) fn resolve(paths: &[&str]) -> String {
   }
 }
 
-/// Node's `path.posix.normalize(path)`.
 pub(crate) fn normalize(path: &str) -> String {
   if path.is_empty() {
     return ".".to_owned();
@@ -82,7 +76,6 @@ pub(crate) fn normalize(path: &str) -> String {
   }
 }
 
-/// Node's `path.posix.join(...paths)`.
 pub(crate) fn join(paths: &[&str]) -> String {
   let joined = paths
     .iter()
@@ -96,12 +89,10 @@ pub(crate) fn join(paths: &[&str]) -> String {
   normalize(&joined)
 }
 
-/// Node's `path.posix.isAbsolute(path)`.
 pub(crate) fn is_absolute(path: &str) -> bool {
   path.starts_with('/')
 }
 
-/// Node's `path.posix.basename(path)`.
 pub(crate) fn basename(path: &str) -> &str {
   let trimmed = path.trim_end_matches('/');
   if trimmed.is_empty() {
@@ -110,18 +101,13 @@ pub(crate) fn basename(path: &str) -> &str {
   trimmed.rsplit('/').next().unwrap_or(trimmed)
 }
 
-/// `os.homedir()`: `$HOME`, else the password database entry.
 pub(crate) fn home_dir() -> String {
-  // Node throws when neither exists; a process without a home directory
-  // cannot resolve `~`, so it resolves to the root instead.
   std::env::home_dir().map_or_else(
     || "/".to_owned(),
     |path| path.to_string_lossy().into_owned(),
   )
 }
 
-/// `os.tmpdir()` on POSIX: `$TMPDIR`, `$TMP`, `$TEMP`, or `/tmp`, without a
-/// trailing slash.
 pub(crate) fn tmp_dir() -> String {
   let mut path = ["TMPDIR", "TMP", "TEMP"]
     .into_iter()
@@ -133,8 +119,6 @@ pub(crate) fn tmp_dir() -> String {
   path
 }
 
-/// `url.fileURLToPath(url)` on POSIX, or `None` where Node throws: not a
-/// `file:` URL, a host, an encoded `/`, or percent-escapes that are not UTF-8.
 pub(crate) fn file_url_to_path(input: &str) -> Option<String> {
   let url = url::Url::parse(input).ok()?;
   if url.scheme() != "file" {
@@ -159,16 +143,12 @@ pub(crate) fn file_url_to_path(input: &str) -> Option<String> {
     .map(std::borrow::Cow::into_owned)
 }
 
-/// `resolvePath` of `env/node.ts`: `~`, `~/…`, and `file://` URLs, then
-/// `path.resolve` against `cwd`.
 pub(crate) fn resolve_path(cwd: &str, path: &str) -> String {
   let normalized = if path == "~" {
     home_dir()
   } else if let Some(rest) = path.strip_prefix("~/") {
     join(&[&home_dir(), rest])
   } else if path.starts_with("file://") {
-    // Keep malformed URLs as ordinary paths so filesystem methods preserve
-    // their non-failing contract.
     file_url_to_path(path).unwrap_or_else(|| path.to_owned())
   } else {
     path.to_owned()

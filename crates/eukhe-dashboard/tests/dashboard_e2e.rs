@@ -15,7 +15,6 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-/// The daemon is already up (the scripted socket).
 struct Running;
 
 impl DaemonLauncher for Running {
@@ -24,7 +23,6 @@ impl DaemonLauncher for Running {
   }
 }
 
-/// No daemon can start; counts the bridges that tried.
 struct Down(Arc<AtomicUsize>);
 
 impl DaemonLauncher for Down {
@@ -34,7 +32,6 @@ impl DaemonLauncher for Down {
   }
 }
 
-/// The daemon is already up; counts the bridges that started.
 struct Counted(Arc<AtomicUsize>);
 
 impl DaemonLauncher for Counted {
@@ -46,7 +43,6 @@ impl DaemonLauncher for Counted {
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
-/// The pairing token [`config`] stores.
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn write_json(writer: &mut UnixStream, value: &Value) {
@@ -82,7 +78,6 @@ fn tree_status() -> Value {
   })
 }
 
-/// One `session_event` frame of the bound session `s1` at `sequence`.
 fn session_event(sequence: u64, payload: &Value) -> Value {
   json!({
       "type": "session_event", "activeSessionId": "s1", "event": payload,
@@ -90,7 +85,6 @@ fn session_event(sequence: u64, payload: &Value) -> Value {
   })
 }
 
-/// The session's state and summary as the scripted attach answers them.
 fn state() -> Value {
   json!({ "isStreaming": false, "cwd": "/", "sessionName": null })
 }
@@ -103,17 +97,9 @@ fn transcript() -> Value {
   json!([{ "role": "user", "content": "hi", "timestamp": 1 }])
 }
 
-/// The scripted daemon: every connection is greeted and answered; every
-/// command lands in `seen`. The answers of the command types in
-/// `held_types` are not written but land in `held_answers`, for the test
-/// to write when it wants. A prompt's reply streams as events after its
-/// answer; an attach
-/// with a resume cursor has two events in flight ahead of its answer (one
-/// the snapshot holds, one after it).
 struct ScriptedDaemon {
   seen: mpsc::Receiver<Value>,
   held_answers: mpsc::Receiver<Value>,
-  /// The newest connection.
   writer: Arc<Mutex<Option<UnixStream>>>,
 }
 
@@ -143,7 +129,6 @@ impl ScriptedDaemon {
     }
   }
 
-  /// Write one frame on the newest connection.
   fn write(&self, value: &Value) {
     let mut writer = self.writer.lock().expect("writer");
     write_json(writer.as_mut().expect("a bridge connected"), value);
@@ -226,7 +211,6 @@ fn serve_connection(
   }
 }
 
-/// The scripted daemon's answer data to one command.
 fn daemon_answer(command: &Value) -> Value {
   match command["type"].as_str().unwrap_or_default() {
     "list_saved_sessions" => json!({ "sessions": [
@@ -287,7 +271,6 @@ fn daemon_answer(command: &Value) -> Value {
     "get_session_stats" => {
       json!({ "tokens": { "total": 42 }, "for": command["activeSessionId"] })
     }
-    // The worker writes the export where `outputPath` says.
     kind @ ("export_html" | "export_jsonl") => {
       let path = command["outputPath"].as_str().expect("an output path");
       let session = command["activeSessionId"].as_str().unwrap_or_default();
@@ -304,7 +287,6 @@ fn daemon_answer(command: &Value) -> Value {
   }
 }
 
-/// The irreversible effect `e1` of session `s1`, as the daemon sends it.
 fn ran_effect() -> Value {
   json!({
       "id": "e1", "key": "tool:c1:0", "run": 1, "kind": "shellStep",
@@ -312,8 +294,6 @@ fn ran_effect() -> Value {
   })
 }
 
-/// One plain HTTP/1.1 GET under `host` with extra header lines: the
-/// status line, the headers (lowercase), and the body bytes.
 fn get(port: u16, path: &str, host: &str, extra: &str) -> (String, String, Vec<u8>) {
   let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
   stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
@@ -356,8 +336,6 @@ fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
-/// Open the bridge's socket with `host` in the request (the connection
-/// goes to loopback) and the extra `headers` (`origin`, forwarder headers).
 async fn upgrade(
   port: u16,
   host: &str,
@@ -379,7 +357,6 @@ async fn upgrade(
     .map(|(socket, _)| socket)
 }
 
-/// A tab of the app as a browser opens it from the served page.
 async fn open_tab(port: u16) -> Socket {
   upgrade(
     port,
@@ -403,8 +380,6 @@ async fn next_frame(socket: &mut Socket) -> Value {
   }
 }
 
-/// Pair with [`TOKEN`], then the `hello` greeting, as the first frame the
-/// server sends.
 async fn pair(socket: &mut Socket) {
   send(socket, &json!({ "op": "pair", "token": TOKEN })).await;
   let hello = next_frame(socket).await;
@@ -426,8 +401,6 @@ async fn send(socket: &mut Socket, frame: &Value) {
     .expect("send");
 }
 
-/// Send a request and wait for its answer; the frames pushed meanwhile
-/// are dropped.
 async fn request(socket: &mut Socket, frame: Value) -> Value {
   send(socket, &frame).await;
   loop {
@@ -438,7 +411,6 @@ async fn request(socket: &mut Socket, frame: Value) -> Value {
   }
 }
 
-/// Serve the dashboard on a free loopback port; answers the port.
 async fn serve(config: DashboardConfig, launcher: impl DaemonLauncher) -> u16 {
   let http = eukhe_dashboard::bind(Port::Free).await.expect("bind");
   let address = http.local_addr().expect("address");
@@ -447,8 +419,6 @@ async fn serve(config: DashboardConfig, launcher: impl DaemonLauncher) -> u16 {
   address.port()
 }
 
-/// The configuration of a dashboard in `dir`, whose pairing token is
-/// [`TOKEN`].
 fn config(dir: &Path, allowed_hosts: Vec<String>) -> DashboardConfig {
   let token_path = dir.join("dashboard-token");
   std::fs::write(&token_path, format!("{TOKEN}\n")).expect("store the token");
@@ -462,8 +432,6 @@ fn config(dir: &Path, allowed_hosts: Vec<String>) -> DashboardConfig {
   }
 }
 
-/// A tab bound to the newest session (`s1`); the daemon's commands so far
-/// are consumed.
 async fn bound_tab(port: u16, daemon: &ScriptedDaemon) -> Socket {
   let mut socket = open_tab(port).await;
   pair(&mut socket).await;
@@ -516,7 +484,6 @@ async fn the_app_files_load_on_loopback_with_their_types_and_tags() {
     Some("text/plain; charset=utf-8")
   );
 
-  // An unchanged file revalidates to 304.
   let etag = header(&headers, "etag").expect("an entity tag").to_string();
   let (status, _, body) = get_async(
     port,
@@ -534,7 +501,6 @@ async fn the_app_files_load_on_loopback_with_their_types_and_tags() {
   assert_eq!(status, "HTTP/1.1 404 Not Found");
 }
 
-/// The HTTP status an upgrade was refused with; panics on acceptance.
 fn refused(result: Result<Socket, tungstenite::Error>) -> u16 {
   match result {
     Err(tungstenite::Error::Http(response)) => response.status().as_u16(),
@@ -543,7 +509,6 @@ fn refused(result: Result<Socket, tungstenite::Error>) -> u16 {
   }
 }
 
-/// An accepted socket of a dashboard without a daemon: `hello`, then why.
 async fn expect_accepted(result: Result<Socket, tungstenite::Error>) {
   let mut socket = result.expect("the page's own socket");
   pair(&mut socket).await;
@@ -568,7 +533,6 @@ async fn the_socket_and_files_answer_only_their_own_origin_and_hosts() {
   let loopback = format!("127.0.0.1:{port}");
   let rebound = format!("evil.example:{port}");
 
-  // DNS rebinding: a foreign name that resolves to loopback.
   let (status, _, _) = get_async(port, "/", rebound.clone(), String::new()).await;
   assert_eq!(status, "HTTP/1.1 403 Forbidden");
   let (status, _, _) = get_async(port, "/", "box.tail1234.ts.net".to_string(), String::new()).await;
@@ -577,7 +541,6 @@ async fn the_socket_and_files_answer_only_their_own_origin_and_hosts() {
   let local_origin = format!("http://localhost:{port}");
   let rebound_origin = format!("http://{rebound}");
   let statuses = [
-    // Cross-site WebSocket hijacking: another site's page.
     refused(upgrade(port, &loopback, &[("origin", "http://evil.example")]).await),
     refused(upgrade(port, &loopback, &[("origin", &local_origin)]).await),
     refused(upgrade(port, &loopback, &[]).await),
@@ -598,7 +561,6 @@ async fn the_socket_and_files_answer_only_their_own_origin_and_hosts() {
     "no refused socket reached a bridge"
   );
 
-  // The page's own origin, on loopback and under the allowed name.
   let own_origin = format!("http://{loopback}");
   expect_accepted(upgrade(port, &loopback, &[("origin", &own_origin)]).await).await;
   expect_accepted(
@@ -613,10 +575,6 @@ async fn the_socket_and_files_answer_only_their_own_origin_and_hosts() {
   assert_eq!(bridges.load(Ordering::SeqCst), 2);
 }
 
-/// What porthmeus sends: `Host` rewritten to the local address, the browser's
-/// `Origin` (the public HTTPS authority), and that authority in
-/// `X-Forwarded-Host`. The page behind it connects with no `--allow-host`;
-/// another site's page behind it does not.
 #[tokio::test]
 async fn a_socket_behind_porthmeus_answers_only_the_declared_public_origin() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -627,7 +585,6 @@ async fn a_socket_behind_porthmeus_answers_only_the_declared_public_origin() {
   let public_origin = format!("https://{public}");
 
   let statuses = [
-    // Another site's page behind the forwarder.
     refused(
       upgrade(
         port,
@@ -639,7 +596,6 @@ async fn a_socket_behind_porthmeus_answers_only_the_declared_public_origin() {
       )
       .await,
     ),
-    // The public name on another port.
     refused(
       upgrade(
         port,
@@ -651,7 +607,6 @@ async fn a_socket_behind_porthmeus_answers_only_the_declared_public_origin() {
       )
       .await,
     ),
-    // Only the nearest forwarder's name counts.
     refused(
       upgrade(
         port,
@@ -664,7 +619,6 @@ async fn a_socket_behind_porthmeus_answers_only_the_declared_public_origin() {
       )
       .await,
     ),
-    // No forwarder named it.
     refused(upgrade(port, &loopback, &[("origin", &public_origin)]).await),
   ];
   assert_eq!(statuses, [403, 403, 403, 403]);
@@ -695,7 +649,6 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
   let mut socket = open_tab(port).await;
   pair(&mut socket).await;
 
-  // Open: the newest root session, created resident and attached.
   let opened = request(&mut socket, json!({ "id": 1, "op": "open", "path": null })).await;
   assert_eq!(
     opened,
@@ -777,7 +730,6 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
     ]
   );
 
-  // The memory: the view's lines, then one opened down to its message.
   let top = request(
     &mut socket,
     json!({ "id": 3, "op": "memory", "node": null }),
@@ -799,13 +751,11 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
         } })
   );
 
-  // Stop, and a malformed request answers a failure under its id.
   let stopped = request(&mut socket, json!({ "id": 5, "op": "abort" })).await;
   assert_eq!(stopped, json!({ "type": "reply", "id": 5, "data": null }));
   let bad = request(&mut socket, json!({ "id": 6, "op": "launch" })).await;
   assert_eq!(bad["type"], "failure");
 
-  // The session closes: the tab hears it and is no longer bound.
   daemon.write(&json!({ "type": "session_closed", "activeSessionId": "s1", "reason": "killed" }));
   assert_eq!(
     next_frame(&mut socket).await,
@@ -838,8 +788,6 @@ async fn run_reaches_the_daemon_for_the_bound_session_only_when_allowed() {
   request(&mut socket, json!({ "id": 2, "op": "open" })).await;
   while daemon.seen.try_recv().is_ok() {}
 
-  // Allowed: the bridge's session id replaces the tab's, and the
-  // daemon's data comes back verbatim.
   let stats = request(
     &mut socket,
     json!({ "id": 3, "op": "run", "command": {
@@ -856,7 +804,6 @@ async fn run_reaches_the_daemon_for_the_bound_session_only_when_allowed() {
     json!({ "type": "get_session_stats", "activeSessionId": "s1" })
   );
 
-  // Refused: bridge-owned and daemon-wide commands never reach it.
   let mut failures = Vec::new();
   for (id, command) in [
     (4, json!({ "type": "shutdown" })),
@@ -911,9 +858,6 @@ async fn run_reaches_the_daemon_for_the_bound_session_only_when_allowed() {
   );
 }
 
-/// A catalog command names its sessions itself: it reaches the daemon with
-/// no session id (the supervisor answers for every session), even when
-/// the tab sends one.
 #[tokio::test]
 async fn catalog_commands_go_without_a_session_id() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -937,7 +881,6 @@ async fn catalog_commands_go_without_a_session_id() {
   );
 }
 
-/// Answer the held `list` with one live row for the newest session.
 fn answer_list(daemon: &ScriptedDaemon, attached_clients: u32) {
   let held = daemon
     .held_answers
@@ -955,11 +898,6 @@ fn answer_list(daemon: &ScriptedDaemon, attached_clients: u32) {
   }));
 }
 
-/// Deleting a chat stops the worker that hosts it when no other window
-/// has it open (the tab lets its own binding go first), then deletes the
-/// file with no session id; a chat open in another window is refused and
-/// nothing is stopped.
-// The held list is answered from the test thread while the bridge runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleting_a_chat_stops_its_idle_worker_and_refuses_one_open_elsewhere() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -983,7 +921,6 @@ async fn deleting_a_chat_stops_its_idle_worker_and_refuses_one_open_elsewhere() 
   });
   let live = json!({ "type": "list", "all": true, "includeClientOwned": true });
 
-  // This tab and one other window: refused, nothing stopped.
   send(
     &mut socket,
     &json!({ "id": 2, "op": "delete", "sessionId": "newest" }),
@@ -1002,7 +939,6 @@ async fn deleting_a_chat_stops_its_idle_worker_and_refuses_one_open_elsewhere() 
     )
   );
 
-  // Only this tab: it lets go, the worker stops, the file goes.
   send(
     &mut socket,
     &json!({ "id": 3, "op": "delete", "sessionId": "newest" }),
@@ -1025,9 +961,6 @@ async fn deleting_a_chat_stops_its_idle_worker_and_refuses_one_open_elsewhere() 
   );
 }
 
-/// A rename goes through the worker that hosts the chat (its file is the
-/// worker's), and through the catalog for a saved file no worker hosts.
-// The held list is answered from the test thread while the bridge runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rename_goes_through_the_live_worker_else_the_catalog() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1055,7 +988,6 @@ async fn a_rename_goes_through_the_live_worker_else_the_catalog() {
         "data": { "sessions": [row] },
     }));
     let reply = next_frame(&mut socket).await;
-    // list_saved_sessions, list, then the rename itself.
     let mut commands: Vec<Value> = (0..3).map(|_| daemon.next_command()).collect();
     let rename = commands.pop().expect("three commands");
     sent.push((reply, rename));
@@ -1075,8 +1007,6 @@ async fn a_rename_goes_through_the_live_worker_else_the_catalog() {
   );
 }
 
-/// An export answers the file's bytes and leaves no file behind; the daemon
-/// writes it into a private folder of the bridge's choosing.
 #[tokio::test]
 async fn an_export_answers_the_file_and_leaves_nothing_behind() {
   use base64::Engine as _;
@@ -1145,7 +1075,6 @@ async fn events_and_other_requests_never_wait_behind_a_slow_request() {
     &json!({ "id": 10, "op": "run", "command": { "type": "get_session_stats" } }),
   )
   .await;
-  // The daemon has the request and holds its answer.
   let waiting = tokio::task::spawn_blocking(move || {
     let answer = daemon
       .held_answers
@@ -1155,7 +1084,6 @@ async fn events_and_other_requests_never_wait_behind_a_slow_request() {
   });
   let (daemon, held) = waiting.await.expect("held");
 
-  // Meanwhile an event and another request go through.
   daemon.write(&session_event(4, &json!({ "type": "agent_start" })));
   assert_eq!(
     next_frame(&mut socket).await,
@@ -1167,7 +1095,6 @@ async fn events_and_other_requests_never_wait_behind_a_slow_request() {
   let sessions = request(&mut socket, json!({ "id": 11, "op": "sessions" })).await;
   assert_eq!(sessions["data"][0]["id"], "newest", "{sessions}");
 
-  // The slow request answers when the daemon does.
   daemon.write(&held);
   assert_eq!(
     next_frame(&mut socket).await,
@@ -1183,8 +1110,6 @@ async fn a_tab_resumes_from_its_cursor() {
   let mut socket = open_tab(port).await;
   pair(&mut socket).await;
 
-  // Nothing missed: no transcript, and of the two events in flight only
-  // the one after the snapshot follows the reply.
   send(
     &mut socket,
     &json!({
@@ -1220,7 +1145,6 @@ async fn a_tab_resumes_from_its_cursor() {
     json!({ "generation": "g1", "sequence": 3 })
   );
 
-  // A cursor the daemon cannot replay from: the whole transcript again.
   send(
     &mut socket,
     &json!({
@@ -1307,7 +1231,6 @@ async fn a_tab_without_a_daemon_hears_why() {
   );
 }
 
-/// Whether the server closed the socket next (a close frame, or the end).
 async fn closed(socket: &mut Socket) -> bool {
   match tokio::time::timeout(DEADLINE, socket.next())
     .await
@@ -1324,10 +1247,6 @@ async fn closed(socket: &mut Socket) -> bool {
   }
 }
 
-/// A socket runs nothing without the current pairing token: with no
-/// pairing first, an empty, other or malformed token, or a token a
-/// rotation replaced, it hears `unpaired` and closes; no bridge starts
-/// and no command reaches the daemon. The rotated token pairs.
 #[tokio::test]
 async fn a_socket_without_the_current_token_runs_nothing() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1373,8 +1292,6 @@ async fn a_socket_without_the_current_token_runs_nothing() {
     )
   );
 
-  // A paired tab runs until a rotation; then its next frame runs
-  // nothing, the old token pairs no more, and the new one does.
   let mut socket = open_tab(port).await;
   pair(&mut socket).await;
   let listed = request(&mut socket, json!({ "id": 1, "op": "sessions" })).await["type"].clone();
@@ -1416,11 +1333,6 @@ async fn a_socket_without_the_current_token_runs_nothing() {
   );
 }
 
-/// A root run's end-of-run message reaches the tab once, in the words
-/// every surface shows, beside its event; a report with nothing in it
-/// carries none. `/effects`, `/undo` and `/diff all` reach the daemon for
-/// the bound session, and each reply carries its words: the ledger, and
-/// what `/undo` could not take back.
 #[tokio::test]
 async fn a_tab_hears_the_end_of_run_message_and_effects_undo_diff_answer_in_words() {
   let dir = tempfile::tempdir().expect("tempdir");

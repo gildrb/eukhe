@@ -23,8 +23,6 @@ use crate::types::{
 use crate::utils::diagnostics::Thrown;
 use crate::utils::wire_type::wire_type;
 
-/// Check if conversation messages contain tool calls or tool results:
-/// Anthropic (via proxy) requires the tools param when they do.
 fn has_tool_history(messages: &[Message]) -> bool {
   messages.iter().any(|message| match message {
     Message::ToolResult(_) => true,
@@ -36,23 +34,18 @@ fn has_tool_history(messages: &[Message]) -> bool {
   })
 }
 
-/// `thinkingLevelMap?.[level]` of the map the model uses
-/// ([`thinking_level_map`]): `None` when the key is missing, `Some(None)`
-/// for an explicit `null`.
 // Mirrors TS `undefined` (missing key) vs `null` (unsupported level) of `ThinkingLevelMap`.
 #[allow(clippy::option_option)]
 fn level_map(model: &Model, level: ModelThinkingLevel) -> Option<Option<&str>> {
   thinking_level_map(model)?.get(&level).map(Option::as_deref)
 }
 
-/// An enabled effort falls back to its own spelling, even for an explicit null.
 fn mapped_effort_or_default(model: &Model, effort: ThinkingLevel) -> &str {
   level_map(model, effort.into())
     .flatten()
     .unwrap_or_else(|| effort.as_str())
 }
 
-/// Templates and Z.AI honor explicit nulls. Only a missing entry gets a default.
 fn template_effort(model: &Model, effort: Option<ThinkingLevel>) -> Option<&str> {
   let level = effort.map_or(ModelThinkingLevel::Off, ModelThinkingLevel::from);
   level_map(model, level).unwrap_or_else(|| effort.map(ThinkingLevel::as_str))
@@ -62,12 +55,7 @@ fn insert(params: &mut JsonObject, key: &str, value: JsonValue) {
   params.insert(key.to_owned(), value);
 }
 
-/// TS `buildParams`.
-///
 /// # Errors
-///
-/// Fails on invalid constrained-sampling configs or unreplayable grammar
-/// tool calls.
 // One linear body mirroring the TS request construction order.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn build_params(
@@ -123,8 +111,6 @@ pub(crate) fn build_params(
       json!({ "include_usage": true }),
     );
   }
-  // eukhe addition: llama.cpp `llama-server` streams `prompt_progress`
-  // chunks while it processes the prompt.
   if compat.supports_prompt_progress {
     insert(&mut params, "return_progress", json!(true));
   }
@@ -148,8 +134,6 @@ pub(crate) fn build_params(
     );
   }
 
-  // Anthropic proxies require even an empty tools array after tool use.
-  // Z.AI streams tools only when declarations accompany the request.
   let has_tools = !tools.is_empty();
   let stream_tools = compat.zai_tool_stream && has_tools;
   if has_tools || has_tool_history(context.messages()) {
@@ -188,8 +172,6 @@ pub(crate) fn build_params(
       .filter(|budget| *budget > 0);
     apply_thinking_format(model, options, compat, thinking_budget, &mut params);
 
-    // A top-level budget can accompany any format. Reasoning and the answer
-    // share the cap, so reserve answer room before projecting either field.
     let field = compat.thinking_token_budget_field.or_else(|| {
       (compat.supports_thinking_token_budget == Some(true))
         .then_some(ThinkingTokenBudgetField::ThinkingTokenBudget)
@@ -209,7 +191,6 @@ pub(crate) fn build_params(
     }
   }
 
-  // OpenRouter provider routing preferences.
   let routing = model_compat(model);
   if let Some(routing) = routing.and_then(|compat| compat.open_router_routing.as_ref()) {
     insert(
@@ -219,7 +200,6 @@ pub(crate) fn build_params(
     );
   }
 
-  // Vercel AI Gateway provider routing preferences.
   if let Some(gateway) = routing
     .and_then(|compat| compat.vercel_gateway_routing.as_ref())
     .filter(|gateway| gateway.only.is_some() || gateway.order.is_some())
@@ -231,7 +211,6 @@ pub(crate) fn build_params(
     );
   }
 
-  // Last so model and request sampling parameters override named request fields.
   let thinking_level = options
     .reasoning_effort
     .map_or(ModelThinkingLevel::Off, ModelThinkingLevel::from);
@@ -246,7 +225,6 @@ pub(crate) fn build_params(
   Ok(params)
 }
 
-/// Each dialect emits its own fields, then the optional top-level effort.
 fn apply_thinking_format(
   model: &Model,
   options: &OpenAICompletionsOptions,
@@ -277,8 +255,6 @@ fn apply_thinking_format(
       })
     }
     ThinkingFormat::Qwen => {
-      // The Qwen dialect's level is the toggle alone: no
-      // `reasoning_effort` rides along (its template reads none).
       insert(params, "enable_thinking", json!(effort.is_some()));
       None
     }
@@ -336,8 +312,6 @@ fn apply_thinking_format(
       supported.map(|level| mapped_effort_or_default(model, level))
     }
     ThinkingFormat::OpenAI => {
-      // eukhe addition: a self-hosted Qwen template thinks by default,
-      // so state the level explicitly unless `off` is mapped.
       let template_toggle =
         level_map(model, ModelThinkingLevel::Off).is_none() && is_custom_qwen_template_model(model);
       if template_toggle {
@@ -346,8 +320,6 @@ fn apply_thinking_format(
           "chat_template_kwargs",
           json!({ "enable_thinking": effort.is_some() }),
         );
-        // The template toggle is that model's off control (the qwen
-        // dialect: off sends the toggle and no effort).
         if effort.is_none() {
           return;
         }
@@ -360,7 +332,6 @@ fn apply_thinking_format(
   }
 }
 
-/// Explicit disable takes precedence over the lowest-effort fallback.
 fn openai_effort<'a>(
   model: &'a Model,
   options: &OpenAICompletionsOptions,
@@ -390,8 +361,6 @@ fn openai_effort<'a>(
   })
 }
 
-/// Literal values already serialize in wire form. A variable can be omitted
-/// even when present in the template.
 fn template_value(
   value: &ChatTemplateKwargValue,
   effort: Option<ThinkingLevel>,
@@ -411,8 +380,6 @@ fn template_value(
   }
 }
 
-/// TS `getCompatCacheControl`: the `cache_control` mark, when the compat
-/// uses Anthropic-format marks and caching is on.
 pub(crate) fn get_compat_cache_control(
   compat: &ResolvedCompat,
   cache_retention: CacheRetention,
@@ -428,15 +395,6 @@ pub(crate) fn get_compat_cache_control(
   Some(json!({ "type": "ephemeral" }))
 }
 
-/// TS `applyAnthropicCacheControl`: marks on the system prompt, the last
-/// tool, and the last conversation message's text.
-///
-/// eukhe addition: the end mark is placed first and the system and tool
-/// marks only take the slots `eukhe_bend::rules::cache_marks::grant` leaves after the
-/// explicitly marked text blocks. Without marked blocks every mark fits and
-/// the result equals the TS output. A system prompt sent as its shared
-/// prefix and the session's tail (two text parts) marks the prefix first,
-/// then the tool, then the tail.
 fn apply_anthropic_cache_control(
   messages: &mut [JsonValue],
   tools: &mut [JsonValue],

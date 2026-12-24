@@ -11,8 +11,6 @@ use super::view::{render_parts, tiled_end, NodeTexts, Part, View};
 use super::{labeled, Kind};
 use super::{COMPACTION_CEILING, COMPACTION_FLOOR, JOBS, PLACEHOLDER, VIEW_CEILING, VIEW_FLOOR};
 
-/// The byte budgets of the two sawtooths and the compactor's job slots
-/// (§3.2, §4). Only tests set other values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Budgets {
   pub ceiling: usize,
@@ -34,7 +32,6 @@ impl Default for Budgets {
   }
 }
 
-/// The built nodes by part.
 #[derive(Debug, Default)]
 pub(crate) struct Nodes(HashMap<Part, Arc<str>>);
 
@@ -49,25 +46,18 @@ impl Nodes {
     self.0.len()
   }
 
-  /// Every built node, in no particular order.
   pub(crate) fn iter(&self) -> impl Iterator<Item = (Part, &str)> {
     self.0.iter().map(|(part, text)| (*part, text.as_ref()))
   }
 }
 
-/// What building one node takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
-  /// Compress message `i` (its text is read from disk).
   Compress { message: u64 },
-  /// Merge two built children.
   Merge { left: Arc<str>, right: Arc<str> },
 }
 
 impl Step {
-  /// The node's input (§2): the message, labeled (`message` reads it),
-  /// or the two children joined by a newline. An input within
-  /// [`super::NODE`] bytes is the node's line, with no model call.
   pub(crate) fn input(
     &self,
     message: impl FnOnce(u64) -> anyhow::Result<(Kind, String)>,
@@ -79,10 +69,6 @@ impl Step {
   }
 }
 
-/// One batch of the view's sawtooth (§3.2): at message `total - 1`,
-/// merging `merged` (in order, maybe none) took the view from `before` to
-/// `after` bytes; `open` when it is still over its floor, so the next
-/// message merges what it can.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Batch {
   pub merged: Vec<Part>,
@@ -93,7 +79,6 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-  /// The batch as its `tree/` line.
   pub(crate) fn record(&self) -> MergeRecord {
     MergeRecord {
       open: self.open,
@@ -103,29 +88,15 @@ impl Batch {
   }
 }
 
-/// The chat state: the message index, the built nodes, the view, and the
-/// planner that decides the view.
 #[derive(Debug)]
 pub(crate) struct Chat {
   messages: Vec<MessageMeta>,
   nodes: Nodes,
-  /// The planner's view, with its size: it appends each message's line
-  /// and takes the planner's view after each batch.
   view: View,
   planner: Planner,
 }
 
 impl Chat {
-  /// Build the state from a load: index the nodes, then fold the view
-  /// from the log's merge batches. The view is the live one: the same
-  /// parts in the same order, and still shrinking when the last batch
-  /// left it over its floor. Returns the `tree/` lines the log does not
-  /// hold yet, which the owner appends:
-  ///
-  /// - a chat from before the merge batches were logged imports its
-  ///   saved view once, as the merges that build it;
-  /// - a shrinking view whose last message has no batch line (the owner
-  ///   died between the two writes) runs that batch now.
   pub(crate) fn from_loaded(
     budgets: Budgets,
     loaded: Loaded,
@@ -224,7 +195,6 @@ impl Chat {
       .and_then(|at| self.messages.get(at))
   }
 
-  /// The log is contiguous: a message's position is its id.
   pub(crate) fn messages(&self) -> &[MessageMeta] {
     &self.messages
   }
@@ -247,19 +217,14 @@ impl Chat {
     self.planner.busy_count()
   }
 
-  /// The first message whose view line is not built (`T` when none).
   pub(crate) fn first(&self) -> u64 {
     self.view.first_unbuilt(self.total(), &self.nodes)
   }
 
-  /// Whether every line a request showing the history before message
-  /// `end` keeps is a summary.
   pub(crate) fn settled(&self, end: u64) -> bool {
     self.view.settled(end, &self.nodes)
   }
 
-  /// A new message enters the log and the view. Returns its id and the
-  /// batch it ran, if any (to log, even when it merged nothing).
   pub(crate) fn push_message(&mut self, meta: MessageMeta) -> (u64, Option<Batch>) {
     let id = self.total();
     self.messages.push(meta);
@@ -268,8 +233,6 @@ impl Chat {
     (id, self.took(batch, id + 1))
   }
 
-  /// The view after the planner's batch, if one ran, and the batch as the
-  /// log keeps it.
   fn took(&mut self, batch: Option<optchat::Batch>, total: u64) -> Option<Batch> {
     let optchat::Batch {
       merged,
@@ -287,39 +250,28 @@ impl Chat {
     })
   }
 
-  /// A node was built and saved: index it and tell the planner. Neither
-  /// view merges here: the view merges only when a message comes.
   pub(crate) fn insert_node(&mut self, part: Part, text: &str) {
     self.nodes.0.insert(part, Arc::from(text));
     self.planner.built(part.into(), text.len());
     self.view.part_built(part, &self.nodes);
   }
 
-  /// The nodes to start now, within the free job slots, as the planner
-  /// orders them (§4 "The order"), under the due mark `due`: only lines
-  /// and merges that start before it (`laws/optchat.bend` H4).
   pub(crate) fn candidates(&mut self, demand: Demand, due: u64) -> Vec<Part> {
     parts(self.planner.candidates(demand, due))
   }
 
-  /// The node is running (or failed, waiting to be tried again).
   pub(crate) fn mark_busy(&mut self, part: Part) {
     self.planner.started(part.into());
   }
 
-  /// The node may start again.
   pub(crate) fn release(&mut self, part: Part) {
     self.planner.freed(part.into());
   }
 
-  /// A turn starts to wait (H2.1): every busy node that is not a view
-  /// line still unbuilt goes back to the queue, as the planner answers.
-  /// Returns those that went back, so the owner stops their calls.
   pub(crate) fn hold_for_turn(&mut self) -> Vec<Part> {
     parts(self.planner.hold())
   }
 
-  /// How the node is built.
   pub(crate) fn step(&self, part: Part) -> Option<Step> {
     if part.l == 0 {
       return (part.i < self.total()).then_some(Step::Compress { message: part.i });
@@ -331,10 +283,6 @@ impl Chat {
     })
   }
 
-  /// A compaction's view of a node (§4), as the planner answers it: the
-  /// compaction view's lines before the message (it comes whole in the
-  /// task), or up to a merge's last message, stopping at the first
-  /// unbuilt line.
   pub(crate) fn context(&mut self, part: Part) -> String {
     render_parts(
       &parts(self.planner.context(part.into())),
@@ -343,14 +291,11 @@ impl Chat {
     )
   }
 
-  /// The agent's view.
   pub(crate) fn render(&self) -> String {
     self.view.render(&self.nodes)
   }
 }
 
-/// The merges that build `parts` from single messages: each part's inner
-/// nodes, level by level.
 fn merges_building(parts: &[Part]) -> Vec<Part> {
   let mut merges = Vec::new();
   for part in parts {

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cache_marks_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm

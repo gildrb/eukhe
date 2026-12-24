@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW rows_gate_names_the_refusal
-#
-# PROOF: every raw, utf8, utf16 and nul: a read that goes on contradicts
-# the premise; for the others both sides compute equal.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_rows.bend as Dr

@@ -1,19 +1,12 @@
 use serde_json::{json, Value};
 
-/// The request could not be parsed as JSON.
 pub const PARSE_ERROR: i64 = -32700;
-/// The JSON is valid but not a JSON-RPC message.
 pub const INVALID_REQUEST: i64 = -32600;
-/// The method is not part of the served ACP surface.
 pub const METHOD_NOT_FOUND: i64 = -32601;
-/// The method exists but a parameter failed validation.
 pub const INVALID_PARAMS: i64 = -32602;
-/// A handler failed while processing the request.
 pub const INTERNAL_ERROR: i64 = -32603;
-/// ACP: the named resource (a session) does not exist.
 pub const RESOURCE_NOT_FOUND: i64 = -32002;
 
-/// One incoming frame off the stdio stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
   Request {
@@ -25,17 +18,12 @@ pub enum Incoming {
     method: String,
     params: Value,
   },
-  /// The editor's answer to a request this agent sent: `Ok` carries its
-  /// `result`, `Err` its `error` object.
   Response {
     id: Value,
     reply: Result<Value, Value>,
   },
 }
 
-/// Parse one line into an incoming message. `Err` carries the error
-/// response value to write back (JSON-RPC requires an answer even for
-/// malformed input, with `id: null` when the id is unknowable).
 pub fn parse_line(line: &str) -> Result<Incoming, Value> {
   let trimmed = line.trim();
   let bad_request = || error_response(&Value::Null, INVALID_REQUEST, "Invalid Request", None);
@@ -84,12 +72,10 @@ pub fn parse_line(line: &str) -> Result<Incoming, Value> {
   }
 }
 
-/// A successful response frame.
 pub fn response(id: &Value, result: &Value) -> Value {
   json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-/// An error response frame. `data` rides under the error object.
 pub fn error_response(id: &Value, code: i64, message: &str, data: Option<&Value>) -> Value {
   let error = match data {
     Some(data) => json!({ "code": code, "message": message, "data": data }),
@@ -98,7 +84,6 @@ pub fn error_response(id: &Value, code: i64, message: &str, data: Option<&Value>
   json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
-/// A request parameter failed validation. ACP carries the reason in `data`.
 pub(super) fn invalid_params(id: &Value, reason: &str) -> Value {
   error_response(
     id,
@@ -108,8 +93,6 @@ pub(super) fn invalid_params(id: &Value, reason: &str) -> Value {
   )
 }
 
-/// ACP's answer for a session this agent does not know: `-32002` with the
-/// id (a client's `session/close` of it then resolves as closed).
 pub fn session_not_found(id: &Value, session_id: &str) -> Value {
   error_response(
     id,
@@ -119,8 +102,6 @@ pub fn session_not_found(id: &Value, session_id: &str) -> Value {
   )
 }
 
-/// The answer for a method this agent does not serve, as the ACP SDK
-/// words it.
 pub fn method_not_found(id: &Value, method: &str) -> Value {
   error_response(
     id,
@@ -130,13 +111,10 @@ pub fn method_not_found(id: &Value, method: &str) -> Value {
   )
 }
 
-/// A request frame this agent sends the editor; its answer comes back as
-/// an [`Incoming::Response`] with the same `id`.
 pub fn request(id: &Value, method: &str, params: &Value) -> Value {
   json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 
-/// A notification frame (no id, no response expected).
 pub fn notification(method: &str, params: &Value) -> Value {
   json!({ "jsonrpc": "2.0", "method": method, "params": params })
 }

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW cron_cancel_refines
-# A case split on the job's status: both sides compute.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron

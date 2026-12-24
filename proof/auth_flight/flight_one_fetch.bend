@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW flight_one_fetch
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
-
-# The laws
-# --------
 
 def pf.zero_fetching(cs: List<&2, F.Leg>, z: {LA.pf.leads(cs) == 0n : Nat}) -> {AuthFlight.af_fetching(cs) == 0n : Nat}:
   match cs:
@@ -32,7 +27,6 @@ def pf.zero_fetching(cs: List<&2, F.Leg>, z: {LA.pf.leads(cs) == 0n : Nat}) -> {
         case F.Served{v, o}:
           pf.zero_fetching(t, z)
 
-# one leader and a flight in flight: no other caller leads
 def pf.one_holds(b: Bool, -x: Nat, e: {1n+x == LA.pf.holds(b) : Nat}) -> {x == 0n : Nat}:
   match b:
     case True{}:
@@ -73,13 +67,8 @@ def pf.one_fetch(s: F.St, inv: LA.auth_flight.pf.Inv(s)) -> {LA.pf.le(AuthFlight
       (cnt, all) = inv
       pf.fetch_le(cs, F.W.fl(w), cnt)
 
-# The laws, for PROOF.bend
-# ------------------------
-
 def pf.flight_one_fetch(+evs: List<&2, F.Ev>) -> {LA.pf.le(AuthFlight.af_fetching(F.St.cs(AuthFlight.am_run(evs))), 1n) == True{} : Bool}:
   pf.one_fetch(AuthFlight.am_run(evs), LA.pf.inv_run(evs))
-
-# (A1.1) One refresh flight per provider
 
 def AuthFlight.flight_one_fetch(evs):
   LA.pf.is_le(AuthFlight.af_fetching(F.St.cs(AuthFlight.am_run(evs))), 1n, pf.flight_one_fetch(evs))

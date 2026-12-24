@@ -14,8 +14,6 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::timeouts;
 use eukhe_types::daemon::StopOutcome;
 
-/// Absent thinking keeps the session's current selection. A supplied
-/// level must have a canonical wire name before it can outlive the create.
 fn requested_thinking(value: Option<&Value>) -> Result<Option<&'static str>> {
   let Some(value) = value else {
     return Ok(None);
@@ -32,15 +30,6 @@ fn requested_thinking(value: Option<&Value>) -> Result<Option<&'static str>> {
 }
 
 impl Supervisor {
-  /// Complete a tombstoned stop for a worker encountered at adoption —
-  /// the boot scan's descriptor pass and a live re-registration alike
-  /// (TS `adoptOrRecoverWorker`'s `stopRequestedAt` branch: adoption
-  /// finishes the stop, never adopts the worker as healthy). The
-  /// tombstone's variant rides `archive_on_stop`: the kill stop
-  /// (`Some(true)`) is irreversible — its killed close cancels jobs,
-  /// archives the file, and cascades children; the per-session stop
-  /// (`Some(false)`) keeps the session resumable — its graceful
-  /// shutdown close and its schedule-cancel belt are all it owns.
   pub(super) async fn finish_tombstoned_stop(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -71,8 +60,6 @@ impl Supervisor {
         }
       }
     }
-    // TS `scheduleWorkerStopFinalization`: the interrupted stop's
-    // cleanup re-runs instead of a relaunch, honoring the variant.
     if kill_stop {
       let settled = self.finalize_worker_stop(resident, None).await;
       if settled {
@@ -97,7 +84,6 @@ impl Supervisor {
     }
   }
 
-  /// Launch a brand-new worker for a create command.
   pub(crate) async fn launch_worker(
     self: &Arc<Self>,
     create: &DaemonCommand,
@@ -155,8 +141,6 @@ impl Supervisor {
     let now = util::now_iso();
     let mut durable_rest = serde_json::Map::new();
     durable_rest.insert("cwd".to_string(), Value::String(cwd_value));
-    // Only strings are explicit selections. Missing and non-string
-    // fields keep the session's existing values on every replay.
     for (key, value) in [
       ("sessionDir", session_dir),
       ("name", name.as_deref()),
@@ -176,8 +160,6 @@ impl Supervisor {
       "parentSessionPath",
       "sessionId",
       "models",
-      // The scripted-parent verification seam: a dropped key leaves
-      // spawned children scriptless.
       "childScript",
       "spawnedByRequestId",
       "systemPrompt",
@@ -186,8 +168,6 @@ impl Supervisor {
       "promptTemplates",
       "autonomous",
       "acceptance",
-      // The family a subagent inherited at spawn: a respawned child
-      // keeps the values it started from.
       "cvarFamily",
       "budget",
     ] {
@@ -198,8 +178,6 @@ impl Supervisor {
     if let Some(client_env) = client_env {
       durable_rest.insert("env".to_string(), serde_json::to_value(client_env)?);
     }
-    // A child's RLM identity rides the durable create command too, so a
-    // respawned or adopted child stays identifiable for ledger appends.
     if let Some(metadata) = runtime_metadata {
       if let Some(child_id) = metadata.get("rlmChildId") {
         durable_rest.insert("rlmChildId".to_string(), child_id.clone());
@@ -244,8 +222,6 @@ impl Supervisor {
     let descriptor_path = self.descriptor_dir.join(format!("{worker_id}.json"));
     let resident = ResidentWorker::new(worker_id.clone(), descriptor, descriptor_path);
     self.registry.insert(Arc::clone(&resident)).await;
-    // An owner whose last connection closed before this insert was
-    // missed by its disconnect scan; the arm checks the owner itself.
     self.schedule_owned_worker_cleanup(&resident).await;
     let child = match self
       .spawn_connected_worker(&resident, TempSync::Unsynced)
@@ -274,8 +250,6 @@ impl Supervisor {
     {
       Ok(created) => created,
       Err(error) => {
-        // A failed kill is not proof of death, so its recovery
-        // journal is preserved.
         self.rollback_launch(&resident).await;
         return Err(error);
       }
@@ -346,8 +320,6 @@ impl Supervisor {
     let (root_session_id, session_file) = match persisted_binding {
       Ok(binding) => binding,
       Err(error) => {
-        // A create whose completed identity did not persist must
-        // not leave a live worker or a stale registry entry behind.
         self.rollback_created_worker(&resident, &mut child).await;
         return Err(error);
       }
@@ -362,13 +334,11 @@ impl Supervisor {
     Ok((resident, create_summary))
   }
 
-  /// Drop a resident whose launch failed before any create answer.
   async fn rollback_launch(&self, resident: &Arc<ResidentWorker>) {
     self.registry.remove(&resident.worker_id).await;
     let _ = std::fs::remove_file(&resident.descriptor_path);
   }
 
-  /// Tear down a spawned worker whose create never became usable.
   async fn rollback_created_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -378,9 +348,6 @@ impl Supervisor {
     self.discard_launched_worker(resident, child).await;
   }
 
-  /// Tear down a spawned worker whose create never became usable: kill the
-  /// unmanaged child, remove the descriptor that could adopt it, and drop
-  /// the registry entry that could route to it.
   async fn discard_launched_worker(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -391,10 +358,6 @@ impl Supervisor {
     self.registry.remove(&resident.worker_id).await;
   }
 
-  /// Until the create answers, no monitor owns the connected child.
-  /// A transport failure must reap it before the caller rolls back a
-  /// fresh registration or retries a replay. An answered rejection still
-  /// belongs to the caller: a shutdown can race a replay's reply.
   pub(super) async fn send_worker_create(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -413,20 +376,12 @@ impl Supervisor {
     {
       Ok(response) => Ok((child, response)),
       Err(error) => {
-        // An unmanaged survivor would keep the session file and
-        // socket path against the next launch.
         let _ = child.kill().await;
         Err(error)
       }
     }
   }
 
-  /// Persist one subagent deletion (TS `recordRlmSubagentDeletion`): the
-  /// ledger delete record is the topology tombstone, the display file gets
-  /// a status tombstone for hydration. The child's transcript stays (a
-  /// tombstoned-but-undeleted file is the accepted orphan of a failed
-  /// teardown); the row disappears from rosters because live-edge reads
-  /// drop tombstones.
   pub(super) async fn tombstone_rlm_child(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -506,25 +461,6 @@ impl Supervisor {
     Ok(())
   }
 
-  /// The plain kill's stop aftermath, run on every route outcome: TS's
-  /// root-kill block wraps the forward in a `finally`
-  /// (daemon-supervisor.ts: `try { response = await
-  /// this.forwardToWorker(...) } finally { await this.stopWorker(...) }`),
-  /// so a kill a hung worker never answers still completes the stop —
-  /// [`Self::shut_down_within_grace`]'s cooperative `shutdown`, then the
-  /// process-group escalation — and the stopped worker's session lease
-  /// frees through the dead-owner reclaim instead of outliving the
-  /// command behind a route that never answers.
-  ///
-  /// The stop runs first and its failure gates the belt: the only
-  /// `Err` [`Self::stop_worker`] takes is the stop tombstone's persist
-  /// (the stop never durably started — TS's `stopWorkerUntracked`
-  /// throws before any teardown), so the worker stays untouched and
-  /// the kill stays retryable. The belt below must never run against
-  /// a live worker: it cancels the session tree's jobs, archives the
-  /// root file, and sweeps a ledger delete's child artifacts while
-  /// the worker's resident is still serving and its transcript may
-  /// still grow.
   pub(super) async fn finish_plain_kill_stop(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -553,21 +489,6 @@ impl Supervisor {
     Ok(outcome)
   }
 
-  /// The worker-driven idle passivation (TS's `idleEvictionMinutes`
-  /// tier, whole-worker): an unowned worker whose park arm proved the
-  /// idle state and crossed the threshold asks for its own graceful
-  /// stop over the supervisor link — TS `canEvictWorker` reaches roots
-  /// and children alike. The supervisor verifies the worker token,
-  /// refuses a client-owned descriptor (TS `hasOwnerClient`), and re-reads
-  /// the setting — the supervisor's own fresh-snapshot fence: a setting
-  /// flipped to `"off"` (or past the threshold) between the worker's
-  /// ask and the stop cancels the passivation. The stop runs under the
-  /// eviction fence (TS `withEvictionFence`) and is the existing
-  /// graceful path (`stop_worker`: durable tombstone, routed
-  /// shutdown, process-retirement wait, registry removal, roster
-  /// passivation), so the passivated worker's row stays visible and
-  /// its next prompt (or an attach by durable id) wakes a fresh worker
-  /// over the session file.
   pub(crate) async fn handle_worker_idle_passivation(
     self: &Arc<Self>,
     command_id: &str,
@@ -583,8 +504,6 @@ impl Supervisor {
         None,
       );
     };
-    // The owner gate (TS `canEvictWorker`'s `hasOwnerClient` arm): a
-    // client-owned worker never passivates itself.
     if resident.descriptor.lock().await.owner_client_id.is_some() {
       return response_failure(
         Some(command_id),
@@ -593,8 +512,6 @@ impl Supervisor {
         None,
       );
     }
-    // The supervisor-side settings re-read (the fence): the same
-    // `idleEvictionMinutes` surface the worker read.
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"));
     let settings =
       eukhe_core::settings::SettingsManager::create(cwd.as_path(), &self.options.agent_dir);
@@ -640,12 +557,6 @@ impl Supervisor {
       .await
   }
 
-  /// Stop a worker that left a routed stop unanswered for the whole
-  /// stop grace (a hung orphaned RLM child): no second routed
-  /// `shutdown`, straight to the escalation (SIGTERM, then the process
-  /// group's SIGKILL). Its session stays as after a crash: the stop
-  /// never archives, and the run it hung in is declared interrupted, so
-  /// the next open of the session stops that run instead of resuming it.
   pub(crate) async fn stop_unanswering_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -664,8 +575,6 @@ impl Supervisor {
       .await
   }
 
-  /// The graceful stop; `fence` (the idle passivation's) is released
-  /// past the retire. Every other stop caller passes `None`.
   async fn stop_worker_releasing(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -676,8 +585,6 @@ impl Supervisor {
       .persist_stop_tombstone(resident, crate::stop_cleanup::StopIntent::PreserveArchive)
       .await?;
     resident.intentional_stop.store(true, Ordering::SeqCst);
-    // The stop is intentional: routes waiting out a replacement must
-    // fail fast instead of parking on this worker.
     resident.note_retired();
     drop(fence);
     let outcome = match route {
@@ -694,8 +601,6 @@ impl Supervisor {
     Ok(outcome)
   }
 
-  /// Ordinary stops and boot-time completions cancel only an owned
-  /// worker's tree. The same ownership snapshot governs passivation.
   async fn finalize_stop_if_owned(self: &Arc<Self>, resident: &Arc<ResidentWorker>) -> bool {
     let ephemeral = resident.descriptor.lock().await.owner_client_id.is_some();
     if ephemeral {
@@ -704,13 +609,6 @@ impl Supervisor {
     ephemeral
   }
 
-  /// ADR 0011's stop boundary, shared by every stop: the cooperative
-  /// `shutdown` request gets the stop grace
-  /// ([`timeouts::Derived::stop_grace_ms`]) on the control plane (no
-  /// in-flight permit, so a saturated worker is still asked), then
-  /// [`Self::retire_worker_after_stop`] escalates against a process that
-  /// is still alive. A worker wedged in a run never holds the stop past
-  /// the grace; one that missed it is recorded as effects-unknown.
   #[tracing::instrument(skip_all, fields(worker_id = %resident.worker_id))]
   pub(super) async fn shut_down_within_grace(
     self: &Arc<Self>,
@@ -745,8 +643,6 @@ impl Supervisor {
     self.escalate_stop(resident, routed).await
   }
 
-  /// The stop past its routed part: [`Self::retire_worker_after_stop`]
-  /// escalates against a process that is still alive.
   async fn escalate_stop(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -766,17 +662,6 @@ impl Supervisor {
     }
   }
 
-  /// Delete one stopped worker's descriptor only after its process is
-  /// provably gone (TS `stopWorkerUntracked`'s contract; the shutdown
-  /// pass and the per-session stop share it). A worker that missed the
-  /// routed `shutdown` (a dead connection, a wedged socket, a run
-  /// outlasting the stop grace) gets the identity-gated SIGTERM ->
-  /// process-group SIGKILL escalation; deleting the descriptor of a live
-  /// worker orphans it — nothing on any later daemon can adopt or reap
-  /// it through its identity, while it keeps holding its runtime
-  /// session lease, so every open of its session then refuses with
-  /// `Session is already active in <its id>`. Returns whether the
-  /// process is provably gone.
   pub(super) async fn retire_worker_after_stop(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -819,28 +704,18 @@ impl Supervisor {
   }
 }
 
-/// How a stop reaches its worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StopRoute {
-  /// The routed `shutdown` with the stop grace, then the escalation.
   Shutdown,
-  /// The escalation alone: the worker already left a routed stop
-  /// unanswered for the stop grace.
   Signal,
 }
 
-/// How the routed part of a stop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoutedStop {
-  /// The worker answered its `shutdown`.
   Settled,
-  /// The worker refused it, did not answer within the grace, or was
-  /// never asked.
   Missed,
 }
 
-/// A dead process or a verified replacement identity proves the old writer
-/// is gone. Failed probes and missing live identities preserve the journal.
 fn recovery_journal_owner_is_gone(
   process_alive: Option<bool>,
   expected_start_id: Option<&str>,
@@ -853,21 +728,11 @@ fn recovery_journal_owner_is_gone(
   }
 }
 
-/// Attach outcome for a `chunked_snapshot` client: the response carries the
-/// snapshot header with an empty transcript plus a `snapshotStream`
-/// descriptor, and the transcript follows as `session_snapshot_begin` /
-/// `session_snapshot_chunk` / `session_snapshot_end` records. A snapshot
-/// that cannot be transferred after the response surfaces as
-/// `session_snapshot_failed` keyed by the same snapshot id.
-/// Probe a worker socket until it accepts connections or the connect budget
-/// runs out. The error names the worker so a stuck launch reports which
-/// session never came up.
 pub(super) async fn probe_worker_socket(
   worker_id: &str,
   socket_path: &Path,
   connect_deadline: tokio::time::Instant,
 ) -> Result<()> {
-  // A flat pause between probes (see `launch_budget`).
   loop {
     if socket::can_connect(socket_path, Duration::from_millis(WORKER_CONNECT_PROBE_MS)).await {
       return Ok(());
@@ -881,11 +746,6 @@ pub(super) async fn probe_worker_socket(
   }
 }
 
-/// The shared worker-connect deadline: probes, connect, and auth must all
-/// fit inside one worker-connect budget from spawn time (the TS default,
-/// or the env override for load-heavy e2e environments). An override past
-/// the platform's representable range falls back to the default budget
-/// instead of panicking the deadline arithmetic.
 pub(super) fn worker_connect_deadline() -> tokio::time::Instant {
   let timeout_ms = std::env::var(WORKER_CONNECT_TIMEOUT_ENV)
     .ok()
@@ -899,8 +759,6 @@ pub(super) fn worker_connect_deadline() -> tokio::time::Instant {
 }
 
 impl Supervisor {
-  /// The launch-probe deadline: the supervisor's pinned budget when
-  /// one is set, else the process-wide env seam.
   pub(super) fn connect_deadline(&self) -> tokio::time::Instant {
     let budget = *self
       .worker_connect_budget
@@ -912,10 +770,6 @@ impl Supervisor {
     }
   }
 
-  /// Test-only: pin this supervisor's launch-probe budget so a launch
-  /// oracle fails its probe immediately without mutating the
-  /// process-wide env var (a set value would leak into every parallel
-  /// test's launch).
   #[cfg(test)]
   pub(crate) fn pin_worker_connect_budget_for_tests(&self, budget: Duration) {
     *self
@@ -1018,14 +872,6 @@ mod tests {
     assert_eq!(std::fs::read(unknown_journal).unwrap(), retained);
   }
 
-  /// ADR 0011's kill boundary on a wedged worker: its stop route never
-  /// answers (a run wedged in the close) and its process ignores SIGTERM.
-  /// The stop asks within the stop grace, then kills the whole process
-  /// group — the worker and the grandchild its run started — and records
-  /// the stop as effects-unknown. (The old stop waited out the 30 s route
-  /// budget and signalled the leader alone.)
-  // Linux-only: the kill rides a pidfd and the /proc descendant-group
-  // census; elsewhere the daemon never signals an unverifiable process.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn a_wedged_worker_is_killed_with_its_group_after_the_grace() {
@@ -1037,8 +883,6 @@ mod tests {
     std::fs::create_dir_all(&descriptor_dir).expect("descriptor dir");
     let mut command = std::process::Command::new("sh");
     command
-      // A grandchild in the worker's group, and one leading a group of
-      // its own (the kernel's / a `bash()` job's shape).
       .args([
         "-c",
         "trap '' TERM; sleep 60 & echo $!; setsid sleep 60 & echo $!; wait",
@@ -1055,7 +899,6 @@ mod tests {
     };
     let grandchild = read_pid();
     let own_group = read_pid();
-    // Readiness: the separate group exists before the stop runs.
     while eukhe_core::platform::process::process_group_id(own_group)
       != i32::try_from(own_group).ok()
     {
@@ -1083,7 +926,6 @@ mod tests {
       descriptor,
       descriptor_dir.join("w-wedged.json"),
     );
-    // A live command channel nobody answers: the wedged worker.
     let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::channel(8);
     *resident.cmd_tx.lock().await = Some(cmd_tx);
 
@@ -1092,7 +934,6 @@ mod tests {
     let elapsed = started.elapsed();
 
     assert_eq!(outcome, StopOutcome::ForcedEffectsUnknown);
-    // The grace, the SIGTERM grace, and slack for the kill itself.
     assert!(
       elapsed < Duration::from_millis(timeouts::derived().stop_grace_ms) + Duration::from_secs(5),
       "the stop outlived its grace: {elapsed:?}"

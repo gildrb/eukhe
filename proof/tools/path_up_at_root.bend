@@ -1,14 +1,7 @@
-# eukhe: the proof of LAW path_up_at_root
-#
-# PROOF: by induction on the segments before the `..`, from any names at
-# from which they reach the root: at the end of them at is the root (any
-# other names contradict the premise), and `..` there is None.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 
-# G at the root, Unit at any other walk
 def pua.Root(m: Maybe<&2, List<&2, Nat>>, G: Type) -> Type:
   match m:
     case None{}:

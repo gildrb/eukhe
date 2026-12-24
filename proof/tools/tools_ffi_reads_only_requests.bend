@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tools_ffi_reads_only_requests
-#
-# PROOF: the list the decoder reads is spelled and fits (NL.nl.nl); every
-# code reads as a segment whose spec code is the code again (tro.back), so
-# the path read is spelled and fits (tro.req); the answer is the error
-# form unless the path was read whole, nothing left, and then it is the
-# spelled names (tro.fin with tas.names_resolve).
-
 import Base
 import ../../bend/ffi_tools.bend as FTl
 import ../../bend/tools.bend as Tl
@@ -16,10 +8,6 @@ import ../wire/base/spell.bend as LAWireSpell
 import ./tools_ffi_reads_only_requests/nats.bend as NL
 import ./tools_ffi_answers_spelled.bend as PToolsFfiAnswersSpelled
 
-# The decoder
-# -----------
-
-# every code reads as a segment the spec codes as the code
 def tro.code_back(c: Nat) -> {Tools.tools_seg_code(FTl.seg(c)) == c : Nat}:
   match c:
     case 0n:
@@ -40,7 +28,6 @@ def tro.back(cs: List<&2, Nat>) -> {Tools.tools_seg_codes(FTl.segs(cs)) == cs : 
       %Equal.sym(List<&2, Nat>, Tools.tools_seg_codes(FTl.segs(rest)), rest, tro.back(rest)) : {c <> _ == c <> rest : List<&2, Nat>}
       {==}
 
-# what the decoder reads is its spelling, then its rest, and fits
 def tro.Req(s: String, d: Wr.Dec<List<&2, Tl.Seg>>) -> Type:
   match d:
     case Wr.Got{gs, r}:
@@ -61,26 +48,18 @@ def tro.of(+s: String, d: Wr.Dec<List<&2, Nat>>, xd: NL.nl.NL(s, d)) -> tro.Req(
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled path that fits, then
-# the rest
 def tro.req(+s: String) -> tro.Req(s, FTl.get_req(s)):
   tro.of(s, Wr.get_list(~Nat, ~Wr.get_nat, s), NL.nl.nl(s))
-
-# The entry
-# ---------
 
 def tro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, List<&2, Tl.Seg>, gs => {(s, (Tools.tools_req_fits(gs), a)) == (Tools.tools_spell_req(gs, ""), (True{}, Tools.tools_spell_answer(gs))) : String & (Bool & String)}>
 
-# a path read whole: the input, the fit and the answer are the spec's
 def tro.top_eq(+s: String, +gs: List<&2, Tl.Seg>, +a: String, e: {s == Tools.tools_spell_req(gs, "") : String}, f: {Tools.tools_req_fits(gs) == True{} : Bool}, ea: {a == Tools.tools_spell_answer(gs) : String}) -> {(s, (Tools.tools_req_fits(gs), a)) == (Tools.tools_spell_req(gs, ""), (True{}, Tools.tools_spell_answer(gs))) : String & (Bool & String)}:
   %Equal.sym(String, s, Tools.tools_spell_req(gs, ""), e) : {(_, (Tools.tools_req_fits(gs), a)) == (Tools.tools_spell_req(gs, ""), (True{}, Tools.tools_spell_answer(gs))) : String & (Bool & String)}
   %Equal.sym(Bool, Tools.tools_req_fits(gs), True{}, f) : {(Tools.tools_spell_req(gs, ""), (_, a)) == (Tools.tools_spell_req(gs, ""), (True{}, Tools.tools_spell_answer(gs))) : String & (Bool & String)}
   %Equal.sym(String, a, Tools.tools_spell_answer(gs), ea) : {(Tools.tools_spell_req(gs, ""), (True{}, _)) == (Tools.tools_spell_req(gs, ""), (True{}, Tools.tools_spell_answer(gs))) : String & (Bool & String)}
   {==}
 
-# the end check: nothing left answers the path, anything left is the
-# error form
 def tro.fin(+s: String, +gs: List<&2, Tl.Seg>, r: String, pre: {s == Tools.tools_spell_req(gs, r) : String}, f: {Tools.tools_req_fits(gs) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FTl.reply(Wr.end(r), gs)) == False{} : Bool}) -> tro.G(s, FTl.reply(Wr.end(r), gs)):
   match r:
     case SNil{}:

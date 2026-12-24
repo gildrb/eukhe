@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW budget_entry_malformed_exact
-#
-# PROOF: every answer opens with a Nat, never 'E' (wire_nat_not_err; be.answer_ok); so an answer that opens with 'E' is the one error form (be.refuse).
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

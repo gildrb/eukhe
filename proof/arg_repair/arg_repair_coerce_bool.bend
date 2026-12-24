@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW arg_repair_coerce_bool
-#
-# PROOF: no text: no reading; a bare text is its own `str::trim`
-# (AC.ac.trim_self), the code's ASCII lower case is Rust's (AC.ac.lower)
-# and its words are the requirement's, in another order (AC.ac.word).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair/coerce.bend as ArgRepairCoerce

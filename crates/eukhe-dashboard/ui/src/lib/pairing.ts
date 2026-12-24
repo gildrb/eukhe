@@ -4,12 +4,10 @@
 // keeps it in this browser's storage (so a bookmark of the page keeps
 // working), and the link presents it in the first frame of each socket.
 // The token never goes into the page, the frame log or a message.
-
 const TOKEN_KEY = "eukhe.pairing";
 const TOKEN = /^[0-9a-fA-F]{64}$/;
 const IN_FRAGMENT = /(?:^#|[#&])token=([0-9a-fA-F]{64})(?:&|$)/;
 
-/** The token when storage is not available (a private window). */
 let kept: string | null = null;
 
 function store(token: string | null) {
@@ -19,10 +17,10 @@ function store(token: string | null) {
     else localStorage.removeItem(TOKEN_KEY);
   } catch {
     // Storage is off: the token lives as long as the page.
+    // Storage is off: the token lives as long as the page.
   }
 }
 
-/** The token that `text` holds: a pairing link, its fragment, or the token itself. */
 function tokenIn(text: string): string | null {
   const trimmed = text.trim();
   if (TOKEN.test(trimmed)) return trimmed.toLowerCase();
@@ -31,7 +29,6 @@ function tokenIn(text: string): string | null {
   return found ? found.toLowerCase() : null;
 }
 
-/** The kept token, or null when this browser is not paired. */
 export function pairingToken(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY) ?? kept;
@@ -40,7 +37,6 @@ export function pairingToken(): string | null {
   }
 }
 
-/** Keep the token that `text` (a pasted link or token) holds. False when it holds none. */
 export function adoptToken(text: string): boolean {
   const token = tokenIn(text);
   if (!token) return false;
@@ -48,12 +44,10 @@ export function adoptToken(text: string): boolean {
   return true;
 }
 
-/** The server refused the kept token (a rotation replaced it): forget it. */
 export function forgetToken(): void {
   store(null);
 }
 
-/** Move a token in the address bar's fragment into storage; true when there was one. */
 export function takeFromAddress(): boolean {
   if (!IN_FRAGMENT.test(location.hash)) return false;
   adoptToken(location.hash);

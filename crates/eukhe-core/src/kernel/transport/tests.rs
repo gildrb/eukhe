@@ -67,7 +67,6 @@ fn fs_requests_map_cwd_and_paths_and_reject_outside_ones() {
       json!({ "type": "fs.read", "cwd": "/home/u/project/src", "args": { "file_path": "/home/u/project/b.rs" } })
     )
   );
-  // Relative into another mount: the host gets the absolute host path.
   assert_eq!(
     request("fs.grep", json!({ "pattern": "x", "path": "../data;lib" })),
     Ok(
@@ -122,7 +121,6 @@ fn fs_requests_reject_a_symlink_in_a_mount_that_points_out_of_every_mount() {
   std::os::unix::fs::symlink(&outside, project.join("x")).expect("x");
   std::os::unix::fs::symlink(outside.join("sub"), project.join("deep")).expect("deep");
   std::os::unix::fs::symlink(project.join("src"), project.join("inner")).expect("inner");
-  // The mount's host path is itself a symlink: both sides resolve.
   let mount_host = root.path().join("project-link");
   std::os::unix::fs::symlink(&project, &mount_host).expect("mount link");
   let map = PathMap::new(vec![PathMount {

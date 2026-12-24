@@ -1,11 +1,6 @@
-# theme: what each token needs of a file: its role, its entry, the required-token check, its concrete color
-
 import Base
 import ../color.bend as Co
 import ./file.bend as TFile
-
-# Tokens
-# ------
 
 type Role is Data:
   Req{}
@@ -41,7 +36,6 @@ def kind.pick(t14: Bool, t15: Bool, t18: Bool, t57: Bool, t58: Bool) -> Role:
 def kind(+t: U32) -> Role:
   kind.pick(U32.is_eq(t, 14), U32.is_eq(t, 15), U32.is_eq(t, 18), U32.is_eq(t, 57), U32.is_eq(t, 58))
 
-# a surface token (48..57): the terminal default there is the background
 def surface(+t: U32) -> Bool:
   Bool.and(U32.is_ge(t, 48), U32.is_le(t, 57))
 
@@ -55,7 +49,6 @@ def get.pick(hit: Bool, v: TFile.Val, other: Maybe<&2, TFile.Val>) -> Maybe<&2, 
     case False{}:
       other
 
-# the value a file gives token t (the first entry for it)
 def get(cols: List<&2, TFile.Ent>, +t: U32) -> Maybe<&2, TFile.Val>:
   match cols:
     case Nil{}:
@@ -66,8 +59,6 @@ def get(cols: List<&2, TFile.Ent>, +t: U32) -> Maybe<&2, TFile.Val>:
 def has(+cols: List<&2, TFile.Ent>, +t: U32) -> Bool:
   Maybe.is_some(&2, TFile.Val, get(cols, t))
 
-# what token t of role k needs of a file: a required token its own entry,
-# mdBody its own entry or text's (9); the others nothing
 def ok.k(k: Role, +cols: List<&2, TFile.Ent>, +t: U32) -> Bool:
   match k:
     case Req{}:
@@ -93,14 +84,11 @@ def valid.go(+cols: List<&2, TFile.Ent>, ts: List<&2, U32>) -> Bool:
     case Con{t, rest}:
       Bool.and(ok(cols, t), valid.go(cols, rest))
 
-# a file is valid when it writes every required token
 def valid(f: TFile.Th) -> Bool:
   match f:
     case TFile.Th{name, cols, page, card, info}:
       valid.go(cols, toks())
 
-# the color a value paints where the terminal cannot be asked; None for
-# the terminal default
 def concrete(v: TFile.Val) -> Maybe<&2, Co.Rgb>:
   match v:
     case TFile.Dflt{}:

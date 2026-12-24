@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cron_file_finish_spares_held
-# By induction on the jobs, for every key the dispatch may name: a job
-# that does not take the finish step is Untouched, and a held job that
-# takes it is Untouched too (CS.finish matches the job's status first); an
-# active job's answer is anything.
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

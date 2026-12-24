@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW core_facts_unknown_budget_level
-#
-# PROOF: the grammar's spelling is the entry's writer (LA.fs.*); the rule
-# and the user's budgets that fit read back (LA.pc.f_mbudgets,
-# LA.pc.f_customs); the budget level tag reads as itself or Bad
-# (ws_nat_read), and a tag of 4 or more is no level: Bad, the malformed
-# error form.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx

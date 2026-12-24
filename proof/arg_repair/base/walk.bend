@@ -1,10 +1,3 @@
-# eukhe: lemmas of the R1 proofs of area arg_repair: the name a repaired
-# step takes is the one S2 names its key read (aw.name_n); admitted
-# arguments (each key read, sent alone, repaired; names fresh) each repair
-# taking the seen Seen{name, key read} (aw.build, aw.OKS), so a walk over
-# them refuses as what follows them refuses (aw.rej) or repairs (aw.rep);
-# what the names taken say of a later name (aw.first_*).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/arg_repair.bend as Ar
@@ -13,9 +6,6 @@ import ../../../laws/arg_repair.bend as ArgRepair
 import ../base.bend as AB
 import ./step.bend as SV
 import ./look.bend as PSpec
-
-# Logic
-# -----
 
 def aw.or_fl(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
@@ -59,9 +49,6 @@ def aw.pick_skip(b: Bool, -k: String, -r: Maybe<&2, String>, hb: {b == False{} :
     case False{}:
       {==}
 
-# Names
-# -----
-
 def aw.name2(dec: Bool, ha: Maybe<&2, String>, +k: String, +c: String, hd: {ArgRepair.ar_implies(dec, String.eq(c, k)) == True{} : Bool}, hn: {SV.sv.nalias(ha, dec, k, c) == True{} : Bool}) -> {c == ArgSpec.name_of.at(dec, ha, k) : String}:
   match dec:
     case True{}:
@@ -79,7 +66,6 @@ def aw.name_of(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +k: String) -> {Ar
   %PSpec.rs.found(Ar.prop(k, ps)) : {ArgSpec.name_of.at(Ar.found(Ar.prop(k, ps)), Ar.lookup(k, als), k) == ArgSpec.name_of.at(_, Ar.lookup(k, als), k) : String}
   {==}
 
-# a key read as the name c: c is the name S2 gives it
 def aw.name_n(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +k: String, +c: String, +hn: {SV.sv.nok2(Ar.lookup(k, rs), Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, c) == True{} : Bool}) -> {c == ArgSpec.name_of(ps, als, k) : String}:
   +hr = Ar.lookup(k, rs)
   +ha = Ar.lookup(k, als)
@@ -94,13 +80,9 @@ def aw.cur(dm: Maybe<&2, String>, -k: String) -> {ArgSpec.key_read.of(dm, k) == 
     case Some{p}:
       {==}
 
-# the key read is the code's
 def aw.kr(+ks: List<&2, String>, +k: String, +m: Maybe<&2, String>, -v: Ar.Val) -> {ArgSpec.key_read(ks, Ar.Arg{k, m, v}) == ArgRepair.ar_cur(Ar.decoded(ks, k, m), k) : String}:
   %PSpec.rs.decoded(ks, k, m) : {ArgSpec.key_read.of(_, k) == ArgRepair.ar_cur(Ar.decoded(ks, k, m), k) : String}
   aw.cur(Ar.decoded(ks, k, m), k)
-
-# The names taken
-# ---------------
 
 def aw.names(ss: List<&2, Ar.Seen>) -> List<&2, String>:
   match ss:
@@ -111,7 +93,6 @@ def aw.names(ss: List<&2, Ar.Seen>) -> List<&2, String>:
         case Ar.Seen{n, k}:
           n <> aw.names(t)
 
-# no name taken is c: no key took c
 def aw.first_none(+c: String, ss: List<&2, Ar.Seen>, +h: {ArgSpec.member(c, aw.names(ss)) == False{} : Bool}) -> {Ar.first_of(c, ss) == None{} : Maybe<&2, String>}:
   match ss:
     case Nil{}:
@@ -123,11 +104,9 @@ def aw.first_none(+c: String, ss: List<&2, Ar.Seen>, +h: {ArgSpec.member(c, aw.n
           +mt = ArgSpec.member(c, aw.names(t))
           aw.pick_none(ec, k, Ar.first_of(c, t), aw.or_fl(ec, mt, h), aw.first_none(c, t, aw.or_fr(ec, mt, h)))
 
-# the seen an argument takes: the name S2 gives its key read, and that key
 def aw.seen(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, +a: Ar.Arg) -> Ar.Seen:
   Ar.Seen{ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, a)), ArgSpec.key_read(ks, a)}
 
-# the seens after the arguments xs, from ss
 def aw.after(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, xs: List<&2, Ar.Arg>, ss: List<&2, Ar.Seen>) -> List<&2, Ar.Seen>:
   match xs:
     case Nil{}:
@@ -150,7 +129,6 @@ def aw.names_app(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, St
       +n = ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, a))
       Equal.cong(List<&2, String>, List<&2, String>, z => n <> z, ArgSpec.names(ps, als, ks, List.append(&2, Ar.Arg, t, ys)), List.append(&2, String, ArgSpec.names(ps, als, ks, t), ArgSpec.names(ps, als, ks, ys)), aw.names_app(ps, als, ks, t, ys))
 
-# a name no argument of xs is read as: the seens after xs find it as ss does
 def aw.first_after(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, +c: String, xs: List<&2, Ar.Arg>, +ss: List<&2, Ar.Seen>, +h: {ArgSpec.member(c, ArgSpec.names(ps, als, ks, xs)) == False{} : Bool}) -> {Ar.first_of(c, aw.after(ps, als, ks, xs, ss)) == Ar.first_of(c, ss) : Maybe<&2, String>}:
   match xs:
     case Nil{}:
@@ -161,14 +139,10 @@ def aw.first_after(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, 
       +mt = ArgSpec.member(c, ArgSpec.names(ps, als, ks, t))
       Equal.trans(Maybe<&2, String>, Ar.first_of(c, aw.after(ps, als, ks, t, aw.seen(ps, als, ks, a) <> ss)), Ar.first_of(c, aw.seen(ps, als, ks, a) <> ss), Ar.first_of(c, ss), aw.first_after(ps, als, ks, c, t, aw.seen(ps, als, ks, a) <> ss, aw.or_fr(ec, mt, h)), aw.pick_skip(ec, ArgSpec.key_read(ks, a), Ar.first_of(c, ss), aw.or_fl(ec, mt, h)))
 
-# Freshness
-# ---------
-
 def aw.mem_self(+n: String, -prev: List<&2, String>) -> {ArgSpec.member(n, n <> prev) == True{} : Bool}:
   %Equal.sym(Bool, String.eq(n, n), True{}, AB.ab.str_refl(n)) : {Bool.or(_, ArgSpec.member(n, prev)) == True{} : Bool}
   {==}
 
-# n is among the names taken, m is not: they differ
 def aw.ne_at(b: Bool, +n: String, +m: String, +taken: List<&2, String>, eb: {String.eq(n, m) == b : Bool}, hin: {ArgSpec.member(n, taken) == True{} : Bool}, f1: {Bool.not(ArgSpec.member(m, taken)) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
@@ -178,7 +152,6 @@ def aw.ne_at(b: Bool, +n: String, +m: String, +taken: List<&2, String>, eb: {Str
     case False{}:
       {==}
 
-# a name among those taken is none of the fresh names after them
 def aw.fresh_not_in(ns: List<&2, String>, +n: String, +taken: List<&2, String>, +hin: {ArgSpec.member(n, taken) == True{} : Bool}, +hf: {ArgSpec.fresh(ns, taken) == True{} : Bool}) -> {ArgSpec.member(n, ns) == False{} : Bool}:
   match ns:
     case Nil{}:
@@ -191,7 +164,6 @@ def aw.fresh_not_in(ns: List<&2, String>, +n: String, +taken: List<&2, String>, 
       %Equal.sym(Bool, String.eq(n, m), False{}, hne) : {Bool.or(_, ArgSpec.member(n, w)) == False{} : Bool}
       aw.fresh_not_in(w, n, m <> taken, AB.ab.or_r(String.eq(n, m), ArgSpec.member(n, taken), hin), f2)
 
-# fresh names: one is none of the names after it
 def aw.fresh_mid(ns1: List<&2, String>, +prev: List<&2, String>, +n: String, +ns2: List<&2, String>, h: {ArgSpec.fresh(List.append(&2, String, ns1, n <> ns2), prev) == True{} : Bool}) -> {ArgSpec.member(n, ns2) == False{} : Bool}:
   match ns1:
     case Nil{}:
@@ -200,9 +172,6 @@ def aw.fresh_mid(ns1: List<&2, String>, +prev: List<&2, String>, +n: String, +ns
     case +x <> +t:
       +rest = List.append(&2, String, t, n <> ns2)
       aw.fresh_mid(t, x <> prev, n, ns2, AB.ab.and_r(Bool.not(ArgSpec.member(x, prev)), ArgSpec.fresh(rest, x <> prev), h))
-
-# Steps
-# -----
 
 def aw.seen_of(st: Ar.Step) -> Maybe<&2, Ar.Seen>:
   match st:
@@ -225,7 +194,6 @@ def aw.no_of(v: Ar.Verdict) -> Ar.Step:
     case Ar.Repaired{os, rs}:
       Ar.StepNo{Ar.Refused{"", ""}}
 
-# a repaired step: the seen it takes
 def aw.next(st: Ar.Step, +ss: List<&2, Ar.Seen>, +s: Ar.Seen, e: {aw.seen_of(st) == Some{s} : Maybe<&2, Ar.Seen>}) -> {Ar.seen.next(st, ss) == s <> ss : List<&2, Ar.Seen>}:
   match st:
     case Ar.StepOk{o, r, +s2}:
@@ -255,7 +223,6 @@ def aw.rep_cons(st: Ar.Step, rest: Ar.Verdict, -s: Ar.Seen, e: {aw.seen_of(st) =
     case Ar.StepNo{y}:
       Logic.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepNo{y}, rest)) == False{} : Bool}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
 
-# each argument of xs, from ss on, repairs taking its seen
 def aw.OKS(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, xs: List<&2, Ar.Arg>) -> Type:
   match xs:
     case Nil{}:
@@ -263,7 +230,6 @@ def aw.OKS(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&
     case +a <> t:
       {aw.seen_of(Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, a)) == Some{aw.seen(ps, als, ks, a)} : Maybe<&2, Ar.Seen>} & aw.OKS(ps, cl, als, rs, ks, aw.seen(ps, als, ks, a) <> ss, t)
 
-# what follows repaired arguments refuses: the call refuses just so
 def aw.rej(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, +rest: List<&2, Ar.Arg>, -x: Ar.Refusal, oks: aw.OKS(ps, cl, als, rs, ks, ss, xs), hr: {Ar.go(rest, Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, aw.after(ps, als, ks, xs, ss)) == Ar.Rejected{x} : Ar.Verdict}) -> {Ar.go(List.append(&2, Ar.Arg, xs, rest), Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss) == Ar.Rejected{x} : Ar.Verdict}:
   match xs:
     case Nil{}:
@@ -276,7 +242,6 @@ def aw.rej(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&
       %Equal.sym(List<&2, Ar.Seen>, Ar.seen.next(st, ss), s <> ss, aw.next(st, ss, s, e)) : {Ar.go.cons(st, Ar.go(List.append(&2, Ar.Arg, t, rest), Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, _)) == Ar.Rejected{x} : Ar.Verdict}
       aw.rej_cons(st, Ar.go(List.append(&2, Ar.Arg, t, rest), Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, s <> ss), s, x, e, ih)
 
-# repaired arguments: the call is repaired
 def aw.rep(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, oks: aw.OKS(ps, cl, als, rs, ks, ss, xs)) -> {ArgRepair.ar_rejected(Ar.go(xs, Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss)) == False{} : Bool}:
   match xs:
     case Nil{}:
@@ -289,11 +254,6 @@ def aw.rep(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&
       %Equal.sym(List<&2, Ar.Seen>, Ar.seen.next(st, ss), s <> ss, aw.next(st, ss, s, e)) : {ArgRepair.ar_rejected(Ar.go.cons(st, Ar.go(t, Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, _))) == False{} : Bool}
       aw.rep_cons(st, Ar.go(t, Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, s <> ss), s, e, ih)
 
-# One admitted argument
-# ---------------------
-
-# a key read K, repaired alone, named N no earlier argument took: its
-# step takes Seen{N, K}
 def aw.key_n(n: Ar.Named, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ss: List<&2, Ar.Seen>, +r0: List<&2, Ar.Record>, +k: String, +v: Ar.Val, hn: {SV.sv.nok(Ar.lookup(k, rs), Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, n) == True{} : Bool}, h1: {Bool.not(ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(n, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}))) == True{} : Bool}, h2: {ArgSpec.member(ArgSpec.name_of(ps, als, k), aw.names(ss)) == False{} : Bool}) -> {aw.seen_of(Ar.step.named(n, ps, ss, r0, k, v)) == Some{Ar.Seen{ArgSpec.name_of(ps, als, k), k}} : Maybe<&2, Ar.Seen>}:
   match n:
     case Ar.NRefused{j, x}:
@@ -317,7 +277,6 @@ def aw.one_dm(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: Li
     case Some{+p}:
       aw.key(ps, cl, als, rs, ss, [Ar.RAlias{k, p}], p, v, h1, h2)
 
-# an argument repaired alone, named as no earlier one: it takes its seen
 def aw.one(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, a: Ar.Arg, h1: {Bool.not(ArgRepair.ar_rejected(ArgRepair.ar_alone(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, a))) == True{} : Bool}, h2: {ArgSpec.member(ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, a)), aw.names(ss)) == False{} : Bool}) -> {aw.seen_of(Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, a)) == Some{aw.seen(ps, als, ks, a)} : Maybe<&2, Ar.Seen>}:
   match a:
     case Ar.Arg{+k, +m, +v}:
@@ -330,8 +289,6 @@ def aw.one(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&
       %ek : {aw.seen_of(Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, Ar.Arg{k, m, v})) == Some{Ar.Seen{ArgSpec.name_of(ps, als, _), _}} : Maybe<&2, Ar.Seen>}
       aw.one_dm(dm, ps, cl, als, rs, ss, k, v, h1c, h2c)
 
-# admitted arguments, from the seens ss of the names prev: each takes its
-# seen
 def aw.build(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, +prev: List<&2, String>, +hs: {aw.names(ss) == prev : List<&2, String>}, +ha: {ArgRepair.ar_alone_ok(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, xs) == True{} : Bool}, +hf: {ArgSpec.fresh(ArgSpec.names(ps, als, ks, xs), prev) == True{} : Bool}) -> aw.OKS(ps, cl, als, rs, ks, ss, xs):
   match xs:
     case Nil{}:
@@ -347,10 +304,6 @@ def aw.build(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List
       +hs2 = Equal.cong(List<&2, String>, List<&2, String>, z => nm <> z, aw.names(ss), prev, hs)
       (aw.one(ps, cl, als, rs, ks, ss, a, AB.ab.and_l(ra, rt, ha), hm2), aw.build(t, ps, cl, als, rs, ks, aw.seen(ps, als, ks, a) <> ss, nm <> prev, hs2, AB.ab.and_r(ra, rt, ha), AB.ab.and_r(fa, ft, hf)))
 
-# One refused argument
-# --------------------
-
-# a key read refused alone refuses so after any names taken
 def aw.no_n(n: Ar.Named, +ps: List<&2, Ar.Prop>, -ss: List<&2, Ar.Seen>, -r0: List<&2, Ar.Record>, +k: String, +v: Ar.Val, -x: Ar.Refusal, h: {Ar.go.cons(Ar.step.named(n, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}) == Ar.Rejected{x} : Ar.Verdict}) -> {Ar.step.named(n, ps, ss, r0, k, v) == Ar.StepNo{x} : Ar.Step}:
   match n:
     case Ar.NRefused{+j, +y}:
@@ -367,7 +320,6 @@ def aw.no_dm(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: Lis
     case Some{+p}:
       aw.no_n(Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, p), ps, ss, [Ar.RAlias{k, p}], p, v, x, h)
 
-# an argument refused alone refuses so after any names taken
 def aw.no_step(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, a: Ar.Arg, -x: Ar.Refusal, h: {ArgRepair.ar_alone(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, a) == Ar.Rejected{x} : Ar.Verdict}) -> {Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, a) == Ar.StepNo{x} : Ar.Step}:
   match a:
     case Ar.Arg{+k, +m, +v}:
@@ -378,7 +330,6 @@ def aw.no_step(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: Li
       +hc = Equal.trans(Ar.Verdict, Ar.repair(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, [Ar.Arg{cu, None{}, v}]), Ar.repair(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, [Ar.Arg{kr, None{}, v}]), Ar.Rejected{x}, Equal.cong(String, Ar.Verdict, z => Ar.repair(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, [Ar.Arg{z, None{}, v}]), cu, kr, ek), h)
       aw.no_dm(dm, ps, cl, als, rs, ss, k, v, x, hc)
 
-# a call: the step refuses, so does the walk from it
 def aw.no_go(st: Ar.Step, -rest: Ar.Verdict, -x: Ar.Refusal, e: {st == Ar.StepNo{x} : Ar.Step}) -> {Ar.go.cons(st, rest) == Ar.Rejected{x} : Ar.Verdict}:
   %Equal.sym(Ar.Step, st, Ar.StepNo{x}, e) : {Ar.go.cons(_, rest) == Ar.Rejected{x} : Ar.Verdict}
   {==}

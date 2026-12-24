@@ -106,9 +106,6 @@ fn document_change(
   })
 }
 
-/// Three commits: a conversation with an entry and a session document;
-/// a task, a submission and a conversation document; the task ends, the
-/// conversation document changes, the session document retires.
 fn publications() -> Vec<CommitPublication> {
   vec![
     CommitPublication {
@@ -138,7 +135,6 @@ fn publications() -> Vec<CommitPublication> {
   ]
 }
 
-/// The same commits as storage writes.
 fn writes() -> Vec<(Seq, Vec<StorageWrite>)> {
   let base = || DocumentBase {
     version: 1,
@@ -253,7 +249,6 @@ fn expected_records() -> Vec<TreeRecord<StateNode>> {
   ]
 }
 
-/// `(id, parent, key, node)` of each node, in id order.
 fn rows(
   state: &StateTree,
   tree: &crate::tree::SessionTree<StateNode>,
@@ -347,8 +342,6 @@ fn storage_writes_build_the_same_journal_as_publications() {
   );
 }
 
-/// A stored history keeps no early state of a terminal task: its document
-/// and the conversation it owns come first, and still find their parent.
 #[test]
 fn a_history_gives_every_node_its_conversation() {
   let task_document = DocumentCreate {

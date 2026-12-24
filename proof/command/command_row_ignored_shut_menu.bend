@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_row_ignored_shut_menu
-#
-# PROOF of LAW command_row_ignored_shut_menu: the menu and the key act at
-# the walk of pre's words (nm_menu_pre, nm_key_pre); a line that is not
-# blank walks off the root (nm_off_pre), and off the root a shut menu
-# means argument text, an unknown word or a stray word, where every
-# selection answers as no row (nm_key_shut).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/named.bend as CommandNamed

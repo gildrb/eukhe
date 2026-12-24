@@ -9,7 +9,6 @@ use crate::utils::text::join_with;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Headers `SigV4` never signs (`ALWAYS_UNSIGNABLE_HEADERS`).
 const ALWAYS_UNSIGNABLE_HEADERS: [&str; 15] = [
   "authorization",
   "cache-control",
@@ -28,29 +27,22 @@ const ALWAYS_UNSIGNABLE_HEADERS: [&str; 15] = [
   "x-amzn-trace-id",
 ];
 
-/// Headers the signer regenerates (`GENERATED_HEADERS`).
 const GENERATED_HEADERS: [&str; 3] = ["authorization", "x-amz-date", "date"];
 
-/// One request to sign. Header names keep the caller's case; the list has JS
-/// object semantics (insertion order, exact-key replacement).
 pub(crate) struct SignableRequest<'a> {
   pub(crate) method: &'a str,
-  /// The request path, already URI-encoded once (as sent on the wire).
   pub(crate) path: &'a str,
   pub(crate) headers: &'a mut Vec<(String, String)>,
   pub(crate) body: &'a [u8],
 }
 
-/// Signing scope and identity.
 pub(crate) struct SigningScope<'a> {
   pub(crate) credentials: &'a AwsCredentials,
   pub(crate) region: &'a str,
   pub(crate) service: &'a str,
-  /// The (clock-skew corrected) signing time.
   pub(crate) now: SystemTime,
 }
 
-/// Set or replace a header with JS object semantics (exact key).
 pub(crate) fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: String) {
   match headers.iter_mut().find(|(key, _)| key == name) {
     Some(entry) => entry.1 = value,
@@ -69,14 +61,11 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
-  // HMAC accepts keys of any length, so construction cannot fail.
   let mut mac = HmacSha256::new_from_slice(key).unwrap_or_else(|_| unreachable!());
   mac.update(data);
   mac.finalize().into_bytes().to_vec()
 }
 
-/// Civil UTC date-time of a Unix timestamp (Howard Hinnant's algorithm):
-/// `(year, month, day, hour, minute, second)`.
 pub(crate) fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
   let days = i64::try_from(secs / 86_400).unwrap_or(i64::MAX);
   let secs_of_day = secs % 86_400;
@@ -87,7 +76,6 @@ pub(crate) fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
   (year, month, day, hour, minute, second)
 }
 
-/// `(longDate, shortDate)`: `20250101T000000Z` and `20250101`.
 fn format_dates(now: SystemTime) -> (String, String) {
   let secs = now
     .duration_since(UNIX_EPOCH)
@@ -100,8 +88,6 @@ fn format_dates(now: SystemTime) -> (String, String) {
   )
 }
 
-/// JS `encodeURIComponent(value).replace(/[!'()*]/g, hexEncode)`: every byte
-/// outside `A-Z a-z 0-9 - _ . ~` percent-encoded (uppercase hex).
 pub(crate) fn escape_uri(value: &str) -> String {
   let mut encoded = String::with_capacity(value.len());
   for byte in value.bytes() {
@@ -114,8 +100,6 @@ pub(crate) fn escape_uri(value: &str) -> String {
   encoded
 }
 
-/// `getCanonicalPath` with `uriEscapePath`: dot segments normalized, then the
-/// path encoded a second time with `/` kept.
 fn canonical_path(path: &str) -> String {
   let mut segments: Vec<&str> = Vec::new();
   for segment in path.split('/') {
@@ -137,9 +121,6 @@ fn canonical_path(path: &str) -> String {
   escape_uri(&normalized).replace("%2F", "/")
 }
 
-/// The canonical header map: lowercase names (later duplicates win, like
-/// assigning into a JS object), trimmed values with whitespace runs
-/// collapsed, sorted by name.
 fn canonical_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
   let mut canonical: Vec<(String, String)> = Vec::new();
   for (name, value) in headers {
@@ -157,9 +138,6 @@ fn canonical_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
   canonical
 }
 
-/// Sign `request` in place: adds `x-amz-security-token` (session
-/// credentials), `x-amz-date`, `x-amz-content-sha256` (when applied), and
-/// `authorization`.
 pub(crate) fn sign_request(request: &mut SignableRequest<'_>, scope: &SigningScope<'_>) {
   request
     .headers
@@ -175,7 +153,6 @@ pub(crate) fn sign_request(request: &mut SignableRequest<'_>, scope: &SigningSco
     .iter()
     .find(|(name, _)| name.eq_ignore_ascii_case("x-amz-content-sha256"))
     .map_or_else(|| sha256_hex(request.body), |(_, value)| value.clone());
-  // The SDK signer's `applyChecksum` (on for Bedrock and STS).
   if !has_header(request.headers, "x-amz-content-sha256") {
     set_header(
       request.headers,
@@ -231,8 +208,6 @@ pub(crate) fn sign_request(request: &mut SignableRequest<'_>, scope: &SigningSco
 mod tests {
   use super::*;
 
-  /// A request captured from the TS SDK (`@aws-sdk/client-bedrock-runtime`
-  /// 3.1127) against a local server, with its signature.
   #[test]
   fn matches_the_sdk_signature() {
     let mut headers: Vec<(String, String)> = [
@@ -254,7 +229,6 @@ mod tests {
       secret_access_key: "secret".into(),
       session_token: Some("sess".into()),
     };
-    // 20261006T203527Z
     let now = UNIX_EPOCH + Duration::from_secs(1_791_318_927);
     sign_request(
       &mut SignableRequest {

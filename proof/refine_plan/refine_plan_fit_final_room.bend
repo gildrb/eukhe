@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_fit_final_room
-#
-# PROOF: the code's max tokens are R8's (LFit.rpf.room).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk

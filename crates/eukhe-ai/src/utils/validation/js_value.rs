@@ -6,24 +6,16 @@ use crate::utils::js::{
   js_number_value, js_object_entries, number_to_js_string, number_with_radix,
 };
 
-/// A JS exception class the ported code can throw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JsErrorKind {
-  /// A plain `Error` (`TypeBox`'s `Invalid Literal value`, `Unreachable`).
   Error,
-  /// `TypeError` (property access on `null`, `in` on a primitive, invalid URL, ...).
   TypeError,
-  /// `SyntaxError` (an invalid `RegExp` pattern in a schema).
   SyntaxError,
-  /// `RangeError` (`Maximum call stack size exceeded`).
   RangeError,
-  /// `URIError` (`decodeURIComponent` on a malformed `$ref` fragment).
   UriError,
-  /// `DOMException` named `DataCloneError` (`structuredClone` of a function).
   DataCloneError,
 }
 
-/// A thrown JS exception: its class and `message`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct JsError {
   pub(crate) kind: JsErrorKind,
@@ -42,22 +34,17 @@ impl JsError {
     Self::new(JsErrorKind::TypeError, message)
   }
 
-  /// `new URL(...)` on an unparsable input.
   pub(crate) fn invalid_url() -> Self {
     Self::type_error("Invalid URL")
   }
 
-  /// The `RangeError` V8 throws when recursion exhausts the call stack.
   pub(crate) fn stack_overflow() -> Self {
     Self::new(JsErrorKind::RangeError, "Maximum call stack size exceeded")
   }
 }
 
-/// A native method inherited from `Object.prototype`, as seen by a property
-/// read such as `value.toString` on a plain object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NativeFunction {
-  /// `Object` (`value.constructor`).
   Object,
   DefineGetter,
   DefineSetter,
@@ -72,8 +59,6 @@ pub(crate) enum NativeFunction {
 }
 
 impl NativeFunction {
-  /// The `Object.prototype` member named `key`. `__proto__` is an accessor
-  /// returning `Object.prototype` itself, not a function, and is not modeled.
   pub(crate) fn inherited(key: &str) -> Option<Self> {
     Some(match key {
       "constructor" => Self::Object,
@@ -107,18 +92,15 @@ impl NativeFunction {
     }
   }
 
-  /// `Function.prototype.toString` of the native function.
   pub(crate) fn source(self) -> String {
     format!("function {}() {{ [native code] }}", self.name())
   }
 }
 
-/// `Guard.IsUnsafePropertyKey`: keys `TypeBox` only looks up as own properties.
 pub(crate) fn is_unsafe_property_key(key: &str) -> bool {
   matches!(key, "__proto__" | "constructor" | "prototype")
 }
 
-/// A JS value reachable from JSON input.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum JsValue {
   Null,
@@ -127,18 +109,12 @@ pub(crate) enum JsValue {
   String(String),
   Array(Vec<JsValue>),
   Object(JsObject),
-  /// A native function copied into an own property (`value[key] = value[key]`
-  /// on an inherited `Object.prototype` member).
   Function(NativeFunction),
 }
 
-/// `false` as a schema (`?? false` on an unresolved `$ref`).
 pub(crate) static FALSE_SCHEMA: JsValue = JsValue::Bool(false);
-/// `true` as a schema (an absent `then`/`else`).
 pub(crate) static TRUE_SCHEMA: JsValue = JsValue::Bool(true);
 
-/// Own properties in JS enumeration order. Coercion can only append inherited
-/// methods (never index keys); removal and value replacement preserve the order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct JsObject {
   entries: Vec<(String, JsValue)>,
@@ -169,7 +145,6 @@ impl JsObject {
       .map(|(_, value)| value)
   }
 
-  /// Schema assignment materializes inherited functions as own properties.
   pub(super) fn coercion_slot(&mut self, key: &str) -> Option<&mut JsValue> {
     if let Some(index) = self.entries.iter().position(|(name, _)| name == key) {
       return Some(&mut self.entries[index].1);
@@ -181,7 +156,6 @@ impl JsObject {
     self.entries.last_mut().map(|(_, value)| value)
   }
 
-  /// `delete object[key]`.
   pub(crate) fn remove(&mut self, key: &str) -> Option<JsValue> {
     let position = self.entries.iter().position(|(name, _)| name == key)?;
     Some(self.entries.remove(position).1)
@@ -211,34 +185,28 @@ impl JsObject {
     }
   }
 
-  /// Own keys in JS enumeration order.
   pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
     self.entries().map(|(key, _)| key)
   }
 
-  /// `object[key]`: the own value, else the inherited `Object.prototype`
-  /// method, else `undefined`.
   pub(crate) fn get(&self, key: &str) -> Option<Cow<'_, JsValue>> {
     self.get_own(key).map(Cow::Borrowed).or_else(|| {
       NativeFunction::inherited(key).map(|method| Cow::Owned(JsValue::Function(method)))
     })
   }
 
-  /// Schema property access excludes inherited unsafe names.
   pub(super) fn property(&self, key: &str) -> Option<Cow<'_, JsValue>> {
     self
       .get(key)
       .filter(|value| matches!(value, Cow::Borrowed(_)) || !is_unsafe_property_key(key))
   }
 
-  /// `Guard.HasPropertyKey`: own-only for the unsafe keys, `in` otherwise.
   pub(crate) fn has_property_key(&self, key: &str) -> bool {
     self.property(key).is_some()
   }
 }
 
 impl JsValue {
-  /// `JSON.parse` of the serialized JSON value.
   pub(crate) fn from_json(value: &JsonValue) -> Self {
     match value {
       JsonValue::Null => Self::Null,
@@ -258,8 +226,6 @@ impl JsValue {
     }
   }
 
-  /// `JSON.parse(JSON.stringify(value))`: functions vanish from objects and
-  /// become `null` in arrays; keys follow JS enumeration order.
   pub(crate) fn to_json(&self) -> JsonValue {
     match self {
       Self::Null | Self::Function(_) => JsonValue::Null,
@@ -277,7 +243,6 @@ impl JsValue {
     }
   }
 
-  /// `structuredClone(value)`: fails on the first function encountered.
   pub(crate) fn structured_clone(&self) -> Result<Self, JsError> {
     match self {
       Self::Function(function) => Err(JsError::new(
@@ -302,14 +267,10 @@ impl JsValue {
     }
   }
 
-  /// `typeof value === "object" && value !== null` (`Guard.IsObject`).
   pub(crate) fn is_object(&self) -> bool {
     matches!(self, Self::Array(_) | Self::Object(_))
   }
 
-  /// `value.key` on a schema value read by validation.ts; `null` throws.
-  /// Schema keywords never name `Object.prototype` members, so only own
-  /// properties of plain objects are visible.
   pub(crate) fn get_keyword(&self, key: &str) -> Result<Option<&Self>, JsError> {
     match self {
       Self::Null => Err(JsError::type_error(format!(
@@ -322,7 +283,6 @@ impl JsValue {
     }
   }
 
-  /// JS truthiness.
   pub(crate) fn is_truthy(&self) -> bool {
     match self {
       Self::Null => false,
@@ -333,7 +293,6 @@ impl JsValue {
     }
   }
 
-  /// `String(value)` for primitives (used in thrown messages).
   pub(crate) fn primitive_to_string(&self) -> String {
     match self {
       Self::Null => "null".to_owned(),
@@ -346,8 +305,6 @@ impl JsValue {
   }
 }
 
-/// `left === right`. Objects and arrays never compare equal here: callers only
-/// compare freshly produced primitives or values against schema constants.
 #[allow(clippy::float_cmp)] // JS strict equality on numbers is exact (`-0 === 0`).
 pub(crate) fn strict_equals(left: &JsValue, right: &JsValue) -> bool {
   match (left, right) {
@@ -360,13 +317,10 @@ pub(crate) fn strict_equals(left: &JsValue, right: &JsValue) -> bool {
   }
 }
 
-/// `Number(text)`: ECMAScript `StringToNumber`.
 pub(crate) fn string_to_number(text: &str) -> f64 {
   number_with_radix(text, parse_radix_integer)
 }
 
-/// `0x`/`0o`/`0b` literal digits (no sign, no separators), rounded once to
-/// the nearest double like the spec's mathematical value.
 fn parse_radix_integer(digits: &str, radix: u32) -> f64 {
   let mut exact: Option<u128> = Some(0);
   let mut approximate = 0.0_f64;
@@ -382,25 +336,21 @@ fn parse_radix_integer(digits: &str, radix: u32) -> f64 {
   exact.map_or(approximate, u128_to_f64)
 }
 
-/// `value as f64`: rounds to the nearest double (ties to even).
 #[allow(clippy::cast_precision_loss)] // Rounding is the intended JS number conversion.
 fn u128_to_f64(value: u128) -> f64 {
   value as f64
 }
 
-/// A length or index as a JS number.
 #[allow(clippy::cast_precision_loss)] // Lengths stay far below 2^53.
 pub(crate) fn usize_to_f64(value: usize) -> f64 {
   value as f64
 }
 
-/// `Number.isInteger(value)`.
 #[allow(clippy::float_cmp)] // An exact integrality test.
 pub(crate) fn is_integer(value: f64) -> bool {
   value.is_finite() && value.trunc() == value
 }
 
-/// `Math.min` over three numbers: `NaN` if any operand is `NaN`.
 pub(crate) fn js_min3(first: f64, second: f64, third: f64) -> f64 {
   if [first, second, third].into_iter().any(f64::is_nan) {
     f64::NAN
@@ -409,12 +359,10 @@ pub(crate) fn js_min3(first: f64, second: f64, third: f64) -> f64 {
   }
 }
 
-/// JS default `Array.prototype.sort` order for strings: UTF-16 code units.
 pub(crate) fn compare_utf16(left: &str, right: &str) -> std::cmp::Ordering {
   left.encode_utf16().cmp(right.encode_utf16())
 }
 
-/// `decodeURIComponent(text)`.
 pub(crate) fn decode_uri_component(text: &str) -> Result<String, JsError> {
   let malformed = || JsError::new(JsErrorKind::UriError, "URI malformed");
   let mut bytes = text.bytes();
@@ -432,8 +380,6 @@ pub(crate) fn decode_uri_component(text: &str) -> Result<String, JsError> {
       decoded.push(byte);
     }
   }
-  // Raw text is already UTF-8. A broken escape sequence cannot be
-  // completed by a raw continuation byte at a character boundary.
   String::from_utf8(decoded).map_err(|_| malformed())
 }
 

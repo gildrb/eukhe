@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_space_gap
-#
-# PROOF of LAW command_space_gap: the names of a declared path q are
-# spaceless (cmd_wf), so the words of its line, a space and text are q
-# and the words of the text after the space (LSp.sp_words_render); a
-# second space adds one empty word between them. The walk over q lands
-# on q (the path with its entry), where the empty word changes nothing
-# (LSp.sp_walk_gap: step.empty keeps a walk at a path), so the rest of
-# the walk, and what the line resolves to, is the same.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

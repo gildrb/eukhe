@@ -7,18 +7,10 @@ use super::content::AssistantContentBlock;
 use super::event::AssistantMessageEvent;
 use super::message::AssistantMessage;
 
-/// The response so far, shared by every event of one stream (TS passes one
-/// live accumulator object in every event).
-///
-/// Cloning shares the message. The producer publishes each change before it
-/// pushes the event that describes it, so [`Partial::read`] observes at least
-/// the state of the event being handled, possibly later. A delta costs the
-/// delta, not a copy of the message: readers copy only what they read.
 #[derive(Clone)]
 pub struct Partial(Arc<Mutex<AssistantMessage>>);
 
 impl Partial {
-  /// A partial holding `message`.
   #[must_use]
   pub fn new(message: AssistantMessage) -> Self {
     Self(Arc::new(Mutex::new(message)))
@@ -28,29 +20,19 @@ impl Partial {
     self.0.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Run `read` on the current message.
   pub fn read<R>(&self, read: impl FnOnce(&AssistantMessage) -> R) -> R {
     read(&self.lock())
   }
 
-  /// A copy of the current message.
   #[must_use]
   pub fn snapshot(&self) -> AssistantMessage {
     self.read(AssistantMessage::clone)
   }
 
-  /// Make the shared message a copy of `output` (a change no event
-  /// describes).
   pub fn replace(&self, output: &AssistantMessage) {
     self.lock().clone_from(output);
   }
 
-  /// Make the shared message equal `output` after the change `event`
-  /// describes. A delta appends to (or, for tool calls, replaces) its block
-  /// and refreshes the message fields; any other event copies the message.
-  /// Text and thinking grow by appending between their `*_start` and
-  /// `*_end` (the event protocol); a delta that rewrote its block copies
-  /// the block whole.
   pub fn publish(&self, output: &AssistantMessage, event: &AssistantMessageEvent) {
     let mut shared = self.lock();
     let grown = match event {
@@ -81,8 +63,6 @@ impl Partial {
   }
 }
 
-/// Grow `shared` to `output` through block `index`; `false` when the block
-/// is missing or changed kind, which needs a full copy.
 fn grow(shared: &mut AssistantMessage, output: &AssistantMessage, index: usize) -> bool {
   if shared.content.len() != output.content.len() {
     return false;

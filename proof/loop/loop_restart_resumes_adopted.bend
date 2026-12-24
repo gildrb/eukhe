@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_restart_resumes_adopted
-#
-# PROOF: the state is opened and its phase split: on, the prompt is adopted
-# as turn 1 + i with text t and the restart of that state computes to the
-# Resume; off or ended, the premise is False == True.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/loop.bend as Lp

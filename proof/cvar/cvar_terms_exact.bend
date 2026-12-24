@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_terms_exact
-# Each predicate, case by case: the lookup is the spec's (LR.re.find), a
-# cvar is taken in a list exactly when it is one of its ids (LR.re.mem), and
-# the type test is the spec's (LR.re.ty).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

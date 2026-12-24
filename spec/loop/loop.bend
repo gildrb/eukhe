@@ -1,41 +1,5 @@
-# loop (spec): `/loop`, the prompt sent again after every turn until its
-# stop condition is confirmed, restated as what a user can observe, over
-# the types of bend/loop.bend.
-# The laws of area loop (laws/loop/) are stated with these helpers. A spec:
-# the shipped code never calls it.
-#
-# S1: a loop is on from `/loop` until it ends: armed (waiting for the
-#     prompt), in a turn, judging (the condition command runs) or paused
-#     (after the user's interrupt: nothing else pauses it).
-# S2: an automatic iteration is a turn the loop starts by itself (Submit).
-#     The user's own acts are `/loop` (Enter) and a prompt (Prompt); a
-#     history with neither is unattended.
-# S3: the evidence of a condition is the exit status of its command, read
-#     after the last turn. For `--until`, exit 0 shows the stop condition
-#     and any other exit status but 126 and 127 shows it does not hold
-#     yet; for `--while` the reverse. Nothing else shows either (exit 126
-#     and 127, where the shell could not run the command, no status, a
-#     timeout or a failed start is the check breaking).
-#     A stated condition (the user's words) has no command: its evidence
-#     is the ruling of a model judge, read after the last turn. For
-#     `--until`, met shows the stop condition and not met shows it does
-#     not hold yet; for `--while` the reverse. Nothing else shows either
-#     (an exit status is no evidence about words, a ruling none about a
-#     command; a judge that could not rule is the check breaking).
-# S4: the bounds of an automatic iteration: the count of the start (one
-#     fewer after each), the deadline of the start (the clock must be
-#     before it; a span reaching past the wire's largest Nat, 10^14-1 ms,
-#     sets none), three failed turns in a row, the budget.
-# S5: what starts or judges: Submit, Adopt, Judge, Resume. What waits:
-#     Rest, Defer. Report tells the end.
-# S6: an event that can be delivered twice after a crash: a stop, an
-#     abort, a settled turn, a judged check (not blocked).
-
 import Base
 import ../../bend/loop.bend as Lp
-
-# Projections
-# -----------
 
 def state(r: Lp.St & Lp.Act) -> Lp.St:
   (s, a) = r
@@ -45,11 +9,9 @@ def act(r: Lp.St & Lp.Act) -> Lp.Act:
   (s, a) = r
   a
 
-# the state after event e
 def next(s: Lp.St, e: Lp.Ev) -> Lp.St:
   state(Lp.step(s, e))
 
-# what the loop does at event e
 def does(s: Lp.St, e: Lp.Ev) -> Lp.Act:
   act(Lp.step(s, e))
 
@@ -92,9 +54,6 @@ def last(s: Lp.St) -> Lp.Last:
   match s:
     case Lp.St{p, i, l, d, c, b, f, x}:
       x
-
-# S1: phases
-# ----------
 
 def is_on(p: Lp.Phase) -> Bool:
   match p:
@@ -158,7 +117,6 @@ def end_is_satisfied(w: Lp.End) -> Bool:
     case Lp.Stopped{}:
       False{}
 
-# the loop ended with its stop condition confirmed
 def is_satisfied(p: Lp.Phase) -> Bool:
   match p:
     case Lp.Off{}:
@@ -174,7 +132,6 @@ def is_satisfied(p: Lp.Phase) -> Bool:
     case Lp.Ended{w}:
       end_is_satisfied(w)
 
-# the loop is paused: it waits for the user after their interrupt
 def is_paused(p: Lp.Phase) -> Bool:
   match p:
     case Lp.Off{}:
@@ -189,9 +146,6 @@ def is_paused(p: Lp.Phase) -> Bool:
       True{}
     case Lp.Ended{w}:
       False{}
-
-# S2: events and histories
-# ------------------------
 
 def is_enter(e: Lp.Ev) -> Bool:
   match e:
@@ -227,7 +181,6 @@ def is_judged(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# the user's interrupt (Esc, the abort command)
 def is_abort(e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -245,7 +198,6 @@ def is_abort(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# the user's own act: `/loop` or a prompt
 def is_user(e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -263,7 +215,6 @@ def is_user(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# no `/loop` in the history
 def no_enter(h: List<&2, Lp.Ev>) -> Bool:
   match h:
     case Nil{}:
@@ -271,7 +222,6 @@ def no_enter(h: List<&2, Lp.Ev>) -> Bool:
     case Con{e, t}:
       Bool.and(Bool.not(is_enter(e)), no_enter(t))
 
-# no act of the user in the history
 def unattended(h: List<&2, Lp.Ev>) -> Bool:
   match h:
     case Nil{}:
@@ -286,7 +236,6 @@ def out_ran(o: Lp.Out) -> Bool:
     case Lp.Errored{}:
       False{}
 
-# a turn that ran to its end settled
 def is_ran(e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -304,7 +253,6 @@ def is_ran(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# no turn of the history ran to its end
 def none_ran(h: List<&2, Lp.Ev>) -> Bool:
   match h:
     case Nil{}:
@@ -312,7 +260,6 @@ def none_ran(h: List<&2, Lp.Ev>) -> Bool:
     case Con{e, t}:
       Bool.and(Bool.not(is_ran(e)), none_ran(t))
 
-# the event says the session is not idle
 def blocked(e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -330,7 +277,6 @@ def blocked(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# the event says the budget funds no further turn
 def unfunded(e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -348,7 +294,6 @@ def unfunded(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# the event is no new `/loop`, and its clock (if it has one) is at or past d
 def past(e: Lp.Ev, d: Nat) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -366,7 +311,6 @@ def past(e: Lp.Ev, d: Nat) -> Bool:
     case Lp.Restart{}:
       True{}
 
-# S6: an event that may be delivered twice
 def once(e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -384,9 +328,6 @@ def once(e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# S3: evidence
-# ------------
-
 def has_cond(c: Lp.Cond) -> Bool:
   match c:
     case Lp.NoCond{}:
@@ -398,7 +339,6 @@ def has_cond(c: Lp.Cond) -> Bool:
     case Lp.Stated{u, t}:
       True{}
 
-# the command exited with status n
 def exited_with(ev: Lp.Evid, n: Nat) -> Bool:
   match ev:
     case Lp.Exited{code}:
@@ -416,7 +356,6 @@ def exited_with(ev: Lp.Evid, n: Nat) -> Bool:
     case Lp.Unruled{}:
       False{}
 
-# a and b are the same answer
 def same(a: Bool, b: Bool) -> Bool:
   match a:
     case True{}:
@@ -424,7 +363,6 @@ def same(a: Bool, b: Bool) -> Bool:
     case False{}:
       Bool.not(b)
 
-# the judge ruled the stated condition met (m True) or not met (m False)
 def ruled_with(ev: Lp.Evid, m: Bool) -> Bool:
   match ev:
     case Lp.Exited{code}:
@@ -442,8 +380,6 @@ def ruled_with(ev: Lp.Evid, m: Bool) -> Bool:
     case Lp.Unruled{}:
       False{}
 
-# the command exited nonzero with a status other than 126 (found, not
-# executable) and 127 (not found): it ran and said no
 def exited_failing(ev: Lp.Evid) -> Bool:
   match ev:
     case Lp.Exited{+code}:
@@ -461,7 +397,6 @@ def exited_failing(ev: Lp.Evid) -> Bool:
     case Lp.Unruled{}:
       False{}
 
-# the evidence shows the stop condition of c
 def shows_stop(c: Lp.Cond, ev: Lp.Evid) -> Bool:
   match c:
     case Lp.NoCond{}:
@@ -473,7 +408,6 @@ def shows_stop(c: Lp.Cond, ev: Lp.Evid) -> Bool:
     case Lp.Stated{u, t}:
       ruled_with(ev, u)
 
-# the evidence shows the stop condition of c does not hold yet
 def shows_go(c: Lp.Cond, ev: Lp.Evid) -> Bool:
   match c:
     case Lp.NoCond{}:
@@ -485,7 +419,6 @@ def shows_go(c: Lp.Cond, ev: Lp.Evid) -> Bool:
     case Lp.Stated{u, t}:
       ruled_with(ev, Bool.not(u))
 
-# the evidence decides something: the check was not cancelled
 def decides(ev: Lp.Evid) -> Bool:
   match ev:
     case Lp.Exited{code}:
@@ -503,12 +436,9 @@ def decides(ev: Lp.Evid) -> Bool:
     case Lp.Unruled{}:
       True{}
 
-# e is evidence read after the last turn of s, in an idle session, with
-# the answer `shows`
 def fresh_check(+s: Lp.St, k: Nat, b: Bool, shows: Bool) -> Bool:
   Bool.and(is_judging(phase(s)), Bool.and(Nat.is_eq(k, iter(s)), Bool.and(Bool.not(b), shows)))
 
-# e is fresh evidence that shows the stop condition of s
 def confirms(+s: Lp.St, e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -526,7 +456,6 @@ def confirms(+s: Lp.St, e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# e is fresh evidence that shows the stop condition of s does not hold yet
 def refutes(+s: Lp.St, e: Lp.Ev) -> Bool:
   match e:
     case Lp.Enter{lim, c, pr, now}:
@@ -544,12 +473,8 @@ def refutes(+s: Lp.St, e: Lp.Ev) -> Bool:
     case Lp.Restart{}:
       False{}
 
-# the loop was not ended satisfied before e and is after it
 def newly_satisfied(+s: Lp.St, e: Lp.Ev) -> Bool:
   Bool.and(Bool.not(is_satisfied(phase(s))), is_satisfied(phase(next(s, e))))
-
-# S5: acts
-# --------
 
 def is_submit(a: Lp.Act) -> Bool:
   match a:
@@ -585,7 +510,6 @@ def is_report(a: Lp.Act) -> Bool:
     case Lp.Defer{}:
       False{}
 
-# the act starts a turn or a check
 def starts(a: Lp.Act) -> Bool:
   match a:
     case Lp.Rest{}:
@@ -603,7 +527,6 @@ def starts(a: Lp.Act) -> Bool:
     case Lp.Defer{}:
       False{}
 
-# the act waits: nothing starts, nothing is judged, nothing ends
 def waits(a: Lp.Act) -> Bool:
   match a:
     case Lp.Rest{}:
@@ -655,9 +578,6 @@ def is_judge(a: Lp.Act) -> Bool:
     case Lp.Defer{}:
       False{}
 
-# the loop moves on by itself, waiting for no one: stored in a turn, it
-# sends the iteration; judging, it asks the check; ended, it reports the
-# end. Armed, paused or off it moves on to nothing.
 def moves_on(p: Lp.Phase, a: Lp.Act) -> Bool:
   match p:
     case Lp.Off{}:
@@ -673,10 +593,6 @@ def moves_on(p: Lp.Phase, a: Lp.Act) -> Bool:
     case Lp.Ended{w}:
       is_report(a)
 
-# Histories
-# ---------
-
-# the state after the events of h, in order, from s
 def after(h: List<&2, Lp.Ev>, s: Lp.St) -> Lp.St:
   match h:
     case Nil{}:
@@ -684,7 +600,6 @@ def after(h: List<&2, Lp.Ev>, s: Lp.St) -> Lp.St:
     case Con{e, t}:
       after(t, next(s, e))
 
-# what the loop does at each event of h, in order, from s
 def acts(h: List<&2, Lp.Ev>, +s: Lp.St) -> List<&2, Lp.Act>:
   match h:
     case Nil{}:
@@ -699,7 +614,6 @@ def one_if(b: Bool) -> Nat:
     case False{}:
       0n
 
-# how many automatic iterations the acts start
 def submits(as: List<&2, Lp.Act>) -> Nat:
   match as:
     case Nil{}:
@@ -707,7 +621,6 @@ def submits(as: List<&2, Lp.Act>) -> Nat:
     case Con{a, t}:
       Nat.add(one_if(is_submit(a)), submits(t))
 
-# how many times the acts report an end
 def reports(as: List<&2, Lp.Act>) -> Nat:
   match as:
     case Nil{}:
@@ -715,7 +628,6 @@ def reports(as: List<&2, Lp.Act>) -> Nat:
     case Con{a, t}:
       Nat.add(one_if(is_report(a)), reports(t))
 
-# no act starts a turn or a check
 def none_starts(as: List<&2, Lp.Act>) -> Bool:
   match as:
     case Nil{}:
@@ -723,7 +635,6 @@ def none_starts(as: List<&2, Lp.Act>) -> Bool:
     case Con{a, t}:
       Bool.and(Bool.not(starts(a)), none_starts(t))
 
-# every act is Rest
 def all_rest(as: List<&2, Lp.Act>) -> Bool:
   match as:
     case Nil{}:
@@ -731,7 +642,6 @@ def all_rest(as: List<&2, Lp.Act>) -> Bool:
     case Con{a, t}:
       Bool.and(is_rest(a), all_rest(t))
 
-# the text an act sends, if it sends one, is b
 def TextIs(a: Lp.Act, b: String) -> Type:
   match a:
     case Lp.Rest{}:
@@ -749,7 +659,6 @@ def TextIs(a: Lp.Act, b: String) -> Type:
     case Lp.Defer{}:
       Unit
 
-# every text the acts send is b
 def TextsAre(as: List<&2, Lp.Act>, b: String) -> Type:
   match as:
     case Nil{}:

@@ -1,25 +1,19 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry, Error, Stepper};
 
-/// The class of a scrubbed value (`Tk.Class`, in its wire order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Class {
-  /// A phrase of `privacy.terms`.
   Person,
   Email,
   Phone,
-  /// An IPv4 or IPv6 address.
   Ip,
-  /// A US social security number.
   Id,
-  /// An API key, token or private key.
   Key,
   Card,
   Iban,
 }
 
 impl Class {
-  /// Every class, in wire order.
   pub const ALL: [Class; 8] = [
     Class::Person,
     Class::Email,
@@ -31,7 +25,6 @@ impl Class {
     Class::Iban,
   ];
 
-  /// The token name (`IP` in `IP_3`).
   #[must_use]
   pub const fn name(self) -> &'static str {
     match self {
@@ -51,32 +44,20 @@ impl Class {
   }
 }
 
-/// The longest `before` of a candidate, in bytes: the line before the
-/// position, cut at most this far back (at a char boundary).
 pub const BEFORE_BYTES: usize = 48;
 
-/// The longest `rest` of a candidate, in chars: an address is at most 45
-/// chars, and the grammar reads at most two chars past one.
 pub const REST_CHARS: usize = 48;
 
-/// The char that stands for a non-ASCII word char in a candidate.
 pub const WORD_MARK: char = '\u{aa}';
 
-/// The char that stands for any other non-ASCII char in a candidate.
 pub const OTHER_MARK: char = '\u{a0}';
 
-/// One candidate position of a text: the text before it and from it
-/// ([`BEFORE_BYTES`], [`REST_CHARS`]), each non-ASCII char written as
-/// [`WORD_MARK`] or [`OTHER_MARK`] by whether it is a word char.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
   pub before: String,
   pub rest: String,
 }
 
-/// For each candidate, the length in chars of the IP address its `rest`
-/// starts with, or `None` (`Ip.ip`). One call for all of them; no call
-/// for none.
 #[must_use]
 pub fn ip_ends(candidates: &[Candidate]) -> Vec<Option<usize>> {
   if candidates.is_empty() {
@@ -92,17 +73,12 @@ pub fn ip_ends(candidates: &[Candidate]) -> Vec<Option<usize>> {
   })
 }
 
-/// The token of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Token {
-  /// A personal value's index in its class (from 1): `CLASS_<index>`.
   Mapped(u64),
-  /// A credential: the host writes its one-way hash.
   OneWay,
 }
 
-/// The token map, kept in the compiled core: append-only, one index
-/// space per class, for the life of this value.
 #[derive(Debug)]
 pub struct Tokens {
   stepper: Stepper,
@@ -116,7 +92,6 @@ impl Default for Tokens {
 }
 
 impl Tokens {
-  /// An empty map.
   #[must_use]
   pub fn open() -> Self {
     let opened = Stepper::open_with(Entry::Privacy, |_| {}, get_classes);
@@ -124,20 +99,12 @@ impl Tokens {
     Tokens { stepper, mapped }
   }
 
-  /// The classes whose tokens map back to their values, as the core
-  /// answered at open: a literal that reads as a token of one of them is
-  /// a value of its class.
   #[must_use]
   pub fn mapped(&self) -> &[Class] {
     &self.mapped
   }
 
-  /// The token of each value of one text, in order.
-  ///
   /// # Errors
-  ///
-  /// A value is longer than the wire carries ([`crate::wire::STR_MAX`]
-  /// chars): nothing was asked and the map is unchanged.
   pub fn scrub(&mut self, values: &[(Class, &str)]) -> Result<Vec<Token>, Error> {
     self.stepper.try_decide(
       |w| {
@@ -153,8 +120,6 @@ impl Tokens {
     )
   }
 
-  /// The value of each token of one text, in order (`None`: no value the
-  /// map holds, or a class that goes one way).
   #[must_use]
   pub fn restore(&mut self, tokens: &[(Class, u32)]) -> Vec<Option<String>> {
     self.stepper.decide(
@@ -213,9 +178,6 @@ mod tests {
     }
   }
 
-  /// The core decides each candidate: `::` paths, pseudo-elements,
-  /// loopback and versions are no address; a public IPv4 and an IPv6 with
-  /// a digit-bearing group are, to their last char.
   #[test]
   fn the_core_decides_each_candidate() {
     assert_eq!(
@@ -235,9 +197,6 @@ mod tests {
     assert_eq!(ip_ends(&[]), Vec::<Option<usize>>::new());
   }
 
-  /// The map: personal values take their class's next index, a value
-  /// seen again keeps its index, a credential goes one way; each mapped
-  /// token restores to its value, a credential's never.
   #[test]
   fn the_core_keeps_the_token_map() {
     let mut tokens = Tokens::open();

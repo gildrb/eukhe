@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_idle_entry_malformed_exact
-# The entry reads every event and every open as the laws' readers do,
-# one field at a time; where they find none, the entry answers its error
-# form and keeps the state (an open: shut).
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

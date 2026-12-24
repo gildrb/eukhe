@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-/// Global flags that consume the next argument as their value.
 pub const GLOBAL_VALUE_FLAGS: [&str; 31] = [
   "--mode",
   "--daemon-socket",
@@ -35,8 +34,6 @@ pub const GLOBAL_VALUE_FLAGS: [&str; 31] = [
   "--budget-requests",
 ];
 
-/// A required option value may be free-form text, a prompt with YAML
-/// frontmatter, or an ordinary word. A bare separator is never a value.
 pub(crate) fn accepts_value(flag: &str, value: &str) -> bool {
   value != "--"
     && match flag {
@@ -56,7 +53,6 @@ pub(crate) fn is_print_message(word: &str) -> bool {
   is_selector(word) || word.starts_with("---")
 }
 
-/// Flags that mark a one-shot prompt run; their positional is a message.
 pub const PROMPT_RUN_FLAGS: [&str; 6] = [
   "--print",
   "-p",
@@ -66,7 +62,6 @@ pub const PROMPT_RUN_FLAGS: [&str; 6] = [
   "--append-system-prompt-file",
 ];
 
-/// parseArgs-known long flags that take no separate value.
 const GLOBAL_BOOLEAN_FLAGS: [&str; 13] = [
   "--help",
   "--version",
@@ -83,8 +78,6 @@ const GLOBAL_BOOLEAN_FLAGS: [&str; 13] = [
   "--studio",
 ];
 
-/// True when parseArgs consumes the token after `args[index]` as part of the
-/// flag at `args[index]`, mirroring `consumesFollowingToken` in global-flags.ts.
 fn consumes_following_token(args: &[String], index: usize) -> bool {
   let Some(next) = args.get(index + 1) else {
     return false;
@@ -105,8 +98,6 @@ fn consumes_following_token(args: &[String], index: usize) -> bool {
     && is_selector(next)
 }
 
-/// Only an unescaped first positional can name a command. An option's
-/// value is never a candidate, even if it spells a command name.
 fn command_position(args: &[String]) -> Option<usize> {
   let mut index = 0;
   while let Some(arg) = args.get(index) {
@@ -121,10 +112,6 @@ fn command_position(args: &[String]) -> Option<usize> {
   None
 }
 
-/// Move leading global flags behind the subcommand they were written in front
-/// of, mirroring `rotateGlobalFlagsBeforeCommand`. Arguments are returned
-/// unchanged when no known command is present, when `--` already escaped the
-/// token, and for one-shot prompt runs.
 pub fn rotate_global_flags_before_command(
   args: &[String],
   public_commands: &HashSet<&str>,
@@ -150,9 +137,6 @@ pub fn rotate_global_flags_before_command(
   rotated
 }
 
-/// The command path a `help` request names, with global run flags (and their
-/// values) excluded, mirroring `extractHelpCommandPath`. Returns `None` when
-/// the tail contains `--` or a bare explicit `--help`/`-h`.
 pub fn extract_help_command_path(args: &[String], from: usize) -> Option<Vec<String>> {
   let mut path: Vec<String> = Vec::new();
   let mut index = from;
@@ -228,7 +212,6 @@ mod tests {
   fn extracts_help_path_skipping_flag_values() {
     let path = extract_help_command_path(&args(&["--offline", "status"]), 1);
     assert_eq!(path, Some(args(&["status"])));
-    // `help --resume status` asks about nothing: status is the resume selector.
     let path = extract_help_command_path(&args(&["help", "--resume", "status"]), 1);
     assert_eq!(path, Some(Vec::<String>::new()));
     let path = extract_help_command_path(&args(&["help", "--offline", "status"]), 1);

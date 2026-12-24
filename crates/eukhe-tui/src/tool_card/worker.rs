@@ -6,7 +6,6 @@ use crate::error_summary::summarize_error_details;
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
 
-/// The card's rows (one body at every detail: what went is never folded).
 #[must_use]
 pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) -> Vec<Line> {
   let forward = card

@@ -1,6 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: an
-# octet and an IPv4 as the spec writes them, read by the grammar
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
@@ -16,15 +13,12 @@ def pqd.and_i(a: Bool, -b: Bool, +ea: {a == True{} : Bool}, +eb: {b == True{} : 
     case False{}:
       Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
-# a decimal digit is a hex digit
 def pqd.dec_hex(c: Char, +h: {S.dec(c) == True{} : Bool}) -> {S.hex(c) == True{} : Bool}:
   match c:
     case Chr{+x}:
       %Equal.sym(Bool, S.in(x, 48, 57), True{}, h) : {Bool.or(_, Bool.or(S.in(x, 97, 102), S.in(x, 65, 70))) == True{} : Bool}
       {==}
 
-# what an octet the spec writes is: the grammar's octet, decimal digits,
-# a group
 def pqd.Facts(o: String) -> Type:
   {Ip.oct_ok(o) == True{} : Bool} & ({S.all_dec(o) == True{} : Bool} & {S.group(o) == True{} : Bool})
 
@@ -83,7 +77,6 @@ def pqd.f_grp(-o: String, f: pqd.Facts(o)) -> {S.group(o) == True{} : Bool}:
   (b, c) = r
   c
 
-# an octet the spec writes, then X (no digit next): the grammar's octet
 def pqd.oct_read(+o: String, +X: List<&2, Ip.Sym>, +h: {S.octet(o) == True{} : Bool}, +hx: {Ip.drun(X) == Ip.Cut{SNil{}, X} : Ip.Cut}) -> {Ip.oct(List.append(&2, Ip.Sym, Ip.Sym.list(o), X)) == Some{Ip.Cut{o, X}} : Maybe<&2, Ip.Cut>}:
   +ok = pqd.f_ok(o, pqd.facts(o, h))
   +dc = pqd.f_dec(o, pqd.facts(o, h))
@@ -92,7 +85,6 @@ def pqd.oct_read(+o: String, +X: List<&2, Ip.Sym>, +h: {S.octet(o) == True{} : B
   %Equal.sym(Bool, Ip.oct_ok(o), True{}, ok) : {Ip.oct.ok(_, o, X) == Some{Ip.Cut{o, X}} : Maybe<&2, Ip.Cut>}
   {==}
 
-# the IPv4 the spec writes, then t (no digit next): the grammar's quad
 def pqd.quad_read(q: Ip.Quad, +t: String, +h: {S.quad_ok(q) == True{} : Bool}, +hs: {Ip.drun(Ip.Sym.list(t)) == Ip.Cut{SNil{}, Ip.Sym.list(t)} : Ip.Cut}) -> {Ip.quad(Ip.Sym.list(S.quad_text(q, t))) == Some{Ip.QCut{q, Ip.Sym.list(t)}} : Maybe<&2, Ip.QCut>}:
   match q:
     case Ip.Quad{+a, +b, +c, +d}:
@@ -112,7 +104,6 @@ def pqd.quad_read(q: Ip.Quad, +t: String, +h: {S.quad_ok(q) == True{} : Bool}, +
       %Equal.sym(Maybe<&2, Ip.Cut>, Ip.oct(List.append(&2, Ip.Sym, Ip.Sym.list(d), Ip.Sym.list(t))), Some{Ip.Cut{d, Ip.Sym.list(t)}}, pqd.oct_read(d, Ip.Sym.list(t), hd, hs)) : {Ip.quad.d(a, b, c, _) == Some{Ip.QCut{Ip.Quad{a, b, c, d}, Ip.Sym.list(t)}} : Maybe<&2, Ip.QCut>}
       {==}
 
-# the IPv4 the spec writes, then t, read from where a group may start
 def pqd.quad_open(q: Ip.Quad, +t: String, +acc: Ip.Acc, +h: {S.quad_ok(q) == True{} : Bool}, +hs: {Ip.drun(Ip.Sym.list(t)) == Ip.Cut{SNil{}, Ip.Sym.list(t)} : Ip.Cut}) -> {Ip.read(Ip.Sym.list(S.quad_text(q, t)), Ip.Open{}, acc) == Ip.finish(acc, Some{q}, Ip.Sym.list(t)) : Ip.Read}:
   match q:
     case Ip.Quad{+a, +b, +c, +d}:
@@ -125,7 +116,6 @@ def pqd.quad_open(q: Ip.Quad, +t: String, +acc: Ip.Acc, +h: {S.quad_ok(q) == Tru
       %Equal.sym(Maybe<&2, Ip.QCut>, Ip.quad(Ip.Sym.list(String.append(a, SCon{'.', String.append(b, SCon{'.', String.append(c, SCon{'.', String.append(d, t)})})}))), Some{Ip.QCut{Ip.Quad{a, b, c, d}, Ip.Sym.list(t)}}, qr) : {Ip.quad_end(acc, _) == Ip.finish(acc, Some{Ip.Quad{a, b, c, d}}, Ip.Sym.list(t)) : Ip.Read}
       {==}
 
-# the IPv4 the spec writes, then t, read from the start of the text
 def pqd.quad_begin(q: Ip.Quad, +t: String, +acc: Ip.Acc, +h: {S.quad_ok(q) == True{} : Bool}, +hs: {Ip.drun(Ip.Sym.list(t)) == Ip.Cut{SNil{}, Ip.Sym.list(t)} : Ip.Cut}) -> {Ip.read(Ip.Sym.list(S.quad_text(q, t)), Ip.Begin{}, acc) == Ip.finish(acc, Some{q}, Ip.Sym.list(t)) : Ip.Read}:
   match q:
     case Ip.Quad{+a, +b, +c, +d}:
@@ -138,7 +128,6 @@ def pqd.quad_begin(q: Ip.Quad, +t: String, +acc: Ip.Acc, +h: {S.quad_ok(q) == Tr
       %Equal.sym(Maybe<&2, Ip.QCut>, Ip.quad(Ip.Sym.list(String.append(a, SCon{'.', String.append(b, SCon{'.', String.append(c, SCon{'.', String.append(d, t)})})}))), Some{Ip.QCut{Ip.Quad{a, b, c, d}, Ip.Sym.list(t)}}, qr) : {Ip.quad_end(acc, _) == Ip.finish(acc, Some{Ip.Quad{a, b, c, d}}, Ip.Sym.list(t)) : Ip.Read}
       {==}
 
-# an IPv4 written alone, then t, is the IPv4 written before t
 def pqd.qt_app(q: Ip.Quad, +t: String) -> {String.append(S.quad_text(q, ""), t) == S.quad_text(q, t) : String}:
   match q:
     case Ip.Quad{+a, +b, +c, +d}:

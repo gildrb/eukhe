@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW search_list_tests_find
-#
-# PROOF: by induction on pre. mem: at x itself is_eq(x, x) is True; past
-# an item y the test goes on to the rest. nodup: with pre empty, the head
-# x is in mid ++ x <> post (the mem half, mid for pre), so not mem is
-# False; past an item y the rest already has a duplicate.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr

@@ -16,38 +16,30 @@ use crate::utils::diagnostics::ErrorObject;
 use crate::utils::js::{js_to_string, js_truthy, json_stringify_pretty};
 use crate::utils::json_parse::js_json_parse;
 
-/// `REFRESH_MESSAGE` of the token provider.
 const TOKEN_REFRESH_MESSAGE: &str =
   "To refresh this SSO session run 'aws sso login' with the corresponding profile.";
 
-/// The refresh hint of `resolveSSOCredentials`.
 const CREDENTIALS_REFRESH_MESSAGE: &str =
   "To refresh this SSO session run aws sso login with the corresponding profile.";
 
-/// `EXPIRE_WINDOW_MS`.
 const EXPIRE_WINDOW_MS: f64 = 5.0 * 60.0 * 1000.0;
 
-/// The resolution's abort signal has fired: an error then keeps its own
-/// reason instead of being wrapped as a refresh or credentials failure.
 fn signal_aborted(resolution: &Resolution<'_>) -> bool {
   resolution
     .signal
     .is_some_and(eukhe_chord::context::AbortSignal::aborted)
 }
 
-/// `getSSOTokenFilepath(id)`: `~/.aws/sso/cache/<sha1 hex of id>.json`.
 pub(crate) fn sso_token_file_path(env: &CredentialEnv<'_>, id: &str) -> String {
   let cache_name = hex::encode(Sha1::digest(id.as_bytes()));
   env.home_path(&[".aws", "sso", "cache", &format!("{cache_name}.json")])
 }
 
-/// `getSSOTokenFromFile(id)`: the parsed cache file.
 async fn sso_token_from_file(env: &CredentialEnv<'_>, id: &str) -> Option<JsonValue> {
   let bytes = tokio::fs::read(sso_token_file_path(env, id)).await.ok()?;
   js_json_parse(&String::from_utf8_lossy(&bytes)).ok()
 }
 
-/// `TokenProviderError` of a missing token key (`validateTokenKey`).
 fn missing_token_key(key: &str, for_refresh: bool) -> ProviderFailure {
   let cannot_refresh = if for_refresh { ". Cannot refresh" } else { "" };
   ProviderFailure::token(
@@ -56,13 +48,11 @@ fn missing_token_key(key: &str, for_refresh: bool) -> ProviderFailure {
   )
 }
 
-/// An SSO bearer token and its expiration (epoch ms; `NaN` when invalid).
 struct SsoToken {
   token: JsonValue,
   expiration: f64,
 }
 
-/// `validateTokenExpiry(existingToken)`.
 fn validate_token_expiry(token: SsoToken) -> ProviderResult<SsoToken> {
   if token.expiration < now_ms() {
     return Err(ProviderFailure::token(
@@ -73,7 +63,6 @@ fn validate_token_expiry(token: SsoToken) -> ProviderResult<SsoToken> {
   Ok(token)
 }
 
-/// `CreateToken` (`grant_type = refresh_token`) against SSO-OIDC.
 async fn create_token(
   resolution: &Resolution<'_>,
   sso_region: &str,
@@ -115,7 +104,6 @@ async fn create_token(
     .await
 }
 
-/// The refreshed token of `fromSso`, saved back to the cache file.
 async fn refresh_token(
   resolution: &Resolution<'_>,
   session_name: &str,
@@ -141,7 +129,6 @@ async fn refresh_token(
   } else {
     updated.shift_remove("refreshToken");
   }
-  // Write failures are ignored, as in the SDK.
   let path = sso_token_file_path(resolution.env, session_name);
   let text = json_stringify_pretty(&JsonValue::Object(updated));
   let _ = resolution.abortable(tokio::fs::write(path, text)).await?;
@@ -151,8 +138,6 @@ async fn refresh_token(
   })
 }
 
-/// The `sso-session` of `profile_name` and its `sso_region` (the profile and
-/// session checks of `fromSso`).
 async fn sso_session_of_profile(
   env: &CredentialEnv<'_>,
   profile_name: &str,
@@ -189,7 +174,6 @@ async fn sso_session_of_profile(
   Ok((session_name.to_owned(), sso_region))
 }
 
-/// `fromSso({ profile })()` of `@aws-sdk/token-providers`.
 async fn sso_session_token(
   resolution: &Resolution<'_>,
   profile_name: &str,
@@ -258,7 +242,6 @@ async fn sso_session_token(
   match refresh_token(resolution, session_name, &sso_region, &cached).await {
     Ok(token) => Ok(token),
     Err(failure) => {
-      // An abort is not a refresh failure.
       if signal_aborted(resolution) {
         Err(failure)
       } else {
@@ -268,7 +251,6 @@ async fn sso_session_token(
   }
 }
 
-/// The SSO fields of a profile after `sso-session` resolution.
 struct SsoProfileFields {
   start_url: String,
   account_id: String,
@@ -277,7 +259,6 @@ struct SsoProfileFields {
   session: Option<String>,
 }
 
-/// `resolveSSOCredentials(...)`.
 async fn resolve_sso_credentials(
   resolution: &Resolution<'_>,
   profile_name: &str,
@@ -331,7 +312,6 @@ async fn resolve_sso_credentials(
   get_role_credentials(resolution, &fields, &token).await
 }
 
-/// SSO portal `GetRoleCredentials`.
 async fn get_role_credentials(
   resolution: &Resolution<'_>,
   fields: &SsoProfileFields,
@@ -400,12 +380,7 @@ async fn get_role_credentials(
   }
 }
 
-/// `fromSSO({ profile })()` for a profile `fromIni` classified as SSO.
-///
 /// # Errors
-///
-/// `CredentialsProviderError`s for missing profiles (chain continues) and for
-/// invalid configuration, tokens, or portal errors (chain stops).
 pub(crate) async fn from_sso_profile(
   resolution: &Resolution<'_>,
   profile_name: &str,
@@ -442,8 +417,6 @@ pub(crate) async fn from_sso_profile(
         "Cannot read properties of undefined (reading 'sso_region')",
       )));
     };
-    // `profile.sso_region = session.sso_region` (and the start URL)
-    // define the keys even when the session lacks them.
     for key in ["sso_region", "sso_start_url"] {
       if !keys.iter().any(|existing| existing == key) {
         keys.push(key.to_owned());

@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW meet_orphan_minted
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ./base.bend as LA
 import ../../laws/base.bend as LawsBase
 
-# x is the lock file of a name Rust mints, and no entry of all has that name
 def om.G(x: Maybe<&2, Sg.Seen>, all: List<&2, Sg.Seen>) -> Type:
   Sigma<&1, &1, String, t => Sigma<&1, &1, Staging.SpLab, l => Sigma<&1, &1, String, id => {x == Some{Sg.Seen{Sg.Utf{String.append(Staging.sp_mint(t, l, id), ".lock")}, Sg.KFile{}}} : Maybe<&2, Sg.Seen>} & ({String.is_empty(t) == False{} : Bool} & ({Staging.sp_hexn(32n, id) == True{} : Bool} & {LawsBase.text_has_name(Staging.sp_mint(t, l, id), all) == False{} : Bool}))>>>
 
@@ -36,8 +33,6 @@ def om.file(m: Maybe<&2, String>, -s: String, +all: List<&2, Sg.Seen>, us: LA.mi
     case Some{+x}:
       om.lock(Staging.sp_swept(x), LawsBase.text_has_name(x, all), x, s, all, {==}, {==}, us, r)
 
-# an entry the real rule judges as a lock file is the lock file of a
-# minted name whose directory is not in the listing
 def om.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {Staging.sp_met(e, all) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{e}, all):
   match e:
     case Sg.Seen{n, k}:
@@ -59,7 +54,6 @@ def om.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {Staging.sp_met(e, all) == Sg.M
             case Sg.KOther{}:
               LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Raw{}, Sg.KOther{}}}, all), Sg.MKeep{}, r, Unit{})
 
-# the entry at index k of es, judged as a lock file in the listing all
 def om.at(es: List<&2, Sg.Seen>, k: Nat, +all: List<&2, Sg.Seen>, h: {List.get(&2, Sg.Met, Sg.meet.go(es, all), k) == Some{Sg.MOrphan{}} : Maybe<&2, Sg.Met>}) -> om.G(List.get(&2, Sg.Seen, es, k), all):
   match es:
     case Nil{}:

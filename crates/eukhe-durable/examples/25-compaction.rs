@@ -1,6 +1,3 @@
-//! Compaction: a long trip-planning chat whose older messages are summarized so the model context stays small.
-//! Run:
-//!   cargo run -p eukhe-durable --example 25-compaction
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,8 +31,6 @@ use tokio::sync::oneshot;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-// One thread, like the JS event loop: the background compaction races the chat, and a single-threaded runtime
-// interleaves them in the same order on every run, as Node does.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), BoxError> {
   let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,17 +38,13 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// The fake model's script state.
 #[derive(Default)]
 struct Script {
   overflow_once: AtomicBool,
   summaries: AtomicU64,
-  /// While set, the next chat answer waits for it, which keeps the conversation busy.
   hold: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
-// A fake model with a tiny 3000-token window. It answers chat messages, writes summaries when asked to summarize,
-// and once rejects a request as too long, the way real providers report a context overflow.
 fn respond(script: &Arc<Script>) -> FauxResponseStep {
   let script = Arc::clone(script);
   FauxResponseStep::Factory(Arc::new(move |transcript, _, _, _| {
@@ -90,7 +81,6 @@ fn respond(script: &Arc<Script>) -> FauxResponseStep {
       .iter()
       .rev()
       .find(|message| matches!(message, Message::User(_)));
-    // About 400 tokens: each " details" is one token of the model's tokenizer.
     let answer = format!(
       "A detailed answer to \"{}\": {}",
       text(question),
@@ -98,7 +88,6 @@ fn respond(script: &Arc<Script>) -> FauxResponseStep {
     );
     async move {
       if let Some(held) = held {
-        // A dropped sender releases the answer too.
         let _ = held.await;
       }
       Ok(faux_assistant_message(
@@ -110,11 +99,7 @@ fn respond(script: &Arc<Script>) -> FauxResponseStep {
   }))
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -134,8 +119,6 @@ pub async fn run(
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(faux.provider.clone());
 
-  // Generation blocks to compact above 3000 - 1000 = 2000 tokens and starts a background compaction above
-  // 2000 - 800. Settings are read at every use, so updating them changes the background margin live.
   let compaction = |background_tokens: f64| PartialCompactionPolicy {
     enabled: None,
     reserve_tokens: Some(1000.0),
@@ -168,8 +151,6 @@ pub async fn run(
     )
     .await?;
 
-  // 1. A long chat: once the context crosses the background threshold, a compaction runs while the chat goes
-  // on, and its summary lands at once when the conversation is idle, otherwise at the next turn boundary.
   for question in [
     "Where should we stay?",
     "What should we eat?",
@@ -180,13 +161,8 @@ pub async fn run(
     ask(out, &harness, &root, question, cx).await?;
   }
 
-  // 2. A manual compaction while an answer is still being written. The summary is ready first, waits in the
-  // inbox, and is placed right after the answer.
   let (finish_answer, held) = oneshot::channel();
   *script.hold.lock().unwrap_or_else(PoisonError::into_inner) = Some(held);
-  // Both commits are enqueued here, in this order, before the answer's generation prepares its request: with a
-  // compaction already live, that request starts no background compaction. Node's event loop gives the same
-  // order to the two sequential awaits; on a Rust runtime the generation could otherwise get there first.
   let busy = root.submit(InputSubmissionDraft::new("How do we get around?"), cx);
   let manual = root.compact(Some("Keep the hotel shortlist".to_owned()), cx);
   let busy = busy.await?;
@@ -208,7 +184,6 @@ pub async fn run(
     "\nmanual compaction finished; its summary is {}",
     status_name(summary.status(cx).await?.state.status())
   )?;
-  // The receiver may already be gone if the answer was released otherwise.
   let _ = finish_answer.send(());
   busy.wait(cx).await?;
   writeln!(
@@ -218,8 +193,6 @@ pub async fn run(
   )?;
   show(out, &root, "after compact()", cx).await?;
 
-  // 3. The provider rejects a request as too long: generation compacts and retries it once. Background
-  // compaction is turned off so the summary below is the overflow one.
   settings.update(|settings| settings.compaction = Some(compaction(0.0)));
   ask(out, &harness, &root, "What should we pack?", cx).await?;
   script.overflow_once.store(true, Ordering::SeqCst);
@@ -245,7 +218,6 @@ async fn ask(
 ) -> Result<(), BoxError> {
   let submission = root.submit(InputSubmissionDraft::new(question), cx).await?;
   let record = submission.wait(cx).await?.into_record();
-  // Let a background compaction started by this turn finish, so its summary shows below.
   let live = harness.snapshot(&LIVE_DOC, root.id(), cx).await?;
   let running = match live {
     Some(live) => from_json::<LiveState>(&JsonValue::Object(live))?
@@ -269,7 +241,6 @@ async fn ask(
   show(out, root, &format!("after \"{question}\" ({outcome})"), cx).await
 }
 
-/// The TS `status` string of a submission.
 fn status_name(status: SubmissionStatus) -> &'static str {
   match status {
     SubmissionStatus::Queued => "queued",
@@ -279,7 +250,6 @@ fn status_name(status: SubmissionStatus) -> &'static str {
   }
 }
 
-/// Print the model context: one line per message, and the number of stored entries behind it.
 async fn show(
   out: &mut (dyn Write + Send),
   conversation: &Conversation,

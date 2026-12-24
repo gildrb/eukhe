@@ -4,35 +4,14 @@ use eukhe_bend::wire::{WireError, Writer, NAT_MAX};
 use eukhe_bend::Entry;
 use eukhe_types::daemon::{DaemonWorkerDescriptor, DaemonWorkerLifecycle};
 
-/// Freshness tolerates only this much wall-clock skew between the
-/// journal's writer and the boot reading it (two daemons on one shared
-/// agent dir can disagree slightly). A timestamp further in the
-/// future is not freshness proof: a clock rollback or a far-future
-/// stamp must not zero the age — uncertainty never revives.
 pub(crate) const REVIVAL_CLOCK_SKEW_MS: u64 = 60 * 1000;
 
-/// One veto against relaunching a dead descriptor, with the park's log
-/// reason (the reason lives in the daemon log).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RevivalVeto {
-  /// The supervisor already gave up on this worker (`lifecycle: failed`):
-  /// the give-up verdict is durable — a later boot re-runs it, never the
-  /// relaunch.
   GaveUp,
-  /// The session's durable state is `archived`: the stop lifecycle's belt
-  /// (#2592) is durable stop intent — no automatic path may flip it back
-  /// active.
   SessionArchived,
-  /// A live lease holds the session file: another worker process (this
-  /// daemon's or another daemon's, on a shared agent dir) owns the
-  /// session — one owning daemon, one owning worker.
   LiveLeaseHeld { pid: u32 },
-  /// The newest `busy` record predates the freshness bound: the evidence
-  /// of interrupted work is residue of an era that already ended, not a
-  /// crash this boot must heal.
   StaleBusyEvidence { recorded_at: String },
-  /// No `busy` record with a time stamp: nothing proves the interrupted
-  /// work is fresh (the journal changed since the boot read it busy).
   NoBusyEvidence,
 }
 
@@ -61,9 +40,6 @@ impl RevivalVeto {
   }
 }
 
-/// Whether a boot at `now_ms` may relaunch one dead descriptor.
-/// `busy_recorded_at` is the newest `busy` record's timestamp when the
-/// journal proves live work.
 pub(crate) fn revival_veto(
   agent_dir: &Path,
   descriptor: &DaemonWorkerDescriptor,
@@ -77,37 +53,28 @@ pub(crate) fn revival_veto(
     lease: session_file
       .and_then(|file| crate::lease::live_lease_owner(agent_dir, file))
       .map(|owner| owner.pid),
-    // A stamp that does not parse, or one past the wire (beyond the
-    // year 5138, so far past the clock and its skew), proves nothing.
     busy: match busy_recorded_at {
       None => Busy::NoRecord,
       Some(at) => crate::util::iso_to_unix_ms(at)
         .filter(|ms| *ms <= NAT_MAX)
         .map_or(Busy::Unread, Busy::Stamp),
     },
-    // The wall clock stays below the wire's bound until the year 5138.
     now_ms: now_ms.min(NAT_MAX),
   };
   eukhe_bend::expect_core(Entry::Revive, veto_call(&facts, busy_recorded_at))
 }
 
-/// What a boot found about one dead descriptor.
 struct Facts {
   failed: bool,
   archived: bool,
-  /// The pid of a live worker holding the session lease.
   lease: Option<u32>,
   busy: Busy,
   now_ms: u64,
 }
 
-/// The newest busy record.
 enum Busy {
-  /// No record with a stamp.
   NoRecord,
-  /// A stamp that cannot be read.
   Unread,
-  /// Recorded at this time (ms).
   Stamp(u64),
 }
 
@@ -134,7 +101,6 @@ fn veto_call(
       2 => Some(RevivalVeto::SessionArchived),
       3 => Some(RevivalVeto::LiveLeaseHeld { pid: reader.u32()? }),
       4 => Some(RevivalVeto::NoBusyEvidence),
-      // `tag_of` answers a tag below 6: this is 5.
       _ => {
         let recorded_at = busy_recorded_at.ok_or(WireError::Malformed {
           at: 0,
@@ -149,10 +115,6 @@ fn veto_call(
   })
 }
 
-/// The session file's durable state is the archived belt (#2592's stop
-/// lifecycle): a state that cannot be read does not prove a stop, so it
-/// does not veto (a missing or unreadable file leaves the belt unknown —
-/// the create replay's own load decides there).
 fn session_is_archived(session_file: &Path) -> bool {
   crate::session_store::read_session_info(session_file)
     .and_then(|info| info.state)
@@ -263,8 +225,6 @@ mod tests {
 
   #[test]
   fn the_archived_belt_vetoes_even_fresh_busy_evidence() {
-    // The captured zombie shape: a stopped session (archived at
-    // 15:57) whose journal still holds a busy record.
     let file = session_file(Some("archived"));
     let recorded_at = iso_from_unix_ms(now_ms());
     let agent_dir = agent_dir();
@@ -283,8 +243,6 @@ mod tests {
     let file = session_file(Some("active"));
     let recorded_at = iso_from_unix_ms(now_ms());
     let agent_dir = agent_dir();
-    // A live lease written the way another daemon's worker writes it
-    // (this test process holds it): the file is owned elsewhere.
     std::env::set_var(crate::lease::SESSION_LEASES_ENABLED_ENV, "1");
     let lease = crate::lease::acquire_runtime_session_lease(&file, &agent_dir);
     std::env::remove_var(crate::lease::SESSION_LEASES_ENABLED_ENV);
@@ -317,9 +275,6 @@ mod tests {
     .is_none());
   }
 
-  /// A long run's busy evidence stays fresh: the refresh re-records it,
-  /// so a boot after the max age (counted from the run's start) still
-  /// revives the session. Without the refresh, the same record is stale.
   #[test]
   fn refreshed_busy_evidence_outlives_the_max_age() {
     let file = session_file(Some("active"));

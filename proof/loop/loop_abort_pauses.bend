@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_abort_pauses
-#
-# PROOF: the premise is rewritten into the goal (lj.If); the phase is
-# split: on, Lp.abort computes to the pause; off or ended, the premise is
-# False.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

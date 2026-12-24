@@ -105,7 +105,6 @@ async fn run(
   send_responses(prepared, model, options, output, stream, request_id).await
 }
 
-/// TS `stream`: the `azure-openai-responses` stream function.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -165,7 +164,6 @@ pub fn stream(
   stream
 }
 
-/// TS `streamSimple`.
 #[must_use]
 #[allow(clippy::needless_pass_by_value)] // Signature fixed by `StreamSimpleFn`.
 pub fn stream_simple(
@@ -180,14 +178,12 @@ pub fn stream_simple(
     .as_deref()
     .is_none_or(str::is_empty)
   {
-    // TS throws synchronously; the stream contract encodes it.
     let error = super::no_api_key_error(&model.provider);
     return lazy_stream(model, async move { Err(error) });
   }
   stream(model, context, simple_options(model, context, &options))
 }
 
-/// The `azure-openai-responses` module: TS exports `stream` and `streamSimple`.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)

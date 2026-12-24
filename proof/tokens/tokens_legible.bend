@@ -1,23 +1,7 @@
-# eukhe: the proof of LAW tokens_legible
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens
-
-# ---- tokens ----
-
-# proof_tokens: the T2 laws of the token
-# model in bend/tokens.bend.
-#
-# The tables are constants, so each claim about them computes: the
-# lookup of every tone in each mode, the readable test of the pair list
-# in each mode (bend/color.bend's exact contrast), and the ascent of each
-# scale. A pair taken from the list (pairs = pre ++ [p] ++ post) is
-# readable because the whole list is: `pt.pick` walks pre.
-
-# Logic
-# -----
 
 def tokens.pt.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -33,10 +17,6 @@ def tokens.pt.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> 
     case False{}:
       Logic.absurd({b == True{} : Bool}, h)
 
-# Legibility
-# ----------
-
-# every pair of the list is readable, in each mode
 def pt.all_readable(m: Tk.Mode) -> {Tk.readable.all(m, Tk.pairs()) == True{} : Bool}:
   match m:
     case Tk.Light{}:
@@ -44,7 +24,6 @@ def pt.all_readable(m: Tk.Mode) -> {Tk.readable.all(m, Tk.pairs()) == True{} : B
     case Tk.Dark{}:
       {==}
 
-# a pair of a readable list is readable
 def tokens.pt.pick(+m: Tk.Mode, +pre: List<&2, Tk.Ink>, +p: Tk.Ink, +post: List<&2, Tk.Ink>, h: {Tk.readable.all(m, List.append(&2, Tk.Ink, pre, p <> post)) == True{} : Bool}) -> {Tk.readable(m, p) == True{} : Bool}:
   match pre:
     case Nil{}:
@@ -52,7 +31,6 @@ def tokens.pt.pick(+m: Tk.Mode, +pre: List<&2, Tk.Ink>, +p: Tk.Ink, +post: List<
     case Con{+q, +rest}:
       tokens.pt.pick(m, rest, p, post, tokens.pt.and_r(Tk.readable(m, q), Tk.readable.all(m, List.append(&2, Tk.Ink, rest, p <> post)), h))
 
-# the split list is the pair list, which is readable
 def pt.whole(+m: Tk.Mode, -pre: List<&2, Tk.Ink>, -p: Tk.Ink, -post: List<&2, Tk.Ink>, split: {Tk.pairs() == List.append(&2, Tk.Ink, pre, p <> post) : List<&2, Tk.Ink>}) -> {Tk.readable.all(m, List.append(&2, Tk.Ink, pre, p <> post)) == True{} : Bool}:
   %split : {Tk.readable.all(m, _) == True{} : Bool}
   pt.all_readable(m)

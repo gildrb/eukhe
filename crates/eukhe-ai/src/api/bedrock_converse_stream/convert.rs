@@ -32,8 +32,6 @@ const EMPTY_TEXT_PLACEHOLDER: &str = "<empty>";
 
 const THINKING_BINDING_CONTROLS_BETA: &str = "thinking-binding-controls-2026-08-01";
 
-/// The thinking-level map's entry of `level` for `model`, as the compiled
-/// core reads it.
 fn map_entry(model: &Model, level: ModelThinkingLevel) -> MapEntry {
   match thinking_level_map(model).and_then(|map| map.get(&level)) {
     None => MapEntry::Missing,
@@ -53,7 +51,6 @@ const fn level_of(level: ThinkingLevel) -> Level {
   }
 }
 
-/// The map's own wire string of `level` (the effort `Mapped` names).
 fn mapped_effort(model: &Model, level: ThinkingLevel) -> String {
   thinking_level_map(model)
     .and_then(|map| map.get(&ModelThinkingLevel::from(level)))
@@ -61,9 +58,6 @@ fn mapped_effort(model: &Model, level: ThinkingLevel) -> String {
     .unwrap_or_default()
 }
 
-/// TS `mapThinkingLevelToEffort`: the model's thinking-level map, else the
-/// Bedrock default effort of the level. A model with native `xhigh` says so
-/// in its map (`xhigh: "xhigh"`).
 #[must_use]
 pub fn map_thinking_level_to_effort(model: &Model, level: ThinkingLevel) -> String {
   let entries = [
@@ -83,34 +77,22 @@ pub fn map_thinking_level_to_effort(model: &Model, level: ThinkingLevel) -> Stri
   }
 }
 
-/// Whether the rulebook gives the model Claude's request shape on Bedrock
-/// (`bedrock_reasoning: "claude"`; TS `isAnthropicClaudeModel`, which read
-/// the id and the name: application inference profile ARNs do not hold
-/// the model name).
 pub(crate) fn is_anthropic_claude_model(model: &Model) -> bool {
   Quirks::of(model).bedrock_reasoning() == Some(Shape::Claude)
 }
 
-/// Whether a reasoning request of `model` sends a thinking budget: a
-/// reasoning model neither adaptive nor of the rulebook's effort shape
-/// (`gpt`), Claude or not (the budget path).
 pub(crate) fn budget_thinking(model: &Model) -> bool {
   model.reasoning
     && !adaptive_thinking(model)
     && Quirks::of(model).bedrock_reasoning() != Some(Shape::Gpt)
 }
 
-/// TS `supportsPromptCaching`: the quirks rulebook's `prompt_caching` for
-/// the model; a model the rulebook does not name caches only with
-/// `AWS_BEDROCK_FORCE_CACHE=1`.
 #[must_use]
 pub fn supports_prompt_caching(model: &Model, env: Option<&ProviderEnv>) -> bool {
   let forced = get_provider_env_value("AWS_BEDROCK_FORCE_CACHE", env).as_deref() == Some("1");
   model_facts::flag(Quirks::of(model).prompt_caching(), forced)
 }
 
-/// Whether a request carries cache points: a retention preference and a
-/// model that caches (or is forced to by env).
 fn sends_cache_points(
   model: &Model,
   cache_retention: CacheRetention,
@@ -119,7 +101,6 @@ fn sends_cache_points(
   cache_retention != CacheRetention::None && supports_prompt_caching(model, env)
 }
 
-/// A `cachePoint` content block (TS `{ type: CachePointType.DEFAULT, ttl? }`).
 fn cache_point(cache_retention: CacheRetention) -> JsonValue {
   let mut point = JsonObject::new();
   point.insert("type".to_owned(), "default".into());
@@ -129,11 +110,6 @@ fn cache_point(cache_retention: CacheRetention) -> JsonValue {
   json!({ "cachePoint": point })
 }
 
-/// TS `buildSystemPrompt`. eukhe addition: with marked blocks the system
-/// cache points are optional and take mark slots only while some are left
-/// after the `placed` message marks (`eukhe_bend::rules::cache_marks`);
-/// the prompt's shared `prefix` and the session's `tail` (`""` when the
-/// prompt is not split) are blocks of their own, each with its cache point.
 pub(crate) fn build_system_prompt(
   prefix: &str,
   tail: &str,
@@ -162,21 +138,16 @@ pub(crate) fn build_system_prompt(
   Some(blocks)
 }
 
-/// An existing Rust string is already valid Unicode. Trim only for the
-/// emptiness check; Bedrock receives the original whitespace.
 fn non_blank_text(text: &str) -> Option<&str> {
   (!js_trim(text).is_empty()).then_some(text)
 }
 
-/// User and assistant text share the same filtering and mark placement.
-/// A tool result uses the same filter but never carries a mark.
 fn append_text(blocks: &mut Vec<JsonValue>, text: &TextContent, breakpoints: bool) {
   let Some(content) = non_blank_text(&text.text) else {
     return;
   };
   blocks.push(json!({ "text": content }));
   if breakpoints && text.cache_breakpoint.is_some() {
-    // Explicit marks always use the provider's shortest TTL.
     blocks.push(cache_point(CacheRetention::Short));
   }
 }
@@ -189,7 +160,6 @@ fn sanitize_bedrock_object(object: &JsonObject) -> JsonObject {
     .collect()
 }
 
-/// TS `sanitizeBedrockDocument`: drops empty property names at any depth.
 fn sanitize_bedrock_document(value: &JsonValue) -> JsonValue {
   match value {
     JsonValue::Array(items) => {
@@ -200,7 +170,6 @@ fn sanitize_bedrock_document(value: &JsonValue) -> JsonValue {
   }
 }
 
-/// atob's encoding failure: the length check and the decoder both raise it.
 fn invalid_encoding_error() -> Thrown {
   ErrorObject::named(
     "InvalidCharacterError",
@@ -209,14 +178,12 @@ fn invalid_encoding_error() -> Thrown {
   .thrown()
 }
 
-/// JS `atob` (forgiving-base64 decode), with its `InvalidCharacterError`s.
 fn atob(data: &str) -> Result<Vec<u8>, Thrown> {
   let mut text: String = data
     .chars()
     .filter(|c| !matches!(c, '\t' | '\n' | '\u{000C}' | '\r' | ' '))
     .collect();
   if text.len().is_multiple_of(4) {
-    // atob drops at most two of the trailing padding characters.
     let padding = text.chars().rev().take_while(|&c| c == '=').count().min(2);
     text.truncate(text.len() - padding);
   }
@@ -240,13 +207,10 @@ fn atob(data: &str) -> Result<Vec<u8>, Thrown> {
     .map_err(|_| invalid_encoding_error())
 }
 
-/// TS `base64ToBytes`, in the base64 wire form the SDK sends: the decoded
-/// bytes re-encoded canonically.
 fn base64_to_wire_bytes(data: &str) -> Result<String, Thrown> {
   Ok(STANDARD.encode(atob(data)?))
 }
 
-/// TS `createImageBlock`.
 fn create_image_block(mime_type: &str, data: &str) -> Result<JsonValue, Thrown> {
   let format = match mime_type {
     "image/jpeg" | "image/jpg" => "jpeg",
@@ -260,17 +224,12 @@ fn create_image_block(mime_type: &str, data: &str) -> Result<JsonValue, Thrown> 
   Ok(json!({ "source": { "bytes": base64_to_wire_bytes(data)? }, "format": format }))
 }
 
-/// TS `decodeRedactedContent`: a stored signature that is not base64 drops
-/// the block instead of failing the request.
 fn decode_redacted_content(signature: Option<&str>) -> Option<String> {
   base64_to_wire_bytes(signature?)
     .ok()
     .filter(|encoded| !encoded.is_empty())
 }
 
-/// TS `convertToolResultContent`. eukhe addition: the blocks sent are the
-/// compiled core's ([`sent_blocks`]): an error result's images go as text
-/// lines, as Anthropic models take only text in an error tool result.
 fn convert_tool_result_content(
   content: &[UserContentBlock],
   is_error: bool,
@@ -289,7 +248,6 @@ fn convert_tool_result(result: &ToolResultMessage) -> Result<JsonValue, Thrown> 
   }))
 }
 
-/// User and tool-result arrays both require at least one block.
 fn convert_user_blocks<'a>(
   content: impl IntoIterator<Item = &'a UserContentBlock>,
   breakpoints: bool,
@@ -309,9 +267,6 @@ fn convert_user_blocks<'a>(
   Ok(result)
 }
 
-/// The assistant blocks of one message (TS `convertMessages`, `assistant`).
-/// eukhe addition: when `breakpoints` is on, a cache point follows each
-/// marked text block that is sent.
 fn convert_assistant_content(
   content: &[AssistantContentBlock],
   model: &Model,
@@ -331,8 +286,6 @@ fn convert_assistant_content(
         }));
       }
       AssistantContentBlock::Thinking(thinking) => {
-        // Encrypted reasoning is opaque: replay the stored payload as
-        // the `redactedContent` member.
         if thinking.redacted == Some(true) {
           decode_redacted_content(thinking.thinking_signature.as_deref()).inspect(|redacted| {
             blocks.push(json!({
@@ -369,9 +322,6 @@ fn convert_assistant_content(
   blocks
 }
 
-/// The user blocks of one message (TS `convertMessages`, `user`). eukhe
-/// addition: when `breakpoints` is on, a cache point follows each marked
-/// text block that is sent.
 fn convert_user_content(
   content: &UserContent,
   breakpoints: bool,
@@ -385,7 +335,6 @@ fn convert_user_content(
   }
 }
 
-/// TS `convertMessages`.
 pub(crate) fn convert_messages(
   messages: &[Message],
   model: &Model,
@@ -407,7 +356,6 @@ pub(crate) fn convert_messages(
     let (role, content) = match message {
       Message::User(user) => ("user", convert_user_content(&user.content, caching)?),
       Message::Assistant(assistant) => {
-        // Bedrock rejects messages with empty content arrays.
         let content = convert_assistant_content(&assistant.content, model, caching);
         if content.is_empty() {
           continue;
@@ -415,7 +363,6 @@ pub(crate) fn convert_messages(
         ("assistant", content)
       }
       Message::ToolResult(first) => {
-        // Bedrock requires all consecutive tool results in one user message.
         let mut tool_results = vec![convert_tool_result(first)?];
         while let Some(Message::ToolResult(next)) = messages.peek() {
           tool_results.push(convert_tool_result(next)?);
@@ -431,8 +378,6 @@ pub(crate) fn convert_messages(
     result.push(JsonValue::Object(converted));
   }
 
-  // Add a cache point to the last user message. eukhe addition: a marked
-  // last block already ends with one.
   if caching {
     let last_user_content = result
       .last_mut()
@@ -450,7 +395,6 @@ pub(crate) fn convert_messages(
   Ok(result)
 }
 
-/// TS `convertToolConfig`.
 pub(crate) fn convert_tool_config(
   tools: &[Tool],
   tool_choice: Option<&BedrockToolChoice>,
@@ -489,7 +433,6 @@ pub(crate) fn convert_tool_config(
   Ok(Some(JsonValue::Object(config)))
 }
 
-/// TS `mapStopReason`: the stop reason and, for unknown reasons, the error.
 pub(crate) fn map_stop_reason(reason: Option<&str>) -> (StopReason, Option<String>) {
   match reason {
     Some("end_turn" | "stop_sequence") => (StopReason::Stop, None),
@@ -503,7 +446,6 @@ pub(crate) fn map_stop_reason(reason: Option<&str>) -> (StopReason, Option<Strin
   }
 }
 
-/// TS `isGovCloudBedrockTarget`.
 fn is_gov_cloud_bedrock_target(model: &Model, options: &BedrockOptions) -> bool {
   if get_configured_bedrock_region(options)
     .is_some_and(|region| region.to_lowercase().starts_with("us-gov-"))
@@ -514,8 +456,6 @@ fn is_gov_cloud_bedrock_target(model: &Model, options: &BedrockOptions) -> bool 
   model_id.starts_with("us-gov.") || model_id.starts_with("arn:aws-us-gov:")
 }
 
-/// Whether a model's thinking block binding is sent: the rulebook enables
-/// it and the target is not a `GovCloud` target.
 fn uses_block_binding(quirks: &Quirks<'_>, is_gov_cloud: bool) -> bool {
   !is_gov_cloud && model_facts::flag(quirks.thinking_block_binding(), false)
 }
@@ -528,12 +468,6 @@ fn thinking_binding_beta() -> JsonValue {
   json!([THINKING_BINDING_CONTROLS_BETA])
 }
 
-/// The fields of a reasoning model with thinking off. A model that takes
-/// the explicit disabled form
-/// (the rulebook's `disabled_thinking`: Claude Haiku 5.5) sends it with
-/// the lowest effort. A prefix-bound model thinks adaptively when no
-/// thinking field is sent, so it still binds its signed thinking with no
-/// other fields. Every other model sends nothing.
 fn thinking_off_fields(model: &Model, options: &BedrockOptions) -> Option<JsonValue> {
   let quirks = Quirks::of(model);
   if super::thinking_disabled(&quirks, model, None) {
@@ -542,7 +476,6 @@ fn thinking_off_fields(model: &Model, options: &BedrockOptions) -> Option<JsonVa
         "output_config": { "effort": "low" },
     }));
   }
-  // GovCloud Bedrock rejects the block binding.
   uses_block_binding(&quirks, is_gov_cloud_bedrock_target(model, options)).then(|| {
     json!({
         "thinking": {
@@ -554,7 +487,6 @@ fn thinking_off_fields(model: &Model, options: &BedrockOptions) -> Option<JsonVa
   })
 }
 
-/// TS `buildAdditionalModelRequestFields`.
 pub(crate) fn build_additional_model_request_fields(
   model: &Model,
   options: &BedrockOptions,
@@ -615,8 +547,6 @@ pub(crate) fn build_additional_model_request_fields(
       result.insert("anthropic_beta".to_owned(), thinking_binding_beta());
     }
   } else {
-    // Budget-based Claude clamps extended levels to high; custom budgets
-    // only cover token-based levels through high.
     let mut thinking = JsonObject::new();
     thinking.insert("type".to_owned(), "enabled".into());
     thinking.insert(
@@ -627,7 +557,6 @@ pub(crate) fn build_additional_model_request_fields(
       thinking.insert("display".to_owned(), display.as_str().into());
     });
     result.insert("thinking".to_owned(), JsonValue::Object(thinking));
-    // Only a caller's explicit `interleavedThinking` adds the beta.
     if options.interleaved_thinking == Some(true) {
       result.insert(
         "anthropic_beta".to_owned(),
@@ -642,9 +571,6 @@ pub(crate) fn build_additional_model_request_fields(
 mod tests {
   use super::*;
 
-  /// Regression: an error tool result's image went to Bedrock as an image
-  /// block, which Anthropic models refuse in an error result. It now goes
-  /// as a text line; a successful result keeps its image.
   #[test]
   fn an_error_tool_result_sends_text_only() {
     let content = vec![
@@ -671,8 +597,6 @@ mod tests {
     );
   }
 
-  /// eukhe addition: with breakpoints on, a marked assistant text block is
-  /// followed by a cache point; without them the blocks go unmarked.
   #[test]
   fn a_marked_assistant_text_block_is_followed_by_a_cache_point() {
     let model = crate::providers::all::get_builtin_model(

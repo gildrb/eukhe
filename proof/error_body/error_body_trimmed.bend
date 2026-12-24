@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW error_body_trimmed
-#
-# PROOF: the code's start trim drops the white space p (LA.ebr.start) and
-# stops at t's first char, no white space (LA.ebr.start_keep); its end
-# trim drops q (LA.ebr.end_ws) and keeps t, whose last char is no white
-# space (LA.ebr.end_keep); per char the code's white space is ECMA-262's
-# (LA.ebc.ws). t is not empty, so the body is t cut to the cap.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW headless_task_entry_left_over
-#
-# PROOF: the entry's decoder is the laws' reader (ht.req), which reads the
-# spelled request back with the rest untouched (ht.req_rt); the rest is
-# not empty, so the entry answers the error form.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

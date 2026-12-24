@@ -20,7 +20,6 @@ use eukhe_types::pi_ai::{
 };
 use futures::StreamExt;
 
-/// A faux provider streamed through its provider object, as the TS test does.
 struct Registered(FauxProviderHandle);
 
 impl std::ops::Deref for Registered {
@@ -58,7 +57,6 @@ fn message(text: &str) -> FauxResponseStep {
   faux_assistant_message(text, FauxAssistantMessageOptions::default()).into()
 }
 
-/// The tokenizer the faux server counts its usage with: its model's.
 fn faux_tokenizer(registration: &Registered) -> Arc<Tokenizer> {
   let model = registration.get_model();
   Tokenizer::for_model(ModelRef {
@@ -386,7 +384,6 @@ async fn counts_prompt_and_output_tokens_from_serialized_context() {
   let registration = register(RegisterFauxProviderOptions::default());
   registration.set_responses(vec![message("done")]);
 
-  // TypeBox `Type.Object({ text: Type.String() })` as JSON.
   let parameters = serde_json::json!({
       "type": "object",
       "properties": { "text": { "type": "string" } },
@@ -432,8 +429,6 @@ async fn counts_prompt_and_output_tokens_from_serialized_context() {
   };
 
   let response = done(&registration, context, ProviderStreamOptions::default()).await;
-  // One text per message, joined with blank lines; the system message
-  // carries the tool it adds.
   let prompt_text = [
     format!(
       "system:sys\ntool+:{}",
@@ -572,7 +567,6 @@ async fn counts_cached_tokens_up_to_the_first_difference_in_the_joined_prompt() 
     usage("user:hello world\n\nuser:next", "user:hello world")
   );
 
-  // The first message now differs after "user:hello w".
   let edited = done(
     &registration,
     context(&["hello wide", "next"]),
@@ -862,7 +856,6 @@ async fn supports_aborting_before_the_first_chunk() {
   assert_eq!(error.stop_reason, StopReason::Aborted);
 }
 
-/// Streams with a paced faux provider, aborting at the first `delta_type`.
 async fn abort_at_first_delta(
   response: AssistantMessage,
   delta_type: &str,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW privacy_classes
-#
-# PROOF: one case per class.
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../laws/privacy/token.bend as PrivacyToken

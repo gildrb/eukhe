@@ -1,11 +1,3 @@
-# eukhe: lemmas of the shape entry proofs: the ids name the spec tables'
-# shapes (she.shapes, by the tables' `_table` laws), the encoders are the
-# spellers (she.answer), a spelled request that fits reads back
-# (she.req_rt), and each decoder stage answers Got only for the spelling of
-# what it read, every count, length and Nat within the wire (she.rp_all;
-# the decoded list of Nats fits: the ge.nats_fit argument of
-# proof/glob/base/entry.bend).
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../bend/incident_shapes.bend as IS
@@ -47,9 +39,6 @@ def she.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       LAWireSpell.ws_absurd({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
-# Shape ids
-# ---------
-
 def she.shape_of.in(inc: Bool, img: Bool, arg: Bool, link: Bool, prev: Bool, +id: Nat) -> {FS.shape_of.in(inc, img, arg, link, prev, id) == ShapeEntry.sp_shape_of.in(inc, img, arg, link, prev, id) : Maybe<&2, S.Shape>}:
   match inc img arg link prev:
     case True{} _ _ _ _:
@@ -65,7 +54,6 @@ def she.shape_of.in(inc: Bool, img: Bool, arg: Bool, link: Bool, prev: Bool, +id
     case False{} False{} False{} False{} False{}:
       {==}
 
-# the entry's shape of an id is the spec's
 def she.shape_of(+id: Nat) -> {FS.shape_of(id) == ShapeEntry.sp_shape_of(id) : Maybe<&2, S.Shape>}:
   she.shape_of.in(Nat.is_lt(id, 100n), Nat.is_lt(id, 110n), Nat.is_lt(id, 120n), Nat.is_lt(id, 130n), Nat.is_lt(id, 200n), id)
 
@@ -88,9 +76,6 @@ def she.shapes(ids: List<&2, Nat>) -> {FS.shapes_of(ids) == ShapeEntry.sp_shapes
       %Equal.sym(Maybe<&2, S.Shape>, FS.shape_of(i), ShapeEntry.sp_shape_of(i), she.shape_of(i)) : {FS.shapes_of.cons(_, FS.shapes_of(t)) == ShapeEntry.sp_shapes(i <> t) : Maybe<&2, List<&2, S.Shape>>}
       %Equal.sym(Maybe<&2, List<&2, S.Shape>>, FS.shapes_of(t), ShapeEntry.sp_shapes(t), she.shapes(t)) : {FS.shapes_of.cons(ShapeEntry.sp_shape_of(i), _) == ShapeEntry.sp_shapes(i <> t) : Maybe<&2, List<&2, S.Shape>>}
       she.cons(ShapeEntry.sp_shape_of(i), ShapeEntry.sp_shapes(t))
-
-# The answer
-# ----------
 
 def she.mstr(m: Maybe<&2, String>, -rest: String) -> {FS.put_mstr(m, rest) == ShapeEntry.sp_w_cap(m, rest) : String}:
   match m:
@@ -148,7 +133,6 @@ def she.all(m: Maybe<&2, S.Shape>, +text: String) -> {FS.answer.all(m, text) == 
       %Equal.sym(Nat & String, Wr.put_list.go(~S.Fit, ~FS.put_fit, fs, ""), (List.length(&2, S.Fit, fs), ShapeEntry.sp_w_fits.items(fs, "")), she.fits_go(fs, "")) : {Wr.put_list.fin(_) == ShapeEntry.sp_w_all(Some{sh}, text) : String}
       {==}
 
-# the entry's answer to a request is the spelled spec answer
 def she.answer(q: FS.Req) -> {FS.answer(q) == ShapeEntry.sp_w_reply(q) : String}:
   match q:
     case FS.QFirst{+ids, +text}:
@@ -158,10 +142,6 @@ def she.answer(q: FS.Req) -> {FS.answer(q) == ShapeEntry.sp_w_reply(q) : String}
       %Equal.sym(Maybe<&2, S.Shape>, FS.shape_of(id), ShapeEntry.sp_shape_of(id), she.shape_of(id)) : {FS.answer.all(_, text) == ShapeEntry.sp_w_reply(FS.QAll{id, text}) : String}
       she.all(ShapeEntry.sp_shape_of(id), text)
 
-# Reading back
-# ------------
-
-# a spelled request that fits reads back, the rest untouched
 def she.req_rt(q: FS.Req, +rest: String, +h: {ShapeEntry.sp_fit_req(q) == True{} : Bool}) -> {FS.get_req(ShapeEntry.sp_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FS.Req>}:
   match q:
     case FS.QFirst{+ids, +text}:
@@ -181,9 +161,6 @@ def she.req_rt(q: FS.Req, +rest: String, +h: {ShapeEntry.sp_fit_req(q) == True{}
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(id, y)), Wr.Got{id, y}, Wire.wire_nat_round_trip(id, y, she.and_l(LawsBase.wire_fits(id), LawsBase.wire_fits(String.length(text)), h))) : {FS.get_req.id(_) == Wr.Got{FS.QAll{id, text}, rest} : Wr.Dec<FS.Req>}
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(text, rest)), Wr.Got{text, rest}, Wire.wire_str_round_trip(text, rest, she.and_r(LawsBase.wire_fits(id), LawsBase.wire_fits(String.length(text)), h))) : {FS.get_req.all(id, _) == Wr.Got{FS.QAll{id, text}, rest} : Wr.Dec<FS.Req>}
       {==}
-
-# A decoded list of Nats fits
-# ---------------------------
 
 def she.GoP(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
@@ -248,13 +225,9 @@ def she.nf.start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of Nats fits the wire: its count and every item
 def she.nats_fit(+s: String, +xs: List<&2, Nat>, +r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}:
   %ed : she.NF(_)
   she.nf.start(s, Wr.get_nat(s), {==})
-
-# Exactness
-# ---------
 
 def she.RP(s: String, d: Wr.Dec<FS.Req>) -> Type:
   match d:
@@ -309,7 +282,5 @@ def she.x_req(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the decoder reads from s is the spelling of what it read, then
-# its rest, and fits the wire
 def she.rp_all(+s: String) -> she.RP(s, FS.get_req(s)):
   she.x_req(s, Wr.get_nat(s), {==})

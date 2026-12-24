@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_run
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/screen.bend as Sc
@@ -10,13 +8,6 @@ import ../../laws/wire.bend as Wire
 import ../base/bool.bend as LBool
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
-
-# ---- screen: the entry ----
-
-# The proofs of LAWS.bend section `screen: the entry` (the compiled
-# core's entry bend/ffi_screen.bend): every request Rust writes reads
-# back (the item, list and record round trips on the wire laws), so the
-# entry answers the model's result.
 
 def fs.st_rt(s: Sc.St, +rest: String) -> {FSc.get_st(FSc.put_st(s, rest)) == Wr.Got{s, rest} : Wr.Dec<Sc.St>}:
   match s:

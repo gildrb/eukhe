@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_restart_rejudges
-#
-# PROOF: lb.tied: every step leaves an act and a state that agree (lb.TiedTo:
-# a state left by Judge{k} is judging iteration k, so its restart is
-# Judge{k}), by cases on the event and the flags the code tests; the premise
-# rewrites the act to Judge{k} (lb.tied_judge).
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

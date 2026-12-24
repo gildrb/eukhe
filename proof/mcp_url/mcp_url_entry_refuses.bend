@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_entry_refuses
-#
-# PROOF: the entry answers either a Bool (never 'E': wire_bool_not_err) or the one error form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../bend/ffi_mcp_url.bend as FMu

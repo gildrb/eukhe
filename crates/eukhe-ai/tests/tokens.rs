@@ -25,12 +25,10 @@ fn env_value(name: &str) -> Option<String> {
   std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// The env var a `describe.skipIf(!process.env.X)` block needs.
 fn require_env(name: &str) -> String {
   env_value(name).unwrap_or_else(|| panic!("{name} is not set; this live test needs it"))
 }
 
-/// TS `resolveApiKey(provider)` (test/oauth.ts) as `PI_TEST_<PROVIDER>_TOKEN`.
 fn oauth_token(provider: &str) -> String {
   require_env(&format!(
     "PI_TEST_{}_TOKEN",
@@ -38,7 +36,6 @@ fn oauth_token(provider: &str) -> String {
   ))
 }
 
-/// TS `hasAzureOpenAICredentials` (test/azure-utils.ts).
 fn require_azure_openai_credentials() {
   assert!(
         env_value("AZURE_OPENAI_API_KEY").is_some()
@@ -48,7 +45,6 @@ fn require_azure_openai_credentials() {
     );
 }
 
-/// TS `resolveAzureDeploymentName` (test/azure-utils.ts).
 fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   let map_value = env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP")?;
   map_value.split(',').find_map(|entry| {
@@ -59,7 +55,6 @@ fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   })
 }
 
-/// TS `hasBedrockCredentials` (test/bedrock-utils.ts).
 fn require_bedrock_credentials() {
   assert!(
         env_value("AWS_PROFILE").is_some()
@@ -70,13 +65,11 @@ fn require_bedrock_credentials() {
     );
 }
 
-/// TS `hasCloudflareWorkersAICredentials` (test/cloudflare-utils.ts).
 fn require_cloudflare_workers_ai_credentials() {
   require_env("CLOUDFLARE_API_KEY");
   require_env("CLOUDFLARE_ACCOUNT_ID");
 }
 
-/// TS `hasCloudflareAiGatewayCredentials` (test/cloudflare-utils.ts).
 fn require_cloudflare_ai_gateway_credentials() {
   require_cloudflare_workers_ai_credentials();
   require_env("CLOUDFLARE_GATEWAY_ID");
@@ -86,7 +79,6 @@ fn model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).unwrap_or_else(|| panic!("built-in model {provider}/{id}"))
 }
 
-/// TS `{ ...baseModel, api: "openai-completions" }` with `compat` dropped.
 fn as_openai_completions(model: &Model) -> Model {
   let mut value = serde_json::to_value(model).expect("model json");
   let object = value.as_object_mut().expect("model object");
@@ -95,7 +87,6 @@ fn as_openai_completions(model: &Model) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// `StreamOptionsWithExtras`: `apiKey` plus provider extras.
 fn options(api_key: Option<String>, extra: &JsonValue) -> ProviderStreamOptions {
   let mut options = ProviderStreamOptions::default();
   options.stream.request.api_key = api_key;
@@ -103,7 +94,6 @@ fn options(api_key: Option<String>, extra: &JsonValue) -> ProviderStreamOptions 
   options
 }
 
-/// TS `{ retry }`: up to `attempts` runs; the last failure propagates.
 async fn with_retry<F, Fut>(attempts: usize, mut attempt: F)
 where
   F: FnMut() -> Fut,
@@ -138,7 +128,6 @@ async fn test_tokens_on_abort(llm: &Model, options: ProviderStreamOptions) {
   let response = common::env_models().stream(llm, context, options.into());
 
   let mut abort_fired = false;
-  // JS `text.length`: UTF-16 code units.
   let mut text_length = 0usize;
   let mut events = response.events();
   while let Some(event) = events.next().await {
@@ -179,14 +168,12 @@ async fn test_tokens_on_abort(llm: &Model, options: ProviderStreamOptions) {
     assert_eq!(msg.usage.input, 0);
     assert_eq!(msg.usage.output, 0);
   } else if llm.provider.as_str() == "kimi-coding" {
-    // Kimi reports input tokens early but output tokens only in the final chunk.
     assert!(msg.usage.input > 0);
     assert_eq!(msg.usage.output, 0);
   } else {
     assert!(msg.usage.input > 0);
     assert!(msg.usage.output > 0);
 
-    // Some providers (Copilot) have zero cost rates
     if llm.cost.input > 0.0 {
       assert!(msg.usage.cost.input > 0.0);
       assert!(msg.usage.cost.total > 0.0);
@@ -194,7 +181,6 @@ async fn test_tokens_on_abort(llm: &Model, options: ProviderStreamOptions) {
   }
 }
 
-/// Runs [`test_tokens_on_abort`] with TS `{ retry: 3 }`.
 async fn run(llm: &Model, api_key: Option<&str>, extra: &JsonValue) {
   with_retry(3, || {
     test_tokens_on_abort(llm, options(api_key.map(str::to_owned), extra))
@@ -374,8 +360,6 @@ async fn xiaomi_should_include_token_stats_when_aborted_mid_stream() {
   run(&llm, None, &json!({})).await;
 }
 
-// FIXME(xiaomi): see the API-billing case above — same upstream streaming
-// usage limitation applies to Token Plan endpoints.
 #[tokio::test]
 #[ignore = "it.skip upstream (FIXME xiaomi: no usage in message_start); needs XIAOMI_TOKEN_PLAN_CN_API_KEY; run with --ignored"]
 async fn xiaomi_token_plan_cn_should_include_token_stats_when_aborted_mid_stream() {
@@ -384,7 +368,6 @@ async fn xiaomi_token_plan_cn_should_include_token_stats_when_aborted_mid_stream
   run(&llm, None, &json!({})).await;
 }
 
-// FIXME(xiaomi): see the API-billing case above.
 #[tokio::test]
 #[ignore = "it.skip upstream (FIXME xiaomi: no usage in message_start); needs XIAOMI_TOKEN_PLAN_AMS_API_KEY; run with --ignored"]
 async fn xiaomi_token_plan_ams_should_include_token_stats_when_aborted_mid_stream() {
@@ -393,7 +376,6 @@ async fn xiaomi_token_plan_ams_should_include_token_stats_when_aborted_mid_strea
   run(&llm, None, &json!({})).await;
 }
 
-// FIXME(xiaomi): see the API-billing case above.
 #[tokio::test]
 #[ignore = "it.skip upstream (FIXME xiaomi: no usage in message_start); needs XIAOMI_TOKEN_PLAN_SGP_API_KEY; run with --ignored"]
 async fn xiaomi_token_plan_sgp_should_include_token_stats_when_aborted_mid_stream() {
@@ -425,8 +407,6 @@ async fn qwen_token_plan_cn_should_include_token_stats_when_aborted_mid_stream()
   let llm = model("qwen-token-plan-cn", "qwen3.7-max");
   run(&llm, None, &json!({})).await;
 }
-
-// OAuth-based providers (TS: credentials from ~/.pi/agent/oauth.json).
 
 #[tokio::test]
 #[ignore = "needs PI_TEST_ANTHROPIC_TOKEN (Anthropic OAuth); run with --ignored"]

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW effort_step_still
-# Case by case on the model and the stored level.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef

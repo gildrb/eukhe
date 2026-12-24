@@ -47,9 +47,6 @@ fn aborted_state() -> NextTaskState<JsonValue, JsonValue> {
   }
 }
 
-/// A task that runs until aborted, records each `work` phase in `phases`
-/// and resolves `started`, and whose abort handler records the abort reason
-/// in `aborts` and ends it `aborted`.
 fn worker(
   name: &'static str,
   phases: &Arc<Mutex<Vec<String>>>,
@@ -83,8 +80,6 @@ fn worker(
   )
 }
 
-/// A `spawn` tool that creates `task` owned by its call and waits for it,
-/// recording its ID in `worker`.
 fn spawn_tool(
   task: &NullTask,
   worker: &Slot<TaskId>,
@@ -111,7 +106,6 @@ fn spawn_tool(
   })
 }
 
-/// A `batch` tool that makes one nested `spawn` call.
 fn batch_spawn() -> Arc<crate::harness::types::ToolRegistration> {
   tool("batch", |_, api, cx| async move {
     exec(&api, "spawn", json!({}), &cx).await?;
@@ -163,7 +157,6 @@ async fn abandons_a_replay_unsafe_callers_unfinished_nested_calls_before_they_ru
   let gated_runs = Arc::new(AtomicUsize::new(0));
   let running = deferred::<()>();
   let gated = deferred::<()>();
-  // Replay-safe, so only the abandonment keeps it from rerunning.
   {
     let (runs, running) = (Arc::clone(&started_runs), running.clone());
     add_tool(
@@ -198,7 +191,6 @@ async fn abandons_a_replay_unsafe_callers_unfinished_nested_calls_before_they_ru
     )
     .unwrap();
   }
-  // Holds `gated` in its `call` phase, before intent, until the Harness closes.
   {
     let gated = gated.clone();
     add_hooks(
@@ -270,11 +262,9 @@ async fn abandons_a_replay_unsafe_callers_unfinished_nested_calls_before_they_ru
   assert_eq!(codes(started.as_ref()), ["interrupted"]);
   let started = started.expect("the started call ends with a result");
   assert!(started.is_error);
-  // Its details were live progress only: the restart lost them.
   assert_eq!(started.details, None);
   assert_eq!(started.structured_output, None);
   assert_eq!(codes(end_result(&events, "c1/2").as_ref()), ["abandoned"]);
-  // The caller reports the interruption.
   let entries = all_entries(&opened.root, context()).await.unwrap();
   let result = &results(&entries)[0];
   assert_eq!(
@@ -308,7 +298,6 @@ async fn abandons_the_work_an_abandoned_nested_call_owns_which_never_runs_a_phas
   assert_eq!(settle(&opened.harness, id).await, SubmissionStatus::Done);
   opened.harness.wait_for_idle(context()).await.unwrap();
   assert_eq!(*lock(&phases), ["work"]);
-  // The cascade passed the restart reason on.
   assert_eq!(*lock(&aborts), [Some(TaskAbortReason::Restart)]);
   let worker = lock(&worker_id).expect("the worker was created");
   let state = state_of(&opened.harness, worker).await;
@@ -464,7 +453,6 @@ async fn marks_nothing_when_the_reopened_harness_never_starts_scheduling() {
   running.wait().await;
   opened.harness.close(context()).await.unwrap();
 
-  // An inspection-only open: no resume, no submission.
   let opened = open_jsonl(&path, &setup).await;
   let inspected = opened.harness.inspect(context()).await.unwrap();
   assert_eq!(inspected.scheduling, SchedulingState::Paused);
@@ -572,7 +560,6 @@ async fn lets_a_replay_safe_callers_unfinished_nested_calls_recover_and_reattach
     ),
     (2, 1, 2)
   );
-  // Default keys follow call order, so the rerun found both calls.
   let nested = nested_tasks(&opened.harness).await;
   assert_eq!(nested.len(), 2);
   for task in &nested {
@@ -662,7 +649,6 @@ async fn reattaches_a_replay_safe_caller_by_default_and_explicit_keys_and_reject
     let result = &results(&entries)[0];
     assert_eq!(*lock(&runs), ["a", "named"]);
     if swapped {
-      // Key 1 was made with other arguments: the rerun throws instead of reusing a different call's result.
       assert!(result.is_error);
       let content = serde_json::to_string(&result.content).unwrap();
       assert!(
@@ -690,7 +676,6 @@ async fn abandons_the_child_tasks_a_replay_unsafe_tool_created_and_awaited_in_me
     .install(extension("direct-worker", &task))
     .unwrap();
   let worker_id: Slot<TaskId> = Arc::default();
-  // TS names this tool `work`; it is the `spawn` tool under that name.
   let mut work = (*spawn_tool(&task, &worker_id)).clone();
   work.name = "work".to_owned();
   add_tool(
@@ -738,7 +723,6 @@ async fn leaves_background_work_under_an_abandoned_nested_call_running_and_settl
       tool("spawn", move |_, api, cx| {
         let (definition, background) = (task.as_definition_ref(), Arc::clone(&background));
         async move {
-          // A conversation the call owns, with background work in it, as a persistent subagent has.
           let task_id = api.task_id();
           let id = api
             .commit(

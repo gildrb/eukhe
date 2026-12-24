@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW start_needs_experiment
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS

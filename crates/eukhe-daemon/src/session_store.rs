@@ -54,11 +54,8 @@ use crate::types::message_role;
 
 mod info;
 
-// The persisted scan-state sidecar.
 mod info_sidecar;
 
-// The durable-storage rows (`<sessions_dir>/<id>/`): the catalog's
-// SessionInfo read through read-only storage views.
 mod durable_info;
 pub(crate) use durable_info::storage_session_path;
 
@@ -86,12 +83,8 @@ mod tests;
 
 pub use eukhe_types::session::SessionHeader;
 
-/// The roster scan lives in `session_scan` (the bounded-header reshape of
-/// the listing loop); re-exported for the listing call sites.
 pub use crate::session_scan::list_sessions;
 
-/// One stored entry: message lifecycle, bookkeeping, or a custom record.
-/// Fields beyond the entry envelope are preserved as raw JSON.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionEntry {
@@ -105,19 +98,12 @@ pub struct SessionEntry {
   pub fields: Value,
 }
 
-/// The windowed message sequence's summary scalars (TS
-/// `summaryForActiveSession`): the newest message timestamp and the
-/// window's message count. Produced by
-/// [`SessionFile::scan_message_scalars`] without materializing the fold.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct MessageWindowScalars {
-  /// The timestamp of the last windowed message that carries one (the
-  /// fold's reverse `find_map`, preserved in walk order).
   pub last_timestamp_ms: Option<u64>,
   pub message_count: usize,
 }
 
-/// A loaded session: header plus the full entry chain, indexed by id.
 #[derive(Debug, Clone)]
 pub struct SessionFile {
   pub path: PathBuf,
@@ -126,12 +112,6 @@ pub struct SessionFile {
   pub(crate) by_id: HashMap<String, usize>,
   pub(crate) leaf_id: Option<String>,
   pub(crate) window: Option<SessionWindow>,
-  /// Whether this session has already drawn the Anthropic subscription
-  /// ban-risk warning (the once-per-session-lifecycle gate, operator
-  /// directive 2026-09-29): hydrated from the persisted
-  /// [`eukhe_core::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] row at open
-  /// (full or windowed). Client-facing reads serve it through `get_state`
-  /// (`SessionSummary::anthropic_warning_shown`).
   pub(crate) anthropic_warning_shown: bool,
 }
 
@@ -140,14 +120,7 @@ pub(crate) struct SessionWindow {
   message_count: usize,
   first_message: Option<String>,
   loaded_entries: usize,
-  /// The model in effect at the retained-window boundary (the newest
-  /// `model_change` in the discarded prefix): the per-model usage fold's
-  /// timeline seed.
   boundary_model: Option<(String, String)>,
   retained_ids: std::collections::HashSet<String>,
-  /// The discarded prefix's on-chain spend (attribution-folded — the
-  /// window walk's older-path stats): the active stats add it when no
-  /// compaction bounds the region (the prefix rows are in the kept
-  /// region then — a window is a load optimization, not session state).
   pub(crate) older_path_stats: eukhe_core::session::window::WindowStats,
 }

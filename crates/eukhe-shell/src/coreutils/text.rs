@@ -20,15 +20,12 @@ pub(super) fn echo(args: &[String]) -> Option<Output> {
   })
 }
 
-/// A failed copy: opening or reading the input, or writing the output.
 enum Failure {
   Open(std::io::Error),
   Read(std::io::Error),
   Write(std::io::Error),
 }
 
-/// One operand's input: stdin for `-`, else the opened file. Failed
-/// inputs do not stop `cat` reading later ones; a closed output does.
 fn stream(
   name: &str,
   operands: &[&str],
@@ -61,7 +58,6 @@ fn stream(
   status
 }
 
-/// Copy or count the input as it arrives.
 fn blocks(
   input: &mut dyn Read,
   mut consume: impl FnMut(&[u8]) -> std::io::Result<()>,
@@ -88,8 +84,6 @@ pub(super) fn cat(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   ))
 }
 
-/// `head`/`tail` with `-n N`, `-nN`, `-N`, on one operand or stdin.
-/// `head` reads only the lines it writes.
 pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let mut count = 10usize;
   let mut operand = None;
@@ -142,7 +136,6 @@ pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) ->
   ))
 }
 
-/// `wc` with one of `-l`, `-w`, `-c` on one operand or stdin.
 pub(super) fn wc(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let opts = options(args, Syntax::Short("lwc"))?;
   if opts.set.len() != 1 || opts.operands.len() > 1 {

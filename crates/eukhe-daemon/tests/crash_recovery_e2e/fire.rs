@@ -1,6 +1,5 @@
 use super::*;
 
-/// The stored user entries whose text is `message`.
 fn user_entries(world: &World, message: &str) -> usize {
   world
     .transcript()
@@ -10,8 +9,6 @@ fn user_entries(world: &World, message: &str) -> usize {
     .count()
 }
 
-/// The job `id` of the session's catalog, inactive jobs included (`null`
-/// while the catalog lacks it).
 fn listed_job(client: &mut WireClient, session_id: &str, id: &str) -> Value {
   let listed = client.request(
     &json!({ "type": "cron_list", "activeSessionId": session_id, "includeInactive": true }),
@@ -68,8 +65,6 @@ fn fire_killed_at(point: &str) {
   wait_dead(pid);
   drop(client);
   let mut client = reattach(&world, &session_id);
-  // The replacement worker's scheduler recovers the dead worker's claim
-  // and fires the one-shot again; it completes once its run is recorded.
   let deadline = Instant::now() + WAIT;
   loop {
     let job = listed_job(&mut client, &session_id, &id);

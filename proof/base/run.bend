@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: run
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep
@@ -7,10 +5,6 @@ import ./logic/logic.bend as LLogicLogic
 import ./logic/nat.bend as LLogicNat
 import ./nat.bend as LNat
 
-# Each input
-# ----------
-
-# prepare -> compact: the generation's compaction
 def prep_compact(+P: Nat, +d: Nat, +u: Nat) -> {LLogicNat.gen(P, RnState.Prepare{}, 1n+d, u, 0n) == Nat.add(1n+P, 1n+LLogicNat.gen(P, RnState.Compact{False{}}, d, u, 0n)) : Nat}:
   +mD = Nat.mul(d, 1n+LLogicNat.Q(P))
   +mU = Nat.mul(u, LLogicNat.Q(P))
@@ -18,7 +12,6 @@ def prep_compact(+P: Nat, +d: Nat, +u: Nat) -> {LLogicNat.gen(P, RnState.Prepare
   %LNat.add_succ_r(P, LLogicNat.gen(P, RnState.Compact{False{}}, d, u, 0n)) : {Nat.add(LLogicNat.Q(P), Nat.add(1n+LLogicNat.Q(P), Nat.add(mD, mU))) == 1n+_ : Nat}
   {==}
 
-# call -> prepare: a retry, noted or not
 def call_retry(+P: Nat, +c: Nat, +b: Nat, +p: Nat) -> {LLogicNat.gen(P, RnState.Call{}, c, 1n+b, p) == Nat.add(p, 1n+LLogicNat.gen(P, RnState.Prepare{}, c, b, 0n)) : Nat}:
   +mC = Nat.mul(c, 1n+LLogicNat.Q(P))
   +mb = Nat.mul(b, LLogicNat.Q(P))
@@ -26,12 +19,10 @@ def call_retry(+P: Nat, +c: Nat, +b: Nat, +p: Nat) -> {LLogicNat.gen(P, RnState.
   %LNat.add_lcomm(mC, LLogicNat.Q(P), mb) : {LLogicNat.gen(P, RnState.Call{}, c, 1n+b, p) == 1n+Nat.add(p, _) : Nat}
   {==}
 
-# call -> prepare: a noted retry spends a note, a + (1 + m) = 1 + (a + m)
 def call_note(+P: Nat, +c: Nat, +a: Nat, +m: Nat, +p: Nat) -> {LLogicNat.gen(P, RnState.Call{}, c, Nat.add(a, 1n+m), p) == Nat.add(p, 1n+LLogicNat.gen(P, RnState.Prepare{}, c, Nat.add(a, m), 0n)) : Nat}:
   %LNat.add_succ_r(a, m) : {LLogicNat.gen(P, RnState.Call{}, c, _, p) == Nat.add(p, 1n+LLogicNat.gen(P, RnState.Prepare{}, c, Nat.add(a, m), 0n)) : Nat}
   call_retry(P, c, Nat.add(a, m), p)
 
-# call -> compact: an overflow's compaction
 def call_compact(+P: Nat, +d: Nat, +u: Nat, +p: Nat) -> {LLogicNat.gen(P, RnState.Call{}, 1n+d, u, p) == Nat.add(p, 1n+LLogicNat.gen(P, RnState.Compact{True{}}, d, u, 0n)) : Nat}:
   +mD = Nat.mul(d, 1n+LLogicNat.Q(P))
   +mU = Nat.mul(u, LLogicNat.Q(P))
@@ -142,7 +133,6 @@ def dec_tools(+cap: Nat, +P: Nat, +A: Nat, +N: Nat, fin: RnState.Fin, +r: Nat, +
     case RnState.Resets{}:
       dec_round(cap, P, A, N, True{}, r, c, a, n, p)
 
-# every input to a live run lowers M
 def dec(+cfg: RnState.Cfg, +s: RnState.St, +e: RnState.Ev, nd: {RnState.done(s) == False{} : Bool}) -> LLogicNat.Fall(cfg, s, LLogicNat.K(cfg, s, e), RnStep.step(cfg, s, e)):
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:
@@ -172,10 +162,6 @@ def dec(+cfg: RnState.Cfg, +s: RnState.St, +e: RnState.Ev, nd: {RnState.done(s) 
             case RnState.Tools{} RnState.Go{reply, fin, got}:
               dec_tools(cap, pp, aa, nn, fin, r, c, a, n, p)
 
-# The run ends
-# ------------
-
-# an ended run stays as it is
 def end_stays(+cfg: RnState.Cfg, s: RnState.St, e: RnState.Ev, d: {RnState.done(s) == True{} : Bool}) -> {RnStep.step(cfg, s, e) == s : RnState.St}:
   match s:
     case RnState.St{ph, r, c, a, n, p}:
@@ -203,7 +189,6 @@ def stays_done(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, +s: RnState.St, +d:
       %Equal.sym(RnState.St, RnStep.step(cfg, s, e), s, end_stays(cfg, s, e, d)) : {RnState.done(RnStep.run.go(rest, cfg, _)) == True{} : Bool}
       stays_done(rest, cfg, s, d)
 
-# with no input left, the run has ended
 def nil_done(+cfg: RnState.Cfg, +s: RnState.St, +j: Nat, h: {0n == Nat.add(j, LLogicNat.M(cfg, s)) : Nat}) -> {RnState.done(s) == True{} : Bool}:
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:
@@ -225,11 +210,9 @@ def nil_done(+cfg: RnState.Cfg, +s: RnState.St, +j: Nat, h: {0n == Nat.add(j, LL
             case RnState.Failed{why}:
               {==}
 
-# one input later, the inputs left still cover M
 def next_len(+cfg: RnState.Cfg, +s: RnState.St, +e: RnState.Ev, +j: Nat, -rest: List<&2, RnState.Ev>, h: {1n+List.length(&2, RnState.Ev, rest) == Nat.add(j, LLogicNat.M(cfg, s)) : Nat}, nd: {RnState.done(s) == False{} : Bool}) -> {List.length(&2, RnState.Ev, rest) == Nat.add(Nat.add(j, LLogicNat.K(cfg, s, e)), LLogicNat.M(cfg, RnStep.step(cfg, s, e))) : Nat}:
   LLogicNat.succ_inj(List.length(&2, RnState.Ev, rest), Nat.add(Nat.add(j, LLogicNat.K(cfg, s, e)), LLogicNat.M(cfg, RnStep.step(cfg, s, e))), LNat.next_len1(List.length(&2, RnState.Ev, rest), j, LLogicNat.K(cfg, s, e), LLogicNat.M(cfg, s), LLogicNat.M(cfg, RnStep.step(cfg, s, e)), h, dec(cfg, s, e, nd)))
 
-# a run whose inputs cover M has ended after them
 def ends(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, +s: RnState.St, +j: Nat, h: {List.length(&2, RnState.Ev, evs) == Nat.add(j, LLogicNat.M(cfg, s)) : Nat}) -> {RnState.done(RnStep.run.go(evs, cfg, s)) == True{} : Bool}:
   match evs:
     case Nil{}:

@@ -23,7 +23,6 @@ use crate::harness::types::{
 use crate::storage::MemoryStorage;
 use crate::types::{SubmissionRecord, SubmissionStatus};
 
-/// A tool whose result is `text(n)` at its n-th call.
 pub(super) fn tool(name: &str, text: fn(usize) -> String) -> Arc<ToolRegistration> {
   let calls = Arc::new(AtomicUsize::new(0));
   define_tool(ToolRegistration::new(
@@ -42,7 +41,6 @@ pub(super) fn tool(name: &str, text: fn(usize) -> String) -> Arc<ToolRegistratio
   ))
 }
 
-/// `rounds` answers that each call `name` with the same (empty) arguments.
 fn calls(name: &str, rounds: usize) -> Vec<FauxResponseStep> {
   (0..rounds)
     .map(|round| {
@@ -62,7 +60,6 @@ fn calls(name: &str, rounds: usize) -> Vec<FauxResponseStep> {
     .collect()
 }
 
-/// How a run's input settled: its status, reason and detail.
 fn settlement(record: &SubmissionRecord) -> (SubmissionStatus, Option<&str>, Option<&JsonValue>) {
   (
     record.state.status(),
@@ -71,7 +68,6 @@ fn settlement(record: &SubmissionRecord) -> (SubmissionStatus, Option<&str>, Opt
   )
 }
 
-/// Run one input to its end.
 async fn settle(setup: &ChatSetup) -> SubmissionRecord {
   let OpenChat { harness, root } = open_chat(Arc::new(MemoryStorage::new()), setup, None)
     .await
@@ -110,9 +106,6 @@ async fn a_run_that_keeps_calling_tools_fails_at_the_round_cap() {
   assert_eq!(setup.faux.state().call_count, 3);
 }
 
-/// Calls that poll a job that makes progress are no repeat (H4.8): eight
-/// rounds of the same call run, past the repeat cap, as their results
-/// change.
 #[tokio::test]
 async fn the_same_calls_whose_results_change_keep_running() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -131,10 +124,6 @@ async fn the_same_calls_whose_results_change_keep_running() {
   assert_eq!(setup.faux.state().call_count, 9);
 }
 
-/// Esc reaches a run whose `before_request` hook waits forever without
-/// looking at its signal (the wait of an `OptChat` lease, a flush, a
-/// settled view): the phase driver drops the phase after its grace, so the
-/// conversation abort returns and the run ends aborted.
 #[tokio::test(start_paused = true)]
 async fn an_abort_ends_a_run_stuck_in_a_request_hook() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());

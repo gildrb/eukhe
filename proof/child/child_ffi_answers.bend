@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_ffi_answers
-# The entry answers as the laws spell; the laws' reader reads back the
-# request Rust writes.
-
 import Base
 import ../../bend/ffi_child.bend as FCh
 import ../../laws/child/exact.bend as Child

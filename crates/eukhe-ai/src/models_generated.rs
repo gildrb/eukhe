@@ -1,6 +1,3 @@
-//! The generated catalogs of every built-in provider, keyed by provider id.
-//! Port of `models.generated.ts`.
-
 use std::sync::LazyLock;
 
 use eukhe_types::pi_ai::IndexMap;
@@ -19,7 +16,6 @@ use crate::providers::{
   zai_coding_cn_models, zai_models,
 };
 
-/// Chat models of every built-in provider, in provider order.
 pub static MODELS: LazyLock<IndexMap<&'static str, &'static ChatModelCatalog>> =
   LazyLock::new(|| {
     IndexMap::from([
@@ -111,7 +107,6 @@ pub static MODELS: LazyLock<IndexMap<&'static str, &'static ChatModelCatalog>> =
     ])
   });
 
-/// Image models of every built-in provider, in provider order.
 pub static IMAGE_MODELS: LazyLock<IndexMap<&'static str, &'static ImageModelCatalog>> =
   LazyLock::new(|| {
     IndexMap::from([
@@ -215,7 +210,6 @@ pub static IMAGE_MODELS: LazyLock<IndexMap<&'static str, &'static ImageModelCata
     ])
   });
 
-/// Classifier models of every built-in provider, in provider order.
 pub static CLASSIFIER_MODELS: LazyLock<IndexMap<&'static str, &'static ClassifierModelCatalog>> =
   LazyLock::new(|| {
     IndexMap::from([

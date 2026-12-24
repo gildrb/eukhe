@@ -5,7 +5,6 @@ use eukhe_types::{ai, pi_ai};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The `role` of a wire message row.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum WireRole {
@@ -22,7 +21,6 @@ enum WireRole {
   Other,
 }
 
-/// The `type` of a wire content block.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum WireBlock {
@@ -34,65 +32,47 @@ enum WireBlock {
   Other,
 }
 
-/// `value[key]` as `T`; absent or another shape is `None`.
 fn wire_field<'a, T: Deserialize<'a>>(value: &'a Value, key: &str) -> Option<T> {
   value.get(key).and_then(|field| T::deserialize(field).ok())
 }
 
-/// One countable part of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part<'a> {
-  /// Text the model reads.
   Text(&'a str),
-  /// A base64-encoded image.
   Image(&'a str),
-  /// A thinking block: its visible text, its replay signature (a
-  /// redacted block's whole payload).
   Thinking {
     text: &'a str,
     signature: Option<&'a str>,
     redacted: bool,
   },
-  /// A tool call: its name and its arguments as JSON text.
   ToolCall {
     name: &'a str,
     arguments: Cow<'a, str>,
   },
 }
 
-/// An assistant turn: who produced it, how it ended, what its provider
-/// reported, and its blocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssistantTurn<'a> {
   pub api: &'a str,
   pub provider: &'a str,
   pub model: &'a str,
-  /// The turn aborted or failed: replay drops it.
   pub dropped: bool,
-  /// Output tokens the provider reported for the turn.
   pub output: u64,
-  /// Reasoning tokens the provider reported, when it did.
   pub reasoning: Option<u64>,
   pub parts: Vec<Part<'a>>,
 }
 
-/// A message as the counter reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageParts<'a> {
-  /// Any message but an assistant turn: its parts.
   Plain(Vec<Part<'a>>),
-  /// An assistant turn.
   Assistant(AssistantTurn<'a>),
 }
 
-/// JSON text of tool-call arguments (`JSON.stringify` of an object).
 fn arguments_json<T: serde::Serialize>(arguments: &T) -> Cow<'static, str> {
   Cow::Owned(serde_json::to_string(arguments).unwrap_or_else(|_| "null".to_owned()))
 }
 
 impl<'a> MessageParts<'a> {
-  /// A `pi_ai` transcript message; `None` for a system message, whose
-  /// prompt text the caller assembles (eukhe-ai `get_system_message_text`).
   #[must_use]
   pub fn from_pi_ai(message: &'a pi_ai::Message) -> Option<Self> {
     Some(match message {
@@ -129,7 +109,6 @@ impl<'a> MessageParts<'a> {
     })
   }
 
-  /// A session agent message.
   #[must_use]
   pub fn from_agent(message: &'a AgentMessage) -> Self {
     match message {
@@ -145,8 +124,6 @@ impl<'a> MessageParts<'a> {
     }
   }
 
-  /// A wire message row (`AgentMessage` JSON). Unknown roles count
-  /// nothing.
   #[must_use]
   pub fn from_wire(message: &'a Value) -> Self {
     let text = |key: &str| message.get(key).and_then(Value::as_str);
@@ -200,8 +177,6 @@ fn ai_user_content(content: &ai::UserContent) -> Vec<Part<'_>> {
   }
 }
 
-/// Parts of agent-message content blocks; an un-modeled (`Raw`) block is
-/// read like a wire block.
 #[must_use]
 pub fn ai_blocks(blocks: &[ai::UserContentBlock]) -> Vec<Part<'_>> {
   blocks
@@ -214,7 +189,6 @@ pub fn ai_blocks(blocks: &[ai::UserContentBlock]) -> Vec<Part<'_>> {
     .collect()
 }
 
-/// An agent-message assistant turn.
 #[must_use]
 pub fn ai_assistant(assistant: &ai::AssistantMessage) -> AssistantTurn<'_> {
   AssistantTurn {
@@ -226,7 +200,6 @@ pub fn ai_assistant(assistant: &ai::AssistantMessage) -> AssistantTurn<'_> {
       ai::StopReason::Aborted | ai::StopReason::Error
     ),
     output: assistant.usage.output,
-    // The agent-message usage keeps no reasoning split.
     reasoning: None,
     parts: assistant
       .content
@@ -247,12 +220,10 @@ pub fn ai_assistant(assistant: &ai::AssistantMessage) -> AssistantTurn<'_> {
   }
 }
 
-/// A text or image block of user, custom or tool-result wire content.
 fn wire_user_block(block: &Value) -> Option<Part<'_>> {
   let field = |key: &str| block.get(key).and_then(Value::as_str);
   match block.get("type").map(WireBlock::deserialize) {
     Some(Ok(WireBlock::Image)) => field("data").map(Part::Image),
-    // Earlier builds persisted text blocks without a (string) `type` tag.
     Some(Ok(WireBlock::Text) | Err(_)) | None => field("text").map(Part::Text),
     Some(Ok(WireBlock::Thinking | WireBlock::ToolCall | WireBlock::Other)) => None,
   }

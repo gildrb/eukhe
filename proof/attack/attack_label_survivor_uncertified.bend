@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_label_survivor_uncertified
-#
-# PROOF: a survivor keeps done from being certified (LA.am.cert_survivor), and a
-# passing label is then not certified (LA.am.label_unc).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

@@ -8,8 +8,6 @@ async fn tui_attaches_prompts_streams_lists_and_switches() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // A second live session created through the daemon protocol, so the
-  // switch target is known by id (not by list position).
   let script = serde_json::json!({ "responses": [
         { "text": "hello from scripted", "delayMs": 20 },
         { "text": "second turn" },
@@ -104,8 +102,6 @@ async fn tui_attaches_prompts_streams_lists_and_switches() {
     rendered.contains("live sessions:"),
     "session list rendered:\n{rendered}"
   );
-  // After the switch, the third prompt ran against the switched session:
-  // the scripted engine replays response 0 for it.
   assert!(
     rendered.contains("switched to session"),
     "switch note rendered:\n{rendered}"
@@ -120,7 +116,6 @@ async fn tui_attaches_prompts_streams_lists_and_switches() {
     "the switched session produced its first scripted turn"
   );
 
-  // Daemon-side verification: both sessions hold their turns.
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(&supervisor.socket)
     .await
     .expect("connect supervisor");
@@ -151,7 +146,6 @@ async fn tui_attaches_prompts_streams_lists_and_switches() {
   );
   client.close();
 
-  // The session storages are on disk (reattach survives a TUI restart).
   assert_eq!(
     session_dirs(&session_dir).len(),
     2,
@@ -160,9 +154,6 @@ async fn tui_attaches_prompts_streams_lists_and_switches() {
   drop(supervisor);
 }
 
-/// The product launch path: `ensure_daemon_running` spawns a detached
-/// `eukhe --mode daemon` when nothing is listening, then the TUI
-/// attaches through it.
 #[tokio::test]
 async fn ensure_daemon_running_spawns_supervisor_and_tui_attaches() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -175,8 +166,6 @@ async fn ensure_daemon_running_spawns_supervisor_and_tui_attaches() {
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
   );
-  // The supervisor's sessions boot kernels on this checkout's runtime,
-  // never the user's `~/.eukhe/kernel`.
   std::env::set_var(
     "EUKHE_KERNEL_PYTHON",
     crate::eukhe::kernel_runtime::kernel_python(),
@@ -225,8 +214,6 @@ async fn ensure_daemon_running_spawns_supervisor_and_tui_attaches() {
     daemon_launcher: None,
     restart: None,
   };
-  // The interactive runtime's own launch sequence, minus the TTY: spawn
-  // the real supervisor binary detached and wait for the hello handshake.
   let _guard = DetachedDaemon {
     socket: socket.clone(),
   };
@@ -266,11 +253,6 @@ async fn ensure_daemon_running_spawns_supervisor_and_tui_attaches() {
   assert_the_next_start_reclaims_the_socket(&socket, dir.path()).await;
 }
 
-/// Slash-command dispatch over a live scripted session: the session command
-/// executes in the worker (durable echo + result rows reach the transcript
-/// and the session file), client commands without a UI report
-/// unavailability, unknown commands get the TS suggestion error, and the
-/// autocomplete menu renders from the shared registry.
 #[tokio::test]
 async fn tui_dispatches_slash_commands_menu_and_suggestions() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -321,25 +303,16 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
   };
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // A session command runs in the worker and its durable rows
-      // render (echo + status).
       eukhe_tui::interactive::HeadlessStep::Submit("/auto status".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // Unknown command: the exact TS suggestion error.
       eukhe_tui::interactive::HeadlessStep::Submit("/modle".to_string()),
-      // The autocomplete menu: typed input like a user keystroke by
-      // keystroke, completed with Enter, then submitted.
       eukhe_tui::interactive::HeadlessStep::Type("/".to_string()),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       eukhe_tui::interactive::HeadlessStep::Type("aut".to_string()),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // With the dropdown open, Enter completes the selected
-      // suggestion (`/auto `); the second Enter submits it.
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // `/model` LAST: the inline menu-panel opens and owns the keys
-      // from here on (TS `showConfigurationMenu`).
       eukhe_tui::interactive::HeadlessStep::Submit("/model".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
     ],
@@ -350,8 +323,6 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
     .await
     .expect("interactive run");
 
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -381,8 +352,6 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
     rendered.contains("Enter choose - Backspace/x clear - Esc close"),
     "the hub's hint rendered:\n{rendered}"
   );
-  // The menu: the first registry entry is selected at `/`, and `/aut`
-  // matches the auto command best.
   assert!(
     rendered.contains("> settings"),
     "the slash menu rendered with the selected first entry:\n{rendered}"
@@ -396,8 +365,6 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
     "the best match for /aut rendered selected:\n{rendered}"
   );
 
-  // The durable rows persisted: the session's storage carries the echo
-  // and status custom entries.
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session storage: {storages:?}");
   let transcript = read_transcript(&storages[0]);
@@ -414,21 +381,12 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
   drop(supervisor);
 }
 
-/// The `/model` picker + `/effort` surface, end to end through the daemon:
-/// a models.json custom model lists in the picker (name label), Enter
-/// applies it through the daemon `set_model` command (the session's
-/// durable agent model + the TS `Model: <id>` confirm row), and `/effort`
-/// on a model without reasoning reports the TS unsupported note (the
-/// thinking-level plumbing: the worker reports the model's supported
-/// levels, the client treats an `off`-only list as no thinking).
 #[tokio::test]
 async fn tui_model_picker_applies_and_effort_reports() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The battery layout: a custom provider in models.json carries the
-  // model (id, name, endpoint), so it resolves without any network.
   std::fs::write(
     agent_dir.join("models.json"),
     serde_json::json!({
@@ -517,15 +475,11 @@ async fn tui_model_picker_applies_and_effort_reports() {
       eukhe_tui::interactive::HeadlessStep::Type("mock".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
       eukhe_tui::interactive::HeadlessStep::Submit("/effort".to_string()),
-      // ctrl+l opens the picker over the user's own text: the pick
-      // must keep it (TS's selector never touches the editor).
       eukhe_tui::interactive::HeadlessStep::Type("keep me".to_string()),
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Char('l'),
         crossterm::event::KeyModifiers::CONTROL,
       )),
-      // The key opens the role hub; Enter on the chat role lists its
-      // models, Enter picks.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Search roles".to_string(),
         timeout_ms: 30_000,
@@ -571,8 +525,6 @@ async fn tui_model_picker_applies_and_effort_reports() {
     serde_json::json!({ "provider": "test-provider", "modelId": "mock-1" }),
     "the set_model switch persisted the picked model: {agent}"
   );
-  // The ctrl+l pick kept the editor's own text: the final frame's prompt
-  // row still carries it (an apply-side clear would leave it empty).
   let last = outcome.frames.last().expect("a final frame");
   assert!(
     last.contains("keep me"),
@@ -581,12 +533,6 @@ async fn tui_model_picker_applies_and_effort_reports() {
   drop(supervisor);
 }
 
-/// `/effort` on a thinking-capable model whose `reasoning` flag is false
-/// but whose `thinkingLevelMap` declares addressable levels (the live
-/// catalog's `gpt-5.3-chat-latest` shape): the map is the capability
-/// signal, so the command applies the level instead of reporting the
-/// unsupported-model note. No scripted engine runs — the switch and the
-/// state read must resolve the models.json model, not the faux one.
 #[tokio::test]
 async fn tui_effort_applies_on_a_map_addressable_model_without_the_reasoning_flag() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -705,10 +651,6 @@ async fn tui_effort_applies_on_a_map_addressable_model_without_the_reasoning_fla
   drop(supervisor);
 }
 
-/// `/compact` on a fresh session: the compaction skips (TS
-/// `CompactionSkippedError`) and the warning reaches the transcript through
-/// the `compaction_end` event, with the durable echo row — TS's live
-/// `showWarning` on the manual compaction path.
 #[tokio::test]
 async fn tui_compact_on_a_short_session_warns_nothing_to_compact() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -717,8 +659,6 @@ async fn tui_compact_on_a_short_session_warns_nothing_to_compact() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The real agent engine over the scripted faux provider: the skip path
-  // never reaches the provider, so the script stays unused.
   let script = serde_json::json!({ "engine": "faux", "responses": [] });
   std::fs::write(dir.path().join("script.json"), script.to_string()).expect("write script");
   let options = eukhe_tui::interactive::InteractiveOptions {
@@ -768,8 +708,6 @@ async fn tui_compact_on_a_short_session_warns_nothing_to_compact() {
   let outcome = run_headless_bounded(options, plan)
     .await
     .expect("interactive run");
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dump) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -787,8 +725,6 @@ async fn tui_compact_on_a_short_session_warns_nothing_to_compact() {
     rendered.contains("Session is too short to compact"),
     "the skip warning rendered (TS compaction_end errorMessage):\n{rendered}"
   );
-  // The skip records no durable result row (TS's queued-command catch arm
-  // stays silent): only the echo row persisted.
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session storage: {storages:?}");
   let transcript = read_transcript(&storages[0]);
@@ -813,14 +749,6 @@ async fn tui_compact_on_a_short_session_warns_nothing_to_compact() {
   drop(supervisor);
 }
 
-/// `/compact` on a grown session: the compaction loader replaces the working
-/// loader while the summarizer runs (TS `startCompactionLoader`), then the
-/// summary row renders (TS `CompactionSummaryMessageComponent`) at the head
-/// of the rebuilt transcript (TS `rebuildChatFromMessages`). The loader row
-/// is a soft evidence capture (its in-flight window is delayMs-paced and a
-/// loaded box can batch the whole window past the paint loop);
-/// the settled outcome — the summary row, the rebuilt transcript, and the
-/// retained tail — carries the hard asserts.
 #[tokio::test]
 async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -899,8 +827,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       eukhe_tui::interactive::HeadlessStep::Submit("/compact focus on the goal".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // The third press wraps back to overview; the scrollback keeps
-      // the expanded block as it got it (S8.5).
       ctrl_o(),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
     ],
@@ -911,8 +837,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
     .await
     .expect("interactive run");
 
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dump) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -931,7 +855,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
   println!(
     "compaction loader evidence: {loader_frames} frames captured the loader row (soft check)"
   );
-  // The summary row: the TS header plus the summary.
   assert!(
     rendered.contains("* Context compacted"),
     "the compaction summary header rendered:\n{rendered}"
@@ -1006,7 +929,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
     "the committed block stays expanded in the scrollback:\n{last}"
   );
 
-  // The compaction entry persisted (the durable `pi.compaction` record).
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session storage: {storages:?}");
   let transcript = read_transcript(&storages[0]);
@@ -1019,29 +941,18 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
   drop(supervisor);
 }
 
-/// A `/compact` whose summarizer outlasts the TUI's 10 s submit-ack cap
-/// (a real model summarizing a long session routinely does): the daemon
-/// answers a session-command prompt only once the command ran, so the
-/// submit waits the compaction out -- no `timed out ... waiting for the
-/// Eukhe daemon response` row for a healthy run, and the idle barrier
-/// holds until the summary row lands. With the ack cap on the round trip,
-/// the run reported a lost ack at 10 s and the barrier released while the
-/// loader still spun.
 #[tokio::test]
 async fn tui_compact_slower_than_the_submit_ack_cap_settles_without_a_timeout_row() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The keep-recent cut of the loader verifier above: the second turn
-  // is kept whole, the first summarized in one summarizer call.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "compaction": { "keepRecentTokens": 10 } }).to_string(),
   )
   .expect("write settings");
   let supervisor = spawn_supervisor(dir.path());
-  // The summarizer holds past the TUI's 10 000 ms submit-ack cap.
   let script = serde_json::json!({
       "engine": "faux",
       "responses": [
@@ -1088,25 +999,18 @@ async fn tui_compact_slower_than_the_submit_ack_cap_settles_without_a_timeout_ro
   drop(supervisor);
 }
 
-/// Esc while `/compact` summarizes cancels it with one notice, a single
-/// `Compaction cancelled` error, and never returns the command to the
-/// editor: no `Command failed` result row, no refused prompt row, no
-/// `/compact` back in the editor.
 #[tokio::test]
 async fn tui_compact_cancelled_by_esc_shows_one_notice() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The keep-recent cut of the loader verifier above: the second turn
-  // is kept whole, the first summarized in one summarizer call.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "compaction": { "keepRecentTokens": 10 } }).to_string(),
   )
   .expect("write settings");
   let supervisor = spawn_supervisor(dir.path());
-  // The summarizer holds until the Esc cancels it.
   let script = serde_json::json!({
       "engine": "faux",
       "responses": [
@@ -1176,24 +1080,18 @@ async fn tui_compact_cancelled_by_esc_shows_one_notice() {
   drop(supervisor);
 }
 
-/// `/compact` sent with Enter while a reply streams interrupts the turn,
-/// compacts, then resumes it with the auto-continue prompt, so a reply
-/// arrives after the compaction (abort, compact, resume).
 #[tokio::test]
 async fn tui_compact_during_a_turn_compacts_then_resumes_the_turn() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The first turn is summarized, the interrupted one kept.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "compaction": { "keepRecentTokens": 10 } }).to_string(),
   )
   .expect("write settings");
   let supervisor = spawn_supervisor(dir.path());
-  // The second reply streams far longer than the test runs, so only the
-  // compaction's abort ends it; the last response answers the resume.
   let script = serde_json::json!({
       "engine": "faux",
       "tokensPerSecond": 50,
@@ -1272,24 +1170,18 @@ async fn tui_compact_during_a_turn_compacts_then_resumes_the_turn() {
   drop(supervisor);
 }
 
-/// `/compact` sent with the follow-up key while a turn runs never touches
-/// the turn: it is queued "for when the agent yields", so the turn ends
-/// with its whole reply and the compaction runs after it.
 #[tokio::test]
 async fn tui_follow_up_compact_during_a_turn_waits_for_the_turn_to_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // A one-turn session is compactable: keep almost nothing recent.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "compaction": { "keepRecentTokens": 1 } }).to_string(),
   )
   .expect("write settings");
   let supervisor = spawn_supervisor(dir.path());
-  // The reply streams for seconds, so `/compact` lands while it runs;
-  // the last response serves every summarizer call.
   let script = serde_json::json!({
       "engine": "faux",
       "tokensPerSecond": 50,
@@ -1364,12 +1256,6 @@ async fn tui_follow_up_compact_during_a_turn_waits_for_the_turn_to_end() {
   drop(supervisor);
 }
 
-/// Session-tree verifier: two scripted turns, then `/tree` navigation back
-/// to the first user message, a fork from it, and a clone at the leaf.
-/// Exercises the full loop the TS `/tree` surface owns: the `get_session_tree`
-/// fetch, the selector pane, the "Summarize branch?" choice, `navigate_tree`
-/// (branch move + transcript rebuild + editor text restore), `fork` (a
-/// forked conversation in the session's storage), and the leaf no-op.
 #[tokio::test]
 async fn tui_session_tree_navigates_forks_and_clones() {
   use crossterm::event::{KeyCode, KeyModifiers};
@@ -1437,23 +1323,16 @@ async fn tui_session_tree_navigates_forks_and_clones() {
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
       eukhe_tui::interactive::HeadlessStep::Submit("second question".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // `/tree` opens the selector; Enter on the leaf is the TS no-op.
       eukhe_tui::interactive::HeadlessStep::Submit("/tree".to_string()),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       enter.clone(),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // `/fork` opens the user-message selector; Enter forks before
-      // the selected (latest) user message.
       eukhe_tui::interactive::HeadlessStep::Submit("/fork".to_string()),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       enter.clone(),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // The fork re-entered the user message in the editor; submit
-      // runs it on the forked session.
       enter.clone(),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // `/tree` again, then navigate two rows up (the first answer)
-      // to cut the branch back to that point.
       eukhe_tui::interactive::HeadlessStep::Submit("/tree".to_string()),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       up.clone(),
@@ -1476,7 +1355,6 @@ async fn tui_session_tree_navigates_forks_and_clones() {
     }
   }
   let rendered = outcome.frames.join("\n");
-  // The selector pane (TS `TreeSelectorComponent` layout).
   assert!(
     rendered.contains("Session Tree"),
     "the tree pane rendered:\n{rendered}"
@@ -1489,13 +1367,10 @@ async fn tui_session_tree_navigates_forks_and_clones() {
     rendered.contains("user: first question") && rendered.contains("user: second question"),
     "the entry rows rendered:\n{rendered}"
   );
-  // The leaf no-op note (TS `showStatus("Already at this point")`).
   assert!(
     rendered.contains("Already at this point"),
     "the leaf selection was a no-op:\n{rendered}"
   );
-  // The fork (TS `showUserMessageSelector` + `showStatus("Forked to new
-  // session")`).
   assert!(
     rendered.contains("Fork from Message"),
     "the fork selector rendered:\n{rendered}"
@@ -1504,8 +1379,6 @@ async fn tui_session_tree_navigates_forks_and_clones() {
     rendered.contains("Forked to new session"),
     "the fork note rendered:\n{rendered}"
   );
-  // The forked session kept the pre-fork path and answered the re-entered
-  // user message with its own scripted turn.
   assert!(
     rendered.contains("post-fork answer"),
     "the forked session ran a turn:\n{rendered}"

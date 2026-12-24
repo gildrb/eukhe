@@ -1,18 +1,9 @@
-# eukhe: lemmas of the R3 proofs (data_url): the chunks are one pass over
-# the text they make (aitr.chunks); a data URL runs the reading to the data
-# state with its mime's length (aitr.data_run); and what the reading
-# accepts from each state is the rest of a data URL (aitr.pre_s,
-# aitr.mime_s, aitr.mark_s, aitr.data_s).
-
 import Base
 import ../../../bend/ai_text.bend as T
 import ../../../laws/ai_text.bend as AiText
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../model_name/base.bend as LA
 import ./dig.bend as LD
-
-# Nat
-# ---
 
 def aitr.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -28,9 +19,6 @@ def aitr.add_succ(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Na
     case 1n+k:
       Equal.cong(Nat, Nat, z => 1n+z, Nat.add(k, 1n+b), 1n+Nat.add(k, b), aitr.add_succ(k, b))
 
-# One pass
-# --------
-
 def aitr.go_app(a: String, -b: String, st: T.Du) -> {T.du.go(String.append(a, b), st) == T.du.go(b, T.du.go(a, st)) : T.Du}:
   match a:
     case SNil{}:
@@ -38,7 +26,6 @@ def aitr.go_app(a: String, -b: String, st: T.Du) -> {T.du.go(String.append(a, b)
     case SCon{c, t}:
       aitr.go_app(t, b, T.du.step(st, c))
 
-# the chunks, in order, are one pass over the text they make
 def aitr.chunks(cs: List<&2, String>, +st: T.Du) -> {T.du.chunks(cs, st) == T.du.go(AiText.sp_cat(cs), st) : T.Du}:
   match cs:
     case Nil{}:
@@ -46,7 +33,6 @@ def aitr.chunks(cs: List<&2, String>, +st: T.Du) -> {T.du.chunks(cs, st) == T.du
     case +c <> more:
       Equal.trans(T.Du, T.du.chunks(more, T.du.go(c, st)), T.du.go(AiText.sp_cat(more), T.du.go(c, st)), T.du.go(String.append(c, AiText.sp_cat(more)), st), aitr.chunks(more, T.du.go(c, st)), Equal.sym(T.Du, T.du.go(String.append(c, AiText.sp_cat(more)), st), T.du.go(AiText.sp_cat(more), T.du.go(c, st)), aitr.go_app(c, AiText.sp_cat(more), st)))
 
-# a failed reading stays failed
 def aitr.fail_go(s: String) -> {T.du.go(s, T.DFail{}) == T.DFail{} : T.Du}:
   match s:
     case SNil{}:
@@ -57,9 +43,6 @@ def aitr.fail_go(s: String) -> {T.du.go(s, T.DFail{}) == T.DFail{} : T.Du}:
 def aitr.fail_absurd(+s: String, -n: Nat, -G: Type, h: {T.du.verdict(T.du.go(s, T.DFail{})) == Some{n} : Maybe<&2, Nat>}) -> G:
   LD.aitd.none_some(Nat, n, G, Equal.trans(Maybe<&2, Nat>, None{}, T.du.verdict(T.du.go(s, T.DFail{})), Some{n}, Equal.cong(T.Du, Maybe<&2, Nat>, z => T.du.verdict(z), T.DFail{}, T.du.go(s, T.DFail{}), Equal.sym(T.Du, T.du.go(s, T.DFail{}), T.DFail{}, aitr.fail_go(s))), h))
 
-# Complete
-# --------
-
 def aitr.data_c(b: Bool, -t: String, +k: Nat, -any: Bool, eb: {b == False{} : Bool}, ih: {T.du.go(t, T.DData{k, True{}}) == T.DData{k, True{}} : T.Du}) -> {T.du.go(t, T.du.data(b, k)) == T.DData{k, True{}} : T.Du}:
   match b:
     case True{}:
@@ -67,7 +50,6 @@ def aitr.data_c(b: Bool, -t: String, +k: Nat, -any: Bool, eb: {b == False{} : Bo
     case False{}:
       ih
 
-# data with no line terminator keeps the data state
 def aitr.nolt_run(d: String, +k: Nat, hd: {AiText.sp_no_lt(d) == True{} : Bool}) -> {T.du.go(d, T.DData{k, True{}}) == T.DData{k, True{}} : T.Du}:
   match d:
     case SNil{}:
@@ -78,8 +60,6 @@ def aitr.nolt_run(d: String, +k: Nat, hd: {AiText.sp_no_lt(d) == True{} : Bool})
           +hh = hd
           aitr.data_c(T.is_lt(Chr{xc}), t, k, True{}, LA.mnb.not_t(T.is_lt(Chr{xc}), LA.mnb.and_l(Bool.not(T.is_lt(Chr{xc})), AiText.sp_no_lt(t), hh)), aitr.nolt_run(t, k, LA.mnb.and_r(Bool.not(T.is_lt(Chr{xc})), AiText.sp_no_lt(t), hh)))
 
-# data of one or more chars, none a line terminator, ends in the data
-# state with a data char read
 def aitr.body_run(d: String, +k: Nat, any: Bool, hd: {AiText.sp_body(d) == True{} : Bool}) -> {T.du.go(d, T.DData{k, any}) == T.DData{k, True{}} : T.Du}:
   match d:
     case SNil{}:
@@ -97,7 +77,6 @@ def aitr.mime_c(b: Bool, -t: String, -y: String, +k: Nat, -G: T.Du, eb: {b == Fa
     case False{}:
       ih
 
-# a mime with no `;` counts its chars
 def aitr.mime_run(m: String, +y: String, +k: Nat, hm: {AiText.sp_no_semi(m) == True{} : Bool}) -> {T.du.go(String.append(m, y), T.DMime{k}) == T.du.go(y, T.DMime{Nat.add(k, String.length(m))}) : T.Du}:
   match m:
     case SNil{}:
@@ -109,7 +88,6 @@ def aitr.mime_run(m: String, +y: String, +k: Nat, hm: {AiText.sp_no_semi(m) == T
           +lt = {String.length(t) : Nat}
           aitr.mime_c(U32.is_eq(xc, 59), t, y, k, T.du.go(y, T.DMime{Nat.add(k, 1n+lt)}), LA.mnb.not_t(U32.is_eq(xc, 59), LA.mnb.and_l(Bool.not(U32.is_eq(xc, 59)), AiText.sp_no_semi(t), hh)), Equal.trans(T.Du, T.du.go(String.append(t, y), T.DMime{1n+k}), T.du.go(y, T.DMime{1n+Nat.add(k, lt)}), T.du.go(y, T.DMime{Nat.add(k, 1n+lt)}), aitr.mime_run(t, y, 1n+k, LA.mnb.and_r(Bool.not(U32.is_eq(xc, 59)), AiText.sp_no_semi(t), hh)), Equal.cong(Nat, T.Du, z => T.du.go(y, T.DMime{z}), 1n+Nat.add(k, lt), Nat.add(k, 1n+lt), Equal.sym(Nat, Nat.add(k, 1n+lt), 1n+Nat.add(k, lt), aitr.add_succ(k, lt)))))
 
-# a data URL runs to the data state, its mime's length counted
 def aitr.data_run(m: String, +d: String, hm: {AiText.sp_mime(m) == True{} : Bool}, hd: {AiText.sp_body(d) == True{} : Bool}) -> {T.du.go(AiText.sp_data(m, d), T.DPre{"data:"}) == T.DData{String.length(m), True{}} : T.Du}:
   match m:
     case SNil{}:
@@ -122,10 +100,6 @@ def aitr.data_run(m: String, +d: String, hm: {AiText.sp_mime(m) == True{} : Bool
           +n = {1n+String.length(t) : Nat}
           aitr.mime_c(U32.is_eq(xc, 59), t, y, 0n, T.DData{n, True{}}, LA.mnb.not_t(U32.is_eq(xc, 59), LA.mnb.and_l(Bool.not(U32.is_eq(xc, 59)), AiText.sp_no_semi(t), hh)), Equal.trans(T.Du, T.du.go(String.append(t, y), T.DMime{1n}), T.du.go(y, T.DMime{n}), T.DData{n, True{}}, aitr.mime_run(t, y, 1n, LA.mnb.and_r(Bool.not(U32.is_eq(xc, 59)), AiText.sp_no_semi(t), hh)), aitr.body_run(d, n, False{}, hd)))
 
-# Sound
-# -----
-
-# from the data state: no line terminator, a data char read, the length
 def aitr.DS(s: String, k: Nat, any: Bool, n: Nat) -> Type:
   {AiText.sp_no_lt(s) == True{} : Bool} & ({Bool.or(any, Bool.not(String.is_empty(s))) == True{} : Bool} & {k == n : Nat})
 
@@ -153,7 +127,6 @@ def aitr.data_s(s: String, +k: Nat, any: Bool, -n: Nat, h: {T.du.verdict(T.du.go
         case Chr{+xc}:
           aitr.data_sc(T.is_lt(Chr{xc}), xc, t, k, any, n, {==}, h, e => aitr.data_s(t, k, True{}, n, e))
 
-# one or more chars with no line terminator
 def aitr.body_of(t: String, nl: {AiText.sp_no_lt(t) == True{} : Bool}, ne: {Bool.or(False{}, Bool.not(String.is_empty(t))) == True{} : Bool}) -> {AiText.sp_body(t) == True{} : Bool}:
   match t:
     case SNil{}:
@@ -161,7 +134,6 @@ def aitr.body_of(t: String, nl: {AiText.sp_no_lt(t) == True{} : Bool}, ne: {Bool
     case SCon{x, u}:
       nl
 
-# from a mark state: the rest of the mark, then data
 def aitr.KS(s: String, k: Nat, left: String, n: Nat) -> Type:
   Sigma<&1, &1, String, d => {s == String.append(left, d) : String} & ({AiText.sp_body(d) == True{} : Bool} & {k == n : Nat})>
 
@@ -195,8 +167,6 @@ def aitr.mark_s(s: String, +k: Nat, left: String, -n: Nat, h: {T.du.verdict(T.du
         case SCon{+y, lt}:
           aitr.mark_c(Char.is_eq(y, c), c, t, k, y, lt, n, {==}, h, l => e => aitr.mark_s(t, k, l, n, e))
 
-# the mime read from a mime state of length k: when k is 0 one or more
-# chars, else zero or more, none `;`
 def aitr.mime_at(k: Nat, m: String) -> Bool:
   match k:
     case 0n:
@@ -204,7 +174,6 @@ def aitr.mime_at(k: Nat, m: String) -> Bool:
     case 1n+j:
       AiText.sp_no_semi(m)
 
-# from a mime state: the rest of the mime, the mark, then data
 def aitr.MS(s: String, k: Nat, n: Nat) -> Type:
   Sigma<&1, &1, String, m => Sigma<&1, &1, String, d => {s == String.append(m, String.append(";base64,", d)) : String} & ({aitr.mime_at(k, m) == True{} : Bool} & ({AiText.sp_body(d) == True{} : Bool} & {Nat.add(k, String.length(m)) == n : Nat}))>>
 
@@ -243,7 +212,6 @@ def aitr.mime_s(s: String, +k: Nat, -n: Nat, h: {T.du.verdict(T.du.go(s, T.DMime
         case Chr{+xc}:
           aitr.mime_sc(U32.is_eq(xc, 59), xc, t, k, n, {==}, h, e => aitr.mime_s(t, 1n+k, n, e))
 
-# from a prefix state: the rest of the prefix, then a mime state of 0
 def aitr.PS(s: String, left: String, n: Nat) -> Type:
   Sigma<&1, &1, String, r => {s == String.append(left, r) : String} & {T.du.verdict(T.du.go(r, T.DMime{0n})) == Some{n} : Maybe<&2, Nat>}>
 
@@ -284,6 +252,5 @@ def aitr.sound_ps(-s: String, -n: Nat, ps: aitr.PS(s, "data:", n)) -> aitr.SG(s,
   (+r, (e, hr)) = ps
   aitr.sound_ms(s, r, n, e, aitr.mime_s(r, 0n, n, hr))
 
-# a text the reading accepts from the start is a data URL
 def aitr.sound(+s: String, -n: Nat, h: {T.du.verdict(T.du.go(s, T.DPre{"data:"})) == Some{n} : Maybe<&2, Nat>}) -> aitr.SG(s, n):
   aitr.sound_ps(s, n, aitr.pre_s(s, "data:", n, h))

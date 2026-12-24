@@ -1,14 +1,9 @@
-# eukhe: the proof of LAW effort_offered_missing
-# A missing entry of a level below xhigh passes the filter's test (level by
-# level), and a level of the ladder that passes it is offered.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
 
-# a level ranked under 5 is no xhigh or max
 def pm.below(l: Ef.Lv, below: {Nat.is_lt(Effort.effort_rank(l), 5n) == True{} : Bool}) -> {Bool.not(Ef.ext(l)) == True{} : Bool}:
   match l:
     case Ef.Off{}:

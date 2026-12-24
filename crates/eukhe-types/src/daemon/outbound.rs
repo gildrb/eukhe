@@ -6,7 +6,6 @@ use super::{
   JsonMap, Serialize, SessionEvent, Value,
 };
 
-/// `type: "response"`: success or failure outcome of one command.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonResponse {
@@ -22,15 +21,8 @@ pub struct DaemonResponse {
   pub error_info: Option<DaemonErrorInfo>,
 }
 
-/// The session-addressed lanes' refusal when the session's kernel is not
-/// running (the lane never builds one: `factory_activity` answers without
-/// booting an idle kernel). A definitive answer, not a transient failure —
-/// the kernel owns its run registry in memory, so a session without a
-/// kernel carries no live runs; clients read it as such (the TUI's
-/// `/factory off` guard counts zero instead of an unreadable count).
 pub const KERNEL_NOT_RUNNING_MESSAGE: &str = "Kernel is not running";
 
-/// Structured failure info carried on error responses, tagged by `code`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "code",
@@ -56,46 +48,19 @@ pub enum DaemonErrorInfo {
     client_id: DaemonClientId,
     command_id: DaemonCommandId,
   },
-  /// `set_model` resolved the model but its provider has no credential
-  /// (and none is stale): a sign-in refusal, not a dead end — the
-  /// client offers the provider's sign-in flow (the TUI's `/login`)
-  /// and retries the switch once the login lands.
   ModelProviderUnauthenticated {
     provider: String,
   },
-  /// The supervisor refused to enqueue a request-shaped client command
-  /// because the target worker is at its in-flight bound: the request
-  /// never left the supervisor, so a retry cannot duplicate it. The
-  /// supervisor's answer to a saturated route (the Codex
-  /// `-32001 "Server overloaded; retry later."` analog on our wire).
   WorkerOverloaded,
-  /// A `shutdown` with `ifIdle` found a session with work (a run, a
-  /// compaction, queued input, a background job, an unsettled child)
-  /// or a worker that could not answer: nothing stopped, every session
-  /// keeps running.
   DaemonBusy,
-  /// A prompt's run did not begin: its `/b` prefix does not read, a
-  /// profile or preset it names is no limit, or the ledger failed. The
-  /// message was not sent and no run stopped, so the refusal is the
-  /// answer: a client reports its message (ACP's internal error), never
-  /// the stop reason of the run before.
   PrefixRefused,
-  /// `undo_turn` found no snapshot left to restore: nothing changed.
   NothingToUndo,
-  /// `get_turn_diff` found no snapshot to compare with: no turn ran yet.
   NothingToDiff,
-  /// `undo_turn` came while a run is going: nothing changed.
   RunInProgress,
-  /// A `code` this build does not know (a newer daemon's typed
-  /// refusal): forwards-compatibility — the unknown code must degrade
-  /// to the plain refusal message that rides the same response instead
-  /// of failing the response's deserialization, which would drop the
-  /// refusal and leave the request riding to its timeout.
   #[serde(other)]
   Unknown,
 }
 
-/// Saved-session row pushed by `session_list_item` progress events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonSavedSessionInfo {
@@ -123,7 +88,6 @@ pub struct DaemonSavedSessionInfo {
   pub rest: JsonMap,
 }
 
-/// Full session snapshot (attach, replacement, resync).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonSessionSnapshot {
@@ -146,7 +110,6 @@ pub struct DaemonSessionSnapshot {
   pub rest: JsonMap,
 }
 
-/// Process identity of the daemon build, published in `daemon_hello`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonRuntimeIdentity {
@@ -173,23 +136,14 @@ pub enum DaemonSessionClosedReason {
   Replaced,
 }
 
-/// How one session stop ended at ADR 0011's kill boundary: the
-/// cooperative `shutdown` request first, the process-group kill after the
-/// grace. A `kill` response carries it as `data.stopOutcome`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StopOutcome {
-  /// The worker settled the cooperative shutdown inside the grace.
   Settled,
-  /// The worker missed the grace and was killed with its process group:
-  /// the effects of whatever it was running may or may not have landed.
   ForcedEffectsUnknown,
-  /// The process outlived the escalation or cannot be identity-verified:
-  /// its tombstoned descriptor carries the stop to the next boot.
   Survived,
 }
 
-/// Single-use credential for one direct TUI-to-worker connection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonPeerTransportTicket {
@@ -209,9 +163,6 @@ pub struct SocketIdentity {
   pub ino: u64,
 }
 
-/// Purpose tag of a `session_snapshot_begin` record. The catch-up value is
-/// `resync` on the wire (`daemon-protocol.ts`:
-/// `"attach" | "replacement" | "resync"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SnapshotPurpose {
@@ -221,7 +172,6 @@ pub enum SnapshotPurpose {
   Catchup,
 }
 
-/// `type: "event"` envelope wrapping a [`DaemonOutbound`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonEventEnvelope {
@@ -237,7 +187,6 @@ pub struct DaemonEventEnvelope {
   pub event: DaemonOutbound,
 }
 
-/// Supervisor -> client frames, tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "type",
@@ -328,23 +277,12 @@ pub enum DaemonOutbound {
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// Rust-native, sent only to clients that attached with the
-  /// `editor_permission` capability (an ACP editor): may one
-  /// irreversible effect run? The first `answer_editor_permission` for
-  /// its request id decides; with no such client, or when it detaches
-  /// unanswered, the effect runs. Unsequenced, like
-  /// `side_question_event`.
   EditorPermission {
     active_session_id: String,
     request: crate::effects::EditorPermissionRequest,
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// Rust-native, advertised by the `state_tree` capability: the new
-  /// records of the session state tree, sent only to the connections
-  /// that sent `subscribe_state_tree` for the session. It carries no
-  /// event sequence: it is not a session event, and clients that do not
-  /// subscribe never see a gap.
   StateTreeUpdate {
     active_session_id: String,
     update: super::StateTreeRecords,
@@ -425,11 +363,6 @@ pub enum DaemonOutbound {
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// The stale-id rebind notice (Rust-only extension over the TS wire): a
-  /// worker replacement rebound a session, and the id the client holds is
-  /// superseded. Old clients ignore the unknown type; attached clients
-  /// re-attach to the session's current id so their event routing follows
-  /// it.
   SessionBinding {
     previous_active_session_id: String,
     active_session_id: String,
@@ -478,7 +411,6 @@ mod tests {
       serde_json::to_value(SnapshotPurpose::Replacement).unwrap(),
       json!("replacement")
     );
-    // The catch-up purpose is `resync` on the wire, never `catchup`.
     assert_eq!(
       serde_json::to_value(SnapshotPurpose::Catchup).unwrap(),
       json!("resync")
@@ -503,17 +435,11 @@ mod tests {
     );
   }
 
-  /// A typed refusal this build does not know degrades to
-  /// [`DaemonErrorInfo::Unknown`] instead of failing the response's
-  /// deserialization: a newer daemon's unknown `code` must leave the
-  /// plain refusal message (which rides the same response) to classify
-  /// the rejection, never drop the response to the request timeout.
   #[test]
   fn an_unknown_error_info_code_degrades_to_unknown() {
     let parsed: DaemonErrorInfo =
       serde_json::from_str(r#"{"code":"some_future_code"}"#).expect("parse");
     assert_eq!(parsed, DaemonErrorInfo::Unknown);
-    // The known codes keep their typed shape.
     let typed: DaemonErrorInfo =
       serde_json::from_str(r#"{"code":"worker_overloaded"}"#).expect("parse");
     assert_eq!(typed, DaemonErrorInfo::WorkerOverloaded);

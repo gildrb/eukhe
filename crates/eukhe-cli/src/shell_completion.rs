@@ -3,7 +3,6 @@ use crate::command_registry::{
 };
 use crate::config::APP_NAME;
 
-/// A shell the script is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shell {
   Bash,
@@ -24,40 +23,29 @@ impl Shell {
   }
 }
 
-/// A word that may come next: a command, or an alias of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Word {
   name: &'static str,
-  /// The path the word leads to (an alias leads to its command's).
   to: String,
   summary: &'static str,
 }
 
-/// One option of a place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flag {
-  /// Every spelling (`-a`, `--all`).
   names: Vec<&'static str>,
-  /// It takes a value.
   value: bool,
-  /// The values it takes, when the help lists them (`<text|json>`).
   choices: Vec<&'static str>,
   description: &'static str,
 }
 
-/// One place of a command line: the words and options that may follow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Place {
-  /// The command path, its names with one space between; empty at the
-  /// top.
   path: String,
   summary: &'static str,
   words: Vec<Word>,
   flags: Vec<Flag>,
 }
 
-/// An option as the help prints it (`-a, --all`, `--mode <a|b>`) and its
-/// description; none for the end-of-options marker.
 fn flag(head: &'static str, description: &'static str) -> Option<Flag> {
   let forms: Vec<&'static str> = head.split(", ").collect();
   let names: Vec<&'static str> = forms
@@ -78,7 +66,6 @@ fn flag(head: &'static str, description: &'static str) -> Option<Flag> {
   })
 }
 
-/// An option line of a command spec (`--json  Print JSON`).
 fn spec_flag(line: &'static str) -> Option<Flag> {
   let (head, description) = line.split_once("  ").unwrap_or((line, ""));
   flag(head.trim(), description.trim())
@@ -99,7 +86,6 @@ fn spec_place(spec: &'static CommandSpec) -> Place {
   }
 }
 
-/// Every place of the command line: the top, then each command.
 fn places() -> Vec<Place> {
   let commands = COMMAND_SPECS.iter().filter(|spec| spec.path.len() == 1);
   let words = commands
@@ -128,7 +114,6 @@ fn places() -> Vec<Place> {
     .collect()
 }
 
-/// The steps from a place by a word: `(<path>/<word>, <next path>)`.
 fn steps(places: &[Place]) -> Vec<(String, &str)> {
   places
     .iter()
@@ -141,7 +126,6 @@ fn steps(places: &[Place]) -> Vec<(String, &str)> {
     .collect()
 }
 
-/// The options that take a value, with the values they take.
 fn value_flags(places: &[Place]) -> Vec<(&'static str, Vec<&'static str>)> {
   let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
   for flag in places.iter().flat_map(|place| &place.flags) {
@@ -154,12 +138,10 @@ fn value_flags(places: &[Place]) -> Vec<(&'static str, Vec<&'static str>)> {
   out
 }
 
-/// `text` inside single quotes for a POSIX-like shell.
 fn quoted(text: &str) -> String {
   format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// The first line of `text`, for one-line descriptions.
 fn line(text: &str) -> &str {
   text.lines().next().unwrap_or_default()
 }
@@ -333,8 +315,6 @@ fn fish(places: &[Place]) -> String {
     .iter()
     .flat_map(|place| {
       let condition = quoted(&format!("__{APP_NAME}_at {}", quoted(&place.path)));
-      // Below a command, its words replace the file fallback; the
-      // top keeps files (`@file`, a message).
       let files = if place.path.is_empty() { "" } else { " -f" };
       place
         .words
@@ -367,7 +347,6 @@ end
     )
 }
 
-/// The nushell name of a value flag's choices completer.
 fn nu_choices(name: &str) -> String {
   format!("nu-complete {APP_NAME} {name}")
 }
@@ -379,7 +358,6 @@ fn nu_flag(flag: &Flag) -> Option<String> {
     .iter()
     .find(|name| !name.starts_with("--"))
     .map(|name| name.trim_start_matches('-'));
-  // nushell gives every extern its own --help.
   let name = long.filter(|long| *long != "help")?;
   let short = short.map_or_default(|short| format!("(-{short})"));
   let kind = match (flag.value, flag.choices.is_empty()) {
@@ -451,7 +429,6 @@ fn nu(places: &[Place]) -> String {
     )
 }
 
-/// The completion script of `shell`.
 #[must_use]
 pub fn script(shell: Shell) -> String {
   let places = places();
@@ -463,8 +440,6 @@ pub fn script(shell: Shell) -> String {
   }
 }
 
-/// `eukhe completion <shell>`: prints the script; a missing or unknown
-/// shell is a usage error (exit 2).
 pub fn run_completion_command(args: &[String]) -> i32 {
   let [name] = args else {
     eprintln!("Usage: {APP_NAME} completion <bash|zsh|fish|nu>");

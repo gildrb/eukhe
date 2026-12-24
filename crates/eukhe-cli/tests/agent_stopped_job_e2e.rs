@@ -6,12 +6,9 @@ use serde_json::{json, Value};
 mod eukhe;
 use eukhe::eukhe_command;
 
-// The drill's first final answer, which the stop walk let stand.
 const ANSWER: &str = "The change is in my local copy and the checks pass. I stopped the dev server.\n\nNext: look at it on the local dev server, then tell me whether to commit and deploy.";
-// The drill's woken turn, which repeated the report.
 const WOKEN: &str = "The dev server stopped because I shut it down. Nothing else changed.";
 
-/// An isolated home whose agent dir runs calls on a 500 ms blocking budget.
 fn home_with_short_budget() -> tempfile::TempDir {
   let home = tempfile::TempDir::new().unwrap();
   let agent = home.path().join("agent");
@@ -24,7 +21,6 @@ fn home_with_short_budget() -> tempfile::TempDir {
   home
 }
 
-/// Run `script` in print mode (json stream): the exit code and the events.
 fn run(home: &Path, script: &Value) -> (Option<i32>, Vec<Value>, String) {
   let output = eukhe_command()
     .args([
@@ -65,8 +61,6 @@ fn answer(text: &str) -> Value {
   json!({ "content": [{ "type": "text", "text": text }], "stopReason": "stop" })
 }
 
-/// The finished messages of `role` that carry text, as their first text
-/// (an assistant message of only a tool call has none).
 fn texts(events: &[Value], role: &str) -> Vec<String> {
   events
     .iter()
@@ -82,7 +76,6 @@ fn texts(events: &[Value], role: &str) -> Vec<String> {
     .collect()
 }
 
-/// Every finished message text that tells the model to resume its work.
 fn resume_prompts(events: &[Value]) -> Vec<String> {
   events
     .iter()
@@ -92,11 +85,6 @@ fn resume_prompts(events: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// The session's drill: a dev server started with `bash()` in one cell,
-/// stopped with `.kill()` in the next, then the final answer. The server
-/// takes a second to exit after its SIGTERM, so it settles after the
-/// answer, as the drill's did. Only the answer is printed: no woken turn
-/// repeats it.
 #[test]
 fn a_bash_command_the_agent_killed_does_not_wake_the_session() {
   let home = home_with_short_budget();
@@ -112,9 +100,6 @@ fn a_bash_command_the_agent_killed_does_not_wake_the_session() {
   assert_eq!(resume_prompts(&events), Vec::<String>::new());
 }
 
-/// A detached `bash` tool script the agent stops with `jobs.cancel`: the
-/// cancel's reply carries how it ended; no `[job-settled ...]` notice
-/// follows.
 #[test]
 fn a_job_the_agent_cancelled_sends_no_notice() {
   let home = home_with_short_budget();

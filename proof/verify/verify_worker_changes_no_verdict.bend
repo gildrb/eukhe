@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_worker_changes_no_verdict
-#
-# PROOF: every act: the worker's Assign and Record are refused with the
-# acceptance itself; a Claim keeps the slots and the revision.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

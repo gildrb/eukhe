@@ -18,33 +18,13 @@ use crate::harness::types::{Agent, ContextView, PromptInput};
 use crate::session::SessionResult;
 use crate::types::{EntryId, EntryQuery};
 
-/// The request a conversation's next turn starts with, before its input:
-/// what a side request sends ahead of its own last message so that its
-/// prompt, tools, and messages are the turn's byte for byte.
 pub struct Continuation {
-  /// The conversation's model.
   pub model: Model,
-  /// The committed model context the turn sends (the system prompt and
-  /// tool loadout ride its positional system messages). The generation's
-  /// `before_request` hooks have not shaped it: a caller applies its own.
   pub messages: Vec<Message>,
-  /// The turn's request options: the conversation's stream settings, its
-  /// provider session ID, the agent's reasoning, and the system prompt's
-  /// cache mark. The caller adds its signal.
   pub options: SimpleStreamOptions,
 }
 
 impl Conversation {
-  /// The request the conversation's next turn would start with
-  /// ([`Continuation`]); `None` when the agent has no available model.
-  ///
-  /// When the transcript lacks `pi.system` entries the turn's preparation
-  /// would append (after a compaction, the baseline under the new head),
-  /// they are appended now, as that preparation would, so the turn finds
-  /// them and the side request and the turn send one prefix. They go in
-  /// only while the conversation is idle and its tail is the one they
-  /// were planned on: a run's preparation owns the transcript of a busy
-  /// conversation.
   #[must_use]
   pub fn continuation(
     &self,
@@ -65,8 +45,6 @@ impl Conversation {
       };
       prepare_system(&core, &conversation, &agent, &model, &cx).await?;
       let id = conversation.id();
-      // The view's other parts drop here, so each message is moved
-      // out of its now unshared handle, not copied.
       let ContextView { messages, .. } = read_context(&core.session, id, &cx, None).await?;
       let messages: Vec<Message> = messages.into_iter().map(Arc::unwrap_or_clone).collect();
       let mut options = Core::settings(&core.options).stream.simple_stream_options();
@@ -84,8 +62,6 @@ impl Conversation {
   }
 }
 
-/// Append the `pi.system` entries the next generation's preparation would
-/// plan for the conversation's current transcript, while it is idle.
 async fn prepare_system(
   core: &Arc<Core>,
   conversation: &Conversation,
@@ -144,7 +120,6 @@ async fn prepare_system(
     .await
 }
 
-/// The conversation's newest entry, if any.
 async fn newest_entry(conversation: &Conversation, cx: &Context) -> SessionResult<Option<EntryId>> {
   Ok(
     conversation

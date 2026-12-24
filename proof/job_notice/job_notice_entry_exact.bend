@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW job_notice_entry_exact
-#
-# PROOF: the decoder answers Got{q, rest} only after the Nat decoder
-# answered Got{n, r} (then the input is put_nat(n, r): wire_nat_exact), n
-# is one of the four tags (any other is refused), and the Bool decoder
-# answered Got{t, rest} on r (then r is put_bool(t, rest):
-# wire_bool_exact). The entry answers a value only for a request read whole
-# with nothing left: that input is the spelled request.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/job_notice.bend as JN
@@ -19,7 +10,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./base.bend as LA
 
-# the decoder's answer is the spelling of what it read, before the rest
 def jex.RP(s: String, d: Wr.Dec<FJn.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -29,7 +19,6 @@ def jex.RP(s: String, d: Wr.Dec<FJn.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the Bool after the tag of by
 def jex.taken(+by: JN.Stopper, -s0: String, +s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Bool>}, pre: {s0 == Wr.put_nat(JobNotice.sp_tag(by), s) : String}) -> jex.RP(s0, FJn.get_req.taken(by, d)):
   match d:
     case Wr.Got{+t, +r}:
@@ -38,7 +27,6 @@ def jex.taken(+by: JN.Stopper, -s0: String, +s: String, d: Wr.Dec<Bool>, ed: {Wr
     case Wr.Bad{}:
       Unit{}
 
-# the stopper of tag n
 def jex.by(-s0: String, n: Nat, +s: String, pre: {s0 == Wr.put_nat(n, s) : String}) -> jex.RP(s0, FJn.get_req.by(n, s)):
   match n:
     case 0n:
@@ -69,7 +57,6 @@ def jex.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
 def jex.Goal(s: String) -> Type:
   Sigma<&1, &1, JN.Stopper, by => Sigma<&1, &1, Bool, t => {s == JobNotice.sp_w_req(by, t, "") : String}>>
 
-# a value answered: a request read whole, nothing left
 def jex.top(-s: String, d: Wr.Dec<FJn.Req>, rp: jex.RP(s, d), ok: {LawsBase.wire_opens_err(FJn.ffi.got(d)) == False{} : Bool}) -> jex.Goal(s):
   match d:
     case Wr.Got{q, rest}:

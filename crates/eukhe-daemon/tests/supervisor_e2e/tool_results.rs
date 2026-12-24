@@ -87,12 +87,10 @@ fn tool_result_entries_persisted_and_streamed() {
   );
   assert_eq!(tool_result_message["toolCallId"], "call-1");
   assert_eq!(tool_result_message["toolName"], "no-such-tool");
-  // pi-durable's tool-not-found result text.
   let not_found = "<harness>\n[error] Tool no-such-tool is not available\n</harness>";
   assert_eq!(tool_result_message["content"][0]["text"], not_found);
   assert_eq!(tool_result_message["isError"], true);
 
-  // The stats command counts the persisted entry.
   client.send_command(
     "s1",
     &serde_json::json!({ "type": "get_session_stats", "activeSessionId": session_id }),
@@ -101,7 +99,6 @@ fn tool_result_entries_persisted_and_streamed() {
   assert_eq!(stats["success"], true, "get_session_stats failed: {stats}");
   assert_eq!(stats["data"]["toolCalls"], 1, "stats: {stats}");
   assert_eq!(stats["data"]["toolResults"], 1, "stats: {stats}");
-  // user, tool-call assistant, toolResult, follow-up assistant.
   assert_eq!(stats["data"]["totalMessages"], 4, "stats: {stats}");
 
   let storage = std::path::PathBuf::from(

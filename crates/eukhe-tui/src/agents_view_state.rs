@@ -6,7 +6,6 @@ use serde_json::Value;
 use crate::agents_view_forest::{session_title, NO_MESSAGES_PLACEHOLDER};
 use crate::agents_view_search::score_search;
 use crate::width::str_width;
-/// Apply roster deltas in place: changed entries upsert by `agentId`, then removals win.
 pub(crate) fn update_roster(
   roster: &mut Vec<Value>,
   changed: Vec<Value>,
@@ -34,7 +33,6 @@ pub(crate) fn update_roster(
   }
 }
 
-/// One of the three sections every unified record sorts into. Declaration order is display priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
   Running,
@@ -42,7 +40,6 @@ pub enum Section {
   Inactive,
 }
 
-/// The display heading of a section.
 #[must_use]
 pub fn section_title(section: Section) -> &'static str {
   match section {
@@ -60,35 +57,19 @@ fn section_from_status(status: AgentRosterStatus) -> Section {
   }
 }
 
-/// One merged row source: the live roster summary, the saved catalog row, or
-/// both. Daemon data stays authoritative; saved data only enriches the
-/// durable/search fields.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnifiedRecord {
-  /// The slim session summary of a roster entry (`summary` field).
   pub daemon: Option<Value>,
-  /// One saved-session catalog row (`session_list_item.session`).
   pub saved: Option<Value>,
-  /// The supervisor's classification of the roster entry.
   pub status: Option<AgentRosterStatus>,
-  /// The merged summary the row renders and acts on: derived once from
-  /// `daemon` and `saved` at reconcile, then reused by rendering, filtering
-  /// and action lookups instead of re-merging the JSON at every call.
   pub summary: Value,
-  /// The stable UI key (first alias).
   pub identity: String,
-  /// Every key this record is reachable by (selection survival).
   pub aliases: Vec<String>,
   pub section: Section,
-  /// The picker's match targets: the SESSION column's title, the
-  /// durable session id, and the cwd (see `agents_view_search`).
   pub search: SessionSearchText,
-  /// The query-relevance score behind the ranked list (lower is better);
-  /// `None` for retained ancestors and unqueried rosters.
   pub search_score: Option<f64>,
 }
 
-/// Aliases accumulate in catalog order. Only the last saved row enriches the summary.
 struct PendingUnifiedRecord<'a> {
   daemon: Option<&'a Value>,
   saved: Option<&'a Value>,
@@ -123,13 +104,10 @@ fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     .filter(|s| !s.is_empty())
 }
 
-/// The canonical file identity (TS canonicalizes; the saved catalog already
-/// serves absolute paths, so lexical normalization is enough here).
 fn file_identity(path: &str) -> String {
   format!("file:{path}")
 }
 
-/// The aliases of one roster entry summary, in TS order.
 fn daemon_aliases(summary: &Value) -> Vec<String> {
   let mut aliases = Vec::new();
   if get_str(summary, "runtimeKind") == Some("subagent") && summary.get("rlmChildId").is_some() {
@@ -162,29 +140,14 @@ fn saved_aliases(saved: &Value) -> Vec<String> {
   aliases
 }
 
-/// The SESSION column's width cap (TS `buildCompactAgentsViewLayout`'s
-/// `Math.min(28, ...)`, which `build_layout` mirrors): the widest the
-/// name column ever renders.
 const SESSION_NAME_COLUMN_MAX_CELLS: usize = 28;
 
-/// The widest title the SESSION column renders: the column cap minus the
-/// two cells every agent row spends on its icon and gap (nested rows
-/// render strictly less).
 const SESSION_TITLE_MAX_CELLS: usize = SESSION_NAME_COLUMN_MAX_CELLS - 2;
 
-/// The picker's name target: the SESSION column's own title -- the same
-/// `session_title` ladder over the same merged summary the row renders --
-/// clipped by the column's own truncation rule at the column's own cap.
-/// The corpus never carries text the column cannot display: a
-/// prompt-derived title is searchable exactly as far as the column shows
-/// it, and the TS transcript corpus (`allMessagesText`) stays excluded.
 fn session_search_name(summary: &Value) -> String {
   truncate_text(&session_title(summary), SESSION_TITLE_MAX_CELLS)
 }
 
-/// The picker targets of one unified record: the SESSION column's own
-/// title as the name target, plus the durable session id and the cwd.
-/// Daemon data wins for the id and cwd; a saved row fills the gaps.
 fn record_search_text(
   daemon: Option<&Value>,
   saved: Option<&Value>,
@@ -204,9 +167,6 @@ fn record_search_text(
   }
 }
 
-/// Merge the live roster entries and the saved catalog rows into unified
-/// records without inventing runtime ancestry: roster data wins, saved rows
-/// only join through a shared alias and enrich search text.
 pub fn reconcile_unified_sessions(roster: &[Value], saved: &[Value]) -> Vec<UnifiedRecord> {
   let mut records = Vec::new();
   let mut by_alias: HashMap<String, usize> = HashMap::new();
@@ -274,11 +234,6 @@ pub fn reconcile_unified_sessions(roster: &[Value], saved: &[Value]) -> Vec<Unif
     .collect()
 }
 
-/// The merged summary a row renders and acts on (TS `summaryForUnifiedRecord`):
-/// the live summary when one exists, with saved fields filling the gaps;
-/// saved-only records synthesize the archived shape. Records cache the result
-/// of this merge at reconcile, so action lookups read the same summary the
-/// row rendered instead of re-merging the JSON.
 #[must_use]
 pub fn summary_for_record(record: &UnifiedRecord) -> Value {
   record.summary.clone()
@@ -288,8 +243,6 @@ fn merge_summary(daemon: Option<&Value>, saved: Option<&Value>) -> Value {
   if let Some(daemon) = daemon {
     let mut merged = daemon.clone();
     if let Some(saved) = saved {
-      // Saved fields only fill gaps in the live summary (TS
-      // `summaryForUnifiedRecord`); live data stays authoritative.
       let enrich = |merged: &mut Value, field: &str, source: &str| {
         if merged.get(field).is_none_or(Value::is_null) {
           if let Some(value) = saved.get(source).filter(|value| !value.is_null()) {
@@ -324,8 +277,6 @@ fn merge_summary(daemon: Option<&Value>, saved: Option<&Value>) -> Value {
         "lifecycle": "archived",
         "activity": "idle",
         "isSessionActive": false,
-        // TS synthesizes the runtime kind from the saved depth (a saved
-        // child with a parent path but no depth is depth 1).
         "runtimeKind": if saved.get("rlmDepth").and_then(Value::as_u64)
             .unwrap_or_else(|| u64::from(saved.get("parentSessionPath").is_some()))
             > 0 { "subagent" } else { "top-level" },
@@ -344,8 +295,6 @@ fn merge_summary(daemon: Option<&Value>, saved: Option<&Value>) -> Value {
         "firstMessage": &saved["firstMessage"],
         "model": json_model(&saved["model"]),
     });
-    // A saved row without a persisted level stays key-absent, like the
-    // daemon's saved-session summary rows.
     if let Some(level) = saved.get("thinkingLevel").filter(|value| !value.is_null()) {
       summary["thinkingLevel"] = level.clone();
     }
@@ -357,9 +306,6 @@ fn json_model(model: &Value) -> Value {
   serde_json::json!({ "id": &model["modelId"], "provider": &model["provider"] })
 }
 
-/// A tempfile-created test cwd (`/tmp/.tmpXXXX` or macOS
-/// `/var/folders/.../T/.tmpXXXX`) belongs to a throwaway test session, not a
-/// user conversation.
 fn is_temp_test_cwd(cwd: &str) -> bool {
   let path = std::path::Path::new(cwd);
   let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
@@ -372,8 +318,6 @@ fn is_temp_test_cwd(cwd: &str) -> bool {
     })
 }
 
-/// A saved-only row produced by test harnesses: a tempfile cwd or the faux
-/// verification provider. Live roster rows are never classified here.
 fn is_test_saved_row(saved: &Value) -> bool {
   get_str(saved, "cwd").is_some_and(is_temp_test_cwd)
     || saved
@@ -382,10 +326,6 @@ fn is_test_saved_row(saved: &Value) -> bool {
       .is_some_and(|provider| provider == "faux")
 }
 
-/// Hide abandoned empty catalog rows (TS `filterEmptyAgentsViewSessions`):
-/// an inactive row with no messages, name, usage, or transcript stays out
-/// unless the session is the view's anchor. Inactive test artifacts (temp cwd
-/// or faux provider) stay out even when they recorded messages.
 pub fn filter_empty_sessions(records: &[UnifiedRecord], preserved: &[&str]) -> Vec<UnifiedRecord> {
   let by_alias = alias_indices(records);
   let mut retained = vec![false; records.len()];
@@ -435,7 +375,6 @@ pub fn filter_empty_sessions(records: &[UnifiedRecord], preserved: &[&str]) -> V
 
 pub use crate::agents_view_search::{parse_search_query, ParsedSearchQuery, SessionSearchText};
 
-/// The keys by which a record's parent is referenced (TS `getParentKeys`).
 pub(crate) fn parent_keys(record: &UnifiedRecord) -> Vec<String> {
   let mut keys = record
     .daemon
@@ -451,7 +390,6 @@ pub(crate) fn parent_keys(record: &UnifiedRecord) -> Vec<String> {
   keys
 }
 
-/// Map every alias of every record to its index in `records`.
 pub(crate) fn alias_indices(records: &[UnifiedRecord]) -> HashMap<&str, usize> {
   records
     .iter()
@@ -465,7 +403,6 @@ pub(crate) fn alias_indices(records: &[UnifiedRecord]) -> HashMap<&str, usize> {
     .collect()
 }
 
-/// Mark `index` and every ancestor reachable through parent aliases retained.
 fn retain_ancestors(
   records: &[UnifiedRecord],
   by_alias: &HashMap<&str, usize>,
@@ -485,11 +422,6 @@ fn retain_ancestors(
   }
 }
 
-/// TS `filterUnifiedSessions`: keep the matching records plus every
-/// ancestor, so the hierarchy leading to a match stays reachable (a child
-/// hit keeps its parent rows in the set). Catalog order decides nesting;
-/// hits carry their relevance score (`search_score`, lower is better) for
-/// the view's ranked rendering, retained ancestors keep `None`.
 #[must_use]
 pub fn filter_unified_sessions(
   records: &[UnifiedRecord],
@@ -499,8 +431,6 @@ pub fn filter_unified_sessions(
   let mut retained = vec![false; records.len()];
   let mut scores = vec![None; records.len()];
   for index in 0..records.len() {
-    // Every directly matching record carries its score, even one
-    // already retained as an ancestor of an earlier hit.
     let Some(score) = score_search(&records[index].search, query) else {
       continue;
     };
@@ -519,7 +449,6 @@ pub fn filter_unified_sessions(
     .collect()
 }
 
-/// Epoch milliseconds from an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS.sssZ`).
 pub(crate) fn iso_to_unix_ms(iso: &str) -> Option<i64> {
   let stamp = eukhe_types::calendar::UtcPrefix::<i64>::parse(iso)?;
   let [hour, minute, second] = stamp.clock;
@@ -527,7 +456,6 @@ pub(crate) fn iso_to_unix_ms(iso: &str) -> Option<i64> {
   if let Some(fraction) = stamp.suffix.strip_prefix('.') {
     let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
     if digits > 0 {
-      // The original decimal, including the dot, keeps the legacy f64 rounding.
       let fraction: f64 = stamp.suffix[..=digits].parse().ok()?;
       millis = (fraction * 1000.0) as i64;
     }
@@ -540,7 +468,6 @@ pub(crate) fn timestamp_ms(value: Option<&str>) -> i64 {
   value.and_then(iso_to_unix_ms).unwrap_or(0)
 }
 
-/// Relative age (`s`/`m`/`h`/`d`, TS `formatAgentsViewRelativeTime`).
 pub fn relative_age(value: Option<&str>, now_ms: u64) -> String {
   let Some(ms) = value.and_then(iso_to_unix_ms) else {
     return String::new();
@@ -560,9 +487,6 @@ pub fn relative_age(value: Option<&str>, now_ms: u64) -> String {
   format!("{}d", hours / 24)
 }
 
-/// The column layout of the list (TS `buildCompactAgentsViewLayout`).
-/// Borrowed from the rows it was built from: it lives one draw, and its
-/// detail keys ride the rows' identities without re-owning them.
 pub struct RowLayout<'a> {
   pub legend: String,
   pub name_width: usize,
@@ -578,7 +502,6 @@ fn table_cell(value: &str, width: usize) -> String {
   )
 }
 
-/// Hard-truncate to a display width (no ellipsis, TS `truncateToWidth(_, "")`).
 pub(crate) fn truncate_text(value: &str, width: usize) -> String {
   let mut out = String::new();
   let mut used = 0usize;
@@ -606,14 +529,11 @@ fn pad_start(value: &str, width: usize) -> String {
   )
 }
 
-/// Compute the compact column layout for the rows at `width`.
 #[must_use]
 pub fn build_layout(
   rows: &[crate::agents_view_forest::AgentsViewRow],
   width: usize,
 ) -> RowLayout<'_> {
-  // TS `buildCompactAgentsViewLayout` (:3078) excludes the program's
-  // code rows: they contribute no columns and read no detail cell.
   let rows: Vec<_> = rows
     .iter()
     .filter(|row| row.kind != crate::agents_view_forest::RowKind::Code)
@@ -703,9 +623,6 @@ mod tests {
     assert_eq!(summary["sessionName"], "Bug fix");
   }
 
-  /// TS `shouldShowAgentsViewSession`: only live roster rows render -- a
-  /// message-less top-level draft (lifecycle "draft") never surfaces a
-  /// roster row, and a message-less subagent worker is live and visible.
   #[test]
   fn reconcile_hides_draft_roster_rows() {
     let roster = vec![
@@ -740,14 +657,8 @@ mod tests {
     );
   }
 
-  /// The persisted thinking level reaches the rendered summary both ways:
-  /// the saved catalog row fills a live summary that lost its level, and a
-  /// saved-only record carries it directly (TS renders "model:level" for
-  /// every session kind; `session_model` shows it whenever present).
   #[test]
   fn summary_merges_the_saved_thinking_level() {
-    // The live roster row lost its level (a passivated or restarted
-    // worker); the saved catalog row carries the persisted one.
     let roster = vec![roster_entry(
       "s1",
       "idle",
@@ -767,7 +678,6 @@ mod tests {
     let records = reconcile_unified_sessions(&roster, &saved);
     let summary = summary_for_record(&records[0]);
     assert_eq!(summary["thinkingLevel"], json!("high"));
-    // The live summary's own level wins over the saved one.
     let roster_with_level = vec![roster_entry(
       "s1",
       "idle",
@@ -782,7 +692,6 @@ mod tests {
     let summary = summary_for_record(&records[0]);
     assert_eq!(summary["thinkingLevel"], json!("medium"));
 
-    // A saved-only record synthesizes its summary with the level.
     let saved_only = vec![json!({
         "id": "s2",
         "path": "/x/s2.jsonl",
@@ -793,12 +702,10 @@ mod tests {
     let records = reconcile_unified_sessions(&[], &saved_only);
     let summary = summary_for_record(&records[0]);
     assert_eq!(summary["thinkingLevel"], json!("high"));
-    // And the rendered Model column shows "model:level".
     assert_eq!(
       crate::agents_view_forest::session_model(&summary),
       "mock-1:high"
     );
-    // A saved row without a level stays bare.
     let bare = vec![json!({ "id": "s3", "path": "/x/s3.jsonl", "messageCount": 3 })];
     let records = reconcile_unified_sessions(&[], &bare);
     assert!(summary_for_record(&records[0])
@@ -818,7 +725,6 @@ mod tests {
     assert_eq!(records[0].section, Section::Inactive);
     let filtered = filter_empty_sessions(&records, &[]);
     assert_eq!(filtered.len(), 1);
-    // An empty unnamed saved row hides unless it is preserved.
     let empty = vec![json!({ "id": "s3", "path": "/x/s3.jsonl", "messageCount": 0 })];
     let records = reconcile_unified_sessions(&[], &empty);
     assert_eq!(filter_empty_sessions(&records, &[]).len(), 0);
@@ -866,7 +772,6 @@ mod tests {
       .map(|record| record.identity.as_str())
       .collect();
     assert_eq!(identities, vec!["file:/x/real.jsonl"]);
-    // The view's anchor stays visible even when it is a test artifact.
     let anchored = filter_empty_sessions(&records, &["temp"]);
     assert!(anchored
       .iter()
@@ -928,11 +833,7 @@ mod tests {
         "query {query:?} should match the restricted corpus"
       );
     }
-    // Partial words need the fuzzy path on the name (ordered
-    // subsequence).
     assert!(score_search(targets, &parse_search_query("rtwr")).is_some());
-    // Content fields are gone from the picker: first messages, the
-    // capped transcript, and file paths never match.
     for query in [
       "deploy the gateway",
       "GATEWAY PROBE",
@@ -952,7 +853,6 @@ mod tests {
 
   #[test]
   fn merged_records_take_the_live_name() {
-    // A merged record: live daemon summary plus saved enrichment.
     let roster = vec![roster_entry(
       "s1",
       "idle",
@@ -973,8 +873,6 @@ mod tests {
     })];
     let records = reconcile_unified_sessions(&roster, &saved);
     assert_eq!(records.len(), 1);
-    // Daemon data wins for the merged targets; the saved transcript
-    // stays out of the corpus.
     assert_eq!(records[0].search.name, "tuned retry policy");
     assert_eq!(records[0].search.id, "s1");
     assert_eq!(records[0].search.cwd, "/work/retry");
@@ -1001,8 +899,6 @@ mod tests {
           "messageCount": 1,
       }),
     ];
-    // "child" hits the child row's NAME (the corpus no longer
-    // carries first messages), and the parent stays as its ancestor.
     let records = reconcile_unified_sessions(&[], &saved);
     let filtered = filter_unified_sessions(&records, &parse_search_query("child"));
     let titles: Vec<&str> = filtered
@@ -1012,8 +908,6 @@ mod tests {
       })
       .collect();
     assert_eq!(titles, vec!["root agent", "child agent"]);
-    // An unrelated query matches nothing, and the parent alone matches
-    // only its own query.
     assert_eq!(
       filter_unified_sessions(&records, &parse_search_query("zebra")).len(),
       0
@@ -1038,11 +932,8 @@ mod tests {
 
   #[test]
   fn relative_age_buckets() {
-    // Base: 2025-01-01T00:00:00Z.
     let base = 1_735_689_600u64;
     let iso = |seconds: i64, minutes: i64| {
-      // The days-from-civil algorithm in reverse: 2025-01-01 plus
-      // (seconds, minutes) offsets is still within January 2025.
       let total = base as i64 + seconds + minutes * 60;
       let days = total.div_euclid(86_400);
       let secs_of_day = total.rem_euclid(86_400);
@@ -1062,8 +953,6 @@ mod tests {
     assert_eq!(relative_age(None, now), "");
   }
 
-  /// Civil date from days since epoch (test-side oracle: the same Hinnant
-  /// algorithm the parser uses, so a round-trip pins the bucketing).
   fn civil_test(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -1217,7 +1106,6 @@ mod tests {
     let title = session_title(&summary_for_record(&records[0]));
     let visible = truncate_text(&title, SESSION_TITLE_MAX_CELLS);
     assert_eq!(records[0].search.name, visible);
-    // The visible head matches...
     assert!(
       score_search(
         &records[0].search,
@@ -1226,7 +1114,6 @@ mod tests {
       .is_some(),
       "the visible title head matches"
     );
-    // ...text the column cannot display never does.
     for query in ["backoff ceiling", "queue lane", "CI is red"] {
       assert!(
         score_search(&records[0].search, &parse_search_query(query)).is_none(),
@@ -1237,8 +1124,6 @@ mod tests {
 
   #[test]
   fn the_corpus_name_is_the_sessions_column_title() {
-    // Every row shape: the name target equals the title the SESSION
-    // column renders, clipped to the column's cap.
     let roster = vec![
       roster_entry(
         "named",
@@ -1273,8 +1158,6 @@ mod tests {
         "firstMessage": "orchestrate the fleet", "messageCount": 2,
     })];
     let records = reconcile_unified_sessions(&roster, &saved);
-    // The explicit name, the prompt-derived title, the cwd-basename
-    // fallback, and the archived row's prompt-derived title.
     assert_eq!(records[0].search.name, "gateway worker");
     assert_eq!(records[1].search.name, "deploy the gateway now");
     assert_eq!(records[2].search.name, "gateway");

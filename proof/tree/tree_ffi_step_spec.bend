@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_step_spec
-#
-# PROOF: a spelled ask that fits steps the entry as the core steps, its
-# answer spelled (tree_ffi_answers_spelled). The core's next state and
-# answer after a journal are the core laws' (a record: tc.note,
-# tree_core_answer; a plan: tc.plan_keeps, tree_core_plan; a snapshot:
-# tc.snap_keeps, tree_core_snap), and those are the spec's: the replay
-# (tree_replay_spec), the answer on a valid tree (TA.ta.answer,
-# tree_replay_sound), and the plan (PL.pl.plan: the spec's work of the
-# spec's rewind is the plan R3 states).
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

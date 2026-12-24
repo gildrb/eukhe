@@ -14,7 +14,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// How long the test waits for anything the daemon must do.
 const WAIT: Duration = Duration::from_mins(3);
 
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
@@ -22,7 +21,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
     supervisor_command(socket, agent_dir)
       .env_remove("EUKHE_CODING_AGENT_DIR")
-      // A supervisor killed at teardown must not leak its workers.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -32,7 +30,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// One client connection: a request and its response.
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -64,8 +61,6 @@ impl Client {
     }
   }
 
-  /// The response to `command`, sent as `id` (events on the way are
-  /// skipped).
   fn request(&mut self, id: &str, command: &Value) -> Value {
     let envelope = json!({
         "type": "command",
@@ -83,7 +78,6 @@ impl Client {
   }
 }
 
-/// Every complete record of the one ledger in `dir`, with its owner.
 fn ledger(dir: &Path) -> (String, Vec<Value>) {
   let files: Vec<PathBuf> = std::fs::read_dir(dir)
     .expect("the budgets dir")
@@ -114,7 +108,6 @@ fn amount(value: &Value, dimension: &str) -> u64 {
   value[dimension].as_u64().unwrap_or(0)
 }
 
-/// A `--budget-*` like budget: tokens and model requests limited.
 const LIMITS: (u64, u64) = (2_000_000, 10);
 
 #[test]
@@ -123,15 +116,11 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
   let agent_dir = dir.path().join("agent");
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-  // No session title: its background request would reserve from the
-  // budget too.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "titles": { "generate": false } }).to_string(),
   )
   .expect("write settings.json");
-  // Every model request connects to the hold socket and stays in flight
-  // until the test closes that connection, then answers.
   let hold = dir.path().join("hold.sock");
   let listener = UnixListener::bind(&hold).expect("bind the hold socket");
   let script = dir.path().join("faux.json");
@@ -168,8 +157,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
     .expect("active session id")
     .to_string();
 
-  // The turn's request reserves, then connects: once the hold socket has
-  // its connection, the reservation is on disk and the request in flight.
   let (hand_over, connected) = std::sync::mpsc::channel();
   let accept = listener.try_clone().expect("clone the listener");
   std::thread::spawn(move || {
@@ -203,7 +190,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
     "{crashed:#}"
   );
 
-  // Kill the worker with its request in flight.
   let state = client.request(
     "st1",
     &json!({ "type": "get_state", "activeSessionId": active }),
@@ -215,7 +201,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
     .expect("kill");
   assert!(killed.success(), "kill -9 {worker_pid}");
   drop(in_flight);
-  // Every request of the respawned worker is answered at once.
   std::thread::spawn(move || {
     for connection in listener.incoming() {
       drop(connection);
@@ -254,8 +239,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
   let (after_owner, records) = ledger(&budgets);
   assert_eq!(after_owner, owner, "the same account");
   let kind = |record: &Value| record["op"]["kind"].as_str().unwrap_or_default().to_owned();
-  // The hold that was in flight: never settled; charged by the one
-  // recovery that found it open, at what it held.
   let settled_in_flight = records
     .iter()
     .filter(|record| kind(record) == "settle" && record["op"]["id"] == hold_id)
@@ -281,8 +264,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
     .position(charges_in_flight)
     .expect("a recovery of the in-flight hold")
     + 1;
-  // After the recovery: every reservation granted with a new id, and
-  // settled once each.
   let after = &records[recovered_at + 1..];
   let granted: Vec<u64> = after
     .iter()
@@ -358,10 +339,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
   );
 }
 
-/// The limits `set_budget` sets while the session is idle are the next
-/// run's, on disk once acknowledged (B5, B15): the worker `SIGKILLed` right
-/// after the set, the respawned one shows them as the next run's and the
-/// next task runs capped by them, which uses them up.
 #[test]
 fn limits_set_while_idle_survive_a_worker_killed_before_the_next_task() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -405,7 +382,6 @@ fn limits_set_while_idle_survive_a_worker_killed_before_the_next_task() {
     .as_str()
     .expect("active session id")
     .to_string();
-  // A first task: the session has run, and is idle.
   let first = client.request(
     "p1",
     &json!({ "type": "prompt_and_wait", "activeSessionId": active, "message": "first" }),
@@ -418,7 +394,6 @@ fn limits_set_while_idle_survive_a_worker_killed_before_the_next_task() {
   );
   assert_eq!(set["success"], true, "set_budget failed: {set}");
 
-  // Kill the worker the moment the set is acknowledged.
   let state = client.request(
     "st1",
     &json!({ "type": "get_state", "activeSessionId": active }),
@@ -430,8 +405,6 @@ fn limits_set_while_idle_survive_a_worker_killed_before_the_next_task() {
     .expect("kill");
   assert!(killed.success(), "kill -9 {worker_pid}");
 
-  // A command sent before the respawned worker serves it fails; it is
-  // sent again until one is served.
   let deadline = Instant::now() + WAIT;
   let pending = loop {
     let read = client.request(

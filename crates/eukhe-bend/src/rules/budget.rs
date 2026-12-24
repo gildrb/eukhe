@@ -4,8 +4,6 @@ pub use eukhe_types::budget::{
   BudgetDimension as Dim, BudgetPhase as Phase, BudgetRefusal as Why, BudgetUse as Use,
 };
 
-/// An amount in each spent dimension: money, tokens, tool calls, model
-/// requests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Amt {
   pub cost: u64,
@@ -14,22 +12,18 @@ pub struct Amt {
   pub reqs: u64,
 }
 
-/// What a reservation asks for: an amount and how long it may run (ms).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ask {
   pub amt: Amt,
   pub ms: u64,
 }
 
-/// An open reservation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hold {
   pub id: u64,
   pub amt: Amt,
 }
 
-/// The ledger of one account: what is free, spent, lent and overrun, the
-/// open holds, the deadline (Unix ms).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Acct {
   pub free: Amt,
@@ -40,27 +34,22 @@ pub struct Acct {
   pub until: u64,
 }
 
-/// The answer to a reservation.
 // One answer per reservation, read at once and never stored (as `Carve`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Grant {
-  /// The offer at `index` is held under the id; `low` says two steps of
-  /// the agent's largest recent step (this one and one more), started
-  /// now, with the reserves, would not fit what was free before the
-  /// grant: the agent's budget runs low. Never low for a zero step.
   Granted {
     index: usize,
     ask: Ask,
     acct: Acct,
     low: bool,
   },
-  /// Nothing is held; `phase` is the agent's phase after the refusal (it
-  /// moves when no offer fits).
-  Refused { why: Why, phase: Phase },
+  Refused {
+    why: Why,
+    phase: Phase,
+  },
 }
 
-/// The answer to a carve.
 // One answer per carve, read at once and never stored: boxing the
 // accounts would only add an allocation to every carve.
 #[allow(clippy::large_enum_variant)]
@@ -70,16 +59,11 @@ pub enum Carve {
   Kept(Why),
 }
 
-/// The answer to a close.
 // One answer per close, read at once and never stored (as `Carve`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Close {
-  Closed {
-    parent: Acct,
-    child: Acct,
-  },
-  /// The child has an open reservation or a live child of its own.
+  Closed { parent: Acct, child: Acct },
   Busy,
 }
 
@@ -161,23 +145,11 @@ fn get_why(r: &mut Reader<'_>) -> Result<Why, WireError> {
   Ok(match r.tag_of(3, "a budget refusal")? {
     0 => Why::Short(get_dimension(r)?),
     1 => Why::Held,
-    // `tag_of` answers a tag below 3: this is 2.
     _ => Why::Stopped,
   })
 }
 
-/// Reserves under `id`, for an agent in `phase` at `now` (Unix ms), the
-/// first of `want` and then `less` that fits what is free in `acct` and
-/// ends before its deadline, leaving `base` (the final-answer reserves of
-/// the agents above) and, for work and a side request, `keep` (the agent's
-/// own). `step` is the agent's largest recent step as actually spent (per
-/// dimension the largest spend of a recent step, the duration of its
-/// longest), zero before its first step finished; the grant is low when
-/// two such steps would not fit.
-///
 /// # Errors
-///
-/// A number past the wire, or a failure of the compiled core.
 // The core's request, field for field (bend/ffi_budget.bend): bundling
 // them would only restate the wire.
 #[allow(clippy::too_many_arguments)]
@@ -228,12 +200,7 @@ pub fn reserve(
   )
 }
 
-/// The account after the actual spend `spend` replaced what `id` held; an
-/// id that is not held changes nothing.
-///
 /// # Errors
-///
-/// A number past the wire, or a failure of the compiled core.
 pub fn settle(id: u64, spend: Amt, acct: &Acct) -> Result<Acct, Error> {
   Entry::Budget.try_decide(
     |w| {
@@ -245,13 +212,7 @@ pub fn settle(id: u64, spend: Amt, acct: &Acct) -> Result<Acct, Error> {
   )
 }
 
-/// Carves, for an agent in `phase` at `now`, a child's own budget `want`
-/// (its amount and its duration from now) out of `acct`, which keeps
-/// `base` (the reserves of the agents above the child).
-///
 /// # Errors
-///
-/// A number past the wire, or a failure of the compiled core.
 pub fn carve(phase: Phase, now: u64, want: Ask, base: Ask, acct: &Acct) -> Result<Carve, Error> {
   Entry::Budget.try_decide(
     |w| {
@@ -274,13 +235,7 @@ pub fn carve(phase: Phase, now: u64, want: Ask, base: Ask, acct: &Acct) -> Resul
   )
 }
 
-/// Closes the idle `child` into `parent`: what it has free returns, its
-/// spend becomes the parent's; the child is left empty, its deadline
-/// passed.
-///
 /// # Errors
-///
-/// A number past the wire, or a failure of the compiled core.
 pub fn close(child: &Acct, parent: &Acct) -> Result<Close, Error> {
   Entry::Budget.try_decide(
     |w| {
@@ -300,12 +255,7 @@ pub fn close(child: &Acct, parent: &Acct) -> Result<Close, Error> {
   )
 }
 
-/// The account after `n` more budget and `n`'s duration more time: an
-/// overrun is repaid first.
-///
 /// # Errors
-///
-/// A number past the wire, or a failure of the compiled core.
 pub fn fund(n: Ask, acct: &Acct) -> Result<Acct, Error> {
   Entry::Budget.try_decide(
     |w| {
@@ -317,22 +267,7 @@ pub fn fund(n: Ask, acct: &Acct) -> Result<Acct, Error> {
   )
 }
 
-/// The place among `want` and then `less` (0: `want`) that a reservation
-/// of an agent drawing from a shared account starts from
-/// (`bend/budget_share.bend`, entry `bend/ffi_budget_share.bend`; laws
-/// `laws/budget_share.bend`). `n` is the number of the account's Working
-/// agents that hold nothing, the asker among them (0 counts as 1). For
-/// work and a side request: the first offer that fits `free` by `until`
-/// with `base` and `keep` (as [`reserve`] tests it) and is within the
-/// agent's share, in money and in tokens at most what is free past `base`
-/// and `keep` divided by `n`; when none that fits is, the last offer that
-/// fits. A final answer is not shared: the first offer that fits. When no
-/// offer fits, 0. Reserving the offers from that place on is granted
-/// exactly when reserving all of them would be.
-///
 /// # Errors
-///
-/// A number past the wire, or a failure of the compiled core.
 // The core's request, field for field (bend/ffi_budget_share.bend):
 // bundling them would only restate the wire.
 #[allow(clippy::too_many_arguments)]
@@ -419,7 +354,6 @@ mod tests {
     };
     assert_eq!(take(ask_of(amt(1, 1, 1, 1), 10)), granted(false));
     assert_eq!(take(Ask::default()), granted(false));
-    // two steps of 5 with the reserves of 2 are past 10: low
     assert_eq!(take(ask_of(amt(5, 1, 1, 1), 10)), granted(true));
   }
 
@@ -480,7 +414,6 @@ mod tests {
     )
     .unwrap();
     assert!(matches!(last, Grant::Granted { index: 0, .. }));
-    // a final answer that fits nowhere exhausts the agent
     assert_eq!(
       reserve(
         Use::Final,
@@ -507,8 +440,6 @@ mod tests {
     let acct = funded(amt(10, 10, 10, 10), 100);
     let none = Ask::default();
     let keep = ask_of(amt(2, 2, 2, 0), 0);
-    // it must leave keep like work: 9 + 2 is past 10, so it is short and
-    // the agent stays Working
     assert_eq!(
       reserve(
         Use::Side,
@@ -528,8 +459,6 @@ mod tests {
         phase: Phase::Working
       }
     );
-    // a WrapUp agent is admitted a side request that fits, and one that
-    // does not leaves it in WrapUp
     assert!(matches!(
       reserve(
         Use::Side,
@@ -565,7 +494,6 @@ mod tests {
         phase: Phase::WrapUp
       }
     );
-    // an exhausted agent is stopped
     assert_eq!(
       reserve(
         Use::Side,
@@ -591,7 +519,6 @@ mod tests {
   fn an_ask_that_runs_past_the_deadline_is_short_of_time() {
     let acct = funded(amt(10, 10, 10, 10), 1_000);
     let none = Ask::default();
-    // 900 + 60 + 50 (the reserve above) runs past 1000
     assert_eq!(
       reserve(
         Use::Final,
@@ -611,7 +538,6 @@ mod tests {
         phase: Phase::Exhausted
       }
     );
-    // a shorter offer ends in time
     assert!(matches!(
       reserve(
         Use::Final,
@@ -778,9 +704,6 @@ mod tests {
     assert!(settle(0, Amt::default(), &acct).is_err());
   }
 
-  /// The bench of `budget_share_example`: 12 free in money and 120 in
-  /// tokens, each agent keeping (2, 20) for its own answer, offering
-  /// (8, 80), (4, 40), (2, 20), (1, 10), one call and one request each.
   fn share_of(n: u64, use_: Use, free: Amt) -> usize {
     let offer = |cost, tok| ask_of(amt(cost, tok, 1, 1), 10);
     share_start(
@@ -799,15 +722,12 @@ mod tests {
 
   #[test]
   fn four_agents_each_start_from_the_first_offer_within_a_quarter() {
-    // a share of (10, 100) / 4 = (2, 25): (2, 20) is the first within
     assert_eq!(share_of(4, Use::Work, amt(12, 120, 10, 10)), 2);
-    // with one sibling, (5, 50): (4, 40)
     assert_eq!(share_of(2, Use::Side, amt(12, 120, 10, 10)), 1);
   }
 
   #[test]
   fn with_no_offer_within_the_share_the_smallest_that_fits_is_taken() {
-    // (10, 100) / 20 = (0, 5): none is within, (1, 10) fits
     assert_eq!(share_of(20, Use::Work, amt(12, 120, 10, 10)), 3);
   }
 
@@ -824,9 +744,7 @@ mod tests {
   #[test]
   fn a_lone_agent_starts_from_the_first_offer_that_fits() {
     assert_eq!(share_of(1, Use::Work, amt(12, 120, 10, 10)), 0);
-    // n = 0 counts the asker alone
     assert_eq!(share_of(0, Use::Work, amt(12, 120, 10, 10)), 0);
-    // alone, (8, 80) is past what is free: the first that fits, (4, 40)
     assert_eq!(share_of(1, Use::Work, amt(7, 120, 10, 10)), 1);
   }
 }

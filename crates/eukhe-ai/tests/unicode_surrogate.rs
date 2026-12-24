@@ -37,7 +37,6 @@ fn now_ms() -> u64 {
   .expect("epoch millis fit u64")
 }
 
-/// A model and the per-request options of one TS `describe` block.
 struct Target {
   model: Model,
   options: JsonValue,
@@ -74,7 +73,6 @@ impl Target {
   }
 }
 
-/// TS `{ retry: 3 }`.
 async fn with_retries<F, Fut>(mut attempt: F)
 where
   F: FnMut() -> Fut,
@@ -93,7 +91,6 @@ where
   panic!("{failure}");
 }
 
-/// Which TS scenario a case runs.
 #[derive(Clone, Copy)]
 enum Scenario {
   EmojiInToolResults,
@@ -138,7 +135,6 @@ Unanswered Comments: 2
   ]
 }"#;
 
-/// `` `Text with unpaired surrogate: ${String.fromCharCode(0xd83d)} <- should be sanitized` ``.
 fn unpaired_surrogate_text() -> String {
   let mut units: Vec<u16> = "Text with unpaired surrogate: ".encode_utf16().collect();
   units.push(0xD83D);
@@ -218,7 +214,6 @@ impl Scenario {
             "tools": [{
                 "name": input.tool_name,
                 "description": input.tool_description,
-                // `Type.Object({})`.
                 "parameters": { "type": "object", "properties": {} },
             }],
         }))
@@ -271,7 +266,6 @@ async fn run(target: Target, scenario: Scenario) {
   with_retries(|| scenario.check(&target)).await;
 }
 
-/// One TS provider `describe` block: its three `it` cases.
 macro_rules! unicode_suite {
   ($suite:ident, $reason:literal, $target:expr) => {
     mod $suite {
@@ -309,8 +303,6 @@ fn has_azure_openai_credentials() -> bool {
       || env_value("AZURE_OPENAI_RESOURCE_NAME").is_some())
 }
 
-/// TS `resolveAzureDeploymentName()`: the last `modelId=deployment` entry of
-/// `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` for `model_id`.
 fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   let map_value = env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP")?;
   map_value
@@ -539,8 +531,6 @@ unicode_suite!(
   || Target::oauth("openai-codex", "gpt-5.5", "OPENAI_CODEX_OAUTH_TOKEN")
 );
 
-/// The unpaired-surrogate fixture is the TS text with the lone surrogate
-/// removed, as TS `sanitizeSurrogates` sends it.
 #[test]
 fn unpaired_surrogate_fixture_matches_the_sanitized_ts_text() {
   assert_eq!(

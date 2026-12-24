@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_safe_is_inside
-#
-# PROOF: safe and the class of a resolved path read the same loop flag
-# and the same three tests (secret, protected, a root); for each value of
-# them, safe holds only where the class picked is Inside (psi.pick).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/policy.bend as PathPolicy

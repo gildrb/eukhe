@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW replace_replaces_background
-#
-# PROOF of LAW replace_replaces_background: no daemon counts 0; on a
-# running daemon, a background start's verdict is a Keep whatever the
-# relation (rrb.put).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

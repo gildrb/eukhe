@@ -22,14 +22,11 @@ use crate::harness::{Conversation, ConversationEntryQuery, Harness, RootOptions}
 use crate::session::{SessionError, SessionResult};
 use crate::types::{EntryRecord, Storage};
 
-/// Models and registry that survive a close/reopen, like a host process's
-/// own objects.
 pub(crate) struct ChatSetup {
   pub(crate) faux: FauxProviderHandle,
   pub(crate) models: Models,
   pub(crate) registry: Registry,
   pub(crate) reports: Arc<Mutex<Vec<SessionError>>>,
-  /// Live Harness settings; tests edit them between decisions.
   pub(crate) settings: Arc<LiveSettings>,
   now: Arc<Mutex<Clock>>,
 }
@@ -45,19 +42,15 @@ fn date_now() -> f64 {
 }
 
 impl ChatSetup {
-  /// Replace the Harness clock (TS `setup.now = ...`).
   pub(crate) fn set_now(&self, now: impl Fn() -> f64 + Send + Sync + 'static) {
     *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(now);
   }
 
-  /// The current Harness clock reading.
   pub(crate) fn now(&self) -> f64 {
     let now = Arc::clone(&self.now.lock().unwrap_or_else(PoisonError::into_inner));
     now()
   }
 
-  /// The same setup over other models (TS `{ ...setup, models }`): faux,
-  /// registry, reports, settings, and clock stay shared.
   pub(crate) fn with_models(&self, models: Models) -> ChatSetup {
     ChatSetup {
       faux: self.faux.clone(),
@@ -69,7 +62,6 @@ impl ChatSetup {
     }
   }
 
-  /// Reports received so far.
   pub(crate) fn reports(&self) -> Vec<SessionError> {
     self
       .reports
@@ -93,14 +85,11 @@ pub(crate) fn chat_setup(options: RegisterFauxProviderOptions) -> ChatSetup {
   }
 }
 
-/// A Harness and its root conversation.
 pub(crate) struct OpenChat {
   pub(crate) harness: Harness,
   pub(crate) root: Conversation,
 }
 
-/// Open a Harness over `storage` and return its root, configured with the
-/// faux model on first creation.
 pub(crate) async fn open_chat(
   storage: Arc<dyn Storage>,
   setup: &ChatSetup,
@@ -140,7 +129,6 @@ pub(crate) async fn open_chat(
   Ok(OpenChat { harness, root })
 }
 
-/// Raw entries of a conversation, oldest first.
 pub(crate) async fn all_entries(
   conversation: &Conversation,
   cx: &Context,
@@ -151,7 +139,6 @@ pub(crate) async fn all_entries(
   Ok(page.items.into_iter().rev().collect())
 }
 
-/// Text of the first text content of a message, plain or shared.
 pub(crate) fn text_of<M: Borrow<Message>>(message: Option<&M>) -> Option<String> {
   match message?.borrow() {
     Message::System(_) => None,
@@ -173,8 +160,6 @@ pub(crate) fn text_of<M: Borrow<Message>>(message: Option<&M>) -> Option<String>
   }
 }
 
-/// Poll `check` in real time until it holds; for waits that span throttle
-/// windows and timers. Default timeout in TS: 5000 ms.
 pub(crate) async fn wait_for<F, Fut>(mut check: F, timeout_ms: u64)
 where
   F: FnMut() -> Fut,
@@ -187,20 +172,15 @@ where
   }
 }
 
-/// Faux response that never answers; the run stays busy until its
-/// generation is cancelled.
 pub(crate) struct Unanswered {
   pub(crate) step: FauxResponseStep,
   reached: watch::Sender<bool>,
 }
 
 impl Unanswered {
-  /// Resolves once the request was sent, after the generation's
-  /// preparation and request commits.
   pub(crate) fn reached(&self) -> impl Future<Output = ()> + Send + 'static {
     let mut receiver = self.reached.subscribe();
     async move {
-      // The sender lives in the step, which the faux provider keeps.
       let _ = receiver.wait_for(|reached| *reached).await;
     }
   }
@@ -223,7 +203,6 @@ pub(crate) fn unanswered() -> Unanswered {
   Unanswered { step, reached }
 }
 
-/// The installed tools with these names, as `configure()` takes them.
 pub(crate) fn tools_named(setup: &ChatSetup, names: &[&str]) -> Vec<Arc<ToolRegistration>> {
   use crate::harness::types::RegistryReader;
   let installed = setup.registry.snapshot().tools();

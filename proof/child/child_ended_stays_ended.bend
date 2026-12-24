@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_ended_stays_ended
-# Event by event: no event moves the phase off Ended (a marked step runs
-# the abort, which keeps an ended task ended), and the step keeps the
-# inbox.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

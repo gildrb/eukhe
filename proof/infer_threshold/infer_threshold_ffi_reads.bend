@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_ffi_reads
-#
-# PROOF: each field the entry's decoder reads is the spelling of its value,
-# within the wire (Wire.wire_bool_exact, wire_nat_exact,
-# wire_nat_decoded_fits, wire_list_exact, WireFfi.wrb.nats_fit; a sign is
-# its tag 0 or 1, then a Nat: itr.z), so the input up to a field is the
-# prefix F spelled so far, applied to the rest (itr.go .. itr.cuts); the
-# entry answers a value only for a request read whole, nothing left
-# (itr.top).
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../bend/ffi_infer_threshold.bend as FT
@@ -18,13 +8,11 @@ import ../../laws/infer_threshold.bend as InferThreshold
 import ../wire/base/spell.bend as LAWireSpell
 import ../wire_ffi/base.bend as WRB
 
-# the request q, then rest
 def itr.spell(q: FT.Req, rest: String) -> String:
   match q:
     case FT.Req{on, t, last, w, r, m, keep, full, xs, cuts}:
       Wr.put_bool(on, Wr.put_nat(t, Wr.put_nat(last, Wr.put_nat(w, InferThreshold.spell_z(r, InferThreshold.spell_z(m, Wr.put_nat(keep, Wr.put_nat(full, InferThreshold.spell_nats(xs, InferThreshold.spell_nats(cuts, rest))))))))))
 
-# a decoded request is spelled, then its rest, and fits
 def itr.P(s: String, x: Wr.Dec<FT.Req>) -> Type:
   match x:
     case Wr.Got{q, rr}:
@@ -32,7 +20,6 @@ def itr.P(s: String, x: Wr.Dec<FT.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# every number of a request fits: the nine halves
 def itr.fits(-t: Nat, -last: Nat, -w: Nat, -r: M.Z, -m: M.Z, -keep: Nat, -full: Nat, -xs: List<&2, Nat>, -cuts: List<&2, Nat>,
   ft: {LawsBase.wire_fits(t) == True{} : Bool}, fl: {LawsBase.wire_fits(last) == True{} : Bool}, fw: {LawsBase.wire_fits(w) == True{} : Bool},
   fr: {InferThreshold.z_fits(r) == True{} : Bool}, fm: {InferThreshold.z_fits(m) == True{} : Bool}, fk: {LawsBase.wire_fits(keep) == True{} : Bool},
@@ -47,10 +34,6 @@ def itr.fits(-t: Nat, -last: Nat, -w: Nat, -r: M.Z, -m: M.Z, -keep: Nat, -full: 
   +h1 = LAWireSpell.ws_and_tt(LawsBase.wire_fits(last), Bool.and(LawsBase.wire_fits(w), Bool.and(InferThreshold.z_fits(r), Bool.and(InferThreshold.z_fits(m), Bool.and(LawsBase.wire_fits(keep), Bool.and(LawsBase.wire_fits(full), Bool.and(InferThreshold.nats_fit(xs), InferThreshold.nats_fit(cuts))))))), fl, h2)
   LAWireSpell.ws_and_tt(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(last), Bool.and(LawsBase.wire_fits(w), Bool.and(InferThreshold.z_fits(r), Bool.and(InferThreshold.z_fits(m), Bool.and(LawsBase.wire_fits(keep), Bool.and(LawsBase.wire_fits(full), Bool.and(InferThreshold.nats_fit(xs), InferThreshold.nats_fit(cuts)))))))), ft, h1)
 
-# A sign
-# ------
-
-# a decoded sign is spelled, then its rest, and fits
 def itr.ZP(s: String, d: Wr.Dec<M.Z>) -> Type:
   match d:
     case Wr.Got{z, rr}:
@@ -90,11 +73,6 @@ def itr.z(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) ->
       itr.z_tag(s, t, s1, Wire.wire_nat_exact(s, t, s1, e))
     case Wr.Bad{}:
       Unit{}
-
-# The request, field by field
-# ---------------------------
-# s is itr.p<k>(the k fields read so far, rest): those fields spelled,
-# then the rest.
 
 def itr.p1(on: Bool, z: String) -> String:
   Wr.put_bool(on, z)
@@ -220,19 +198,14 @@ def itr.go(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Bool>}
     case Wr.Bad{}:
       Unit{}
 
-# The answer
-# ----------
-
 def itr.G(s: String) -> Type:
   Sigma<&1, &1, FT.Req, q => {s == InferThreshold.spell_ask(q) : String} & {InferThreshold.ask_fits(q) == True{} : Bool}>
 
-# a request read whole: its spelling with nothing after is spell_ask
 def itr.whole(-s: String, q: FT.Req, rp: {s == itr.spell(q, "") : String} & {InferThreshold.ask_fits(q) == True{} : Bool}) -> itr.G(s):
   match q:
     case FT.Req{on, t, last, w, r, m, keep, full, xs, cuts}:
       (FT.Req{on, t, last, w, r, m, keep, full, xs, cuts}, rp)
 
-# a value answered: a request read whole, nothing left
 def itr.top(-s: String, x: Wr.Dec<FT.Req>, rp: itr.P(s, x), ok: {LawsBase.wire_opens_err(FT.run(x)) == False{} : Bool}) -> itr.G(s):
   match x:
     case Wr.Got{q, rest}:

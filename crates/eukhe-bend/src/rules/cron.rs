@@ -1,84 +1,52 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 
-/// The largest time the store encodes: half the wire's largest Nat, so
-/// that a time plus an interval or a pause still fits the reply. A later
-/// time (past the year 3500) is encoded as this one.
 const TIME_MAX: u64 = NAT_MAX / 2;
 
 pub use eukhe_types::cron::JobStatus as Status;
 
-/// A job's schedule as the store keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plan {
-  /// A one-shot.
   Once,
-  /// An interval of this many ms (more than 0).
   Every(u64),
-  /// A rule the store evaluates: a cron expression, or an interval
-  /// schedule with no valid interval.
   Rule,
 }
 
-/// What the store read of a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fact {
   pub status: Status,
   pub plan: Plan,
-  /// The next run, when the record names one the store can read.
   pub next: Option<u64>,
-  /// Failed runs in a row.
   pub streak: u32,
 }
 
-/// A next run the core answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
   None,
   At(u64),
-  /// The schedule rule's next match after the decision's clock: the
-  /// store evaluates the rule.
   Roll,
 }
 
-/// A claim pass on one job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Took {
-  /// Not due: nothing changes.
   Keep,
-  /// Due with a claim on record: only its next run rolls.
   Roll(Next),
-  /// Due with no claim on record: claim it; its next run rolls.
   Claim(Next),
 }
 
-/// Whose claim is on record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
-  /// This process's, and whether this process still runs it.
   Mine { running: bool },
-  /// Another process's, and whether that process is dead.
   Theirs { dead: bool },
 }
 
-/// A recovery of one job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
   Kept,
-  /// The job records the interruption of its run with this status and
-  /// next run.
-  Interrupted {
-    status: Status,
-    next: Option<u64>,
-  },
-  /// An active one-shot whose claim was cleared is fired again: it stays
-  /// active, due at the occurrence of its cleared claim record (its
-  /// `scheduledFor`), with its run count kept, so the next claim pass
-  /// fires it under its original request id.
+  Interrupted { status: Status, next: Option<u64> },
   Refire,
 }
 
-/// What a job becomes: its status, next run and failures in a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Become {
   pub status: Status,
@@ -86,59 +54,39 @@ pub struct Become {
   pub streak: u32,
 }
 
-/// The finish step of a run of one job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Finished {
-  /// The job is not active: only its claim goes.
   Untouched,
-  /// The job counts a run.
   Ran(Become),
-  /// The job counts a skip.
   Skipped(Become),
 }
 
-/// A cancel of one job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
-  /// Already cancelled.
   Same,
-  Cut {
-    status: Status,
-    next: Option<u64>,
-  },
+  Cut { status: Status, next: Option<u64> },
 }
 
-/// A resume of one job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Again {
   Resumed(Become),
-  /// A completed or cancelled job: nothing to resume.
   Ended,
-  /// A one-shot.
   NotRecurring,
 }
 
-/// How the user holds or ends a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Halt {
-  /// An active or paused job is paused.
   Pause,
-  /// An active or paused job is cancelled.
   Stop,
-  /// The job is cancelled, whatever its status.
   Delete,
 }
 
-/// An edit of one job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
-  /// A completed or cancelled job takes no edit.
   Locked,
-  /// The job keeps this status and takes this next run.
   Edited { status: Status, next: Option<u64> },
 }
 
-/// A new job: its status, first run and failures in a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Made {
   pub status: Status,
@@ -146,52 +94,36 @@ pub struct Made {
   pub streak: u32,
 }
 
-/// What a corrupt jobs file is read for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reading {
-  /// A read that changes nothing.
   Read,
-  /// An update, which writes the file.
   Update,
 }
 
-/// A job record of a file: its key (equal keys: equal job ids) and facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
   pub key: u64,
   pub fact: Fact,
 }
 
-/// A claim record of a file, for a recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
-  /// Read: the key of the job record it names (none: no job record read
-  /// has its job id), and whose it is.
   Held { key: Option<u64>, who: Who },
-  /// One this build cannot read.
   Unheld,
 }
 
-/// A claim record of a file, for the finish step of a dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pin {
-  /// Read: the key of the job record it names, and whether it is the
-  /// dispatch being recorded.
   Pinned { key: Option<u64>, hit: bool },
-  /// One this build cannot read.
   Unpinned,
 }
 
-/// A recovery of a file: whether each claim record stays, and what each
-/// job record becomes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Swept {
   pub keep: Vec<bool>,
   pub jobs: Vec<Back>,
 }
 
-/// The finish step of a dispatch: whether each claim record stays, and
-/// what each job record becomes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Closed {
   pub keep: Vec<bool>,
@@ -229,7 +161,6 @@ fn get_next(reader: &mut Reader<'_>) -> Result<Next, WireError> {
   Ok(match reader.tag_of(3, "a cron next run")? {
     0 => Next::None,
     1 => Next::At(reader.nat()?),
-    // `tag_of` answers a tag below 3: this is 2.
     _ => Next::Roll,
   })
 }
@@ -249,8 +180,6 @@ fn get_become(reader: &mut Reader<'_>) -> Result<Become, WireError> {
   })
 }
 
-/// A reply with three constructors: tag 0 is `none`; tags 1 and 2 decode
-/// `payload` and wrap it in `first` or `second`.
 fn get_tagged<T, P>(
   reader: &mut Reader<'_>,
   expected: &'static str,
@@ -261,7 +190,6 @@ fn get_tagged<T, P>(
 ) -> Result<T, WireError> {
   let wrap = match reader.tag_of(3, expected)? {
     0 => return Ok(none),
-    // `tag_of` answers a tag below 3: this is 1 or 2.
     1 => first,
     _ => second,
   };
@@ -291,7 +219,6 @@ fn get_finished(reader: &mut Reader<'_>) -> Result<Finished, WireError> {
 }
 
 fn get_cut(reader: &mut Reader<'_>) -> Result<Cut, WireError> {
-  // `tag_of` answers a tag below 2: 0 is `same`, 1 is `cut`.
   if reader.tag_of(2, "a cancel")? == 0 {
     return Ok(Cut::Same);
   }
@@ -299,8 +226,6 @@ fn get_cut(reader: &mut Reader<'_>) -> Result<Cut, WireError> {
   Ok(Cut::Cut { status, next })
 }
 
-/// A claim pass at `now` over a job due by `due`; `claimed`: a claim of
-/// it is on record.
 #[must_use]
 pub fn take(fact: &Fact, claimed: bool, due: u64, now: u64) -> Took {
   let mut request = Writer::new();
@@ -310,7 +235,6 @@ pub fn take(fact: &Fact, claimed: bool, due: u64, now: u64) -> Took {
   Entry::Cron.evaluate(&mut request, get_took)
 }
 
-/// A cancel of a job.
 #[must_use]
 pub fn cancel(fact: &Fact) -> Cut {
   let mut request = Writer::new();
@@ -319,7 +243,6 @@ pub fn cancel(fact: &Fact) -> Cut {
   Entry::Cron.evaluate(&mut request, get_cut)
 }
 
-/// A resume of a job at `now`.
 #[must_use]
 pub fn resume(fact: &Fact, now: u64) -> Again {
   let mut request = Writer::new();
@@ -330,13 +253,11 @@ pub fn resume(fact: &Fact, now: u64) -> Again {
     Ok(match reader.tag_of(3, "a resume")? {
       0 => Again::Resumed(get_become(reader)?),
       1 => Again::Ended,
-      // `tag_of` answers a tag below 3: this is 2.
       _ => Again::NotRecurring,
     })
   })
 }
 
-/// A pause, stop or delete of a job by the user.
 #[must_use]
 pub fn halt(fact: &Fact, how: Halt) -> Cut {
   let mut request = Writer::new();
@@ -346,7 +267,6 @@ pub fn halt(fact: &Fact, how: Halt) -> Cut {
   Entry::Cron.evaluate(&mut request, get_cut)
 }
 
-/// An edit of a job; `first`: the first run of a new schedule, if any.
 #[must_use]
 pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
   let mut request = Writer::new();
@@ -354,7 +274,6 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
   put_fact(&mut request, fact);
   request.optional(first.map(time), Writer::nat);
   Entry::Cron.evaluate(&mut request, |reader| {
-    // `tag_of` answers a tag below 2: 0 is `locked`, 1 is `edited`.
     if reader.tag_of(2, "an edit")? == 0 {
       return Ok(Edit::Locked);
     }
@@ -363,7 +282,6 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
   })
 }
 
-/// A new job whose schedule first runs at `first`.
 #[must_use]
 pub fn make(first: u64) -> Made {
   let mut request = Writer::new();
@@ -380,7 +298,6 @@ pub fn make(first: u64) -> Made {
   })
 }
 
-/// Whether a corrupt jobs file read for `reading` is moved aside.
 #[must_use]
 pub fn moves_aside(reading: Reading) -> bool {
   let mut request = Writer::new();
@@ -398,9 +315,6 @@ fn put_slots(request: &mut Writer, slots: &[Slot]) {
   });
 }
 
-/// A claim pass over a file at `now`, its jobs due by `due`: what each
-/// job record becomes. The store adds one claim record of this process
-/// for each job claimed.
 #[must_use]
 pub fn take_all(slots: &[Slot], claims: &[Option<u64>], due: u64, now: u64) -> Vec<Took> {
   let mut request = Writer::new();
@@ -413,8 +327,6 @@ pub fn take_all(slots: &[Slot], claims: &[Option<u64>], due: u64, now: u64) -> V
   Entry::CronFile.evaluate(&mut request, |reader| reader.list(get_took))
 }
 
-/// A recovery of a file: which claim records stay, and what each job
-/// record becomes.
 #[must_use]
 pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
   let mut request = Writer::new();
@@ -442,7 +354,6 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
           let (status, next) = get_status_next(reader)?;
           Back::Interrupted { status, next }
         }
-        // `tag_of` answers a tag below 3: this is 2.
         _ => Back::Refire,
       })
     })?;
@@ -450,9 +361,6 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
   })
 }
 
-/// The finish step at `now` of a dispatch whose run `ran` (else it was
-/// skipped) and `failed` (or not): which claim records stay, and what
-/// each job record becomes.
 #[must_use]
 pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: u64) -> Closed {
   let mut request = Writer::new();
@@ -480,7 +388,6 @@ pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: 
 mod tests {
   use super::*;
 
-  /// Every decision comes from the compiled core.
   #[test]
   fn the_cron_decisions_come_from_the_compiled_core() {
     let every = Fact {
@@ -551,11 +458,6 @@ mod tests {
     );
   }
 
-  /// The passes over a file come from the compiled core: a claim pass
-  /// rolls the job a claim record names and claims the other; a recovery
-  /// clears a dead owner's record, keeps a live one's and one it cannot
-  /// read, and interrupts the job it cleared; a finish step drops the
-  /// dispatch's record and counts the failed run of the job it names.
   #[test]
   fn the_cron_file_passes_come_from_the_compiled_core() {
     let every = Fact {
@@ -638,9 +540,6 @@ mod tests {
     );
   }
 
-  /// A recovery that clears the claim of an active one-shot (this
-  /// process's own, its pass unwound) fires it again: the core answers
-  /// `Refire`, and the claim record goes.
   #[test]
   fn a_recovered_one_shot_is_fired_again() {
     let once = Fact {

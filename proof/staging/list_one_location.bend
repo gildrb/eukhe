@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW list_one_location
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ./base.bend as LA
-
-# Listing
-# -------
 
 def pg.or_mono(a: Bool, -x: Bool, -y: Bool, h: {Bool.or(a, x) == True{} : Bool}, f: {x == True{} : Bool} -> {y == True{} : Bool}) -> {Bool.or(a, y) == True{} : Bool}:
   match a:
@@ -23,7 +18,6 @@ def pg.or_r(a: Bool, -y: Bool, h: {y == True{} : Bool}) -> {Bool.or(a, y) == Tru
     case False{}:
       h
 
-# a storage listed is a directory of that name
 def pg.dur_put(+m: Nat, +n: Nat, -d: List<&2, Nat>, -r: List<&2, Sg.Ent>, q: Bool, h: {Sg.mem(n, Sg.keep.put(m, d, q)) == True{} : Bool}, ih: {Sg.mem(n, d) == True{} : Bool} -> {Sg.dirn(n, r) == True{} : Bool}) -> {Bool.or(Nat.is_eq(m, n), Sg.dirn(n, r)) == True{} : Bool}:
   match q:
     case True{}:
@@ -68,7 +62,6 @@ def pg.leg_put(+all: List<&2, Sg.Ent>, +n: Nat, +s: Nat, +r: Bool, -l: List<&2, 
     case False{}:
       ih(h)
 
-# a legacy file listed has no directory of its name
 def pg.leg_dirn(+all: List<&2, Sg.Ent>, +n: Nat, es: List<&2, Sg.Ent>, h: {Sg.mem(n, Sg.legacies(all, es)) == True{} : Bool}) -> {Sg.dirn(n, all) == False{} : Bool}:
   match es:
     case Nil{}:
@@ -91,7 +84,6 @@ def pg.one_go(+es: List<&2, Sg.Ent>, +n: Nat, b1: Bool, e1: {Sg.mem(n, Sg.durabl
     case False{} False{}:
       {==}
 
-# the law list_one_location
 def pg.one_location(+es: List<&2, Sg.Ent>, +n: Nat) -> {Bool.and(Sg.mem(n, Sg.durables(es)), Sg.mem(n, Sg.legacies(es, es))) == False{} : Bool}:
   pg.one_go(es, n, Sg.mem(n, Sg.durables(es)), {==}, Sg.mem(n, Sg.legacies(es, es)), {==})
 

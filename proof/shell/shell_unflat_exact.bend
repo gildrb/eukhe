@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW shell_unflat_exact
-# Every state the right fold reaches spells the suffix it read (shue.fold);
-# the lists of a state spell the same (shue.lists).
-
 import Base
 import ../../bend/wire_flat.bend as Fl
 import ../../laws/shell.bend as Shell
 
-# the suffix a fold state stands for
 def shue.spell(st: Fl.St) -> List<&2, Nat>:
   match st:
     case Fl.Start{}:
@@ -14,7 +9,6 @@ def shue.spell(st: Fl.St) -> List<&2, Nat>:
     case Fl.Mid{o, d}:
       Fl.one(o, Fl.flat(d))
 
-# a fold state m, if any, spells ns
 def shue.Ok(ns: List<&2, Nat>, m: Maybe<&2, Fl.St>) -> Type:
   match m:
     case None{}:

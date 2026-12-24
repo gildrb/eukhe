@@ -21,7 +21,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
-#: The page size of ``history.entries`` requests.
 _PAGE = 256
 
 

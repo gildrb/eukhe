@@ -18,7 +18,6 @@ use crate::types::{
   TranscriptContext,
 };
 
-/// TS `getModel(provider, id)!` over the generated catalogs this file uses.
 pub(super) fn catalog_model(provider: &str, id: &str) -> Model {
   let catalog: &ChatModelCatalog = match provider {
     "ant-ling" => &ant_ling_models::ANT_LING_MODELS,
@@ -49,17 +48,14 @@ pub(super) fn catalog_model(provider: &str, id: &str) -> Model {
     .unwrap_or_else(|| panic!("no built-in model {provider}/{id}"))
 }
 
-/// The model as TS-shaped JSON.
 pub(super) fn model_json(model: &Model) -> JsonValue {
   serde_json::to_value(model).expect("serialize model")
 }
 
-/// `model.compat` as JSON (`null` when unset), for `model.compat?.x` checks.
 pub(super) fn compat_json(model: &Model) -> JsonValue {
   serde_json::to_value(&model.compat).expect("serialize compat")
 }
 
-/// `{ compat: _, ...getModel(provider, id)!, api: "openai-completions", ...extra }`.
 pub(super) fn completions_model(provider: &str, id: &str, extra: &JsonValue) -> Model {
   let mut value = model_json(&catalog_model(provider, id));
   let object = value.as_object_mut().expect("model JSON object");
@@ -73,7 +69,6 @@ pub(super) fn completions_model(provider: &str, id: &str, extra: &JsonValue) -> 
   model(value)
 }
 
-/// `{ ...localOpenAICompletionsModel, ...overrides }`.
 pub(super) fn local_model(overrides: &JsonValue) -> Model {
   let mut value = json!({
       "api": "openai-completions",
@@ -94,7 +89,6 @@ pub(super) fn local_model(overrides: &JsonValue) -> Model {
   model(value)
 }
 
-/// The fake SDK's default chunks (`mockState.chunks ?? [...]`).
 pub(super) fn default_chunks() -> Vec<JsonValue> {
   vec![json!({
       "choices": [{ "delta": {}, "finish_reason": "stop" }],
@@ -107,7 +101,6 @@ pub(super) fn default_chunks() -> Vec<JsonValue> {
   })]
 }
 
-/// `{ apiKey: "test" }` simple options.
 pub(super) fn simple_options() -> SimpleStreamOptions {
   SimpleStreamOptions {
     stream: StreamOptions {
@@ -121,7 +114,6 @@ pub(super) fn simple_options() -> SimpleStreamOptions {
   }
 }
 
-/// `{ apiKey: "test", reasoning }` simple options.
 pub(super) fn simple_reasoning(reasoning: ThinkingLevel) -> SimpleStreamOptions {
   SimpleStreamOptions {
     reasoning: Some(reasoning),
@@ -129,7 +121,6 @@ pub(super) fn simple_reasoning(reasoning: ThinkingLevel) -> SimpleStreamOptions 
   }
 }
 
-/// `{ messages: [{ role: "user", content: text }], tools? , systemPrompt? }`.
 pub(super) fn ctx(
   text: &str,
   tools: Option<JsonValue>,
@@ -146,7 +137,6 @@ pub(super) fn ctx(
   context(value)
 }
 
-/// `[{ name: "ping", description: "Ping tool", parameters: Type.Object({ ok: Type.Boolean() }) }]`.
 pub(super) fn ping_tools() -> JsonValue {
   json!([{
       "name": "ping",
@@ -159,8 +149,6 @@ pub(super) fn ping_tools() -> JsonValue {
   }])
 }
 
-/// Run `streamSimple` answered with `chunks`; returns the payload `onPayload`
-/// saw (if any), the events, and the final message.
 pub(super) async fn run_simple(
   model: &Model,
   context: &TranscriptContext,
@@ -184,8 +172,6 @@ pub(super) async fn run_simple(
   (payload, events, message)
 }
 
-/// The payload `onPayload` saw for a `streamSimple` call answered with the
-/// default chunks.
 pub(super) async fn simple_payload(
   model: &Model,
   context: &TranscriptContext,
@@ -195,8 +181,6 @@ pub(super) async fn simple_payload(
   payload.unwrap_or_else(|| panic!("no payload was built: {:?}", message.error_message))
 }
 
-/// TS `captureSimpleParams(model, reasoning)`. `None` is thinking off: the
-/// caller turns reasoning off (`disable_reasoning`).
 async fn capture_simple_params(model: &Model, reasoning: Option<ThinkingLevel>) -> JsonValue {
   let options = SimpleStreamOptions {
     reasoning,
@@ -206,8 +190,6 @@ async fn capture_simple_params(model: &Model, reasoning: Option<ThinkingLevel>) 
   simple_payload(model, &ctx("Hi", None, None), options).await
 }
 
-/// Run `stream` (provider options with `extra`) answered with the default
-/// chunks; returns the payload `onPayload` saw.
 pub(super) async fn provider_payload(
   model: &Model,
   context: &TranscriptContext,
@@ -316,8 +298,6 @@ async fn omits_strict_when_compat_disables_strict_mode() {
   assert!(!tool.contains_key("strict"));
 }
 
-/// The tool of the strict-mode cases: `{ required: String, optional?: String }`
-/// with `constrainedSampling: { type: "json_schema", strict: "prefer" }`.
 fn prefer_strict_tools() -> JsonValue {
   json!([{
       "name": "ping",
@@ -336,7 +316,6 @@ fn prefer_strict_tools() -> JsonValue {
 
 #[tokio::test]
 async fn defaults_unknown_openai_compatible_endpoints_to_non_strict_tools() {
-  // Regression test for #9816.
   let model = local_model(&json!({ "id": "local-model", "name": "Local Model" }));
   let params = simple_payload(
     &model,
@@ -474,7 +453,6 @@ async fn maps_z_ai_glm_5_2_thinking_levels_to_reasoning_effort() {
   }
 }
 
-/// The empty usage of the replayed assistant messages.
 pub(super) fn zero_usage() -> JsonValue {
   json!({
       "input": 0,
@@ -486,7 +464,6 @@ pub(super) fn zero_usage() -> JsonValue {
   })
 }
 
-/// Fields of `actual` named in `expected` equal theirs (`toMatchObject`).
 pub(super) fn assert_match_object(actual: &JsonValue, expected: &JsonValue) {
   let expected = expected.as_object().expect("expected object");
   for (key, value) in expected {
@@ -730,8 +707,6 @@ async fn uses_qwen_chat_template_thinking_kwargs() {
 
 #[tokio::test]
 async fn disables_qwen_template_thinking_for_custom_qwen_models_when_off() {
-  // A Qwen before 3.8: the rulebook ladder offers off and high, and off
-  // has no wire value, so the template toggle goes out.
   let model = local_model(&json!({ "id": "qwen3-32b", "name": "Qwen3 32B" }));
 
   let off = capture_simple_params(&model, None).await;
@@ -748,8 +723,6 @@ async fn disables_qwen_template_thinking_for_custom_qwen_models_when_off() {
   );
   assert_eq!(low["reasoning_effort"], json!("high"));
 
-  // An explicit map is the user's control and wins over the rulebook
-  // ladder; a level it does not name takes the default ladder.
   let mapped = local_model(&json!({
       "id": "qwen3.8-27b",
       "name": "Qwen3.8 27B",
@@ -762,9 +735,6 @@ async fn disables_qwen_template_thinking_for_custom_qwen_models_when_off() {
   assert_eq!(mapped_high["reasoning_effort"], json!("high"));
 }
 
-/// A custom Qwen 3.8 model with no map sends the rulebook's 3.8 ladder:
-/// off as `none`, low, medium and xhigh; a level it does not offer clamps
-/// to the next offered level.
 #[tokio::test]
 async fn a_custom_qwen_3_8_model_sends_the_rulebook_ladder() {
   let model = local_model(&json!({ "id": "qwen3.8-27b", "name": "Qwen3.8 27B" }));

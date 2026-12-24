@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW theme_read_first_error
-# The entries before e read, so the reader's fold carries on to e, whose
-# fault (the reader's entry is the laws' fault: LA.pt.entry_bad) stops it
-# whatever follows; a file that reads to a fault is rejected with it.
-
 import Base
 import ../../bend/theme/chase.bend as TChase
 import ../../bend/theme/file.bend as TFile

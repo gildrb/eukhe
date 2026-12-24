@@ -1,13 +1,5 @@
-# optchat: the built nodes: per-level tries of node sizes (Trie, Info)
-
 import Base
 import ./node.bend as ONode
-
-# Built nodes
-# -----------
-# The size of every built node: one trie per level, keyed by the bits of
-# the node's index. All{s} has every node built, each s bytes (for the
-# comparison with push, where a line counts 1).
 
 type Trie is Data:
   Tip{}
@@ -66,7 +58,6 @@ def Lvls.set(l: Nat, ts: List<&2, Trie>, k: List<&2, Bool>, +s: Nat) -> List<&2,
 def Info.empty() -> Info:
   Lvls{Nil{}}
 
-# the node's size, when it is built
 def Info.get(info: Info, n: ONode.Node) -> Maybe<&2, Nat>:
   match info:
     case All{s}:
@@ -76,7 +67,6 @@ def Info.get(info: Info, n: ONode.Node) -> Maybe<&2, Nat>:
         case ONode.Node{l, i}:
           Lvls.get(l, ts, i)
 
-# node n is built, s bytes
 def Info.set(info: Info, n: ONode.Node, +s: Nat) -> Info:
   match info:
     case All{a}:

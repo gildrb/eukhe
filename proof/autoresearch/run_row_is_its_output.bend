@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW run_row_is_its_output: the start leaves run n
-# pending with no metrics (AE.ev.begin_st); each output line puts its
-# METRIC into the pending run (rr.lines); the end, if any, sets its
-# verdict; the log, start or init that ends it appends its row (rr.ends).
-# The row's metrics are then read against the lines: the code's put keeps
-# one value per name, the last (rr.bput_*, rr.value)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
@@ -17,10 +10,6 @@ import ./base/step.bend as AS
 import ./base/events.bend as AE
 import ./metric_last_wins.bend as PArMetricLastWins
 
-# Terms
-# -----
-
-# the pending run's metrics after a line read as m
 def rr.kput(kvs: List<&2, ArL.Kv>, m: Maybe<&2, ArL.Kv>) -> List<&2, ArL.Kv>:
   match m:
     case None{}:
@@ -28,7 +17,6 @@ def rr.kput(kvs: List<&2, ArL.Kv>, m: Maybe<&2, ArL.Kv>) -> List<&2, ArL.Kv>:
     case Some{ArL.Kv{k, d}}:
       ArS.put(kvs, k, d)
 
-# its metrics after the lines ts
 def rr.lk.go(ts: List<&2, String>, kvs: List<&2, ArL.Kv>) -> List<&2, ArL.Kv>:
   match ts:
     case Nil{}:
@@ -39,7 +27,6 @@ def rr.lk.go(ts: List<&2, String>, kvs: List<&2, ArL.Kv>) -> List<&2, ArL.Kv>:
 def rr.lk(kvs: List<&2, ArL.Kv>, ts: List<&2, String>) -> List<&2, ArL.Kv>:
   rr.lk.go(ts, kvs)
 
-# the values bs with the first one set to d (d alone when there is none)
 def rr.rfirst(bs: List<&2, ArD.Dec>, d: ArD.Dec) -> List<&2, ArD.Dec>:
   match bs:
     case Nil{}:
@@ -61,7 +48,6 @@ def rr.bstep(m: Maybe<&2, ArL.Kv>, +x: String, acc: List<&2, ArD.Dec>) -> List<&
     case Some{ArL.Kv{k, d}}:
       rr.bhit(String.eq(k, x), d, acc)
 
-# the values of name x after the lines ts, from acc
 def rr.B(ts: List<&2, String>, +x: String, acc: List<&2, ArD.Dec>) -> List<&2, ArD.Dec>:
   match ts:
     case Nil{}:
@@ -69,21 +55,15 @@ def rr.B(ts: List<&2, String>, +x: String, acc: List<&2, ArD.Dec>) -> List<&2, A
     case t <> r:
       rr.B(r, x, rr.bstep(ArL.metric(t), x, acc))
 
-# the rows after the start, and the state with run n pending
 def rr.R0(+s: ArS.St) -> List<&2, ArS.Row>:
   ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s))
 
 def rr.S(+s: ArS.St, n: Nat, kvs: List<&2, ArL.Kv>, f: Maybe<&2, Bool>) -> ArS.St:
   ArS.St{ArM.ar_cfg(s), ArM.ar_seg(s), ArM.ar_mode(s), rr.R0(s), Some{ArS.Pend{n, kvs, f}}}
 
-# the law's conclusion
 def rr.Goal(+s: ArS.St, +n: Nat, +ts: List<&2, String>, +mid: List<&2, ArS.Ev>, +e: ArS.Ev, +s2: ArS.St) -> Type:
   &r: ArS.Row -> {ArM.ar_runs(s2) == List.append(&2, ArS.Row, ArM.ar_runs(ArM.ar_after(ArP.step(s, ArS.Begin{n}), s)), [r]) : List<&2, ArS.Row>} & AutoresearchEvents.ar_row_is(r, n, ArM.ar_seg(s), AutoresearchEvents.ar_status_of(e), AutoresearchEvents.ar_mid_passed(mid), AutoresearchEvents.ar_mid_finished(mid), AutoresearchEvents.ar_desc_of(e), ArM.ar_name(ArM.ar_cfg(s)), ts)
 
-# Strings
-# -------
-
-# k is n and n is x, so String.eq(k, n) holds: it cannot be False
 def rr.kx.at(c: Bool, +k: String, +n: String, +x: String, hc: {String.eq(k, x) == c : Bool}, hb: {String.eq(k, n) == False{} : Bool}, h: {String.eq(n, x) == True{} : Bool}) -> {String.eq(k, x) == False{} : Bool}:
   match c:
     case True{}:
@@ -96,10 +76,6 @@ def rr.kx.at(c: Bool, +k: String, +n: String, +x: String, hc: {String.eq(k, x) =
     case False{}:
       hc
 
-# Values of one name
-# ------------------
-
-# put of another name keeps the values of x
 def rr.bput_ne.at(b: Bool, +k: String, -v: ArD.Dec, +t: List<&2, ArL.Kv>, +n: String, -d: ArD.Dec, +x: String, hb: {String.eq(k, n) == b : Bool}, h: {String.eq(n, x) == False{} : Bool}, ih: {AutoresearchEvents.ar_binds(ArS.put(t, n, d), x) == AutoresearchEvents.ar_binds(t, x) : List<&2, ArD.Dec>}) -> {AutoresearchEvents.ar_binds(ArS.put.at(b, k, v, t, n, d, ArS.put(t, n, d)), x) == AutoresearchEvents.ar_binds.at(String.eq(k, x), v, AutoresearchEvents.ar_binds(t, x)) : List<&2, ArD.Dec>}:
   match b:
     case True{}:
@@ -118,7 +94,6 @@ def rr.bput_ne(kvs: List<&2, ArL.Kv>, +n: String, +d: ArD.Dec, +x: String, +h: {
     case ArL.Kv{+k, v} <> +t:
       rr.bput_ne.at(String.eq(k, n), k, v, t, n, d, x, {==}, h, rr.bput_ne(t, n, d, x, h))
 
-# put of name x sets the first value of x, or adds it
 def rr.bput_eq.at(b: Bool, +k: String, -v: ArD.Dec, +t: List<&2, ArL.Kv>, +n: String, +d: ArD.Dec, +x: String, hb: {String.eq(k, n) == b : Bool}, h: {String.eq(n, x) == True{} : Bool}, ih: {AutoresearchEvents.ar_binds(ArS.put(t, n, d), x) == rr.rfirst(AutoresearchEvents.ar_binds(t, x), d) : List<&2, ArD.Dec>}) -> {AutoresearchEvents.ar_binds(ArS.put.at(b, k, v, t, n, d, ArS.put(t, n, d)), x) == rr.rfirst(AutoresearchEvents.ar_binds.at(String.eq(k, x), v, AutoresearchEvents.ar_binds(t, x)), d) : List<&2, ArD.Dec>}:
   match b:
     case True{}:
@@ -155,7 +130,6 @@ def rr.bkput(m: Maybe<&2, ArL.Kv>, +kvs: List<&2, ArL.Kv>, +x: String) -> {Autor
         case ArL.Kv{+k, +d}:
           rr.bkput.at(String.eq(k, x), kvs, k, d, x, {==})
 
-# the values of x after the lines are those the fold reads
 def rr.bfold(ts: List<&2, String>, +kvs: List<&2, ArL.Kv>, +x: String) -> {AutoresearchEvents.ar_binds(rr.lk(kvs, ts), x) == rr.B(ts, x, AutoresearchEvents.ar_binds(kvs, x)) : List<&2, ArD.Dec>}:
   match ts:
     case Nil{}:
@@ -186,7 +160,6 @@ def rr.bm1(m: Maybe<&2, ArL.Kv>, +x: String, a: Maybe<&2, ArD.Dec>) -> {rr.bstep
         case ArL.Kv{+k, d}:
           rr.bm1.at(String.eq(k, x), d, a)
 
-# from at most one value, the fold keeps at most one: the last printed
 def rr.bmlist(ts: List<&2, String>, +x: String, +a: Maybe<&2, ArD.Dec>) -> {rr.B(ts, x, AutoresearchEvents.ar_mlist(a)) == AutoresearchEvents.ar_mlist(AutoresearchEvents.ar_last_value(ts, x, a)) : List<&2, ArD.Dec>}:
   match ts:
     case Nil{}:
@@ -196,9 +169,6 @@ def rr.bmlist(ts: List<&2, String>, +x: String, +a: Maybe<&2, ArD.Dec>) -> {rr.B
       Equal.trans(List<&2, ArD.Dec>, rr.B(r, x, rr.bstep(ArL.metric(t), x, AutoresearchEvents.ar_mlist(a))), rr.B(r, x, AutoresearchEvents.ar_mlist(a2)), AutoresearchEvents.ar_mlist(AutoresearchEvents.ar_last_value(r, x, a2)),
         Equal.cong(List<&2, ArD.Dec>, List<&2, ArD.Dec>, c => rr.B(r, x, c), rr.bstep(ArL.metric(t), x, AutoresearchEvents.ar_mlist(a)), AutoresearchEvents.ar_mlist(a2), rr.bm1(ArL.metric(t), x, a)),
         rr.bmlist(r, x, a2))
-
-# The looked-up value
-# -------------------
 
 def rr.pick(b: Bool, -d: ArD.Dec, -y: Maybe<&2, ArD.Dec>) -> {ArM.ar_pick(b, Some{d}, y) == AutoresearchEvents.ar_value_hit(b, d, y) : Maybe<&2, ArD.Dec>}:
   match b:
@@ -228,9 +198,6 @@ def rr.value(ts: List<&2, String>, +kvs: List<&2, ArL.Kv>, +x: String) -> {ArS.l
         rr.value(r, k2, x),
         Equal.cong(Maybe<&2, ArD.Dec>, Maybe<&2, ArD.Dec>, c => AutoresearchEvents.ar_last_value(r, x, c), ArS.lookup(k2, x), AutoresearchEvents.ar_value_at(ArL.metric(t), x, ArS.lookup(kvs, x)), rr.lkput(ArL.metric(t), kvs, x)))
 
-# The other metrics
-# -----------------
-
 def rr.bos.at(b: Bool, +k: String, -v: ArD.Dec, +x: String, -t: List<&2, ArL.Kv>, hb: {String.eq(k, x) == b : Bool}, ih: {AutoresearchEvents.ar_binds(ArS.others(t, x), x) == Nil{} : List<&2, ArD.Dec>}) -> {AutoresearchEvents.ar_binds(ArS.others.at(b, k, v, ArS.others(t, x)), x) == Nil{} : List<&2, ArD.Dec>}:
   match b:
     case True{}:
@@ -239,7 +206,6 @@ def rr.bos.at(b: Bool, +k: String, -v: ArD.Dec, +x: String, -t: List<&2, ArL.Kv>
       %Equal.sym(Bool, String.eq(k, x), False{}, hb) : {AutoresearchEvents.ar_binds.at(_, v, AutoresearchEvents.ar_binds(ArS.others(t, x), x)) == Nil{} : List<&2, ArD.Dec>}
       ih
 
-# without name x, no value of x is left
 def rr.bos(kvs: List<&2, ArL.Kv>, +x: String) -> {AutoresearchEvents.ar_binds(ArS.others(kvs, x), x) == Nil{} : List<&2, ArD.Dec>}:
   match kvs:
     case Nil{}:
@@ -256,7 +222,6 @@ def rr.bod.at(b: Bool, +k: String, -v: ArD.Dec, -t: List<&2, ArL.Kv>, +m: String
     case False{}:
       Equal.cong(List<&2, ArD.Dec>, List<&2, ArD.Dec>, l => AutoresearchEvents.ar_binds.at(String.eq(k, x), v, l), AutoresearchEvents.ar_binds(ArS.others(t, m), x), AutoresearchEvents.ar_binds(t, x), ih)
 
-# without another name m, the values of x stay
 def rr.bod(kvs: List<&2, ArL.Kv>, +m: String, +x: String, +hmx: {String.eq(m, x) == False{} : Bool}) -> {AutoresearchEvents.ar_binds(ArS.others(kvs, m), x) == AutoresearchEvents.ar_binds(kvs, x) : List<&2, ArD.Dec>}:
   match kvs:
     case Nil{}:
@@ -272,10 +237,6 @@ def rr.oth(b: Bool, +m: String, +x: String, +K: List<&2, ArL.Kv>, -ts: List<&2, 
     case False{}:
       Equal.trans(List<&2, ArD.Dec>, AutoresearchEvents.ar_binds(ArS.others(K, m), x), AutoresearchEvents.ar_binds(K, x), AutoresearchEvents.ar_mlist(AutoresearchEvents.ar_last_value(ts, x, None{})), rr.bod(K, m, x, hb), kb)
 
-# The run's steps
-# ---------------
-
-# an accepted step answers as ev.After says
 def rr.took_after(r: ArS.Res, -G: ArS.St -> Type, s: ArS.St, h: {ArM.ar_took(r) == True{} : Bool}, w: AE.ev.After(r, G)) -> G(ArM.ar_after(r, s)):
   match r:
     case ArS.Took{s2, e, stop}:
@@ -292,7 +253,6 @@ def rr.got(m: Maybe<&2, ArL.Kv>, +cfg: Maybe<&2, ArS.Cfg>, +g: Nat, +mode: ArS.M
         case ArL.Kv{k, d}:
           {==}
 
-# the output lines reach the running run: its metrics are rr.lk's
 def rr.lines(ts: List<&2, String>, -mid: List<&2, ArS.Ev>, +cfg: Maybe<&2, ArS.Cfg>, +g: Nat, +mode: ArS.Mode, +R: List<&2, ArS.Row>, +n: Nat, +kvs: List<&2, ArL.Kv>) -> {ArM.ar_run.go(List.append(&2, ArS.Ev, AutoresearchEvents.ar_lines(ts), mid), ArS.St{cfg, g, mode, R, Some{ArS.Pend{n, kvs, None{}}}}) == ArM.ar_run.go(mid, ArS.St{cfg, g, mode, R, Some{ArS.Pend{n, rr.lk(kvs, ts), None{}}}}) : ArS.St}:
   match ts:
     case Nil{}:
@@ -312,7 +272,6 @@ def rr.log_runs(-C: Maybe<&2, ArS.Cfg>, -G: Nat, -M: ArS.Mode, -R: List<&2, ArS.
   (q1, rest) = hl
   q1
 
-# the log, start or init that ends the pending run p appends its row
 def rr.ends(e: ArS.Ev, +C: Maybe<&2, ArS.Cfg>, +G: Nat, +M: ArS.Mode, +R: List<&2, ArS.Row>, +p: ArS.Pend, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.step(ArS.St{C, G, M, R, Some{p}}, e) == ArS.Took{s2, eff, stop} : ArS.Res}, ends: {AutoresearchEvents.ar_ends_run(e) == True{} : Bool}) -> {ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, AutoresearchEvents.ar_status_of(e), AutoresearchEvents.ar_desc_of(e))]) : List<&2, ArS.Row>}:
   match e:
     case ArS.Init{+c, +f, +h}:
@@ -338,7 +297,6 @@ def rr.ends(e: ArS.Ev, +C: Maybe<&2, ArS.Cfg>, +G: Nat, +M: ArS.Mode, +R: List<&
     case ArS.SetMode{m}:
       Logic.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
 
-# every name x: the other metrics hold just the last value printed
 def rr.oth_x(+m: String, +ts: List<&2, String>, +x: String) -> {AutoresearchEvents.ar_binds(ArS.others(rr.lk(Nil{}, ts), m), x) == AutoresearchEvents.ar_others(m, x, ts) : List<&2, ArD.Dec>}:
   +K = rr.lk(Nil{}, ts)
   rr.oth(String.eq(m, x), m, x, K, ts, {==}, Equal.trans(List<&2, ArD.Dec>, AutoresearchEvents.ar_binds(K, x), rr.B(ts, x, Nil{}), AutoresearchEvents.ar_mlist(AutoresearchEvents.ar_last_value(ts, x, None{})), rr.bfold(ts, Nil{}, x), rr.bmlist(ts, x, None{})))
@@ -348,7 +306,6 @@ def rr.tup(+n: Nat, +g: Nat, +st: Maybe<&2, ArS.Status>, +desc: String, -a: Bool
   %eb : {(n, g, st, a, b, False{}, desc) == (n, g, st, a, _, False{}, desc) : Nat & Nat & Maybe<&2, ArS.Status> & Bool & Bool & Bool & String}
   {==}
 
-# the run ended (or not) as f says before e: its row
 def rr.fin(+s: ArS.St, +n: Nat, +ts: List<&2, String>, +mid: List<&2, ArS.Ev>, +e: ArS.Ev, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, +f: Maybe<&2, Bool>, ep: {ArM.ar_passed(f) == AutoresearchEvents.ar_mid_passed(mid) : Bool}, ef: {ArM.ar_ended(f) == AutoresearchEvents.ar_mid_finished(mid) : Bool}, ok: {ArP.step(rr.S(s, n, rr.lk(Nil{}, ts), f), e) == ArS.Took{s2, eff, stop} : ArS.Res}, ends: {AutoresearchEvents.ar_ends_run(e) == True{} : Bool}, er: {ArM.ar_runs(ArM.ar_after(ArP.step(s, ArS.Begin{n}), s)) == rr.R0(s) : List<&2, ArS.Row>}) -> rr.Goal(s, n, ts, mid, e, s2):
   +C = ArM.ar_cfg(s)
   +G = ArM.ar_seg(s)
@@ -363,7 +320,6 @@ def rr.fin(+s: ArS.St, +n: Nat, +ts: List<&2, String>, +mid: List<&2, ArS.Ev>, +
   +tup = rr.tup(n, G, AutoresearchEvents.ar_status_of(e), AutoresearchEvents.ar_desc_of(e), ArM.ar_passed(f), ArM.ar_ended(f), AutoresearchEvents.ar_mid_passed(mid), AutoresearchEvents.ar_mid_finished(mid), ep, ef)
   (row, e1, tup, rr.value(ts, Nil{}, m), x => rr.oth_x(m, ts, x))
 
-# what came between the output and e: nothing, or the end
 def rr.mid(+s: ArS.St, +n: Nat, +ts: List<&2, String>, mid: List<&2, ArS.Ev>, +e: ArS.Ev, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, fin: {AutoresearchEvents.ar_mid_ok(mid) == True{} : Bool}, ends: {AutoresearchEvents.ar_ends_run(e) == True{} : Bool}, er: {ArM.ar_runs(ArM.ar_after(ArP.step(s, ArS.Begin{n}), s)) == rr.R0(s) : List<&2, ArS.Row>}, ok: {ArP.step(ArM.ar_run.go(mid, rr.S(s, n, rr.lk(Nil{}, ts), None{})), e) == ArS.Took{s2, eff, stop} : ArS.Res}) -> rr.Goal(s, n, ts, mid, e, s2):
   match mid:
     case Nil{}:

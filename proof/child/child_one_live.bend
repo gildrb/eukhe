@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_one_live
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child
@@ -23,7 +21,6 @@ def pc.old_live(rest: List<&2, Ch.Sub>, +m: Nat, o: {LA.pc.Old(rest, m) == True{
             case Ch.Read{}:
               LLogicLogic.absurd({0n == Ch.live(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
 
-# one_live, report_once: only the newest submission may be live
 def pc.le1_live(f: Ch.Fate) -> {Nat.is_le(Nat.add(Ch.Fate.live(f), 0n), 1n) == True{} : Bool}:
   match f:
     case Ch.Queued{}:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_conn_refusal_closes
-#
-# PROOF: by cases on the socket and the event: a pass that refuses closes
-# (dcr.first_closes, dcr.later_closes); every other refusal closes by
-# computation; a closed socket answers `closed`, no refusal.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../laws/dash_conn.bend as DashConn

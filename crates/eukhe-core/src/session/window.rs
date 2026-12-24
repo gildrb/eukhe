@@ -13,7 +13,6 @@ use super::build_session_context;
 use super::SessionContext;
 
 const CHUNK_BYTES: usize = 64 * 1024;
-/// Actual source read ranges and sidecar bytes for this open.
 #[derive(Default, Clone, Debug)]
 pub struct WindowReadStats {
   pub jsonl_bytes: u64,
@@ -95,7 +94,6 @@ impl EntryKind {
 enum CustomKind {
   ProviderQuotaPark,
   ProviderQuotaResume,
-  /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`].
   AnthropicSubscriptionWarningShown,
   #[serde(other)]
   Other,
@@ -214,7 +212,6 @@ enum BlockKind {
   Other,
 }
 
-/// Whole-branch accounting older than the retained suffix.
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct WindowStats {
   pub total_messages: u64,
@@ -262,7 +259,6 @@ impl OlderPathUsage {
 }
 
 impl WindowStats {
-  /// Add one usage row, parsing it with the older-path usage rules.
   pub fn record_usage(&mut self, usage: &serde_json::Value) {
     self.add_spend(&OlderPathUsage::from_usage(usage));
   }
@@ -276,8 +272,6 @@ impl WindowStats {
   }
 }
 
-/// An active compacted window plus verified settings from its older ancestry.
-/// The underlying JSONL is never rewritten by this reader.
 pub struct WindowedSessionStore {
   path: PathBuf,
   entries: Vec<FileEntry>,
@@ -287,8 +281,6 @@ pub struct WindowedSessionStore {
   full: bool,
   snapshot: Snapshot,
   reads: WindowReadStats,
-  /// The retained typed rows and raw lines were handed to the owning [`super::manager::SessionManager`] ([`Self::take_retained`]): the window still folds appends into its snapshot stats and serves its settings/metadata lookups, but its transcript context is the
-  /// manager's `file_entries` — keeping a second resident copy of the retained bodies here measured as ~29.5MiB of wire-equivalent duplication on the 10MiB canonical fixture (worker-rss census, 2026-09-26), and every retained row is re-derivable from the JSONL file itself.
   detached: bool,
 }
 
@@ -308,8 +300,6 @@ impl WindowedSessionStore {
     if size == 0 {
       return Ok(None);
     }
-    // Appending to an unterminated row would merge two JSON records.
-    // Let the ordinary repair/rewrite path handle this file instead.
     file.seek(SeekFrom::End(-1))?;
     let mut last = [0];
     file.read_exact(&mut last)?;
@@ -450,8 +440,6 @@ impl WindowedSessionStore {
           model = Some((provider, name));
         }
       }
-      // Parse only retained bodies and sparse setting records from the
-      // older ancestry. Serde ignores old content without allocating it.
       let entry = if !window_done
         || (on_path
           && (meta.kind.is_setting()
@@ -603,7 +591,6 @@ impl WindowedSessionStore {
     if !snapshot.generation.valid(&reader.file, path)? {
       return Ok(None);
     }
-    // A disposable sidecar failure must never prevent opening the source.
     let _ = window_cache::save(path, &snapshot);
     Ok(Some(Self::from_retained(
       path,
@@ -684,15 +671,12 @@ impl WindowedSessionStore {
     raw_entries: Vec<String>,
     reads: WindowReadStats,
   ) -> Self {
-    // Prefix aggregates precede retained rows, so a newer retained
-    // attribution for the same assistant supersedes the prefix.
     apply_attributions(&mut entries, &snapshot.metadata);
     super::apply_child_usage_attributions(&mut entries);
     Self {
       path: path.to_owned(),
       entries,
       raw_entries,
-      // The public count describes the file at open, not live appends.
       message_count: snapshot.message_count,
       settings: SessionContext {
         messages: Vec::new(),
@@ -706,19 +690,14 @@ impl WindowedSessionStore {
       detached: false,
     }
   }
-  /// Move the retained raw JSONL rows out (the daemon's `SessionFile` build consumes them
-  /// once; holding both the raw lines and the parsed store doubles the load's resident peak).
   pub fn take_raw_entries(&mut self) -> Vec<String> {
     std::mem::take(&mut self.raw_entries)
   }
 
-  /// Move the retained metadata rows out (same single-consumer contract).
   pub fn take_metadata_entries(&mut self) -> Vec<String> {
     std::mem::take(&mut self.snapshot.metadata)
   }
 
-  /// Move the retained typed rows AND raw JSONL lines out for a one-copy adoption ([`super::manager::SessionManager::adopt_window`]): the manager owns the parsed trees from here on, and the raw lines drop (the JSONL file itself is the durable raw copy).
-  /// The window keeps its snapshot/settings/metadata state, so lookups and append-time stats stay exact; a detached window's transcript context comes from the owning manager's entries ([`Self::context`] asserts this).
   pub fn take_retained(&mut self) -> (Vec<FileEntry>, Vec<String>) {
     self.detached = true;
     (
@@ -727,27 +706,21 @@ impl WindowedSessionStore {
     )
   }
 
-  /// Whether [`Self::take_retained`] handed the bodies to the manager.
   #[must_use]
   pub fn retained_detached(&self) -> bool {
     self.detached
   }
 
-  /// Whether [`Self::ensure_full_history`] rehydrated the whole file.
   #[must_use]
   pub fn full_history(&self) -> bool {
     self.full
   }
 
-  /// Whether the open's walk retained every file row (no compaction boundary): the owning manager's entries — the retained trees the walk handed over
-  /// plus every append since — cover every persisted row, so a historical read over the file would rebuild a subset of what the manager already holds.
   #[must_use]
   pub fn retained_whole_file(&self) -> bool {
     self.snapshot.retained_whole_file
   }
 
-  /// The walk-resolved settings (the owning manager's context overlay
-  /// source while this window is attached).
   #[must_use]
   pub fn settings(&self) -> &SessionContext {
     &self.settings
@@ -765,8 +738,6 @@ impl WindowedSessionStore {
   pub fn compaction_count(&self) -> usize {
     self.snapshot.compaction_count
   }
-  /// Whether the active branch already carries the Anthropic subscription warning's shown marker (the
-  /// once-per-session-lifecycle gate's hydrated read; [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`]).
   #[must_use]
   pub fn anthropic_warning_shown(&self) -> bool {
     self.snapshot.anthropic_warning_shown
@@ -779,10 +750,8 @@ impl WindowedSessionStore {
   pub fn has_service_tier(&self) -> bool {
     self.snapshot.tier_present
   }
-  /// Fold a newly persisted linear entry without hydrating historical bodies.
   pub fn append_entry(&mut self, entry: FileEntry) {
     if self.detached {
-      // The manager folds its own copy after take_retained.
       self.record_append(&entry);
       return;
     }
@@ -812,21 +781,16 @@ impl WindowedSessionStore {
     }
   }
 
-  /// Retained file-order entries, including the original header.
   #[must_use]
   pub fn entries(&self) -> &[FileEntry] {
     &self.entries
   }
 
-  /// Original retained JSONL records, excluding the header. Preserves wire
-  /// fields and map order for consumers with a separate raw entry type.
   #[must_use]
   pub fn raw_entries(&self) -> &[String] {
     &self.raw_entries
   }
 
-  /// Older non-message records, in file order, for persisted metadata
-  /// consumers. These are not a complete ancestor chain.
   #[must_use]
   pub fn metadata_entries(&self) -> &[String] {
     &self.snapshot.metadata
@@ -863,14 +827,11 @@ impl WindowedSessionStore {
     self.full
   }
 
-  /// The model in effect at the retained-window boundary (the newest `model_change` in the discarded prefix): the per-model usage fold seeds its timeline with this — retained summarizer rows before the branch's first in-window `model_change` billed on it.
-  /// `None` on a full-history load or a prefix without `model_change` rows.
   #[must_use]
   pub fn boundary_model(&self) -> Option<&(String, String)> {
     self.snapshot.boundary_model.as_ref()
   }
 
-  /// Model context with settings resolved across the entire active ancestry.
   /// # Panics
   #[must_use]
   pub fn context(&self) -> SessionContext {
@@ -881,7 +842,6 @@ impl WindowedSessionStore {
     super::context_for(&self.entries, Some(self.leaf_id()), Some(self))
   }
 
-  /// Hydrate off the async executor; I/O and task failures reach the caller. This store is read-only: disk appends are included, while the selected leaf remains pinned. Mutable stores must merge their own pending rows rather than replacing their state with this snapshot.
   /// # Errors
   pub async fn ensure_full_history(&mut self) -> anyhow::Result<()> {
     if self.full {
@@ -889,8 +849,6 @@ impl WindowedSessionStore {
     }
     self.entries = super::read_history(self.path.clone()).await?;
     self.full = true;
-    // Re-hydrated bodies re-arm the retained copies this constructor
-    // reloaded (and with them `context()`), exactly like a fresh walk.
     self.detached = false;
     Ok(())
   }

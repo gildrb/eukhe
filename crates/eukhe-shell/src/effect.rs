@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
-/// Commands that only read files or shell state, with the options
-/// [`classify`] checks first.
 const READ: &[&str] = &[
   ":",
   "[",
@@ -67,13 +65,11 @@ const READ: &[&str] = &[
   "yes",
 ];
 
-/// Commands that change files.
 const WRITE: &[&str] = &[
   "chgrp", "chmod", "chown", "cp", "dd", "install", "ln", "mkdir", "mktemp", "mv", "rm", "rmdir",
   "shred", "tee", "touch", "truncate", "unlink",
 ];
 
-/// Commands that talk to the network.
 const NET: &[&str] = &[
   "aria2c",
   "curl",
@@ -100,12 +96,6 @@ const NET: &[&str] = &[
   "wget",
 ];
 
-/// The leading `git` arguments for a working tree the user may not trust
-/// (a session cwd, a snapshot or gate target, a `bash` step): with them a
-/// repository's own configuration cannot run a program through the
-/// filesystem monitor, a hook, a pager, a signature check or a fetch of
-/// missing objects. eukhe's own read-only probes use them, and the shell
-/// runs every `git` step that is not `Exec` with them.
 pub const GIT_UNTRUSTED_REPO_ARGS: [&str; 11] = [
   "-c",
   "core.fsmonitor=false",
@@ -120,8 +110,6 @@ pub const GIT_UNTRUSTED_REPO_ARGS: [&str; 11] = [
   "--no-pager",
 ];
 
-/// Whether any word of `args` gives the option `name`: the long one by
-/// any abbreviation, the short letter as one of a cluster.
 fn has_long(args: &[String], name: &str) -> bool {
   args.iter().any(|arg| long(arg, name))
 }
@@ -130,17 +118,12 @@ fn has_short(args: &[String], letter: char) -> bool {
   args.iter().any(|arg| short(arg, letter))
 }
 
-/// Options that give their value: the short letters and the long names
-/// the classifier and the path collector must scan the same way, and
-/// [`Valued::words`] the same options as the whole words
-/// [`operand_words`] skips.
 pub(crate) struct Valued {
   short: &'static str,
   long: &'static [&'static str],
   words: &'static [&'static str],
 }
 
-/// `uniq`: every option whose value may be the next word, as one word.
 const UNIQ: Valued = Valued {
   short: "",
   long: &[],
@@ -154,7 +137,6 @@ const UNIQ: Valued = Valued {
   ],
 };
 
-/// `xxd`: same, in its own spellings.
 const XXD: Valued = Valued {
   short: "cglno s",
   long: &[],
@@ -174,15 +156,12 @@ const XXD: Valued = Valued {
   ],
 };
 
-/// `cp`, `mv`, `install`: where the transfer writes.
 const TRANSFER: Valued = Valued {
   short: "tS",
   long: &["target-directory", "suffix"],
   words: &["-t", "--target-directory", "-S", "--suffix"],
 };
 
-/// `install` with its mode and owner: the target directory aside, the
-/// value of `-m`/`--mode`, `-o`/`--owner` and `-g`/`--group` names no file.
 const INSTALL: Valued = Valued {
   short: "tmogS",
   long: &["target-directory", "mode", "owner", "group", "suffix"],
@@ -200,21 +179,18 @@ const INSTALL: Valued = Valued {
   ],
 };
 
-/// `sort -o`: the output file.
 const SORT_OUTPUT: Valued = Valued {
   short: "o",
   long: &["output"],
   words: &["-o", "--output"],
 };
 
-/// `less -o`/`-O`/`--log-file`/`--LOG-FILE`: the log file.
 const LESS_LOG: Valued = Valued {
   short: "oO",
   long: &["log-file", "LOG-FILE"],
   words: &["-o", "-O", "--log-file", "--LOG-FILE"],
 };
 
-/// `curl`'s file writes.
 const CURL_WRITE: Valued = Valued {
   short: "oODcK",
   long: &[
@@ -244,7 +220,6 @@ const CURL_WRITE: Valued = Valued {
   ],
 };
 
-/// `wget`'s file writes.
 const WGET_WRITE: Valued = Valued {
   short: "O",
   long: &["output-document", "output-file"],
@@ -261,11 +236,6 @@ const FIND_VALUE: Valued = Valued {
   ],
 };
 
-/// One decision per command the collector walks: the option whose value
-/// names a file (the short letters, the long names it matches, and the
-/// whole words [`operand_words`] skips). `chmod` keeps its `--reference`
-/// check in `targets`; the table holds the option so the check reads the
-/// same option grammar as everything else.
 const CHMOD_REFERENCE: Valued = Valued {
   short: "",
   long: &["reference"],
@@ -374,7 +344,6 @@ const COLLECTED: &[(&str, Valued)] = &[
   ),
 ];
 
-/// The valued options of `name`, when the table knows the command.
 fn collected(name: &str) -> Option<&'static Valued> {
   COLLECTED
     .iter()
@@ -382,15 +351,12 @@ fn collected(name: &str) -> Option<&'static Valued> {
     .map(|(_, valued)| valued)
 }
 
-/// An attached long value may be empty (`--name=`); only an absent `=`
-/// consumes the next word.
 fn long_value<'a>(arg: &'a str, rest: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
   arg
     .split_once('=')
     .map_or_else(|| rest.next(), |(_, value)| Some(value))
 }
 
-/// A short option consumes the remainder of its cluster or the next word.
 fn short_value<'a>(tail: &'a str, rest: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
   if tail.is_empty() {
     rest.next()
@@ -399,10 +365,6 @@ fn short_value<'a>(tail: &'a str, rest: &mut impl Iterator<Item = &'a str>) -> O
   }
 }
 
-/// The values the valued options of `valued` give in `args`: the word
-/// after the long or short option when its value is the next word, the
-/// attached value of a long `--name=VALUE` and of a short `-oVALUE`.
-/// `--` ends the options.
 fn option_values<'a>(args: &'a [String], valued: &'a Valued) -> impl Iterator<Item = &'a str> {
   let mut rest = args
     .iter()
@@ -424,8 +386,6 @@ fn option_values<'a>(args: &'a [String], valued: &'a Valued) -> impl Iterator<It
   })
 }
 
-/// Whether `arg` is the long option `--name` (with or without `=VALUE`)
-/// or an abbreviation of it: GNU `getopt_long` takes any prefix.
 fn long(arg: &str, name: &str) -> bool {
   arg
     .strip_prefix("--")
@@ -433,27 +393,16 @@ fn long(arg: &str, name: &str) -> bool {
     .is_some_and(|given| !given.is_empty() && name.starts_with(given))
 }
 
-/// Whether `arg` is a cluster of short options (`-abc`) that holds
-/// `letter`. An attached value that holds it counts too: the check errs
-/// to the stronger effect.
 fn short(arg: &str, letter: char) -> bool {
   arg
     .strip_prefix('-')
     .is_some_and(|flags| !flags.starts_with('-') && flags.contains(letter))
 }
 
-/// The number of operands in `args`: the words that are not options (`-`
-/// is one), and every word after `--`. The word after an option in
-/// `valued` is its value. Any other value (attached, abbreviated, of an
-/// option not in `valued`) counts as an operand: the count is never lower
-/// than the command's.
 fn operands(args: &[String], valued: &[&str]) -> usize {
   operand_words(args, valued).count()
 }
 
-/// The output file of a command that writes its second operand (`uniq`,
-/// `xxd`), with the options whose value is the next word; `-` names the
-/// standard output, which its caller decides. A step with one writes.
 pub(crate) fn output_operand<'a>(args: &'a [String], valued: &'a Valued) -> Option<&'a str> {
   operand_words(args, valued.words).nth(1)
 }
@@ -474,10 +423,6 @@ fn operand_words<'a>(args: &'a [String], valued: &'a [&'a str]) -> impl Iterator
   })
 }
 
-/// Collect a step's output paths from its original arguments, then classify
-/// the step (no words: only assignments or redirections, which change
-/// shell state). A `git` step that is not `Exec` is rewritten in place
-/// ([`git::classify`]).
 pub(crate) fn classify(
   cwd: &Path,
   outputs: &mut Vec<PathBuf>,
@@ -534,7 +479,6 @@ pub(crate) fn classify(
     }
     "sort" if has_long(args, "compress-program") => exec,
     "sort" if has_short(args, 'o') || has_long(args, "output") => write,
-    // A second operand is the output file.
     "uniq" if output_operand(args, &UNIQ).is_some() => write,
     "xxd" if output_operand(args, &XXD).is_some() => write,
     "less"
@@ -546,8 +490,6 @@ pub(crate) fn classify(
     }
     "less" if option_values(args, &LESS_LOG).next().is_some() => write,
     "file" if has_short(args, 'C') || has_long(args, "compile") => write,
-    // curl writes a file with these options (a config file may name
-    // one too); wget writes the file it fetches.
     "curl" if option_values(args, &CURL_WRITE).next().is_some() => net.union(write),
     "wget" => net.union(write),
     name if READ.contains(&name) => read,
@@ -557,40 +499,23 @@ pub(crate) fn classify(
   }
 }
 
-/// The commands that read the working directory when they name no path
-/// of their own, with the options whose value may be the next word (the
-/// short letters, the long names) and the options that give the pattern
-/// (so that no operand is one). Each lists (`ls`, `du`, `git ls-files`)
-/// or searches (`rg`, `grep -r`, `git grep`) the directory; `find` has
-/// its own form. Every other command of the table reads only what it
-/// names, or its input; a command the table does not know is `Exec`.
 struct Walker {
   short: &'static str,
   long: &'static [&'static str],
   patterns: Patterns,
 }
 
-/// Whether the first operand of a [`Walker`] is a pattern, not a path.
 enum Patterns {
-  /// Every operand is a path.
   Paths,
-  /// The first operand is the pattern, unless [`PATTERN_SHORT`] or
-  /// [`PATTERN_LONG`] gives it (or `files` asks for the list of files).
   First { files: Option<&'static str> },
 }
 
-/// The options that give a grep-family command its pattern instead of
-/// taking one as an operand: `-e PATTERN`, `-f FILE`.
 const PATTERN_SHORT: &str = "ef";
 const PATTERN_LONG: &[&str] = &["regexp", "file"];
 
-/// The operands of a [`Walker`] command.
 struct Operands {
-  /// Before `--`.
   before: usize,
-  /// After `--`.
   after: usize,
-  /// An option gave the pattern.
   pattern_given: bool,
 }
 
@@ -719,9 +644,6 @@ const GIT_LS_FILES: Walker = Walker {
   patterns: Patterns::Paths,
 };
 
-/// The operands of `args` (as [`Operands`]). An option of `walker` whose
-/// value may be the next word takes it (a long one by any abbreviation:
-/// the count errs low, to a read of the working directory).
 fn walk_operands(walker: &Walker, args: &[String]) -> Operands {
   let (pattern_short, pattern_long, files) = match &walker.patterns {
     Patterns::Paths => ("", &[][..], None),
@@ -761,11 +683,6 @@ fn walk_operands(walker: &Walker, args: &[String]) -> Operands {
   operands
 }
 
-/// Whether the command of `words` is an `ls` that lists one directory
-/// level (`-R`/`--recursive` absent): it names the entries it lists and
-/// reads nothing below them, so a secret under a named directory is no
-/// read of the step. Every other command, and a recursive `ls`, is not
-/// a shallow list.
 pub(crate) fn shallow_list(words: &[String]) -> bool {
   match words.split_first() {
     Some((program, args)) if program == "ls" => !args
@@ -775,11 +692,6 @@ pub(crate) fn shallow_list(words: &[String]) -> bool {
   }
 }
 
-/// Whether the command of `words` reads the working directory because it
-/// names no path of its own (the [`Walker`] commands; `find` with no
-/// starting point; `git` without `-C`, whose directory is a word it
-/// names). A pattern operand is no path; before `--`, an operand of `git
-/// grep` may be a revision, whose whole tree it searches.
 pub(crate) fn reads_cwd(words: &[String]) -> bool {
   let Some((program, args)) = words.split_first() else {
     return false;
@@ -801,8 +713,6 @@ pub(crate) fn reads_cwd(words: &[String]) -> bool {
       (&GREP, args)
     }
     "find" => {
-      // `find [-H] [-L] [-P] [-D opts] [-Olevel] [starting-point...]
-      // [expression]`: no starting point is `.`.
       let mut rest = args.iter().peekable();
       while let Some(arg) = rest
         .next_if(|arg| matches!(arg.as_str(), "-H" | "-L" | "-P" | "-D") || arg.starts_with("-O"))
@@ -846,13 +756,11 @@ mod tests {
   use super::*;
   use ShellEffect::{Exec, Net, Read, Write};
 
-  /// One step: its assignments and its words.
   type Case = (
     &'static [(&'static str, &'static str)],
     &'static [&'static str],
   );
 
-  /// The effects of each step.
   fn effects(cases: &[Case]) -> Vec<ShellEffects> {
     cases
       .iter()
@@ -870,7 +778,6 @@ mod tests {
       .collect()
   }
 
-  /// The sets of `expected`.
   fn sets(expected: &[&[ShellEffect]]) -> Vec<ShellEffects> {
     expected
       .iter()
@@ -963,29 +870,21 @@ mod tests {
     );
   }
 
-  /// Regression (audit H3): `git status`, `diff`, `show` and the like
-  /// were `Read`, and every other subcommand `Write`, while a
-  /// repository's configuration (fsmonitor, hooks, filters, diff and
-  /// textconv drivers, signature programs, ssh commands) can make them
-  /// run a program.
   #[test]
   fn a_git_step_that_can_run_a_repository_program_is_exec() {
     let cases: &[Case] = &[
-      // Work-tree hashing runs the clean filters.
       (&[], &["git", "-C", "repo", "status"]),
       (&[], &["git", "diff"]),
       (&[], &["git", "blame", "f"]),
       (&[], &["git", "add", "f"]),
       (&[], &["git", "describe", "--dirty"]),
       (&[], &["git", "ls-files", "-m"]),
-      // Hooks, editors, commands.
       (&[], &["git", "commit", "-m", "x"]),
       (&[], &["git", "bisect", "run", "make"]),
       (&[], &["git", "rebase", "-x", "make", "main"]),
       (&[], &["git", "config", "core.pager", "x"]),
       (&[], &["git", "st"]),
       (&[], &["git", "branch", "--edit-description"]),
-      // Drivers and signature programs.
       (&[], &["git", "log", "-p", "--textconv"]),
       (&[], &["git", "show", "--ext-diff"]),
       (&[], &["git", "cat-file", "--filters", "HEAD:f"]),
@@ -993,7 +892,6 @@ mod tests {
       (&[], &["git", "log", "--format=%h %G?"]),
       (&[], &["git", "log", "--pretty=mine"]),
       (&[], &["git", "for-each-ref", "--format=%(signature)"]),
-      // Configuration or a program before the subcommand.
       (&[], &["git", "-c", "core.fsmonitor=./x", "status"]),
       (&[], &["git", "-c", "diff.external=./x", "diff"]),
       (&[], &["git", "--config-env=core.sshCommand=X", "log"]),
@@ -1002,10 +900,8 @@ mod tests {
       (&[], &["git", "-p", "log"]),
       (&[], &["git", "grep", "-O", "x"]),
       (&[], &["git", "grep", "--open-files-in-pager=./x", "x"]),
-      // A remote transport.
       (&[], &["git", "push"]),
       (&[], &["git", "ls-remote", "origin"]),
-      // Reads of objects and refs, writes of refs.
       (&[], &["git", "--no-pager", "log", "--oneline"]),
       (
         &[],
@@ -1072,9 +968,6 @@ mod tests {
     );
   }
 
-  /// A `git` step that is not `Exec` runs with the untrusted-repository
-  /// arguments (and a diffing one without external diff and textconv
-  /// drivers); an `Exec` one runs as written.
   #[test]
   fn a_git_step_that_is_not_exec_runs_with_the_untrusted_repository_arguments() {
     let rewritten: Vec<Vec<String>> = [
@@ -1109,12 +1002,10 @@ mod tests {
   #[test]
   fn reading_commands_with_options_that_run_or_write_are_not_read() {
     let cases: &[Case] = &[
-      // rg: a preprocessor or a hostname program.
       (&[], &["rg", "--pre=./x", "y"]),
       (&[], &["rg", "--pre-glob", "*", "y"]),
       (&[], &["rg", "--hostname-bin=./x", "y"]),
       (&[], &["rg", "-n", "y"]),
-      // sort: a compressor or an output file.
       (&[], &["sort", "--compress-program=./x", "f"]),
       (&[], &["sort", "--compress=./x", "f"]),
       (&[], &["sort", "-o", "out", "f"]),
@@ -1122,22 +1013,17 @@ mod tests {
       (&[], &["sort", "--output=out", "f"]),
       (&[], &["sort", "--out", "out", "f"]),
       (&[], &["sort", "-n", "f"]),
-      // uniq and xxd: a second operand is the output file.
       (&[], &["uniq", "in", "out"]),
       (&[], &["uniq", "-", "out"]),
       (&[], &["uniq", "-f", "2", "in"]),
       (&[], &["xxd", "-r", "in", "out"]),
       (&[], &["xxd", "in", "out"]),
       (&[], &["xxd", "-l", "64", "in"]),
-      // find: every file-writing action.
       (&[], &["find", ".", "-fprint0", "out"]),
-      // tree is not in the table.
       (&[], &["tree", "-o", "out"]),
-      // less: a log file or a shell command.
       (&[], &["less", "-o", "out", "f"]),
       (&[], &["less", "--LOG-FILE=out", "f"]),
       (&[], &["less", "+!x", "f"]),
-      // file: a compiled magic file.
       (&[], &["file", "-C", "-m", "m"]),
     ];
     assert_eq!(
@@ -1173,7 +1059,6 @@ mod tests {
   #[test]
   fn only_known_safe_sed_scripts_are_read() {
     let cases: &[Case] = &[
-      // Read: print, delete, quit, substitute, transliterate.
       (&[], &["sed", "-n", "1,5p", "f"]),
       (&[], &["sed", "-n", "$p", "f"]),
       (&[], &["sed", "-n", "/a\\/b/p", "f"]),
@@ -1182,7 +1067,6 @@ mod tests {
       (&[], &["sed", "--expression=y/ab/cd/", "f"]),
       (&[], &["sed", "-ne", "/x/{p;q}", "f"]),
       (&[], &["sed", "1!d; s/x/y/; $=", "f"]),
-      // Exec: a command or a flag that runs a program or writes.
       (&[], &["sed", "s/x/y/e", "f"]),
       (&[], &["sed", "1e date", "f"]),
       (&[], &["sed", "-n", "w out", "f"]),
@@ -1194,10 +1078,8 @@ mod tests {
       (&[], &["sed", "s/x/y/", "-f", "script", "f"]),
       (&[], &["sed", "-nf", "script", "f"]),
       (&[], &["sed", "s/x/y", "f"]),
-      // Write: in place, with a safe script.
       (&[], &["sed", "-i.bak", "s/a/b/", "f"]),
       (&[], &["sed", "--in-place", "s/a/b/", "f"]),
-      // Exec over Write: in place, with a script that runs.
       (&[], &["sed", "-i", "s/a/b/e", "f"]),
     ];
     let mut expected: Vec<&[ShellEffect]> = vec![&[Read]; 8];
@@ -1209,7 +1091,6 @@ mod tests {
   #[test]
   fn a_command_reads_the_working_directory_only_when_it_names_no_path() {
     let cases: &[&[&str]] = &[
-      // Reads it: lists, walks or searches it.
       &["ls"],
       &["ls", "-la", "-w", "80"],
       &["du", "-sh"],
@@ -1225,7 +1106,6 @@ mod tests {
       &["git", "grep", "x"],
       &["git", "grep", "x", "HEAD"],
       &["git", "--no-pager", "ls-files"],
-      // Reads only what it names, or its input.
       &["ls", "src"],
       &["ls", "-w", "80", "src"],
       &["ls", "--", "-weird"],

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW crown_tree_is_spec
-#
-# PROOF: the code's bounds and view are the spec's (base/step.bend
-# ac_step.bounds_eq, base/view.bend ac_view.view_eq); taken, the code's
-# shift down is the spec's unview (ac_view.unview_eq) and its sweep the
-# spec's (ac_step.sweep_eq).
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

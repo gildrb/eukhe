@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW rebase_ambiguous_refused
-#
-# PROOF: the rule is the spec's (rr.refines); the edit is valid and
-# the head differs, so the edit tries its contexts: at each the head holds
-# two copies or more, so the step goes on (ra.step, ra.win), and past the
-# last context the edit is Ambiguous (ra.go, by induction on the fuel).
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec

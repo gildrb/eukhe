@@ -1,57 +1,39 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry};
 
-/// Why a paste cannot complete the login.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fail {
-  /// The input carries no authorization code.
   MissingCode,
-  /// The echoed state is not the login's.
   StateMismatch,
-  /// The authorization server answered an OAuth error (`error=`).
   Provider {
     error: String,
     description: Option<String>,
   },
 }
 
-/// A paste's code and the state it echoes (none when it carries none).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pasted {
   pub code: String,
   pub state: Option<String>,
 }
 
-/// The question tags of the entry.
 const CLEAN: u32 = 0;
 const PARSE: u32 = 1;
 const VERIFY: u32 = 2;
 const TEXT: u32 = 3;
 const NOTICE: u32 = 4;
 
-/// One pasted token as typed: whitespace and zero-width chars dropped
-/// anywhere, then wrapping quotes, backticks or angle brackets trimmed.
 #[must_use]
 pub fn clean(text: &str) -> String {
   Entry::RedirectInput.evaluate(Writer::new().tag(CLEAN).str(text), crate::wire::read_string)
 }
 
-/// The code and state of a pasted callback address, query string,
-/// `code#state` pair or bare code.
-///
 /// # Errors
-///
-/// No code ([`Fail::MissingCode`]) or an OAuth error ([`Fail::Provider`]).
 pub fn parse(text: &str) -> Result<Pasted, Fail> {
   Entry::RedirectInput.evaluate(Writer::new().tag(PARSE).str(text), read_answer)
 }
 
-/// A paste's state checked against the login's own: a paste without one
-/// takes the login's.
-///
 /// # Errors
-///
-/// [`Fail::StateMismatch`] when the paste echoes another state.
 pub fn verify(code: &str, state: Option<&str>, expected: &str) -> Result<(String, String), Fail> {
   let mut writer = Writer::new();
   writer.tag(VERIFY).str(code);
@@ -64,7 +46,6 @@ pub fn verify(code: &str, state: Option<&str>, expected: &str) -> Result<(String
   Ok((code, state))
 }
 
-/// The user-facing text of a failure.
 #[must_use]
 pub fn text(fail: &Fail) -> String {
   let mut writer = Writer::new();
@@ -80,8 +61,6 @@ pub fn text(fail: &Fail) -> String {
   Entry::RedirectInput.evaluate(&mut writer, crate::wire::read_string)
 }
 
-/// The notice of a failed token exchange: the reason, then the two ways
-/// forward.
 #[must_use]
 pub fn notice(error: &str) -> String {
   Entry::RedirectInput.evaluate(
@@ -100,7 +79,6 @@ fn read_answer(reader: &mut Reader<'_>) -> Result<Result<Pasted, Fail>, WireErro
     Err(match reader.tag_of(3, "a paste failure")? {
       0 => Fail::MissingCode,
       1 => Fail::StateMismatch,
-      // `tag_of` answers a tag below 3: this is 2.
       _ => Fail::Provider {
         error: reader.str()?.to_string(),
         description: crate::wire::read_optional_string(reader)?,
@@ -113,8 +91,6 @@ fn read_answer(reader: &mut Reader<'_>) -> Result<Result<Pasted, Fail>, WireErro
 mod tests {
   use super::*;
 
-  /// The answers come from the compiled core: a wrapped address with a
-  /// percent-encoded code, an OAuth error, the state check and a notice.
   #[test]
   fn the_core_reads_a_pasted_redirect() {
     assert_eq!(

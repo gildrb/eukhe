@@ -9,7 +9,6 @@ use crate::element::{self, Tick};
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
 
-/// The result details an edit card reads: the per-file diffs.
 pub(super) const EDIT_DETAIL_KEYS: &[&str] = &["files"];
 
 #[must_use]
@@ -41,8 +40,6 @@ pub fn render(
   element::render(&column, theme, width, Tick(frame))
 }
 
-/// The one-row summary (the whole card at the default detail). An edit
-/// with a diff counts its rows; one without counts its patch's.
 fn summary_row<'a>(
   card: &'a ToolCallCard,
   output: &str,
@@ -77,11 +74,6 @@ fn summary_row<'a>(
   }
 }
 
-/// The argument summary and the argument-derived result parts of one call:
-/// `read` its path (selector included); `edit` the patched path(s) and the
-/// `+N -M` row counts; `write` its path and the content's size; `grep` the
-/// pattern and the path; `glob` the path; any other tool its first string
-/// argument, else its `i` intent.
 fn call_summary(
   name: &str,
   args: &Value,
@@ -130,9 +122,6 @@ fn call_summary(
   }
 }
 
-/// A hashline patch's summary: the distinct `[PATH#TAG]` headers' paths
-/// (` ; `-joined), and `+N` added rows (the `+` body lines) with `-M`
-/// removed rows (the `CUT N.=M` / `PUT N.=M:` ranges; `-M` only when any).
 fn edit_summary(input: &str, diff: Option<&EditDiff<'_>>) -> (String, Vec<(String, ThemeColor)>) {
   let mut paths: Vec<&str> = Vec::new();
   let mut added = 0usize;
@@ -155,7 +144,6 @@ fn edit_summary(input: &str, diff: Option<&EditDiff<'_>>) -> (String, Vec<(Strin
   )
 }
 
-/// `+N -M` (`-M` only when any).
 fn row_counts(added: usize, removed: usize) -> String {
   if removed > 0 {
     format!("+{added} -{removed}")
@@ -164,14 +152,12 @@ fn row_counts(added: usize, removed: usize) -> String {
   }
 }
 
-/// The path of a `[PATH#TAG]` patch header line.
 fn patch_header_path(line: &str) -> Option<&str> {
   let inner = line.strip_prefix('[')?.strip_suffix(']')?;
   let (path, _tag) = inner.rsplit_once('#')?;
   (!path.is_empty()).then_some(path)
 }
 
-/// The rows a `CUT N.=M` / `CUT N` / `PUT N.=M:` op removes.
 fn replaced_range_rows(line: &str) -> Option<usize> {
   let rest = line
     .strip_prefix("CUT ")
@@ -315,8 +301,6 @@ mod tests {
         "{detail:?}"
       );
     }
-    // `all` adds the arguments and the output around the diff, which
-    // stays where it always is: right under the summary.
     let all = flat(&render(&card, 0, Detail::All, &theme(), 100, true));
     assert_eq!(all[0], "   ok edit  src/hello.rs - +1 -1 - 3ms");
     assert_eq!(all[1], "       1   fn greet() {");
@@ -352,8 +336,6 @@ mod tests {
     }
   }
 
-  /// A long diff renders whole at every detail level: the change is
-  /// never behind the tool output's expansion.
   #[test]
   fn a_long_diff_renders_whole_at_every_level() {
     let diff: Vec<String> = (1..=30).map(|n| format!("+{n}|line {n}")).collect();
@@ -488,8 +470,6 @@ mod tests {
   fn hidden_image_blocks_fall_back_to_placeholder_text() {
     let card = image_card();
     let rows = flat(&render(&card, 0, Detail::All, &theme(), 120, false));
-    // TS renders the hidden-image text without dimensions
-    // (includeImageDimensions: false in the interactive transcript).
     assert!(
       rows.iter().any(|r| r.contains("[Image: [image/png]]")),
       "got: {rows:?}"
@@ -509,9 +489,6 @@ mod tests {
     assert!(!rows.iter().any(|r| r.contains("[image/png")));
   }
 
-  /// At the default detail the one-row card still carries its images:
-  /// the metadata row per shown image, the `[Image: mime]` row per
-  /// hidden one (never both forms, never the folded text output).
   #[test]
   fn the_collapsed_card_keeps_its_image_rows() {
     let card = image_card();

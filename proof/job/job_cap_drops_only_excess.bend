@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW job_cap_drops_only_excess
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
@@ -16,7 +14,6 @@ def pj.le_addl(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(Nat.add(n, p), m) == True{
     case 1n+np 1n+mp:
       pj.le_addl(np, p, mp, h)
 
-# the room left under the cap shrinks by the output that fits
 def pj.fit_room(+c: Nat, +k: Nat, +n: Nat, +p: Nat, h: {Nat.is_le(Nat.add(n, p), Nat.sub(c, k)) == True{} : Bool}) -> {Nat.is_le(p, Nat.sub(c, Nat.add(k, n))) == True{} : Bool}:
   %LA.pj.sub_sub(c, k, n) : {Nat.is_le(p, _) == True{} : Bool}
   LA.pj.le_sub(n, p, Nat.sub(c, k), h)
@@ -25,7 +22,6 @@ def pj.room0(+c: Nat, -es: List<&2, Jb.JEv>, fits: {Nat.is_le(Jb.produced(es), c
   %LNat.pj.sub_zero(c) : {Nat.is_le(Jb.produced(es), _) == True{} : Bool}
   fits
 
-# output that fits the room left under the cap drops nothing
 def pj.fit(es: List<&2, Jb.JEv>, +c: Nat, +k: Nat, +h: {Nat.is_le(Jb.produced(es), Nat.sub(c, k)) == True{} : Bool}) -> {Jb.J.dropped(Jb.go(es, Some{c}, Jb.Live{k, 0n})) == 0n : Nat}:
   match es:
     case Nil{}:

@@ -40,9 +40,6 @@ fn json(text: &str) -> JsonValue {
   JsonValue::parse(text).expect("valid JSON literal")
 }
 
-/// TS `expect(actual).toEqual(expected)` inside a task handler: a mismatch
-/// fails the task, whose outcome the test asserts, instead of panicking on
-/// the scheduler.
 fn expect_eq<T: PartialEq + Debug>(actual: &T, expected: &T, what: &str) -> SessionResult<()> {
   if actual == expected {
     Ok(())
@@ -67,9 +64,6 @@ fn message(model: impl Into<Message>) -> EntryDraft {
   }
 }
 
-/// `MemoryStorage` that counts scanned entry rows (TS `countingSetup`'s
-/// `Proxy`). When `hold` is set, the next range scan waits for it; bounds
-/// probes (one row, on the Session line) do not.
 struct Counting {
   inner: MemoryStorage,
   rows: AtomicUsize,
@@ -111,7 +105,6 @@ impl crate::storage::intercept::Intercept for Counting {
   }
 }
 
-/// Options of [`counting_setup`] (TS `{ settings, now }`).
 #[derive(Default)]
 struct CountingOptions {
   settings: Option<HarnessSettings>,
@@ -131,7 +124,6 @@ impl CountingSetup {
     add_task(&self.registry, task, None).expect("install the test task");
   }
 
-  /// `harness.commit((tx) => tx.createTask(task, input, { ownership: { kind: "conversation" }, conversationId: root.id }))`.
   async fn create<S: crate::tasks::TaskValue>(
     &self,
     task: &Task<JsonValue, S, (), ()>,
@@ -162,8 +154,6 @@ impl CountingSetup {
       .expect("create the task")
   }
 
-  /// Create a task, wait for it to complete, and wait for the
-  /// conversation to be idle.
   async fn run<S: crate::tasks::TaskValue>(&self, task: &Task<JsonValue, S, (), ()>, input: &str) {
     let id = self.create(task, input).await;
     assert_eq!(
@@ -179,8 +169,6 @@ impl CountingSetup {
   }
 }
 
-/// A Harness over `MemoryStorage` that counts scanned entry rows, with a
-/// 21-entry root transcript.
 async fn counting_setup(options: CountingOptions) -> CountingSetup {
   let storage = Arc::new(Counting {
     inner: MemoryStorage::new(),
@@ -240,7 +228,6 @@ async fn counting_setup(options: CountingOptions) -> CountingSetup {
   }
 }
 
-/// Checkpoint of a one-phase task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 enum Run {
@@ -250,14 +237,12 @@ enum Run {
 type RunTask = Task<JsonValue, Run, (), ()>;
 type RunRuntime = TaskRuntime<JsonValue, Run, (), ()>;
 
-/// TS `DONE`.
 fn done() -> TaskOutcome {
   TaskOutcome::Completed {
     result: JsonValue::Null,
   }
 }
 
-/// TS `ABORTED` as a next state.
 fn aborted<S, R>() -> NextTaskState<S, R> {
   NextTaskState::Terminal {
     outcome: TaskOutcome::Aborted {
@@ -267,7 +252,6 @@ fn aborted<S, R>() -> NextTaskState<S, R> {
   }
 }
 
-/// Commit `DONE`.
 fn complete<I, S, R>(
   runtime: &TaskRuntime<I, S, (), R>,
   cx: &Context,
@@ -280,7 +264,6 @@ where
   runtime.commit(|_, _| async { Ok(Some(completed(()))) }, cx)
 }
 
-/// A one-phase task named `name` whose abort handler commits `ABORTED`.
 fn one_run<F, Fut>(name: &str, run: F) -> RunTask
 where
   F: Fn(JsonValue, RunRuntime, Context) -> Fut + Send + Sync + 'static,
@@ -301,8 +284,6 @@ where
   )
 }
 
-/// TS `probeTask(read)`: reads its conversation's context once, named by
-/// its input; `read` gets the name and the read to run.
 fn probe_task<F, Fut>(read: F) -> RunTask
 where
   F: Fn(String, BoxFuture<'static, SessionResult<ContextView>>, Context) -> Fut
@@ -323,7 +304,6 @@ where
   })
 }
 
-/// Rows per probe name.
 type Rows = Arc<Mutex<BTreeMap<String, usize>>>;
 
 fn rows_of(pairs: &[(&str, usize)]) -> BTreeMap<String, usize> {
@@ -333,7 +313,6 @@ fn rows_of(pairs: &[(&str, usize)]) -> BTreeMap<String, usize> {
     .collect()
 }
 
-/// A probe that records the rows its read scanned.
 fn counting_probe(storage: &Arc<Counting>, rows: &Rows) -> RunTask {
   let (storage, rows) = (Arc::clone(storage), Arc::clone(rows));
   probe_task(move |name, load, _cx| {
@@ -380,7 +359,6 @@ async fn extends_a_task_s_context_read_with_only_newer_entries() {
       let (initial, _) = read(None).await?;
       expect_eq(&initial, &whole().await?, "initial")?;
 
-      // Three new entries: the bounds probe reads one row, the extension the three new ones.
       write(message(user("new"))).await?;
       write(EntryDraft {
         data: Some(json(r#"{"text":"display only"}"#)),
@@ -392,7 +370,6 @@ async fn extends_a_task_s_context_read_with_only_newer_entries() {
       expect_eq(&rows, &4, "extended rows")?;
       expect_eq(&extended, &whole().await?, "extended")?;
 
-      // A newer edit of an older entry applies to the extended range.
       write(EntryDraft {
         edits: Some(vec![ContextEdit {
           target: first,
@@ -410,13 +387,11 @@ async fn extends_a_task_s_context_read_with_only_newer_entries() {
         "first omitted",
       )?;
 
-      // An earlier cutoff reuses the range.
       let cutoff = extended.entries.last().expect("entries").id;
       let (cut, rows) = read(Some(cutoff)).await?;
       expect_eq(&rows, &0, "cutoff rows")?;
       expect_eq(&cut, &extended, "cutoff")?;
 
-      // A new head marker changes the range: read it whole.
       write(EntryDraft {
         head: Some(EntryHead::SelfEntry),
         model: Some(vec![user("fresh").into()]),
@@ -442,8 +417,6 @@ async fn extends_a_task_s_context_read_with_only_newer_entries() {
   setup.harness.close(context()).await.unwrap();
 }
 
-/// Checkpoint of the parent in
-/// [`keeps_a_conversation_s_context_read_across_its_tasks_and_for_the_retention_period_once_idle`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 enum ParentPhase {
@@ -466,7 +439,6 @@ async fn keeps_a_conversation_s_context_read_across_its_tasks_and_for_the_retent
   })
   .await;
   let rows: Rows = Arc::default();
-  // TS `read(name, load, taskContext)`: record the rows and compare with a whole read.
   let read = {
     let (root, storage, rows) = (
       setup.root.clone(),
@@ -591,8 +563,6 @@ async fn keeps_a_conversation_s_context_read_across_its_tasks_and_for_the_retent
   setup.run(&probe, r#"{"name":"idle"}"#).await;
   *lock(&clock) += 600_000.0;
   setup.run(&probe, r#"{"name":"expired"}"#).await;
-  // Bounds probes read one row each. The child scans its own new entry; the waiting parent's later invocation and
-  // the probe within the retention period scan nothing new. After it, the probe reads the whole transcript again.
   assert_eq!(
     *lock(&rows),
     rows_of(&[
@@ -606,8 +576,6 @@ async fn keeps_a_conversation_s_context_read_across_its_tasks_and_for_the_retent
   setup.harness.close(context()).await.unwrap();
 }
 
-/// Deterministic pseudo-random transcript writer of
-/// [`derives_the_same_view_from_extended_reads_as_from_whole_reads`].
 struct Steps {
   seed: u32,
   seen: BTreeMap<&'static str, usize>,
@@ -617,7 +585,6 @@ struct Steps {
 }
 
 impl Steps {
-  /// 32-bit LCG, high bits.
   fn random(&mut self, n: usize) -> usize {
     self.seed = self
       .seed
@@ -627,7 +594,6 @@ impl Steps {
     usize::try_from(scaled).expect("below n")
   }
 
-  /// TS `written[random(written.length)]!.id`.
   fn pick_written(&mut self) -> EntryId {
     let index = self.random(self.written.len());
     self.written[index].id
@@ -741,8 +707,6 @@ impl Steps {
 #[expect(clippy::too_many_lines, reason = "one TS case, ported whole")]
 async fn derives_the_same_view_from_extended_reads_as_from_whole_reads() {
   let setup = counting_setup(CountingOptions::default()).await;
-  // Deterministic pseudo-random transcript (32-bit LCG, high bits): calls and results in any order, missing and
-  // stray results, excluded stop reasons, system entries, notes, edits of earlier entries, and head markers.
   let steps = Arc::new(Mutex::new(Steps {
     seed: 7,
     seen: BTreeMap::new(),
@@ -779,7 +743,6 @@ async fn derives_the_same_view_from_extended_reads_as_from_whole_reads() {
           &format!("step {step}"),
         )?;
         if step % 10 == 9 {
-          // Overlapping reads, one with an earlier cutoff, share the kept range.
           let at = lock(&steps).pick_written();
           let (whole_view, cut) = futures::join!(
             runtime.context(root.id(), &cx, whole()),
@@ -793,7 +756,6 @@ async fn derives_the_same_view_from_extended_reads_as_from_whole_reads() {
           )?;
         }
       }
-      // A fork sees its parent's entries through the fork point and extends with its own.
       let at = lock(&steps).pick_written();
       let fork = root
         .fork(
@@ -860,8 +822,6 @@ async fn keeps_returned_views_and_kept_ranges_apart() {
         .await?;
       view.messages.clear();
       view.entries.pop();
-      // TS also asserts kept entries are frozen like MemoryStorage records: a returned view is owned in Rust,
-      // so no write through it reaches the kept range.
       expect_eq(
         &runtime
           .context(root.id(), &cx, ContextOptions::default())
@@ -887,9 +847,6 @@ async fn keeps_returned_views_and_kept_ranges_apart() {
   setup.harness.close(context()).await.unwrap();
 }
 
-// "freezes kept entries deeply even when storage freezes them shallowly": no Rust counterpart; Rust values are
-// immutable through shared references, so there is no `Object.freeze` depth to test.
-
 #[tokio::test]
 async fn does_not_keep_a_read_that_finishes_after_its_task_ended() {
   let setup = counting_setup(CountingOptions {
@@ -913,7 +870,6 @@ async fn does_not_keep_a_read_that_finishes_after_its_task_ended() {
     );
     one_run("test.context-late", move |_input, runtime, cx| {
       *lock(&storage.hold) = Some(scans.clone());
-      // Spawned so the read starts now, as the TS promise does.
       *lock(&late) = Some(tokio::spawn(runtime.context(
         root_id,
         &cx,
@@ -955,11 +911,9 @@ async fn does_not_keep_a_read_that_finishes_after_its_task_ended() {
       .outcome,
     done()
   );
-  // The conversation is busy again when the late read finishes; its range must not be kept.
   let probe_id = setup.create(&probe, r#"{"name":"probe"}"#).await;
   scans.resolve(());
   let handle = lock(&late).take().expect("the late read started");
-  // Its result does not matter (TS `.catch((error) => error)`).
   let _ = handle.await.expect("the late read does not panic");
   probe_start.resolve(());
   assert_eq!(
@@ -1128,7 +1082,6 @@ async fn captured_context_keeps_its_bounds_across_appends_equal_length_edits_and
     .context(context(), ContextOptions::default())
     .await
     .unwrap();
-  // Enqueue the capture, but do not poll it until newer data is committed.
   let pending = setup.root.capture_context(context());
   let delayed = setup.root.capture_context(context());
   let edited = replace_context_message(&setup.root, state.id, user("state B").into()).await;
@@ -1194,7 +1147,6 @@ async fn captured_context_keeps_its_bounds_across_appends_equal_length_edits_and
   );
   assert_eq!(captured.view(context()).await.unwrap(), original);
   assert_eq!(changed.view(context()).await.unwrap(), changed_view);
-  // This capture was never polled or derived before the append, edit and reset.
   let delayed = delayed.await.unwrap();
   assert_eq!(delayed.head(), None);
   assert_eq!(delayed.view(context()).await.unwrap(), original);

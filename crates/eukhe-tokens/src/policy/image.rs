@@ -2,7 +2,6 @@ use super::ModelRef;
 use super::cascade::{ModelSelector, Selector, Target, resolve_axis};
 use super::revision::RevisionTerm::{AtLeast, AtMost, Below, Equal};
 
-/// An image's pixel size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageSize {
   pub width: u32,
@@ -15,8 +14,6 @@ impl ImageSize {
   }
 }
 
-/// `OpenAI` image `detail` levels; `None` where one is taken means the
-/// provider default (`Auto`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageDetail {
   Auto,
@@ -25,29 +22,20 @@ pub enum ImageDetail {
   Original,
 }
 
-/// One `OpenAI` `detail` level's sizing: a pixel-dimension limit, then an
-/// optional patch budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PatchSizing {
-  /// Longest side after the pixel-dimension fit.
   pub max_edge: u32,
-  /// Resizing patch budget; `None` when the level keeps the image's size.
   pub patch_budget: Option<u32>,
 }
 
-/// The `detail` level `auto` (and an omitted `detail`) sizes like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AutoLevel {
   High,
   Original,
 }
 
-/// One model line's image billing rule: the vendor formula and its
-/// per-model numbers. `verified`: provider billing was measured to match
-/// this rule (unset for docs-only rules and wire fallbacks).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageTokenization {
-  /// `OpenAI` 32px patches × a per-model multiplier, sized per `detail`.
   OpenAiPatch {
     multiplier: f64,
     low: PatchSizing,
@@ -56,29 +44,22 @@ pub enum ImageTokenization {
     auto: AutoLevel,
     verified: bool,
   },
-  /// Anthropic 28px patches, resized to fit a padded-edge limit and a
-  /// visual-token budget.
   AnthropicPatch {
     max_edge: u32,
     max_tokens: u32,
     verified: bool,
   },
-  /// `DeepSeek` `ViT` patches merged `downsample`² into one token, plus a
-  /// newline per row and two delimiters.
   DeepSeekPatch {
-    /// `ViT` patch edge in pixels.
     patch_size: u32,
-    /// Patches merged per token along each axis.
     downsample: u32,
-    /// Token budget per image, layout tokens included.
     max_tokens: u32,
-    /// Smaller images are upscaled to this pixel area.
     min_pixels: u32,
     verified: bool,
   },
-  /// A fixed per-image budget regardless of pixels (Gemini 3
-  /// `media_resolution`).
-  Fixed { tokens: u32, verified: bool },
+  Fixed {
+    tokens: u32,
+    verified: bool,
+  },
 }
 
 const fn sizing(max_edge: u32) -> PatchSizing {
@@ -103,14 +84,11 @@ const fn anthropic(max_edge: u32, max_tokens: u32, verified: bool) -> ImageToken
   }
 }
 
-/// Claude's standard tier: 1,568px edges, 1,568 visual tokens.
 const CLAUDE_STANDARD: ImageTokenization = anthropic(1568, 1568, false);
 const CLAUDE_STANDARD_VERIFIED: ImageTokenization = anthropic(1568, 1568, true);
 
-/// GPT-5.5's sizing (`auto` sizes like `original`), unmeasured.
 const GPT_5_5: ImageTokenization = gpt_patch(budgeted(6000, 10_000), false);
 
-/// GPT-5.5 onward: GPT-5.6 and later keep the image's size at `original`.
 const fn gpt_patch(original: PatchSizing, verified: bool) -> ImageTokenization {
   ImageTokenization::OpenAiPatch {
     multiplier: 1.2,
@@ -137,10 +115,7 @@ const OPENAI_WIRES: &[&str] = &[
   "azure-openai-responses",
 ];
 
-/// The `image-tokenization` rules at reference commit c28b3e3, in rule order.
 static RULES: &[(Selector, ImageTokenization)] = &[
-  // classes/anthropic.kdl:26 — every Claude line not narrowed below: the
-  // 4.7+ high-res tier (2,576px edges, 4,784 visual tokens).
   (
     Selector {
       class: Some("anthropic"),
@@ -148,7 +123,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     anthropic(2576, 4784, true),
   ),
-  // classes/anthropic.kdl:45 — Opus before 4.7.
   (
     Selector {
       class: Some("anthropic"),
@@ -158,7 +132,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD,
   ),
-  // classes/anthropic.kdl:52 — separator-collapsed `opus-45` style ids.
   (
     Selector {
       class: Some("anthropic"),
@@ -168,7 +141,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD,
   ),
-  // classes/anthropic.kdl:63 — Sonnet before 4.6.
   (
     Selector {
       class: Some("anthropic"),
@@ -178,7 +150,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD,
   ),
-  // classes/anthropic.kdl:70 — Sonnet 4.6, measured.
   (
     Selector {
       class: Some("anthropic"),
@@ -188,7 +159,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD_VERIFIED,
   ),
-  // classes/anthropic.kdl:78
   (
     Selector {
       class: Some("anthropic"),
@@ -198,7 +168,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD,
   ),
-  // classes/anthropic.kdl:85
   (
     Selector {
       class: Some("anthropic"),
@@ -208,7 +177,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD_VERIFIED,
   ),
-  // classes/anthropic.kdl:95 — Haiku before 4.7.
   (
     Selector {
       class: Some("anthropic"),
@@ -218,7 +186,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD,
   ),
-  // classes/anthropic.kdl:102
   (
     Selector {
       class: Some("anthropic"),
@@ -228,7 +195,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     CLAUDE_STANDARD,
   ),
-  // classes/deepseek.kdl:121 — V4.1 Flash's own vision config.
   (
     Selector {
       class: Some("deepseek"),
@@ -238,8 +204,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     DEEPSEEK_V4_1_FLASH,
   ),
-  // classes/deepseek.kdl:136 — DeepSeek's API serves the retired preview
-  // id with the current Flash.
   (
     Selector {
       class: Some("deepseek"),
@@ -249,7 +213,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     DEEPSEEK_V4_1_FLASH,
   ),
-  // classes/gemini.kdl:170 — Gemini 3 `media_resolution` budget.
   (
     Selector {
       class: Some("gemini"),
@@ -261,8 +224,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: false,
     },
   ),
-  // classes/openai.kdl:107 — GPT-5.6 through 6.1, measured against billed
-  // usage.
   (
     Selector {
       class: Some("openai"),
@@ -271,7 +232,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     gpt_patch(sizing(65_535), true),
   ),
-  // classes/openai.kdl:127 — later lines size like GPT-5.6, unmeasured.
   (
     Selector {
       class: Some("openai"),
@@ -280,7 +240,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     gpt_patch(sizing(65_535), false),
   ),
-  // classes/openai.kdl:145 — GPT-5.5, measured.
   (
     Selector {
       class: Some("openai"),
@@ -289,7 +248,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     gpt_patch(budgeted(6000, 10_000), true),
   ),
-  // classes/openai.kdl:165 — GPT-5.4: `auto` sizes like `high`.
   (
     Selector {
       class: Some("openai"),
@@ -305,7 +263,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: false,
     },
   ),
-  // classes/openai.kdl:185 — GPT-5.2 and 5.3.
   (
     Selector {
       class: Some("openai"),
@@ -321,7 +278,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: false,
     },
   ),
-  // classes/openai.kdl:206 — GPT-6 Astra keeps `high` images at 65,535px.
   (
     Selector {
       class: Some("openai"),
@@ -337,8 +293,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: true,
     },
   ),
-  // classes/xai.kdl:67 — Grok 4.6 through 4.20: 32px patches resized past
-  // 2,401, plus a few tokens per image.
   (
     Selector {
       class: Some("xai"),
@@ -355,8 +309,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: true,
     },
   ),
-  // providers/google-antigravity.kdl:99 — Cloud Code Assist bills every
-  // Gemini image 1,089 tokens.
   (
     Selector {
       class: Some("gemini"),
@@ -369,7 +321,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: true,
     },
   ),
-  // providers/image-tokenization.kdl:8 — the OpenAI wires.
   (
     Selector {
       apis: Some(OPENAI_WIRES),
@@ -378,7 +329,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     },
     GPT_5_5,
   ),
-  // providers/image-tokenization.kdl:28 — the Google wires.
   (
     Selector {
       apis: Some(&["google-generative-ai", "google-gemini-cli", "google-vertex"]),
@@ -390,8 +340,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
       verified: false,
     },
   ),
-  // providers/image-tokenization.kdl:37 — the Anthropic-patch wires: the
-  // high-res numbers, unmeasured for the readers they price.
   (
     Selector {
       apis: Some(&[
@@ -412,9 +360,6 @@ static RULES: &[(Selector, ImageTokenization)] = &[
   ),
 ];
 
-/// The reader's image billing rule: its lineage rule, else its wire API's
-/// fallback; `None` when neither covers it (an unclassified model on an
-/// unregistered API). An empty `id` resolves by wire API alone.
 #[must_use]
 pub fn resolve_image_tokenization(model: ModelRef<'_>) -> Option<ImageTokenization> {
   image_rule(&Target::new(model))
@@ -424,8 +369,6 @@ pub(super) fn image_rule(target: &Target<'_>) -> Option<ImageTokenization> {
   resolve_axis(RULES, target).copied()
 }
 
-/// Scale `(width, height)` down (never up) so its longest side is at most
-/// `max_edge`.
 fn fit_long_edge(width: f64, height: f64, max_edge: f64) -> (f64, f64) {
   let longest = width.max(height);
   if longest <= max_edge {
@@ -440,7 +383,6 @@ fn fit_long_edge(width: f64, height: f64, max_edge: f64) -> (f64, f64) {
 
 const OPENAI_PATCH_PX: f64 = 32.0;
 
-/// <https://developers.openai.com/api/docs/guides/images-vision#patch-based-image-tokenization>
 fn openai_patches(size: ImageSize, level: PatchSizing) -> f64 {
   let (width, height) = fit_long_edge(
     f64::from(size.width),
@@ -468,11 +410,6 @@ fn openai_patches(size: ImageSize, level: PatchSizing) -> f64 {
 
 const ANTHROPIC_PATCH_PX: f64 = 28.0;
 
-/// Anthropic visual tokens after the API's resize: the largest
-/// aspect-preserving size whose 28px-padded edges fit `max_edge` and whose
-/// patch count fits `max_tokens`, found by bisecting the long edge. Port of
-/// the reference implementation:
-/// <https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#resize-your-image-before-uploading>
 fn anthropic_tokens(size: ImageSize, max_edge: u32, max_tokens: u32) -> f64 {
   let (max_edge, max_tokens) = (f64::from(max_edge), f64::from(max_tokens));
   let long = f64::from(size.width.max(size.height));
@@ -482,13 +419,12 @@ fn anthropic_tokens(size: ImageSize, max_edge: u32, max_tokens: u32) -> f64 {
   let fits = |l: f64, s: f64| {
     (l / ANTHROPIC_PATCH_PX).ceil() * ANTHROPIC_PATCH_PX <= max_edge && patches(l, s) <= max_tokens
   };
-  // The API rounds half to even, like Python's `round`.
   let short = |l: f64| (l / aspect).round_ties_even().max(1.0);
   if fits(long, short_side) {
     return patches(long, short_side);
   }
-  let mut lo = 1.0; // always fits
-  let mut hi = long; // never fits
+  let mut lo = 1.0;
+  let mut hi = long;
   while lo + 1.0 < hi {
     let mid = f64::midpoint(lo, hi).floor();
     if fits(mid, short(mid)) {
@@ -500,11 +436,6 @@ fn anthropic_tokens(size: ImageSize, max_edge: u32, max_tokens: u32) -> f64 {
   patches(lo, short(lo))
 }
 
-/// `DeepSeek` visual tokens: the image is upscaled to `min_pixels`, padded
-/// to whole patches, and when its token grid busts `max_tokens` shrunk to
-/// the largest aspect-preserving grid that fits. Port of `plan_image_grid`
-/// in the reference processor (`max_wh_ratio` is unset in the V4.1 config):
-/// <https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/inference/image_processor.py>
 fn deepseek_tokens(
   size: ImageSize,
   patch_size: u32,
@@ -552,8 +483,6 @@ fn deepseek_tokens(
   )
 }
 
-/// Billed input tokens for one image of `size` under `rule`; only
-/// [`ImageTokenization::OpenAiPatch`] reads `detail`.
 #[must_use]
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // whole, non-negative token counts far below 2^53
 pub fn image_tokens(rule: &ImageTokenization, size: ImageSize, detail: Option<ImageDetail>) -> u64 {
@@ -591,18 +520,11 @@ pub fn image_tokens(rule: &ImageTokenization, size: ImageSize, detail: Option<Im
   tokens as u64
 }
 
-/// Larger than every detail level's pixel limit, so an unknown size charges
-/// the level's full patch budget.
 const UNKNOWN_SIZE: ImageSize = ImageSize {
   width: 65_535,
   height: 65_535,
 };
 
-/// Input tokens one image is billed under `rule` (the provider's image
-/// pricing), the `OpenAI` Responses wire's rule when `None` (what
-/// `resolve_image_tokenization` gives a bare `openai-responses` target).
-/// An unknown or empty size (undecodable data, remote URLs, provider file
-/// ids) charges the rule's most expensive size.
 #[must_use]
 pub fn billed_image_tokens(
   size: Option<ImageSize>,

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW effort_offered_ext
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
@@ -13,7 +11,6 @@ def pe.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
     case False{}:
       {==}
 
-# a level in the filter's result passes the filter
 def pe.offer_in.at(+map: Ef.LvMap, +xs: List<&2, Ef.Lv>, +l: Ef.Lv, k: Bool, ek: {Ef.keep(map, l) == k : Bool}, h: {Ef.has(Ef.offer(map, xs), l) == True{} : Bool}) -> {Ef.keep(map, l) == True{} : Bool}:
   match k:
     case True{}:
@@ -25,7 +22,6 @@ def pe.offer_in.at(+map: Ef.LvMap, +xs: List<&2, Ef.Lv>, +l: Ef.Lv, k: Bool, ek:
 def pe.offer_in(+map: Ef.LvMap, +xs: List<&2, Ef.Lv>, +l: Ef.Lv, h: {Ef.has(Ef.offer(map, xs), l) == True{} : Bool}) -> {Ef.keep(map, l) == True{} : Bool}:
   pe.offer_in.at(map, xs, l, Ef.keep(map, l), {==}, h)
 
-# a level kept with entry e that is xhigh or max has a wire entry
 def pe.wire(+l: Ef.Lv, e: Ef.Ent, x: {Ef.ext(l) == True{} : Bool}, k: {Ef.keep.e(l, e) == True{} : Bool}) -> {e == Ef.Wire{} : Ef.Ent}:
   match e:
     case Ef.Missing{}:
@@ -51,7 +47,6 @@ def pe.effort_offered_ext(r: Bool, +map: Ef.LvMap, +l: Ef.Lv, x: {Ef.ext(l) == T
       +same = Equal.cong(Ef.Lv, Bool, v => Ef.ext(v), Ef.Off{}, l, LA.pe.lv_true(Ef.Off{}, l, pe.or_false_t(Ef.Lv.eq(Ef.Off{}, l), in)))
       Logic.absurd({Ef.entry(l, map) == Ef.Wire{} : Ef.Ent}, Equal.trans(Bool, False{}, Ef.ext(l), True{}, same, x))
 
-# a level ranked 5 or more is xhigh or max
 def pe.top(l: Ef.Lv, top: {Nat.is_le(5n, Effort.effort_rank(l)) == True{} : Bool}) -> {Ef.ext(l) == True{} : Bool}:
   match l:
     case Ef.Off{}:

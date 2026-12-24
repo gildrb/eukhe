@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW call_lift_entry_refuses
-#
-# PROOF: the entry answers either the lifts of a request read whole, which
-# open with their count (never 'E': wire_nat_not_err), or the one error
-# form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../bend/ffi_call_lift.bend as FCl

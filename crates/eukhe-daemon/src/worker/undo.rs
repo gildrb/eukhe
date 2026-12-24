@@ -8,15 +8,12 @@ use super::Worker;
 use crate::protocol::CommandFailure;
 
 impl Worker {
-  /// `undo_turn` (Rust-native): restore the workspace to the start of
-  /// the newest turn not undone.
   pub(crate) async fn handle_undo_turn(&self) -> Result<Value, CommandFailure> {
     let hosted = self.ready_session()?;
     let session = hosted.session()?;
     answer(undo_turn(&session, &BACKGROUND_CONTEXT).await)
   }
 
-  /// `get_turn_diff { scope }`: changes since the newest such turn or the first.
   pub(crate) async fn handle_get_turn_diff(
     &self,
     payload: &Value,
@@ -29,11 +26,7 @@ impl Worker {
   }
 }
 
-/// The `scope` of a `get_turn_diff` payload: the turn when absent.
-///
 /// # Errors
-///
-/// A `scope` that is not `turn` or `all`.
 pub(crate) fn diff_scope(payload: &Value) -> Result<DiffScope, serde_json::Error> {
   match payload.get("scope") {
     None | Some(Value::Null) => Ok(DiffScope::default()),

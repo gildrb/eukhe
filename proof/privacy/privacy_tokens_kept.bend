@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW privacy_tokens_kept
-#
-# PROOF: a new value goes in front with the next index of its class, past
-# every index the map holds (ptk.value_le, ptk.value_new): ptx.keep.
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ./base/text.bend as LPx

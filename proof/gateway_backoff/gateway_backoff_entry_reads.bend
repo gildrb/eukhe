@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_entry_reads
-#
-# PROOF: the tag computes; the last wait reads back by
-# wire_nat_round_trip (it fits by the premise).
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../bend/ffi_gateway_backoff.bend as FGb

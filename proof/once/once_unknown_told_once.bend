@@ -1,20 +1,9 @@
-# eukhe: the proof of LAW once_unknown_told_once
-#
-# PROOF: of every world and every event: the reports owed before it plus
-# the restarts it journals unknown are the reports owed after it
-# (tt.mean, tt.tick, tt.land, tt.end, tt.crash). Only a restart with
-# nothing in flight answers, and only a started effect is interrupted:
-# its life turns settled unknown from none owed; every other answer and
-# event keeps a settled unknown one and makes none. By induction over the
-# history (tt.run), from the first world, which is owed none.
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once
 import ../../spec/once/life.bend as S
 import ./base.bend as LA
 
-# the reports a world is owed
 def tt.owed(w: S.World) -> Nat:
   S.told_spec(S.life(w))
 
@@ -26,7 +15,6 @@ def tt.assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(
       %tt.assoc(q, b, c) : {1n+Nat.add(Nat.add(q, b), c) == 1n+_ : Nat}
       {==}
 
-# an intent keeps what is owed
 def tt.mean(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.Mean{}, p)) == tt.owed(w) : Nat}:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -44,8 +32,6 @@ def tt.mean(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.Mean{}, p)) 
         case O.Void{}:
           {==}
 
-# any answer to a started effect: owed after it are the restarts that
-# journal it unknown
 def tt.running(v: O.Verdict, again: Nat, n: Nat, k: Nat, d: Nat, x: Nat) -> {tt.owed(Once.wd_answer(v, O.Running{again}, n, k, d, x)) == S.told.verdict(v) : Nat}:
   match v:
     case O.Skip{}:
@@ -61,8 +47,6 @@ def tt.running(v: O.Verdict, again: Nat, n: Nat, k: Nat, d: Nat, x: Nat) -> {tt.
     case O.Settled{}:
       {==}
 
-# a restart: owed after it is owed before it plus 1 when it journals the
-# effect unknown
 def tt.tick(w: S.World, m: O.Mode, look: Bool, p: O.Policy) -> {tt.owed(Once.wd_step(w, S.Tick{m, look}, p)) == Nat.add(tt.owed(w), S.told(Once.wd_live(w), O.recover(S.life(w), S.seen(look, S.lands(w)), m, p))) : Nat}:
   match w:
     case S.Wd{l, live, hit, n, +k, d, x}:
@@ -108,7 +92,6 @@ def tt.tick(w: S.World, m: O.Mode, look: Bool, p: O.Policy) -> {tt.owed(Once.wd_
             case False{}:
               {==}
 
-# a land keeps what is owed
 def tt.land(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.Land{}, p)) == tt.owed(w) : Nat}:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -122,7 +105,6 @@ def tt.land(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.Land{}, p)) 
         case False{}:
           {==}
 
-# an end keeps what is owed
 def tt.end(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.End{}, p)) == tt.owed(w) : Nat}:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -164,14 +146,11 @@ def tt.end(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.End{}, p)) ==
             case False{}:
               {==}
 
-# a crash keeps what is owed
 def tt.crash(w: S.World, -p: O.Policy) -> {tt.owed(Once.wd_step(w, S.Crash{}, p)) == tt.owed(w) : Nat}:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
       {==}
 
-# owed after the events es: owed before them plus the restarts that
-# journal the effect unknown
 def tt.run(es: List<&2, S.Ev>, +w: S.World, +p: O.Policy) -> {Nat.add(tt.owed(w), Once.wd_told(es, w, p)) == tt.owed(Once.wd_run(es, w, p)) : Nat}:
   match es:
     case Nil{}:

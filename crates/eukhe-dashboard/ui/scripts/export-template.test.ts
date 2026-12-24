@@ -1,8 +1,3 @@
-// The HTML export's page script (crates/eukhe-core/assets/export-html/template.ts) run the way an
-// export file runs it: template.html with the vendored scripts and the generated template.js, in a
-// happy-dom window, on the session data the exporters write (fixtures.ts, which the eukhe-core
-// test export_html::fixtures writes).
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
@@ -21,7 +16,6 @@ afterEach(async () => {
   for (const window of open.splice(0)) await window.happyDOM.close();
 });
 
-/** The export page of `data`, filled as export_html `generate_html` fills it (without the theme CSS). */
 async function render(data: SessionExportData): Promise<Window> {
   const html = asset("template.html")
     .replace("{{CSS}}", "")
@@ -45,7 +39,6 @@ async function render(data: SessionExportData): Promise<Window> {
   return window;
 }
 
-/** The text of the elements `selector` matches, each with its whitespace collapsed. */
 function texts(window: Window, selector: string): string[] {
   return [...window.document.querySelectorAll(selector)].map((element) =>
     (element.textContent ?? "").replace(/\s+/g, " ").trim(),

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tool_result_entry_refuses
-#
-# PROOF: the entry answers either a plan, which opens with its count
-# (never 'E': wire_nat_not_err), or the one error form; so an answer that
-# opens with 'E' is that error form.
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../bend/ffi_tool_result.bend as FTr

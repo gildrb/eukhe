@@ -13,8 +13,6 @@ use crate::harness::types::{ContextView, PromptInput, PromptSection};
 use crate::session::{SessionError, SessionResult};
 use crate::types::{ContextEdit, ContextEditAction, NoData, TypedEntryDraft};
 
-/// Sections in effect after replaying system messages in order: set in
-/// place, `None` deletes, re-adding appends.
 #[must_use]
 pub fn replay_sections<M: TranscriptMessage>(messages: &[M]) -> IndexMap<String, String> {
   let mut shown = IndexMap::new();
@@ -31,7 +29,6 @@ pub fn replay_sections<M: TranscriptMessage>(messages: &[M]) -> IndexMap<String,
           shown.shift_remove(key);
         }
         Some(value) => {
-          // JS `Map.set` keeps an existing key in place.
           shown.insert(key.clone(), value.clone());
         }
       }
@@ -40,13 +37,7 @@ pub fn replay_sections<M: TranscriptMessage>(messages: &[M]) -> IndexMap<String,
   shown
 }
 
-/// Render the agent's sections in order. `None` omits a section; tagged
-/// text is wrapped as `<key>\n...\n</key>`. A section that fails keeps its
-/// shown text, if any, and is reported; errors after `cx` is aborted
-/// propagate.
-///
 /// # Errors
-/// A section's error once `cx` is aborted.
 pub async fn render_sections(
   sections: &[std::sync::Arc<PromptSection>],
   input: &PromptInput,
@@ -83,12 +74,6 @@ pub async fn render_sections(
   Ok(desired)
 }
 
-/// eukhe addition: the request's
-/// [`StreamOptions::system_cache_breakpoint`](eukhe_ai::types::StreamOptions):
-/// the key of the last section of the leading system message's shared
-/// prefix, the leading run of its sections that `sections` declares
-/// [`PromptSection::shared`]. `None` when the message has content of its
-/// own or its first section is not shared.
 #[must_use]
 pub(crate) fn system_cache_breakpoint<M: TranscriptMessage>(
   sections: &[std::sync::Arc<PromptSection>],
@@ -112,7 +97,6 @@ pub(crate) fn system_cache_breakpoint<M: TranscriptMessage>(
     .cloned()
 }
 
-/// A planned `pi.system` entry.
 pub type SystemDraft = TypedEntryDraft<NoData>;
 
 struct ToolChanges {
@@ -120,18 +104,6 @@ struct ToolChanges {
   tools_added: Vec<Tool>,
 }
 
-/// Plan the `pi.system` entries that make the replayed sections and tools
-/// of `view` equal `desired` and `tools` in values and order.
-///
-/// - A head marker with no later `pi.system` entry in context: one complete
-///   baseline that omits every retained earlier `pi.system` entry, written
-///   even when it restates the replayed values.
-/// - Otherwise, when a minimal section patch would leave a different order:
-///   remove every shown section, then re-add every desired section in order.
-/// - Otherwise the minimal patch of changed values and `None` removals, or
-///   nothing.
-///
-/// Tool changes ride on the last planned entry, or on one entry of their own.
 #[must_use]
 pub fn plan_system_entries(
   view: &ContextView,
@@ -195,12 +167,7 @@ pub fn plan_system_entries(
     .collect()
 }
 
-/// The `pi.system` entries a generation's preparation appends ahead of its
-/// request: the agent's sections rendered for `input` and its tool loadout,
-/// planned against `view`.
-///
 /// # Errors
-/// A section's error once `cx` is aborted; a report `report` refuses.
 pub(crate) async fn next_system_entries(
   input: &PromptInput,
   view: &ContextView,
@@ -213,12 +180,7 @@ pub(crate) async fn next_system_entries(
   Ok(plan_system_entries(view, &desired, &tools, timestamp))
 }
 
-/// Tool changes from `offered` to `desired`. A changed declaration is
-/// removed and re-added. Replay keeps retained tools in place and appends
-/// additions; when that would not yield the desired order, every offered
-/// tool is removed and every desired tool re-added in order.
 fn plan_tools(offered: &[Tool], desired: &[Tool]) -> ToolChanges {
-  // JS `new Map(entries)`: a later duplicate name wins.
   let mut wanted: IndexMap<&str, &Tool> = IndexMap::new();
   for tool in desired {
     wanted.insert(tool.name.as_str(), tool);
@@ -265,8 +227,6 @@ fn reference(tool: &Tool) -> ToolReference {
 
 type SectionPatch = IndexMap<String, Option<String>>;
 
-/// Section patches: none, the minimal patch, or a remove-all/re-add-all
-/// pair when the order would differ.
 fn plan_sections(
   shown: &IndexMap<String, String>,
   desired: &IndexMap<String, String>,

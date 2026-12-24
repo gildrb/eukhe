@@ -1,16 +1,11 @@
 use serde::Deserialize;
 
-/// One catalog entry = one reviewed connection (endpoint) of a service
-/// (spec §1.2; TS `McpServiceEntry`). `server` is the stable id, the kernel
-/// dispatch id, and the `mcp:<server>` credential key.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct McpServiceEntry {
   pub server: String,
-  /// Brand grouping id; defaults to `server` in the aggregate.
   pub service: String,
   pub label: String,
-  /// Default reviewed endpoint; empty for stdio/tenant-template transports.
   pub url: String,
   pub description: Option<String>,
   pub category: Option<String>,
@@ -19,18 +14,13 @@ pub struct McpServiceEntry {
   pub docs_url: Option<String>,
   pub privacy_url: Option<String>,
   pub support_url: Option<String>,
-  /// Lowercase, sorted, distinct from the server id.
   pub aliases: Vec<String>,
   pub transport: McpServiceTransport,
   pub auth: McpServiceAuth,
   pub setup: McpServiceSetup,
   pub verification: McpServiceVerification,
-  /// True only for legacy built-in integrations (linear, notion); their ids
-  /// stay reserved — local sources can never shadow them.
   pub legacy_builtin: bool,
   pub provenance: Vec<McpServiceProvenance>,
-  /// OAuth-strategy entries only; never carries a client id or secret
-  /// (both keys are rejected).
   pub oauth: Option<McpServiceOauth>,
 }
 
@@ -51,7 +41,6 @@ pub enum McpServiceTransport {
 }
 
 impl McpServiceTransport {
-  /// The concrete HTTP/SSE endpoint when the transport carries one.
   pub fn endpoint(&self) -> Option<&str> {
     match self {
       McpServiceTransport::Http { url } | McpServiceTransport::Sse { url } => Some(url.as_str()),
@@ -83,8 +72,6 @@ pub struct StdioServerDef {
 pub struct McpServiceAuth {
   pub strategy: AuthStrategy,
   pub client_registration: ClientRegistration,
-  /// Reviewed upstream scope hints; the connect flow joins them into the
-  /// requested scopes only when nothing is configured.
   #[serde(default)]
   pub reviewed_scopes: Option<Vec<String>>,
 }
@@ -111,12 +98,9 @@ pub enum ClientRegistration {
 #[serde(deny_unknown_fields)]
 pub struct McpServiceSetup {
   pub status: SetupStatus,
-  /// Required on `requires-setup` entries (picker copy).
   pub reason: Option<String>,
-  /// Setup fields the entry collects; credential kinds drive the paste flow.
   #[serde(default)]
   pub fields: Option<Vec<McpSetupField>>,
-  /// INFORMATIONAL readiness; never a connect gate.
   pub readiness: Option<Readiness>,
   pub requirement: Option<SetupRequirement>,
 }
@@ -162,10 +146,7 @@ pub struct McpSetupField {
   pub label: String,
   pub description: Option<String>,
   pub required: bool,
-  /// What the field collects; absent means the importer had no signal.
   pub kind: Option<SetupFieldKind>,
-  /// Fields sharing a credential-set id are ALTERNATIVE NAMES for one
-  /// credential (GitHub's `GITHUB_PAT_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN`).
   #[serde(rename = "credentialSet", default)]
   pub credential_set: Option<String>,
 }
@@ -222,7 +203,6 @@ pub enum ProvenanceSource {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServiceOauth {
-  /// Literal `"oauth"` marker.
   pub kind: OauthKind,
   pub scopes: Option<String>,
 }
@@ -233,8 +213,6 @@ pub enum OauthKind {
   Oauth,
 }
 
-/// A bounded echo of an entry id in errors: never reprint untrusted long
-/// (possibly secret-ish) input.
 fn safe_entry_id(entry_id: &str) -> std::borrow::Cow<'_, str> {
   if entry_id.len() > 64 {
     format!("{}...", &entry_id[..entry_id.floor_char_boundary(64)]).into()
@@ -243,18 +221,14 @@ fn safe_entry_id(entry_id: &str) -> std::borrow::Cow<'_, str> {
   }
 }
 
-/// Why one catalog entry is invalid: its (bounded) id and the broken rule.
 #[derive(Debug, thiserror::Error)]
 #[error("catalog entry {entry}: {fault}")]
 pub struct CatalogEntryError {
-  /// The entry id, bounded by [`safe_entry_id`].
   pub entry: String,
   #[source]
   pub fault: CatalogEntryFault,
 }
 
-/// The rule a catalog entry breaks. Never echoes the input value: it may
-/// carry query tokens or secrets.
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogEntryFault {
   #[error("{field} must be a non-empty string")]
@@ -349,10 +323,6 @@ fn require_https_url<'a>(
 }
 
 impl McpServiceEntry {
-  /// Structural validation for one entry (TS `validateMcpServiceEntry`):
-  /// id pattern, transport/url consistency, aliases rules, setup honesty,
-  /// and the no-secrets invariant. Unknown keys were already rejected by
-  /// `deny_unknown_fields` at the serde layer.
   pub fn validate(&self) -> Result<(), CatalogEntryError> {
     let at = safe_entry_id(&self.server);
     let fail = |fault| Err(CatalogEntryError::new(&at, fault));
@@ -446,7 +416,6 @@ impl McpServiceEntry {
   }
 }
 
-/// Stable service id pattern (also the kernel dispatch id grammar).
 pub(crate) fn server_id_valid(server: &str) -> bool {
   (1..=64).contains(&server.len())
     && !server.starts_with('-')
@@ -455,8 +424,6 @@ pub(crate) fn server_id_valid(server: &str) -> bool {
       .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
-/// The compiled built-in services: the integrations whose ids stay reserved
-/// (`linear`, `notion`; metadata-reviewed OAuth dynamic-client services).
 pub fn compiled_builtin_services() -> Vec<McpServiceEntry> {
   let json = serde_json::json!([
       {
@@ -511,11 +478,6 @@ pub fn compiled_builtin_services() -> Vec<McpServiceEntry> {
 mod tests {
   use super::*;
 
-  /// Regression: an IPv4-mapped loopback endpoint is refused. The url
-  /// crate spells `[::ffff:127.0.0.1]` as `[::ffff:7f00:1]`, which the
-  /// Rust check passed (its mapped test could never hold); the compiled
-  /// core (`laws/mcp_url.bend`) refuses it, like the plain loopback, and
-  /// a public host passes.
   #[test]
   fn mapped_loopback_endpoints_are_refused() {
     let check = |url: &str| {
@@ -538,8 +500,6 @@ mod tests {
     );
   }
 
-  /// A long id whose 64th byte falls inside a multi-byte char truncates
-  /// at the char boundary instead of panicking.
   #[test]
   fn safe_entry_id_cuts_long_ids_on_a_char_boundary() {
     let id = format!("{}{}", "a".repeat(63), "\u{e9}".repeat(4));

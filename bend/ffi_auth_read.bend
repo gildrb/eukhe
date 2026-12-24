@@ -1,19 +1,3 @@
-# ffi_auth_read: the compiled Bend core's entry for the judgments of the
-# OAuth refresh on what a read of the auth document found
-# (bend/auth_flight.bend section The reads the Rust judges). Rust
-# `auth::flight` calls it at the load, the leader's check and the store
-# of a refresh, and the auth lookup before it starts one.
-#
-# Call (crates/eukhe-bend/WIRE.md): a tag, what the read is for: 0 the
-# load, 1 the leader's check, 2 the store; the clock (ms since the epoch,
-# a Nat); what the read found: a tag, 0 the document could not be read, 1
-# no credential, 2 a credential that is not OAuth, 3 an OAuth credential
-# (then its expiry, ms since the epoch, a Nat).
-# Reply: a tag, the verdict: 0 serve, 1 refresh, 2 refuse, 3 keep the
-# peer's credential, 4 write the fetched one.
-#
-# Malformed input answers the error form "auth_read: malformed request".
-
 import Base
 import ./wire.bend as W
 import ./auth_flight.bend as M

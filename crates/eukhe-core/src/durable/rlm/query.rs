@@ -22,11 +22,8 @@ use crate::models::{model_allowed, ModelAllowlistRefusal};
 
 const REQUEST: &str = "rlm.query_batch";
 
-/// The keys one call of a batch may carry.
 const CALL_KEYS: [&str; 5] = ["prompt", "context", "model", "thinking", "max_bytes"];
 
-/// What the session's queries hold: the slots of the batches running now
-/// and the input bytes sent so far (this worker's run of the session).
 #[derive(Debug, Default)]
 pub(crate) struct QueryLedger {
   state: Mutex<Ledger>,
@@ -44,7 +41,6 @@ impl QueryLedger {
   }
 }
 
-/// The slots one admitted batch holds; dropping it frees them.
 struct Slots {
   runtime: Arc<RlmRuntime>,
   width: u64,
@@ -57,8 +53,6 @@ impl Drop for Slots {
   }
 }
 
-/// Cancels a call's request when the call is dropped (a cancelled cell):
-/// the provider streams on a task of its own, which only the signal stops.
 struct AbortOnDrop(AbortController);
 
 impl Drop for AbortOnDrop {
@@ -67,19 +61,16 @@ impl Drop for AbortOnDrop {
   }
 }
 
-/// One call of a batch, as the kernel sent it.
 struct QueryCall {
   prompt: String,
   context: Option<Arc<str>>,
   model: Option<String>,
   thinking: Option<ThinkingLevel>,
-  /// The call asked for thinking `off`: its reasoning is turned off.
   thinking_off: bool,
   max_bytes: Option<u64>,
 }
 
 impl QueryCall {
-  /// The input bytes the call sends.
   fn size(&self) -> u64 {
     let context = self.context.as_deref().map_or(0, str::len);
     u64::try_from(self.prompt.len() + context).unwrap_or(u64::MAX)
@@ -106,7 +97,6 @@ fn positive(value: Option<&Value>, what: &str) -> anyhow::Result<Option<u64>> {
   )
 }
 
-/// The calls of a batch payload `{calls, contexts, concurrency?}`.
 fn read_calls(data: &Value) -> anyhow::Result<Vec<QueryCall>> {
   let contexts: Vec<Arc<str>> = optional(data.get("contexts"), Value::as_array, || {
     anyhow!("{REQUEST} contexts must be a list of strings")
@@ -223,8 +213,6 @@ async fn query_batch(
     .model
     .as_ref()
     .map(|model| format!("{}/{}", model.provider, model.model_id));
-  // The query role's model (`rlm.queryModel`, else `modelRoles.all`),
-  // else the session's.
   let default_model = role_model(settings.cvars(), ModelRole::Query)
     .selector
     .or(session_model);
@@ -253,7 +241,6 @@ async fn query_batch(
   Ok(json!({ "results": results }))
 }
 
-/// Why an `rlm.query` has no model to ask; its text is the call's error.
 #[derive(Debug, thiserror::Error)]
 enum ModelError {
   #[error("rlm.query has no model: the session has none and rlm.queryModel is unset; pass model=\"provider/id\"")]
@@ -264,8 +251,6 @@ enum ModelError {
   Blocked(#[from] ModelAllowlistRefusal),
 }
 
-/// The catalog model an `rlm.query` asks: `selector` (exact
-/// `provider/id`), checked against `allowedModels`.
 fn resolve_model(
   runtime: &RlmRuntime,
   selector: Option<&str>,
@@ -288,8 +273,6 @@ fn resolve_model(
   Ok(model)
 }
 
-/// One query: its answer `{text, truncated, model}`, or `{error}` when it
-/// produced none. Fails only when its usage cannot be counted.
 async fn run_call(
   runtime: &RlmRuntime,
   api: &dyn ToolExecutionApi,
@@ -334,9 +317,6 @@ async fn run_call(
   Ok(answer(reply, call.max_bytes))
 }
 
-/// The value of a reply: its text (cut at `max_bytes` by the core) with
-/// whether it was cut (by `max_bytes`, or by the model's output limit), or
-/// the error of a reply that has no answer.
 fn answer(reply: AssistantMessage, max_bytes: Option<u64>) -> Value {
   let reply = match super::model_reply(
     reply,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_entry_refuses
-#
-# PROOF: every answer opens with a count, a length, a tag or a Bool, never 'E' (rpe.reply_ok); so an answer that opens with 'E' is the one error form.
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../bend/ffi_refine_plan.bend as FRp

@@ -13,12 +13,10 @@ pub(super) fn add_cases(cases: &mut Cases) {
   add_submission_cases(cases);
 }
 
-/// `(await storage.scanTasks(query, limit, undefined, context)).items` as JSON.
 async fn scan_tasks(s: &dyn Storage, query: serde_json::Value, limit: usize) -> JsonValue {
   j(&ok(s.scan_tasks(&q(query), limit, None, cx()).await).items)
 }
 
-/// A table the scan order case pages through.
 #[derive(Clone, Copy)]
 enum Table {
   Conversations,
@@ -26,13 +24,10 @@ enum Table {
   Submissions,
 }
 
-/// `items.map(({ id }) => id)` as numbers.
 fn numbers<T: serde::Serialize>(items: &[T]) -> Vec<u64> {
   items.iter().map(|item| n(&j(item)["id"])).collect()
 }
 
-/// One page of two from `table` in `order` (omitted for `None`) after
-/// `cursor`: its IDs and the next cursor.
 async fn scan_page(
   s: &dyn Storage,
   table: Table,
@@ -56,8 +51,6 @@ async fn scan_page(
   }
 }
 
-/// Every ID of `table` in `order`. Later pages pass only the cursor, through
-/// JSON: a cursor carries its order; the query may omit it.
 async fn all_ids(s: &dyn Storage, table: Table, order: Option<&str>) -> Vec<u64> {
   let (mut found, mut next) = ok(scan_page(s, table, order, None).await);
   while let Some(cursor) = next {
@@ -110,7 +103,6 @@ fn add_scan_order_case(cases: &mut Cases) {
                 let (_, descending) = ok(scan_page(s, table, Some("descending"), None).await);
                 let (second, _) =
                     ok(scan_page(s, table, Some("descending"), descending.as_ref()).await);
-                // `reversed.slice(2, 4)`, which clamps to the length.
                 assert_eq!(second, reversed[2..reversed.len().min(4)]);
                 rejects(
                     scan_page(s, table, Some("ascending"), descending.as_ref()),
@@ -246,7 +238,6 @@ fn add_task_cases(cases: &mut Cases) {
     );
 }
 
-/// Every submission ID of a scan, paging one item at a time.
 async fn submission_ids(s: &dyn Storage, query: serde_json::Value) -> JsonValue {
   let query = q(query);
   let mut found = Vec::new();
@@ -330,7 +321,6 @@ fn add_submission_cases(cases: &mut Cases) {
                 submission_ids(s, json!({ "conversationId": root_id })).await,
                 v(json!([first_id, second_id]))
             );
-            // A status change moves the record between status scans.
             assert_eq!(
                 submission_ids(s, json!({ "status": "queued" })).await,
                 v(json!([first_id, other_conversation_id]))

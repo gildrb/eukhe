@@ -65,25 +65,17 @@ pub(crate) struct ProviderConfig {
   pub request_dedup: Option<RequestDedupConfig>,
 }
 
-/// `requestDedup`: the principal's declaration that the provider drops
-/// every repeat of a model request's `Idempotency-Key`, whenever it comes.
-/// The one value is `"lasting"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RequestDedupConfig {
   Lasting,
 }
 
-/// The parsed and validated models.json document.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ModelsConfig {
   pub providers: BTreeMap<String, ProviderConfig>,
 }
 
-/// What one read of models.json gives: every good `providers.<id>` entry,
-/// and one diagnostic for each bad entry. A bad entry drops only that
-/// provider. A file that cannot be read or parsed is one diagnostic and
-/// no providers. A missing file is the empty document.
 #[derive(Debug, Default)]
 pub(crate) struct ModelsJsonLoad {
   pub config: ModelsConfig,
@@ -91,7 +83,6 @@ pub(crate) struct ModelsJsonLoad {
 }
 
 impl ModelsJsonLoad {
-  /// The load of a file that gives no providers, for `diagnostic`.
   fn failed(diagnostic: ModelsJsonError) -> Self {
     Self {
       config: ModelsConfig::default(),
@@ -100,27 +91,20 @@ impl ModelsJsonLoad {
   }
 }
 
-/// A models.json diagnostic: the file gives no providers, or one
-/// `providers.<id>` entry is dropped.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ModelsJsonError {
-  /// The file is there, but it cannot be read.
   #[error("models.json could not be read ({}): {source}", path.display())]
   Unreadable {
     path: PathBuf,
     #[source]
     source: std::io::Error,
   },
-  /// The file (comments and trailing commas stripped) is not JSON.
   #[error("models.json is not valid JSON: {0}")]
   InvalidJson(#[source] serde_json::Error),
-  /// The document is not a JSON object.
   #[error("models.json is not a JSON object")]
   NotAnObject,
-  /// The document's `providers` is not a JSON object.
   #[error("models.json \"providers\" is not a JSON object")]
   ProvidersNotAnObject,
-  /// The entry `providers.<id>` is dropped.
   #[error("models.json providers.{id}: {source}")]
   Provider {
     id: String,
@@ -129,56 +113,40 @@ pub(crate) enum ModelsJsonError {
   },
 }
 
-/// Why one models.json `providers.<id>` entry does not load or compose.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ProviderError {
-  /// The entry does not match the provider schema.
   #[error("{0}")]
   Schema(#[source] serde_json::Error),
-  /// The entry configures nothing.
   #[error(
         "must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", \"models\", or \"requestDedup\"."
     )]
   NothingConfigured,
-  /// A custom provider defines models without `baseUrl`.
   #[error("\"baseUrl\" is required when defining custom models.")]
   MissingBaseUrl,
-  /// A custom provider defines models without `apiKey`.
   #[error("\"apiKey\" is required when defining custom models.")]
   MissingApiKey,
-  /// A custom provider's model has no `api` at either level.
   #[error("model {model}: no \"api\" specified. Set at provider or model level.")]
   MissingApi { model: String },
-  /// A model definition has an empty `id`.
   #[error("model missing \"id\"")]
   MissingModelId,
-  /// A model definition sets `contextWindow` to 0.
   #[error("model {model}: invalid contextWindow")]
   InvalidContextWindow { model: String },
-  /// A model definition sets `maxTokens` to 0.
   #[error("model {model}: invalid maxTokens")]
   InvalidMaxTokens { model: String },
-  /// A composed model is not a valid model.
   #[error(transparent)]
   Model(#[from] ModelBuildError),
-  /// A composed model has no registry form.
   #[error(transparent)]
   RegistryForm(#[from] ConversionError),
-  /// The built-in provider's models could not be listed.
   #[error(transparent)]
   BaseModels(Thrown),
 }
 
-/// Why composing a model from models.json fails.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ModelBuildError {
-  /// A built-in model did not serialize.
   #[error("{0}")]
   BuiltInUnserializable(#[source] serde_json::Error),
-  /// A built-in model serialized to a JSON value other than an object.
   #[error("a built-in model did not serialize to an object")]
   BuiltInNotAnObject,
-  /// The composed wire JSON is not a valid model.
   #[error("Provider {provider}, model {id}: {source}")]
   InvalidModel {
     provider: String,
@@ -188,7 +156,6 @@ pub(crate) enum ModelBuildError {
   },
 }
 
-/// `authHeader` is set, and no API key resolved for the provider.
 #[derive(Debug, thiserror::Error)]
 #[error("No API key found for \"{provider}\"")]
 pub(crate) struct MissingBearerKey {
@@ -196,9 +163,6 @@ pub(crate) struct MissingBearerKey {
 }
 
 impl ModelsConfig {
-  /// Read, parse, and validate `path`, one provider entry at a time.
-  /// `is_built_in` answers whether a provider id has built-in models
-  /// (those providers may add models without `baseUrl`/`apiKey`).
   pub(crate) fn load(path: &Path, is_built_in: &dyn Fn(&str) -> bool) -> ModelsJsonLoad {
     match std::fs::read_to_string(path) {
       Ok(content) => Self::parse(&content, is_built_in),
@@ -210,7 +174,6 @@ impl ModelsConfig {
     }
   }
 
-  /// [`Self::load`] of the file text `content`.
   fn parse(content: &str, is_built_in: &dyn Fn(&str) -> bool) -> ModelsJsonLoad {
     let document: Value = match serde_json::from_str(&strip_json_comments(content)) {
       Ok(document) => document,
@@ -248,8 +211,6 @@ impl ModelsConfig {
   }
 }
 
-/// Whether a provider id has built-in models: a provider with built-in
-/// models may add models without `baseUrl` and `apiKey`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProviderOrigin {
   BuiltIn,
@@ -257,8 +218,6 @@ enum ProviderOrigin {
 }
 
 impl ProviderConfig {
-  /// TS `validateConfig` for one provider entry: the semantic checks
-  /// beyond the schema.
   fn validate(&self, origin: ProviderOrigin) -> Result<(), ProviderError> {
     let models = self.models.as_deref().unwrap_or_default();
     let has_model_overrides = self
@@ -297,7 +256,6 @@ impl ProviderConfig {
       .map_or(Ok(()), Err)
   }
 
-  /// The first check one model definition fails, in `validate`'s order.
   fn model_error(&self, model: &ModelDefinition, origin: ProviderOrigin) -> Option<ProviderError> {
     (self.api.is_none() && model.api.is_none() && origin == ProviderOrigin::Custom)
       .then(|| ProviderError::MissingApi {
@@ -316,8 +274,6 @@ impl ProviderConfig {
       })
   }
 
-  /// Whether [`Self::rewrite_built_in`] changes the built-in model
-  /// `model_id`.
   pub(crate) fn rewrites(&self, model_id: &str) -> bool {
     self.base_url.is_some() || self.compat.is_some() || self.model_override(model_id).is_some()
   }
@@ -326,8 +282,6 @@ impl ProviderConfig {
     self.model_overrides.as_ref()?.get(model_id)
   }
 
-  /// Whether models.json configures `maxTokens` for `model_id` (a
-  /// definition or an override): configuration, not catalog data.
   pub(crate) fn configures_max_tokens(&self, model_id: &str) -> bool {
     match self.definition(model_id) {
       Some(definition) => definition.max_tokens.is_some(),
@@ -337,8 +291,6 @@ impl ProviderConfig {
     }
   }
 
-  /// The last definition of `model_id` (later definitions replace
-  /// earlier ones).
   pub(crate) fn definition(&self, model_id: &str) -> Option<&ModelDefinition> {
     self
       .models
@@ -348,12 +300,7 @@ impl ProviderConfig {
       .find(|definition| definition.id == model_id)
   }
 
-  /// A built-in model with this provider's `baseUrl` and `compat` and its
-  /// `modelOverrides` entry deep-merged in.
-  ///
   /// # Errors
-  ///
-  /// The rewritten model is not a valid model.
   pub(crate) fn rewrite_built_in(&self, model: &impl Serialize) -> Result<Model, ModelBuildError> {
     let Value::Object(mut object) =
       serde_json::to_value(model).map_err(ModelBuildError::BuiltInUnserializable)?
@@ -369,13 +316,7 @@ impl ProviderConfig {
     model_from(object)
   }
 
-  /// The custom models this provider defines (later definitions of an id
-  /// replace earlier ones). `defaults` is the provider's built-in
-  /// `(api, baseUrl)`; a definition that resolves neither is skipped.
-  ///
   /// # Errors
-  ///
-  /// A definition is not a valid model.
   pub(crate) fn custom_models(
     &self,
     provider_id: &str,
@@ -421,8 +362,6 @@ impl ProviderConfig {
             "cacheWrite": cost.cache_write.unwrap_or(0.0),
         }),
       );
-      // A limit the definition leaves out is the limit of the
-      // built-in catalog model the id names, else the default.
       let reference =
         super::reference::limits(&definition.id).unwrap_or(super::reference::ReferenceLimits {
           context_window: 128_000,
@@ -454,14 +393,10 @@ impl ProviderConfig {
     Ok(models)
   }
 
-  /// The configured `apiKey`, resolved (`!command`, environment variable
-  /// name, or literal). Blocking: a command key runs the command.
   pub(crate) fn configured_api_key(&self) -> Option<String> {
     self.api_key.as_deref().and_then(resolve_config_value)
   }
 
-  /// Whether the configured headers alone authenticate the provider:
-  /// non-empty headers, and no `authHeader` (which needs a key).
   pub(crate) fn authenticates_with_headers(&self) -> bool {
     self
       .headers
@@ -470,17 +405,11 @@ impl ProviderConfig {
       && !self.auth_header.unwrap_or(false)
   }
 
-  /// The models.json request auth of the provider: the configured `apiKey`
-  /// or the configured headers alone.
   pub(crate) fn has_request_auth(&self) -> bool {
     self.authenticates_with_headers() || self.configured_api_key().is_some()
   }
 
-  /// Under `authHeader`, the `Authorization: Bearer <api_key>` header.
-  ///
   /// # Errors
-  ///
-  /// `authHeader` is set and no API key resolved.
   pub(crate) fn bearer_header(
     &self,
     provider_id: &str,
@@ -500,8 +429,6 @@ impl ProviderConfig {
     )))
   }
 
-  /// The model-level request headers models.json configures for
-  /// `model_id`: its definition's, else its override's.
   pub(crate) fn model_headers(&self, model_id: &str) -> Option<&BTreeMap<String, String>> {
     match self.definition(model_id) {
       Some(definition) => definition.headers.as_ref(),
@@ -511,8 +438,6 @@ impl ProviderConfig {
 }
 
 impl ModelOverride {
-  /// TS `applyModelOverride` over a model's wire JSON: scalar fields
-  /// replace, the thinking-level map, cost, compat, and headers merge.
   fn apply(&self, object: &mut Map<String, Value>) {
     set_field(object, "name", self.name.as_ref());
     set_field(object, "reasoning", self.reasoning.as_ref());
@@ -537,7 +462,6 @@ impl ModelOverride {
   }
 }
 
-/// An omitted field leaves the original wire value untouched.
 fn set_field<T: Serialize>(object: &mut Map<String, Value>, key: &str, value: Option<&T>) {
   if let Some(value) = value {
     object.insert(key.to_owned(), json!(value));
@@ -560,8 +484,6 @@ fn merge_fields<T: Serialize>(
   }
 }
 
-/// `object[key]` merged by `merge`, a missing or non-object value starting
-/// from `{}`.
 fn merge_at(
   object: &mut Map<String, Value>,
   key: &str,
@@ -576,8 +498,6 @@ fn merge_at(
   object.insert(key.to_owned(), Value::Object(merged));
 }
 
-/// TS `mergeCompat`: override fields win and the routing sub-objects merge.
-/// A non-object override changes nothing.
 fn merge_compat(object: &mut Map<String, Value>, over: Option<&Value>) {
   let Some(Value::Object(over)) = over else {
     return;
@@ -602,7 +522,6 @@ fn merge_compat(object: &mut Map<String, Value>, over: Option<&Value>) {
   });
 }
 
-/// The input modalities: anything but "image" is text; unset is text only.
 fn inputs(values: Option<&[String]>) -> Value {
   values.map_or_else(
     || json!(["text"]),
@@ -631,7 +550,6 @@ fn model_from(object: Map<String, Value>) -> Result<Model, ModelBuildError> {
   })
 }
 
-/// Strip `//` line comments and trailing commas, leaving strings intact.
 fn strip_json_comments(input: &str) -> String {
   let chars: Vec<char> = input.chars().collect();
   let uncommented = retain_outside_strings(&chars, |rest| {
@@ -654,8 +572,6 @@ fn strip_json_comments(input: &str) -> String {
   .collect()
 }
 
-/// `chars` without the runs `skip` marks outside JSON string literals: at
-/// each position outside a string, `skip(rest)` is how many chars to drop.
 fn retain_outside_strings(chars: &[char], skip: impl Fn(&[char]) -> usize) -> Vec<char> {
   let mut out = Vec::with_capacity(chars.len());
   let (mut index, mut in_string, mut escaped) = (0, false, false);
@@ -693,7 +609,6 @@ mod tests {
     diagnostics.iter().map(ToString::to_string).collect()
   }
 
-  /// The provider ids a load keeps, and its diagnostics.
   fn kept(load: ModelsJsonLoad) -> (Vec<String>, Vec<String>) {
     (
       load.config.providers.into_keys().collect(),
@@ -717,7 +632,6 @@ mod tests {
   fn validates_custom_provider_requirements() {
     let document =
       r#"{ "providers": { "custom": { "baseUrl": "http://x", "models": [ { "id": "m" } ] } } }"#;
-    // Custom provider without apiKey fails.
     assert_eq!(
       kept(ModelsConfig::parse(document, &|_| false)),
       (
@@ -728,16 +642,12 @@ mod tests {
         ]
       )
     );
-    // Built-in providers are exempt.
     assert_eq!(
       kept(ModelsConfig::parse(document, &|p| p == "custom")),
       (vec!["custom".to_owned()], Vec::new())
     );
   }
 
-  /// Regression (audit M1): one bad provider entry dropped every custom
-  /// model. Now a bad entry drops only its provider, and a diagnostic
-  /// names it; the good provider stays.
   #[test]
   fn a_bad_provider_entry_drops_only_that_provider() {
     let load = ModelsConfig::parse(
@@ -763,7 +673,6 @@ mod tests {
     );
   }
 
-  /// A file that does not parse is one diagnostic and no providers.
   #[test]
   fn a_file_that_does_not_parse_is_one_diagnostic() {
     assert_eq!(
@@ -775,9 +684,6 @@ mod tests {
     );
   }
 
-  /// A definition whose id names no catalog model takes the default
-  /// limits (a 128000 window, 16384 output tokens) and stays
-  /// catalog-like: only a configured value is explicit.
   #[test]
   fn parses_custom_models_with_defaults() {
     let config = provider(
@@ -798,11 +704,6 @@ mod tests {
     assert!(!config.configures_max_tokens("bare"));
   }
 
-  /// Regression (user report: a local `qwen3.8-27b` without `maxTokens`
-  /// sent no output cap, the server cut every reply at its own default
-  /// of 4096): a definition whose id names a built-in catalog model
-  /// takes the limits it leaves out from that model; a configured limit
-  /// wins.
   #[test]
   fn a_custom_model_takes_the_limits_it_leaves_out_from_the_catalog_model_of_its_id() {
     let catalog = crate::models::ModelRegistry::built_in_catalog_models()
@@ -833,9 +734,6 @@ mod tests {
     );
   }
 
-  /// TS `thinkingLevelMap: modelDef.thinkingLevelMap`: a model
-  /// definition's map is the model's, so a locally-defined route that
-  /// declares addressable thinking levels keeps them.
   #[test]
   fn parses_a_custom_model_definition_thinking_level_map() {
     let config = provider(
@@ -855,8 +753,6 @@ mod tests {
     );
   }
 
-  /// An unknown thinking level fails the model (both views reject it)
-  /// instead of silently dropping the whole map.
   #[test]
   fn an_unknown_thinking_level_fails_the_model() {
     let config = provider(
@@ -872,9 +768,6 @@ mod tests {
     assert!(error.starts_with("Provider battery, model m: "), "{error}");
   }
 
-  /// `requestDedup` takes exactly `"lasting"` and alone configures a
-  /// provider; a window or any other value drops the entry (a window
-  /// never lets a cut request go out again).
   #[test]
   fn request_dedup_is_lasting_or_nothing() {
     let config = provider(r#"{ "providers": { "anthropic": { "requestDedup": "lasting" } } }"#);
@@ -895,8 +788,6 @@ mod tests {
     }
   }
 
-  /// TS `755-configured-max-tokens.test.ts`: a models.json `maxTokens`
-  /// (a definition's or an override's) is configuration.
   #[test]
   fn a_configured_max_tokens_is_explicit() {
     let config = provider(
@@ -935,7 +826,6 @@ mod tests {
     assert_eq!(merged.name.as_ref(), "Renamed");
     assert_eq!(merged.context_window, 2000);
     assert_eq!((merged.cost.input, merged.cost.output), (1.0, 9.0));
-    // A map merges in even when the built-in model has none.
     assert_eq!(
       merged
         .thinking_level_map
@@ -943,7 +833,6 @@ mod tests {
         .get(&ModelThinkingLevel::Xhigh),
       Some(&Some("xhigh".to_owned()))
     );
-    // An override without compat keeps the model's compat.
     assert_eq!(
       serde_json::to_value(merged.compat).unwrap(),
       json!({ "supportsStore": false })
@@ -977,7 +866,6 @@ mod tests {
     assert!(headers_only.has_request_auth());
     let bearer =
       provider(r#"{ "providers": { "p": { "headers": { "X-K": "v" }, "authHeader": true } } }"#);
-    // `authHeader` needs a key: headers alone do not authenticate.
     assert!(!bearer.has_request_auth());
     assert_eq!(
       bearer.bearer_header("p", None).unwrap_err().to_string(),

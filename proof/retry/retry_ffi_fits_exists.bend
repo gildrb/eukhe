@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_fits_exists
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../laws/retry.bend as Retry

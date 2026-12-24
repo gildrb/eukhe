@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_notice_tells
-#
-# PROOF: the code counts the place up as it goes, the spec shifts on the way back (lnt.go); its membership test is the spec's (lnt.has).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
@@ -9,7 +5,6 @@ import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 
-# the places xs, each i on
 def lnt.by(+i: Nat, xs: List<&2, Nat>) -> List<&2, Nat>:
   match xs:
     case Nil{}:
@@ -41,7 +36,6 @@ def lnt.has_or(a: Bool, b: Bool) -> {L.has.or(a, b) == Bool.or(a, b) : Bool}:
     case False{}:
       {==}
 
-# the code's membership is the spec's
 def lnt.has(+s: String, ls: List<&2, String>) -> {L.has(s, ls) == S.among(s, ls) : Bool}:
   match ls:
     case Nil{}:

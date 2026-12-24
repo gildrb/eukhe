@@ -13,9 +13,6 @@ mod process;
 use daemon::{daemon_command, supervisor_command};
 use process::{wait_socket_file, Daemon};
 
-/// Spawn the real `eukhe-daemon worker` binary under a supervisor socket it
-/// must monitor, with the supervisor-lost exit window at zero (exit at the
-/// first availability check that cannot connect).
 fn spawn_worker(dir: &Path, supervisor_socket: &Path) -> Daemon {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let socket = dir.join("worker.sock");
@@ -52,8 +49,6 @@ fn spawn_worker(dir: &Path, supervisor_socket: &Path) -> Daemon {
   Daemon { child, socket }
 }
 
-/// Wait for the child to exit on its own within `budget`; false when it is
-/// still running at the deadline.
 fn wait_exit(child: &mut Child, budget: Duration) -> bool {
   let deadline = Instant::now() + budget;
   loop {
@@ -71,13 +66,9 @@ fn wait_exit(child: &mut Child, budget: Duration) -> bool {
 #[test]
 fn orphaned_worker_exits_when_the_supervisor_socket_never_answers() {
   let dir = tempfile::TempDir::new().expect("temp dir");
-  // A supervisor socket nobody ever bound: the worker's availability
-  // checks can never connect.
   let supervisor_socket = dir.path().join("never-bound-supervisor.sock");
   let mut worker = spawn_worker(dir.path(), &supervisor_socket);
   wait_socket_file(&dir.path().join("worker.sock"), Duration::from_secs(15));
-  // The first availability check (1.5s after boot) sees the unreachable
-  // socket and the zero window exits the worker.
   assert!(
     wait_exit(&mut worker.child, Duration::from_secs(15)),
     "the orphaned worker exited on the supervisor-lost window"
@@ -91,9 +82,6 @@ fn orphaned_worker_exits_when_the_supervisor_socket_never_answers() {
   assert_the_next_worker_reclaims_the_socket(dir.path(), &supervisor_socket);
 }
 
-/// Off Linux: the exited worker's socket file outlives it and serves
-/// nothing, and a fresh worker on the same path replaces it (a new inode)
-/// and serves its hello frame.
 #[cfg(not(target_os = "linux"))]
 fn assert_the_next_worker_reclaims_the_socket(dir: &Path, supervisor_socket: &Path) {
   use std::io::Read as _;
@@ -158,8 +146,6 @@ fn worker_with_a_reachable_supervisor_survives_the_lost_window() {
   drop(listener);
 }
 
-/// A real supervisor whose workers inherit `lost_window_ms` as their
-/// supervisor-lost exit window.
 fn spawn_supervisor(socket: &Path, agent_dir: &Path, lost_window_ms: &str) -> Daemon {
   std::fs::create_dir_all(agent_dir).expect("agent dir");
   Daemon::spawn_listening(
@@ -174,7 +160,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, lost_window_ms: &str) -> Da
   )
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -211,8 +196,6 @@ impl Client {
     }
   }
 
-  /// Send one command and return its id-matched response (event lines
-  /// in between are skipped).
   fn request(&mut self, id: &str, command: &Value) -> Value {
     let mut line = json!({
         "type": "command",
@@ -235,9 +218,6 @@ impl Client {
   }
 }
 
-/// The pid-reuse start identity of `pid` (`proc:` on Linux, `ps:` on
-/// macOS), `None` once the process is gone or a zombie: pairs with the pid
-/// to identify the process across a possible pid reuse.
 fn live_start_time(pid: u32) -> Option<String> {
   use eukhe_types::platform::process::{is_process_alive, process_start_id};
   if !is_process_alive(pid).expect("liveness probe") {
@@ -246,8 +226,6 @@ fn live_start_time(pid: u32) -> Option<String> {
   process_start_id(pid)
 }
 
-/// SIGKILL `pid` at scope exit unless it already exited (a failing run
-/// must not leak the very worker it caught lingering).
 struct PidGuard {
   pid: u32,
   start_time: String,
@@ -264,13 +242,6 @@ impl Drop for PidGuard {
   }
 }
 
-/// Work that can never settle once the supervisor is gone must not pin
-/// the orphan forever: the session's turn waits an hour on its scripted
-/// reply, the supervisor is `SIGKILLed` mid-turn, and the worker still
-/// exits - ongoing work defers the supervisor-lost exit by at most one
-/// more window. Before the bound, the run kept the monitor deferring on
-/// every check and the worker lingered (orphaned, reparented to init) for
-/// as long as the turn lasted.
 #[test]
 fn orphaned_worker_with_a_never_ending_run_exits_within_the_bound() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -310,7 +281,6 @@ fn orphaned_worker_with_a_never_ending_run_exits_within_the_bound() {
   );
   assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
 
-  // The turn is live (streaming on the scripted delay) before the kill.
   let deadline = Instant::now() + Duration::from_secs(30);
   let worker_pid = loop {
     let state = client.request(
@@ -331,8 +301,6 @@ fn orphaned_worker_with_a_never_ending_run_exits_within_the_bound() {
     start_time: start_time.clone(),
   };
 
-  // Hard-kill the supervisor: the worker's supervisor-lost monitor is the
-  // only cleanup left, and the turn will not end on its own for an hour.
   supervisor.child.kill().expect("SIGKILL supervisor");
   let _ = supervisor.child.wait();
 

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cvar_toggle_values
-# A toggle adds at most one set, of x, after the agent's own sets. For
-# another cvar y that set is not a hit (LS.sv.miss_other): the value stays
-# (tv.at_miss). For x: no Bool value, nothing is added; a Bool b adds the
-# set of not b, a hit exactly when it counts for an agent (tv.hit_eq): then
-# it is the value (tv.at_hit), else the value stays.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar
@@ -50,7 +43,6 @@ def tv.at_hit(m: Maybe<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.B
       Equal.cong(Cv.Val, Maybe<&2, Cv.Val>, z => Some{z}, Cv.chain(List.append(&2, Cv.Ag, fam, [a1]), ds, y, b), Cv.Bind.val(t),
         Equal.trans(Cv.Val, Cv.chain(List.append(&2, Cv.Ag, fam, [a1]), ds, y, b), Cv.over(ds, a1, y, c), Cv.Bind.val(t), LA.pv.chain_snoc(fam, a1, ds, y, b), tv.over_hit(p, ss, t, ds, y, c, h)))
 
-# the toggled set of x is a hit for x exactly when it counts
 def tv.hit_eq(+ds: List<&2, Cv.Decl>, +x: Nat, +w: Cv.Val) -> {Cv.hit.at([Cv.Bind{x, w}], ds, Cv.Agent{}, x) == Cvar.spec_counts.at(Cv.find(ds, x), Cv.Agent{}, w) : Bool}:
   +t = {Cv.Bind{x, w} : Cv.Bind}
   +vv = Cv.valid(ds, Cv.Agent{}, t)
@@ -70,7 +62,6 @@ def tv.false(m: Maybe<&2, Cv.Decl>, v: Maybe<&2, Cv.Val>) -> {v == CvarWhole.spe
         case Cv.VBool{b}:
           {==}
 
-# another cvar y: the toggle's set, if any, is of x
 def tv.neq(mv: Maybe<&2, Cv.Val>, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, +p: List<&2, Cv.Bind>, +ss: List<&2, Cv.Bind>, +x: Nat, +y: Nat, ne: {Nat.is_eq(x, y) == False{} : Bool}) -> {Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.add(Cv.Ag{p, ss}, Cv.flip(x, mv))]), y) == Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.Ag{p, ss}]), y) : Maybe<&2, Cv.Val>}:
   match mv:
     case None{}:
@@ -94,7 +85,6 @@ def tv.pick(cb: Bool, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: Lis
       Equal.trans(Maybe<&2, Cv.Val>, Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.Ag{p, List.append(&2, Cv.Bind, ss, [t])}]), x), Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.Ag{p, ss}]), x), Some{Cv.VBool{b}},
         tv.at_miss(Cv.find(ds, x), ds, cfg, fam, p, ss, t, x, he), ev)
 
-# x itself, its value mv
 def tv.same(mv: Maybe<&2, Cv.Val>, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, +p: List<&2, Cv.Bind>, +ss: List<&2, Cv.Bind>, +x: Nat, ev: {Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.Ag{p, ss}]), x) == mv : Maybe<&2, Cv.Val>}) -> {Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.add(Cv.Ag{p, ss}, Cv.flip(x, mv))]), x) == CvarWhole.spec_toggled(True{}, Cv.find(ds, x), mv) : Maybe<&2, Cv.Val>}:
   match mv:
     case None{}:

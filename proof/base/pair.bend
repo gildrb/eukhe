@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: pair
-
 import Base
 import ../../bend/tree.bend as Tr
 import ./bool.bend as LBool
@@ -65,7 +63,6 @@ def wn_mod_lt(+n: Nat) -> {LLogicBool.wn_lt10(Nat.mod(n, 10n)) == True{} : Bool}
       %Equal.sym(Nat, Nat.mod(10n+p, 10n), Nat.mod(p, 10n), wn_mod_step(p)) : {LLogicBool.wn_lt10(_) == True{} : Bool}
       wn_mod_lt(p)
 
-# n == n % 10 + 10 * (n / 10)
 def wn_dm(+n: Nat) -> {Nat.add(Nat.mod(n, 10n), Nat.mul(10n, Nat.div(n, 10n))) == n : Nat}:
   match n:
     case 0n:
@@ -95,7 +92,6 @@ def wn_dm(+n: Nat) -> {Nat.add(Nat.mod(n, 10n), Nat.mul(10n, Nat.div(n, 10n))) =
       %Equal.sym(Nat, Nat.add(Nat.mod(p, 10n), Nat.add(10n, Nat.mul(10n, Nat.div(p, 10n)))), Nat.add(10n, Nat.add(Nat.mod(p, 10n), Nat.mul(10n, Nat.div(p, 10n)))), LNat.add_lcomm(Nat.mod(p, 10n), 10n, Nat.mul(10n, Nat.div(p, 10n)))) : {_ == 10n+p : Nat}
       Equal.cong(Nat, Nat, k => 10n+k, Nat.add(Nat.mod(p, 10n), Nat.mul(10n, Nat.div(p, 10n))), p, wn_dm(p))
 
-# (1 + p) / 10 <= p
 def wn_div_lt(+p: Nat) -> {Nat.is_le(Nat.div(1n+p, 10n), p) == True{} : Bool}:
   match p:
     case 0n:
@@ -129,7 +125,6 @@ def wn_div_le(+n: Nat) -> {Nat.is_le(Nat.div(n, 10n), n) == True{} : Bool}:
     case 1n+p:
       LNat.le_step(Nat.div(1n+p, 10n), p, wn_div_lt(p))
 
-# n / 10 == 0 gives n % 10 == n
 def wn_dm0(+n: Nat, e: {Nat.div(n, 10n) == 0n : Nat}) -> {Nat.mod(n, 10n) == n : Nat}:
   %LNat.add_zero(Nat.mod(n, 10n)) : {_ == n : Nat}
   %e : {Nat.add(Nat.mod(n, 10n), Nat.mul(10n, _)) == n : Nat}
@@ -147,7 +142,6 @@ def wn_vl(+g: Nat, +q: Nat, h: {Nat.is_le(q, g) == True{} : Bool}) -> {LLogicNat
       %Equal.sym(Nat, LLogicNat.wo_value(LLogicList.wn_L(f, Nat.div(1n+p, 10n))), Nat.div(1n+p, 10n), wn_vl(f, Nat.div(1n+p, 10n), LNat.le_trans(Nat.div(1n+p, 10n), p, f, wn_div_lt(p), h))) : {Nat.add(Nat.mod(1n+p, 10n), Nat.mul(10n, _)) == 1n+p : Nat}
       wn_dm(1n+p)
 
-# the digits of n are worth n
 def wn_vf(+n: Nat) -> {LLogicNat.wo_value(LLogicList.wn_full(n)) == n : Nat}:
   %Equal.sym(Nat, LLogicNat.wo_value(LLogicList.wn_L(n, Nat.div(n, 10n))), Nat.div(n, 10n), wn_vl(n, Nat.div(n, 10n), wn_div_le(n))) : {Nat.add(Nat.mod(n, 10n), Nat.mul(10n, _)) == n : Nat}
   wn_dm(n)
@@ -176,7 +170,6 @@ def wn_okL(+g: Nat) -> @q: Nat -> @d: Nat -> {LLogicBool.wn_lt10(d) == True{} : 
         LBool.wn_and_intro(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(LLogicList.wn_L(f, Nat.div(1n+q, 10n)), Nat.mod(1n+q, 10n)), hd,
           wn_okh(Nat.div(1n+q, 10n), f, q, {==}, LNat.le_trans(Nat.div(1n+q, 10n), q, f, wn_div_lt(q), hg), wn_okL(f)))
 
-# the digits of a positive n are canonical
 def wn_cf(+p: Nat) -> {LLogicBool.wn_canon(LLogicList.wn_full(1n+p)) == True{} : Bool}:
   wn_okh(Nat.div(1n+p, 10n), 1n+p, p, {==}, wn_div_le(1n+p), wn_okL(1n+p))
 

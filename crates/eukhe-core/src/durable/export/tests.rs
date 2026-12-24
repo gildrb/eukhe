@@ -8,7 +8,6 @@ use crate::durable::import_legacy_session;
 use crate::export_html::export_from_path;
 use crate::export_html::tests::embedded_data;
 
-/// `(role, text)` of every exported `message` row.
 fn message_texts(entries: &Value) -> Vec<(String, String)> {
   entries
     .as_array()
@@ -39,9 +38,6 @@ async fn export_to(input: &Path, out: &Path) -> anyhow::Result<String> {
   .await
 }
 
-/// A durable storage directory exports its main conversation: the header
-/// names the session and its cwd, and the rows are the history's export
-/// rows (the question and the answer among them).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn durable_dir_exports_its_messages() {
   let fixture = fixture();
@@ -70,8 +66,6 @@ async fn durable_dir_exports_its_messages() {
   );
 }
 
-/// A legacy file whose storage exists exports the storage (the session
-/// since its import), not the stale file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn imported_legacy_file_exports_its_storage() {
   let fixture = fixture();
@@ -95,8 +89,6 @@ async fn imported_legacy_file_exports_its_storage() {
   );
 }
 
-/// A compaction row carries the context size the last assistant reply
-/// before it reported, not 0: the template shows it ("Compacted from …").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compaction_rows_carry_the_context_size_before_them() {
   let fixture = fixture();
@@ -140,8 +132,6 @@ async fn compaction_rows_carry_the_context_size_before_them() {
   assert_eq!(compactions[0]["tokensBefore"], 1200);
 }
 
-/// A directory without a durable storage is an error naming it, and no
-/// export file is written.
 #[tokio::test]
 async fn directory_without_storage_errors_without_output() {
   let fixture = fixture();
@@ -162,8 +152,6 @@ async fn directory_without_storage_errors_without_output() {
   assert!(!out.exists(), "an export file was written");
 }
 
-/// A storage whose history has nothing to export (opened, never asked) is
-/// an error, and no export file is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn empty_storage_errors_without_output() {
   let fixture = fixture();
@@ -183,9 +171,6 @@ async fn empty_storage_errors_without_output() {
   assert!(!out.exists(), "an export file was written");
 }
 
-/// An engine's own input exports as a hidden `custom_message` (the HTML
-/// view skips `display: false` rows), with its origin; a re-import gives
-/// it back to the model as user input. The user's prompt stays a message.
 #[test]
 fn engine_inputs_export_as_hidden_custom_messages() {
   let record = |id: u64, text: &str, origin: Option<Value>| -> EntryRecord {
@@ -222,7 +207,6 @@ fn engine_inputs_export_as_hidden_custom_messages() {
     hidden["content"][0]["text"],
     "[autonomous-continuation]\n\ncontinue"
   );
-  // The legacy import makes it a model-visible custom entry again.
   let draft = crate::durable::custom_entry_draft(
     "autonomous_continuation",
     eukhe_types::pi_ai::UserContent::Text("continue".to_owned()),
@@ -234,9 +218,6 @@ fn engine_inputs_export_as_hidden_custom_messages() {
   assert!(draft.model.is_some(), "the model reads the imported row");
 }
 
-/// `/autoresearch <goal>`: the user's message is the goal alone; the
-/// mode's instructions are a system prompt section (a `pi.system` entry),
-/// which the export, like every transcript, leaves out.
 #[test]
 fn autoresearch_instructions_stay_out_of_the_export() {
   let entries: Vec<EntryRecord> = [

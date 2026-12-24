@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_ffi_refuses
-# The entry answers a decision, which never opens with 'E'
-# (LTE.tx.reply_ok), or its one error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr

@@ -22,7 +22,6 @@ use crate::types::{
 
 static SERVER_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// A fresh server URL per test: label tokens are cached per server and model.
 fn model() -> ClassifierModel {
   let server = SERVER_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
   serde_json::from_value(json!({
@@ -45,13 +44,11 @@ type Tokenize = Box<dyn Fn(&str) -> Vec<u32> + Send + Sync>;
 
 #[derive(Default)]
 struct FakeServerOptions {
-  /// Log-probabilities of the next token by token text, in rank order.
   next: Option<Next>,
   template: Option<Template>,
   tokenize: Option<Tokenize>,
 }
 
-/// Token IDs: one per character, the character code.
 fn char_tokens(content: &str) -> Vec<u32> {
   content.chars().map(u32::from).collect()
 }
@@ -128,8 +125,6 @@ fn fake_server(options: FakeServerOptions) -> (FetchFunction, Requests) {
   })
 }
 
-/// Completion log-probabilities for bool (Yes/No) and letter labels; the
-/// fake tokenizer maps a label to its first character.
 fn answer_by_prompt(prompt: &str, _depth: f64) -> Vec<(String, f64)> {
   if prompt.contains("Answer Yes or No.") {
     return logprobs(&[("Y", -0.05), ("N", -3.0)]);
@@ -168,7 +163,6 @@ fn pick_context(instructions: &str) -> ClassifierContext {
     .expect("context")
 }
 
-/// Maps multi-character labels to single tokens, as a real vocabulary would.
 fn word_tokens(content: &str) -> Vec<u32> {
   let mut tokens = Vec::new();
   let mut part = String::new();
@@ -441,7 +435,6 @@ async fn closes_a_reasoning_block_the_template_leaves_open() {
 
 #[tokio::test]
 async fn reads_labels_in_reply_position_and_rejects_labels_that_are_not_one_token() {
-  // A tokenizer that merges a newline with a following letter falls back to the label alone.
   let (merging, _) = fake_server(FakeServerOptions {
     tokenize: Some(Box::new(|content| {
       if content.starts_with('\n') && content.chars().count() > 1 {
@@ -455,7 +448,6 @@ async fn reads_labels_in_reply_position_and_rejects_labels_that_are_not_one_toke
   let merged = classify(model(), pick_context("Pick"), options(merging)).await;
   assert_eq!(merged.stop_reason, ClassifierStopReason::Stop);
 
-  // The default fake tokenizer splits "Yes" into three tokens.
   let (split, _) = fake_server(FakeServerOptions::default());
   let bool_context: ClassifierContext = serde_json::from_value(json!({
         "state": {},

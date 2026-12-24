@@ -25,7 +25,6 @@ use process::Daemon;
 const CHILD_ID: &str = "sub-0000000c";
 const CHILD_SESSION_ID: &str = "0c000000-0000-4000-8000-00000000000c";
 
-/// A JSONL supervisor client: the user's client attached to the root.
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -47,7 +46,6 @@ impl Client {
     client
   }
 
-  /// The next line within `budget`.
   fn next_line(&mut self, budget: Duration) -> Value {
     let deadline = Instant::now() + budget;
     let mut line = String::new();
@@ -87,13 +85,11 @@ impl Client {
   }
 }
 
-/// A scripted-model script file.
 fn script(path: &Path, responses: &Value) -> String {
   std::fs::write(path, json!({ "responses": responses }).to_string()).expect("write script");
   path.to_string_lossy().into_owned()
 }
 
-/// A host on a loopback port that answers every request `200 OK`.
 fn host() -> u16 {
   let listener = TcpListener::bind("127.0.0.1:0").expect("the host");
   let port = listener.local_addr().expect("the host's port").port();
@@ -131,7 +127,6 @@ async fn a_subagent_effect_lands_in_the_root_ledger_naming_the_subagent() {
   );
   let link = Arc::new(SupervisorLink::new(socket.clone()));
 
-  // The root: a top-level session the user's client attaches to.
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
   let mut user = Client::connect(&socket);
@@ -161,8 +156,6 @@ async fn a_subagent_effect_lands_in_the_root_ledger_naming_the_subagent() {
   );
   assert_eq!(attached["success"], true, "attach: {attached}");
 
-  // The root's subagent `scout`: its model runs one step that talks to
-  // the host, then answers.
   let children =
     SupervisorChildSessions::new(Arc::clone(&link), agent_dir.clone(), root_id.clone());
   children.set_identity(ParentIdentity {

@@ -16,58 +16,33 @@ use super::oauth_discovery::{
 use super::oauth_http::OAuthHttp;
 use url::Url;
 
-/// One MCP server's OAuth setup: builtin catalog entries and `--oauth`
-/// user servers both reduce to this.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpOAuthConfig {
-  /// MCP server name; the credential lands under `mcp:<server>`.
   pub server: String,
-  /// Human-readable label for progress and error messages.
   pub label: String,
-  /// The MCP resource URL discovery starts from.
   pub url: String,
-  /// Pre-registered client id (servers without dynamic registration).
   pub client_id: Option<String>,
-  /// Requested scopes; defaults to the server's advertised scopes.
   pub scopes: Option<String>,
 }
 
-/// The interactive surface a login drives (the TS `OAuthLoginCallbacks`).
 pub trait McpLoginUi: Send + Sync {
-  /// Narration for slow steps (discovery, registration, exchange).
   fn on_progress(&self, message: &str);
-  /// The authorization URL to open in a browser, plus instructions.
   fn on_auth(&self, url: &str, instructions: &str);
-  /// Ask the user for one line of input (the callback fallback when no
-  /// manual-paste surface exists). An error means the login was
-  /// cancelled or the surface went away.
   fn on_prompt(
     &self,
     message: &str,
     placeholder: &str,
   ) -> Pin<Box<dyn Future<Output = Result<String>> + Send>>;
-  /// The manual-paste channel racing the browser callback: `None` when
-  /// the surface offers none. Resolving `None` cancels the login. The
-  /// flow asks again after a rejected paste or a failed exchange, so
-  /// each call mounts a fresh paste field.
   fn on_manual_code_input(&self) -> Option<Pin<Box<dyn Future<Output = Option<String>> + Send>>>;
-  /// A paste, a browser hit, or an exchange failed but the login goes
-  /// on: show `reason` where the paste field is (re-)mounted. Only
-  /// flows with a paste surface call it; the panel shows a warning row
-  /// that clears on the next submit.
   fn on_input_rejected(&self, reason: &str);
 }
 
-/// Wall-clock milliseconds since the epoch (the `expires` convention).
 fn now_ms() -> i64 {
   std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
 }
 
-/// Build the credential the flow persists. A missing `expires_in` defaults
-/// to one hour; some servers omit `refresh_token` on refresh, so the prior
-/// one is kept.
 fn to_credentials(
   token: TokenResponse,
   token_endpoint: &str,
@@ -97,8 +72,6 @@ fn to_credentials(
   }
 }
 
-/// The authorization URL a login opens: the PKCE challenge, the CSRF state,
-/// the callback redirect, the scopes, and the resource indicator.
 fn authorization_url(endpoint: &str, params: &[(String, String)]) -> Result<String> {
   let mut url = Url::parse(endpoint).map_err(|_| anyhow!("Authorization endpoint is invalid"))?;
   url.query_pairs_mut().extend_pairs(
@@ -109,31 +82,19 @@ fn authorization_url(endpoint: &str, params: &[(String, String)]) -> Result<Stri
   Ok(url.to_string())
 }
 
-/// Append a query or form parameter whose value is present.
 fn push_present_param(params: &mut Vec<(String, String)>, name: &str, value: Option<&str>) {
   if let Some(value) = value {
     params.push((name.to_string(), value.to_string()));
   }
 }
 
-/// Append a query or form parameter whose value is non-empty.
 fn push_nonempty_param(params: &mut Vec<(String, String)>, name: &str, value: &str) {
   if !value.is_empty() {
     params.push((name.to_string(), value.to_string()));
   }
 }
 
-/// Run one interactive login for a server; the returned credential is
-/// ready to persist under `mcp:<server>`.
-///
 /// # Errors
-///
-/// Returns an error when the discovery document cannot be fetched, the
-/// server supports neither dynamic client registration nor a configured
-/// client id, client registration fails, the authorization URL cannot be
-/// built, or the paste is cancelled; without a paste surface also when no
-/// callback port binds, the browser hit or prompt answer is rejected, or
-/// the token exchange fails.
 pub async fn mcp_login(
   http: &dyn OAuthHttp,
   config: &McpOAuthConfig,
@@ -163,12 +124,8 @@ pub async fn mcp_login(
   };
 
   let (verifier, challenge) = generate_pkce();
-  // `state` is independent of the PKCE verifier: the verifier is the
-  // token-exchange secret, `state` is echoed on the redirect URL.
   let state = random_state();
   let callback = CallbackServer::start(&config.label, &state).await;
-  // Every candidate is registered: with all ports busy the browser
-  // still lands on the first one, whose address the user pastes.
   let redirect_uri = callback.as_ref().map_or_else(
     |_| redirect_uri_for(CALLBACK_PORT_BASE),
     CallbackServer::redirect_uri,
@@ -202,8 +159,6 @@ pub async fn mcp_login(
          page that fails to load: copy that page's full address and paste it below.",
   );
 
-  // Race the local callback server against a manual paste (a browser on
-  // another machine); whichever settles a valid code first wins.
   let mut manual = ui.on_manual_code_input();
   let paste_surface = manual.is_some();
   let (server, mut bind_error) = match callback {
@@ -251,7 +206,6 @@ pub async fn mcp_login(
           } => RaceStep::Paste(answer),
       };
       match step {
-        // The wait re-arms for the next browser hit either way.
         RaceStep::Callback(Ok(code)) => {
           wait.set(wait_once());
           break code;
@@ -261,8 +215,6 @@ pub async fn mcp_login(
           if !paste_surface {
             return Err(rejected.into());
           }
-          // The pending paste field stays; the notice says why
-          // the browser did not finish the login.
           ui.on_input_rejected(&rejected.to_string());
         }
         RaceStep::Paste(None) => bail!("Login cancelled"),
@@ -275,7 +227,6 @@ pub async fn mcp_login(
         },
       }
     };
-    // The callback won: the pending paste prompt goes away.
     drop(manual.take());
 
     ui.on_progress("Exchanging authorization code for tokens...");
@@ -308,27 +259,13 @@ pub async fn mcp_login(
   }
 }
 
-/// One step of the race: the browser callback or the paste answer.
 enum RaceStep {
   Callback(CallbackResult),
-  /// The paste answered: the input, or `None` when cancelled.
   Paste(Option<String>),
 }
 
-/// Refresh stored credentials. Every binding the login established must
-/// still hold; anything drifted requires a fresh login.
-///
 /// # Errors
-///
-/// Returns an error when the stored credential is not OAuth, is no longer
-/// bound to the same endpoint, resource, issuer, or token endpoint, carries
-/// no refresh token, when discovery fails or changed modes, or when the
-/// token exchange fails.
-///
 /// # Panics
-///
-/// The `expect` on the discovery resource is unreachable: the discovery-mode
-/// check above it already rejects a mode mismatch.
 pub async fn mcp_refresh_token(
   http: &dyn OAuthHttp,
   config: &McpOAuthConfig,
@@ -448,9 +385,6 @@ mod tests {
   use std::collections::{HashMap, VecDeque};
   use std::sync::Mutex;
 
-  /// A scripted transport: url -> queued responses (the last one
-  /// repeats). Unknown urls fail the request (the TS suite throws on
-  /// unexpected fetches).
   struct ScriptedHttp {
     responses: Mutex<HashMap<String, VecDeque<OAuthHttpResponse>>>,
     seen: Mutex<Vec<(String, Option<String>)>>,
@@ -523,11 +457,6 @@ mod tests {
     body.to_string()
   }
 
-  /// A login UI with a manual-paste surface: the paste is derived from
-  /// the authorization URL the way a user would (their own redirect URL
-  /// plus the code), after an optional fixed first input; `pending`
-  /// holds every field open instead (the browser path wins). Rejections
-  /// and dropped fields are recorded.
   struct TestUi {
     auth_url: Mutex<String>,
     manual: Mutex<Option<String>>,
@@ -537,7 +466,6 @@ mod tests {
     dropped_fields: std::sync::Arc<std::sync::atomic::AtomicUsize>,
   }
 
-  /// Counts a dropped pending field.
   struct DropCounter(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
   impl Drop for DropCounter {
@@ -597,8 +525,6 @@ mod tests {
           std::future::pending::<Option<String>>().await
         }));
       }
-      // The paste surface exists once a login is live (the surface
-      // resolves from the authorization URL like a user would).
       let ui = std::sync::Arc::clone(self);
       Some(Box::pin(async move {
         if let Some(input) = ui.manual.lock().unwrap().take() {
@@ -661,8 +587,6 @@ mod tests {
     }
   }
 
-  /// PRM metadata, its issuer's metadata, DCR, and the token endpoint —
-  /// the full Plane-style login through a manual paste.
   #[tokio::test]
   async fn discovers_protected_resource_metadata_and_external_issuer() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -720,8 +644,6 @@ mod tests {
       }
       other => panic!("oauth credential expected, got {other:?}"),
     }
-    // The authorization URL carries the client, the resource, and the
-    // server's advertised scopes.
     let auth_url = Url::parse(&ui.auth_url.lock().unwrap()).unwrap();
     let param = |name: &str| {
       auth_url
@@ -733,7 +655,6 @@ mod tests {
     assert_eq!(param("resource").as_deref(), Some(RESOURCE));
     assert_eq!(param("scope").as_deref(), Some("read write"));
     assert_eq!(param("code_challenge_method").as_deref(), Some("S256"));
-    // The token request carried the resource indicator.
     let token_request = http
       .seen
       .lock()
@@ -750,7 +671,6 @@ mod tests {
     assert!(body.contains(&encoded_resource));
   }
 
-  /// Origin-level discovery when the server serves no RFC 9728 metadata.
   #[tokio::test]
   async fn origin_level_metadata_without_protected_resource() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -795,10 +715,8 @@ mod tests {
       }
       other => panic!("oauth credential expected, got {other:?}"),
     }
-    // No resource parameter on the authorization URL.
     let auth_url = Url::parse(&ui.auth_url.lock().unwrap()).unwrap();
     assert!(!auth_url.query_pairs().any(|(key, _)| key == "resource"));
-    // The root PRM location is never probed for a pathful resource.
     assert!(!http
       .seen
       .lock()
@@ -807,7 +725,6 @@ mod tests {
       .any(|(url, _)| url == "https://srv.test/.well-known/oauth-protected-resource"));
   }
 
-  /// A `WWW-Authenticate` resource pointer wins over the derived location.
   #[tokio::test]
   async fn www_authenticate_pointer_preferred() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -859,7 +776,6 @@ mod tests {
       }
       other => panic!("oauth credential expected, got {other:?}"),
     }
-    // The derived PRM URL was never fetched.
     assert!(!http
       .seen
       .lock()
@@ -868,7 +784,6 @@ mod tests {
       .any(|(url, _)| url == PLANE_PRM_URL));
   }
 
-  /// Metadata for a different resource fails closed.
   #[tokio::test]
   async fn protected_resource_mismatch_fails() {
     let http = ScriptedHttp::new(vec![
@@ -890,7 +805,6 @@ mod tests {
     assert!(error.contains("resource does not exactly match"), "{error}");
   }
 
-  /// An issuer that does not exactly match the PRM-selected one fails.
   #[tokio::test]
   async fn prm_selected_issuer_must_match_exactly() {
     let http = ScriptedHttp::new(vec![
@@ -928,7 +842,6 @@ mod tests {
     assert!(error.contains("issuer does not exactly match"), "{error}");
   }
 
-  /// Pathful OIDC metadata when RFC 8414 serves a non-metadata document.
   #[tokio::test]
   async fn pathful_oidc_fallback() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -986,7 +899,6 @@ mod tests {
     }
   }
 
-  /// Servers without a registration endpoint need a pre-registered id.
   #[tokio::test]
   async fn dynamic_registration_unavailable_fails_clearly() {
     let meta = serde_json::json!({
@@ -1007,7 +919,6 @@ mod tests {
     assert!(error.contains("dynamic client registration"), "{error}");
   }
 
-  /// A redirected token POST fails instead of following the redirect.
   #[tokio::test]
   async fn redirected_token_post_rejected() {
     let credentials = AuthCredential::Oauth {
@@ -1036,8 +947,6 @@ mod tests {
     assert!(error.contains("Token request to"), "{error}");
   }
 
-  /// Refresh keeps the stored bindings and the resource indicator, and
-  /// keeps the prior refresh token when the server omits a new one.
   #[tokio::test]
   async fn refresh_validates_bindings() {
     let credentials = AuthCredential::Oauth {
@@ -1088,8 +997,6 @@ mod tests {
         ..
       } => {
         assert_eq!(access, "access-2");
-        // Some servers omit refresh_token on refresh; the prior one
-        // stays.
         assert_eq!(refresh.as_deref(), Some("old-refresh"));
         assert_eq!(endpoint.as_deref(), Some(RESOURCE));
         assert_eq!(resource.as_deref(), Some(RESOURCE));
@@ -1098,7 +1005,6 @@ mod tests {
       }
       other => panic!("oauth credential expected, got {other:?}"),
     }
-    // The refresh request carried the resource and the stored client.
     let token_request = http
       .seen
       .lock()
@@ -1112,7 +1018,6 @@ mod tests {
     assert!(body.contains("refresh_token=old-refresh"));
     assert!(body.contains("client_id=client-xyz"));
 
-    // A different endpoint requires a fresh login.
     let retargeted = AuthCredential::Oauth {
       access: "a".to_string(),
       refresh: Some("r".to_string()),
@@ -1131,8 +1036,6 @@ mod tests {
       .to_string();
     assert!(error.contains("not bound"), "{error}");
 
-    // A stored token endpoint that drifted from current metadata is
-    // refused without ever being contacted.
     let drifted = AuthCredential::Oauth {
       access: "a".to_string(),
       refresh: Some("r".to_string()),
@@ -1158,8 +1061,6 @@ mod tests {
       .any(|(url, _)| url == "https://attacker.example/token"));
   }
 
-  /// A discovery-mode change (origin-only credentials against a
-  /// resource-bound server) requires a fresh login.
   #[tokio::test]
   async fn discovery_mode_change_requires_relogin() {
     let credentials = AuthCredential::Oauth {
@@ -1200,8 +1101,6 @@ mod tests {
       .any(|(url, _)| url == PLANE_TOKEN));
   }
 
-  /// The origin-level fixture: discovery, registration, and the token
-  /// endpoint's queued answers.
   fn origin_http(token_answers: Vec<(u16, &str)>) -> ScriptedHttp {
     let mut responses = vec![
       (ORIGIN_URL, 404, None, ""),
@@ -1228,10 +1127,6 @@ mod tests {
       .map(|(_, value)| value.to_string())
   }
 
-  /// The wrong-tab regression: a paste carrying another login's state
-  /// is a notice and a fresh field, never a failed login; the right
-  /// paste then exchanges exactly once with this login's redirect and
-  /// verifier.
   #[tokio::test]
   async fn a_wrong_state_paste_re_prompts_then_the_right_one_logs_in() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -1260,9 +1155,6 @@ mod tests {
     assert!(token_param(&bodies[0], "code_verifier").is_some());
   }
 
-  /// A failed exchange keeps the login open: the endpoint's status and
-  /// body land as the notice, and the retried paste logs in with the
-  /// same verifier.
   #[tokio::test]
   async fn a_failed_exchange_re_prompts_and_the_retry_logs_in() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -1285,13 +1177,11 @@ mod tests {
     assert_eq!(bodies[0], bodies[1], "the retry posts the same grant");
   }
 
-  /// The browser callback wins over a pending paste: the paste field is
-  /// dropped and the redirect's code is exchanged.
   #[tokio::test]
   async fn the_browser_callback_wins_and_drops_the_paste() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
     if !callback_range_stages() {
-      return; // the range is busy: this run cannot stage it.
+      return;
     }
     let http = std::sync::Arc::new(origin_http(vec![(
       200,
@@ -1346,7 +1236,6 @@ mod tests {
     );
   }
 
-  /// A pre-registered client id skips dynamic registration.
   #[tokio::test]
   async fn pre_registered_client_skips_registration() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
@@ -1387,12 +1276,9 @@ mod tests {
       .any(|(url, _)| url == ORIGIN_REGISTER));
   }
 
-  /// Every candidate busy: the login says why the browser cannot hand
-  /// it back, and the paste of the first candidate's redirect logs in.
   #[tokio::test]
   async fn busy_ports_name_the_range_and_the_paste_logs_in() {
     let _ports = CALLBACK_PORT_LOCK.lock().await;
-    // Whatever this run cannot bind is held elsewhere: busy either way.
     let _blockers: Vec<std::net::TcpListener> = (0..CALLBACK_PORT_COUNT)
       .filter_map(|offset| {
         std::net::TcpListener::bind(("127.0.0.1", CALLBACK_PORT_BASE + offset)).ok()

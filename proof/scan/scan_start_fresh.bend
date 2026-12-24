@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW scan_start_fresh
-#
-# PROOF: case on the order asked and the default: each start computes.
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc

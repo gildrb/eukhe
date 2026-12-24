@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW package_source_git_spec
-#
-# PROOF: the model's functions are the spec helpers, function by function, by induction on what each reads (psb.git).
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/ffi_package_source.bend as FPs

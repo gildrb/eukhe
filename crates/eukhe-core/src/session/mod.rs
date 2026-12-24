@@ -13,23 +13,16 @@ use eukhe_types::session::{
 };
 use eukhe_types::JsonMap;
 
-/// Current on-disk session format version.
 pub const CURRENT_SESSION_VERSION: u32 = 3;
 
-/// `custom` entry `customType` marking that this session has already drawn the Anthropic subscription ban-risk warning (operator directive 2026-09-29: the warning fires once per session LIFECYCLE, not once per TUI instance — the shown-state persists in the session's own durable store, so a reattach or a resume of the same session reads the row and skips the warning; a genuinely new session, or a fresh auth landing, shows it once).
-/// The row's `data` is `{ "shown": true }`.
 pub const ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE: &str = "anthropic_subscription_warning_shown";
 
-/// ISO-8601 timestamp -> unix milliseconds (best effort, UTC assumed).
 #[must_use]
 pub fn timestamp_to_millis(timestamp: &str) -> u64 {
-  // Accept common forms: with/without fractional seconds and Z/offset.
   timeparse(timestamp).unwrap_or(0)
 }
 
 fn timeparse(timestamp: &str) -> Option<u64> {
-  // Minimal ISO-8601 parser for the formats the product writes:
-  // YYYY-MM-DDTHH:MM:SS(.fff)?(Z|+HH:MM|+HHMM)?
   let bytes = timestamp.as_bytes();
   if bytes.len() < 19 {
     return None;
@@ -39,7 +32,6 @@ fn timeparse(timestamp: &str) -> Option<u64> {
   };
   let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
   let (hour, minute, second) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
-  // days from civil epoch
   let days = civil_days(year, month, day)?;
   let mut millis = ((days * 86_400) + hour * 3_600 + minute * 60 + second) * 1_000;
   let mut rest = &timestamp[19..];
@@ -48,7 +40,6 @@ fn timeparse(timestamp: &str) -> Option<u64> {
       .find(|c: char| !c.is_ascii_digit())
       .map_or(rest.len(), |idx| idx + 1);
     let fraction = &rest[1..fraction_end];
-    // Keep the first three digits verbatim, including short fractions.
     millis += fraction[..fraction.len().min(3)]
       .parse::<i64>()
       .unwrap_or(0);
@@ -82,7 +73,6 @@ pub(crate) fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
   Some(eukhe_types::calendar::days_from_civil(year, month, day))
 }
 
-/// Parse a session file body into entries; malformed lines are skipped.
 #[must_use]
 pub fn parse_session_entries(content: &str) -> Vec<FileEntry> {
   let mut entries: Vec<FileEntry> = content
@@ -149,8 +139,6 @@ fn migrate_v1_to_v2(entries: &mut [FileEntry]) {
       base.parent_id.clone_from(&prev_id);
     }
     prev_id = Some(id);
-    // Compaction firstKeptEntryIndex references an earlier entry whose id
-    // this pass just assigned; resolve after the loop.
     if let FileEntry::Compaction { payload, .. } = entry {
       if let Some(index) = payload
         .details
@@ -215,7 +203,6 @@ fn first_header(entries: &[FileEntry]) -> Option<&eukhe_types::session::SessionH
   })
 }
 
-/// Migrate entries to the current version; true when a rewrite happened.
 pub fn migrate_to_current_version(entries: &mut [FileEntry]) -> bool {
   let version = first_header(entries)
     .and_then(|header| header.version)
@@ -226,8 +213,6 @@ pub fn migrate_to_current_version(entries: &mut [FileEntry]) -> bool {
   if version < 2 {
     migrate_v1_to_v2(entries);
   }
-  // The v3 hookMessage-to-custom rewrite happens upstream. Only the
-  // headers change here, including any subsequent headers in the file.
   for entry in entries {
     if let FileEntry::Header { header } = entry {
       header.version = Some(CURRENT_SESSION_VERSION);
@@ -236,7 +221,6 @@ pub fn migrate_to_current_version(entries: &mut [FileEntry]) -> bool {
   true
 }
 
-/// Reconstructed conversation state at a leaf.
 pub struct SessionContext {
   pub messages: Vec<AgentMessage>,
   pub thinking_level: String,
@@ -318,8 +302,6 @@ pub(crate) fn session_path(entries: &[FileEntry], leaf_id: Option<&str>) -> Vec<
   path
 }
 
-/// Walk the parent chain from the leaf, reconstructing the model context
-/// (summary-first when a compaction is on the path).
 #[must_use]
 pub fn build_session_context(entries: &[FileEntry], leaf_id: Option<&str>) -> SessionContext {
   context_for(entries, leaf_id, None)
@@ -506,7 +488,6 @@ mod context_tests {
     );
     let entries = parse_session_entries(&content);
     let session_context = build_session_context(&entries, None);
-    // Summary message, then kept message, then post-compaction message.
     assert_eq!(session_context.messages.len(), 3);
     match &session_context.messages[0] {
       AgentMessage::CompactionSummary(summary) => {
@@ -532,7 +513,6 @@ mod context_tests {
       | AgentMessage::BranchSummary(_)
       | AgentMessage::CompactionSummary(_) => panic!("expected final user message"),
     }
-    // The retained pre-compaction message follows the summary.
     match &session_context.messages[1] {
       AgentMessage::User(user) => assert_eq!(user.content.text(), "kept"),
       AgentMessage::Assistant(_)
@@ -555,7 +535,6 @@ mod context_tests {
       assistant = assistant_json("a1", "null", "m", 10),
     );
     let entries = parse_session_entries(&content);
-    // The folded usage replaces the stored one on replay.
     if let Some(eukhe_types::session::FileEntry::Message {
       message: AgentMessage::Assistant(assistant),
       ..

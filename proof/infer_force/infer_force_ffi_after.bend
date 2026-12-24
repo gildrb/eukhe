@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW infer_force_ffi_after
-# The attempt and the retries read back (LWire.pw6.nat); the reply is a
-# closed char; the entry writes the model's step as the spec does.
-
 import Base
 import ../../bend/infer_force.bend as M
 import ../../bend/ffi_infer_force.bend as FF
@@ -11,7 +7,6 @@ import ../../laws/infer_force.bend as InferForce
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 
-# the entry writes a step as the spec does
 def ifa.next(n: M.Next) -> {FF.put_next(n) == InferForce.spell_next(n) : String}:
   match n:
     case M.Hit{}:

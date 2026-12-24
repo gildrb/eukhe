@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_fit_no_room_no_thinking
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

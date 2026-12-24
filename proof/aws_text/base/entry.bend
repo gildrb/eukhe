@@ -1,8 +1,3 @@
-# eukhe: lemmas of the aws_text entry proofs: a spelled request that fits
-# reads back (awe.req_rt), the answer is the spelled model answer
-# (awe.answer), and the decoder answers Got only for the spelling of a
-# request that fits, then its rest (awe.rp_all).
-
 import Base
 import ../../../bend/aws_text.bend as A
 import ../../../bend/ffi_aws_text.bend as FA
@@ -18,9 +13,6 @@ import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_str_exact.bend as PWireStrExact
 import ../../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 import ../../model_name/base/exact.bend as LX
-
-# Reading back
-# ------------
 
 def awe.req_rt(q: FA.Req, +rest: String, h: {AwsText.sp_fit_req(q) == True{} : Bool}) -> {FA.get_req(AwsText.sp_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FA.Req>}:
   match q:
@@ -43,9 +35,6 @@ def awe.req_rt(q: FA.Req, +rest: String, h: {AwsText.sp_fit_req(q) == True{} : B
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, rest)), Wr.Got{r, rest}, Wire.wire_str_round_trip(r, rest, h)) : {FA.get_req.fips(_) == Wr.Got{FA.QFips{r}, rest} : Wr.Dec<FA.Req>}
       {==}
 
-# The answer
-# ----------
-
 def awe.mnat(m: Maybe<&2, Nat>) -> {FA.put_mnat(m) == AwsText.sp_w_mnat(m) : String}:
   match m:
     case None{}:
@@ -60,7 +49,6 @@ def awe.mstr(m: Maybe<&2, String>) -> {FA.put_mstr(m) == AwsText.sp_w_mstr(m) : 
     case Some{x}:
       {==}
 
-# the entry's answer to a request is the spelled model answer
 def awe.answer(q: FA.Req) -> {FA.answer(q) == AwsText.sp_w_reply(q) : String}:
   match q:
     case FA.QPart{r}:
@@ -75,9 +63,6 @@ def awe.answer(q: FA.Req) -> {FA.answer(q) == AwsText.sp_w_reply(q) : String}:
       awe.mstr(A.arn(x))
     case FA.QFips{r}:
       {==}
-
-# Exactness
-# ---------
 
 def awe.RP(s: String, d: Wr.Dec<FA.Req>) -> Type:
   match d:
@@ -155,7 +140,5 @@ def awe.x_req(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the decoder reads from s is the spelling of what it read, then
-# its rest, and fits the wire
 def awe.rp_all(+s: String) -> awe.RP(s, FA.get_req(s)):
   awe.x_req(s, Wr.get_nat(s), {==})

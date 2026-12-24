@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW phrase_prefix_sound
-#
-# PROOF: by induction on the text and the items, as the prefix test runs
-# (LA.phb.sp: a True answer of the code comes with its part and rest).
-
 import Base
 import ../../bend/phrase.bend as P
 import ../../laws/phrase.bend as Phrase

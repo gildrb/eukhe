@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * `npx eukhe install [version]` installs the eukhe release; any other
- * arguments run the installed eukhe binary with them.
- */
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 

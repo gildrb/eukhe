@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_width_ffi_left_over_spelled
-#
-# PROOF: the spec's spelling is the entry's put_req (gwa.req), which reads
-# back with the rest untouched (gateway_width_ffi_request_round_trip); a
-# rest that is not empty answers the left-over error.
-
 import Base
 import ../../bend/ffi_gateway_width.bend as FGw
 import ../../bend/wire.bend as Wr

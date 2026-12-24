@@ -1,6 +1,3 @@
-# eukhe: shared lemmas of proof/path_policy: Bool and Nat equality, ids.eq
-# soundness, and the real location of a path judged not secret.
-
 import Base
 import ../../../bend/path_policy.bend as Pp
 import ../../../bend/tools.bend as Tl
@@ -39,7 +36,6 @@ def pp.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case False{}:
       LA.pp.absurdF({False{} == True{} : Bool}, h)
 
-# two lists that ids.eq calls equal are equal
 def pp.ids_sound(a: List<&2, Nat>, b: List<&2, Nat>, +h: {Tl.ids.eq(a, b) == True{} : Bool}) -> {a == b : List<&2, Nat>}:
   match a:
     case Nil{}:
@@ -57,10 +53,6 @@ def pp.ids_sound(a: List<&2, Nat>, b: List<&2, Nat>, +h: {Tl.ids.eq(a, b) == Tru
           %pp.ids_sound(xr, yr, LA.pp.and_r(Nat.is_eq(x, y), Tl.ids.eq(xr, yr), h)) : {x <> xr == x <> _ : List<&2, Nat>}
           {==}
 
-# 4. The store
-# ------------
-
-# demote keeps a class that is not a secret not a secret
 def pp.demote_secret(c: Pp.Cls, looped: Bool, h: {Pp.Cls.secret(Pp.demote(c, looped)) == False{} : Bool}) -> {Pp.Cls.secret(c) == False{} : Bool}:
   match c:
     case Pp.Inside{}:
@@ -72,7 +64,6 @@ def pp.demote_secret(c: Pp.Cls, looped: Bool, h: {Pp.Cls.secret(Pp.demote(c, loo
     case Pp.Secret{}:
       h
 
-# the real location of a path judged not secret is not a secret
 def pp.res_secret(+pol: Pp.Pol, r: Pp.Res, h: {Pp.Cls.secret(Pp.class_res(pol, r)) == False{} : Bool}) -> {Pp.Cls.secret(Pp.class_of(pol, Pp.Res.at(r))) == False{} : Bool}:
   match r:
     case Pp.Res{+at, +looped}:

@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW glob_walk_runs
-#
-# The open is the state of no hit. Along the walk the state is the state
-# of the spec's ranking of every hit met (St, base/state.bend): a time is
-# answered by Wants; a hit the entry wants is put in (base/steps.bend
-# s_add); a hit it does not want leaves the first c of the ranking as
-# they were (base/keep.bend filter), so the state is that of the ranking
-# with the hit put in all the same. The page is then the spec's page.
-
 import Base
 import ../../bend/ffi_doc_glob.bend as FGb
 import ../../bend/wire.bend as Wr
@@ -24,7 +15,6 @@ def gwr.not_f(b: Bool, e: {Bool.not(b) == False{} : Bool}) -> {b == True{} : Boo
     case False{}:
       GR.gp.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
 
-# the hit at m, p after the ranking R, the entry's answer b
 def gwr.b(b: Bool, +s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>, +m: Nat, +p: String, +t: List<&2, DocGlob.glob.Hit>, +eq: {DocGlob.glob.Wants(DocGlob.glob.Hit{m, p}, 1n+Nat.add(s, k), R) == b : Bool}, add: {FGb.step(GS.gp.St(s, k, R), DocGlob.glob.spell_add(DocGlob.glob.Hit{m, p})) == (GS.gp.St(s, k, DocGlob.glob.Put(DocGlob.glob.Hit{m, p}, R)), "") : FGb.St & String}, ih: {DocGlob.glob.Drive(t, GS.gp.St(s, k, DocGlob.glob.Put(DocGlob.glob.Hit{m, p}, R))) == DocGlob.glob.Trace(t, s, k, 1n+Nat.add(s, k), DocGlob.glob.Put(DocGlob.glob.Hit{m, p}, R)) : List<&2, String>}) -> {List.append(&2, String, DocGlob.glob.If(List<&2, String>, DocGlob.glob.Yes(Wr.put_bool(b, "")), [Wr.put_bool(b, ""), DocGlob.glob.Snd(FGb.step(GS.gp.St(s, k, R), DocGlob.glob.spell_add(DocGlob.glob.Hit{m, p})))], [Wr.put_bool(b, "")]), DocGlob.glob.Drive(t, DocGlob.glob.If(FGb.St, DocGlob.glob.Yes(Wr.put_bool(b, "")), DocGlob.glob.Fst(FGb.step(GS.gp.St(s, k, R), DocGlob.glob.spell_add(DocGlob.glob.Hit{m, p}))), GS.gp.St(s, k, R)))) == DocGlob.glob.Trace(DocGlob.glob.Hit{m, p} <> t, s, k, 1n+Nat.add(s, k), R) : List<&2, String>}:
   match b:
     case True{}:
@@ -42,8 +32,6 @@ def gwr.b(b: Bool, +s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>, +m: Nat, +p
       %same : {List.append(&2, String, ["F"], DocGlob.glob.Drive(t, _)) == List.append(&2, String, ["F"], DocGlob.glob.Trace(t, s, k, c, DocGlob.glob.Put(DocGlob.glob.Hit{m, p}, R))) : List<&2, String>}
       Equal.cong(List<&2, String>, List<&2, String>, l => List.append(&2, String, ["F"], l), DocGlob.glob.Drive(t, GS.gp.St(s, k, DocGlob.glob.Put(DocGlob.glob.Hit{m, p}, R))), DocGlob.glob.Trace(t, s, k, c, DocGlob.glob.Put(DocGlob.glob.Hit{m, p}, R)), ih)
 
-# the replies to the hit w and the rest of the walk, from the reply said
-# to its time and the state met after it
 def gwr.after(+w: DocGlob.glob.Hit, +t: List<&2, DocGlob.glob.Hit>, +said: String, +met: FGb.St) -> List<&2, String>:
   List.append(&2, String, DocGlob.glob.If(List<&2, String>, DocGlob.glob.Yes(said), [said, DocGlob.glob.Snd(FGb.step(met, DocGlob.glob.spell_add(w)))], [said]), DocGlob.glob.Drive(t, DocGlob.glob.If(FGb.St, DocGlob.glob.Yes(said), DocGlob.glob.Fst(FGb.step(met, DocGlob.glob.spell_add(w))), met)))
 
@@ -57,7 +45,6 @@ def gwr.hit(+s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>, +m: Nat, +p: Strin
   %Equal.sym(FGb.St, DocGlob.glob.Fst(FGb.step(st, DocGlob.glob.spell_met(w))), st, e2) : {gwr.after(w, t, said, _) == DocGlob.glob.Trace(w <> t, s, k, 1n+Nat.add(s, k), R) : List<&2, String>}
   gwr.b(DocGlob.glob.Wants(w, 1n+Nat.add(s, k), R), s, k, R, m, p, t, {==}, GT.gp.s_add(s, k, R, m, p, hm, hp), ih)
 
-# the walk from the state of the ranking R
 def gwr.walk(ws: List<&2, DocGlob.glob.Hit>, +s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>, +h: {DocGlob.glob.HitsFit(ws) == True{} : Bool}) -> {DocGlob.glob.Drive(ws, GS.gp.St(s, k, R)) == DocGlob.glob.Trace(ws, s, k, 1n+Nat.add(s, k), R) : List<&2, String>}:
   match ws:
     case Nil{}:

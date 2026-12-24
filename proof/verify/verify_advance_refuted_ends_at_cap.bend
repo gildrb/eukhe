@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_advance_refuted_ends_at_cap
-#
-# PROOF: once the lead is the number of checks none is due (LA.va.due_none);
-# the label is the spec's (LAW verify_label_is_spec), failed by the
-# premise; with no room the settling ends failed.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW cvar_written_append
-# Induction on the first run: the test of a set reads that set alone.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

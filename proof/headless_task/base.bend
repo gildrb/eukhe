@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area headless_task share: the entry's
-# decoder is the laws' reader (spec/durable/headless_task.bend), stage by
-# stage; a spelled request reads back whole; the entry spells a task's
-# exit as the spec does
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht
@@ -13,9 +8,6 @@ import ../../spec/durable/headless_wire.bend as SpW
 import ../../spec/durable/headless_task.bend as SpT
 import ../../laws/headless_task.bend as HeadlessTask
 import ../../laws/wire.bend as Wire
-
-# The reader
-# ----------
 
 def ht.reason(d: Wr.Dec<Nat>) -> {FHx.get_reason(d) == SpW.r_reason(d) : Wr.Dec<Hx.Reason>}:
   match d:
@@ -126,13 +118,9 @@ def ht.after_reason(d: Wr.Dec<Hx.Cause>) -> {FHt.get_facts.cause(d) == SpT.r_tas
     case Wr.Bad{}:
       {==}
 
-# the entry reads a request as the laws' reader does
 def ht.req(+s: String) -> {FHt.get_facts(s) == SpT.r_task(s) : Wr.Dec<Ht.Facts>}:
   %ht.cause(Wr.get_nat(s)) : {FHt.get_facts.cause(FHt.get_cause(Wr.get_nat(s))) == SpT.r_task.cause(_) : Wr.Dec<Ht.Facts>}
   ht.after_reason(FHt.get_cause(Wr.get_nat(s)))
-
-# Read back
-# ---------
 
 def ht.reason_rt(r: Hx.Reason, -rest: String) -> {SpW.r_reason(Wr.get_nat(SpW.w_reason(r, rest))) == Wr.Got{r, rest} : Wr.Dec<Hx.Reason>}:
   match r:
@@ -196,8 +184,6 @@ def ht.report_rt(r: Ht.Report, -rest: String) -> {SpT.r_report(Wr.get_nat(SpT.w_
     case Ht.RUnjudged{}:
       {==}
 
-# a spelled request reads back (with the laws' reader), and the rest is
-# untouched
 def ht.req_rt(+f: Ht.Facts, +rest: String) -> {SpT.r_task(SpT.w_task_req(f, rest)) == Wr.Got{f, rest} : Wr.Dec<Ht.Facts>}:
   match f:
     case Ht.Facts{+c, +a, +r}:
@@ -209,10 +195,6 @@ def ht.req_rt(+f: Ht.Facts, +rest: String) -> {SpT.r_task(SpT.w_task_req(f, rest
       %Equal.sym(Wr.Dec<Ht.Report>, SpT.r_report(Wr.get_nat(r2)), Wr.Got{r, rest}, ht.report_rt(r, rest)) : {SpT.r_task.report(c, a, _) == q : Wr.Dec<Ht.Facts>}
       {==}
 
-# The reply
-# ---------
-
-# the entry spells a task's exit as the spec does
 def ht.put(v: Ht.Verdict, -rest: String) -> {FHt.put_verdict(v, rest) == SpT.w_verdict(v, rest) : String}:
   match v:
     case Ht.Verdict{n, t}:
@@ -225,8 +207,6 @@ def ht.put(v: Ht.Verdict, -rest: String) -> {FHt.put_verdict(v, rest) == SpT.w_v
           {==}
         case Ht.Ask{}:
           {==}
-
-# Classify the facts once for the ask, incomplete, unjudged and zero laws.
 
 def task.Outcomes(+f: Ht.Facts) -> Type:
   {SpT.ask_task(Ht.decide(f)) == SpT.asks(f) : Bool} &

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW aws_partition_least
-#
-# PROOF: entry k of the AWS table is the prefix at place n of row j of the
-# code's table (closed, case by case); its shape makes shapes of that row
-# True (awf.shapes_hit), so partition.go answers from 0 at most j
-# (awf.go_hit), which is the entry's partition.
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText
@@ -14,7 +7,6 @@ import ./base/first.bend as LF
 def apl.G(r: String, k: Nat) -> Type:
   Sigma<&1, &1, Nat, i => {A.partition(r) == Some{i} : Maybe<&2, Nat>} & {Nat.is_le(i, AwsText.sp_aws_part(k)) == True{} : Bool}>
 
-# no k + 16 is below 16
 def apl.past(+r: String, x: Nat, hk: {Nat.is_lt(x, 0n) == True{} : Bool}) -> apl.G(r, 16n+x):
   match x:
     case 0n:

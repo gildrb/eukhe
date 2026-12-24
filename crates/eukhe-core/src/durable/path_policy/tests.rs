@@ -5,11 +5,6 @@ use eukhe_types::path_policy::{resolve, OwnKind, PathClass};
 
 use super::*;
 
-/// Regression (audit C2): every file the settings loaders read, the
-/// profiles and the session record are own: no agent writes them. A
-/// file a check under acceptance protects is own too. A `.git` hook and
-/// another project's `.eukhe` file are protected (a write there is
-/// irreversible) but no agent is refused them.
 #[test]
 fn every_loader_file_and_the_session_record_are_own() {
   let dir = tempfile::tempdir().unwrap();
@@ -65,8 +60,6 @@ fn every_loader_file_and_the_session_record_are_own() {
       .collect::<Vec<_>>(),
     files
   );
-  // The fixture world lives in the OS temp dir, a workspace root: a path
-  // beside the workspace inside it is Inside; one outside both roots is Outside.
   assert_eq!(
     [
       eukhe_shell::paths::judge_path(&policy, &agent_dir.join("auth.json")).class,
@@ -87,9 +80,6 @@ fn every_loader_file_and_the_session_record_are_own() {
   );
 }
 
-/// Every part of the state list is Protected or Secret: the run dir and
-/// the auto-start dirs with everything under them, the work root and its
-/// entries, the credentials.
 #[test]
 fn every_state_part_is_protected_or_secret() {
   let dir = tempfile::tempdir().unwrap();
@@ -130,11 +120,6 @@ fn every_state_part_is_protected_or_secret() {
   );
 }
 
-/// Regression (G1 bridge): `ws/a/../x` where the link `a` loops resolves
-/// to `ws/x` with no link left, but its links looped, so its class is
-/// Outside (`laws/path_policy/policy.bend`, `Pp.class`). The gate judged a second
-/// resolution of `ws/x`, which lost the loop: the write counted as
-/// Inside, reversible.
 #[test]
 fn a_write_whose_links_looped_is_outside_even_when_its_real_path_is_inside() {
   let dir = tempfile::tempdir().unwrap();
@@ -150,8 +135,6 @@ fn a_write_whose_links_looped_is_outside_even_when_its_real_path_is_inside() {
   );
 }
 
-/// A document tool's write to an own path is refused and names the path
-/// and why; every other access runs.
 #[test]
 fn a_document_write_to_an_own_path_is_refused() {
   let dir = tempfile::tempdir().unwrap();
@@ -197,9 +180,6 @@ write it",
   );
 }
 
-/// A file an acceptance check protects belongs to the task's owner: the
-/// worker's documents write to it is refused, and the file keeps its bytes;
-/// another file of the workspace is written as before.
 #[test]
 fn a_write_to_a_file_a_check_protects_is_refused() {
   let dir = tempfile::tempdir().unwrap();
@@ -238,7 +218,6 @@ acceptance; no agent may write it",
       "law a:\n".to_owned()
     )
   );
-  // Another file of the workspace is written as before.
   assert!(documents
     .write(&ws, "notes.txt", "text", &gate, &eukhe_docs::Unwitnessed)
     .is_ok());

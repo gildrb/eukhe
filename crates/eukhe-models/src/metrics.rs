@@ -8,7 +8,6 @@ use crate::Model;
 
 const TABLE: &str = include_str!("../catalog/model-metrics.tsv");
 
-/// One row of the metrics table; an empty cell stays absent.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct CatalogMetrics {
   int: Option<JsNumber>,
@@ -121,15 +120,12 @@ static METRICS: LazyLock<HashMap<(&'static str, &'static str), CatalogMetrics>> 
       .unwrap_or_else(|defect| panic!("the embedded model metrics table parses: {defect}"))
   });
 
-/// Set `model`'s metrics from its exact `(provider, id)` table row; a
-/// model outside the table has both metrics cleared to absent.
 pub(crate) fn attach(model: &mut Model) {
   let metrics = METRICS.get(&(model.provider.as_str(), model.id.as_ref()));
   model.int = metrics.and_then(|metrics| metrics.int);
   model.tps = metrics.and_then(|metrics| metrics.tps);
 }
 
-/// Attach metrics to every model in a catalog slice.
 pub(crate) fn attach_all(models: &mut [Model]) {
   for model in models {
     attach(model);

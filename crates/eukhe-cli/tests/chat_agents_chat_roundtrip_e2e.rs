@@ -89,8 +89,6 @@ async fn the_roundtrip_reentry_renders_the_same_transcript() {
     ],
   );
 
-  // The first chat run: open the fixture, wait for its rows, exit
-  // through the agents-back LEFT handoff.
   let mut first = chat_options(supervisor.0.socket.clone(), dir.path().to_path_buf());
   first.session = SessionSelection::Resume(fixture.clone());
   let first_outcome = eukhe_tui::interactive::run_interactive(
@@ -122,7 +120,6 @@ async fn the_roundtrip_reentry_renders_the_same_transcript() {
     "the first run rendered the fixture rows"
   );
 
-  // The agents view anchored on the session just left: Enter opens it.
   let view_options = AgentsViewOptions {
     socket_path: supervisor.0.socket.clone(),
     cwd: dir.path().to_path_buf(),
@@ -167,8 +164,6 @@ async fn the_roundtrip_reentry_renders_the_same_transcript() {
     .selection
     .expect("Enter selected a session");
 
-  // The re-entry: the same session opens again and renders the same
-  // transcript rows.
   let mut reentry = chat_options(supervisor.0.socket.clone(), dir.path().to_path_buf());
   reentry.session = selection;
   let reentry_outcome = eukhe_tui::interactive::run_interactive(
@@ -260,7 +255,6 @@ async fn a_post_turn_reentry_renders_the_turn_rows() {
     "the scripted turn landed in the transcript before the exit"
   );
 
-  // The agents view anchored on the session just left: Enter opens it.
   let view_options = AgentsViewOptions {
     socket_path: supervisor.0.socket.clone(),
     cwd: dir.path().to_path_buf(),

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW init_keeps_metric
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP

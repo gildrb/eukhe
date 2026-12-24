@@ -8,8 +8,6 @@ use super::exec::SpillHook;
 use super::{NativeExecutionEnv, NativeExecutionEnvOptions};
 use crate::env::{ExecCommand, FileSystem, Shell, ShellExecOptions, ShellSpillOptions};
 
-/// Longer than the shell's post-exit stdio grace period plus the descendant's
-/// delayed write.
 const SPILL_WRITE_DELAY: Duration = Duration::from_millis(600);
 
 #[tokio::test(flavor = "multi_thread")]
@@ -73,10 +71,6 @@ async fn keeps_inherited_stdio_open_past_the_exit_grace_period_while_a_spill_wri
   }
 }
 
-/// An entry removed between the directory scan and its `lstat` is left out
-/// of the listing instead of failing it (the read-only session view lists a
-/// live owner's directory, whose `.reclaim` temporaries are renamed away at
-/// any moment). The scan's names here include one gone by the `lstat`.
 #[tokio::test]
 async fn a_listed_entry_removed_before_its_lstat_is_left_out() {
   let dir = tempfile::tempdir().expect("temp dir");

@@ -4,9 +4,6 @@ use serde_json::Value;
 
 use crate::theme::ThemeColor;
 
-/// One service-catalog card (the daemon's resolved `services` array; TS
-/// `McpPluginView`): a catalog service or a user-declared server with its
-/// honestly-computed connection state.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct McpServiceRow {
   pub service_id: String,
@@ -17,8 +14,6 @@ pub(super) struct McpServiceRow {
   pub uses_oauth: bool,
   pub source: ServiceSource,
   pub connection_ids: Vec<String>,
-  /// The paste-panel marker: a requires-setup token service collecting
-  /// exactly one credential. Never a connected/verified claim.
   pub paste_token: bool,
   pub aliases: Vec<String>,
   pub description: Option<String>,
@@ -30,8 +25,6 @@ pub(super) struct McpServiceRow {
   pub verified_at: Option<u64>,
 }
 
-/// A service's connection state (`connectionStatus`); a word this build
-/// does not know renders like `not_connected`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConnectionStatus {
   Connected,
@@ -57,8 +50,6 @@ impl ConnectionStatus {
   }
 }
 
-/// Where a service is declared (`source`): the user's own server config,
-/// the catalog, or a source this build does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ServiceSource {
   User,
@@ -77,9 +68,6 @@ impl ServiceSource {
 }
 
 impl McpServiceRow {
-  /// Parse one legacy roster entry (a daemon that predates the catalog
-  /// surface serves only `connections`): the row keeps the roster's
-  /// honest connected state; a not-connected row stays connectable.
   pub(super) fn from_roster_entry(value: &Value) -> Option<Self> {
     let connected = value
       .get("connected")
@@ -117,7 +105,6 @@ impl McpServiceRow {
     })
   }
 
-  /// Parse one daemon `services` entry.
   pub(super) fn from_value(value: &Value) -> Option<Self> {
     let connection_ids = value
       .get("connectionIds")
@@ -199,9 +186,6 @@ impl McpServiceRow {
     })
   }
 
-  /// The trailing status text (TS `statusText`, catalog mode): the honest
-  /// state vocabulary, with the record-carried tool count on connected
-  /// rows (the picker reads local state only, like TS).
   pub(super) fn status_text(&self) -> (ThemeColor, Cow<'static, str>) {
     if self.login_pending {
       return (ThemeColor::Warning, Cow::Borrowed("Login in progress"));
@@ -240,9 +224,6 @@ impl McpServiceRow {
     }
   }
 
-  /// The selected row's detail copy (TS `secondaryText`, catalog mode):
-  /// the honest setup guidance for setup-required/error rows, the
-  /// description otherwise.
   pub(super) fn detail_text(&self) -> Option<&str> {
     if matches!(
       self.connection_status,
@@ -254,21 +235,14 @@ impl McpServiceRow {
     }
   }
 
-  /// The action target (the service id).
   pub(super) fn target(&self) -> &str {
     self.service_id.as_str()
   }
 
-  /// The paste-panel decision (TS: a requires-setup token service with
-  /// exactly one credential and no installed account).
   pub(super) fn wants_paste(&self) -> bool {
     self.paste_token && self.connection_ids.is_empty()
   }
 
-  /// The Enter action hint (TS `actionText`, catalog mode, in the TS
-  /// order): the paste step for pasteable token services, the accounts
-  /// step for rows with an account, `manage` for user-declared
-  /// non-OAuth servers, then the connection-state verbs.
   pub(super) fn action_text(&self) -> &'static str {
     if self.wants_paste() {
       return "paste token";
@@ -293,21 +267,16 @@ impl McpServiceRow {
 }
 
 impl McpServiceRow {
-  /// The rendered row's primary line (TS `MenuRow` primary: the label
-  /// alone, flattened).
   pub(super) fn primary_line(&self) -> String {
     flatten_to_single_line(&self.label)
   }
 
-  /// The identity fields the search bands rank first.
   pub(super) fn identity_fields(&self) -> Vec<&str> {
     let mut fields = vec![self.label.as_str(), self.service_id.as_str()];
     fields.extend(self.aliases.iter().map(String::as_str));
     fields
   }
 
-  /// The description-band fields (matched only when no identity field
-  /// matched).
   pub(super) fn description_fields(&self) -> Vec<&str> {
     self
       .description
@@ -318,9 +287,6 @@ impl McpServiceRow {
   }
 }
 
-/// Flatten all whitespace runs to one space (TS `flattenToSingleLine`):
-/// catalog copy routinely contains newlines, and a rendered row must stay
-/// exactly one terminal line.
 pub(super) fn flatten_to_single_line(text: &str) -> String {
   text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW deferred_poll_charged
-# Every poll the step makes leaves Live{_, left - (1 + gap)} for the left
-# (or budget) it read: by cases on the job, the reply and the tests.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred

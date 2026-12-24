@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_near
-#
-# PROOF: the text routes to the code's answer to an unknown name (gcb.unknown); no command starts with it (gcb.starting, pre), so the code names slash_suggest's pick j (sug), the laws' j-th name (gcb.pick).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

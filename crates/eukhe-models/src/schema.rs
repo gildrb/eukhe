@@ -10,24 +10,18 @@ use crate::compat::is_model_compat;
 
 const MAX_MODEL_CATALOG_MODELS: usize = 20_000;
 
-/// Parsed model catalog (`ModelCatalogV1` in the TS reference).
 #[derive(Debug, Clone)]
 pub struct ModelCatalogV1 {
   pub schema_version: u64,
   pub models: Vec<Model>,
 }
 
-/// How an invalid entry is handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidEntries {
-  /// Lenient parse: drop bad entries, keep the rest.
   SkipInvalid,
-  /// Bundled/strict loads: one bad entry rejects the payload.
   Reject,
 }
 
-/// The strict catalog entry schema (`deny_unknown_fields` — TS
-/// `strictObject`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CatalogModelSchema {
@@ -61,60 +55,39 @@ struct CatalogCost {
   cache_write: JsNumber,
 }
 
-/// Why a catalog payload is rejected.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelCatalogError {
-  /// The payload is not an object, or its `schemaVersion` is not `1`.
   #[error("Unsupported model catalog schema version")]
   UnsupportedSchemaVersion,
-  /// `models` is missing, not a list, empty, or over the size limit.
   #[error("Invalid model catalog model count")]
   InvalidModelCount,
-  /// The envelope or an entry fails the strict schema.
   #[error("Invalid model catalog entry")]
   InvalidEntry(#[source] EntryDefect),
-  /// Two entries share a `(provider, id)` pair.
   #[error("Duplicate model catalog entry [\"{provider}\",\"{id}\"]")]
   DuplicateEntry { provider: String, id: Arc<str> },
-  /// No entry survives validation.
   #[error("Model catalog has no compatible entries")]
   NoCompatibleEntries,
 }
 
-/// What is wrong with one catalog entry (or the envelope around them).
 #[derive(Debug, thiserror::Error)]
 pub enum EntryDefect {
-  /// The value does not deserialize into the strict shape.
   #[error("it does not match the schema: {0}")]
   Schema(#[from] serde_json::Error),
-  /// A text field is shorter or longer than its bounds.
   #[error("{field} is out of its length bounds")]
   FieldLength { field: &'static str },
-  /// A text field carries a control character.
   #[error("{field} carries a control character")]
   ControlCharacter { field: &'static str },
-  /// `input` lists no modality or more than two.
   #[error("input lists {count} modalities")]
   InputCount { count: usize },
-  /// A cost is not finite or out of `0..=1_000_000`.
   #[error("a cost is out of range")]
   CostOutOfRange,
-  /// `contextWindow` or `maxTokens` is out of `1..=100_000_000`.
   #[error("contextWindow or maxTokens is out of range")]
   TokenLimitOutOfRange,
-  /// The `compat` block does not fit the entry's `api`.
   #[error("the compat block does not fit api {api}")]
   Compat { api: String },
 }
 
-/// Parse a catalog payload against the strict schema.
-///
 /// # Errors
-///
-/// Fails on an unsupported `schemaVersion` or payload shape, a `models`
-/// list that is empty or over the size limit, an invalid entry under
-/// [`InvalidEntries::Reject`], duplicate `(provider, id)` pairs, or when
-/// no entry survives validation.
 pub fn parse_model_catalog(
   value: &serde_json::Value,
   policy: InvalidEntries,

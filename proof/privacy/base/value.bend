@@ -1,7 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: the
-# value the IPv6 grammar computes for an address is the spec's, and so is
-# the test for a value that reaches no one
-
 import Base
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../spec/harness/privacy.bend as S
@@ -40,7 +36,6 @@ def pvl.mhexq(q: Maybe<&2, Ip.Quad>) -> {Ip.mhexq(q) == S.mhexq(q) : String}:
     case Some{x}:
       pvl.hexq(x)
 
-# what an IPv4 adds to the count: two
 def pvl.qn(q: Maybe<&2, Ip.Quad>) -> {Ip.Quad.n(q) == List.length(&2, String, List.append(&2, String, S.quad_items(q), S.quad_items(q))) : Nat}:
   match q:
     case None{}:
@@ -64,7 +59,6 @@ def pvl.value6(a: Ip.Addr) -> {Ip.value6(a) == S.value6(a) : String}:
 def pvl.special6(+v: String) -> {Ip.special6(v) == S.special6(v) : Bool}:
   {==}
 
-# an empty text is no other: anything follows
 def pvl.SIf(s: String, G: Type) -> Type:
   match s:
     case SNil{}:
@@ -72,8 +66,6 @@ def pvl.SIf(s: String, G: Type) -> Type:
     case SCon{c, u}:
       G
 
-# a value that starts with nine zero digits is no IPv4's eight: the
-# address is no IPv4 alone
 def pvl.isq(a: Ip.Addr, -w: String, e: {S.value6(a) == String.append("000000000", w) : String}) -> {LNn.pnn.isq(a) == False{} : Bool}:
   match a:
     case Ip.Full{gs, q}:

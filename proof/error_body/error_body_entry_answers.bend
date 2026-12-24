@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW error_body_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (error_body_entry_reads), so the entry answers the model's answer,
-# encoded as the spec spells it (eba.*).
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../bend/ffi_error_body.bend as FEb

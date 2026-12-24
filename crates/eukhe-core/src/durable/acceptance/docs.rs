@@ -14,53 +14,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::durable::{v1_doc, Checkpoint};
 
-/// The acceptance of one conversation; a fork starts with no checks, so a
-/// fork is unverified until its owner sets checks.
 pub(crate) static ACCEPTANCE_DOC: ConversationDoc<AcceptanceDoc> =
   v1_doc(ACCEPTANCE_DOC_KIND, LatestFork::Initial, Checkpoint::Always);
 
-/// The document kind of [`ACCEPTANCE_DOC`].
 pub(crate) const ACCEPTANCE_DOC_KIND: &str = "eukhe.acceptance";
 
 fn default_max_returns() -> u64 {
   DEFAULT_MAX_RETURNS
 }
 
-/// `eukhe.acceptance`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AcceptanceDoc {
-  /// The revision of the checks: it grows each time the owner sets them.
   #[serde(default)]
   pub revision: u64,
   #[serde(default)]
   pub checks: Vec<AcceptanceCheck>,
-  /// A claim of "done" waits for its verdict.
   #[serde(default)]
   pub claimed: bool,
-  /// Returns to the worker in a row.
   #[serde(default)]
   pub tries: u64,
-  /// The most returns in a row before a refuted claim ends failed.
   #[serde(default = "default_max_returns")]
   pub max_returns: u64,
-  /// How the last claim ended; the worker's next effect clears it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_end: Option<AcceptanceEnd>,
-  /// The verifier's decision at the last final answer it judged.
   #[serde(default, rename = "yield", skip_serializing_if = "Option::is_none")]
   pub yield_record: Option<YieldRecord>,
-  /// The workspace the checks judge (the session cwd when they were
-  /// set): its fingerprint is part of the state.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub workspace: Option<PathBuf>,
-  /// The git commit of the workspace when the checks were set: the
-  /// changed lines the strength measurement breaks are those of the
-  /// workspace against it. `None`: no git repository there.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub baseline: Option<String>,
-  /// The blind attacks on the checks made on the newest state the
-  /// verifier attacked; only the verifier records them.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub attacks: Vec<AttackMark>,
 }
@@ -82,18 +65,15 @@ impl Default for AcceptanceDoc {
   }
 }
 
-/// The verifier's decision at the final answer of generation `task_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct YieldRecord {
   pub task_id: TaskId,
-  /// The evidence text that continues the run; `None` ends it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub r#continue: Option<String>,
 }
 
 impl AcceptanceDoc {
-  /// The slots of the checks, as the compiled core reads them.
   pub(crate) fn slots(&self) -> Vec<Slot> {
     self
       .checks
@@ -108,7 +88,6 @@ impl AcceptanceDoc {
       .collect()
   }
 
-  /// The acceptance the compiled core decides on.
   pub(crate) fn core(&self) -> verify::Acceptance {
     verify::Acceptance {
       revision: self.revision,
@@ -118,10 +97,6 @@ impl AcceptanceDoc {
     }
   }
 
-  /// The outcomes of the attacks made on the state `now`, as the
-  /// compiled core reads them; an attack of another state counts for
-  /// nothing. An attack whose witness the code under test fails keeps
-  /// done from being certified as a survivor does.
   pub(crate) fn outcomes(&self, now: u64) -> Vec<Outcome> {
     self
       .attacks
@@ -135,25 +110,16 @@ impl AcceptanceDoc {
       .collect()
   }
 
-  /// Keep `mark`, the verifier's record of an attack: the attacks of
-  /// other states go.
   pub(crate) fn add_attack(&mut self, mark: AttackMark) {
     self.attacks.retain(|attack| attack.at == mark.at);
     self.attacks.push(mark);
   }
 
-  /// The gauges of the checks (the owner's bar and the verifier's last
-  /// mark), as the compiled core reads them.
   pub(crate) fn gauges(&self) -> Vec<Gauge> {
     self.checks.iter().map(gauge_of).collect()
   }
 
-  /// Take the gauges the compiled core answered for the verifier's
-  /// record of `mark` at `index`: only that check's mark may differ.
-  ///
   /// # Errors
-  ///
-  /// The core's gauges do not match the checks (an inconsistent build).
   pub(crate) fn adopt_mark(
     &mut self,
     next: &[Gauge],
@@ -174,14 +140,7 @@ impl AcceptanceDoc {
     Ok(())
   }
 
-  /// Take the acceptance the compiled core answered: its revision,
-  /// claim and tries, and per slot an open one clears the check's
-  /// result, the slot at `recorded`'s index takes that result, and every
-  /// other judged slot must be the result the check already holds.
-  ///
   /// # Errors
-  ///
-  /// The core's slots do not match the checks (an inconsistent build).
   pub(crate) fn adopt(
     &mut self,
     next: &verify::Acceptance,
@@ -221,8 +180,6 @@ impl AcceptanceDoc {
   }
 }
 
-/// The gauge of one check: its bar, and its last mark, bounded as the
-/// compiled core reads it (and answers it from `record`).
 pub(crate) fn gauge_of(check: &AcceptanceCheck) -> Gauge {
   Gauge {
     bar: match check.spec.bar() {
@@ -237,7 +194,6 @@ pub(crate) fn gauge_of(check: &AcceptanceCheck) -> Gauge {
   .bounded()
 }
 
-/// A stored measurement as the compiled core reads it.
 pub(crate) fn mark_of(mark: &StrengthMark) -> Mark {
   Mark::Measured {
     caught: mark.caught,
@@ -247,11 +203,7 @@ pub(crate) fn mark_of(mark: &StrengthMark) -> Mark {
   }
 }
 
-/// The strength of `check` on the state `now`: the compiled core's.
-///
 /// # Errors
-///
-/// A compiled-core failure.
 pub(crate) fn strength_of(check: &AcceptanceCheck, now: u64) -> SessionResult<strength::Strength> {
   strength::strength(now, gauge_of(check)).map_err(SessionError::other)
 }

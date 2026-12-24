@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW launcher_stopped_is_final
-#
-# go over ops ++ more is go over more from go over ops (induction on ops);
-# from a stopped state every step keeps the state (induction on more).
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

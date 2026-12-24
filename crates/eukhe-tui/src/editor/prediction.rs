@@ -12,8 +12,6 @@ pub(super) struct Predictions {
   prompt: usize,
 }
 
-/// The byte offset points into the original history entry. Numbering entries
-/// from oldest to newest keeps these references stable as history advances.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Occurrence {
   prompt: usize,
@@ -29,7 +27,6 @@ struct Rank {
 }
 
 impl Editor {
-  /// Enable inline prose in the chat composer, independently of command menus.
   pub fn enable_predictions(&mut self) {
     if self.predictions.is_some() {
       return;
@@ -42,15 +39,12 @@ impl Editor {
     self.refresh_prediction();
   }
 
-  /// Offer a follow-up for an empty prompt or the exact prefix already typed.
   pub fn set_prediction(&mut self, prediction: Option<String>) {
     if let Some(predictions) = &mut self.predictions {
       predictions.message = prediction.filter(|text| !text.contains('\n') && prose(text));
     }
   }
 
-  /// Hide the visible suggestion, including any word it was covering. An
-  /// edit may offer another word, but the dismissed follow-up stays gone.
   pub fn dismiss_prediction(&mut self) -> bool {
     let visible = self.prediction_hint().is_some();
     if let Some(predictions) = self.predictions.as_mut().filter(|_| visible) {
@@ -184,8 +178,6 @@ fn letter(c: char) -> bool {
   c.is_alphabetic() || c.general_category_group() == GeneralCategoryGroup::Mark
 }
 
-/// Bound work even for expanded pastes. Only learn from prose as a whole:
-/// splitting code, paths or credentials into words can expose their pieces.
 fn prose(text: &str) -> bool {
   const SENSITIVE: &[&str] = &[
     "password",

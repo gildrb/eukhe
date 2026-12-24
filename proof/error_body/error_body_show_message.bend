@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW error_body_show_message
-#
-# PROOF: every flag, status, body and prefix the premise allows: the
-# message alone computes; with a prefix and a status, the code's
-# `<q> (<s>): <m>` is the lead then m by appending's associativity
-# (LA.ebs.lead); the shown body is refused by the premise.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

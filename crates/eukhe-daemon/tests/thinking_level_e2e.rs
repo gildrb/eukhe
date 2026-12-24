@@ -31,8 +31,6 @@ mod supervisor;
 use supervisor::process::Daemon;
 use supervisor::spawn_supervisor;
 
-/// A mock OpenAI-completions provider that records every request body and
-/// answers one fixed SSE stream. No network beyond loopback.
 struct RecordingMock {
   bodies: Arc<Mutex<Vec<Value>>>,
   port: u16,
@@ -226,10 +224,6 @@ impl Client {
   }
 }
 
-/// Shared harness: supervisor + a reasoning model behind the recording mock.
-/// The model supports the thinking levels a reasoning model without a
-/// `thinkingLevelMap` has (`off`..`high`), so `max` must clamp to `high` —
-/// the same shape as the owner's `internal/glm-5.3-fast` trial.
 struct Harness {
   #[allow(dead_code)]
   dir: tempfile::TempDir,
@@ -272,8 +266,6 @@ fn setup(name: &str, thinking: Option<&str>) -> Harness {
     .to_string(),
   )
   .expect("write models.json");
-  // No session title: its background request would reach the recording
-  // mock without the session's reasoning effort the tests assert.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "titles": { "generate": false } }).to_string(),
@@ -317,7 +309,6 @@ fn setup(name: &str, thinking: Option<&str>) -> Harness {
 }
 
 impl Harness {
-  /// Run one prompt turn and return the `prompt_and_wait` response.
   fn prompt(&mut self, id: &str, message: &str) -> Value {
     self.client.send_command(
       id,
@@ -328,8 +319,6 @@ impl Harness {
     done
   }
 
-  /// The one durable session storage the create left
-  /// (`<sessions>/<id>/`, holding the main conversation's `main.jsonl`).
   fn session_storage(&self) -> PathBuf {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&self.session_dir)
       .expect("read session dir")
@@ -341,8 +330,6 @@ impl Harness {
     dirs.remove(0)
   }
 
-  /// The main conversation's stored `pi.agent` choices (model, thinking
-  /// level) as JSON.
   fn persisted_agent(&self) -> Value {
     let storage = SessionLocation::Durable(self.session_storage());
     let transcript = tokio::runtime::Builder::new_current_thread()
@@ -354,7 +341,6 @@ impl Harness {
     serde_json::to_value(&transcript.agent).expect("agent JSON")
   }
 
-  /// The recorded thinking level of the session's agent.
   fn persisted_thinking_level(&self) -> String {
     let agent = self.persisted_agent();
     agent["thinkingLevel"]
@@ -363,7 +349,6 @@ impl Harness {
       .to_string()
   }
 
-  /// The recorded model of the session's agent.
   fn persisted_model(&self) -> (String, String) {
     let agent = self.persisted_agent();
     let model = &agent["model"];
@@ -373,8 +358,6 @@ impl Harness {
     )
   }
 
-  /// The durable create command's thinking flag on the worker descriptor
-  /// (what a respawned worker replays).
   fn durable_create_thinking(&self) -> Value {
     let daemon_workers = self.agent_dir.join("daemon-workers");
     let descriptors: Vec<PathBuf> = std::fs::read_dir(&daemon_workers)
@@ -407,7 +390,6 @@ impl Harness {
 fn interactive_thinking_max_clamps_to_effective_high_end_to_end() {
   let mut harness = setup("thinking-max", Some("max"));
 
-  // The durable create carries the requested flag for respawned workers.
   assert_eq!(
     harness.durable_create_thinking(),
     json!("max"),
@@ -426,16 +408,12 @@ fn interactive_thinking_max_clamps_to_effective_high_end_to_end() {
     harness.client.events
   );
 
-  // The session's agent records the EFFECTIVE level (high, not the
-  // unsupported max, and not the old hardcoded off).
   assert_eq!(harness.persisted_thinking_level(), "high");
   assert_eq!(
     harness.persisted_model(),
     ("battery".to_string(), "mock-1".to_string())
   );
 
-  // Every provider request carries the clamped effort: high, never max
-  // (the 400 of the live trial) and never off (the old default).
   let bodies = harness.mock.request_bodies();
   assert!(!bodies.is_empty(), "the provider was called");
   for body in &bodies {
@@ -448,8 +426,6 @@ fn interactive_sessions_without_a_flag_default_to_medium() {
   let mut harness = setup("thinking-default", None);
   let done = harness.prompt("p1", "hi");
   assert_eq!(done["success"], true, "turn failed: {done}");
-  // The TS sdk default (settings default ?? DEFAULT_THINKING_LEVEL) is
-  // medium, clamped by the model — not the old hardcoded off.
   assert_eq!(harness.persisted_thinking_level(), "medium");
   let bodies = harness.mock.request_bodies();
   assert!(!bodies.is_empty(), "the provider was called");
@@ -514,17 +490,11 @@ fn invalid_thinking_level_fails_the_create() {
   drop(supervisor);
 }
 
-/// The agents-view roster summaries carry the session's thinking level for
-/// BOTH session kinds: a top-level session after `set_thinking_level`
-/// (live `get_state`), a spawned subagent (the create summary), and — after
-/// their workers stop — the durable-row-backed surfaces (`list --all` saved
-/// rows and the ledger-seeded roster rows) keep rendering "model:level".
 #[test]
 fn session_summaries_carry_the_thinking_level_for_both_session_kinds() {
   let mut harness = setup("summary-levels", None);
   let top_level = harness.session_id.clone();
 
-  // The top-level summary carries the level SetThinkingLevel applies.
   harness.client.send_command(
     "stl",
     &json!({ "type": "set_thinking_level", "activeSessionId": top_level, "level": "high" }),
@@ -546,7 +516,6 @@ fn session_summaries_carry_the_thinking_level_for_both_session_kinds() {
     "the top-level summary carries the SetThinkingLevel level: {state}"
   );
 
-  // One prompt persists the durable rows (the model and the new level).
   let done = harness.prompt("p1", "persist the level");
   assert_eq!(done["success"], true, "turn failed: {done}");
 

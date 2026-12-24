@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_verdict_exact
-#
-# PROOF: per Director, the code's verdict is the spec's (LA.stb.verdict).
-
 import Base
 import ../../bend/stop.bend as S
 import ./base.bend as LA

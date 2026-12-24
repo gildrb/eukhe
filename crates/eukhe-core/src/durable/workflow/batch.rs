@@ -5,28 +5,19 @@ use eukhe_bend::rules::agent_tree::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The time a child's deadline keeps before its parent's (ms), under a
-/// deadline.
 const MARGIN_MS: u64 = 120_000;
 
-/// Where a batch's root sits in the tree and what it may hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Room {
-  /// The session's path in the tree (left/right steps from the root);
-  /// the batch's root is its left child.
   #[serde(default)]
   pub(crate) path: String,
-  /// The batch's limit; `None`: unlimited.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) limit: Option<Limit>,
-  /// The batch's deadline (Unix ms); `None`: unlimited.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) deadline: Option<u64>,
 }
 
-/// A limit in the tree's budget dimension. Cost uses microdollars and
-/// time uses milliseconds; count dimensions use whole units.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Limit {
   pub(crate) key: String,
@@ -39,8 +30,6 @@ impl<'de> Deserialize<'de> for Limit {
   where
     D: serde::Deserializer<'de>,
   {
-    // Older batches stored whole dollars/seconds. Normalize at their
-    // versioned storage boundary, never by changing a child's allocation.
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Stored {
@@ -71,18 +60,14 @@ impl<'de> Deserialize<'de> for Limit {
   }
 }
 
-/// One writing agent of a batch: its leaf.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Leaf {
   pub(crate) ordinal: u32,
-  /// Left/right steps from the batch's root (`""`: the root).
   pub(crate) path: String,
-  /// The files and directories the agent writes.
   pub(crate) scope: Vec<String>,
 }
 
-/// How a leaf ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Outcome {
@@ -90,7 +75,6 @@ pub(crate) enum Outcome {
   Failed,
 }
 
-/// A leaf's end: how, and its patch over the batch's units.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct End {
@@ -99,27 +83,20 @@ pub(crate) struct End {
   pub(crate) patch: Patch,
 }
 
-/// A writing batch: its plan and what happened to it since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Batch {
-  /// The units of the crown's scopes: every path a leaf names, sorted.
   pub(crate) units: Vec<String>,
   pub(crate) room: Room,
-  /// The agents, in call order.
   pub(crate) leaves: Vec<Leaf>,
-  /// The leaves' ends, in the order they settled.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) ends: Vec<End>,
-  /// The run cancelled the batch.
   #[serde(default)]
   pub(crate) cancelled: bool,
 }
 
-/// The refusal of a writing agent that names no file.
 pub(crate) const NEEDS_FILES: &str = "a writing agent needs its files";
 
-/// Why a batch is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum BatchRefusal {
   #[error("{}", NEEDS_FILES)]
@@ -138,7 +115,6 @@ pub(crate) enum BatchRefusal {
   Core(Refusal),
 }
 
-/// The bounds a batch's crown is decided under.
 fn bounds(batch: &Batch) -> Bounds {
   Bounds {
     max_depth: levels(batch.leaves.len()),
@@ -154,7 +130,6 @@ fn lim(value: Option<u64>) -> Lim {
   }
 }
 
-/// `path` as directions from the root.
 fn dirs(path: &str) -> Vec<Dir> {
   path
     .chars()
@@ -172,8 +147,6 @@ fn path_text(dirs: &[Dir]) -> String {
     .collect()
 }
 
-/// The paths of `n` leaves of a balanced binary tree, in order: the
-/// first ⌈n/2⌉ under the left child, the rest under the right.
 fn shape(n: usize) -> Vec<Vec<Dir>> {
   match n {
     0 => Vec::new(),
@@ -193,13 +166,10 @@ fn shape(n: usize) -> Vec<Vec<Dir>> {
   }
 }
 
-/// The levels below the root that `n` leaves of a balanced tree need.
 fn levels(n: usize) -> u64 {
   u64::from(n.saturating_sub(1).bit_width())
 }
 
-/// `path` normalized: relative, inside the workspace, `""` for all of it.
-/// An absolute path under `workspace` is taken relative to it.
 fn normalized(path: &str, workspace: Option<&Path>) -> Result<String, BatchRefusal> {
   let bad = || BatchRefusal::BadPath {
     path: path.to_owned(),
@@ -225,13 +195,10 @@ fn normalized(path: &str, workspace: Option<&Path>) -> Result<String, BatchRefus
     .map(|parts| parts.join("/"))
 }
 
-/// Whether `inner` is `outer` or lies under it, component-wise.
 fn within(inner: &str, outer: &str) -> bool {
   Path::new(inner).starts_with(outer)
 }
 
-/// The mask of `scope` over `units`: a unit is owned when it is one of
-/// the scope's paths or lies under one.
 fn mask(units: &[String], scope: &[String]) -> Scope {
   units
     .iter()
@@ -245,8 +212,6 @@ fn any(masks: &[Scope], units: usize) -> Scope {
     .collect()
 }
 
-/// The split events that build the tree over `masks` (in leaf order)
-/// below `at`, parents first.
 fn splits(at: &[Dir], masks: &[Scope], units: usize) -> Vec<Event> {
   if masks.len() < 2 {
     return Vec::new();
@@ -274,9 +239,6 @@ fn tree(bounds: Bounds, crown: &Crown, event: Event) -> Result<Crown, Refusal> {
   step(bounds, crown, &CrownEvent::Tree(event))
 }
 
-/// The scopes the agents of a batch hold: every path of a leaf that has
-/// not ended. Cancelled batches hold nothing; [`checked`] filters them
-/// out of the running batches.
 fn held(batch: &Batch) -> impl Iterator<Item = (&str, u32)> {
   batch
     .leaves
@@ -291,8 +253,6 @@ fn held(batch: &Batch) -> impl Iterator<Item = (&str, u32)> {
     })
 }
 
-/// Whether no path of one scope is, contains or lies inside a path of
-/// another: the masks of the scopes over their units do not meet.
 fn disjoint(scopes: &[Vec<String>]) -> bool {
   scopes.iter().enumerate().all(|(at, scope)| {
     scopes[at + 1..].iter().all(|other| {
@@ -305,10 +265,6 @@ fn disjoint(scopes: &[Vec<String>]) -> bool {
   })
 }
 
-/// The scopes of the writing group `agents` (ordinal and scope, in call
-/// order), normalized, checked together before any of them starts:
-/// inside the session's write scope `session` (`""`: everything), clear
-/// of the running batches (`running`), and disjoint from each other.
 fn checked(
   session: &[String],
   running: &[&Batch],
@@ -356,8 +312,6 @@ fn checked(
   Ok(scopes)
 }
 
-/// The batch of `agents` with their checked `scopes`, in `room`: the
-/// balanced tree's leaves in call order.
 fn laid_out(room: Room, agents: &[(u32, Vec<String>)], scopes: &[Vec<String>]) -> Batch {
   let mut units: Vec<String> = scopes.iter().flatten().cloned().collect();
   units.sort();
@@ -380,15 +334,7 @@ fn laid_out(room: Room, agents: &[(u32, Vec<String>)], scopes: &[Vec<String>]) -
   }
 }
 
-/// Plan the batch of the writing agents `agents` (ordinal and scope, in
-/// call order) in `room`, all or none, inside the session's write scope
-/// `session` (`""`: everything), beside the running batches (`running`).
-///
 /// # Errors
-///
-/// An agent without files, a path outside the workspace or the session's
-/// scope, a path a running batch holds, shared files, more agents than
-/// the remaining depth allows, or a split the core refuses.
 pub(crate) fn plan(
   room: Room,
   session: &[String],
@@ -402,25 +348,13 @@ pub(crate) fn plan(
   Ok(batch)
 }
 
-/// The next wave of a writing group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Wave {
-  /// The group's first agents, as one batch; the rest start later.
   Batch(Batch),
-  /// No writing slot or budget is available until another agent settles.
   Full,
 }
 
-/// The next wave of the writing group `agents` (ordinal and scope, in
-/// call order) in `room`: the longest first run within the available
-/// concurrency slots and budget. Validate the whole group first so later
-/// waves cannot hide permanent scope refusals.
-///
 /// # Errors
-///
-/// An agent without files, a path outside the workspace or the session's
-/// scope, a path a running batch holds, shared files, or a split the core
-/// refuses for another reason than room.
 pub(crate) fn wave(
   room: &Room,
   session: &[String],
@@ -459,8 +393,6 @@ pub(crate) fn wave(
   Ok(Wave::Full)
 }
 
-/// The crown the batch's plan admits: the root over every unit, split
-/// down to one leaf per agent.
 fn admitted(batch: &Batch) -> Result<Crown, BatchRefusal> {
   let units = batch.units.len();
   let masks: Vec<Scope> = batch
@@ -475,8 +407,6 @@ fn admitted(batch: &Batch) -> Result<Crown, BatchRefusal> {
   );
   let bounds = bounds(batch);
   if batch.room.limit.is_some() {
-    // Even a single leaf needs one ledger unit. Probe feasibility without
-    // charging it; the child's budget gate accounts for actual spending.
     tree(
       bounds,
       &root,
@@ -503,11 +433,6 @@ fn admitted(batch: &Batch) -> Result<Crown, BatchRefusal> {
     })
 }
 
-/// The patch the integrator at `node` finishes with, once it runs and
-/// both its children settled: its own patch, then each finished child's
-/// overlaid by the child's scope, left then right. A failed child's
-/// partial patch stays out. `None`: a leaf, a settled node, or a child
-/// still running.
 fn integration(node: &Node, units: usize) -> Option<Patch> {
   let Node::Split {
     info, left, right, ..
@@ -534,8 +459,6 @@ fn integration(node: &Node, units: usize) -> Option<Patch> {
   )
 }
 
-/// Finish every integrator above `leaf` whose children both settled,
-/// deepest first.
 fn integrate(bounds: Bounds, crown: Crown, leaf: &[Dir], units: usize) -> Result<Crown, Refusal> {
   let mut crown = crown;
   for depth in (0..leaf.len()).rev() {
@@ -555,13 +478,7 @@ fn integrate(bounds: Bounds, crown: Crown, leaf: &[Dir], units: usize) -> Result
   Ok(crown)
 }
 
-/// The batch's crown now: the plan, then each leaf's end with the
-/// integrations it completes, then the run's cancel.
-///
 /// # Errors
-///
-/// The core refuses the plan or an end (a record this code did not
-/// write).
 pub(crate) fn crown(batch: &Batch) -> Result<Crown, BatchRefusal> {
   let bounds = bounds(batch);
   let units = batch.units.len();
@@ -591,17 +508,14 @@ pub(crate) fn crown(batch: &Batch) -> Result<Crown, BatchRefusal> {
   Ok(crown)
 }
 
-/// What a leaf's spawn carries: its place in the batch's crown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LeafPlace {
   pub(crate) path: String,
-  /// The leaf's scope as a mask over the batch's units.
   pub(crate) mask: Scope,
   pub(crate) limit: Lim,
   pub(crate) deadline: Lim,
 }
 
-/// The place of the agent `ordinal` in the batch's crown.
 pub(crate) fn place(batch: &Batch, crown: &Crown, ordinal: u32) -> Option<LeafPlace> {
   let leaf = batch.leaves.iter().find(|leaf| leaf.ordinal == ordinal)?;
   let info = crown.tree.at(&dirs(&leaf.path))?.info();
@@ -614,8 +528,6 @@ pub(crate) fn place(batch: &Batch, crown: &Crown, ordinal: u32) -> Option<LeafPl
 }
 
 impl Batch {
-  /// The batch with agent `ordinal`'s end recorded; unchanged when that
-  /// agent ended already or is not in the batch.
   pub(crate) fn ended(mut self, ordinal: u32, outcome: Outcome, patch: Patch) -> Self {
     let Some(leaf) = self.leaves.iter().position(|leaf| leaf.ordinal == ordinal) else {
       return self;
@@ -630,7 +542,6 @@ impl Batch {
     self
   }
 
-  /// Whether every leaf ended or the run cancelled the batch.
   pub(crate) fn settled(&self) -> bool {
     self.cancelled || self.ends.len() == self.leaves.len()
   }

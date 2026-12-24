@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW need_progress_due
-# The view tiles the chat (view_covers), so its leading lines before the
-# due mark tile a prefix of it (npd.tiles); the scan of need_progress
-# (LAP.pc.scan) runs on that prefix, the view the queue reads under the
-# mark.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/bits.bend as OBits
@@ -16,8 +10,6 @@ import ../../laws/optchat.bend as Optchat
 import ./base/scan.bend as LAP
 import ./base/step.bend as LA
 
-# one past the last message of the leading lines of v from s that start
-# before due
 def npd.end.at(go: Bool, +s: Nat, rec: Nat) -> Nat:
   match go:
     case True{}:
@@ -39,7 +31,6 @@ def npd.keep(go: Bool, +s: Nat, +h: ONode.Node, l: List<&2, ONode.Node>, -e: Nat
     case False{}:
       {==}
 
-# the leading lines of a tiling that start before due tile its prefix
 def npd.tiles(v: List<&2, ONode.Node>, +due: Nat, +s: Nat, -e: Nat, tiles: S.Tiles(s, v, e)) -> S.Tiles(s, OQueue.lines.before(due, v), npd.end(v, due, s)):
   match v:
     case Nil{}:

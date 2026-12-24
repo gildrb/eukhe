@@ -44,22 +44,10 @@ use super::HostDeps;
 use crate::autonomous::{GateCommandRunner, ShellGateRunner};
 use crate::durable::{HarnessCell, HostRequestRegistry};
 
-/// The extension's name.
 pub const ACCEPTANCE_EXTENSION: &str = "eukhe.acceptance";
 
-/// The `customType` of a verdict's display row: how a claim ended, or
-/// that it went back to the worker, with the checks, their verdicts and
-/// their evidence in its details. Display-only, never model context.
 pub const ACCEPTANCE_CUSTOM_TYPE: &str = "eukhe.acceptance";
 
-/// The acceptance extension of one session: the verifier's
-/// `pi.generation` hooks and the `acceptance.get` / `acceptance.set` host
-/// requests registered in `deps.host_requests`. Checks run in the session
-/// cwd; a judge is one request to the session's models. It installs
-/// after `eukhe.loop` (while a loop runs, its next iteration owns the final
-/// answer) and before `eukhe.autonomous`: the first continuation of a
-/// final answer wins, and a refuted claim's evidence goes ahead of the
-/// autonomous run's.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let judge: Arc<dyn Judge> = Arc::new(ModelJudge {
@@ -85,9 +73,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   )
 }
 
-/// What the verifier works with: the runner of the checks' commands, the
-/// judge, the breaker that measures a check's strength and the attacker
-/// that attacks the checks with wrong code (the seams the tests script).
 pub(crate) struct Services {
   pub(crate) runner: Arc<dyn GateCommandRunner>,
   pub(crate) judge: Arc<dyn Judge>,
@@ -95,7 +80,6 @@ pub(crate) struct Services {
   pub(crate) attacker: Arc<dyn Attacker>,
 }
 
-/// [`extension`] over explicit [`Services`].
 pub(crate) fn acceptance_extension(
   harness: HarnessCell,
   services: Services,

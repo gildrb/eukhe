@@ -1,8 +1,5 @@
 use super::*;
 
-/// A daemon-attached lane whose workspace (the home, also the cwd) is a
-/// git repository with one commit and a bare `remote.git` as `origin`;
-/// the scripted model answers `responses` in order.
 fn spawn_git_lane(responses: &[Value]) -> AcpChild {
   let home = tempfile::TempDir::new().unwrap();
   let socket = home.path().join("daemon.sock");
@@ -46,7 +43,6 @@ fn bash(script: &str) -> Value {
     ] })
 }
 
-/// The lane's home (its socket sits there).
 fn home(client: &AcpChild) -> std::path::PathBuf {
   client
     .socket
@@ -55,7 +51,6 @@ fn home(client: &AcpChild) -> std::path::PathBuf {
     .to_path_buf()
 }
 
-/// Whether the bare remote has `reference`.
 fn remote_has(client: &AcpChild, reference: &str) -> bool {
   std::process::Command::new("git")
     .args([
@@ -74,10 +69,6 @@ fn remote_has(client: &AcpChild, reference: &str) -> bool {
     .success()
 }
 
-/// One prompt turn, the client being an editor that answers each
-/// `session/request_permission` with `answer(request)` (the response body:
-/// a `result` or an `error`). Returns the prompt response, the permission
-/// requests, and the notifications, in order.
 fn prompt_as_editor(
   client: &mut AcpChild,
   session_id: &str,
@@ -120,7 +111,6 @@ fn selected(option: &str) -> Value {
   json!({ "result": { "outcome": { "outcome": "selected", "optionId": option } } })
 }
 
-/// The text of every `tool_call_update` the turn published.
 fn tool_results(notifications: &[Value]) -> String {
   notifications
     .iter()
@@ -161,7 +151,6 @@ fn an_irreversible_step_asks_the_editor_once_and_runs_on_allow() {
         { "optionId": "reject", "name": "Reject", "kind": "reject_once" },
     ])
   );
-  // The question names the bash tool call the editor was already shown.
   let bash_call = notifications
     .iter()
     .find(|frame| frame["params"]["update"]["sessionUpdate"] == "tool_call")

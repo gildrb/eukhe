@@ -4,7 +4,6 @@ use eukhe_types::session::FileEntry;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// One wire flat node: the full entry plus its active label.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeNodeData {
   pub entry: FileEntry,
@@ -12,7 +11,6 @@ pub struct TreeNodeData {
   pub label_timestamp: Option<String>,
 }
 
-/// Parse the `get_session_tree` response data into flat nodes.
 pub fn parse_flat_nodes(data: &Value) -> Vec<TreeNodeData> {
   data
     .get("flatNodes")
@@ -38,14 +36,6 @@ pub fn parse_flat_nodes(data: &Value) -> Vec<TreeNodeData> {
     })
 }
 
-/// A tree node: its data plus its children (siblings sorted by timestamp,
-/// oldest first, like the TS `getTree` ordering).
-///
-/// The type deliberately carries no `Clone`/`Debug` derives: a session
-/// tree nests one level per entry (a linear session runs tens of
-/// thousands deep), and the generated per-level recursion of either
-/// would overflow the runtime stack the same way a recursive build
-/// does.
 pub struct TreeNode {
   pub data: TreeNodeData,
   pub children: Vec<TreeNode>,
@@ -53,8 +43,6 @@ pub struct TreeNode {
 
 impl Drop for TreeNode {
   fn drop(&mut self) {
-    // Teardown drains descendants through a worklist, never the call
-    // stack: dropping a deep chain must not recurse per level.
     let mut rest: Vec<TreeNode> = std::mem::take(&mut self.children);
     while let Some(mut node) = rest.pop() {
       rest.append(&mut node.children);
@@ -79,24 +67,11 @@ impl TreeNode {
   }
 }
 
-/// One worklist step of [`build_tree`]'s post-order walk: `Enter` pushes
-/// the node's `Leave` step plus its children; `Leave` assembles the node
-/// from its slot and the children built below it.
 enum BuildStep {
   Enter(usize),
   Leave(usize),
 }
 
-/// Build the nested tree from flat nodes (TS
-/// `buildSessionTreeFromFlatNodes`): parentless entries (or entries whose
-/// parent is missing) become roots; sibling order is by timestamp, oldest
-/// first (the TS `getTree` ordering).
-///
-/// The construction walks an explicit worklist, never the call stack
-/// (TS builds "without recursively walking deep chains"): a session tree
-/// nests one level per entry, and a call frame per level would overflow
-/// the runtime stack on a linear session tens of thousands of entries
-/// deep.
 pub fn build_tree(flat: Vec<TreeNodeData>) -> Vec<TreeNode> {
   let by_id: HashMap<String, usize> = flat
     .iter()
@@ -207,7 +182,6 @@ mod tests {
     ];
     let tree = build_tree(flat);
     let root_ids: Vec<&str> = tree.iter().map(|n| n.id().unwrap()).collect();
-    // The parentless entry and the orphan both become roots.
     assert_eq!(root_ids, vec!["root", "orphan"]);
     let children: Vec<&str> = tree[0].children.iter().map(|n| n.id().unwrap()).collect();
     assert_eq!(children, vec!["a", "b"], "oldest sibling first");
@@ -225,8 +199,6 @@ mod tests {
     }
     let tree = build_tree(flat);
     assert_eq!(tree.len(), 1);
-    // The count itself walks a worklist: the test must never recurse
-    // per level either.
     let mut seen = 0usize;
     let mut rest: Vec<&TreeNode> = tree.iter().collect();
     while let Some(current) = rest.pop() {
@@ -234,7 +206,6 @@ mod tests {
       rest.extend(current.children.iter());
     }
     assert_eq!(seen, depth);
-    // Teardown drains through the worklist, never the call stack.
     drop(tree);
   }
 
@@ -252,8 +223,6 @@ mod tests {
 
   #[test]
   fn self_parent_entry_is_a_root() {
-    // TS treats `parentId === entry.id` as no parent: the entry is a
-    // root, never its own child.
     let flat = vec![
       node("s", Some("s"), "2024-01-01T00:00:00.000Z"),
       node("c", Some("s"), "2024-01-01T00:00:01.000Z"),

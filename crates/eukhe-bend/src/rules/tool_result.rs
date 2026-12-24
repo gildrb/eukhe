@@ -1,24 +1,18 @@
 use crate::wire::Writer;
 use crate::Entry;
 
-/// What a block of a tool result's content is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
   Text,
   Image,
 }
 
-/// How one block of a tool result is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sent {
-  /// As it is.
   Keep,
-  /// As a text block holding this line.
   Line(String),
 }
 
-/// How each block of a tool result's content is sent, one answer per block
-/// of `blocks`, in order: `is_error` is the result's error flag.
 #[must_use]
 pub fn sent(is_error: bool, blocks: &[Block]) -> Vec<Sent> {
   let mut request = Writer::new();
@@ -31,7 +25,6 @@ pub fn sent(is_error: bool, blocks: &[Block]) -> Vec<Sent> {
   }
   Entry::ToolResult.evaluate(&mut request, |reader| {
     reader.one_per(blocks.len(), "one answer per block", |reader| {
-      // tag_of refuses a tag past 1: 0 keeps the block, 1 holds a line.
       Ok(if reader.tag_of(2, "a block's answer")? == 0 {
         Sent::Keep
       } else {
@@ -45,9 +38,6 @@ pub fn sent(is_error: bool, blocks: &[Block]) -> Vec<Sent> {
 mod tests {
   use super::*;
 
-  /// The table comes from the compiled core: an error result sends its
-  /// text as it is and each image as the omitted line, in order; a
-  /// successful result keeps every block; an empty result sends nothing.
   #[test]
   fn the_core_sends_an_error_result_as_text_only() {
     let line = || Sent::Line("[image omitted: error result]".to_owned());

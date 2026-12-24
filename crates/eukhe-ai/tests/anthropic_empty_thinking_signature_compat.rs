@@ -124,7 +124,6 @@ async fn preserves_empty_signature_thinking_when_allow_empty_signature_is_enable
   );
 }
 
-// Regression for #9676: Vercel AI Gateway emits unsigned thinking for translated models.
 #[test]
 fn allows_empty_thinking_signatures_for_every_vercel_ai_gateway_model() {
   let models = get_builtin_models("vercel-ai-gateway");

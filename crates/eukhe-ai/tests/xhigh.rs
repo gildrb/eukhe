@@ -37,8 +37,6 @@ fn xhigh_options() -> ProviderStreamOptions {
   options
 }
 
-/// Streams `model` with `reasoningEffort: "xhigh"`; returns whether a
-/// thinking event arrived and the final message.
 async fn run(model: &Model) -> (bool, AssistantMessage) {
   let events = common::env_models().stream(model, make_context(), xhigh_options().into());
   let mut has_thinking = false;
@@ -54,7 +52,6 @@ async fn run(model: &Model) -> (bool, AssistantMessage) {
   (has_thinking, events.result().await)
 }
 
-// Note: codex models only support the responses API, not chat completions.
 #[tokio::test]
 #[ignore = "needs OPENAI_API_KEY; run with --ignored"]
 async fn should_work_with_openai_responses() {

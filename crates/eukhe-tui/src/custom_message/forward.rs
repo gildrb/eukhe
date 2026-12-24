@@ -1,14 +1,10 @@
 use crate::theme::ThemeColor;
 use serde_json::Value;
 
-/// How the worker takes a forwarded message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForwardKind {
-  /// New work.
   Task,
-  /// Information for the running work: folded in, no change of course.
   Context,
-  /// A change of course: the worker re-plans at its next boundary.
   Redirect,
 }
 
@@ -22,7 +18,6 @@ impl ForwardKind {
     }
   }
 
-  /// The row's label.
   #[must_use]
   pub fn label(self) -> &'static str {
     self.presentation().0
@@ -37,24 +32,16 @@ impl ForwardKind {
   }
 }
 
-/// One forward: its kind, the user's messages in order, main's note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Forward {
   pub kind: ForwardKind,
-  /// Each forwarded user message's text, verbatim, in order.
   pub user_messages: Vec<String>,
-  /// How many images rode the messages (the rows name the count).
   pub images: usize,
-  /// Main's own note, labelled apart from the user's words.
   pub note: Option<String>,
-  /// The worker it went to (main's tool card names it).
   pub worker: Option<String>,
 }
 
 impl Forward {
-  /// The forward a row's or a tool result's `details` carry
-  /// (`deliveryKind`, `userMessages`: each message's text, `images`: the
-  /// image count, `note`, `worker`); `None` when they carry none.
   #[must_use]
   pub fn from_details(details: &Value) -> Option<Self> {
     let kind = ForwardKind::parse(details.get("deliveryKind")?.as_str()?)?;
@@ -85,8 +72,6 @@ impl Forward {
     })
   }
 
-  /// The body every view shows: the user's messages (a blank line
-  /// between two), the image count, then `[note from main] <note>`.
   #[must_use]
   pub fn body(&self) -> String {
     let mut parts = self.user_messages.clone();

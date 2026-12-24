@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW account_entry_refuses
-#
-# PROOF: the entry answers either a choice, which opens with its tag (never
-# 'E': Wire.wire_nat_not_err), or the one error form; so an answer that
-# opens with 'E' is that error form.
-
 import Base
 import ../../bend/account.bend as Ac
 import ../../bend/ffi_account.bend as FAc

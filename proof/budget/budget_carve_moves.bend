@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW budget_carve_moves
-#
-# PROOF: a carve answers Carved only for a Working agent whose free lacks
-# nothing of the allotment with the reserves above by the deadline; then,
-# in each spent dimension, want + base <= free, so (free - want) + want =
-# free and base <= free - want; lent grows by want, the child holds want
-# until now + want's duration, now + (want's + base's durations) <= the
-# deadline, and the other fields are the account's (bt.moves).
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

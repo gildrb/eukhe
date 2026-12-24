@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_open_answers: the request reads back whole and is
-# six limits
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs

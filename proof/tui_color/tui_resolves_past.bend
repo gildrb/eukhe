@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tui_resolves_past
-# Induction on the palette and the role together: an empty palette has no
-# entry; a role 0 is never past a palette that has an entry.
-
 import Base
 import ../../bend/theme/file.bend as TFile
 import ../../bend/tui_color.bend as TC

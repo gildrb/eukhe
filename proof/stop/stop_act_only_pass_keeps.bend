@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_act_only_pass_keeps
-#
-# PROOF: act by act, both sides compute (LR.str.helps_plain); Pass returns the reply it was given.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

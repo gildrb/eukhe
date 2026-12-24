@@ -16,13 +16,7 @@ use serde_json::Value;
 use super::{lock_core, CommandResult, SessionCore, Worker};
 use crate::supervisor_link::SupervisorLink;
 
-/// Hand `draft`, an irreversible effect this subagent session (or one
-/// below it) ran, to the parent session; answers the effect as the root
-/// recorded it. A draft that names no subagent yet names this session.
-///
 /// # Errors
-///
-/// The session has no parent, or the relay failed or was refused.
 pub(crate) async fn relay_up(
   core: &Mutex<SessionCore>,
   link: &SupervisorLink,
@@ -64,8 +58,6 @@ pub(crate) async fn relay_up(
   RanEffect::deserialize(data).map_err(SessionError::other)
 }
 
-/// The relay of the child session `core` hosts, for its
-/// `SessionConfig::ran_effect_relay`.
 pub(crate) fn relay(
   core: Arc<Mutex<SessionCore>>,
   link: Arc<SupervisorLink>,
@@ -82,7 +74,6 @@ pub(crate) fn relay(
 }
 
 impl Worker {
-  /// `get_unknown_effects`: the ledger, oldest first, corrected or not.
   #[tracing::instrument(skip(self))]
   pub(crate) async fn handle_get_unknown_effects(&self) -> CommandResult {
     let hosted = self.ready_session()?;
@@ -93,8 +84,6 @@ impl Worker {
     ))
   }
 
-  /// `get_ran_effects`: the session's ledger of irreversible effects
-  /// that ran, by id (a root session's: its subagents' too).
   #[tracing::instrument(skip(self))]
   pub(crate) async fn handle_get_ran_effects(&self) -> CommandResult {
     let hosted = self.ready_session()?;
@@ -105,9 +94,6 @@ impl Worker {
     ))
   }
 
-  /// `relay_ran_effect`: an irreversible effect a subagent below this
-  /// session ran. The root records it in its ledger; any other session
-  /// hands it on to its parent. The data is the effect as recorded.
   #[tracing::instrument(skip(self, payload))]
   pub(crate) async fn handle_relay_ran_effect(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
@@ -136,10 +122,6 @@ impl Worker {
     Ok(Some(serde_json::to_value(effect).unwrap_or(Value::Null)))
   }
 
-  /// `resolve_unknown_effect`: settle the open effect `effectId` as
-  /// `resolution` (`ran` or `notRun`) and answer it as resolved. An id
-  /// the ledger holds no open effect of (never noted, or settled
-  /// already) changes nothing and fails.
   #[tracing::instrument(skip(self, payload))]
   pub(crate) async fn handle_resolve_unknown_effect(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;

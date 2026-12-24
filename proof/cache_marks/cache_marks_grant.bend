@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cache_marks_grant
-#
-# PROOF: the code walk with f slots left is the spec's walk after 0 wanted
-# marks with 0 + f slots (LA.cmb.go), and 0 + f is f.
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm

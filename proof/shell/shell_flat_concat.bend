@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW shell_flat_concat
-# A list spelled before rest then more is that list spelled before rest
-# ++ more (shfc.one); then list by list.
-
 import Base
 import ../../bend/wire_flat.bend as Fl
 import ../../laws/shell.bend as Shell

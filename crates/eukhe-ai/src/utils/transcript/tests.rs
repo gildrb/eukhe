@@ -216,7 +216,6 @@ fn normalizes_the_legacy_prompt_and_tool_fields_into_a_leading_system_message() 
 
 #[test]
 fn compares_tool_declarations_without_executable_or_undefined_fields() {
-  // Rust tools carry no executable or `undefined` fields; the declaration is the value.
   assert!(declarations_equal(&tool("a"), &tool("a")));
   assert!(!declarations_equal(
     &tool("a"),

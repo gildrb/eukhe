@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW optchat_free_counts
-# A free sets the busy calls to ONode.Nodes.del(busy, n) and nothing else
-# (fc.set); removing n leaves no copy of it and every other count
-# (LCs.cs.del).
-
 import Base
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/state.bend as OState

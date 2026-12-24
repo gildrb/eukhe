@@ -28,9 +28,6 @@ use crate::pairing::{self, Disk, Gate};
 use crate::protocol::{ClientFrame, EventCursor, ExportFormat, PromptMode, Request, ServerFrame};
 use crate::DashboardConfig;
 
-/// The attach capabilities: the interactive client's set (snapshot state
-/// without duplicated history or image payloads, and event sequences for
-/// the resume cursor), as `eukhe_client::saved_sessions::attach` sends them.
 const ATTACH_CAPABILITIES: [&str; 4] = [
   "attach_snapshot",
   "event_sequence",
@@ -45,39 +42,27 @@ pub(crate) struct Bridge {
   reader_dead: watch::Receiver<bool>,
 }
 
-/// What the tab's request tasks and its event loop share.
 struct Tab {
   config: Arc<DashboardConfig>,
   client: DaemonClient,
-  /// Frames for the tab, in the order they must arrive.
   outgoing: mpsc::UnboundedSender<String>,
   binding: Mutex<Binding>,
 }
 
-/// The session the tab is bound to.
 enum Binding {
   Unbound,
-  /// An open is attaching the session: its events wait here until the
-  /// open's reply (the snapshot they follow) is out.
   Opening {
     active_session_id: String,
     held: Vec<HeldEvent>,
   },
-  /// The session's events go to the tab as they come.
   Bound {
     active_session_id: String,
     stream: EventStream,
   },
 }
 
-/// Where the tab's view of the bound session's event stream starts.
 struct EventStream {
-  /// The event generation of the attach's cursor; with an event's
-  /// sequence it makes the event's resume cursor.
   generation: Option<String>,
-  /// The last event sequence the attach snapshot holds: an event at or
-  /// before it (one already in flight when the attach answered) is not
-  /// sent again.
   snapshot_sequence: u64,
 }
 
@@ -94,13 +79,10 @@ impl Binding {
     }
   }
 
-  /// Whether the tab's binding is `active_session_id`'s.
   fn binds(&self, active_session_id: &str) -> bool {
     self.active_session_id() == Some(active_session_id)
   }
 
-  /// Whether an open of `active_session_id` is still attaching it (its
-  /// events wait in the binding).
   fn opening(&self, active_session_id: &str) -> bool {
     matches!(
         self,
@@ -112,18 +94,13 @@ impl Binding {
   }
 }
 
-/// An event that came while its session was being opened.
 struct HeldEvent {
   event: Box<SessionEvent>,
-  /// The daemon's event sequence; `None` when it gave none.
   sequence: Option<u64>,
 }
 
-/// What a request answers.
 enum Answer {
   Data(Value),
-  /// An open attached `active_session_id`: the reply goes out first,
-  /// then the events the open held that the snapshot does not hold.
   Opened {
     data: Value,
     active_session_id: String,
@@ -131,8 +108,6 @@ enum Answer {
   },
 }
 
-/// One row of the daemon's `list` (with `all`): a saved session, or the
-/// live summary of the worker that hosts its file.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListedSession {
@@ -144,31 +119,23 @@ struct ListedSession {
   attached_clients: u32,
 }
 
-/// A worker that hosts a saved session's file.
 struct LiveWorker {
   active_session_id: String,
-  /// The clients attached to it (the tab itself, when it is bound there).
   attached_clients: u32,
 }
 
-/// The session an open binds.
 enum Target {
-  /// A saved session; `resume` is the cursor of the last event the tab
-  /// saw.
   Saved {
     saved: SavedSession,
     resume: Option<DaemonResumeCursor>,
   },
-  /// A new session in `cwd`.
-  New { cwd: PathBuf },
+  New {
+    cwd: PathBuf,
+  },
 }
 
 impl Bridge {
-  /// Start the daemon when needed and connect to it.
-  ///
   /// # Errors
-  ///
-  /// The launcher cannot start a daemon, or the connection fails.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn connect(
     config: Arc<DashboardConfig>,
@@ -189,10 +156,6 @@ impl Bridge {
     })
   }
 
-  /// Serve the tab until it closes or the daemon connection ends. Each
-  /// text frame of the tab goes to the socket's `gate` with the token
-  /// file as read then; the frame runs, or the tab hears `unpaired` and
-  /// its socket closes, as the gate answers.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn run<S>(self, socket: S, mut gate: Gate)
   where
@@ -249,7 +212,6 @@ impl Bridge {
               }
           },
           Some(event) = events.recv() => tab.forward(event),
-          // The tab holds a sender, so the channel never closes here.
           Some(text) = frames.recv() => {
               if let Err(error) = sink.send(Message::text(text)).await {
                   tracing::debug!(%error, "sending to the tab failed");
@@ -287,17 +249,12 @@ impl Tab {
     self.binding.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Queue one frame for the tab.
   fn send(&self, frame: &ServerFrame<'_>) {
     if self.outgoing.send(frame.to_text()).is_err() {
       tracing::debug!("the tab closed before a frame went out");
     }
   }
 
-  /// Queue one event of the bound session with its cursor, unless the
-  /// snapshot the tab holds already has it. `sequence` `None`: the
-  /// daemon gave none. A `run_report` carries the end-of-run message's
-  /// text, the words every surface shows.
   fn send_event(&self, event: &SessionEvent, sequence: Option<u64>, stream: &EventStream) {
     if sequence.is_some_and(|sequence| sequence <= stream.snapshot_sequence) {
       return;
@@ -312,7 +269,6 @@ impl Tab {
     });
   }
 
-  /// Answer one text frame of the tab.
   async fn answer(&self, text: &str) {
     let frame = match serde_json::from_str::<Value>(text) {
       Ok(value) => {
@@ -336,8 +292,6 @@ impl Tab {
         active_session_id,
         stream,
       }) => {
-        // Under the lock, so no event of the session can slip in
-        // between the reply and the held events.
         let mut binding = self.binding();
         self.send(&ServerFrame::Reply { id, data });
         match &mut *binding {
@@ -353,7 +307,6 @@ impl Tab {
               stream,
             };
           }
-          // Another open, or a resync, replaced this one meanwhile.
           Binding::Unbound | Binding::Opening { .. } | Binding::Bound { .. } => {}
         }
       }
@@ -499,8 +452,6 @@ impl Tab {
       }
       Request::Run { mut command } => {
         let active_session_id = self.bound()?;
-        // The bridge numbers the daemon's requests and owns the
-        // session the command addresses.
         command.remove("id");
         command.insert("activeSessionId".to_string(), json!(active_session_id));
         let read = |fields: &Map<String, Value>| {
@@ -533,8 +484,6 @@ impl Tab {
       }
       Request::Export { format } => {
         let active_session_id = self.bound()?;
-        // A private folder: the transcript never sits where another
-        // user of the machine can read it.
         let folder =
           std::env::temp_dir().join(format!("eukhe-dashboard-export-{}", uuid::Uuid::new_v4()));
         tokio::fs::DirBuilder::new()
@@ -559,8 +508,6 @@ impl Tab {
                 id: None,
                 active_session_id,
                 output_path,
-                // The dashboard registers no themes of its own: the
-                // daemon resolves the session's resource themes.
                 theme_paths: None,
                 rest: Map::default(),
               },
@@ -643,8 +590,6 @@ impl Tab {
       }
       Request::Rename { session_id, name } => {
         let saved = self.saved_root(&session_id).await?;
-        // A live worker owns its file: it renames the session. With
-        // none, the catalog renames the saved file.
         if let Some(LiveWorker {
           active_session_id, ..
         }) = self.live_worker(&saved).await?
@@ -679,13 +624,10 @@ impl Tab {
     }
   }
 
-  /// The saved root session `session_id` names.
   async fn saved_root(&self, session_id: &str) -> anyhow::Result<SavedSession> {
     root_session(self.root_sessions().await?, session_id)
   }
 
-  /// The worker that hosts `saved`'s file, if any: the daemon's list
-  /// answers a hosted file with the worker's live summary.
   #[tracing::instrument(skip_all, fields(session = %saved.id))]
   async fn live_worker(&self, saved: &SavedSession) -> anyhow::Result<Option<LiveWorker>> {
     let listed = self
@@ -724,7 +666,6 @@ impl Tab {
     Ok(None)
   }
 
-  /// The bound session's active id.
   fn bound(&self) -> anyhow::Result<String> {
     match &*self.binding() {
       Binding::Bound {
@@ -744,12 +685,6 @@ impl Tab {
     .await
   }
 
-  /// Open `target` as a resident session, attach the tab to it, and
-  /// answer its transcript, state, summary and resume cursor. The daemon
-  /// reuses a live worker of the same session, so the CLI, the gateway
-  /// and every tab share it. With a resume cursor whose events the tab
-  /// already has all of (`replay` `complete`), the transcript is left
-  /// out.
   // One linear open: create, rebind, attach, and the reply's fields.
   #[allow(clippy::too_many_lines)]
   #[tracing::instrument(skip_all)]
@@ -888,10 +823,8 @@ impl Tab {
     Ok(())
   }
 
-  /// Push one daemon event to the tab when it concerns the bound session.
   fn forward(&self, event: DaemonClientEvent) {
     let mut binding = self.binding();
-    // The session is gone or moved: the tab opens it again.
     let resync = |binding: &mut Binding, active_session_id: &str, reason: String| {
       if binding.binds(active_session_id) {
         *binding = Binding::Unbound;
@@ -904,7 +837,6 @@ impl Tab {
         event,
         meta_sequence,
       } => {
-        // The daemon's 0 means it gave no sequence.
         let sequence = (meta_sequence != 0).then_some(meta_sequence);
         match &mut *binding {
           Binding::Bound {
@@ -958,8 +890,6 @@ impl Tab {
   }
 }
 
-/// The end-of-run message of a `run_report` event; none for any other
-/// event, and for a report with nothing in it.
 fn report_text(event: &SessionEvent) -> Option<String> {
   let SessionEvent::RunReport { ran, unknown } = event else {
     return None;
@@ -970,7 +900,6 @@ fn report_text(event: &SessionEvent) -> Option<String> {
   })
 }
 
-/// The replies the tab shows as text (`/effects`, `/undo`, `/diff`).
 #[derive(Debug, Clone, Copy)]
 enum TextReply {
   RanEffects,
@@ -995,7 +924,6 @@ impl TextReply {
   }
 }
 
-/// The saved root session `session_id` names among `sessions`.
 fn root_session(sessions: Vec<SavedSession>, session_id: &str) -> anyhow::Result<SavedSession> {
   sessions
     .into_iter()
@@ -1003,9 +931,6 @@ fn root_session(sessions: Vec<SavedSession>, session_id: &str) -> anyhow::Result
     .with_context(|| format!("no saved root session {session_id}"))
 }
 
-/// The catalog's answer to a delete or a rename: a reply that says
-/// `ok: false` carries the daemon's own reason, or `missing` when it
-/// gives none.
 fn catalog_ok(reply: &Value, missing: &str) -> anyhow::Result<()> {
   if reply.get("ok").and_then(Value::as_bool) == Some(false) {
     anyhow::bail!(
@@ -1019,9 +944,6 @@ fn catalog_ok(reply: &Value, missing: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// `data` with `text`: the words every surface shows for `reply`, whose
-/// command is `kind` (its wire name, for the error texts); a command with
-/// no text reply returns `data` unchanged.
 fn with_text(reply: Option<TextReply>, kind: &str, data: Value) -> anyhow::Result<Value> {
   let Some(reply) = reply else {
     return Ok(data);
@@ -1063,7 +985,6 @@ mod tests {
   use eukhe_types::effects::{EffectClass, RanEffect, RanKind};
   use std::io::{BufRead, BufReader, Write};
 
-  /// The end of a root run of `active_session_id` that pushed once.
   fn ran_report(active_session_id: &str) -> DaemonClientEvent {
     DaemonClientEvent::SessionEvent {
       active_session_id: active_session_id.to_string(),
@@ -1087,7 +1008,6 @@ mod tests {
 
   #[tokio::test]
   async fn only_the_bound_sessions_news_reaches_the_tab() {
-    // A daemon that only greets: forwarding never asks it anything.
     let dir = tempfile::tempdir().expect("tempdir");
     let socket_path = dir.path().join("daemon.sock");
     let listener = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind");
@@ -1136,17 +1056,14 @@ mod tests {
       active_session_id: active_session_id.to_string(),
     };
     for news in [
-      // Already in the snapshot the tab holds.
       event("s1", 3),
       event("s1", 4),
       event("s2", 5),
-      // No sequence from the daemon: no cursor.
       event("s1", 0),
       ran_report("s2"),
       ran_report("s1"),
       lost("s2"),
       lost("s1"),
-      // Unbound now: the tab opens the session again first.
       event("s1", 6),
       ran_report("s1"),
     ] {

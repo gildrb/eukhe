@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW infer_force_ffi_flag
-# The attempt reads back (LWire.pw6.nat); the two Bools are a closed
-# char each; the entry answers the model's flag.
-
 import Base
 import ../../bend/infer_force.bend as M
 import ../../bend/ffi_infer_force.bend as FF

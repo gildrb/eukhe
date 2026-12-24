@@ -9,8 +9,6 @@ use eukhe_tui::provider_auth::{
 };
 use serde_json::Value;
 
-/// The TS OAuth provider rows (`the TS AI library/oauth` registry): the
-/// subscription logins, every flow ported.
 const SUBSCRIPTION_PROVIDERS: [(&str, &str); 4] = [
   ("anthropic", "Anthropic (Claude Pro/Max)"),
   ("github-copilot", "GitHub Copilot"),
@@ -18,8 +16,6 @@ const SUBSCRIPTION_PROVIDERS: [(&str, &str); 4] = [
   ("xai", "xAI (Grok)"),
 ];
 
-/// TS `BUILT_IN_PROVIDER_DISPLAY_NAMES` (provider id -> display name):
-/// a known display name marks an API-key login provider.
 const BUILT_IN_PROVIDER_DISPLAY_NAMES: &[(&str, &str)] = &[
   ("anthropic", "Anthropic"),
   ("amazon-bedrock", "Amazon Bedrock"),
@@ -59,7 +55,6 @@ const BUILT_IN_PROVIDER_DISPLAY_NAMES: &[(&str, &str)] = &[
   ),
 ];
 
-/// The display name of a provider id (the TS map, else the id itself).
 fn display_name(provider_id: &str) -> String {
   BUILT_IN_PROVIDER_DISPLAY_NAMES
     .iter()
@@ -67,8 +62,6 @@ fn display_name(provider_id: &str) -> String {
     .map_or_else(|| provider_id.to_string(), |(_, name)| name.to_string())
 }
 
-/// TS `isApiKeyLoginProvider`: the display-name map, or a provider the
-/// built-in model provider set does not know (custom models.json entries).
 fn is_api_key_login_provider(
   provider_id: &str,
   built_in_provider_ids: &std::collections::HashSet<&str>,
@@ -79,15 +72,11 @@ fn is_api_key_login_provider(
     || !built_in_provider_ids.contains(provider_id)
 }
 
-/// The provider's status indicator (TS `formatStatusIndicator` +
-/// `formatApiKeyStatusIndicator`): the stored credential's match, the env
-/// key, or the unconfigured hidden meta.
 fn status_indicator(
   credential: Option<&AuthCredential>,
   status: &AuthStatus,
   auth_type: AuthType,
 ) -> Option<AuthStatusIndicator> {
-  // A stale credential shows its warning label.
   if status.source == Some(AuthSource::Stale) {
     return Some(AuthStatusIndicator {
       style: AuthStatusStyle::Warning,
@@ -97,8 +86,6 @@ fn status_indicator(
         .unwrap_or_else(|| "expired".to_string()),
     });
   }
-  // A non-stored source: env keys and config mark api-key providers
-  // configured; subscription rows stay "unconfigured".
   if let Some(source) = status.source.filter(|source| *source != AuthSource::Stored) {
     return match auth_type {
       AuthType::ApiKey => Some(AuthStatusIndicator {
@@ -137,11 +124,9 @@ fn status_indicator(
       label: "unconfigured".to_string(),
     });
   }
-  // An unconfigured api-key row hides its meta (TS inline rule).
   None
 }
 
-/// TS `formatApiKeyStatusIndicator`.
 fn api_key_source_label(source: AuthSource, label: Option<&str>) -> String {
   match source {
     AuthSource::Environment => {
@@ -155,7 +140,6 @@ fn api_key_source_label(source: AuthSource, label: Option<&str>) -> String {
   }
 }
 
-/// TS `compareAuthSelectorProviders`: oauth before api key, then by name.
 fn ts_row_order(a: &ProviderRow, b: &ProviderRow) -> std::cmp::Ordering {
   if a.auth_type != b.auth_type {
     return if a.auth_type == AuthType::Oauth {
@@ -167,12 +151,8 @@ fn ts_row_order(a: &ProviderRow, b: &ProviderRow) -> std::cmp::Ordering {
   a.name.cmp(&b.name)
 }
 
-/// TS `ANTHROPIC_SUBSCRIPTION_AUTH_WARNING` (#2645): subscription
-/// requests identify as Claude Code, which may violate Anthropic's
-/// terms; an API key avoids the risk.
 const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str = "Anthropic subscription auth is active. Usage draws from your plan limits, but Eukhe identifies as Claude Code and this may violate Anthropic's terms -- your account can be restricted or banned. An Anthropic API key avoids the risk. Manage usage at https://claude.ai/settings/usage.";
 
-/// The provider auth surface against one daemon's shared directories.
 #[derive(Clone)]
 pub struct ProviderAuth {
   cwd: PathBuf,
@@ -191,7 +171,6 @@ impl ProviderAuth {
     eukhe_core::auth::AuthStorage::create(&self.agent_dir)
   }
 
-  /// The stored credential + auth status of one provider id.
   fn credential_status(&self, provider_id: &str) -> (Option<AuthCredential>, AuthStatus) {
     let auth = self.auth_storage();
     let credential = auth.get_all().credential(provider_id);
@@ -199,11 +178,6 @@ impl ProviderAuth {
     (credential, status)
   }
 
-  /// TS `getAnthropicSubscriptionAuthWarning` (#2645, blocking body):
-  /// the ban-risk warning applies when the stored Anthropic credential
-  /// is an OAuth login, or the resolved key is a subscription token
-  /// (`sk-ant-oat...` -- the same prefix the provider layer treats as
-  /// OAuth). `None` = the auth is not a subscription.
   fn anthropic_subscription_warning_blocking(&self) -> Option<&'static str> {
     let mut auth = self.auth_storage();
     if let Some(credential) = auth.get_all().credential("anthropic") {
@@ -219,56 +193,35 @@ impl ProviderAuth {
 }
 
 impl ProviderAuthCommands for ProviderAuth {
-  /// TS `getLoginProviderOptions`: the subscription rows and the
-  /// API-key model providers, sorted TS-style. The service rows (the
-  /// MCP OAuth integrations) live on the
-  /// `/mcp` view (the operator's 2026-09-24 `/login`-is-providers-only
-  /// directive).
   fn login_options(&self) -> ProviderRowsFuture {
     let provider = self.clone();
     Box::pin(async move {
-      // The row build locks the auth store and the MCP manager
-      // (blocking mutexes); keep them off the async workers.
       tokio::task::spawn_blocking(move || provider.login_rows_blocking())
         .await
         .expect("the row build task ran")
     })
   }
 
-  /// The `/logout` rows: one per stored account and per MCP server
-  /// credential.
   fn logout_options(&self) -> ProviderRowsFuture {
     let provider = self.clone();
     Box::pin(async move {
-      // The stored-credential list locks the auth store; keep it
-      // off the async workers.
       tokio::task::spawn_blocking(move || provider.logout_rows_blocking())
         .await
         .expect("the row build task ran")
     })
   }
 
-  /// TS `loginProvider`: the API-key store for prompted keys, the MCP
-  /// device flow for integrations; the panel-driven subscription flows
-  /// route through [`ProviderAuth::login_on_panel`].
   fn login(&self, provider: &ProviderRow, api_key: Option<&str>) -> ProviderAuthFuture {
     let provider_row = provider.clone();
     let agent_dir = self.agent_dir.clone();
     let api_key = api_key.map(str::to_string);
     Box::pin(async move {
-      // The auth-store writes and the MCP manager locks stay off
-      // the async workers.
       tokio::task::spawn_blocking(move || login_blocking(&provider_row, &agent_dir, api_key))
         .await
         .expect("the login task ran")
     })
   }
 
-  /// TS `loginProvider` for the panel-driven flows (the MCP OAuth
-  /// login, the subscription logins): the flow drives the inline auth
-  /// panel (progress lines and prompts render in the TUI; the oneshot
-  /// replies answer the flow) and never touches
-  /// the terminal.
   fn login_on_panel(
     &self,
     provider: &ProviderRow,
@@ -286,11 +239,6 @@ impl ProviderAuthCommands for ProviderAuth {
     })
   }
 
-  /// TS `getAnthropicSubscriptionAuthWarning` (#2645): the ban-risk
-  /// warning for an active Anthropic subscription auth, for the session
-  /// surface to show once per run. The store lock (and the key
-  /// resolution, which may run a `!command` credential) stay off the
-  /// async workers.
   fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
     let provider = self.clone();
     Box::pin(async move {
@@ -303,14 +251,11 @@ impl ProviderAuthCommands for ProviderAuth {
     })
   }
 
-  /// `/logout`'s removal of one account
-  /// ([`crate::provider_accounts::logout`]).
   fn logout(&self, provider: &str, account: Option<&str>) -> ProviderAuthFuture {
     let agent_dir = self.agent_dir.clone();
     let provider = provider.to_owned();
     let account = account.map(str::to_owned);
     Box::pin(async move {
-      // The auth store's file lock stays off the async workers.
       tokio::task::spawn_blocking(move || {
         crate::provider_accounts::logout(&agent_dir, &provider, account.as_deref())
       })
@@ -319,12 +264,9 @@ impl ProviderAuthCommands for ProviderAuth {
     })
   }
 
-  /// `/accounts`: each provider's stored accounts, a limit shown in the
-  /// local time zone.
   fn accounts(&self) -> ProviderAccountsFuture {
     let auth = self.clone();
     Box::pin(async move {
-      // The auth store's file read stays off the async workers.
       tokio::task::spawn_blocking(move || {
         crate::provider_accounts::listing(
           &crate::provider_accounts::stored_accounts(&auth.auth_storage()),
@@ -339,10 +281,6 @@ impl ProviderAuthCommands for ProviderAuth {
 }
 
 impl ProviderAuth {
-  /// The login row build (blocking: the auth store and MCP manager
-  /// locks must stay off the async workers). The operator's 2026-09-24
-  /// directive keeps `/login` providers only: the service rows (the MCP
-  /// OAuth integrations) live on the `/mcp` view instead.
   pub(crate) fn login_rows_blocking(self) -> Vec<ProviderRow> {
     let provider = self;
     {
@@ -362,8 +300,6 @@ impl ProviderAuth {
         });
       }
 
-      // The API-key model providers (TS `isApiKeyLoginProvider` over
-      // the registry's provider set).
       let registry = ModelRegistry::create(
         provider.auth_storage(),
         provider.agent_dir.join("models.json"),
@@ -395,8 +331,6 @@ impl ProviderAuth {
         });
       }
 
-      // TS sort: configured first, then oauth before api key by
-      // name.
       rows.sort_by(|a, b| {
         let configured = |row: &ProviderRow| {
           matches!(
@@ -410,9 +344,6 @@ impl ProviderAuth {
     }
   }
 
-  /// The logout row build (blocking: the auth store lock stays off the
-  /// async workers): per provider (by name), one row per account
-  /// (`<provider>: <label>`) in login order, and an MCP server's row.
   fn logout_rows_blocking(self) -> Vec<ProviderRow> {
     let auth = self.auth_storage();
     let data = auth.get_all();
@@ -434,8 +365,6 @@ impl ProviderAuth {
             .enumerate()
             .map(|(at, account)| {
               let label = account.label(at + 1);
-              // The identity names the account; one without
-              // an identity goes by its place.
               let selector = if account.identity.is_empty() {
                 (at + 1).to_string()
               } else {
@@ -458,8 +387,6 @@ impl ProviderAuth {
   }
 }
 
-/// One `/logout` row of a stored credential object: its auth type is the
-/// credential's `type`.
 fn stored_row(
   provider_id: &str,
   name: String,
@@ -479,20 +406,12 @@ fn stored_row(
       label: "configured".to_string(),
     }),
     flow: AuthFlow::TerminalFlow,
-    // The stored-credential rows exist because the credential is
-    // there; their removal always runs.
     configured: true,
     available: true,
     account,
   }
 }
 
-/// The login flow body (blocking: the auth store and the MCP manager stay
-/// off the async workers). The panel-driven rows (the MCP OAuth logins,
-/// the subscription logins) route to
-/// [`login_blocking_on_panel`]; this body serves the panel-prompted key
-/// store, and an OAuth row reaching it answers the silent cancel (the
-/// session routes the panel rows to the panel body).
 pub(crate) fn login_blocking(
   provider_row: &ProviderRow,
   agent_dir: &Path,
@@ -507,7 +426,6 @@ pub(crate) fn login_blocking(
       provider_row.name
     ));
   };
-  // A new key adds an account; the same key again replaces it.
   let mut auth = eukhe_core::auth::AuthStorage::create(agent_dir);
   let account = match auth.add_account(
     &provider_row.id,
@@ -526,11 +444,6 @@ pub(crate) fn login_blocking(
   ))
 }
 
-/// The login flow body for the panel-driven rows (the MCP OAuth logins,
-/// the four subscription logins): blocking on the dedicated thread --
-/// the flow awaits its transport AND the panel's prompt replies (the
-/// answers arrive from the TUI loop's thread), and the inline auth panel
-/// carries every surface the plain terminal used to.
 fn login_blocking_on_panel(
   provider_row: &ProviderRow,
   cwd: PathBuf,

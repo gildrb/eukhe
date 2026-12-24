@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_rule_history
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo

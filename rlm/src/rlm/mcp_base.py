@@ -28,8 +28,6 @@ from .harness import _agent_dir
 
 __all__ = ["McpIntegration", "McpToolError", "NotEnabled"]
 
-# Stored access tokens are treated as expired this many seconds early so a token
-# never dies mid-request. Mirrors the host's refresh buffer.
 _EXPIRY_SKEW_SECONDS = 30
 
 
@@ -106,14 +104,10 @@ class McpIntegration:
   hatch and the hook for hand-written typed wrappers.
   """
 
-  #: Credential / config key for this integration (matches the auth.json entry
-  #: ``mcp:<server>`` and the mcpServers settings key).
   server: str = ""
 
-  #: Remote MCP endpoint. Required unless a subclass overrides ``_open_streams``.
   url: str | None = None
 
-  #: Optional env var holding a static bearer token (used instead of auth.json OAuth).
   bearer_token_env: str | None = None
 
   def __init__(self) -> None:
@@ -121,8 +115,6 @@ class McpIntegration:
       raise ValueError(f"{type(self).__name__} must set a non-empty `server`")
     self._tools: dict[str, Any] | None = None
     self._lock = asyncio.Lock()
-
-  # -- credentials --------------------------------------------------------
 
   @property
   def _provider_id(self) -> str:
@@ -143,7 +135,6 @@ class McpIntegration:
       return None
     if cred.get("type") == "api_key":
       return _resolve_config_value(str(cred.get("key") or "")) or None
-    # OAuth credential: {access, refresh, expires(ms)}.
     access = str(cred.get("access") or "")
     expires = cred.get("expires")
     fresh = isinstance(expires, (int, float)) and (
@@ -151,14 +142,12 @@ class McpIntegration:
     )
     if access and fresh:
       return access
-    return None  # signal: needs refresh
+    return None
 
   async def _resolve_token(self) -> str:
     token = self._token()
     if token:
       return token
-    # Expired or missing-access: ask the host to refresh, then re-validate via
-    # _token() (which re-checks expiry) rather than trusting any access value.
     if _read_auth(self._provider_id) is not None:
       refresh_error: Exception | None = None
       try:
@@ -168,15 +157,11 @@ class McpIntegration:
       token = self._token()
       if token:
         return token
-      # A refresh that failed (vs. genuinely-absent creds) is a recoverable
-      # error; don't mislabel it as "not enabled / re-login".
       if refresh_error is not None:
         raise RuntimeError(
           f"Failed to refresh credentials for '{self.server}': {refresh_error}"
         ) from refresh_error
     raise NotEnabled(self.server)
-
-  # -- connection ---------------------------------------------------------
 
   async def _resolve_config(self) -> tuple[str | None, dict[str, str]]:
     """The integration's own (url, extra_headers). Never consults user
@@ -202,19 +187,14 @@ class McpIntegration:
       )
     token = await self._resolve_token()
     transport = _resolve_streamable_http()
-    # Extra configured headers first, Authorization last so it always wins.
     auth_header = {**extra_headers, "Authorization": f"Bearer {token}"}
 
-    # SDK signatures vary: some take headers=, others only http_client=.
     params = inspect.signature(transport).parameters
     if "headers" in params:
       cm = transport(url, headers=auth_header)
     elif "http_client" in params:
-      # This SDK shape requires its companion httpx2 client (the transport calls client.sse()).
       import httpx2  # noqa: PLC0415
 
-      # SDK-factory timeouts; a default client's 5s read cap drops idle SSE streams.
-      # No redirects: a redirecting endpoint must not receive the bearer header.
       client = await stack.enter_async_context(
         httpx2.AsyncClient(
           headers=auth_header,
@@ -233,8 +213,6 @@ class McpIntegration:
     await session.initialize()
     return session
 
-  # -- tools --------------------------------------------------------------
-
   async def list_tools(self) -> list[dict[str, Any]]:
     """Return the server's tools as ``[{name, description, inputSchema}]``."""
     await self._ensure_tools()
@@ -251,7 +229,6 @@ class McpIntegration:
         resp = await session.list_tools()
         tools: dict[str, Any] = {}
         for t in resp.tools:
-          # mcp>=2 exposes the pydantic field input_schema; inputSchema is the wire alias.
           schema = getattr(t, "input_schema", None)
           if schema is None:
             schema = getattr(t, "inputSchema", None)
@@ -275,7 +252,6 @@ class McpIntegration:
     return _parse_result(result)
 
   def __getattr__(self, name: str):
-    # Only reached for names not found normally; bind as an async tool call.
     if name.startswith("_"):
       raise AttributeError(name)
 
@@ -317,13 +293,11 @@ def _parse_result(result: Any) -> Any:
   structured = getattr(
     result, "structured_content", getattr(result, "structuredContent", None)
   )
-  if structured is not None:  # falsy-but-valid payloads ({} / []) are real results
+  if structured is not None:
     return structured
   if texts:
     return "\n".join(texts)
 
-  # Non-text content (images, embedded resources): return them as plain dicts
-  # rather than the opaque SDK object so callers get usable data.
   blocks = getattr(result, "content", None) or []
   if blocks:
     return [

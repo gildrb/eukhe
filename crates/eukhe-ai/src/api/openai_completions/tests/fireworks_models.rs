@@ -13,8 +13,6 @@ fn fireworks_model(id: &str) -> Model {
   get_builtin_model("fireworks", id).unwrap_or_else(|| panic!("missing model fireworks/{id}"))
 }
 
-/// Options with `apiKey: "test-fireworks-key"`, the stop-answering `fetch`,
-/// and a payload recorder; `configure` adds the case's fields.
 async fn simple_payload(
   model: &Model,
   configure: impl FnOnce(&mut SimpleStreamOptions),

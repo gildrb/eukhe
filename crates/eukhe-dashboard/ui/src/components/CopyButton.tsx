@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { TextButton } from "./controls.tsx";
 
-/** "Copy", then "Copied" for a moment (or "Not copied" when the clipboard refuses). */
 export function CopyButton({
   text,
   label = "Copy",

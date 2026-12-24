@@ -11,8 +11,6 @@ mod process;
 use daemon::daemon_command;
 use process::{wait_socket_file, Daemon};
 
-// The replaced-file oracles (off Linux): a Linux endpoint is an abstract
-// name, which binds once while its owner listens; no file to replace.
 #[cfg(not(target_os = "linux"))]
 use daemon::supervisor_command;
 #[cfg(not(target_os = "linux"))]
@@ -24,18 +22,12 @@ use std::path::PathBuf;
 #[cfg(not(target_os = "linux"))]
 use std::process::Command;
 
-/// The filesystem identity the guard compares: dev + ino of the file
-/// currently at the path.
 #[cfg(not(target_os = "linux"))]
 fn socket_identity(path: &Path) -> (u64, u64) {
   let metadata = std::fs::symlink_metadata(path).expect("stat socket file");
   (metadata.dev(), metadata.ino())
 }
 
-/// Bind a replacement listener at `socket` while the original file is
-/// renamed aside: the original inode stays allocated, so the replacement's
-/// identity is guaranteed to differ from `original_identity`. Returns the
-/// replacement listener and its identity.
 #[cfg(not(target_os = "linux"))]
 fn bind_replacement_at(socket: &Path, original_identity: (u64, u64)) -> (UnixListener, (u64, u64)) {
   let aside: PathBuf = socket.parent().expect("socket parent").join(format!(
@@ -55,8 +47,6 @@ fn bind_replacement_at(socket: &Path, original_identity: (u64, u64)) -> (UnixLis
   (replacement, identity)
 }
 
-/// A live replacement socket must answer connects after the old owner's
-/// exit: the file survived AND it still serves.
 #[cfg(not(target_os = "linux"))]
 fn assert_replacement_serves(socket: &Path, identity: (u64, u64)) {
   assert!(
@@ -73,10 +63,6 @@ fn assert_replacement_serves(socket: &Path, identity: (u64, u64)) {
   drop(connect);
 }
 
-/// Wait until the child exits on its own within `budget`, asserting a
-/// clean exit: the exit paths under test all end in `std::process::exit(0)`
-/// (or a graceful supervisor return), so a signal death or a nonzero exit
-/// means the wrong path ran.
 fn wait_clean_exit(child: &mut Child, budget: Duration) -> std::process::ExitStatus {
   let deadline = Instant::now() + budget;
   loop {
@@ -97,8 +83,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   std::fs::create_dir_all(agent_dir).expect("agent dir");
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir)
-      // Hermetic agent dir: the ambient environment may export a real
-      // agent dir; point every fallback at the test sandbox instead.
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
       .env_remove("EUKHE_API_KEY"),
     socket,
@@ -106,9 +90,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Spawn the real `eukhe-daemon worker` binary on its own socket, monitoring a
-/// supervisor socket that never answers. `lost_window_ms` sets the
-/// supervisor-lost exit window (`None` keeps the default five minutes).
 fn spawn_worker(dir: &Path, socket: &Path, token: &str, lost_window_ms: Option<&str>) -> Daemon {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let mut command = daemon_command();
@@ -142,8 +123,6 @@ fn spawn_worker(dir: &Path, socket: &Path, token: &str, lost_window_ms: Option<&
   Daemon::spawn(&mut command, socket)
 }
 
-/// A raw private-frame client for the worker socket (the same wire the
-/// supervisor's request pump speaks).
 #[path = "support/worker_frames.rs"]
 mod worker_frames;
 type WorkerClient = worker_frames::WorkerClient<20>;
@@ -194,26 +173,15 @@ impl WorkerClient {
   }
 }
 
-/// The survivor-wakes scenario on the orphan exit (`supervisor_lost.rs`
-/// `exit_orphaned`): the supervisor relaunches a stopped worker's
-/// replacement on the same deterministic socket path, and the old
-/// process's late orphan exit must leave the replacement's live socket
-/// alone - a stale-socket unlink there bounces every route to the
-/// replacement until the next relaunch cycle. Socket files only (off
-/// Linux), as the module's other replaced-file oracles.
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn orphan_exit_never_unlinks_a_replacement_bound_on_the_worker_path() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("worker.sock");
-  // The zero window exits the worker at the first availability check
-  // (1.5s after boot); the replacement is bound long before it.
   let mut worker = spawn_worker(dir.path(), &socket, "orphan-guard-token", Some("0"));
   wait_socket_file(&socket, Duration::from_secs(15));
   let original = socket_identity(&socket);
   let (_replacement, replacement_identity) = bind_replacement_at(&socket, original);
-  // The oracle's served-path precondition: the exit must fire with the
-  // replacement in place, or a pass would say nothing about the guard.
   assert!(
     worker.child.try_wait().expect("poll worker").is_none(),
     "the replacement must be bound before the orphan exit fires"
@@ -222,15 +190,6 @@ fn orphan_exit_never_unlinks_a_replacement_bound_on_the_worker_path() {
   assert_replacement_serves(&socket, replacement_identity);
 }
 
-/// The routed `shutdown` control (the still-ours direction of
-/// `finish_close`): a worker's graceful exit owns its endpoint - it must
-/// close it (Linux: the abstract socket and its pid record) so a respawn
-/// does not wait out the stale-socket path, and it does so BEFORE the
-/// reply: the supervisor escalates against a still-running worker as
-/// soon as the reply lands, so a cleanup after the reply could be cut by
-/// that signal and leak it.
-/// The still-ours directions of the other two call sites are pinned by the
-/// in-tree controls named in the module doc.
 #[cfg(target_os = "linux")]
 #[test]
 fn routed_shutdown_removes_the_workers_own_socket_file() {
@@ -252,10 +211,6 @@ fn routed_shutdown_removes_the_workers_own_socket_file() {
   wait_clean_exit(&mut worker.child, Duration::from_secs(10));
 }
 
-/// The replaced-socket scenario on the routed `shutdown` arm
-/// (`worker.rs` `finish_close`): the same survivor class as the
-/// orphan exit - a file replaced at the path after the bind is never
-/// unlinked by the old owner's exit. Socket files only (off Linux).
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn routed_shutdown_never_unlinks_a_replacement_bound_on_the_worker_path() {
@@ -276,13 +231,6 @@ fn routed_shutdown_never_unlinks_a_replacement_bound_on_the_worker_path() {
   assert_replacement_serves(&socket, replacement_identity);
 }
 
-/// The replaced-socket scenario on the supervisor exit (`supervisor.rs`
-/// `run`'s cleanup): the socket file is removed under a serving
-/// supervisor (a tmpfiles age sweep; the TS module names the same edge)
-/// and a successor binds the path while the original still serves its
-/// nameless listener. The original's graceful drain must not unlink the
-/// successor's live socket - every new connect would fail ENOENT while
-/// the socket looks alive. Socket files only (off Linux).
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn a_drained_supervisor_never_unlinks_a_replaced_socket_file() {

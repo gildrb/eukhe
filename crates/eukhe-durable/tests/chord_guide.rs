@@ -29,7 +29,6 @@ use futures::future::{BoxFuture, FutureExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// What a block "prints": one array of logged values per call.
 type Log = Arc<Mutex<Vec<JsonValue>>>;
 
 fn log(sink: &Log, values: serde_json::Value) {
@@ -58,8 +57,6 @@ fn retirement_or<T: Serialize>(
   }
 }
 
-// ─── 1. A Session-wide canvas ────────────────────────────────────────────────
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Point {
   x: f64,
@@ -85,7 +82,6 @@ static CANVAS_DOC: LazyLock<SessionDoc<CanvasState>> = LazyLock::new(|| {
       strokes: Vec::new(),
     },
     migrate: None,
-    // Store a complete base after at most 99 replayed deltas.
     checkpoint_when: Some(|_value: &JsonObject, _ops: &[Op], info: CheckpointInfo| {
       info.deltas_since_base >= 99
     }),
@@ -93,15 +89,12 @@ static CANVAS_DOC: LazyLock<SessionDoc<CanvasState>> = LazyLock::new(|| {
   .expect("a valid definition")
 });
 
-/// The canvas service contract: a `state` member
-/// (`ReplicatedState<CanvasState | null>`) and an `addStroke(stroke)` method.
 enum CanvasService {}
 
 static CANVAS: LazyLock<Service<CanvasService>> =
   LazyLock::new(|| define_service("app.canvas").expect("a valid service ID"));
 
 async fn create_canvas_facet(session: Session, context: &Context) -> SessionResult<Arc<dyn Facet>> {
-  // Creation is explicit; observation never writes.
   session
     .commit(
       |tx| async move {
@@ -132,7 +125,6 @@ async fn create_canvas_facet(session: Session, context: &Context) -> SessionResu
                 .commit(
                   |tx| async move {
                     let draft = tx.doc(&*CANVAS_DOC, ()).await?;
-                    // Chord copies the assigned stroke by value.
                     draft.child("strokes")?.push([stroke])?;
                     Ok(())
                   },
@@ -152,12 +144,10 @@ fn canvas_consumer(sink: Log) -> Arc<dyn Facet> {
   define_facet(
     "app.canvas/consumer",
     move |env| -> Result<(), ChordError> {
-      // Declare now; access only after activation.
       let canvas = env.use_service(&CANVAS)?;
       let owner = env.clone();
       let sink = sink.clone();
       env.on_activate(move || -> Result<(), ChordError> {
-        // subscribe delivers the current hydrated value, then updates.
         owner.own_disposer(canvas.member("state")?.subscribe(StateListener::new(
           move |value: JsonValue, _context, delivery| {
             let strokes = retirement_or(&value, |value| {
@@ -193,12 +183,10 @@ async fn run_canvas_example(session: Session, sink: Log) -> Result<(), BoxError>
       .map(drop),
     Err(error) => Err(error),
   };
-  // Unsubscribes; does not delete the canvas or close Session.
   host.dispose().await?;
   Ok(added?)
 }
 
-/// Stops a client's subscription and disposes its binding.
 type Detach = Box<dyn FnOnce() -> BoxFuture<'static, Result<(), ChordError>> + Send>;
 
 async fn connect_canvas(
@@ -220,7 +208,6 @@ async fn connect_canvas(
       );
     },
   ))?;
-  // Initial snapshot installed; not all future updates.
   if let Err(error) = services.ready(context).await {
     stop.dispose();
     services.dispose(&BACKGROUND_CONTEXT).await?;
@@ -235,8 +222,6 @@ async fn connect_canvas(
   }))
 }
 
-/// The facet host as `shutdown` uses it (TS `FacetHost`). Implementations
-/// dispose the host and its services.
 trait HostLifetime: Sync {
   fn dispose(&self) -> BoxFuture<'_, Result<(), ChordError>>;
 }
@@ -247,8 +232,6 @@ impl HostLifetime for FacetHost {
   }
 }
 
-/// The Harness as `shutdown` uses it (TS `Harness`). Implementations close
-/// the Harness.
 trait HarnessLifetime: Sync {
   fn close(&self, context: &Context) -> BoxFuture<'static, SessionResult<()>>;
 }
@@ -270,8 +253,6 @@ async fn shutdown(
   harness.close(context).await?;
   Ok(())
 }
-
-// ─── 2. Conversation-scoped diff reviews ─────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ReviewInput {
@@ -314,9 +295,6 @@ static REVIEW_DOC: LazyLock<ConversationDocFamily<ReviewState, ReviewInput>> =
     .expect("a valid definition")
   });
 
-/// The diff review service contract: a `state` member
-/// (`ReplicatedState<ReviewState | null>`), `identity()` returning
-/// `{ conversationId, key }`, and `addComment(comment)`.
 enum DiffReviewService {}
 
 static DIFF_REVIEWS: LazyLock<Service<DiffReviewService>> =
@@ -372,7 +350,6 @@ fn review_facet(
                 "key": review.key,
             }));
             let session = session.clone();
-            // Chord instance keys route services; they are not numeric document incarnation IDs.
             let instance_key = json!([conversation_id.get(), review.key]).to_string();
             instances.spawn(
               &instance_key,
@@ -399,7 +376,6 @@ fn review_facet(
                                 &review.seed,
                               )
                               .await?;
-                            // Chord copies the assigned comment by value.
                             draft.child("comments")?.push([comment])?;
                             Ok(())
                           },
@@ -410,7 +386,7 @@ fn review_facet(
                     }
                   },
                 ),
-            )?; // The facet owns spawned service lifetimes automatically.
+            )?;
           }
           Ok::<(), BoxError>(())
         })
@@ -418,8 +394,6 @@ fn review_facet(
     },
   )
 }
-
-// ─── 3. Task-scoped output and a tool/task watch ─────────────────────────────
 
 #[derive(Clone, Default)]
 struct Frames {
@@ -494,7 +468,6 @@ async fn append_job_output(
   context: &Context,
 ) -> SessionResult<()> {
   let task_id = runtime.task_id().erase();
-  // Read process output outside this callback. The runtime gates the live task.
   runtime
     .commit(
       move |tx, _current| async move {
@@ -530,7 +503,6 @@ async fn observe_job(
     &sink,
     json!([first.map_or_else(|| "retired".to_owned(), |value| value.stdout)]),
   );
-  // Serialized callbacks never overlap.
   let started = watch.start(Arc::new(move |value, ops, _context| {
     let frames = frames.clone();
     async move {
@@ -543,10 +515,8 @@ async fn observe_job(
     .boxed()
   }));
   if started.is_ok() {
-    // Caller-supplied observation lifetime; outside any commit.
     finished.await;
   }
-  // Idempotent; prevents another callback from starting.
   watch.stop().await;
   started
 }
@@ -558,10 +528,6 @@ fn decode_job(value: Option<&JsonObject>) -> SessionResult<Option<JobOutput>> {
     .map_err(SessionError::from)
 }
 
-// ─── Runs ────────────────────────────────────────────────────────────────────
-
-/// In-process transport to a host's service provider; a real client puts a
-/// socket between the two.
 struct InProcess {
   host: FacetHost,
 }
@@ -591,19 +557,16 @@ fn in_process(host: &FacetHost) -> Arc<dyn RemoteServiceTransport> {
   Arc::new(InProcess { host: host.clone() })
 }
 
-/// TS `session-support.ts` `context`.
 fn context() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// Drain runnable work deterministically (TS `flush()`: macrotask turns).
 async fn flush() {
   for _ in 0..64 {
     tokio::task::yield_now().await;
   }
 }
 
-/// Flush pending work until `check` holds (TS `eventually`).
 async fn eventually<F, Fut>(mut check: F)
 where
   F: FnMut() -> Fut,
@@ -618,7 +581,6 @@ where
   panic!("Condition was not reached");
 }
 
-/// Open a Harness whose registry holds `tasks` (TS `openTasks`).
 async fn open_tasks(tasks: Vec<AnyTask>) -> Result<Harness, BoxError> {
   let registry = create_registry();
   if !tasks.is_empty() {
@@ -635,7 +597,6 @@ async fn open_tasks(tasks: Vec<AnyTask>) -> Result<Harness, BoxError> {
   Ok(Harness::open(Arc::new(MemoryStorage::new()), options, context()).await?)
 }
 
-/// Shutdown order the tracked host and Harness record.
 type Order = Arc<Mutex<Vec<&'static str>>>;
 
 fn record(order: &Order, step: &'static str) {
@@ -645,7 +606,6 @@ fn record(order: &Order, step: &'static str) {
     .push(step);
 }
 
-/// The TS `trackedHost` literal: disposal recorded around the real host's.
 struct TrackedHost {
   host: FacetHost,
   order: Order,
@@ -663,7 +623,6 @@ impl HostLifetime for TrackedHost {
   }
 }
 
-/// The TS `trackedHarness` proxy: `close` recorded around the real one.
 struct TrackedHarness {
   harness: Harness,
   order: Order,
@@ -704,7 +663,6 @@ async fn runs_the_canvas_facet_host_a_remote_client_withdrawal_and_detach_before
     Some(1)
   );
 
-  // A worker installs the canvas facet again; a late remote client hydrates the stroke, then follows updates.
   let sink = Log::default();
   let host = create_facet_host(FacetOptions {
     facets: vec![create_canvas_facet((*harness).clone(), context()).await?],
@@ -740,7 +698,6 @@ async fn runs_the_canvas_facet_host_a_remote_client_withdrawal_and_detach_before
       JsonValue::from(json!(["update", 2])),
     ]
   );
-  // Record the shutdown order: clients detach and services withdraw while the Harness is still open.
   let order = Order::default();
   let tracked_harness = TrackedHarness {
     harness: harness.clone(),
@@ -959,7 +916,6 @@ async fn runs_the_job_output_watch_until_the_producer_retires_its_document() -> 
   .await;
   let waiting = harness.wait_for_task(id, context());
   let finished = tokio::spawn(async move {
-    // TS `.then(() => {})`: only settlement matters.
     let _settled = waiting.await;
   });
   let observing = tokio::spawn({
@@ -974,7 +930,6 @@ async fn runs_the_job_output_watch_until_the_producer_retires_its_document() -> 
   gate.send_replace(true);
   observing.await??;
   assert_eq!(logged(&sink), vec![JsonValue::from(json!(["$ make\n"]))]);
-  // Stopped once the task finished; the retirement frame may or may not have been delivered before.
   assert_eq!(
     frames.rendered().into_iter().take(1).collect::<Vec<_>>(),
     vec!["$ make\nok\n".to_owned()]

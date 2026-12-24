@@ -8,24 +8,17 @@ use serde::{Deserialize, Serialize};
 use crate::harness::types::{CompactionReason, ToolDiagnostic};
 use crate::types::{EntryData, EntryDraft, EntryRecord, NoData, TypedEntry, TypedEntryDraft};
 
-/// Typed entry kind with a narrowing guard (TS `Entry<D>`). `D` is the type
-/// of `data`; [`NoData`] (TS `never`) means the kind carries no data.
 pub struct Entry<D = NoData> {
   kind: &'static str,
   data: PhantomData<fn() -> D>,
 }
 
-/// An entry kind that is not a non-empty string (TS `TypeError`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Entry kind must be a non-empty string")]
 pub struct EntryKindError;
 
 impl<D> Entry<D> {
-  /// Define a typed entry kind whose [`Entry::is`] guard narrows by
-  /// `EntryRecord.kind` (TS `defineEntry`).
-  ///
   /// # Errors
-  /// `kind` is empty.
   pub const fn define(kind: &'static str) -> Result<Self, EntryKindError> {
     if kind.is_empty() {
       return Err(EntryKindError);
@@ -36,7 +29,6 @@ impl<D> Entry<D> {
     })
   }
 
-  /// A built-in kind, known to be non-empty.
   const fn builtin(kind: &'static str) -> Self {
     Self {
       kind,
@@ -44,13 +36,11 @@ impl<D> Entry<D> {
     }
   }
 
-  /// The entry kind.
   #[must_use]
   pub const fn kind(&self) -> &'static str {
     self.kind
   }
 
-  /// Whether `entry` is present and has this kind.
   #[must_use]
   pub fn is(&self, entry: Option<&EntryRecord>) -> bool {
     entry.is_some_and(|entry| entry.kind == self.kind)
@@ -58,11 +48,7 @@ impl<D> Entry<D> {
 }
 
 impl<D: EntryData> Entry<D> {
-  /// Narrow `entry` to this kind, decoding its data; `None` when it has
-  /// another kind.
-  ///
   /// # Errors
-  /// The entry has this kind but its data does not decode as `D`.
   pub fn narrow(&self, entry: EntryRecord) -> Result<Option<TypedEntry<D>>, JsonError> {
     if entry.kind != self.kind {
       return Ok(None);
@@ -71,10 +57,7 @@ impl<D: EntryData> Entry<D> {
     Ok(Some(TypedEntry::new(entry, data)))
   }
 
-  /// The untyped draft of `draft`; the token supplies `kind`.
-  ///
   /// # Errors
-  /// The data is not strict JSON.
   pub fn draft(&self, draft: &TypedEntryDraft<D>) -> Result<EntryDraft, JsonError> {
     Ok(EntryDraft {
       kind: self.kind.to_owned(),
@@ -86,10 +69,7 @@ impl<D: EntryData> Entry<D> {
   }
 }
 
-/// Define a typed entry kind (TS `defineEntry<D>(kind)`).
-///
 /// # Errors
-/// `kind` is empty.
 pub const fn define_entry<D>(kind: &'static str) -> Result<Entry<D>, EntryKindError> {
   Entry::define(kind)
 }
@@ -108,46 +88,31 @@ impl<D> fmt::Debug for Entry<D> {
   }
 }
 
-/// Data of a [`TOOL_RESULT_ENTRY`]: the structured diagnostics, possibly none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolResultData {
-  /// The diagnostics rendered at the end of the result content.
   pub diagnostics: Vec<ToolDiagnostic>,
 }
 
-/// Data of a [`COMPACTION_ENTRY`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionData {
-  /// Why the compaction ran.
   pub reason: CompactionReason,
-  /// The typed summary a `before_compact` hook answered (eukhe
-  /// addition): the entry's model text is its rendering. Absent on
-  /// summaries the built-in summarizer wrote.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub summary: Option<CompactionSummary>,
 }
 
-/// The typed parts of a compaction summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionSummary {
-  /// The summarizer's text.
   pub summary: String,
-  /// Files read up to the compaction point.
   pub read_files: Vec<String>,
-  /// Files modified up to the compaction point.
   pub modified_files: Vec<String>,
 }
 
-/// Data of a [`USER_ENTRY`]: who produced the input. The user's own input
-/// stores no data, so its entry keeps the pi-durable shape; any other
-/// origin is stored as `{origin}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserData {
   pub origin: InputOrigin,
 }
 
-/// The stored form of a non-user [`UserData`].
 #[derive(Serialize, Deserialize)]
 struct StoredUserData {
   origin: InputOrigin,
@@ -181,38 +146,18 @@ impl EntryData for UserData {
   }
 }
 
-/// User input: `model` is `[UserMessage]`, `data` its [`UserData`].
-/// Written by submissions and `on_yield` continuations.
 pub static USER_ENTRY: Entry<UserData> = Entry::builtin("pi.user");
 
-/// Provider result with any stop reason: `model` is `[AssistantMessage]`.
-/// Written by generation.
 pub static ASSISTANT_ENTRY: Entry = Entry::builtin("pi.assistant");
 
-/// Positional prompt and tool change: `model` is `[SystemMessage]` with empty `content`.
 pub static SYSTEM_ENTRY: Entry = Entry::builtin("pi.system");
 
-/// Tool result: `model` is `[ToolResultMessage]`, whose content ends with the
-/// rendered diagnostics block; `data` holds the structured diagnostics,
-/// possibly none. Written by tool tasks, and by generation for calls it did
-/// not offer.
 pub static TOOL_RESULT_ENTRY: Entry<ToolResultData> = Entry::builtin("pi.tool-result");
 
-/// Start of a new context: always `head: "self"`, with `model` absent for a
-/// plain reset or `[UserMessage]` carrying the handoff text. Written by
-/// `Conversation.reset()` and the `handoff` tool control.
 pub static RESET_ENTRY: Entry = Entry::builtin("pi.reset");
 
-/// Compaction summary: `model` is `[UserMessage]` with the wrapped summary,
-/// `head` the first kept entry. Written by compaction tasks, directly or
-/// through a write submission.
 pub static COMPACTION_ENTRY: Entry<CompactionData> = Entry::builtin("pi.compaction");
 
-/// A reply taken out of model context and kept in the transcript: `edits`
-/// omit the assistant entry it follows; no `model`, no `data`. Written by
-/// generation after a reply cut at the output limit that the stop walk
-/// drops (laws/stop/cut.bend: such a turn leaves the model's context and
-/// stays on the branch).
 pub static DROP_ENTRY: Entry = Entry::builtin("pi.drop");
 
 #[cfg(test)]

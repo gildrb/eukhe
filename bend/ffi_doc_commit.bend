@@ -1,42 +1,7 @@
-# ffi_doc_commit: the entry of the compiled Bend core for the writer's
-# choices (bend/doc_commit.bend, section "The writer's choices"; Rust:
-# crates/eukhe-docs write.rs, hashline/mod.rs, store.rs). Each request
-# names one choice and carries what Rust met (crates/eukhe-bend/WIRE.md is
-# the grammar):
-#
-#   tag 0  check    the files of an edit, List<Met>; Met = changed (Bool),
-#                   taken (Bool)
-#                   -> 0 go | 1, at (Nat), why (0 changed | 1 taken)
-#   tag 1  publish  a Pub   -> Outcome
-#   tag 2  answer   the staged files, List<Fate>
-#                   -> 0 failure | 1, List<Note>, partial (Bool)
-#   tag 3  gate     a Base, a Disk   -> 0 proceed | 1 unseen | 2 stale
-#   tag 4  seen     a digest (String), the seen digests (List<String>)
-#                   -> the seen digests after
-#   tag 5  prefix   the digest of a target's file name (String)
-#                   -> the name prefix of its temporary files (String)
-#   tag 6  sweep    that digest, the entries List<Ent>; Ent = name
-#                   (String), held (Bool)
-#                   -> the indices of the entries to remove (List<Nat>)
-#
-#   Pub      0 Updated{Placed} | 1 Deleted{removed: Bool}
-#            | 2 Moved{Placed, removed: Bool}
-#   Placed   0 not placed | 1 Placed{synced: Bool}
-#   Outcome  0 Lands{warn: 0 none | 1 sync | 2 remove} | 1 fails
-#   Fate     0 noop | 1 Wrote{Outcome} | 2 untried
-#   Note     0 untouched | 1 written | 2 unwritten | 3 Skipped{at: Nat}
-#   Base     0 OnSeen{List<String>} | 1 on bytes
-#   Disk     0 absent | 1 Present{digest: String, expected: Bool}
-#
-# Malformed input, or input left after the request, answers
-# `E doc_commit: malformed request`, never a default. Pure: no IO, no
-# @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./doc_commit.bend as Dc
 
-# A request of the entry
 type Req is Data:
   QCheck{mets: List<&2, Dc.Met>}
   QPublish{pub: Dc.Pub}
@@ -45,9 +10,6 @@ type Req is Data:
   QSeen{digest: String, seen: List<&2, String>}
   QPrefix{h: String}
   QSweep{h: String, ents: List<&2, Dc.Ent>}
-
-# Requests
-# --------
 
 def get_met.taken(c: Bool, r: W.Dec<Bool>) -> W.Dec<Dc.Met>:
   match r:
@@ -376,9 +338,6 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_check(c: Dc.Check) -> String:
   match c:
     case Dc.Go{}:
@@ -433,7 +392,6 @@ def gate.tag(g: Dc.Gate) -> Nat:
     case Dc.Stale{}:
       2n
 
-# the reply of a request: the model's choice, encoded
 def answer(q: Req) -> String:
   match q:
     case QCheck{ms}:
@@ -465,6 +423,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("doc_commit: malformed request")
 
-# the entry: decode the request, answer the model's choice
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

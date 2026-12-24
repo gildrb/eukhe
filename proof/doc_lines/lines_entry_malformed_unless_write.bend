@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW lines_entry_malformed_unless_write
-#
-# PROOF: `W` is no plan (its runs do not read), so the entry reads two
-# projections, and the projection's decoder reads only a spelled
-# projection that fits (fdx_proj); when either reads none the entry answers
-# the projection's error, which the premise excludes.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/ffi_doc_lines.bend as Fdl
@@ -16,7 +9,6 @@ import ../base/ffi_doc_lines/exact.bend as Fdx
 def lmw_Ex(t: String) -> Type:
   &p: Dl.Proj -> &q: Dl.Proj -> &rest: String -> ({t == LawsBase.proj_spell(p, LawsBase.proj_spell(q, rest)) : String} & {Bool.and(LawsBase.proj_fits(p), LawsBase.proj_fits(q)) == True{} : Bool})
 
-# the second projection
 def lmw_next(-t: String, +p: Dl.Proj, -s2: String, ep: {t == LawsBase.proj_spell(p, s2) : String},
   fp: {LawsBase.proj_fits(p) == True{} : Bool}, d: Wr.Dec<Dl.Proj>, pd: Fdx.fdx_pp(s2, d),
   other: {String.eq(Fdl.write.next(p, d), Wr.err("doc_lines: malformed projection")) == False{} : Bool}) -> lmw_Ex(t):
@@ -29,7 +21,6 @@ def lmw_next(-t: String, +p: Dl.Proj, -s2: String, ep: {t == LawsBase.proj_spell
     case Wr.Bad{}:
       Fdx.fdx_absurd(lmw_Ex(t), other)
 
-# the first projection
 def lmw_main(-t: String, d: Wr.Dec<Dl.Proj>, pd: Fdx.fdx_pp(t, d),
   other: {String.eq(Fdl.write.run(d), Wr.err("doc_lines: malformed projection")) == False{} : Bool}) -> lmw_Ex(t):
   match d:

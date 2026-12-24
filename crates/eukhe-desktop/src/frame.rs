@@ -4,14 +4,12 @@ use crate::error::{Error, Refusal};
 use crate::geometry::{FramePoint, GlobalPoint, GlobalRect, PixelSize};
 use crate::types::{ImageCaps, Window, WindowId};
 
-/// An RGBA image, four bytes per pixel, rows top to bottom.
 pub(crate) struct Rgba {
   size: PixelSize,
   data: Vec<u8>,
 }
 
 impl Rgba {
-  /// `data` as an image of `size`; refused unless its length matches.
   #[allow(
     dead_code,
     reason = "the platform backends build their captures with it"
@@ -31,7 +29,6 @@ impl Rgba {
     Ok(Self { size, data })
   }
 
-  /// The image averaged down to `target`, which is no larger.
   fn downscale(self, target: PixelSize) -> Self {
     if target == self.size {
       return self;
@@ -81,16 +78,12 @@ impl Rgba {
   }
 }
 
-/// The source pixels `[start, end)` destination pixel `index` of `target`
-/// averages, never empty.
 fn span(index: usize, source: usize, target: usize) -> (usize, usize) {
   let start = index * source / target;
   let end = ((index + 1) * source / target).max(start + 1);
   (start, end)
 }
 
-/// The largest size within `caps` with `size`'s aspect ratio, never larger
-/// than `size`.
 fn capped(size: PixelSize, caps: ImageCaps) -> PixelSize {
   let (w, h) = (u64::from(size.width), u64::from(size.height));
   let (max_w, max_h) = (
@@ -111,32 +104,24 @@ fn capped(size: PixelSize, caps: ImageCaps) -> PixelSize {
   }
 }
 
-/// What a window capture shows: its pixels and the logical part of the
-/// window they cover (the whole window, or the part on the captured screen).
 pub(crate) struct Capture {
   pub(crate) image: Rgba,
   pub(crate) shows: GlobalRect,
 }
 
-/// A screenshot as delivered: PNG bytes and their size in pixels. Pixel
-/// steps on the window use this frame until the next screenshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screenshot {
   pub png: Vec<u8>,
   pub size: PixelSize,
 }
 
-/// The geometry of the last screenshot delivered for a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FrameGeometry {
   size: PixelSize,
-  /// The shown part's origin relative to the window's, in points.
   offset_x: i32,
   offset_y: i32,
-  /// The shown part's size in points.
   part_width: u32,
   part_height: u32,
-  /// The window's size when captured: a resize invalidates the frame.
   captured_width: u32,
   captured_height: u32,
 }
@@ -154,8 +139,6 @@ impl FrameGeometry {
     }
   }
 
-  /// The global point `point` of this frame shows, with the window now at
-  /// `current`'s position.
   pub(crate) fn map_point(
     &self,
     point: FramePoint,
@@ -184,8 +167,6 @@ impl FrameGeometry {
   }
 }
 
-/// Scales `capture` of `window` into `caps` and encodes it; returns the
-/// screenshot and the frame pixel steps map through.
 pub(crate) fn deliver(
   capture: Capture,
   window: &Window,
@@ -200,7 +181,6 @@ pub(crate) fn deliver(
   ))
 }
 
-/// Why a frame pixel names no point.
 #[derive(Clone, Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FrameError {
@@ -246,7 +226,6 @@ mod tests {
     PixelSize { width, height }
   }
 
-  /// A 2x window capture of an 800x600 window, scaled into 1280x896.
   fn frame() -> FrameGeometry {
     let window = window(100, 50, 800, 600);
     FrameGeometry::new(

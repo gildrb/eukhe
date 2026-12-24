@@ -70,7 +70,6 @@ fn failure(message: &str) -> AssistantMessage {
   )
 }
 
-/// A faux response held until `release` or cancellation; `reached` resolves when the request is sent.
 struct Gated {
   step: FauxResponseStep,
   reached: Deferred,
@@ -150,7 +149,6 @@ fn control_result(control: ToolControl) -> ToolExecutionResult {
   }
 }
 
-/// Register a `hold` tool whose calls wait for `gate` and then return `result`.
 fn hold_tool(setup: &ChatSetup, gate: &Deferred, result: ToolExecutionResult) {
   add_tool(
     &setup.registry,
@@ -160,7 +158,6 @@ fn hold_tool(setup: &ChatSetup, gate: &Deferred, result: ToolExecutionResult) {
   .unwrap();
 }
 
-/// TS `HOLD`: one call of the `hold` tool.
 fn hold() -> AssistantMessage {
   faux_assistant_message(
     vec![faux_tool_call(
@@ -199,8 +196,6 @@ fn head(kind: &str, target: EntryId) -> EntryDraft {
   draft
 }
 
-/// A `note` write that is not display-only (a present `edits`, even empty,
-/// counts), so a busy conversation queues it.
 fn queued_note() -> EntryDraft {
   let mut draft = EntryDraft::new("note");
   draft.edits = Some(Vec::new());
@@ -233,7 +228,6 @@ async fn settle(submission: &SubmissionHandle) -> SubmissionRecord {
   submission.wait(context()).await.unwrap().into_record()
 }
 
-/// `toMatchObject({ status, answer? })`.
 fn assert_done(record: &SubmissionRecord, answer: Option<EntryId>) {
   assert_eq!(record.state.status(), SubmissionStatus::Done, "{record:?}");
   if answer.is_some() {
@@ -241,7 +235,6 @@ fn assert_done(record: &SubmissionRecord, answer: Option<EntryId>) {
   }
 }
 
-/// `toMatchObject({ status: "unanswered", reason })`.
 fn assert_unanswered(record: &SubmissionRecord, reason: &str) {
   assert_eq!(
     record.state.status(),
@@ -251,7 +244,6 @@ fn assert_unanswered(record: &SubmissionRecord, reason: &str) {
   assert_eq!(record.state.reason(), Some(reason), "{record:?}");
 }
 
-/// `{ ...settled, id: actual.id, entry: expect.any(Number) }`.
 fn like_settled(settled: &SubmissionRecord, actual: &SubmissionRecord) -> SubmissionRecord {
   let mut expected = settled.clone();
   expected.id = actual.id;
@@ -263,7 +255,6 @@ fn like_settled(settled: &SubmissionRecord, actual: &SubmissionRecord) -> Submis
   expected
 }
 
-/// Kind and text of each entry, skipping system entries.
 fn transcript(entries: &[EntryRecord]) -> Vec<String> {
   entries
     .iter()
@@ -388,7 +379,6 @@ fn yield_hooks(continue_first: bool, always: bool) -> GenerationHooks {
   }
 }
 
-/// Collects the non-empty `pi.inbox` operations of every commit.
 fn inbox_ops(harness: &Harness) -> Arc<Mutex<Vec<JsonValue>>> {
   let ops: Arc<Mutex<Vec<JsonValue>>> = Arc::default();
   let sink = Arc::clone(&ops);
@@ -432,7 +422,6 @@ fn spent_usage(
   }
 }
 
-/// TS `describe("inbox")`.
 mod queue {
   use super::*;
 
@@ -578,12 +567,10 @@ mod queue {
     first.reached().await;
     let f1 = submit(&root, input("f1")).await;
     let f2 = submit(&root, input("f2")).await;
-    // Occupy the line, let the answer queue its boundary commit behind it, then change the mode.
     let held = storage.hold_commits();
     let occupying = tokio::spawn(root.commit(
       |tx| async move {
         let marker = tx.doc(&MARKER, ()).await?;
-        // `n` starts at 0; `n++` makes it 1.
         marker.set("n", 1)?;
         Ok(())
       },
@@ -643,9 +630,6 @@ mod queue {
     harness.close(context()).await.unwrap();
   }
 
-  /// A `before_prepare` hook that waited (a paused run) and asks to place
-  /// what was queued meanwhile: the steer joins the run's first request,
-  /// not the round after it.
   #[tokio::test]
   async fn places_steers_queued_while_a_before_prepare_hook_waited_into_the_first_request() {
     let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -743,7 +727,6 @@ mod queue {
       .find(|entry| RESET_ENTRY.is(Some(entry)))
       .unwrap();
     assert_eq!(reset.head, Some(reset.id));
-    // The follow-up's request starts at the reset: the complete system baseline after the cut leads the follow-up.
     assert_eq!(
       *requests.lock().unwrap_or_else(PoisonError::into_inner),
       vec![vec!["system:".to_owned(), "user:f".to_owned()]]
@@ -851,8 +834,6 @@ mod queue {
     assert_done(&status(&fresh).await, None);
     assert_eq!(inbox(&harness, &root).await, vec![]);
 
-    // The fresh summary's marker starts the range at the reset: a target inside the range is not stale, even when
-    // it is older than the marker itself. A reset placed earlier in the same boundary makes it stale.
     let inside = all_entries(&root, context())
       .await
       .unwrap()
@@ -977,10 +958,6 @@ mod queue {
     harness.close(context()).await.unwrap();
   }
 
-  /// A failed run ends at a final boundary like an answered one: the input
-  /// queued behind it is placed and answered by the next run, not left
-  /// queued until another submission (TS `AgentSession`
-  /// `#drainStrandedQueuedMessages`). A later input runs after it.
   #[tokio::test]
   async fn places_the_items_queued_behind_a_failed_run_and_starts_the_next_run() {
     let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -996,8 +973,6 @@ mod queue {
     let f = submit(&root, input("f")).await;
     failing.release();
     assert_unanswered(&settle(&input_submission).await, "model_error");
-    // The failure's commit places f and starts its run: once idle, f is
-    // answered and nothing is left queued.
     harness.wait_for_idle(context()).await.unwrap();
     assert_done(&status(&f).await, None);
     assert_eq!(inbox(&harness, &root).await, Vec::new());
@@ -1020,9 +995,6 @@ mod queue {
     harness.close(context()).await.unwrap();
   }
 
-  /// A steer sent while a run retries a provider error is answered once
-  /// the retries are spent and the run fails: the failure's final boundary
-  /// places it and starts the next run.
   #[tokio::test]
   async fn answers_a_steer_queued_while_a_run_retries_after_the_retries_fail() {
     let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -1141,7 +1113,6 @@ mod queue {
     );
     first.release();
     settle(&input_submission).await;
-    // Every write and the first follow-up leave; only f2 at index 3 remains. No retained value is carried.
     let sixth = taken(&ops)[5].clone();
     let sixth_ops = sixth.as_array().unwrap();
     assert!(
@@ -1174,7 +1145,6 @@ mod queue {
     assert_unanswered(&settle(&idle).await, "stale");
     assert_eq!(all_entries(&root, context()).await.unwrap().len(), before);
 
-    // After a failed run, a follow-up waits; a stale write queues behind it and the boundary rejects it.
     let input_submission = submit(&root, input("a")).await;
     failing.reached().await;
     let f = submit(&root, input("f")).await;
@@ -1297,9 +1267,6 @@ mod queue {
     harness.close(context()).await.unwrap();
   }
 
-  /// An aborted run leaves its conversation idle with the input queued
-  /// behind it (a failed run places it instead); an idle steer then queues
-  /// behind it and both are placed together, in ID order.
   #[tokio::test]
   async fn queues_an_idle_steer_behind_waiting_items_and_places_it_with_the_first_follow_up_in_id_order(
   ) {
@@ -1503,9 +1470,6 @@ mod queue {
     harness.close(context()).await.unwrap();
   }
 
-  /// TS overrides `MemoryStorage.commit` to record the inbox writes once its
-  /// ID is known; `ControlledStorage` records every batch, so the test reads
-  /// the batches committed after the one whose publication revealed the ID.
   #[tokio::test]
   async fn stores_the_inbox_as_a_base_exactly_when_it_becomes_empty() {
     let storage = ControlledStorage::new();
@@ -1562,7 +1526,6 @@ mod queue {
         _ => None,
       })
       .collect();
-    // The inbox ID is learned from the f1 push; later writes: the f2 push, removing f1, and emptying the inbox.
     assert_eq!(
       written,
       vec![("delta", false), ("delta", false), ("base", true)]
@@ -1595,7 +1558,6 @@ mod queue {
   }
 }
 
-/// TS `describe("usage")`.
 mod ledger {
   use super::*;
 
@@ -1660,7 +1622,6 @@ mod ledger {
     };
     assert_eq!(result.usage, Some(spent));
 
-    // A fork starts at zero; the Session total adds every conversation once.
     let fork = root
       .fork(
         entries.last().unwrap().id,
@@ -1735,7 +1696,6 @@ mod ledger {
       expected_tools
     );
 
-    // A partial committed while streaming becomes an aborted entry on abort; its usage counts too.
     let input_submission = submit(&root, input("b")).await;
     generation_streaming(&harness, &root).await;
     let task_id = live(&harness, &root).await.unwrap().run.unwrap().task_id;
@@ -1815,7 +1775,6 @@ mod ledger {
     settle(&submit(&opened.root, input("a")).await).await;
     submit(&opened.root, input("b")).await;
     generation_streaming(&opened.harness, &opened.root).await;
-    // Closing mid-stream keeps the committed partial; the reopened request converts it into an aborted entry.
     opened.harness.close(context()).await.unwrap();
     let opened = open_chat(jsonl(&path).await, &setup, None).await.unwrap();
     opened.harness.resume().unwrap();

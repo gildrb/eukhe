@@ -12,28 +12,11 @@ use crate::quirks::{LevelBudgets, Quirks, Rulebook};
 use crate::types::{SimpleStreamOptions, StreamOptions};
 use crate::utils::context_tokens::{model_tokenizer, output_cap_prompt_tokens};
 
-/// Tokens left free under the context window for what the prompt's count
-/// leaves out (the request's wire frame) when the output cap is shrunk to
-/// fit it, on top of the padding of the locally counted messages
-/// ([`output_cap_prompt_tokens`]).
 const CONTEXT_SAFETY_TOKENS: u64 = 64;
-/// The smallest output cap a window shrink leaves.
 const MIN_MAX_TOKENS: u64 = 1024;
-/// Tokens a request's thinking budget always leaves the answer under its
-/// response ceiling (omp `OUTPUT_FALLBACK_BUFFER`).
 pub const OUTPUT_FALLBACK_BUFFER: u64 = 4000;
-/// The most output tokens an `OpenAI`-family request asks for on a host
-/// that does not take the model's whole max.
 pub const OPENAI_MAX_OUTPUT_TOKENS: u64 = 64_000;
 
-/// eukhe addition: whether a `streamSimple` request of `model` with
-/// `reasoning` sends a forced [`ToolChoice`](crate::types::ToolChoice)
-/// (`Required`, `Tool`) in the provider's native form. The pi protocol has
-/// none, and an API without a built-in module is unknown. An
-/// Anthropic-family request under manual extended thinking omits it
-/// (the provider rejects it there), and a Bedrock request of a prefix-bound
-/// model whose thinking is not disabled sends `auto` instead: the same
-/// predicates decide the wire.
 #[must_use]
 pub fn maps_forced_tool_choice(model: &Model, reasoning: Option<ThinkingLevel>) -> bool {
   match KnownApi::parse(model.api.as_str()) {
@@ -57,11 +40,6 @@ pub fn maps_forced_tool_choice(model: &Model, reasoning: Option<ThinkingLevel>) 
   }
 }
 
-/// The window facts of a request on the wire (model `Fx.Win`): the context
-/// window (0: unknown), the prompt (the provider's last count plus the
-/// padded local count of the messages after it), the safety margin, the
-/// floor of a shrunk cap, and whether the provider ends the model's output
-/// at the window itself (the rulebook's `stops_output_at_window`).
 fn write_window(writer: &mut Writer, model: &Model, context: &TranscriptContext) {
   let prompt = output_cap_prompt_tokens(&model_tokenizer(model), context.messages());
   writer
@@ -72,11 +50,6 @@ fn write_window(writer: &mut Writer, model: &Model, context: &TranscriptContext)
     .bool(Quirks::of(model).stops_output_at_window().unwrap_or(false));
 }
 
-/// Whether the host of an `OpenAI`-family request takes an output cap up
-/// to the model's max: the quirks rulebook's `clamp_output_to_model_max`
-/// (or the host's id prefixes), else whether the host is a local backend
-/// (a local server's provider id, or a base URL on this machine or a
-/// private network).
 #[must_use]
 pub(crate) fn clamps_output_to_model_max(model: &Model) -> bool {
   let quirks = Quirks::of(model);
@@ -103,10 +76,6 @@ pub(crate) fn clamps_output_to_model_max(model: &Model) -> bool {
     })
 }
 
-/// The output cap an `OpenAI`-family request sends for the request's cap
-/// `cap`: never above the model's max, and never above
-/// [`OPENAI_MAX_OUTPUT_TOKENS`] unless the host takes the model's whole max
-/// (`clamp_to_model_max`).
 #[must_use]
 pub(crate) fn openai_output_cap(model: &Model, cap: u64, clamp_to_model_max: bool) -> u64 {
   let cap = cap.min(model.max_tokens);
@@ -117,8 +86,6 @@ pub(crate) fn openai_output_cap(model: &Model, cap: u64, clamp_to_model_max: boo
   }
 }
 
-/// Merge model, thinking-level, and request sampling params (later wins per
-/// key); `None` when none of the three is present.
 #[must_use]
 pub fn resolve_sampling_params(
   model: &Model,
@@ -146,23 +113,6 @@ pub fn resolve_sampling_params(
   present.then_some(merged)
 }
 
-/// TS `buildBaseOptions`: the shared stream options of a `streamSimple`
-/// call, with resolved sampling params, the output cap, and `api_key`
-/// taking precedence when non-empty.
-///
-/// The output cap is one compiled decision (model `Fx.cap`,
-/// `laws/facts.bend` `facts_cap_*`): the caller's cap, else the catalog's
-/// max, shrunk only when the prompt and the cap would pass the context
-/// window (never for a model the provider stops at the window); `None` (the
-/// field omitted) only without a caller's cap on a host whose rulebook
-/// rule leaves the default cap out (`default_output_cap` false:
-/// `OpenRouter`, whose upstreams each apply their own max), and never for a
-/// wire API that requires the field (Anthropic Messages, Claude on
-/// Bedrock). An `OpenAI`-family wire API then holds the cap under its
-/// host's ceiling ([`openai_output_cap`]).
-///
-/// Every other field is copied from `options.stream`; this includes the
-/// eukhe addition `service_tier`.
 #[must_use]
 pub fn build_base_options(
   model: &Model,
@@ -211,12 +161,8 @@ pub fn build_base_options(
   base
 }
 
-/// Tokens left for the answer when a thinking budget shares the response
-/// ceiling of a capped side call (the `openai-completions` thinking budget
-/// field, the compactor's cap).
 pub const MIN_ANSWER_TOKENS: u64 = 1024;
 
-/// Map `xhigh`/`max` to `high`; other levels unchanged.
 #[must_use]
 pub fn clamp_reasoning(effort: Option<ThinkingLevel>) -> Option<ThinkingLevel> {
   match effort {
@@ -225,15 +171,10 @@ pub fn clamp_reasoning(effort: Option<ThinkingLevel>) -> Option<ThinkingLevel> {
   }
 }
 
-/// A budget, cap or size on the wire of the compiled budget rules: held at
-/// the wire's largest Nat ([`NAT_MAX`], 10^14 - 1). Holding a budget or a
-/// caller's cap there changes no fit while the model's cap is below it
-/// (`laws/facts.bend` `facts_fit_saturated_budget`, `facts_fit_saturated_caller`).
 fn saturated(n: u64) -> u64 {
   n.min(NAT_MAX)
 }
 
-/// A request's level on the wire (model `Fx.ELv`).
 const fn level_tag(level: ThinkingLevel) -> u32 {
   match level {
     ThinkingLevel::Minimal => 0,
@@ -245,7 +186,6 @@ const fn level_tag(level: ThinkingLevel) -> u32 {
   }
 }
 
-/// The user's `thinkingBudgets` on the wire (model `Fx.Customs`).
 pub(crate) fn write_customs(writer: &mut Writer, custom: Option<&ThinkingBudgets>) {
   let levels = custom.map_or([None; 4], |budgets| {
     [budgets.minimal, budgets.low, budgets.medium, budgets.high]
@@ -255,15 +195,12 @@ pub(crate) fn write_customs(writer: &mut Writer, custom: Option<&ThinkingBudgets
   }
 }
 
-/// A budget table on the wire (model `Fx.Budgets`).
 pub(crate) fn write_budgets(writer: &mut Writer, budgets: &LevelBudgets) {
   for budget in [budgets.minimal, budgets.low, budgets.medium, budgets.high] {
     writer.nat(saturated(budget));
   }
 }
 
-/// One call of the compiled budget rules (`bend/ffi_facts.bend`): the
-/// request `tag` with `write`'s fields, the reply by `read`.
 pub(crate) fn budgets_call<T>(
   tag: u32,
   write: impl FnOnce(&mut Writer),
@@ -275,10 +212,6 @@ pub(crate) fn budgets_call<T>(
   Entry::Facts.query(&mut writer, read)
 }
 
-/// Token budget of a thinking level: the custom budget of the level, else
-/// the quirks rulebook's default budget (`thinking_defaults.budgets`).
-/// `xhigh` and `max` take the `high` budget (model `Fx.budget`, `laws/facts.bend`
-/// `facts_budget_*`).
 #[must_use]
 pub fn thinking_budget_for_level(
   reasoning_level: ThinkingLevel,
@@ -297,9 +230,6 @@ pub fn thinking_budget_for_level(
   eukhe_bend::expect_core(Entry::Facts, budget)
 }
 
-/// Cap a thinking budget so at least [`MIN_ANSWER_TOKENS`] remain under a
-/// shared response ceiling (model `Fx.room`, `laws/facts.bend`
-/// `facts_room_leaves_the_answer`).
 #[must_use]
 pub fn clamp_thinking_budget_to_answer_room(thinking_budget: u64, ceiling: u64) -> u64 {
   let budget = budgets_call(
@@ -315,21 +245,12 @@ pub fn clamp_thinking_budget_to_answer_room(thinking_budget: u64, ceiling: u64) 
   eukhe_bend::expect_core(Entry::Facts, budget)
 }
 
-/// Result of [`adjust_max_tokens_for_thinking`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThinkingTokens {
   pub max_tokens: u64,
   pub thinking_budget: u64,
 }
 
-/// The output cap and thinking budget of a budget-mode thinking request
-/// (Anthropic Messages, Claude on Bedrock; model `Fx.adjust`,
-/// `laws/facts.bend` `facts_fit_*`): thinking on top of the answer cap
-/// (the caller's `base_max_tokens` plus the level's budget, at most the
-/// catalog's max; without a caller's cap the catalog's max), through the
-/// one output cap rule of [`build_base_options`], then the budget capped
-/// so that [`OUTPUT_FALLBACK_BUFFER`] tokens stay for the answer (0: no
-/// room to think).
 #[must_use]
 pub fn adjust_max_tokens_for_thinking(
   model: &Model,
@@ -361,12 +282,6 @@ pub fn adjust_max_tokens_for_thinking(
   eukhe_bend::expect_core(Entry::Facts, fit)
 }
 
-/// The output cap of an auxiliary call (the compactor's): the `high`
-/// thinking budget (the user's, else the rulebook's default) plus
-/// [`MIN_ANSWER_TOKENS`] for the answer, so the cap minus the budget is
-/// always the answer's room (model `Fx.aux`, `laws/facts/model.bend`
-/// `facts_aux_keeps_answer_room`, `facts_aux_saturates_at_top`; held at
-/// [`NAT_MAX`]).
 #[must_use]
 pub fn aux_output_cap(custom_budgets: Option<&ThinkingBudgets>) -> u64 {
   let defaults = Rulebook::shipped().thinking_defaults().budgets;

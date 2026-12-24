@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW line_step_node_beyond_reply
-# line.step reads the node only to ask whether the reply fits it: with
-# both nodes at least the reply's bytes (its Text.len, LA.lp.len) the
-# reply fits both and is the line, whole; every other branch never reads
-# the node.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
@@ -19,7 +13,6 @@ def lnb.says(f1: Bool, f2: Bool, -less: Bool, -p: Nat, -made: Nat, -n1: Nat, -n2
     case False{} y:
       LLogicLogic.absurd({Compactor.spell_next(C.line.says(False{}, less, p, made, n1, b, input, ws, len)) == Compactor.spell_next(C.line.says(y, less, p, made, n2, b, input, ws, len)) : String}, e1)
 
-# a reply within the node fits it
 def lnb.fit(+t: List<&2, C.W>, +n: Nat, e: {Nat.is_le(Compactor.bytes(t), n) == True{} : Bool}) -> {Nat.is_le(C.Text.len(t), n) == True{} : Bool}:
   %Equal.sym(Nat, C.Text.len(t), Compactor.bytes(t), LA.lp.len(t)) : {Nat.is_le(_, n) == True{} : Bool}
   e

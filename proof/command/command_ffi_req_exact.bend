@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_req_exact
-#
-# PROOF of LAW command_ffi_req_exact: every request the reader accepts is
-# spelled, and fits (ci_req_all of command_ffi_reads_only_requests, which
-# inverts each stage of the reader with the wire exactness laws).
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

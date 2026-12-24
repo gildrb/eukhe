@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW autoresearch_refusal_keeps_state: per path of
-# the entry (malformed, left over, snapshot, refused event, accepted
-# event), the state after it; only an accepted event moves it, and its
-# reply starts with tag 0, never the refusal's tag 1
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
@@ -13,7 +8,6 @@ import ../../bend/autoresearch/step.bend as ArP
 import ../../laws/autoresearch/entry.bend as AutoresearchEntry
 import ./base/step.bend as AS
 
-# the text starts with the digit 0
 def rks.head0(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -21,11 +15,9 @@ def rks.head0(s: String) -> Bool:
     case SCon{c, t}:
       ArL.same_char(c, Wr.dchar(0n))
 
-# tag 0 is not tag 1
 def rks.tag(-x: String, -y: String, e: {Wr.put_nat(0n, x) == Wr.put_nat(1n, y) : String}) -> {True{} == False{} : Bool}:
   Equal.cong(String, Bool, s => rks.head0(s), Wr.put_nat(0n, x), Wr.put_nat(1n, y), e)
 
-# a refusal reply leaves the state at Live{s}
 def rks.G(+s: ArS.St, +t: String, r: FAr.St & String) -> Type:
   {AutoresearchEntry.ar_reply_of(r) == Wr.put_nat(1n, Wr.put_str(t, "")) : String} -> {AutoresearchEntry.ar_state(r) == FAr.Live{s} : FAr.St}
 

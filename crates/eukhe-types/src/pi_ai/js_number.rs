@@ -1,17 +1,13 @@
 use serde::Serializer;
 
-/// Largest magnitude below which an integral `f64` is printed as an integer.
 const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
 
-/// How `JSON.stringify` prints a finite number: integral values below 2^53
-/// as integers (`0`, not `0.0`), every other value in its shortest form.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FiniteForm {
   Integer(i64),
   Float(f64),
 }
 
-/// The form `JSON.stringify` prints a finite `value` in.
 #[must_use]
 pub fn finite_form(value: f64) -> FiniteForm {
   if value.fract() == 0.0 && value.abs() < MAX_EXACT_INTEGER {
@@ -22,11 +18,7 @@ pub fn finite_form(value: f64) -> FiniteForm {
   FiniteForm::Float(value)
 }
 
-/// Serialize one JS number.
-///
 /// # Errors
-///
-/// Returns the serializer's error.
 // serde's `serialize_with` contract passes the field by reference.
 #[allow(clippy::trivially_copy_pass_by_ref)]
 pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
@@ -40,16 +32,10 @@ pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::
   }
 }
 
-/// `Option<f64>` variant of [`serialize`] for optional fields (always paired
-/// with `skip_serializing_if = "Option::is_none"`).
 pub mod option {
   use serde::Serializer;
 
-  /// Serialize an optional JS number.
-  ///
   /// # Errors
-  ///
-  /// Returns the serializer's error.
   // serde's `serialize_with` contract passes the field by reference.
   #[allow(clippy::ref_option)]
   pub fn serialize<S: Serializer>(value: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {

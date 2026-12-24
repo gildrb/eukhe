@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW union_tail_lacks_bundled
-#
-# PROOF: the union after the bundle's length is the compiled-only part
-# (pcu.drop_bundled); a compiled entry it keeps has a key the bundle lacks
-# (pcu.has_in), so not k, which the bundle has.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_answer_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (gateway_answer_entry_reads), so the entry answers the code's answer,
-# with the laws' spelling (gaa.put: case by case).
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/ffi_gateway_answer.bend as FGa

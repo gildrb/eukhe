@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: logic
-
 import Base
 import ../../../bend/ffi_tree.bend as Ft
 import ../../../bend/tree.bend as Tr
@@ -17,9 +15,6 @@ def pt.CD(c: Cmp, l: Type, e: Type, g: Type) -> Type:
       e
     case GT{}:
       g
-
-# Membership
-# ----------
 
 def pt.void(-A: Type, e: Empty) -> A:
   match e:
@@ -41,7 +36,6 @@ def pt.or_r(a: Bool, +b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == Fa
 def pt.flip(-a: Bool, h: {a == True{} : Bool}, g: {a == False{} : Bool}) -> Empty:
   LLogicLogic.absurd_true(Empty, Equal.trans(Bool, True{}, a, False{}, Equal.sym(Bool, a, True{}, h), g))
 
-# an or whose right side is false holds by its left side
 def pt.or_l_true(a: Bool, +b: Bool, +h: {Bool.or(a, b) == True{} : Bool}, nb: {b == False{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
@@ -49,7 +43,6 @@ def pt.or_l_true(a: Bool, +b: Bool, +h: {Bool.or(a, b) == True{} : Bool}, nb: {b
     case False{}:
       pt.void({False{} == True{} : Bool}, pt.flip(b, h, nb))
 
-# every node of pre is kept in b, or its key is gone
 def pt.cov(pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +gone: List<&2, Nat>) -> Bool:
   match pre:
     case Nil{}:
@@ -57,7 +50,6 @@ def pt.cov(pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +gone: List<&2, Nat>) ->
     case +e <> rest:
       Bool.and(Bool.or(Tr.has(b, Tr.Ent.k(e)), Tr.elem(gone, Tr.Ent.k(e))), pt.cov(rest, b, gone))
 
-# every node of s hangs under the root, a node of pre, or a node before it
 def pt.upl(s: List<&2, Tr.Ent>, +pre: List<&2, Tr.Ent>) -> Bool:
   match s:
     case Nil{}:
@@ -65,10 +57,6 @@ def pt.upl(s: List<&2, Tr.Ent>, +pre: List<&2, Tr.Ent>) -> Bool:
     case +e <> rest:
       Bool.and(Tr.ok(pre, Tr.Ent.k(e), Tr.Ent.p(e)), pt.upl(rest, List.append(&2, Tr.Ent, pre, [e])))
 
-# Rewind: still, minimal
-# ----------------------
-
-# b has the key of every node of s
 def pt.allhas(s: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>) -> Bool:
   match s:
     case Nil{}:
@@ -76,9 +64,6 @@ def pt.allhas(s: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>) -> Bool:
     case +e <> rest:
       Bool.and(Tr.has(b, Tr.Ent.k(e)), pt.allhas(rest, b))
 
-# Delete
-
-# every key of gone is x or more
 def tc.nall(gone: List<&2, Nat>, +x: Nat) -> Bool:
   match gone:
     case Nil{}:
@@ -86,7 +71,6 @@ def tc.nall(gone: List<&2, Nat>, +x: Nat) -> Bool:
     case +g <> rest:
       Bool.and(Bool.not(Nat.is_lt(g, x)), tc.nall(rest, x))
 
-# every node of s is above its parent
 def tc.desc(s: List<&2, Tr.Ent>) -> Bool:
   match s:
     case Nil{}:
@@ -94,7 +78,6 @@ def tc.desc(s: List<&2, Tr.Ent>) -> Bool:
     case +e <> rest:
       Bool.and(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), tc.desc(rest))
 
-# every fork's largest parent key is at least each side's
 def tc.mpok(m: Tr.KMap) -> Bool:
   match m:
     case Tr.KNil{}:
@@ -104,7 +87,6 @@ def tc.mpok(m: Tr.KMap) -> Bool:
     case Tr.KFork{+mid, +mp, +l, +r}:
       Bool.and(tc.mpok(l), Bool.and(tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)))))
 
-# every parent key of t is at most b
 def tc.ple(t: List<&2, Tr.Ent>, +b: Nat) -> Bool:
   match t:
     case Nil{}:
@@ -112,7 +94,6 @@ def tc.ple(t: List<&2, Tr.Ent>, +b: Nat) -> Bool:
     case +e <> r:
       Bool.and(Nat.is_ge(b, Tr.Ent.p(e)), tc.ple(r, b))
 
-# no key of t is x
 def tc.nokey(t: List<&2, Tr.Ent>, +x: Nat) -> Bool:
   match t:
     case Nil{}:
@@ -130,7 +111,6 @@ def tc.not_ff(b: Bool, h: {Bool.not(b) == False{} : Bool}) -> {b == True{} : Boo
 def tc.or_fl(a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   pt.or_l(a, b, h)
 
-# every key of gone is x, or below every key of s
 def tc.gb(gone: List<&2, Nat>, +x: Nat, +s: List<&2, Tr.Ent>) -> Bool:
   match gone:
     case Nil{}:
@@ -138,7 +118,6 @@ def tc.gb(gone: List<&2, Nat>, +x: Nat, +s: List<&2, Tr.Ent>) -> Bool:
     case +z <> rest:
       Bool.and(Bool.or(Nat.is_eq(z, x), Tr.above(z, s)), tc.gb(rest, x, s))
 
-# every key of ks is above k
 def tc.gtall(ks: List<&2, Nat>, +k: Nat) -> Bool:
   match ks:
     case Nil{}:
@@ -146,19 +125,12 @@ def tc.gtall(ks: List<&2, Nat>, +k: Nat) -> Bool:
     case +z <> rest:
       Bool.and(Nat.is_lt(k, z), tc.gtall(rest, k))
 
-# The stack in the tree: order
-# ----------------------------
-
-# every key of t is less than m
 def pd.lt_all(t: List<&2, Tr.Ent>, +m: Nat) -> Bool:
   match t:
     case Nil{}:
       True{}
     case e <> rest:
       Bool.and(Nat.is_lt(Tr.Ent.k(e), m), pd.lt_all(rest, m))
-
-# the ops of a rewind
-# ------------------
 
 def tf.fit_l(+o: Tr.Op, -ops: List<&2, Tr.Op>, h: {Tree.tree.ops_fit(o <> ops) == True{} : Bool}) -> {Tree.tree.op_fits(o) == True{} : Bool}:
   LLogicBool.and_l(Tree.tree.op_fits(o), Tree.tree.ops_fit(ops), h)
@@ -190,9 +162,6 @@ def pt.cmp_eq(a: Nat, b: Nat, h: {Nat.cmp(a, b) == EQ{} : Cmp}) -> {a == b : Nat
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pt.cmp_eq(p, q, h))
 
-# Keys that differ
-# ----------------
-
 def pt.ne_go(+a: Nat, +x: Nat, c: Bool, ec: {Nat.is_eq(a, x) == c : Bool}, -f: Nat -> Bool, na: {f(a) == False{} : Bool}, hx: {f(x) == True{} : Bool}) -> {c == False{} : Bool}:
   match c:
     case True{}:
@@ -218,7 +187,6 @@ def tc.nokey_lt(t: List<&2, Tr.Ent>, +b: Nat, +x: Nat, +lb: {LLogicBool.tc.lt(t,
     case +e <> +r:
       LBool.tree.pt.and_t(Bool.not(Nat.is_eq(Tr.Ent.k(e), x)), tc.nokey(r, x), LBool.pt.not_t(Nat.is_eq(Tr.Ent.k(e), x), LNat.tc.lt_miss(e, b, x, LNat.tc.lt_head(e, r, b, lb), xb)), tc.nokey_lt(r, b, x, LLogicBool.tc.lt_tail(e, r, b, lb), xb))
 
-# l1 and l2 hold the same node at the key of each node of es
 def pt.Agree(es: List<&2, Tr.Ent>, +l1: List<&2, Tr.Ent>, +l2: List<&2, Tr.Ent>) -> Type:
   match es:
     case Nil{}:
@@ -226,21 +194,6 @@ def pt.Agree(es: List<&2, Tr.Ent>, +l1: List<&2, Tr.Ent>, +l2: List<&2, Tr.Ent>)
     case +e <> rest:
       ({Tr.get(l1, Tr.Ent.k(e)) == Tr.get(l2, Tr.Ent.k(e)) : Maybe<&2, Tr.Ent>} & pt.Agree(rest, l1, l2))
 
-# The compiled core
-# -----------------
-# The key map refines the sorted list: a fork's left keys are below its
-# split and its right keys at or above it (`tc.bst`), so its nodes in
-# order are sorted (`tc.sorted_read`), a lookup down the map is the list
-# lookup (`tc.get`), and a put, an unset and a drop are the list's set,
-# unset and unset of each key (`tc.put_read`, `tc.unset_read`). A record
-# on the map is apply on the list (`tc.rec_read`), with the model's answer
-# (`tc.rec_ans`); a delete walks only the nodes from its key on, and the
-# nodes before them never go (`tc.drops_ge`). The plan merges two sorted
-# lists; the merge is diff (`tc.diff_m`).
-
-# the keys of the nodes that prune.go removes from s, in order: the walk
-# of a delete with its gone keys as a list (the core keeps them in a key
-# map, `Tr.drops.s`; `tc.drops` shows the two walks drop the same keys)
 def tc.dgo(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool) -> List<&2, Nat>:
   match s:
     case Nil{}:
@@ -252,16 +205,12 @@ def tc.dgo(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool) -> List<&2, Nat
         case False{}:
           tc.dgo(rest, gone, Tr.gone.at(rest, gone))
 
-# t less the nodes of keys ks, one by one
 def tc.unsets(ks: List<&2, Nat>, t: List<&2, Tr.Ent>) -> List<&2, Tr.Ent>:
   match ks:
     case Nil{}:
       t
     case k <> rest:
       tc.unsets(rest, Tr.unset(t, k))
-
-# The nodes a delete of x may remove: its node, and the nodes with a
-# parent of x or more
 
 def tc.fx.at(c: Bool, +e: Tr.Ent, rest: List<&2, Tr.Ent>) -> List<&2, Tr.Ent>:
   match c:
@@ -282,8 +231,6 @@ def tc.fx_drop(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +x: Nat, +ne: {Nat.is_eq(Tr.Ent
   %Equal.sym(Bool, Nat.is_lt(Tr.Ent.p(e), x), True{}, px) : {tc.fx.at(Bool.or(False{}, Bool.not(_)), e, tc.fx(r, x)) == tc.fx(r, x) : List<&2, Tr.Ent>}
   {==}
 
-# The gone map
-# the gone keys of a list, as the gone map holds them
 def tc.bld(gone: List<&2, Nat>) -> List<&2, Tr.Ent>:
   match gone:
     case Nil{}:
@@ -298,13 +245,6 @@ def pt.MD(m: Maybe<&2, Tr.Ent>, n: Type, s: Type) -> Type:
     case Some{x}:
       s
 
-# Rewind: reaches
-# ---------------
-# A lookup after a patch follows the ops on its key (`pt.look`); the dels
-# drop exactly the keys b lacks, the puts set exactly the nodes a lacks or
-# holds differently. So the patched tree and b agree on every key, and two
-# sorted trees that agree on their keys are equal (`pt.ext`).
-
 def tree.pt.pick(c: Bool, n: Maybe<&2, Tr.Ent>, m: Maybe<&2, Tr.Ent>) -> Maybe<&2, Tr.Ent>:
   match c:
     case True{}:
@@ -312,7 +252,6 @@ def tree.pt.pick(c: Bool, n: Maybe<&2, Tr.Ent>, m: Maybe<&2, Tr.Ent>) -> Maybe<&
     case False{}:
       m
 
-# the node at key x after one op, from m
 def pt.upd(o: Tr.Op, m: Maybe<&2, Tr.Ent>, +x: Nat) -> Maybe<&2, Tr.Ent>:
   match o:
     case Tr.Put{+k, p, v}:
@@ -320,7 +259,6 @@ def pt.upd(o: Tr.Op, m: Maybe<&2, Tr.Ent>, +x: Nat) -> Maybe<&2, Tr.Ent>:
     case Tr.Del{k}:
       tree.pt.pick(Nat.is_eq(k, x), None{}, m)
 
-# the node at key x after the ops, from m
 def pt.look(ops: List<&2, Tr.Op>, m: Maybe<&2, Tr.Ent>, +x: Nat) -> Maybe<&2, Tr.Ent>:
   match ops:
     case Nil{}:
@@ -365,7 +303,6 @@ def pt.ent_true(a: Tr.Ent, b: Tr.Ent, +h: {Tr.Ent.eq(a, b) == True{} : Bool}) ->
       %hv : {Tr.Ent{ak, ap, av} == Tr.Ent{ak, ap, _} : Tr.Ent}
       {==}
 
-# a lookup that is the same as Some{e} is Some{e}
 def pt.same_some(m: Maybe<&2, Tr.Ent>, +e: Tr.Ent, h: {Tr.same(m, Some{e}) == True{} : Bool}) -> {m == Some{e} : Maybe<&2, Tr.Ent>}:
   match m:
     case None{}:
@@ -383,7 +320,6 @@ def pt.val(m: Maybe<&2, Tr.Ent>, d: Tr.Ent) -> Tr.Ent:
 def tree.pt.some_inj(+x: Tr.Ent, +y: Tr.Ent, h: {Some{x} == Some{y} : Maybe<&2, Tr.Ent>}) -> {x == y : Tr.Ent}:
   Equal.cong(Maybe<&2, Tr.Ent>, Tr.Ent, m => pt.val(m, x), Some{x}, Some{y}, h)
 
-# an unset of a key above the head keeps the head
 def tc.unsets_cons(ks: List<&2, Nat>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +gt: {tc.gtall(ks, Tr.Ent.k(e)) == True{} : Bool}) -> {tc.unsets(ks, e <> r) == e <> tc.unsets(ks, r) : List<&2, Tr.Ent>}:
   match ks:
     case Nil{}:
@@ -403,7 +339,6 @@ def tc.desc_of(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +rs: {Tr.rooted.go(s
       +lt = LLogicBool.and_l(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), Bool.or(Nat.is_eq(Tr.Ent.p(e), 0n), Tr.has(all, Tr.Ent.p(e))), o)
       LBool.tree.pt.and_t(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), tc.desc(rest), lt, tc.desc_of(rest, all, LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(rest, all), rs)))
 
-# the items of a list of ops, then rest
 def tf.items(ops: List<&2, Tr.Op>, rest: String) -> String:
   match ops:
     case Nil{}:

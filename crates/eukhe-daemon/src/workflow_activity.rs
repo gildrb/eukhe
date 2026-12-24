@@ -6,7 +6,6 @@ use crate::worker::{CommandResult, Worker};
 use anyhow::bail;
 
 impl Worker {
-  /// `workflow_activity`: `{runs: [WorkflowRunSnapshot]}`, newest first.
   pub(crate) async fn handle_workflow_activity(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;
@@ -20,8 +19,6 @@ impl Worker {
     Ok(Some(json!({ "runs": runs })))
   }
 
-  /// `workflow_cancel`: cancel the run `runId`; `{cancelled}` is `false`
-  /// when no running run has that id.
   pub(crate) async fn handle_workflow_cancel(&self, payload: &Value) -> CommandResult {
     let Some(run_id) = payload
       .get("runId")

@@ -14,11 +14,8 @@ use crate::skills::{
   SourceInfo as SkillSourceInfo, SourceOrigin as SkillSourceOrigin, SourceScope as SkillSourceScope,
 };
 
-/// Session-facing provenance for resolved paths, keyed by resolved path
-/// (ordered: first entry wins, matching the TS metadata map).
 pub(crate) type SourceInfoIndex = Vec<SkillSourceInfo>;
 
-/// Build a session-facing provenance record from resolve metadata.
 fn metadata_source_info(metadata: &PathMetadata, path: String) -> SkillSourceInfo {
   SkillSourceInfo {
     path,
@@ -39,7 +36,6 @@ fn metadata_source_info(metadata: &PathMetadata, path: String) -> SkillSourceInf
   }
 }
 
-/// Record provenance for every resolved resource path (first wins).
 pub(crate) fn index_source_infos(index: &mut SourceInfoIndex, resources: &[ResolvedResource]) {
   for resource in resources {
     let key = resource.path.display().to_string();
@@ -49,8 +45,6 @@ pub(crate) fn index_source_infos(index: &mut SourceInfoIndex, resources: &[Resol
   }
 }
 
-/// The resolved-path provenance of a loaded file: exact match, else the
-/// first parent entry (a resource directory owns the files under it).
 pub(crate) fn find_source_info(
   index: &SourceInfoIndex,
   file_path: &Path,
@@ -72,8 +66,6 @@ pub(crate) fn find_source_info(
   })
 }
 
-/// Auto-discovered and package skill resources that point at a directory
-/// resolve to its `SKILL.md` when present.
 fn map_skill_path(resource: &ResolvedResource) -> PathBuf {
   let is_mappable = resource.metadata.source == MetadataSource::Auto
     || resource.metadata.origin == crate::packages::ResourceOrigin::Package;
@@ -86,7 +78,6 @@ fn map_skill_path(resource: &ResolvedResource) -> PathBuf {
   resource.path.clone()
 }
 
-/// Enabled paths of one resolved kind.
 fn enabled_paths(resources: &[ResolvedResource]) -> Vec<String> {
   resources
     .iter()
@@ -95,7 +86,6 @@ fn enabled_paths(resources: &[ResolvedResource]) -> Vec<String> {
     .collect()
 }
 
-/// Deduplicate by canonicalized path, preserving first-seen order.
 pub(crate) fn merge_paths(primary: &[String], additional: &[String], cwd: &Path) -> Vec<String> {
   let mut merged: Vec<String> = Vec::new();
   let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -109,8 +99,6 @@ pub(crate) fn merge_paths(primary: &[String], additional: &[String], cwd: &Path)
   merged
 }
 
-/// Resolve a resource path: tilde expansion, then cwd-relative
-/// absolutization.
 fn resolve_resource_path(input: &str, cwd: &Path) -> PathBuf {
   let trimmed = input.trim();
   if let Some(rest) = trimmed.strip_prefix('~') {
@@ -123,9 +111,6 @@ fn home_dir() -> PathBuf {
   eukhe_types::platform::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The full resolve step of resource loading: package-manager resolution,
-/// returning the resolved paths, the enabled session paths (skills mapped
-/// to `SKILL.md`), and the provenance index.
 pub(crate) struct ResolutionOutput {
   pub resolved: ResolvedPaths,
   pub skill_paths: Vec<String>,
@@ -195,16 +180,7 @@ pub(crate) fn resolve_session_resources(
   })
 }
 
-/// The theme files and directories a client registers (TS resource-loader
-/// `themePaths`), in precedence order: the enabled resolved themes
-/// (settings `themes` arrays, packages, auto-discovery) unless
-/// `--no-themes`, then the `--theme` paths, deduplicated.
-///
 /// # Errors
-///
-/// Returns an error when a configured package source fails to resolve (an
-/// unparseable source). Missing npm and git sources are left out, never
-/// installed: the client mounts its first frame on this.
 pub fn resolve_theme_paths(options: &super::ThemePathOptions) -> Result<Vec<PathBuf>> {
   let enabled = if options.no_themes {
     Vec::new()
@@ -225,10 +201,6 @@ pub fn resolve_theme_paths(options: &super::ThemePathOptions) -> Result<Vec<Path
   )
 }
 
-/// The theme sources of a client: the registered paths of
-/// [`resolve_theme_paths`] and `<agent-dir>/themes`. When the resource
-/// themes fail to resolve, the `--theme` paths and the custom directory
-/// still resolve, and the failure becomes a diagnostic.
 #[must_use]
 pub fn theme_sources(options: &super::ThemePathOptions) -> eukhe_theme::ThemeSources {
   let custom_dir = Some(options.agent_dir.join("themes"));
@@ -259,8 +231,6 @@ mod tests {
     cli_theme: PathBuf,
   }
 
-  /// An agent dir with one auto-discovered theme, a settings `themes`
-  /// entry naming an outside directory, and a `--theme` file.
   fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("project");

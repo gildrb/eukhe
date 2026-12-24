@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_first_value
-#
-# PROOF: the query holds the pieces code= (empty value), code=c, code=d in order (LQ.qa.cons, LQ.qa.kv); the first name match with a non-empty value is c.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

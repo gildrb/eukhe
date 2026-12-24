@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW slash_args_entry_unknown_tag
-#
-# PROOF: the tag 5 + n reads as itself when it fits and as Bad when too long (ws_nat_read); both ways no request is read.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa

@@ -3,32 +3,24 @@ use eukhe_bend::{decide, expect_core, Entry, Error};
 
 use crate::hashline::Published;
 
-/// What the check of one file of an edit met (`Met`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Met {
-  /// Its bytes changed since the edit staged it.
   pub(crate) changed: bool,
-  /// It is a move whose destination exists.
   pub(crate) taken: bool,
 }
 
-/// Why an edit writes nothing (`Why`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Why {
   Changed,
   Taken,
 }
 
-/// Where a publish put the new bytes (`Placed`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Placed {
-  /// The write or the rename failed.
   No,
-  /// The target holds them; `synced`: the directory sync succeeded.
   Yes { synced: bool },
 }
 
-/// What one publish met (`Pub`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Pub {
   Updated(Placed),
@@ -36,7 +28,6 @@ pub(crate) enum Pub {
   Moved { placed: Placed, removed: bool },
 }
 
-/// The warning a landed publish carries (`Warn`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Warn {
   None,
@@ -44,14 +35,12 @@ pub(crate) enum Warn {
   Remove,
 }
 
-/// What one publish did (`Outcome`): landed (go on) or failed (stop).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
   Lands(Warn),
   Fails,
 }
 
-/// What became of one staged file (`Fate`).
 #[derive(Debug)]
 pub(crate) enum Fate {
   Noop,
@@ -59,44 +48,30 @@ pub(crate) enum Fate {
   Untried,
 }
 
-/// What the reply says of one file (`Note`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Note {
   Untouched,
   Written,
   Unwritten,
-  /// Not tried: the file at this index failed first.
   Skipped(usize),
 }
 
-/// The reply of an edit (`Verdict`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Verdict {
-  /// Nothing landed: the first failure is the error.
   Failure,
-  /// One note a staged file; `partial`: some file was not written.
   Summary { notes: Vec<Note>, partial: bool },
 }
 
-/// What a write of the write tool is based on (`Base`).
 pub(crate) enum Base<'a> {
-  /// The digests of the versions the session saw.
   OnSeen(&'a [String]),
-  /// Exactly the bytes the caller holds.
   OnBytes,
 }
 
-/// What the target held when the write locked it (`Disk`).
 pub(crate) enum Disk<'a> {
   Absent,
-  /// Its digest; `expected`: it holds the caller's bytes.
-  Present {
-    digest: &'a str,
-    expected: bool,
-  },
+  Present { digest: &'a str, expected: bool },
 }
 
-/// Whether the write tool may replace its target (`Gate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gate {
   Proceed,
@@ -108,8 +83,6 @@ fn malformed(expected: &'static str) -> WireError {
   WireError::Malformed { at: 0, expected }
 }
 
-/// A reply of the compiled core that its laws rule out (Rust met a fact
-/// that contradicts it): only an inconsistent build answers it.
 pub(crate) fn inconsistent<T>(expected: &'static str) -> T {
   expect_core(
     Entry::DocCommit,
@@ -124,8 +97,6 @@ fn index(reader: &mut Reader<'_>, below: usize) -> Result<usize, WireError> {
     .ok_or_else(|| malformed("a file of the edit"))
 }
 
-/// The check of an edit's files: `None` publishes every file; else the
-/// index of the file that stops it, and why.
 pub(crate) fn check(mets: &[Met]) -> Option<(usize, Why)> {
   decide(
     Entry::DocCommit,
@@ -156,7 +127,6 @@ fn spell_placed(writer: &mut Writer, placed: Placed) {
   };
 }
 
-/// What one publish did.
 pub(crate) fn outcome(facts: Pub) -> Outcome {
   decide(
     Entry::DocCommit,
@@ -190,7 +160,6 @@ pub(crate) fn outcome(facts: Pub) -> Outcome {
   )
 }
 
-/// The reply of an edit whose staged files became `fates`.
 pub(crate) fn answer(fates: &[Fate]) -> Verdict {
   decide(
     Entry::DocCommit,
@@ -199,7 +168,6 @@ pub(crate) fn answer(fates: &[Fate]) -> Verdict {
       for fate in fates {
         match fate {
           Fate::Noop => writer.tag(0),
-          // The core's summary needs only the landing, never its warning.
           Fate::Wrote(Published::Landed { .. }) => writer.tag(1).tag(0).tag(0),
           Fate::Wrote(Published::Failed(_)) => writer.tag(1).tag(1),
           Fate::Untried => writer.tag(2),
@@ -230,7 +198,6 @@ pub(crate) fn answer(fates: &[Fate]) -> Verdict {
   )
 }
 
-/// Whether the write tool may replace its target.
 pub(crate) fn gate(base: &Base<'_>, disk: &Disk<'_>) -> Gate {
   decide(
     Entry::DocCommit,
@@ -268,8 +235,6 @@ fn read_strs(reader: &mut Reader<'_>) -> Result<Vec<String>, WireError> {
     .collect()
 }
 
-/// The seen versions (digests, newest first) after the session sees
-/// `digest`.
 pub(crate) fn seen(digest: &str, seen: &[String]) -> Vec<String> {
   decide(
     Entry::DocCommit,
@@ -283,8 +248,6 @@ pub(crate) fn seen(digest: &str, seen: &[String]) -> Vec<String> {
   )
 }
 
-/// The name prefix of the temporary files of a target whose file name has
-/// the digest `name_digest`.
 pub(crate) fn prefix(name_digest: &str) -> String {
   decide(
     Entry::DocCommit,
@@ -295,9 +258,6 @@ pub(crate) fn prefix(name_digest: &str) -> String {
   )
 }
 
-/// The entries (by index) a sweep of the target whose file name has the
-/// digest `name_digest` removes; each entry is its name (lossy UTF-8) and
-/// whether a live writer holds it.
 pub(crate) fn gone(name_digest: &str, entries: &[(String, bool)]) -> Vec<usize> {
   decide(
     Entry::DocCommit,

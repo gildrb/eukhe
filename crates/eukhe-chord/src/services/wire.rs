@@ -9,13 +9,9 @@ use crate::types::{
   ServiceMemberSnapshot, ServiceMode, ServiceProviderUpdate, ServiceSubscriptionSnapshot,
 };
 
-/// A decoded member snapshot on the wire (`WireServiceMemberSnapshot`).
 pub type WireServiceMemberSnapshot = ServiceMemberSnapshot<WireOp>;
-/// A wire instance snapshot (`WireServiceInstanceSnapshot`).
 pub type WireServiceInstanceSnapshot = ServiceInstanceSnapshot<WireOp>;
-/// A wire subscription snapshot (`WireServiceSubscriptionSnapshot`).
 pub type WireServiceSubscriptionSnapshot = ServiceSubscriptionSnapshot<WireOp>;
-/// A wire provider update (`WireServiceProviderUpdate`).
 pub type WireServiceProviderUpdate = ServiceProviderUpdate<WireOp>;
 
 const SERVICE_CONTROL_ID: &str = "$chord.service";
@@ -29,17 +25,10 @@ mod sealed {
   impl Sealed for crate::delta::WireOp {}
 }
 
-/// The operation types a service value can carry: [`Op`] and [`WireOp`].
 pub trait ServiceOp: Clone + sealed::Sealed + Send + Sync + 'static {
-  /// The op's JSON tuple.
   fn op_json(&self) -> JsonValue;
-  /// Validate and build an op from its JSON tuple.
-  ///
   /// # Errors
-  ///
-  /// The TS `assertValidOp` / `assertValidWireOp` failure.
   fn parse_op(value: &JsonValue) -> Result<Self, DeltaError>;
-  /// Whether the op is a root replacement (`["r", value]`).
   fn is_root_replace(&self) -> bool;
 }
 
@@ -71,34 +60,24 @@ impl ServiceOp for WireOp {
   }
 }
 
-/// A decoded `$chord.service` control call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceControlCall {
-  /// `{ type: "catalogue" }`.
   Catalogue,
-  /// `{ type: "subscribe", subscriptionId, serviceId, mode }`.
   Subscribe {
-    /// The consumer-chosen subscription ID.
     subscription_id: String,
-    /// The service ID.
     service_id: String,
-    /// The mode the consumer expects.
     mode: ServiceMode,
   },
-  /// `{ type: "unsubscribe", subscriptionId }`.
   Unsubscribe {
-    /// The subscription ID.
     subscription_id: String,
   },
 }
 
-/// The control call returning the provider catalogue.
 #[must_use]
 pub fn create_service_catalogue_call() -> ServiceCall {
   control_call(SERVICE_CATALOGUE_MEMBER, Vec::new())
 }
 
-/// The control call opening one subscription.
 #[must_use]
 pub fn create_service_subscribe_call(
   subscription_id: &str,
@@ -115,7 +94,6 @@ pub fn create_service_subscribe_call(
   )
 }
 
-/// The control call closing one subscription.
 #[must_use]
 pub fn create_service_unsubscribe_call(subscription_id: &str) -> ServiceCall {
   control_call(
@@ -133,7 +111,6 @@ fn control_call(member: &str, args: Vec<JsonValue>) -> ServiceCall {
   }
 }
 
-/// Recognize a `$chord.service` control call; `None` for a service call.
 #[must_use]
 pub fn decode_service_control_call(call: &ServiceCall) -> Option<ServiceControlCall> {
   if call.service_id != SERVICE_CONTROL_ID || call.instance.is_some() {
@@ -166,11 +143,7 @@ pub fn decode_service_control_call(call: &ServiceCall) -> Option<ServiceControlC
   None
 }
 
-/// Validate a service call.
-///
 /// # Errors
-///
-/// `TypeError("Invalid service call")` and the address errors.
 pub fn parse_service_call(value: &JsonValue) -> Result<ServiceCall, ChordError> {
   let call = record(value, "service call")?;
   assert_keys(
@@ -195,12 +168,7 @@ pub fn parse_service_call(value: &JsonValue) -> Result<ServiceCall, ChordError> 
   })
 }
 
-/// Validate a provider catalogue.
-///
 /// # Errors
-///
-/// `TypeError("Invalid service catalogue")` for a malformed or duplicate
-/// entry.
 pub fn parse_service_catalogue(
   value: &JsonValue,
 ) -> Result<Vec<ServiceCatalogueEntry>, ChordError> {
@@ -234,44 +202,28 @@ pub fn parse_service_catalogue(
   Ok(entries)
 }
 
-/// Validate a decoded subscription snapshot.
-///
 /// # Errors
-///
-/// A malformed snapshot or op.
 pub fn parse_service_subscription_snapshot(
   value: &JsonValue,
 ) -> Result<ServiceSubscriptionSnapshot, ChordError> {
   parse_subscription_snapshot(value)
 }
 
-/// Validate a wire subscription snapshot.
-///
 /// # Errors
-///
-/// A malformed snapshot or wire op.
 pub fn parse_wire_service_subscription_snapshot(
   value: &JsonValue,
 ) -> Result<WireServiceSubscriptionSnapshot, ChordError> {
   parse_subscription_snapshot(value)
 }
 
-/// Validate a decoded provider update.
-///
 /// # Errors
-///
-/// A malformed update or op.
 pub fn parse_service_provider_update(
   value: &JsonValue,
 ) -> Result<ServiceProviderUpdate, ChordError> {
   parse_provider_update(value)
 }
 
-/// Validate a wire provider update.
-///
 /// # Errors
-///
-/// A malformed update or wire op.
 pub fn parse_wire_service_provider_update(
   value: &JsonValue,
 ) -> Result<WireServiceProviderUpdate, ChordError> {
@@ -378,8 +330,6 @@ fn parse_provider_update<O: ServiceOp>(
   }
 }
 
-/// Assert the update has exactly `type` and `key`, which is present after
-/// the assertion, then decode it.
 fn required_field<'a, T>(
   update: &'a JsonObject,
   key: &str,
@@ -507,13 +457,10 @@ fn mode(value: &JsonValue) -> Option<ServiceMode> {
   value.as_str().and_then(ServiceMode::parse)
 }
 
-/// TS `Number.isInteger(value) && value >= minimum`. Integers beyond
-/// `u64` (which JS would accept but cannot represent exactly) are rejected.
 fn integer(value: &JsonValue, minimum: u64) -> Option<u64> {
   value.as_u64().filter(|value| *value >= minimum)
 }
 
-/// A non-negative integer as a JSON number.
 pub(crate) fn integer_json(value: u64) -> JsonValue {
   JsonValue::try_from(value).unwrap_or_else(|_| {
     // JS numbers past 2^53 are already approximate; print the double.
@@ -527,7 +474,6 @@ pub(crate) fn integer_json(value: u64) -> JsonValue {
 }
 
 impl ServiceCatalogueEntry {
-  /// `{ serviceId, mode }`.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(2);
@@ -537,7 +483,6 @@ impl ServiceCatalogueEntry {
   }
 }
 
-/// A catalogue as its JSON array.
 #[must_use]
 pub fn catalogue_json(catalogue: &[ServiceCatalogueEntry]) -> JsonValue {
   catalogue
@@ -547,7 +492,6 @@ pub fn catalogue_json(catalogue: &[ServiceCatalogueEntry]) -> JsonValue {
 }
 
 impl ServiceInstanceAddress {
-  /// `{ key, generation }`.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(2);
@@ -558,7 +502,6 @@ impl ServiceInstanceAddress {
 }
 
 impl<O: ServiceOp> ServiceMemberSnapshot<O> {
-  /// `{ name, kind: "method" }` or `{ name, kind: "state", sequence, ops }`.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(4);
@@ -583,7 +526,6 @@ impl<O: ServiceOp> ServiceMemberSnapshot<O> {
 }
 
 impl<O: ServiceOp> ServiceInstanceSnapshot<O> {
-  /// `{ instance?, members }`.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(2);
@@ -603,7 +545,6 @@ impl<O: ServiceOp> ServiceInstanceSnapshot<O> {
 }
 
 impl<O: ServiceOp> ServiceSubscriptionSnapshot<O> {
-  /// `{ serviceId, mode, instances }`.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(3);
@@ -622,7 +563,6 @@ impl<O: ServiceOp> ServiceSubscriptionSnapshot<O> {
 }
 
 impl<O: ServiceOp> ServiceProviderUpdate<O> {
-  /// The update object, `type` first.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(5);
@@ -660,7 +600,6 @@ impl<O: ServiceOp> ServiceProviderUpdate<O> {
 }
 
 impl ServiceCall {
-  /// `{ serviceId, instance?, member, args }`.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let mut object = JsonObject::with_capacity(4);

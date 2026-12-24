@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW glob_class_negated
-#
-# PROOF: a negated set is the not of its set test. `.` is every byte, as
-# the negated empty set; `[^/]` is x != 47, and the set of 47..47 is
-# 47 <= x <= 47, which is x == 47 (GL.gl.in_one).
-
 import Base
 import ../../bend/glob/items.bend as GItems
 import ../../bend/glob/match.bend as GMatch

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW arg_repair_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (ae.req_rt), so the entry answers the model's verdict, encoded by
-# encoders that are the laws' spellers (ae.verdict).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../bend/ffi_arg_repair.bend as FAr

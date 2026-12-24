@@ -1,10 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: whatever the entry's
-# decoders read is the laws' spelling of what they read (tree.spell_*),
-# then the rest, and every number of it fits the wire. Field by field with
-# the wire's exactness laws (wire_nat_exact, wire_nat_decoded_fits); an
-# unknown tag reads Bad. Each stage carries the input spelled up to its
-# field (`e`).
-
 import Base
 import ../../../bend/ffi_tree.bend as Ft
 import ../../../bend/tree.bend as Tr
@@ -15,18 +8,13 @@ import ../../../laws/wire.bend as Wire
 import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 
-# both halves of an and hold
 def te.and2(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   %Equal.sym(Bool, b, True{}, eb) : {Bool.and(True{}, _) == True{} : Bool}
   {==}
 
-# s is the tag t then s1, and s1 is x: s is the tag t then x
 def te.after(-s: String, +t: Nat, -s1: String, -x: String, pre: {s == Wr.put_nat(t, s1) : String}, e: {s1 == x : String}) -> {s == Wr.put_nat(t, x) : String}:
   Equal.trans(String, s, Wr.put_nat(t, s1), Wr.put_nat(t, x), pre, Equal.cong(String, String, z => Wr.put_nat(t, z), s1, x, e))
-
-# A Nat
-# -----
 
 def te.N(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -43,12 +31,8 @@ def te.nat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a Nat decoded is spelled, and fits
 def te.nat(+s: String) -> te.N(s, Wr.get_nat(s)):
   te.nat.at(s, Wr.get_nat(s), {==})
-
-# An op
-# -----
 
 def te.O(s: String, d: Wr.Dec<Tr.Op>) -> Type:
   match d:
@@ -109,14 +93,9 @@ def te.op.go(-s: String, d: Wr.Dec<Nat>, nd: te.N(s, d)) -> te.O(s, Ft.get_op.go
     case Wr.Bad{}:
       Unit{}
 
-# an op decoded is spelled, and fits
 def te.op(+s: String) -> te.O(s, Ft.get_op(s)):
   te.op.go(s, Wr.get_nat(s), te.nat(s))
 
-# The ops of a rewind
-# -------------------
-
-# what the item loop's answer says about its input s (m + 1 ops)
 def te.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Tr.Op>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -136,7 +115,6 @@ def te.ops.step(-s: String, +x: Tr.Op, +s3: String, -k: Nat, ex: {s == Tree.tree
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled ops that fit
 def te.ops.loop(m: Nat, cur: Wr.Dec<Tr.Op>, +s: String, pc: te.O(s, cur)) ->
   te.PL(s, m, Wr.get_list.go(~Tr.Op, ~Ft.get_op, m, cur)):
   match m cur:
@@ -152,7 +130,6 @@ def te.ops.loop(m: Nat, cur: Wr.Dec<Tr.Op>, +s: String, pc: te.O(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def te.LS(s: String, d: Wr.Dec<List<&2, Tr.Op>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -202,12 +179,8 @@ def te.ops.top(-s: String, d: Wr.Dec<Nat>, nd: te.N(s, d)) ->
     case Wr.Bad{}:
       Unit{}
 
-# a list of ops decoded is its count then the ops spelled, all fitting
 def te.ops(+s: String) -> te.LS(s, Wr.get_list(~Tr.Op, ~Ft.get_op, s)):
   te.ops.top(s, Wr.get_nat(s), te.nat(s))
-
-# An ask
-# ------
 
 def te.A(s: String, d: Wr.Dec<Tr.Ask>) -> Type:
   match d:
@@ -292,6 +265,5 @@ def te.ask.go(-s: String, d: Wr.Dec<Nat>, nd: te.N(s, d)) -> te.A(s, Ft.get_ask.
     case Wr.Bad{}:
       Unit{}
 
-# an ask decoded is spelled, then the rest, and every number of it fits
 def te.ask(+s: String) -> te.A(s, Ft.get_ask(s)):
   te.ask.go(s, Wr.get_nat(s), te.nat(s))

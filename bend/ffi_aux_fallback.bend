@@ -1,35 +1,11 @@
-# ffi_aux_fallback: the entry of the compiled Bend core for where a
-# summarizer pass runs and the notices of a session
-# (bend/aux_fallback.bend: `gate`, `settle`, and a pass's `put` and
-# `after`). The codec is the wire format of bend/wire.bend:
-#
-#   request  0, Gate | 1, Settle | 2, Pass
-#   Gate     p: Nat, Sel, ok: Bool                 reply: GateR
-#   Settle   GateR, Look, need: Nat                reply: Route
-#   Pass     Route, shown: List<Key>               reply: List<Ev>, List<Key>
-#   Sel      0 unset | 1 the session model | 2, s: Nat
-#   GateR    0, Route (decided) | 1, p: Nat, s: Nat (look up)
-#   Look     0, r: Nat (nothing usable) | 1, w: Nat (found, its window)
-#   Route    0 session | 1 routed | 2, Key (fallback)
-#   Key      p: Nat, s: Nat, r: Nat
-#   Ev       0 stay | 1 went | 2, Key (substitution) | 3, Key (notice)
-#
-# A malformed request, or one with input left over, answers the wire's
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./aux_fallback.bend as M
 
-# A request: a pass's gate, its route once the lookups ran, or a routed
-# pass and the keys the session has shown.
 type Req is Data:
   GateReq{p: Nat, sel: M.Sel, ok: Bool}
   SettleReq{g: M.Gate, look: M.Look, need: Nat}
   PassReq{r: M.Route, shown: List<&2, M.Key>}
-
-# Encoders
-# --------
 
 def put_key(k: M.Key, rest: String) -> String:
   match k:
@@ -88,13 +64,9 @@ def put_req(x: Req, rest: String) -> String:
     case PassReq{r, sh}:
       W.put_nat(2n, put_route(r, W.put_list(~M.Key, ~put_key, sh, rest)))
 
-# the reply to a pass: its events, then the keys shown after it
 def put_pass(d: List<&2, M.Ev> & List<&2, M.Key>, rest: String) -> String:
   (es, ks) = d
   W.put_list(~M.Ev, ~put_ev, es, W.put_list(~M.Key, ~put_key, ks, rest))
-
-# Decoders
-# --------
 
 def get_key.r(p: Nat, s: Nat, d: W.Dec<Nat>) -> W.Dec<M.Key>:
   match d:
@@ -336,9 +308,6 @@ def get_req.go(d: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# The replies, as the Rust Reader reads them (a gate's and a route's
-# decoders are above)
-
 def get_ev.sub(d: W.Dec<M.Key>) -> W.Dec<M.Ev>:
   match d:
     case W.Got{k, s}:
@@ -399,10 +368,6 @@ def get_pass.go(d: W.Dec<List<&2, M.Ev>>) -> W.Dec<+Sigma<List<&2, M.Ev>, x => L
 def get_pass(s: String) -> W.Dec<+Sigma<List<&2, M.Ev>, x => List<&2, M.Key>>>:
   get_pass.go(W.get_list(~M.Ev, ~get_ev, s))
 
-# The entry
-# ---------
-
-# The model's answer to a request, encoded.
 def answer(x: Req) -> String:
   match x:
     case GateReq{p, sel, ok}:
@@ -412,7 +377,6 @@ def answer(x: Req) -> String:
     case PassReq{+r, +sh}:
       put_pass((M.put(r, sh, Nil{}), M.after(r, sh)), "")
 
-# the answer, when nothing is left of the input
 def ffi.end(done: Bool, x: Req) -> String:
   match done:
     case True{}:
@@ -427,7 +391,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("aux_fallback: malformed request")
 
-# One request: a pass's gate, its route once the lookups ran, or the
-# events and shown keys of a routed pass.
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

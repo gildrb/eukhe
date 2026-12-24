@@ -1,16 +1,8 @@
-# eukhe: lemmas of the refine_plan plan proofs: one more edit is one more
-# row, decided after the rows before it (rpp.rows, rpp.fold); the change
-# lines are those of the applied rows (rpp.changes)
-
 import Base
 import ../../../bend/refine_plan.bend as Rp
 import ../../../laws/refine_plan/model.bend as RefinePlan
 import ../../../laws/refine_plan/plan.bend as RefinePlanPlan
 
-# Earlier edits
-# -------------
-
-# the writes and removals the code threads after the edits xs
 def rpp.T(+o: Rp.Opts, xs: List<&2, Rp.Ed>, +ts: List<&2, Rp.Touch>) -> List<&2, Rp.Touch>:
   match xs:
     case Nil{}:
@@ -18,7 +10,6 @@ def rpp.T(+o: Rp.Opts, xs: List<&2, Rp.Ed>, +ts: List<&2, Rp.Touch>) -> List<&2,
     case +x <> t:
       rpp.T(o, t, Rp.touch(Rp.row(o, x, ts), ts))
 
-# one more edit is one more row, decided after the edits before it
 def rpp.snoc(+o: Rp.Opts, xs: List<&2, Rp.Ed>, +e: Rp.Ed, +ts: List<&2, Rp.Touch>) -> {Rp.plan.rows(o, List.append(&2, Rp.Ed, xs, [e]), ts) == List.append(&2, Rp.Row, Rp.plan.rows(o, xs, ts), [Rp.row(o, e, rpp.T(o, xs, ts))]) : List<&2, Rp.Row>}:
   match xs:
     case Nil{}:
@@ -101,7 +92,6 @@ def rpp.hit(+rc: Rp.Comp, +rid: String, +c: Rp.Comp, +id: String, +p: Bool, +acc
   %rpp.same(rc, c) : {Rp.lookup.at(Bool.and(Rp.comp_eq(rc, c), String.eq(rid, id)), p, acc) == RefinePlanPlan.rs_left.at(Bool.and(_, String.eq(rid, id)), p, acc) : Maybe<&2, Bool>}
   rpp.at(Bool.and(Rp.comp_eq(rc, c), String.eq(rid, id)), p, acc)
 
-# a row's write or removal: the code's lookup after it is the spec's
 def rpp.touch(r: Rp.Row, +ts: List<&2, Rp.Touch>, +c: Rp.Comp, +id: String) -> {Rp.lookup(Rp.touch(r, ts), c, id) == RefinePlanPlan.rs_left.row(r, c, id, Rp.lookup(ts, c, id)) : Maybe<&2, Bool>}:
   match r:
     case Rp.Row{rv, +rc, +rid, x}:
@@ -115,7 +105,6 @@ def rpp.touch(r: Rp.Row, +ts: List<&2, Rp.Touch>, +c: Rp.Comp, +id: String) -> {
         case Rp.OWritten{}:
           rpp.hit(rc, rid, c, id, True{}, Rp.lookup(ts, c, id))
 
-# the code's lookup after the edits xs is the spec's scan of their rows
 def rpp.look(+o: Rp.Opts, xs: List<&2, Rp.Ed>, +ts: List<&2, Rp.Touch>, +c: Rp.Comp, +id: String) -> {Rp.lookup(rpp.T(o, xs, ts), c, id) == RefinePlanPlan.rs_left.go(Rp.plan.rows(o, xs, ts), c, id, Rp.lookup(ts, c, id)) : Maybe<&2, Bool>}:
   match xs:
     case Nil{}:
@@ -123,9 +112,6 @@ def rpp.look(+o: Rp.Opts, xs: List<&2, Rp.Ed>, +ts: List<&2, Rp.Touch>, +c: Rp.C
     case +x <> t:
       +ts2 = Rp.touch(Rp.row(o, x, ts), ts)
       Equal.trans(Maybe<&2, Bool>, Rp.lookup(rpp.T(o, t, ts2), c, id), RefinePlanPlan.rs_left.go(Rp.plan.rows(o, t, ts2), c, id, Rp.lookup(ts2, c, id)), RefinePlanPlan.rs_left.go(Rp.plan.rows(o, t, ts2), c, id, RefinePlanPlan.rs_left.row(Rp.row(o, x, ts), c, id, Rp.lookup(ts, c, id))), rpp.look(o, t, ts2, c, id), Equal.cong(Maybe<&2, Bool>, Maybe<&2, Bool>, a => RefinePlanPlan.rs_left.go(Rp.plan.rows(o, t, ts2), c, id, a), Rp.lookup(ts2, c, id), RefinePlanPlan.rs_left.row(Rp.row(o, x, ts), c, id, Rp.lookup(ts, c, id)), rpp.touch(Rp.row(o, x, ts), ts, c, id)))
-
-# One row
-# -------
 
 def rpp.bad(e: Rp.Ed) -> {Rp.invalid_verb(e) == RefinePlanPlan.rs_bad_verb(e) : Rp.Verb}:
   match e:
@@ -258,9 +244,6 @@ def rpp.rows(+o: Rp.Opts, +pre: List<&2, Rp.Ed>, +e: Rp.Ed) -> {RefinePlanPlan.r
   %Equal.sym(List<&2, Rp.Row>, Rp.plan.rows(o, List.append(&2, Rp.Ed, pre, [e]), []), List.append(&2, Rp.Row, Rp.plan.rows(o, pre, []), [Rp.row(o, e, rpp.T(o, pre, []))]), rpp.snoc(o, pre, e, [])) : {_ == List.append(&2, Rp.Row, Rp.plan.rows(o, pre, []), [RefinePlanPlan.rs_row(o, Rp.plan.rows(o, pre, []), e)]) : List<&2, Rp.Row>}
   Equal.cong(Rp.Row, List<&2, Rp.Row>, r => List.append(&2, Rp.Row, Rp.plan.rows(o, pre, []), [r]), Rp.row(o, e, rpp.T(o, pre, [])), RefinePlanPlan.rs_row(o, Rp.plan.rows(o, pre, []), e), rpp.row.at(o, pre, e, Maybe.default(&2, String, Rp.computed(e), ""), Rp.check(e, Rp.computed(e))))
 
-# Change lines
-# ------------
-
 def rpp.line(v: Rp.Verb, c: Rp.Comp, +id: String) -> {String.concat([Rp.verb_name(v), " ", Rp.comp_name(c), ":", id]) == RefinePlanPlan.rs_line(Rp.Row{v, c, id, Rp.ORemoved{}}) : String}:
   match v:
     case Rp.ACreate{}:
@@ -322,9 +305,6 @@ def rpp.lines(rows: List<&2, Rp.Row>) -> {Rp.changes(rows) == RefinePlanPlan.rs_
 def rpp.changes(+o: Rp.Opts, +eds: List<&2, Rp.Ed>) -> {RefinePlanPlan.rs_changes(Rp.plan(o, eds)) == RefinePlanPlan.rs_lines(RefinePlanPlan.rs_rows(Rp.plan(o, eds))) : List<&2, String>}:
   rpp.lines(Rp.plan.rows(o, eds, []))
 
-# Rows, edit by edit
-# ------------------
-
 def rpp.app_nil(a: List<&2, Rp.Ed>) -> {List.append(&2, Rp.Ed, a, []) == a : List<&2, Rp.Ed>}:
   match a:
     case Nil{}:
@@ -339,7 +319,6 @@ def rpp.app_snoc(a: List<&2, Rp.Ed>, -e: Rp.Ed, -t: List<&2, Rp.Ed>) -> {List.ap
     case h <> r:
       Equal.cong(List<&2, Rp.Ed>, List<&2, Rp.Ed>, l => h <> l, List.append(&2, Rp.Ed, List.append(&2, Rp.Ed, r, [e]), t), List.append(&2, Rp.Ed, r, e <> t), rpp.app_snoc(r, e, t))
 
-# the rows after the edits pre, then t: the spec's rows of t from those of pre
 def rpp.fold(t: List<&2, Rp.Ed>, +o: Rp.Opts, +pre: List<&2, Rp.Ed>) -> {RefinePlanPlan.rs_rows(Rp.plan(o, List.append(&2, Rp.Ed, pre, t))) == RefinePlanPlan.rs_plan.go(t, o, RefinePlanPlan.rs_rows(Rp.plan(o, pre))) : List<&2, Rp.Row>}:
   match t:
     case Nil{}:

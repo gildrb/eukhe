@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW arg_repair_refused_exact
-#
-# PROOF: the first argument's key (not decoded) has the refusal's first
-# hint (base/look.bend's lookup), so its step refuses with it (rx.step),
-# and a refused first step refuses the call (rx.cons).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec

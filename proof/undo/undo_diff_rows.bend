@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_diff_rows
-#
-# PROOF: by induction on the rows: a held row is skipped, another one differs exactly when its fix changes it, which is exactly when its contents are not the same (unw.cell, by cases; LA.unb.nat_eq).
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU
@@ -9,7 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/undo.bend as Undo
 import ./base.bend as LA
-
 
 def unw.same_blob(x: Nat, y: Nat, q: Bool, e: {Nat.is_eq(x, y) == q : Bool}) -> {U.seen.of(U.fix.changed(Some{x}, Bool.not(q))) == Undo.sp_seen_of(Undo.sp_nat_eq(x, y)) : U.Seen}:
   match q:

@@ -1,23 +1,3 @@
-# ffi_worker: the entry of the compiled Bend core for the "main + worker"
-# session shape (bend/worker.bend): the pause of the worker tree and the
-# forward pick. A plain call: Rust (crates/eukhe-bend/src/rules/worker.rs)
-# keeps the pause state in a durable doc and sends it with each event.
-#
-# Wire (crates/eukhe-bend/WIRE.md):
-#   Mode     = tag 0 Run | 1 Paused
-#   St       = a record (mode: Mode, parked: Maybe<Nat>, kept: List<Nat>,
-#              inflight: Nat)
-#   Ev       = tag 0 Pause | 1 Resume | 2 Gate (kind: Nat, id: Nat)
-#              | 3 Done | 4 Msg (id: Nat, wakes: Bool) | 5 End
-#   Msg      = a record (seq: Nat, text: String)
-#   request  = tag 0 Step (st: St, ev: Ev)
-#              | 1 Forward (cursor: Nat, msgs: List<Msg>, note: Maybe<String>)
-#   reply    Step: the new St, then Verdict = tag 0 Go | 1 Hold
-#              | 2 Release (List<Nat>) | 3 Kept | 4 Pass | 5 Ack
-#            Forward: a record (cursor: Nat, picked: List<Nat>, body: String)
-# A malformed request, or one with input left over, answers the error
-# form.
-
 import Base
 import ./wire.bend as W
 import ./worker.bend as M
@@ -26,17 +6,11 @@ type Req is Data:
   Step{st: M.St, ev: M.Ev}
   Forward{cursor: Nat, msgs: List<&2, M.UMsg>, note: Maybe<&2, String>}
 
-# Lists of Nats
-# -------------
-
 def put_nats(xs: List<&2, Nat>, rest: String) -> String:
   W.put_list(~Nat, ~W.put_nat, xs, rest)
 
 def get_nats(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
-
-# The pause state
-# ---------------
 
 def put_mode(m: M.Mode, rest: String) -> String:
   match m:
@@ -133,9 +107,6 @@ def get_st.mode(d: W.Dec<M.Mode>) -> W.Dec<M.St>:
 def get_st(s: String) -> W.Dec<M.St>:
   get_st.mode(get_mode(s))
 
-# Events
-# ------
-
 def get_ev.gate.id(g: Nat, d: W.Dec<Nat>) -> W.Dec<M.Ev>:
   match d:
     case W.Got{i, s}:
@@ -191,9 +162,6 @@ def get_ev.go(d: W.Dec<Nat>) -> W.Dec<M.Ev>:
 def get_ev(s: String) -> W.Dec<M.Ev>:
   get_ev.go(W.get_nat(s))
 
-# Messages and the note
-# ---------------------
-
 def get_umsg.text(q: Nat, d: W.Dec<String>) -> W.Dec<M.UMsg>:
   match d:
     case W.Got{t, s}:
@@ -239,9 +207,6 @@ def get_note.go(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
 
 def get_note(s: String) -> W.Dec<Maybe<&2, String>>:
   get_note.go(W.get_nat(s))
-
-# The request
-# -----------
 
 def get_req.ev(x: M.St, d: W.Dec<M.Ev>) -> W.Dec<Req>:
   match d:
@@ -297,9 +262,6 @@ def get_req.go(d: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_verdict(v: M.Verdict, rest: String) -> String:
   match v:
     case M.Go{}:
@@ -319,9 +281,6 @@ def put_pick(x: M.Pick, rest: String) -> String:
   match x:
     case M.Pick{c, ps, b}:
       W.put_nat(c, put_nats(ps, W.put_str(b, rest)))
-
-# The entry
-# ---------
 
 def ffi.stepped(r: M.St & M.Verdict) -> String:
   (x, v) = r
@@ -348,6 +307,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("worker: malformed request")
 
-# a pause step or a forward pick in, the model's answer out
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

@@ -4,19 +4,13 @@ use eukhe_desktop::ImageCaps;
 use eukhe_tokens::{resolve_image_tokenization, AutoLevel, ImageTokenization, ModelRef};
 use eukhe_types::pi_ai::{Modality, Model};
 
-/// The longest side of any screenshot: the `read` tool's image limit, so
-/// one screenshot costs what one attached image does.
 const CEILING: u32 = 1568;
 
-/// Pixels per visual token of each patch tokenizer.
 const ANTHROPIC_PATCH_PIXELS: u64 = 28 * 28;
 const OPENAI_PATCH_PIXELS: u64 = 32 * 32;
 
-/// Whether and how large a screenshot the model gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Vision {
-  /// Scaled into `caps`; a PNG whose base64 is longer than `max_base64`
-  /// is not attached.
   Sees {
     caps: ImageCaps,
     max_base64: Option<u64>,
@@ -24,12 +18,9 @@ pub(super) enum Vision {
   Blind(Blind),
 }
 
-/// Why the model gets no screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Blind {
-  /// The model does not take images (or is unknown).
   TextOnly,
-  /// `images.blockImages` is on.
   Blocked,
 }
 
@@ -42,14 +33,12 @@ impl Blind {
   }
 }
 
-/// Whether images reach the model at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Images {
   Allowed,
   Blocked,
 }
 
-/// What `model` sees of a window.
 pub(super) fn vision(model: Option<&Model>, images: Images) -> Vision {
   match (model, images) {
     (_, Images::Blocked) => Vision::Blind(Blind::Blocked),
@@ -66,12 +55,10 @@ pub(super) fn vision(model: Option<&Model>, images: Images) -> Vision {
   }
 }
 
-/// The base64 length of `bytes` bytes.
 pub(super) fn base64_len(bytes: usize) -> u64 {
   u64::try_from(bytes.div_ceil(3)).map_or(u64::MAX, |groups| groups.saturating_mul(4))
 }
 
-/// The longest edge and the pixel area the model's provider keeps as is.
 fn native(model: &Model) -> (u32, Option<u64>) {
   let rule = resolve_image_tokenization(ModelRef {
     id: &model.id,
@@ -93,7 +80,6 @@ fn native(model: &Model) -> (u32, Option<u64>) {
       auto,
       ..
     }) => {
-      // No `detail` is sent: the provider sizes like `auto`.
       let level = match auto {
         AutoLevel::High => high,
         AutoLevel::Original => original,
@@ -118,8 +104,6 @@ fn native(model: &Model) -> (u32, Option<u64>) {
   }
 }
 
-/// The 16:10 box of `area` pixels: any image that fits it has at most
-/// that area.
 fn area_box(area: u64) -> (u64, u64) {
   ((area * 16 / 10).isqrt(), (area * 10 / 16).isqrt())
 }
@@ -131,8 +115,6 @@ fn nonzero(pixels: u64) -> NonZeroU32 {
     .unwrap_or(NonZeroU32::MIN)
 }
 
-/// The screenshot frame of `model`: its provider's native edge and area,
-/// at most [`CEILING`], within the model's resize limits.
 fn caps(model: &Model) -> ImageCaps {
   let (edge, area) = native(model);
   let edge = u64::from(edge.min(CEILING));
@@ -208,10 +190,6 @@ mod tests {
     }
   }
 
-  /// A Claude screenshot fits the area Claude keeps unscaled (1,568
-  /// tokens of 28px patches); an unknown vision model gets the read
-  /// ceiling; the model's own resize limits lower either; a model
-  /// without vision, or blocked images, gets none.
   #[test]
   fn the_screenshot_fits_what_the_provider_keeps() {
     let claude = model("anthropic-messages", "claude-sonnet-4-5", true, None);

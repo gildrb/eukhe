@@ -44,7 +44,6 @@ pub(crate) fn describe_failure(result: &ExecuteResult) -> String {
 }
 
 impl ReplKernelManager {
-  /// Queue one protocol request (execute or state op) behind every other request.
   #[allow(clippy::too_many_lines)]
   pub(crate) async fn enqueue_request(
     &self,
@@ -73,8 +72,6 @@ impl ReplKernelManager {
         .ensure_kernel_rebootstrapped(opts.signal.as_ref())
         .await?;
     }
-    // Aborted while waiting on the re-bootstrap: settle now instead of
-    // parking on the queue slot behind the still-running bootstrap.
     if !AbortSignal::is_active(opts.signal.as_ref()) {
       return Ok(InternalExecuteResult::aborted(started));
     }
@@ -82,8 +79,6 @@ impl ReplKernelManager {
       return Err(anyhow!("Kernel is shutting down"));
     }
 
-    // A queued caller owns no cell yet: cancelling its admission must not
-    // install an interrupt watcher against the current slot owner.
     let queue_guard = match opts.signal.as_ref() {
       None => self.inner.execution_queue.lock().await,
       Some(signal) => tokio::select! {
@@ -103,7 +98,6 @@ impl ReplKernelManager {
       return Err(anyhow!("Kernel has been shut down"));
     }
 
-    // Bound the execution with an out-of-band abort (interrupt + grace).
     let timeout_signal = execution_timeout_ms.map(|ms| {
       let signal = AbortSignal::new();
       let timer_signal = signal.clone();
@@ -168,8 +162,6 @@ impl ReplKernelManager {
       g.active_execution = Some(Arc::clone(&execution));
     }
 
-    // Abort watcher: interrupts the kernel out-of-band, then kills it
-    // after the grace window if the runtime did not settle the cell.
     if let Some(signal) = execution.opts.signal.clone() {
       let inner = Arc::downgrade(&self.inner);
       let weak_exec = Arc::downgrade(&execution);
@@ -229,13 +221,10 @@ impl ReplKernelManager {
             reply.await
         }
         settled = &mut reply => {
-            // Only a killed request can skip the write. The dead kernel
-            // never reads the rest; free the blocked writer's stdin lock.
             if matches!(&settled, Ok(result) if result.result.status == ExecuteStatus::Killed) {
                 send_task.abort();
                 return settled;
             }
-            // A failed write outranks even an already-settled live cell.
             write_result(send_task.await).and(settled)
         }
     }
@@ -721,8 +710,6 @@ mod tests {
       .start(KernelStartOptions::default())
       .await
       .expect("ready handshake");
-    // Larger than the stdin pipe: the request writer holds its mutex while
-    // waiting for this non-reader, so the interrupt write cannot acquire it.
     let code = "x".repeat(1024 * 1024);
     let result = tokio::time::timeout(
       Duration::from_secs(4),

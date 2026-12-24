@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW admission_inert_ops
-#
-# PROOF: per op: an admit and new limits always apply; a poll, release
-# or leave of a ticket it does not apply to (or of no ticket) takes the
-# arm of the model that keeps the state (pio.col, pio.rel, pio.lea).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

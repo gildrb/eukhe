@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW task_life_join_may_run
-#
-# PROOF: by induction on the live flags, the join's "no live flag set"
-# (not any) is "no flag counted" (tlj.any_count); every mark list the
-# join builds (keep_all, abort_others) has one mark per live flag
-# (tlj.len_keep, tlj.len_ao, by induction).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp

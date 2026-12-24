@@ -9,12 +9,8 @@ use eukhe_types::daemon::timing::WORKER_SUPERVISOR_CHECK_MS;
 use crate::work_gate::{orphan_decision, orphan_exit, OrphanExit};
 use crate::worker::{lock_core, Worker, WORKER_SUPERVISOR_LOST_EXIT_MS_ENV};
 
-/// Bounded probe: a supervisor socket that answers slower than this counts
-/// as unreachable for the window bookkeeping.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The supervisor-lost exit window (TS `workerSupervisorLostExitMs`): the
-/// env override when it is a finite non-negative number, else the default.
 fn lost_exit_ms() -> u64 {
   lost_exit_ms_from(
     std::env::var(WORKER_SUPERVISOR_LOST_EXIT_MS_ENV)
@@ -23,7 +19,6 @@ fn lost_exit_ms() -> u64 {
   )
 }
 
-/// The TS parse contract: `Number(raw)` kept only when finite and >= 0.
 fn lost_exit_ms_from(raw: Option<&str>) -> u64 {
   raw
     .and_then(|raw| raw.parse::<f64>().ok())
@@ -34,30 +29,16 @@ fn lost_exit_ms_from(raw: Option<&str>) -> u64 {
     )
 }
 
-/// Whether the supervisor socket accepts connections (TS
-/// `canConnectToSupervisor`): a connect that lands at all proves a live
-/// supervisor owns the socket.
 async fn supervisor_reachable(socket: &Path) -> bool {
   crate::socket::can_connect(socket, CONNECT_TIMEOUT).await
 }
 
-/// Start the orphan-exit monitor for `worker`. The monitor runs for the
-/// whole life of the worker process.
 pub(crate) fn start(worker: Arc<Worker>) {
   tokio::spawn(async move {
     monitor(worker).await;
   });
 }
 
-/// The availability-check loop. A shutdown in flight or a live
-/// authenticated supervisor connection disarms the monitor, a reachable
-/// socket resets the absence timer, and a socket that stays unreachable
-/// exits the worker when the orphan decision says so: once the whole
-/// window passed with no session work in flight, or, when work is in
-/// flight, once a second window passed too (the laws
-/// `orphan_idle_exit_due` and `orphan_work_exit_due`). The cap keeps the
-/// exit bounded: work that cannot settle without a supervisor would
-/// otherwise keep the worker alive forever.
 async fn monitor(worker: Arc<Worker>) {
   let window_ms = Some(lost_exit_ms()).filter(|window| *window <= NAT_MAX);
   let check = Duration::from_millis(WORKER_SUPERVISOR_CHECK_MS);
@@ -103,17 +84,13 @@ async fn monitor(worker: Arc<Worker>) {
   }
 }
 
-/// Why a worker gives its work to the next supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HandoverCause {
-  /// The supervisor is lost (the orphan exit).
   Orphaned,
-  /// A supervisor replacement asked for the work.
   Replaced,
 }
 
 impl HandoverCause {
-  /// The recovery journal's operation of the handover record.
   fn operation(self) -> &'static str {
     match self {
       Self::Orphaned => "orphaned",
@@ -122,17 +99,7 @@ impl HandoverCause {
   }
 }
 
-/// Give the session's work to the next supervisor: record the session
-/// busy (the revival evidence), close the listener, and remove the
-/// worker's own socket file. This does not abort the run and does not
-/// close the session: the storage commits are already durable, and the
-/// next supervisor's revival resumes the run. The caller must close the
-/// admission (`shutdown_requested`) first, and ends the process after.
-///
 /// # Errors
-///
-/// The busy evidence could not be persisted; the listener and session
-/// stay open and the caller must refuse the exit.
 pub(crate) async fn hand_over(worker: &Worker, cause: HandoverCause) -> anyhow::Result<()> {
   worker.record_recovery(true, cause.operation())?;
   worker.close_listener_then_cleanup_socket().await;
@@ -156,17 +123,6 @@ async fn execute_orphan_exit(worker: &Worker, exit: OrphanExit) -> anyhow::Resul
   Ok(())
 }
 
-/// The checked orphan exit: close the admission under the session lock,
-/// choose the exit from the session's whole work ([`Worker::session_work`]:
-/// a background job, an unsettled child or workflow run, a queued inbox
-/// input count too), then run it. [`OrphanExit::Close`] records the
-/// session idle and closes it (nothing to abort; this also disposes its
-/// kernel, because the process exit runs no destructors);
-/// [`OrphanExit::Handover`] runs [`hand_over`]. Both close the listener
-/// first and then remove only the worker's own socket file, so a
-/// successor's live socket at the same path stays. A recovery-record
-/// failure reopens the admission and returns the error so the caller
-/// refuses to exit.
 pub(crate) async fn try_leave_orphaned(worker: &Worker) -> anyhow::Result<OrphanExit> {
   let exit = begin_orphan_exit(worker).await;
   if let Err(error) = execute_orphan_exit(worker, exit).await {
@@ -180,9 +136,6 @@ pub(crate) async fn try_leave_orphaned(worker: &Worker) -> anyhow::Result<Orphan
 mod tests {
   use super::*;
 
-  /// The window parse is the TS `workerSupervisorLostExitMs` contract:
-  /// any finite non-negative number wins, everything else (absent,
-  /// garbage, negative, NaN) falls back to the default.
   #[test]
   fn lost_exit_window_parses_the_ts_contract() {
     let parsed = [
@@ -202,9 +155,6 @@ mod tests {
     );
   }
 
-  /// The Rust codec of the orphan call: the work's tag, the window's
-  /// `Maybe`, the reply's flag and exit tag reach the compiled model and
-  /// come back (the laws pin the decision itself).
   #[test]
   fn the_orphan_decision_crosses_the_core() {
     use crate::work_gate::Work;

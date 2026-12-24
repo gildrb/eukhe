@@ -295,8 +295,6 @@ async fn wait_for_refresh_token(credentials: &InMemoryCredentialStore, expected:
   panic!("refresh token {expected} was never persisted");
 }
 
-// Radius bug report 01a10855-43d8-7447-a710-2acf5ee0b2ee:
-// refresh_token_invalidated after a cancelled refresh.
 #[tokio::test]
 async fn persists_an_oauth_refresh_that_started_before_the_request_was_cancelled() {
   let credentials = Arc::new(InMemoryCredentialStore::new());
@@ -313,8 +311,6 @@ async fn persists_an_oauth_refresh_that_started_before_the_request_was_cancelled
       api_key: None,
       oauth: Some(
         TestOAuth::with_refresh(move |credential| {
-          // The provider has rotated old-refresh by the time the
-          // request is cancelled.
           aborter.abort(None);
           async move {
             Ok(OAuthCredential {
@@ -365,7 +361,6 @@ async fn resolves_auth_stored_credential_owns_the_provider_ambient_only_when_not
   }));
   let model = test_model("p1", "model-a");
 
-  // model and provider-id overloads resolve the same provider-scoped auth
   let none = AuthResolutionOverrides::default;
   assert_eq!(
     api_key_of(
@@ -396,7 +391,6 @@ async fn resolves_auth_stored_credential_owns_the_provider_ambient_only_when_not
     Some("explicit-key")
   );
 
-  // stored oauth credential (persisted via the single write path): beats ambient env
   store(
     credentials.as_ref(),
     "p1",
@@ -411,7 +405,6 @@ async fn resolves_auth_stored_credential_owns_the_provider_ambient_only_when_not
   assert_eq!(resolution.auth.api_key.as_deref(), Some("oauth-token"));
   assert_eq!(resolution.source.as_deref(), Some("OAuth"));
 
-  // stored api-key credential resolves through apiKey auth, beats env
   store(credentials.as_ref(), "p1", api_key("stored-key")).await;
   let api_key_resolution = models
     .get_auth("p1", none())
@@ -579,7 +572,6 @@ async fn a_stored_credential_without_a_matching_handler_blocks_ambient_fallback(
     credentials: Some(credentials.clone()),
     ..CreateModelsOptions::default()
   });
-  // provider has only apiKey auth, but an oauth credential is stored (stale config)
   models.set_provider(test_provider(TestProvider {
     id: "p1".into(),
     auth: Some(ProviderAuth {
@@ -683,10 +675,6 @@ async fn refreshes_oauth_credentials_with_less_than_five_minutes_remaining() {
   assert_eq!(refreshes.load(Ordering::SeqCst), 1);
 }
 
-/// Regression (stuck.md cause 6): a stored OAuth token the provider
-/// rejects with a 401 while its local expiry still calls it valid is
-/// refreshed once and the request re-issued. Without the re-auth only the
-/// expiry triggers a refresh, so every request failed the same way.
 #[tokio::test]
 async fn a_provider_401_refreshes_the_stored_oauth_token_and_reissues_once() {
   let credentials = Arc::new(InMemoryCredentialStore::new());
@@ -729,7 +717,6 @@ async fn a_provider_401_refreshes_the_stored_oauth_token_and_reissues_once() {
     stream
   });
   models.set_provider(provider);
-  // Locally valid for an hour: only the provider's 401 says otherwise.
   store(
     credentials.as_ref(),
     "p1",
@@ -894,7 +881,6 @@ async fn rejects_with_code_oauth_when_refresh_fails_preserving_the_stored_creden
     .await
     .expect_err("oauth");
   assert_eq!(code(&error), ModelsErrorCode::Oauth);
-  // credential preserved for retry / re-login
   let Some(Credential::OAuth(stored)) = credentials
     .read("p1", AuthOperationOptions::default())
     .await
@@ -944,7 +930,6 @@ async fn serializes_concurrent_oauth_refreshes_through_store_modify_no_double_re
   assert_eq!(api_key_of(b.expect("b")).as_deref(), Some("new-1"));
 }
 
-/// Counts `modify` calls of an in-memory store.
 struct CountingStore {
   base: InMemoryCredentialStore,
   modifies: Arc<AtomicUsize>,
@@ -1016,7 +1001,6 @@ async fn valid_oauth_tokens_resolve_without_touching_modify() {
   assert_eq!(modifies.load(Ordering::SeqCst), 0);
 }
 
-/// A store whose reads or modifications fail.
 struct FailingStore {
   stored: Option<Credential>,
   fail_read: bool,
@@ -1065,7 +1049,6 @@ impl CredentialStore for FailingStore {
 
 #[tokio::test]
 async fn wraps_credential_store_failures_in_models_error() {
-  // read failure
   let models = create_models(CreateModelsOptions {
     credentials: Some(Arc::new(FailingStore {
       stored: None,
@@ -1087,7 +1070,6 @@ async fn wraps_credential_store_failures_in_models_error() {
     .expect_err("auth");
   assert_eq!(code(&error), ModelsErrorCode::Auth);
 
-  // modify failure during refresh
   let oauth_models = create_models(CreateModelsOptions {
     credentials: Some(Arc::new(FailingStore {
       stored: Some(oauth("old", "r", 0.0)),
@@ -1284,7 +1266,6 @@ async fn merges_resolved_auth_into_stream_options_explicit_options_win_per_field
   );
   assert_eq!(calls[0].model.base_url, "https://auth.test/v1");
 
-  // without explicit options, resolved auth applies
   let result2 = models
     .complete_simple(&model, context(), SimpleStreamOptions::default().into())
     .await;
@@ -1377,5 +1358,4 @@ async fn adds_model_headers_only_for_model_auth_and_transforms_assembled_headers
       ("x-transformed", "yes"),
     ]))
   );
-  // `transformHeaders` never reaches the provider: the provider options type has no such field.
 }

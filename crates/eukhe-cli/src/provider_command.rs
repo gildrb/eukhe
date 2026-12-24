@@ -7,15 +7,12 @@ use crate::list_models::format_token_count;
 use crate::public_command::{parse_subcommand, run_parsed, ArgumentError};
 use crate::table::{format_pad_end_table, pad_end};
 
-/// Which providers `caps` covers.
 #[derive(Debug, PartialEq, Eq)]
 enum Selection {
-  /// Every provider with chat models.
   Every,
   Named(String),
 }
 
-/// The parsed `eukhe provider` invocation.
 #[derive(Debug, PartialEq, Eq)]
 enum ProviderCommand {
   Caps {
@@ -29,20 +26,16 @@ enum ProviderCommand {
   Accounts {
     output: Format,
   },
-  /// Remove one stored account: the one `account` names (a place from 1
-  /// or an identity), else the provider's only one.
   Logout {
     provider: String,
     account: Option<String>,
   },
 }
 
-/// A provider id no chat model of the collection names.
 #[derive(Debug, thiserror::Error)]
 #[error("Couldn't find provider {0} in the catalog. The providers with chat models:\n    eukhe provider caps")]
 struct UnknownProvider(String);
 
-/// Parse the subcommand and its flags.
 fn parse_provider_command(args: &[String]) -> Result<ProviderCommand, ArgumentError> {
   let (spec, options) = parse_subcommand("provider", args)?;
   let output = Format::of(options.json);
@@ -57,7 +50,6 @@ fn parse_provider_command(args: &[String]) -> Result<ProviderCommand, ArgumentEr
       output,
     }),
     ("accounts", 0) => Ok(ProviderCommand::Accounts { output }),
-    // An identity may span several words ('a@x.com [org-1]').
     ("logout", 1..) if !options.json => Ok(ProviderCommand::Logout {
       provider: operands.remove(0),
       account: (!operands.is_empty()).then(|| operands.join(" ")),
@@ -66,7 +58,6 @@ fn parse_provider_command(args: &[String]) -> Result<ProviderCommand, ArgumentEr
   }
 }
 
-/// Run the `provider` command; returns the process exit code.
 pub fn run_provider_command(args: &[String]) -> i32 {
   run_parsed(
     "provider",
@@ -91,13 +82,10 @@ pub fn run_provider_command(args: &[String]) -> i32 {
   )
 }
 
-/// The model collection of provider commands and model refresh: models.json's problems
-/// printed, its requests spending from the daemon's budget account.
 pub(crate) fn load_models(agent_dir: &std::path::Path) -> Models {
   let loaded = eukhe_core::durable::create_models(agent_dir);
   crate::config::warn_model_diagnostics(&loaded.diagnostics);
   let models = loaded.models;
-  // No task: any request it sends passes the daemon's budget account.
   eukhe_core::durable::budget::wrap_models_with_budget(
     &models,
     &eukhe_core::durable::budget::BudgetGate::daemon(agent_dir),
@@ -105,7 +93,6 @@ pub(crate) fn load_models(agent_dir: &std::path::Path) -> Models {
   models
 }
 
-/// Run a provider query, with its runtime alive until the report has printed.
 pub(crate) fn with_runtime(run: impl FnOnce(&tokio::runtime::Runtime) -> i32) -> i32 {
   let Ok(runtime) = crate::public_command::current_thread_runtime() else {
     eprintln!("Error: could not start the provider runtime.");
@@ -114,8 +101,6 @@ pub(crate) fn with_runtime(run: impl FnOnce(&tokio::runtime::Runtime) -> i32) ->
   run(&runtime)
 }
 
-/// `provider accounts`: each provider's stored accounts by place and
-/// label, a limit with its local reset time while it lasts.
 fn run_accounts(output: Format) -> i32 {
   let agent_dir = crate::config::get_agent_dir();
   let auth = AuthStorage::create(&agent_dir);
@@ -144,17 +129,13 @@ fn run_accounts(output: Format) -> i32 {
   }
 }
 
-/// `provider logout <provider> [n|identity]`: remove one stored account.
 fn run_logout(provider: &str, account: Option<&str>) -> i32 {
-  // A removal has no cancellation of its own.
   crate::public_command::report_auth_outcome(
     crate::provider_accounts::logout(&crate::config::get_agent_dir(), provider, account),
     None,
   )
 }
 
-/// The capability rows of the selected providers; every provider with
-/// chat models is sorted by provider id. Sends nothing.
 fn capability_rows(
   models: &Models,
   selection: &Selection,
@@ -184,7 +165,6 @@ fn capability_rows(
   }
 }
 
-/// Provider capabilities and model listings both print the rows or the query error.
 fn print_rows<T: serde::Serialize, E: std::fmt::Display>(
   output: Format,
   rows: Result<Vec<T>, E>,
@@ -203,8 +183,6 @@ fn print_rows<T: serde::Serialize, E: std::fmt::Display>(
   }
 }
 
-/// One block per (provider, api, base URL): a header line, then one line
-/// per capability with `<dialect>: <endpoint>` or `unsupported`.
 fn render_capabilities(rows: &[Capabilities]) -> String {
   let width = Capability::ALL
     .iter()
@@ -231,8 +209,6 @@ fn render_capabilities(rows: &[Capabilities]) -> String {
     .join("\n\n")
 }
 
-/// `provider models <provider>`: the provider's own model listing, asked
-/// through its first chat model (catalog order) that has `list_models`.
 fn run_models(models: &Models, provider: &str, output: Format) -> i32 {
   let chat_models = models.get_models(Some(provider));
   if chat_models.is_empty() {
@@ -254,9 +230,6 @@ fn run_models(models: &Models, provider: &str, output: Format) -> i32 {
   })
 }
 
-/// The listing table: `id  name  context  max-out`, `-` for a value the
-/// provider does not give, columns padded to their widest cell, on a
-/// terminal and piped alike.
 fn render_listing(listed: &[ListedModel]) -> String {
   const HEADERS: [&str; 4] = ["id", "name", "context", "max-out"];
   let tokens = |count: Option<u64>| count.map_or_else(|| "-".to_string(), format_token_count);

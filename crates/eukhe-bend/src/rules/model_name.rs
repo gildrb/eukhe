@@ -1,35 +1,20 @@
 use crate::wire::Writer;
 use crate::Entry;
 
-/// One rule over a name. Each rule is stated in plain words; a rule set
-/// holds for a name when one of its rules does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameRule {
-  /// The name holds one of these as a part.
   Contains(Vec<String>),
-  /// The name is one of these.
   Is(Vec<String>),
-  /// The name begins with one of these.
   Starts(Vec<String>),
-  /// The name holds the first, and after it, on the same line (no line
-  /// feed between), the second.
   Then(String, String),
-  /// The name begins with one of `after`, then a run of ASCII digits
-  /// that, after its leading zeros, has two or more digits or one digit
-  /// not below `at_least` (for `at_least` 1-9: a number at least
-  /// `at_least`); with `whole`, the run ends the name or a `-` follows it.
   Number {
     after: Vec<String>,
     at_least: u8,
     whole: bool,
   },
-  /// The part of the name after its last `/` (the whole name when it has
-  /// none) begins with one of these.
   SegmentStarts(Vec<String>),
 }
 
-/// Per group of names (in order), per rule set (in order): whether one
-/// rule of the set holds for one name of the group.
 #[must_use]
 pub fn holds(sets: &[&[NameRule]], groups: &[&[String]]) -> Vec<bool> {
   let mut request = Writer::new();
@@ -85,8 +70,6 @@ fn put_strs(request: &mut Writer, texts: &[String]) {
   });
 }
 
-/// Each text with every maximal run of separators (a Unicode `White_Space`
-/// char, `_`, `.` or `:`) replaced by one `-`.
 #[must_use]
 pub fn dash(texts: &[&str]) -> Vec<String> {
   let mut request = Writer::new();
@@ -105,8 +88,6 @@ mod tests {
     xs.iter().map(|x| (*x).to_owned()).collect()
   }
 
-  /// The verdicts come from the compiled core, group-major: every rule
-  /// kind on a hit and a miss.
   #[test]
   fn the_core_reads_the_name_rules() {
     let sets: [&[NameRule]; 6] = [
@@ -125,10 +106,7 @@ mod tests {
     let miss = strs(&["gpt-5.10.1", "qwen/llama-4-claude"]);
     assert_eq!(
       holds(&sets, &[&hit, &miss]),
-      [
-        true, true, true, false, false, false, //
-        false, false, false, false, false, false,
-      ]
+      [true, true, true, false, false, false, false, false, false, false, false, false,]
     );
     let more = strs(&["vendor/qwq-32b", "gpt-5.010-mini", "gemini-2.5"]);
     assert_eq!(

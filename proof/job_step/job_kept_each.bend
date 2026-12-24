@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_kept_each
-# Induction on both tables at once (same length): "and" regroups; a table
-# against itself: each slot has its own id and flag.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep
@@ -16,7 +12,6 @@ def jk.pred(n: Nat) -> Nat:
     case 1n+p:
       p
 
-# the check of one slot against itself
 def jk.C(+s: Jb.Slot, keep: List<&2, Nat>) -> Bool:
   Bool.or(Bool.not(Jb.elem(keep, Jb.Slot.id(s))), Bool.and(Nat.is_eq(Jb.Slot.id(s), Jb.Slot.id(s)), Jb.b.eq(Jb.Slot.running(s), Jb.Slot.running(s))))
 

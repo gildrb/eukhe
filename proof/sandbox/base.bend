@@ -1,23 +1,5 @@
-# eukhe: lemmas the proofs of area sandbox share
-
 import Base
 import ../../bend/sandbox.bend as Sb
-
-# ---- sandbox ----
-
-# proof_sandbox: the S3 laws of the sandbox model in
-# bend/sandbox.bend: the protocol and the copy-on-write hand-back.
-#
-# The protocol: one host step adds one reply and runs the frame iff it is
-# accepted (`px.ids_add`, `px.ok_add`, `px.len_add`); each law follows by
-# induction on the frames. The hand-back: the lookup of a path k in the new
-# workspace is the merge of k when k is listed, else nothing
-# (`px.read_back`), and k is a conflict iff it is listed and its merge
-# clashes (`px.cl_back`). The merge of one path then decides each law
-# (`px.keep_body`, `px.take_body`, `px.clash_one`, `px.real`).
-
-# Logic
-# -----
 
 def px.BD(b: Bool, t: Type, f: Type) -> Type:
   match b:
@@ -37,9 +19,6 @@ def px.and_false(b: Bool) -> {False{} == Bool.and(b, False{}) : Bool}:
     case False{}:
       {==}
 
-# Numbers
-# -------
-
 def px.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:
     case 0n:
@@ -58,10 +37,6 @@ def px.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, px.eq_true(p, q, h))
 
-# 2. A copy-on-write workspace
-# ----------------------------
-
-# the merge of path k
 def px.mk(+par: List<&2, Sb.Doc>, +base: List<&2, Sb.Doc>, +child: List<&2, Sb.Doc>, +k: Nat) -> Sb.One:
   Sb.merge1(Sb.read(par, k), Sb.read(base, k), Sb.read(child, k))
 
@@ -79,7 +54,6 @@ def px.sel_none(b: Bool) -> {None{} == px.sel(b, None{}) : Maybe<&2, Nat>}:
     case False{}:
       {==}
 
-# a file added at k is what k reads, else what follows
 def px.read_hit(+k: Nat, m: Maybe<&2, Nat>, +W: List<&2, Sb.Doc>, +b: Bool, ih: {px.sel(b, m) == Sb.read(W, k) : Maybe<&2, Nat>}) -> {m == Sb.read(List.append(&2, Sb.Doc, Sb.back.file(k, m), W), k) : Maybe<&2, Nat>}:
   match m:
     case None{}:
@@ -89,7 +63,6 @@ def px.read_hit(+k: Nat, m: Maybe<&2, Nat>, +W: List<&2, Sb.Doc>, +b: Bool, ih: 
       %px.eq_refl(k) : {Some{v} == Sb.read.go(Sb.Doc{k, v} <> W, k, _) : Maybe<&2, Nat>}
       {==}
 
-# a file added at another path is not read
 def px.read_miss(+j: Nat, m: Maybe<&2, Nat>, +W: List<&2, Sb.Doc>, +k: Nat, ne: {Nat.is_eq(j, k) == False{} : Bool}) -> {Sb.read(W, k) == Sb.read(List.append(&2, Sb.Doc, Sb.back.file(j, m), W), k) : Maybe<&2, Nat>}:
   match m:
     case None{}:
@@ -117,7 +90,6 @@ def px.rb_go(+j: Nat, +rest: List<&2, Nat>, +par: List<&2, Sb.Doc>, +base: List<
       %px.read_miss2(j, px.mk(par, base, child, j), Sb.back(rest, par, base, child), k, ec) : {px.sel(Sb.elem(rest, k), Sb.One.body(px.mk(par, base, child, k))) == _ : Maybe<&2, Nat>}
       ih
 
-# the new workspace holds at k the merge of k, if k is listed
 def px.read_back(ks: List<&2, Nat>, +par: List<&2, Sb.Doc>, +base: List<&2, Sb.Doc>, +child: List<&2, Sb.Doc>, +k: Nat) -> {px.sel(Sb.elem(ks, k), Sb.One.body(px.mk(par, base, child, k))) == Sb.read(Sb.Back.ws(Sb.back(ks, par, base, child)), k) : Maybe<&2, Nat>}:
   match ks:
     case Nil{}:
@@ -161,7 +133,6 @@ def px.cb_go(+j: Nat, +rest: List<&2, Nat>, +par: List<&2, Sb.Doc>, +base: List<
       %px.cl_miss(j, px.mk(par, base, child, j), Sb.back(rest, par, base, child), k, ec) : {Bool.and(Sb.elem(rest, k), Sb.One.clash(px.mk(par, base, child, k))) == _ : Bool}
       ih
 
-# k is a conflict iff it is listed and its merge clashes
 def px.cl_back(ks: List<&2, Nat>, +par: List<&2, Sb.Doc>, +base: List<&2, Sb.Doc>, +child: List<&2, Sb.Doc>, +k: Nat) -> {Bool.and(Sb.elem(ks, k), Sb.One.clash(px.mk(par, base, child, k))) == Sb.elem(Sb.Back.clashes(Sb.back(ks, par, base, child)), k) : Bool}:
   match ks:
     case Nil{}:

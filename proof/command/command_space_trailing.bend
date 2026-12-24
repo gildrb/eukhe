@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_space_trailing
-#
-# PROOF of LAW command_space_trailing: the names of a declared path q are
-# spaceless (cmd_wf), so the words of its line and a space are q and one
-# empty word (LSp.sp_words_render), and the words of its line are q
-# (LA.cb_words_render). The walk over q lands on q (the path with its
-# entry), and the empty word after it changes nothing (LSp.sp_walk_gap:
-# step.empty keeps a walk at a path), so both lines finish on the same
-# state.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

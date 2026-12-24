@@ -117,8 +117,6 @@ impl SessionUi {
         .map(|audit| budget_text::audit_line(&audit))
         .map_err(|error| format!("the audit reply does not read: {error}")),
       BudgetResponse::Report => {
-        // `budget` is the report after the command, `null` without a
-        // budget.
         let report = data
           .get("budget")
           .filter(|budget| !budget.is_null())

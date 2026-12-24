@@ -8,14 +8,12 @@ use super::keywords::{self, Items, Members};
 use super::regexp::RegExpCache;
 use super::stack::Stack;
 
-/// A compiled `TypeBox` validator for one schema.
 pub(crate) struct Validator<'s> {
   schema: &'s JsValue,
   regexps: RegExpCache,
 }
 
 impl<'s> Validator<'s> {
-  /// `Compile(schema)`.
   pub(crate) fn compile(schema: &'s JsValue) -> Result<Self, JsError> {
     let validator = Self {
       schema,
@@ -32,13 +30,11 @@ impl<'s> Validator<'s> {
     Ok(validator)
   }
 
-  /// `Validator.Check(value)`.
   pub(crate) fn check(&self, value: &JsValue) -> Result<bool, JsError> {
     let mut engine = Engine::new(self.schema, &self.regexps, Mode::Compiled);
     engine.check_schema(&mut CheckContext::new(), self.schema, value)
   }
 
-  /// Only failed checks run the interpreter. It can report zero errors.
   pub(crate) fn failures(&self, value: &JsValue) -> Result<Option<Vec<SchemaError>>, JsError> {
     if self.check(value)? {
       return Ok(None);
@@ -50,29 +46,23 @@ impl<'s> Validator<'s> {
   }
 }
 
-/// `HasUnevaluated`: any `unevaluatedItems`/`unevaluatedProperties` keyword
-/// anywhere in the document.
 fn has_unevaluated(value: &JsValue) -> bool {
   keywords::unevaluated_items(value).is_some()
     || keywords::unevaluated_properties(value).is_some()
     || keywords::children(value).any(has_unevaluated)
 }
 
-/// The `Build` traversal.
 struct Builder<'v, 's> {
   regexps: &'v RegExpCache,
   stack: Stack<'s>,
   use_unevaluated: bool,
-  /// `CreateFunction` memo: (schema identity, lexical base).
   functions: Vec<(*const JsValue, String)>,
   depth: usize,
 }
 
-/// Nesting limit standing in for V8's call stack during code generation.
 const MAX_BUILD_DEPTH: usize = 512;
 
 impl<'s> Builder<'_, 's> {
-  /// `CreateFunction(stack, context, schema, value)`.
   fn create_function(&mut self, target: RefTarget<'s>) -> Result<(), JsError> {
     let base = self.stack.lexical_base_url()?;
     match target {
@@ -84,13 +74,11 @@ impl<'s> Builder<'_, 's> {
         self.functions.push(key);
         self.build_schema(schema)
       }
-      // Arrays and functions build to `true`.
       RefTarget::Keywordless => Ok(()),
       RefTarget::Primitive(error) => Err(error),
     }
   }
 
-  /// `BuildSchema(stack, context, schema, value)`.
   fn build_schema(&mut self, schema: &'s JsValue) -> Result<(), JsError> {
     self.depth += 1;
     if self.depth > MAX_BUILD_DEPTH {

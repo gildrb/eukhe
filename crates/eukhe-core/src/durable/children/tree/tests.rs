@@ -242,17 +242,13 @@ fn a_split_is_refused_with_its_first_failing_check() {
 fn a_settled_child_returns_what_it_left() {
   let local = root(Lim::Value(1000));
   let (after, _) = local.split(&split(&["src"], &["docs"]), 100).unwrap();
-  // The default hold is two worst requests (200): both halves hold
-  // their limits (400 each), 200 stays free.
   assert_eq!(after.free(), Lim::Value(200));
   let finished = after.settle(
     Slot::Side { dir: Dir::Left },
     200,
     &End::Finished(vec![None, None, Some(1), None]),
   );
-  // The left child spent 200 of its 400: the other 200 come back.
   assert_eq!(finished.free(), Lim::Value(400));
-  // A child the tree already settled stays as it is.
   assert_eq!(
     finished.settle(Slot::Side { dir: Dir::Left }, 300, &End::Cancelled),
     finished

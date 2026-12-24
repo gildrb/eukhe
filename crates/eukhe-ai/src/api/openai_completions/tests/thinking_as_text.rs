@@ -67,7 +67,6 @@ fn build_assistant(content: &JsonValue) -> JsonValue {
   })
 }
 
-/// `normalizeContext(buildContext(assistant))`.
 // Test helpers take literal JSON by value, mirroring the TS call shape.
 #[allow(clippy::needless_pass_by_value)]
 fn build_context(assistant: JsonValue) -> TranscriptContext {

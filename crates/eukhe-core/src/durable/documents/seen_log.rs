@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use eukhe_docs::{SeenJournal, SeenRecord};
 use serde::{Deserialize, Serialize};
 
-/// The journal's file name in the session's storage directory.
 pub(super) const SEEN_LOG_FILE: &str = "seen-lines.jsonl";
 
-/// The journal of one session's storage.
 pub(super) struct SeenLog {
   path: PathBuf,
 }
@@ -20,7 +18,6 @@ impl SeenLog {
   }
 }
 
-/// One line of the journal.
 #[derive(Serialize, Deserialize)]
 struct Line {
   path: String,
@@ -62,8 +59,6 @@ impl SeenJournal for SeenLog {
   }
 
   fn append(&self, record: &SeenRecord) {
-    // A path that is not UTF-8 has no JSON form: its lines stay in
-    // this process.
     let Some(path) = record.path.to_str() else {
       return;
     };
@@ -100,8 +95,6 @@ mod tests {
     }
   }
 
-  /// The records come back in order; a torn line, and the append that
-  /// landed after it, are skipped, and the later records still load.
   #[test]
   fn records_round_trip_and_a_torn_line_loses_only_itself() {
     let dir = tempfile::tempdir().expect("dir");

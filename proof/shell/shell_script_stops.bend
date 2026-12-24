@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shell_script_stops
-#
-# PROOF: by induction on the steps before the refused one: each writes no
-# own path, so it runs and the rest runs as before; the refused step stops
-# the script there.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

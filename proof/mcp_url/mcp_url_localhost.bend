@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_localhost
-#
-# PROOF: `.` is no `[` or `]`, so the host reads as x read then `.localhost` (LT.mt.do_app, LT.mt.dca, LT.mt.tl_app), which ends with `.localhost` whatever x is (LT.mt.rev_app).
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl

@@ -5,7 +5,6 @@ fn kb() -> KeybindingsManager {
   KeybindingsManager::new()
 }
 
-/// The copy path's captured OSC 52 channel (a headless run's sink).
 fn sink() -> crate::clipboard::OscSink {
   crate::clipboard::OscSink::Buffer(Vec::new())
 }
@@ -14,11 +13,8 @@ fn theme() -> Theme {
   Theme::builtin("forge", crate::theme::ColorMode::TrueColor)
 }
 
-/// A screen tall enough for every panel the tests mount.
 const TALL: usize = 500;
 
-/// The rendered rows as text, OSC 8 link wrappers stripped (the URL rows
-/// always carry them; [`raw_frame_text`] keeps them).
 fn frame_text(panel: &mut AuthPanel) -> Vec<String> {
   raw_frame_text(panel)
     .iter()
@@ -34,15 +30,10 @@ fn raw_frame_text(panel: &mut AuthPanel) -> Vec<String> {
     .collect()
 }
 
-/// A paste prompt mounted over a panel with its oneshot pair (TS
-/// `armManualInput`'s muted arm prompt).
 fn mount_paste() -> (AuthPanel, oneshot::Receiver<Option<String>>) {
   mount_paste_tone(PastePromptTone::Muted)
 }
 
-/// A paste prompt with its own tone (TS `showManualInput` renders the
-/// prompt muted, `showPrompt` renders it as the text-coloured section
-/// title).
 fn mount_paste_tone(tone: PastePromptTone) -> (AuthPanel, oneshot::Receiver<Option<String>>) {
   let mut panel = AuthPanel::new("Login to Anthropic");
   let (reply, answer) = oneshot::channel();
@@ -56,8 +47,6 @@ fn mount_paste_tone(tone: PastePromptTone) -> (AuthPanel, oneshot::Receiver<Opti
   (panel, answer)
 }
 
-/// TS `dialog.showProgress`: the first line lands under the section
-/// title.
 #[test]
 fn the_first_progress_line_lands_under_the_section_title() {
   let mut panel = AuthPanel::new("Login to Anthropic");
@@ -75,8 +64,6 @@ fn the_first_progress_line_lands_under_the_section_title() {
     .any(|row| row.contains("Checking existing credentials...")));
 }
 
-/// TS `dialog.showAuth`: the URL renders with its instructions (the
-/// default browser line without them), and the paste field unmounts.
 #[test]
 fn the_auth_url_block_replaces_the_content() {
   let mut panel = AuthPanel::new("Login to Linear");
@@ -115,16 +102,9 @@ fn the_auth_url_block_replaces_the_content() {
   );
 }
 
-/// The paste prompt renders the TS prompt row, the plain `> ` field
-/// with the "Paste value" placeholder, and the auth-actions row;
-/// Enter submits the trimmed value through the oneshot. TS
-/// `addInputField`: a blank row rides between the field and the
-/// actions.
 #[test]
 fn the_paste_prompt_submits_the_typed_value() {
   let (mut panel, mut answer) = mount_paste();
-  // The mounted field shows its placeholder while empty, the prompt
-  // row above it, and the actions row below.
   let rows = frame_text(&mut panel);
   assert!(rows
     .iter()
@@ -159,8 +139,6 @@ fn the_paste_prompt_submits_the_typed_value() {
   assert_eq!(answer.try_recv(), Ok(Some("sk-live".to_string())));
 }
 
-/// Esc on the paste prompt cancels the flow (`None`), TS the dialog
-/// cancel.
 #[test]
 fn escape_on_the_paste_prompt_cancels_the_flow() {
   let (mut panel, mut answer) = mount_paste();
@@ -168,10 +146,6 @@ fn escape_on_the_paste_prompt_cancels_the_flow() {
   assert_eq!(answer.try_recv(), Ok(None));
 }
 
-/// TS the token paste panel: an empty submit keeps the field mounted
-/// and shows the notice; the submit that follows still works. The
-/// login dialog's visible field waits silently instead (TS
-/// `armManualInput`'s `while (!value)` loop never shows a notice).
 #[test]
 fn an_empty_paste_submit_shows_the_notice_only_on_the_token_panel() {
   let mut panel = AuthPanel::new("Connect GitHub");
@@ -193,8 +167,6 @@ fn an_empty_paste_submit_shows_the_notice_only_on_the_token_panel() {
   panel.handle_key("enter", &kb(), &mut sink());
   assert_eq!(answer.try_recv(), Ok(Some("k".to_string())));
 
-  // The login dialog's visible field: an empty submit mounts no
-  // notice (the arm loop re-reads the field, TS keeps waiting).
   let (mut panel, mut answer) = mount_paste();
   panel.handle_key("enter", &kb(), &mut sink());
   let rows = frame_text(&mut panel);
@@ -207,15 +179,8 @@ fn an_empty_paste_submit_shows_the_notice_only_on_the_token_panel() {
   assert!(answer.try_recv().is_err(), "nothing answered");
 }
 
-/// The cancel keys run through the effective binding (TS
-/// `LoginDialogComponent.handleInput`): the stock bindings cancel on
-/// ctrl+c (the binding's second default key), and an override that
-/// empties the binding takes ctrl+c with it -- the panel never
-/// cancels on a key its binding does not name, so the derived hint
-/// stays truthful.
 #[test]
 fn cancel_runs_through_the_effective_binding() {
-  // The stock bindings: ctrl+c is tui.select.cancel's second key.
   let (mut panel, mut answer) = mount_paste();
   panel.handle_key("ctrl+c", &kb(), &mut sink());
   assert_eq!(
@@ -223,8 +188,6 @@ fn cancel_runs_through_the_effective_binding() {
     Ok(None),
     "ctrl+c cancels through the stock binding"
   );
-  // An emptied cancel binding drops ctrl+c with it: the input
-  // stays mounted, waiting.
   let mut cfg = crate::keybindings::KeybindingsConfig::new();
   cfg.insert("tui.select.cancel".to_string(), Vec::new());
   let kb = KeybindingsManager::with_user_bindings(&cfg);
@@ -234,7 +197,6 @@ fn cancel_runs_through_the_effective_binding() {
     answer.try_recv().is_err(),
     "an emptied cancel binding takes ctrl+c with it"
   );
-  // A rebound cancel binding moves the cancel key.
   let mut cfg = crate::keybindings::KeybindingsConfig::new();
   cfg.insert("tui.select.cancel".to_string(), vec!["ctrl+q".to_string()]);
   let kb = KeybindingsManager::with_user_bindings(&cfg);
@@ -245,9 +207,6 @@ fn cancel_runs_through_the_effective_binding() {
   assert_eq!(answer.try_recv(), Ok(None), "the rebound key cancels");
 }
 
-/// TS `OAuthPrompt.allowEmpty`: a prompt that allows the blank entry
-/// submits it as a valid answer (the Copilot domain prompt's
-/// "blank for github.com"), without the notice.
 #[test]
 fn an_allow_empty_paste_prompt_submits_the_blank_answer() {
   let mut panel = AuthPanel::new("Login to GitHub Copilot");
@@ -270,8 +229,6 @@ fn an_allow_empty_paste_prompt_submits_the_blank_answer() {
   );
 }
 
-/// TS `McpTokenPastePanelComponent`: a masked field renders bullets,
-/// never the secret.
 #[test]
 fn the_masked_field_renders_bullets_never_the_secret() {
   let mut panel = AuthPanel::new("Connect GitHub");
@@ -294,9 +251,6 @@ fn the_masked_field_renders_bullets_never_the_secret() {
   assert!(joined.contains("***"), "bullets render");
 }
 
-/// A request with no mounted panel is not an error path for the
-/// handle: the dropped reply cancels the flow (the old terminal
-/// input's EOF contract).
 #[tokio::test]
 async fn a_dropped_prompt_reply_cancels_the_flow() {
   let (tx, rx) = mpsc::unbounded_channel();
@@ -310,8 +264,6 @@ async fn a_dropped_prompt_reply_cancels_the_flow() {
   );
 }
 
-/// A paste payload lands in the mounted field (never the hidden
-/// editor): the pasted value submits through the oneshot.
 #[test]
 fn a_paste_payload_lands_in_the_mounted_field() {
   let (mut panel, mut answer) = mount_paste();
@@ -320,10 +272,6 @@ fn a_paste_payload_lands_in_the_mounted_field() {
   assert_eq!(answer.try_recv(), Ok(Some("sk-pasted-key".to_string())));
 }
 
-/// Provider-supplied text can never execute terminal control
-/// operations: the panel scrubs control characters out of the title,
-/// the URL block, the instructions, and the paste prompt (the URL is
-/// additionally single-line for the OSC 8 wrap).
 #[test]
 fn provider_text_is_scrubbed_never_a_terminal_sequence() {
   let mut panel = AuthPanel::new("Login to \u{1b}]8;;https://evil.example\u{7}Evil");
@@ -343,8 +291,6 @@ fn provider_text_is_scrubbed_never_a_terminal_sequence() {
     !joined.contains("\u{1b}[2J"),
     "the clear never renders: {joined:?}"
   );
-  // The only escapes are the panel's own link to the scrubbed URL
-  // (every control character a space).
   let scrubbed = "https://a.example/ ]8;;https://evil.example link \\ ]8;; \\";
   let unlinked = joined
     .replace(&crate::hyperlinks::osc8_open(scrubbed), "")
@@ -352,8 +298,6 @@ fn provider_text_is_scrubbed_never_a_terminal_sequence() {
   assert!(!unlinked.contains('\u{1b}'), "{joined:?}");
 }
 
-/// The OSC 8 link carries the URL as its own display text (an empty
-/// link region would paint an empty row on hyperlink terminals).
 #[test]
 fn the_auth_url_link_carries_the_url_as_display_text() {
   let mut panel = AuthPanel::new("Login to Linear");
@@ -366,10 +310,6 @@ fn the_auth_url_link_carries_the_url_as_display_text() {
   assert!(linked.contains("https://fixture.example/authorize"));
 }
 
-/// The session surface's panel chrome is TS `MenuPanel` inline: the
-/// borderMuted rule, the muted one-space title -- and NO bottom rule,
-/// NO leading blank (the content's own `startContent` blank opens
-/// the body).
 #[test]
 fn the_session_chrome_is_the_ts_inline_panel() {
   let mut panel = AuthPanel::new("Login to Anthropic");
@@ -391,16 +331,12 @@ fn the_session_chrome_is_the_ts_inline_panel() {
     !rows.iter().any(|row| row == " Login to Anthropic  "),
     "no 2-space raw title rides the panel"
   );
-  // No bottom rule: the last row is the content's.
   assert!(
     !rows.last().is_some_and(|row| row.chars().all(|c| c == '-')),
     "the inline panel closes on its content: {rows:?}"
   );
 }
 
-/// TS `showAuth`'s frame under the chrome: the startContent blank, the
-/// text-coloured URL, the section spacer, the muted default browser
-/// line, and the auth-actions row.
 #[test]
 fn the_url_block_renders_under_the_chrome() {
   let mut panel = AuthPanel::new("Login to Linear");
@@ -416,11 +352,6 @@ fn the_url_block_renders_under_the_chrome() {
   );
 }
 
-/// TS `showAuth`'s frame with provider instructions: the URL renders
-/// in the text colour (never the accent), the instructions in the
-/// text colour, and a code-carrying line becomes the verification
-/// code block (the muted label, the bold code, the separating
-/// blank).
 #[test]
 fn the_url_block_renders_the_ts_instruction_frames() {
   let mut panel = AuthPanel::new("Login to Linear");
@@ -444,11 +375,6 @@ fn the_url_block_renders_the_ts_instruction_frames() {
   assert_eq!(rows[code - 2], "", "the blank separates link and code");
 }
 
-/// TS `addInstructions`' regex (`.` stops at line terminators, `$`
-/// anchors the string's end): a multi-line `Code: 4242-9911\nMore
-/// instructions follow.` payload matches no code arm -- the whole
-/// instructions render as provider text, never a verification-code
-/// block over the extra lines.
 #[test]
 fn multi_line_code_instructions_stay_provider_text() {
   assert_eq!(
@@ -477,9 +403,6 @@ fn multi_line_code_instructions_stay_provider_text() {
   );
 }
 
-/// TS `showWaiting` (the Copilot device flow's status): the waiting
-/// line joins below the URL block in the accent colour, above the
-/// actions row, over the section spacer's blank.
 #[test]
 fn the_waiting_line_joins_the_url_block_in_the_accent_colour() {
   let mut panel = AuthPanel::new("Login to GitHub Copilot");
@@ -513,9 +436,6 @@ fn the_waiting_line_joins_the_url_block_in_the_accent_colour() {
   );
 }
 
-/// TS `cancel()` on a URL screen: the actions row advertises the
-/// cancel keys and Esc ends the running login through the flow's
-/// cooperative cancel signal (never a dead hint).
 #[test]
 fn escape_on_a_url_screen_marks_the_flow_cancelled() {
   let mut panel = AuthPanel::new("Login to Linear");
@@ -534,9 +454,6 @@ fn escape_on_a_url_screen_marks_the_flow_cancelled() {
   );
 }
 
-/// TS `copyAuthUrl`: the copy binding on the mounted URL carries the
-/// clipboard outcome into the actions row; a typed plain key stays
-/// field input while the field is visible (the alt arm copies).
 #[test]
 fn the_copy_binding_copies_the_mounted_url_into_the_actions_row() {
   let mut panel = AuthPanel::new("Login to Linear");
@@ -549,8 +466,6 @@ fn the_copy_binding_copies_the_mounted_url_into_the_actions_row() {
       || row.contains("Failed to copy sign-in link")),
     "the copy outcome rides the actions row: {rows:?}"
   );
-  // Without a mounted URL the copy binding does nothing: the plain
-  // `c` lands in the paste field as input (the URL guard holds).
   let (mut panel, mut _answer) = mount_paste();
   panel.handle_key("c", &kb(), &mut sink());
   let rows = frame_text(&mut panel);
@@ -568,13 +483,8 @@ fn the_copy_binding_copies_the_mounted_url_into_the_actions_row() {
   );
 }
 
-/// A real Anthropic sign-in URL: far wider than any frame.
 const LONG_URL: &str = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A53692%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+user%3Asessions%3Aclaude_code+user%3Amcp_servers+user%3Afile_upload&code_challenge=2ZtUUrbP2cPZ5Qq9Wv0zR0lQe3Wr6Pz2l0qJ7mZz3sY&code_challenge_method=S256&state=lN0oQb8Qy3xI9i0bq3Vw5yN1tHk2cJ8rQ0aZ7eL4sXw";
 
-/// A sign-in URL wider than the frame renders whole as one soft-wrapped
-/// logical line: the inline writer's bytes carry the full URL
-/// contiguously, so the terminal selects, copies, and opens it whole (a
-/// URL cut to the frame width is a broken link on a remote machine).
 #[test]
 fn a_url_wider_than_the_frame_renders_whole_as_one_logical_line() {
   crate::hyperlinks::set_hyperlinks_override(Some(false));
@@ -606,8 +516,6 @@ fn a_url_wider_than_the_frame_renders_whole_as_one_logical_line() {
     shown.contains(LONG_URL),
     "the written rows carry the whole URL: {shown:?}"
   );
-  // The capability gate is off here (as over SSH): the rows still link
-  // the full URL, so a click opens it whole.
   let open = crate::hyperlinks::osc8_open(LONG_URL);
   assert!(
     written.matches(open.as_str()).count() > 1,
@@ -615,10 +523,6 @@ fn a_url_wider_than_the_frame_renders_whole_as_one_logical_line() {
   );
 }
 
-/// Every piece of the wrapped URL links the full URL, with the hyperlink
-/// capability gate on or off (over SSH the gate reads off, and the
-/// terminal's own URL detection cut a clicked sign-in link at the row
-/// end, before `redirect_uri`).
 #[test]
 fn every_wrapped_piece_links_the_full_url() {
   for gate in [Some(true), Some(false)] {
@@ -636,7 +540,6 @@ fn every_wrapped_piece_links_the_full_url() {
   }
 }
 
-/// The copy binding copies the full URL, never the shown width.
 #[test]
 fn the_copy_binding_copies_the_full_url() {
   use base64::Engine;
@@ -654,8 +557,6 @@ fn the_copy_binding_copies_the_full_url() {
   );
 }
 
-/// A pasted redirect URL longer than the field submits whole: the field
-/// scrolls, it never cuts the value.
 #[test]
 fn a_long_pasted_redirect_url_submits_whole() {
   let redirect = format!(
@@ -671,7 +572,6 @@ fn a_long_pasted_redirect_url_submits_whole() {
   assert_eq!(answer.try_recv(), Ok(Some(redirect)));
 }
 
-/// Long instructions wrap at word boundaries instead of being cut.
 #[test]
 fn long_instructions_wrap_whole() {
   let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
@@ -690,9 +590,6 @@ fn long_instructions_wrap_whole() {
   assert_eq!(shown.join(" "), instructions);
 }
 
-/// On a narrow, short screen the panel gives up its spacers, chrome, and
-/// instructions before any URL row: the whole URL, the field, and the
-/// actions stay on screen.
 #[test]
 fn a_narrow_short_screen_keeps_the_url_whole() {
   crate::hyperlinks::set_hyperlinks_override(Some(false));
@@ -725,9 +622,6 @@ fn a_narrow_short_screen_keeps_the_url_whole() {
   );
 }
 
-/// A rejected paste re-prompts in the same panel: the notice replaces
-/// the step chatter, survives the re-mounted field, and clears when the
-/// user submits again.
 #[test]
 fn a_rejection_notice_rides_the_next_paste_field_until_submit() {
   let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");

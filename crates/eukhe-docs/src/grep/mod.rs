@@ -32,222 +32,125 @@ use crate::{
 
 use engine::{FileRead, FileSearcher, RegexOptions};
 
-/// Matches kept across all files; files after the cap are not searched.
 const INTERNAL_TOTAL_CAP: u64 = 2_000;
-/// Wall-clock budget of one search.
 pub(crate) const SEARCH_GREP_TIMEOUT: Duration = Duration::from_secs(30);
-/// Bytes of one shown line kept before a cut; the cut marker follows them.
 const DEFAULT_MAX_COLUMN: usize = 512;
-/// The start of the marker at the end of a cut row:
-/// `…⟨+N bytes⟩`, with N the count of bytes cut.
 pub(crate) const CUT_MARKER: &str = "…⟨+";
 
-/// One `grep` call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrepRequest {
-  /// Regex (Rust syntax). A literal newline or a `\n` escape enables
-  /// cross-line matching. An invalid regex is repaired or searched literally.
   pub pattern: String,
-  /// Files, directories, or globs relative to the working directory,
-  /// separated by `;`. Empty searches `.`. A file or directory may carry a
-  /// line selector (`src/a.rs:50-100`, `src/a.rs:5-8,12`) that restricts
-  /// matches and context to those lines.
   pub path: String,
-  /// Extra file glob for directory roots; a bare name glob matches at any
-  /// depth.
   pub glob: Option<String>,
-  /// Match without regard to case.
   pub ignore_case: bool,
-  /// Respect `.gitignore`, `.ignore`, git excludes, and the global gitignore.
   pub gitignore: bool,
-  /// Context lines shown before each match.
   pub context_before: u32,
-  /// Context lines shown after each match.
   pub context_after: u32,
-  /// Matching files to skip; pages a multi-file result.
   pub skip: u64,
-  /// Cap on shown matches, taken round-robin across files.
   pub limit: Option<NonZeroUsize>,
 }
 
-/// A failed `grep`. `Display` is the model-facing message.
 #[derive(Debug, thiserror::Error)]
 pub enum GrepError {
-  /// The pattern was empty or whitespace-only.
   #[error("Pattern must not be empty")]
   EmptyPattern,
-  /// The regex and every repair of it were rejected.
   #[error("Invalid regex: {message}")]
-  InvalidRegex {
-    /// Parser detail without the `regex parse error:` prefix.
-    message: String,
-  },
-  /// The [`SEARCH_GREP_TIMEOUT`] deadline elapsed.
+  InvalidRegex { message: String },
   #[error(
         "Grep timed out after {}s; narrow paths or pattern, or scope with `glob` first",
         SEARCH_GREP_TIMEOUT.as_secs()
     )]
   TimedOut,
-  /// Every target was missing.
   #[error(
         "Path not found: {}; list each target in the semicolon-delimited `path`",
         .paths.join(", ")
     )]
-  AllPathsMissing {
-    /// Missing targets in request order.
-    paths: Vec<String>,
-  },
-  /// A `path` entry carried an unusable line selector.
+  AllPathsMissing { paths: Vec<String> },
   #[error("{message}")]
-  InvalidSelector {
-    /// The model-facing reason.
-    message: String,
-  },
-  /// The host's gate refused a target.
+  InvalidSelector { message: String },
   #[error("Did not search {path}: {reason}")]
   Refused {
-    /// The target as the model wrote it.
     path: String,
-    /// Why the host's gate refused it.
     #[source]
     reason: AccessRefusal,
   },
-  /// The filesystem failed.
   #[error(transparent)]
   Workspace(#[from] std::io::Error),
-  /// A walk filter glob did not compile.
   #[error("invalid glob pattern: {0}")]
   WalkGlob(#[source] globset::Error),
 }
 
-/// One line shown around a match.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextLine {
-  /// One-based line number.
   pub line_number: u32,
-  /// Line text without its line ending (`\n` or `\r\n`).
   pub line: String,
 }
 
-/// One matching line and its context.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrepMatch {
-  /// One-based line number.
   pub line_number: u32,
-  /// Line text without its line ending (`\n` or `\r\n`).
   pub line: String,
-  /// Whether `line` was cut after 512 bytes (it then ends with the cut
-  /// marker `…⟨+N bytes⟩`).
   pub truncated: bool,
-  /// Context before the match, in source order.
   pub context_before: Vec<ContextLine>,
-  /// Context after the match, in source order.
   pub context_after: Vec<ContextLine>,
 }
 
-/// One file of the result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrepFile {
-  /// Path relative to the working directory (absolute outside it), `/`
-  /// separated.
   pub path: String,
-  /// Canonical path: the [`EditStore`] key.
   pub absolute: PathBuf,
-  /// File tag of the searched text; absent for a file over the size limit
-  /// ([`MAX_SNAPSHOT_FILE_BYTES`]) or not UTF-8 (a notice says which).
   pub tag: Option<String>,
-  /// Matches in source order.
   pub matches: Vec<GrepMatch>,
-  /// Every shown row (match and context) of this file, in the order
-  /// [`GrepOutput::render`] shows them.
   pub rows: Vec<Row>,
 }
 
-/// What happened to each file the search reached. The walk entries are
-/// `no_match + shown + paged_out + not_searched + binary + unreadable +
-/// excluded + symlink + walk_error`; a file named by several roots counts
-/// once.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct GrepAccount {
-  /// Searched files without a match.
   pub no_match: u64,
-  /// Matching files shown on this page.
   pub shown: u64,
-  /// Matching files on other pages.
   pub paged_out: u64,
-  /// Files not opened because the total match cap was reached first.
   pub not_searched: u64,
-  /// Searched files over the size limit: only their first bytes were
-  /// searched. They are also in `no_match`, `shown`, or `paged_out`.
   pub partial: u64,
-  /// Files with a NUL byte, not searched.
   pub binary: u64,
-  /// Files that could not be read (no permission, vanished, not a
-  /// regular file).
   pub unreadable: u64,
-  /// `.git` and `node_modules` entries the walk did not enter.
   pub excluded: u64,
-  /// Symbolic links; the walk does not follow them.
   pub symlink: u64,
-  /// Entries the walk could not read.
   pub walk_error: u64,
 }
 
-/// A `grep` result: typed hits, notices, and the model-facing text.
 #[allow(
   clippy::struct_excessive_bools,
   reason = "independent facts of omp's grep payload, each read on its own by callers"
 )]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrepOutput {
-  /// The files of this page.
   pub files: Vec<GrepFile>,
-  /// Matching files found before paging.
   pub total_files: u64,
-  /// Whether the total match cap stopped the search, so `total_files` is
-  /// a lower bound.
   pub total_files_lower_bound: bool,
-  /// Whether the scope can hold several files (a directory, a glob, or
-  /// several roots).
   pub multi_scope: bool,
-  /// Files skipped before this page.
   pub skip: u64,
-  /// Whether more matching files follow this page.
   pub file_limit_reached: bool,
-  /// Whether a file had more matches than it kept (its per-file cap or
-  /// the total cap).
   pub per_file_limit_reached: bool,
-  /// Whether `limit` cut matches.
   pub match_limit_reached: bool,
-  /// What happened to each file the search reached.
   pub account: GrepAccount,
-  /// Pagination, limits, and skipped inputs.
   pub notices: Vec<Notice>,
-  /// Model-facing rows: `[path#TAG]` then `*N:TEXT` (match) and ` N:TEXT`
-  /// (context) for one file; `#`-headed folded directory groups for many.
   pub text: String,
 }
 
 impl GrepOutput {
-  /// The text followed by one `<diag>` line per notice.
   #[must_use]
   pub fn render(&self) -> String {
     crate::notice::with_notices(self.text.clone(), &self.notices)
   }
 }
 
-/// The caps of one search.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GrepLimits {
-  /// Bytes searched of one file; a larger file is searched in part and
-  /// gets no tag.
   pub(crate) max_file_bytes: u64,
-  /// Matches kept across all files.
   pub(crate) total_matches: u64,
 }
 
 impl GrepLimits {
-  /// The limits of the `grep` tool.
   pub(crate) const DEFAULT: Self = Self {
     max_file_bytes: MAX_SNAPSHOT_FILE_BYTES,
     total_matches: INTERNAL_TOTAL_CAP,
@@ -259,20 +162,16 @@ enum Target {
   Directory { path: PathBuf, glob: Option<String> },
 }
 
-/// One resolved root: what to search and the lines a selector kept, empty
-/// for an unrestricted root.
 struct Scoped {
   target: Target,
   ranges: Vec<LineRange>,
 }
 
-/// One file to search, once, with the lines its roots keep (empty: all).
 struct Queued {
   path: PathBuf,
   ranges: Vec<LineRange>,
 }
 
-/// The files the roots reach and the entries the walks did not give.
 #[derive(Default)]
 struct Collected {
   files: Vec<Queued>,
@@ -281,31 +180,24 @@ struct Collected {
   walk_errors: Tally,
 }
 
-/// A matching file before paging.
 struct FileHit {
   path: String,
   absolute: PathBuf,
   matches: Vec<GrepMatch>,
-  /// More matches exist than the file kept.
   cut: Option<Cut>,
 }
 
-/// The matches a cut file had: `found`, a lower bound when `more` is set.
 #[derive(Clone, Copy)]
 struct Cut {
   found: usize,
   more: bool,
 }
 
-/// What the search phase gathered before paging.
 #[derive(Default)]
 struct Searched {
   found: Vec<FileHit>,
-  /// The searched bytes of each file on the requested page, and whether
-  /// that is the whole file.
   kept: HashMap<PathBuf, (Vec<u8>, FileRead)>,
   no_match: u64,
-  /// Files after the total cap, never opened.
   unsearched: u64,
   binary: Tally,
   unreadable: Tally,
@@ -313,7 +205,6 @@ struct Searched {
 }
 
 impl Searched {
-  /// Count a file the walk left out of the matches; `name` names it.
   fn leave(&mut self, left: decide::Left, name: impl FnOnce() -> String) {
     match left {
       decide::Left::NotSearched => self.unsearched += 1,
@@ -323,29 +214,17 @@ impl Searched {
   }
 }
 
-/// One page of matching files.
 struct Page {
   files: Vec<GrepFile>,
   cuts: Vec<Option<Cut>>,
   total_files: u64,
   skip: u64,
-  /// The skip of the next page, when a matching file follows this one.
   next: Option<u64>,
-  /// The skip is past the end of the matching files.
   past: bool,
   match_limit_reached: bool,
 }
 
-/// Search `request.path` under `cwd`, each target after `gate` let the read
-/// (a file) or the search (a directory) of its real path, and render the
-/// result. Shown files are snapshotted from the searched bytes; seen lines
-/// are not recorded (the caller records [`GrepFile::rows`] that reach the
-/// model).
-///
 /// # Errors
-/// [`GrepError`] for an empty pattern, an unusable regex or glob, all targets
-/// missing, a target the gate refused, a filesystem failure, or the
-/// [`SEARCH_GREP_TIMEOUT`] deadline.
 pub(crate) fn grep(
   store: &EditStore,
   cwd: &Path,
@@ -355,11 +234,7 @@ pub(crate) fn grep(
   grep_with(store, cwd, request, gate, GrepLimits::DEFAULT, &|| {})
 }
 
-/// [`grep`] with explicit `limits`; `between` runs once after the search and
-/// before any file is recorded in `store` (tests change files there).
-///
 /// # Errors
-/// As [`grep`].
 #[allow(
   clippy::too_many_lines,
   reason = "one search in order: resolve, search, page, record, render, account"
@@ -505,7 +380,6 @@ pub(crate) fn grep_with(
   })
 }
 
-/// The facts the notices of one result come from.
 struct Noticed<'a> {
   missing_paths: &'a [String],
   collected: &'a Collected,
@@ -517,9 +391,6 @@ struct Noticed<'a> {
   limits: GrepLimits,
 }
 
-/// The notices of a result: skipped inputs, cut files, then paging, then
-/// the match limit. Each class of skipped or cut files gets one notice
-/// with its count and a few examples.
 #[allow(
   clippy::too_many_lines,
   reason = "one notice per class, in the order the model reads them"
@@ -630,9 +501,6 @@ fn notices(facts: &Noticed<'_>) -> Vec<Notice> {
   notices
 }
 
-/// Every file the targets reach, in target order, each once: a file named
-/// by several roots keeps the union of their lines (all lines when one root
-/// has no selector).
 fn collect_files(
   root: &Path,
   targets: &[Scoped],
@@ -677,10 +545,6 @@ fn collect_files(
   Ok(collected)
 }
 
-/// Searches the files in order, each once, as the core's walk decides
-/// ([`decide::Walk`]): whether a file is searched, how many matches it
-/// fetches and keeps, whether it is cut, on the page or searched in part.
-/// The searched bytes of each file on the page are kept for the store.
 fn search_files(
   root: &Path,
   files: &[Queued],
@@ -724,8 +588,6 @@ fn search_files(
         continue;
       }
     };
-    // The searcher drops a UTF-8 BOM itself (BOM sniffing), so row 1
-    // is the same text as read's row 1.
     if buffer.contains(&0) {
       let left = walk.skipped(decide::Skip::Binary);
       searched.leave(left, || shown_path(root, path));
@@ -772,9 +634,6 @@ fn search_files(
   Ok(searched)
 }
 
-/// Peel a line selector off one root: the path to search and its ranges
-/// (omp `parse_root`). `raw` is accepted and ignored; ranges need a single
-/// file or directory, not a glob.
 fn parse_root(original: &str) -> Result<(&str, Vec<LineRange>), GrepError> {
   let split = split_path_and_selector(original);
   let ranges = match parse_selector(split.selector) {
@@ -797,9 +656,6 @@ fn parse_root(original: &str) -> Result<(&str, Vec<LineRange>), GrepError> {
   Ok((split.path, ranges))
 }
 
-/// The requested page of the matching files in search order, as the core
-/// decides it ([`decide::page`]), with the match limit's matches
-/// ([`decide::limit`]).
 fn page_files(found: Vec<FileHit>, request: &GrepRequest, scope: decide::Scope) -> Page {
   let total_files = u64::try_from(found.len()).unwrap_or(u64::MAX);
   let decided = decide::page(scope, found.len());
@@ -827,7 +683,6 @@ fn page_files(found: Vec<FileHit>, request: &GrepRequest, scope: decide::Scope) 
     for (file, keep) in files.iter_mut().zip(&kept) {
       file.matches.truncate(*keep);
     }
-    // A file the limit leaves without a match is not shown.
     let mut shown = kept.iter().map(|keep| *keep > 0);
     cuts.retain(|_| shown.next().unwrap_or(false));
     files.retain(|file| !file.matches.is_empty());
@@ -844,8 +699,6 @@ fn page_files(found: Vec<FileHit>, request: &GrepRequest, scope: decide::Scope) 
   }
 }
 
-/// The `;`-separated roots of `path`; one root when the whole spelling is an
-/// existing path.
 fn split_roots(root: &Path, path: &str) -> Vec<String> {
   let whole = normalize_path_input(path);
   if path.contains(';') && fs::metadata(root.join(whole)).is_ok() {
@@ -864,8 +717,6 @@ fn split_roots(root: &Path, path: &str) -> Vec<String> {
   }
 }
 
-/// An existing file or directory, else the directory before the first glob
-/// segment with the rest as its glob; `None` when neither exists.
 fn resolve_target(root: &Path, input: &str) -> Result<Option<Target>, GrepError> {
   if let Some((literal, metadata)) = search_target(root, input)? {
     let canonical = fs::canonicalize(&literal)?;
@@ -899,7 +750,6 @@ fn resolve_target(root: &Path, input: &str) -> Result<Option<Target>, GrepError>
   }))
 }
 
-/// The model-facing text of `files` and, per file, the rows it shows.
 fn render(files: &[GrepFile], total_files: u64, multi_scope: bool) -> (String, Vec<Vec<Row>>) {
   let mut output = String::new();
   let mut rows = vec![Vec::new(); files.len()];
@@ -954,8 +804,6 @@ fn render(files: &[GrepFile], total_files: u64, multi_scope: bool) -> (String, V
   (output, rows)
 }
 
-/// Counts the lines of a growing text once: the bytes already scanned and
-/// the line breaks found in them.
 #[derive(Default)]
 struct LineCounter {
   scanned: usize,
@@ -963,7 +811,6 @@ struct LineCounter {
 }
 
 impl LineCounter {
-  /// The 0-based index of the line that starts at the end of `output`.
   fn next_line(&mut self, output: &str) -> usize {
     self.breaks += output[self.scanned..].matches('\n').count();
     self.scanned = output.len();
@@ -971,7 +818,6 @@ impl LineCounter {
   }
 }
 
-/// Writes the rows of `file` and returns where each one is.
 fn render_file_matches(
   output: &mut String,
   counter: &mut LineCounter,

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW facts_bedrock_effort_oracle
-#
-# PROOF: at every level but xhigh both read the map's entry with the same
-# default (eo.of); at xhigh a model on the id list keeps the promise, so
-# its map sends 5.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts
@@ -12,7 +6,6 @@ import ../base/nat.bend as LNat
 import ../base/logic/nat.bend as LLogicNat
 import ./base.bend as LA
 
-# the model's effort of an entry is the old rule's, with the level's default d
 def eo.of(+e: Maybe<&2, Maybe<&2, Nat>>, +l: Fx.ELv, +d: Nat, +hd: {Fx.effort.default(l) == d : Nat}) -> {Fx.effort.of(e, l) == Facts.effort_old.mapped(e, d) : Nat}:
   match e:
     case None{}:
@@ -24,7 +17,6 @@ def eo.of(+e: Maybe<&2, Maybe<&2, Nat>>, +l: Fx.ELv, +d: Nat, +hd: {Fx.effort.de
         case Some{v}:
           {==}
 
-# a native-xhigh model whose map keeps the promise sends 5 at xhigh
 def eo.xhigh(+xh: Maybe<&2, Maybe<&2, Nat>>, +ok: {Facts.effort_old.five(xh) == True{} : Bool}) -> {Fx.effort.of(xh, Fx.EXhigh{}) == 5n : Nat}:
   match xh:
     case None{}:
@@ -36,7 +28,6 @@ def eo.xhigh(+xh: Maybe<&2, Maybe<&2, Nat>>, +ok: {Facts.effort_old.five(xh) == 
         case Some{v}:
           LLogicNat.eq_of_is_eq(v, 5n, ok)
 
-# off the id list: the map's entry with the old default at every level
 def eo.off(+m: Fx.EMap, +l: Fx.ELv) -> {Fx.effort(m, l) == Facts.effort_old(False{}, Facts.effort_spec.at(m, l), l) : Nat}:
   match m:
     case Fx.EMap{mi, lo, me, hi, xh, mx}:
@@ -54,8 +45,6 @@ def eo.off(+m: Fx.EMap, +l: Fx.ELv) -> {Fx.effort(m, l) == Facts.effort_old(Fals
         case Fx.EMax{}:
           eo.of(mx, Fx.EMax{}, 4n, {==})
 
-# on the id list: as off it, but 5 at xhigh, which a map that keeps the
-# promise sends
 def eo.on(+m: Fx.EMap, +l: Fx.ELv, +ok: {Facts.effort_old.kept(True{}, m) == True{} : Bool}) -> {Fx.effort(m, l) == Facts.effort_old(True{}, Facts.effort_spec.at(m, l), l) : Nat}:
   match m:
     case Fx.EMap{mi, lo, me, hi, xh, mx}:

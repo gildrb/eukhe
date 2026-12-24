@@ -8,7 +8,6 @@ use serde::Deserialize;
 
 use crate::durable::tool_contract::parameters;
 
-/// Lines of context omp's grep shows around each match.
 const GREP_CONTEXT_BEFORE: u32 = 1;
 const GREP_CONTEXT_AFTER: u32 = 3;
 
@@ -30,7 +29,6 @@ const WRITE_DESCRIPTION: &str = "Create or replace a whole file atomically (pare
 
 const EXACT_STRING_HINT: &str = "edit takes a hashline patch, not old/new strings: read or grep the file, then send the `[path#TAG]` header it printed, copied verbatim, with line ops, e.g. `[src/a.rs#3F9A]\\nPUT 12.=14:\\n+new line`.";
 
-/// A documents function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Function {
   Read,
@@ -40,7 +38,6 @@ pub(super) enum Function {
   Glob,
 }
 
-/// Both entry points and the durable identity (`name@rev`) of their replies.
 pub(super) struct Identity {
   pub(super) name: &'static str,
   pub(super) request_type: &'static str,
@@ -94,8 +91,6 @@ impl Function {
     }
   }
 
-  /// The closed schema (`i` first) and the aliases and refusals applied
-  /// before validation, shared by the wire tool and the kernel.
   pub(super) fn arguments(self) -> (TSchema, ArgDialect) {
     let dialect = ArgDialect::default();
     match self {
@@ -158,8 +153,6 @@ impl Function {
     }
   }
 
-  /// `raw` in this function's dialect, the way the Harness repairs a wire
-  /// call (aliases, scalar spellings, refused and unknown keys).
   pub(super) fn repair(self, raw: JsonObject) -> Result<Repaired, ArgumentError> {
     let (parameters, dialect) = self.arguments();
     repair_arguments(
@@ -171,26 +164,22 @@ impl Function {
   }
 }
 
-/// `read@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct ReadArgs {
   pub(super) path: String,
 }
 
-/// `write@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct WriteArgs {
   pub(super) path: String,
   pub(super) content: String,
 }
 
-/// `edit@hl.1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct EditArgs {
   pub(super) input: String,
 }
 
-/// `grep@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct GrepArgs {
   pattern: String,
@@ -216,7 +205,6 @@ impl GrepArgs {
   }
 }
 
-/// `glob@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct GlobArgs {
   path: Option<String>,

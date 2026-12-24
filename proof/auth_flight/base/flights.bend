@@ -1,7 +1,3 @@
-# eukhe: lemmas of the desk's safety proofs about its flights: how many
-# lead each provider's flight, which providers stay in flight, and that
-# every waiting caller's provider stays in flight.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
@@ -14,16 +10,12 @@ import ./logic.bend as AL
 import ./callers.bend as AC
 import ./desk.bend as D
 
-# b || x stays true when x implies y
 def ad.or_keep(+b: Bool, +x: Bool, +y: Bool, h: {Bool.or(b, x) == True{} : Bool}, ih: {x == True{} : Bool} -> {y == True{} : Bool}) -> {Bool.or(b, y) == True{} : Bool}:
   match b:
     case True{}:
       {==}
     case False{}:
       ih(h)
-
-# Leaders
-# -------
 
 def ad.lead_cut_le_at(hit: Bool, +j: Nat, +p: String, +o: F.At, +t: List<&2, F.Cl>, +r: List<&2, F.Cl>, +q: String, ih: {Nat.is_le(SS.af_leaders(q, r), SS.af_leaders(q, t)) == True{} : Bool}) -> {Nat.is_le(SS.af_leaders(q, D.af_cut.pick(hit, F.Cl{j, p, o}, t, r)), Nat.add(S.af_bit(S.af_lead(q, F.Cl{j, p, o})), SS.af_leaders(q, t))) == True{} : Bool}:
   match hit:
@@ -32,7 +24,6 @@ def ad.lead_cut_le_at(hit: Bool, +j: Nat, +p: String, +o: F.At, +t: List<&2, F.C
     case False{}:
       AL.ad.le_add_mono(S.af_bit(S.af_lead(q, F.Cl{j, p, o})), SS.af_leaders(q, r), SS.af_leaders(q, t), ih)
 
-# a cut has no more leaders
 def ad.lead_cut_le(+q: String, +k: Nat, cs: List<&2, F.Cl>) -> {Nat.is_le(SS.af_leaders(q, D.af_cut(k, cs)), SS.af_leaders(q, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -49,7 +40,6 @@ def ad.lead_unwait_le_at(hit: Bool, +j: Nat, +p: String, +o: F.At, +t: List<&2, 
     case False{}:
       AL.ad.le_add_mono(S.af_bit(S.af_lead(q, F.Cl{j, p, o})), SS.af_leaders(q, r), SS.af_leaders(q, t), ih)
 
-# an unwait has no more leaders
 def ad.lead_unwait_le(+q: String, +p: String, cs: List<&2, F.Cl>) -> {Nat.is_le(SS.af_leaders(q, D.af_unwait(p, cs)), SS.af_leaders(q, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -70,7 +60,6 @@ def ad.lead_set_same_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, 
       %ih(at) : {Nat.add(S.af_bit(S.af_lead(q, F.Cl{j0, p0, o0})), SS.af_leaders(q, D.af_set(k, a2, t))) == Nat.add(S.af_bit(S.af_lead(q, F.Cl{j0, p0, o0})), _) : Nat}
       {==}
 
-# a set that keeps whether the caller leads keeps the leaders
 def ad.lead_set_same(+q: String, +k: Nat, +a2: F.At, cs: List<&2, F.Cl>, -j: Nat, -p: String, +a: F.At, at: {S.af_find(k, cs) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>}, +same: {S.af_leads(a) == S.af_leads(a2) : Bool}) -> {SS.af_leaders(q, D.af_set(k, a2, cs)) == SS.af_leaders(q, cs) : Nat}:
   match cs:
     case Nil{}:
@@ -92,7 +81,6 @@ def ad.lead_set_gain_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, 
       %Equal.sym(Nat, SS.af_leaders(q, D.af_set(k, F.Checks{}, t)), Nat.add(S.af_bit(String.eq(p, q)), SS.af_leaders(q, t)), ih(at)) : {Nat.add(S.af_bit(S.af_lead(q, F.Cl{j0, p0, o0})), _) == Nat.add(S.af_bit(String.eq(p, q)), Nat.add(S.af_bit(S.af_lead(q, F.Cl{j0, p0, o0})), SS.af_leaders(q, t))) : Nat}
       AL.ad.add_swap(S.af_bit(S.af_lead(q, F.Cl{j0, p0, o0})), S.af_bit(String.eq(p, q)), SS.af_leaders(q, t))
 
-# a loading caller of p that leads adds one leader of p
 def ad.lead_set_gain(+q: String, +k: Nat, cs: List<&2, F.Cl>, -j: Nat, +p: String, at: {S.af_find(k, cs) == Some{F.Cl{j, p, F.Loads{}}} : Maybe<&2, F.Cl>}) -> {SS.af_leaders(q, D.af_set(k, F.Checks{}, cs)) == Nat.add(S.af_bit(String.eq(p, q)), SS.af_leaders(q, cs)) : Nat}:
   match cs:
     case Nil{}:
@@ -102,7 +90,6 @@ def ad.lead_set_gain(+q: String, +k: Nat, cs: List<&2, F.Cl>, -j: Nat, +p: Strin
         case F.Cl{+j0, +p0, +o0}:
           ad.lead_set_gain_at(Nat.is_eq(j0, k), j0, p0, o0, t, k, q, j, p, at, g => ad.lead_set_gain(q, k, t, j, p, g))
 
-# a provider with no flight in flight has no leader
 def ad.lead_none(+q: String, cs: List<&2, F.Cl>, h: {S.af_inflight(q, cs) == False{} : Bool}) -> {SS.af_leaders(q, cs) == 0n : Nat}:
   match cs:
     case Nil{}:
@@ -112,7 +99,6 @@ def ad.lead_none(+q: String, cs: List<&2, F.Cl>, h: {S.af_inflight(q, cs) == Fal
       %Equal.sym(Bool, S.af_lead(q, x), False{}, AC.ad.nor_l(S.af_lead(q, x), S.af_inflight(q, t), h2)) : {Nat.add(S.af_bit(_), SS.af_leaders(q, t)) == 0n : Nat}
       ad.lead_none(q, t, AC.ad.nor_r(S.af_lead(q, x), S.af_inflight(q, t), h2))
 
-# a fetcher leads
 def ad.fetch_le(+q: String, cs: List<&2, F.Cl>) -> {Nat.is_le(SS.af_fetchers(q, cs), SS.af_leaders(q, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -132,9 +118,6 @@ def ad.fetch_le(+q: String, cs: List<&2, F.Cl>) -> {Nat.is_le(SS.af_fetchers(q, 
             case F.Waits{}:
               ad.fetch_le(q, t)
 
-# Flights in flight
-# -----------------
-
 def ad.infl_cut_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>, +k: Nat, +q: String, -j: Nat, +p: String, +a: F.At, +at: {S.af_find.pick(v, F.Cl{j0, p0, o0}, S.af_find(k, t)) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>}, nl: {Bool.and(S.af_leads(a), String.eq(p, q)) == False{} : Bool}, h: {Bool.or(S.af_lead(q, F.Cl{j0, p0, o0}), S.af_inflight(q, t)) == True{} : Bool}, ih: {S.af_find(k, t) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>} -> {S.af_inflight(q, t) == True{} : Bool} -> {S.af_inflight(q, D.af_cut(k, t)) == True{} : Bool}) -> {S.af_inflight(q, D.af_cut.pick(v, F.Cl{j0, p0, o0}, t, D.af_cut(k, t))) == True{} : Bool}:
   match v:
     case True{}:
@@ -147,7 +130,6 @@ def ad.infl_cut_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>
     case False{}:
       ad.or_keep(S.af_lead(q, F.Cl{j0, p0, o0}), S.af_inflight(q, t), S.af_inflight(q, D.af_cut(k, t)), h, g => ih(at, g))
 
-# a cut of a caller that does not lead q's flight keeps it in flight
 def ad.infl_cut(+q: String, +k: Nat, cs: List<&2, F.Cl>, -j: Nat, +p: String, +a: F.At, at: {S.af_find(k, cs) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>}, +nl: {Bool.and(S.af_leads(a), String.eq(p, q)) == False{} : Bool}, h: {S.af_inflight(q, cs) == True{} : Bool}) -> {S.af_inflight(q, D.af_cut(k, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -164,7 +146,6 @@ def ad.infl_unwait_w(hit: Bool, +j0: Nat, +q0: String, +t: List<&2, F.Cl>, +p: S
     case False{}:
       ih
 
-# an unwait keeps every flight in flight
 def ad.infl_unwait(+q: String, +p: String, cs: List<&2, F.Cl>, h: {S.af_inflight(q, cs) == True{} : Bool}) -> {S.af_inflight(q, D.af_unwait(p, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -203,7 +184,6 @@ def ad.infl_set_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>
     case False{}:
       ad.or_keep(S.af_lead(q, F.Cl{j0, p0, o0}), S.af_inflight(q, t), S.af_inflight(q, D.af_set(k, a2, t)), h, g => ih(at, g))
 
-# a set that keeps a leader leading keeps every flight in flight
 def ad.infl_set(+q: String, +k: Nat, +a2: F.At, cs: List<&2, F.Cl>, -j: Nat, -p: String, +o: F.At, at: {S.af_find(k, cs) == Some{F.Cl{j, p, o}} : Maybe<&2, F.Cl>}, +keep: {Bool.or(Bool.not(S.af_leads(o)), S.af_leads(a2)) == True{} : Bool}, h: {S.af_inflight(q, cs) == True{} : Bool}) -> {S.af_inflight(q, D.af_set(k, a2, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -213,9 +193,6 @@ def ad.infl_set(+q: String, +k: Nat, +a2: F.At, cs: List<&2, F.Cl>, -j: Nat, -p:
         case F.Cl{+j0, +p0, +o0}:
           ad.infl_set_at(Nat.is_eq(j0, k), j0, p0, o0, t, k, a2, q, j, p, o, at, keep, h, g => g2 => ad.infl_set(q, k, a2, t, j, p, o, g, keep, g2))
 
-# Waiting callers led
-# -------------------
-
 def ad.led_cutL_at(hit: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>, +r: List<&2, F.Cl>, +c: List<&2, F.Cl>, hx: {SS.af_led(F.Cl{j0, p0, o0}, c) == True{} : Bool}, ht: {SS.af_led_all(t, c) == True{} : Bool}, ih: {SS.af_led_all(r, c) == True{} : Bool}) -> {SS.af_led_all(D.af_cut.pick(hit, F.Cl{j0, p0, o0}, t, r), c) == True{} : Bool}:
   match hit:
     case True{}:
@@ -223,7 +200,6 @@ def ad.led_cutL_at(hit: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.C
     case False{}:
       AL.ad.and_tt(SS.af_led(F.Cl{j0, p0, o0}, c), SS.af_led_all(r, c), hx, ih)
 
-# a cut keeps every waiting caller led
 def ad.led_cutL(+k: Nat, xs: List<&2, F.Cl>, +c: List<&2, F.Cl>, h: {SS.af_led_all(xs, c) == True{} : Bool}) -> {SS.af_led_all(D.af_cut(k, xs), c) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -247,7 +223,6 @@ def ad.led_setL_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>
       +h2 = h
       AL.ad.and_tt(SS.af_led(F.Cl{j0, p0, o0}, c), SS.af_led_all(D.af_set(k, a2, t), c), AL.ad.and_l(SS.af_led(F.Cl{j0, p0, o0}, c), SS.af_led_all(t, c), h2), ih(at, AL.ad.and_r(SS.af_led(F.Cl{j0, p0, o0}, c), SS.af_led_all(t, c), h2)))
 
-# a set keeps every waiting caller led when the caller set is led
 def ad.led_setL(+k: Nat, +a2: F.At, xs: List<&2, F.Cl>, +c: List<&2, F.Cl>, +j: Nat, +p: String, -o: F.At, at: {S.af_find(k, xs) == Some{F.Cl{j, p, o}} : Maybe<&2, F.Cl>}, +ok: {SS.af_led(F.Cl{j, p, a2}, c) == True{} : Bool}, h: {SS.af_led_all(xs, c) == True{} : Bool}) -> {SS.af_led_all(D.af_set(k, a2, xs), c) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -257,7 +232,6 @@ def ad.led_setL(+k: Nat, +a2: F.At, xs: List<&2, F.Cl>, +c: List<&2, F.Cl>, +j: 
         case F.Cl{+j0, +p0, +o0}:
           ad.led_setL_at(Nat.is_eq(j0, k), j0, p0, o0, t, k, a2, c, j, p, o, at, ok, h, g => g2 => ad.led_setL(k, a2, t, c, j, p, o, g, ok, g2))
 
-# an arrival keeps every waiting caller led
 def ad.led_arrive(xs: List<&2, F.Cl>, +n: Nat, +p: String, +cs: List<&2, F.Cl>, h: {SS.af_led_all(xs, cs) == True{} : Bool}) -> {SS.af_led_all(xs, F.Cl{n, p, F.Loads{}} <> cs) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -278,12 +252,10 @@ def ad.led_arrive(xs: List<&2, F.Cl>, +n: Nat, +p: String, +cs: List<&2, F.Cl>, 
               +h2 = h
               AL.ad.and_tt(S.af_inflight(q, cs), SS.af_led_all(t, F.Cl{n, p, F.Loads{}} <> cs), AL.ad.and_l(S.af_inflight(q, cs), SS.af_led_all(t, cs), h2), ad.led_arrive(t, n, p, cs, AL.ad.and_r(S.af_inflight(q, cs), SS.af_led_all(t, cs), h2)))
 
-# a caller that does not lead leads no provider's flight
 def ad.nl_of(+a: F.At, +p: String, +q: String, nl: {S.af_leads(a) == False{} : Bool}) -> {Bool.and(S.af_leads(a), String.eq(p, q)) == False{} : Bool}:
   %Equal.sym(Bool, S.af_leads(a), False{}, nl) : {Bool.and(_, String.eq(p, q)) == False{} : Bool}
   {==}
 
-# the cut of a caller that does not lead keeps every waiting caller led
 def ad.led_cutC(xs: List<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, -j: Nat, +p: String, +a: F.At, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>}, +nl: {S.af_leads(a) == False{} : Bool}, h: {SS.af_led_all(xs, cs) == True{} : Bool}) -> {SS.af_led_all(xs, D.af_cut(k, cs)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -304,7 +276,6 @@ def ad.led_cutC(xs: List<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, -j: Nat, +p: S
               +h2 = h
               AL.ad.and_tt(S.af_inflight(q0, D.af_cut(k, cs)), SS.af_led_all(t, D.af_cut(k, cs)), ad.infl_cut(q0, k, cs, j, p, a, at, ad.nl_of(a, p, q0, nl), AL.ad.and_l(S.af_inflight(q0, cs), SS.af_led_all(t, cs), h2)), ad.led_cutC(t, k, cs, j, p, a, at, nl, AL.ad.and_r(S.af_inflight(q0, cs), SS.af_led_all(t, cs), h2)))
 
-# a set that keeps a leader leading keeps every waiting caller led
 def ad.led_setC(xs: List<&2, F.Cl>, +k: Nat, +a2: F.At, +cs: List<&2, F.Cl>, -j: Nat, -p: String, +o: F.At, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, o}} : Maybe<&2, F.Cl>}, +keep: {Bool.or(Bool.not(S.af_leads(o)), S.af_leads(a2)) == True{} : Bool}, h: {SS.af_led_all(xs, cs) == True{} : Bool}) -> {SS.af_led_all(xs, D.af_set(k, a2, cs)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -325,7 +296,6 @@ def ad.led_setC(xs: List<&2, F.Cl>, +k: Nat, +a2: F.At, +cs: List<&2, F.Cl>, -j:
               +h2 = h
               AL.ad.and_tt(S.af_inflight(q0, D.af_set(k, a2, cs)), SS.af_led_all(t, D.af_set(k, a2, cs)), ad.infl_set(q0, k, a2, cs, j, p, o, at, keep, AL.ad.and_l(S.af_inflight(q0, cs), SS.af_led_all(t, cs), h2)), ad.led_setC(t, k, a2, cs, j, p, o, at, keep, AL.ad.and_r(S.af_inflight(q0, cs), SS.af_led_all(t, cs), h2)))
 
-# a leader of p that lands leaves no other provider's flight
 def ad.land_nl(+a: F.At, +p: String, +q: String, lead: {S.af_leads(a) == True{} : Bool}, ne: {String.eq(q, p) == False{} : Bool}) -> {Bool.and(S.af_leads(a), String.eq(p, q)) == False{} : Bool}:
   %Equal.sym(Bool, S.af_leads(a), True{}, lead) : {Bool.and(_, String.eq(p, q)) == False{} : Bool}
   AL.ad.str_ne_sym(p, q, ne)
@@ -337,8 +307,6 @@ def ad.led_land_w(hit: Bool, +q0: String, +j0: Nat, +t: List<&2, F.Cl>, +k: Nat,
     case False{}:
       AL.ad.and_tt(S.af_inflight(q0, D.af_unwait(p, D.af_cut(k, cs))), SS.af_led_all(D.af_unwait(p, t), D.af_unwait(p, D.af_cut(k, cs))), ad.infl_unwait(q0, p, D.af_cut(k, cs), ad.infl_cut(q0, k, cs, j, p, a, at, ad.land_nl(a, p, q0, lead, eh), hq)), ih)
 
-# the land of p's flight by its leader keeps every remaining waiting
-# caller led
 def ad.led_landC(xs: List<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, -j: Nat, +p: String, +a: F.At, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>}, +lead: {S.af_leads(a) == True{} : Bool}, h: {SS.af_led_all(xs, cs) == True{} : Bool}) -> {SS.af_led_all(D.af_unwait(p, xs), D.af_unwait(p, D.af_cut(k, cs))) == True{} : Bool}:
   match xs:
     case Nil{}:

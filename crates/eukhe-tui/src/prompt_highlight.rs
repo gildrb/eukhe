@@ -4,30 +4,17 @@ use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 use eukhe_types::slash_commands::{parse_slash_command, SlashCommandRegistry};
 
-/// One highlighted argument token (TS `ArgTokenSpan`): a half-open char
-/// range over its source text plus the token's theme color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArgTokenSpan {
-  /// First char of the token.
   pub start: usize,
-  /// One past the token's last char.
   pub end: usize,
-  /// `success` for `@`-tokens, `mdLink` for flags (TS `tokenColor`).
   pub color: ThemeColor,
 }
 
-/// The argument-token shapes. The discriminant is the global shape id (110
-/// plus the index in `bend/arg_token_shapes.bend` `table`;
-/// `laws/arg_token_shapes.bend`); above each, the regex it replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 enum ArgTokenShape {
-  /// TS `ARG_TOKEN_PATTERN`:
-  /// `@"[^"\n]*"|@(?:\\[^\s\x1b]|[^\s\x1b|])+|--[A-Za-z0-9][A-Za-z0-9-]*`
   Plain = 110,
-  /// TS `ARG_TOKEN_PATTERN_WITH_SEPARATOR`, for a command line that takes
-  /// arguments (a bare `--` end-of-options separator also highlights):
-  /// `@"[^"\n]*"|@(?:\\[^\s\x1b]|[^\s\x1b|])+|--[A-Za-z0-9][A-Za-z0-9-]*|--(?=\s|$)`
   WithSeparator = 111,
 }
 
@@ -37,7 +24,6 @@ impl TextShape for ArgTokenShape {
   }
 }
 
-/// TS `tokenColor`: `@`-tokens are `success`, flags are `mdLink`.
 fn token_color(token: &str) -> ThemeColor {
   if token.starts_with('@') {
     ThemeColor::Success
@@ -46,7 +32,6 @@ fn token_color(token: &str) -> ThemeColor {
   }
 }
 
-/// TS `hasTokenBoundary`: a token must start at index 0 or after whitespace.
 fn has_token_boundary(text: &str, byte_start: usize) -> bool {
   byte_start == 0
     || text[..byte_start]
@@ -62,13 +47,10 @@ fn byte_at_char(text: &str, char_index: usize) -> usize {
     .map_or(text.len(), |(byte, _)| byte)
 }
 
-/// Slice by char range (half-open).
 pub(crate) fn char_slice(text: &str, start: usize, end: usize) -> &str {
   &text[byte_at_char(text, start)..byte_at_char(text, end)]
 }
 
-/// A stretch of a text the argument-token shapes are asked about: where
-/// it starts in the text (in bytes and in chars) and its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TokenWindow<'t> {
   byte: usize,
@@ -76,14 +58,6 @@ struct TokenWindow<'t> {
   text: &'t str,
 }
 
-/// The stretches of `text` an argument token can lie in: of each line, the
-/// rest from its first `@` or `--` on. Every option of the token shapes
-/// opens with `@` or `--` and reads no line feed (`laws/arg_token_shapes.bend`
-/// R1, R2), none looks behind its start, and the separator's lookahead finds
-/// white space at a line feed as it finds the end at a stretch end, so the
-/// left-to-right fits of the whole text are those of these stretches in
-/// turn. The core reads only them: a long pasted prompt costs core work
-/// only on the lines that can hold a token, not on every char it holds.
 fn token_windows(text: &str) -> Vec<TokenWindow<'_>> {
   let mut windows = Vec::new();
   let (mut byte, mut char) = (0, 0);
@@ -105,8 +79,6 @@ fn token_windows(text: &str) -> Vec<TokenWindow<'_>> {
   windows
 }
 
-/// TS `findArgTokens`: the token spans of `text` at or after `from_index`,
-/// each needing a whitespace boundary before it. Char offsets.
 pub fn find_arg_tokens(
   text: &str,
   from_index: usize,
@@ -135,9 +107,6 @@ pub fn find_arg_tokens(
   spans
 }
 
-/// TS `styleArgumentTokens`: `text` styled `base` color with its argument
-/// tokens in their own colors. Char-offset `from_index` skips tokens that
-/// start before it.
 pub fn style_argument_tokens(
   theme: &Theme,
   text: &str,
@@ -160,30 +129,18 @@ pub fn style_argument_tokens(
   line
 }
 
-/// TS `styleQueuedMessagePreview`: the strip preview styling. Plain messages
-/// render dim with argument tokens colored; a message led by a recognized
-/// builtin slash command renders its `/name` segment in accent and the rest
-/// dim (argument tokens still colored). `label` is the lane label the
-/// preview starts with.
-///
-/// The TS recognition check also admits daemon-registered connection
-/// commands; the Rust strip recognizes builtin commands (aliases included).
 pub fn style_queued_message_preview(theme: &Theme, message: &str, label: &str) -> Line {
   let registry = SlashCommandRegistry::builtin_cached();
   let preview = format!("{label}: {message}");
-  // TS `isLeadingSlashCommand`: a leading `/name` naming a known command.
   let leading = parse_slash_command(message).filter(|(name, _)| registry.is_builtin(name));
   let Some((name, _)) = leading else {
     return style_argument_tokens(theme, &preview, ThemeColor::Dim, 0, false);
   };
   let mut line = Vec::new();
-  // The lane-label prefix is dim; the styled message follows it.
   let prefix_end = preview.chars().count() - message.chars().count();
   if prefix_end > 0 {
     line.push(theme.fg(ThemeColor::Dim, char_slice(&preview, 0, prefix_end)));
   }
-  // TS `styleSlashCommandText`: accent on `/` plus the typed name; a bare
-  // `--` separator highlights only for argument-taking commands.
   let command_end = name.chars().count() + 1;
   line.push(theme.fg(ThemeColor::Accent, char_slice(message, 0, command_end)));
   let include_bare_separator = registry.takes_argument(&name);
@@ -197,9 +154,6 @@ pub fn style_queued_message_preview(theme: &Theme, message: &str, label: &str) -
   line
 }
 
-/// TS `parseSlashCommand` (core/slash-commands.ts): the leading `/name` of
-/// a submitted line -- the slash at char 0, the name a non-empty
-/// non-whitespace run, the arguments the trimmed rest.
 pub fn leading_slash_command(text: &str) -> Option<(&str, &str)> {
   let rest = text.strip_prefix('/')?;
   let name_end = rest
@@ -212,12 +166,6 @@ pub fn leading_slash_command(text: &str) -> Option<(&str, &str)> {
   Some((&rest[..name_end], rest[name_end..].trim()))
 }
 
-/// TS `UserMessageComponent`'s mask span: the accent command segment of a
-/// transcript user row -- its length (the leading `/name` when it names a
-/// recognized builtin command, else 0) and whether the argument-token scan
-/// admits a bare `--` separator. The TS recognition predicate also admits
-/// daemon-registered connection commands; this client recognizes builtins
-/// (the same reduction the queued-strip preview makes).
 pub fn user_message_command_span(text: &str) -> (usize, bool) {
   let registry = SlashCommandRegistry::builtin_cached();
   let Some((name, _)) = leading_slash_command(text) else {
@@ -229,22 +177,13 @@ pub fn user_message_command_span(text: &str) -> (usize, bool) {
   (name.chars().count() + 1, registry.takes_argument(name))
 }
 
-/// One color span of the session-command echo row, in source char offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceSpan {
-  /// First char of the span.
   pub start: usize,
-  /// One past the span's last char.
   pub end: usize,
-  /// The span's theme color.
   pub color: ThemeColor,
 }
 
-/// TS `styleSlashCommandText`: the echo row's color spans -- the accent
-/// command segment (the leading `/name`, or the whole text when the row is
-/// not a slash command) plus the argument tokens after it. The command
-/// segment accents for any leading `/name`, recognized or not; a bare `--`
-/// separator highlights only for argument-taking commands.
 pub fn slash_command_source_spans(text: &str) -> Vec<SourceSpan> {
   let registry = SlashCommandRegistry::builtin_cached();
   match leading_slash_command(text) {
@@ -273,38 +212,21 @@ pub fn slash_command_source_spans(text: &str) -> Vec<SourceSpan> {
   }
 }
 
-/// The TS `PromptTokenMask` base char: each masked grapheme gets its own
-/// private-use base char, so restoring is a lookup, not positional.
 const MASK_BASE_START: u32 = 0xE000;
 const MASK_CAPACITY: usize = 0xF8FF - 0xE000 + 1;
-/// The mask's extra-width char: one per column beyond the first of a wide
-/// grapheme's placeholder.
 const MASK_EXTRA_WIDTH: char = '\u{FF9E}';
 
 fn is_mask_base(c: char) -> bool {
   ('\u{E000}'..='\u{F8FF}').contains(&c)
 }
 
-/// TS `PromptTokenMask`: the markdown-layout mask over a user row's accent
-/// command segment and argument tokens. Each token grapheme is replaced by
-/// a same-width private-use placeholder, so the markdown renderer lays the
-/// row out exactly as it would the plain text, and [`Self::restore_line`]
-/// re-colors the placeholders after the render. Sources holding literal
-/// mask-range characters (or more masked graphemes than the placeholder
-/// alphabet holds) mask nothing and render plain.
 #[derive(Debug, Clone)]
 pub struct PromptTokenMask {
-  /// The masked text to feed the markdown renderer.
   pub text: String,
-  /// The masked graphemes, indexed by placeholder: (segment, color).
   graphemes: Vec<(String, ThemeColor)>,
 }
 
 impl PromptTokenMask {
-  /// TS `PromptTokenMask` constructor: tabs expand to three spaces (a
-  /// masked raw tab would restore into a three-column layout), the
-  /// command segment `[0, command_end)` masks in accent, the argument
-  /// tokens at or after `command_end` mask in their own colors.
   pub fn new(source: &str, command_end: usize, include_bare_separator: bool) -> Self {
     use unicode_segmentation::UnicodeSegmentation;
     let source = source.replace('\t', "   ");
@@ -312,7 +234,6 @@ impl PromptTokenMask {
       text: source.clone(),
       graphemes: Vec::new(),
     };
-    // Literal mask-range characters would alias generated placeholders.
     if source
       .chars()
       .any(|c| is_mask_base(c) || c == MASK_EXTRA_WIDTH)
@@ -335,8 +256,6 @@ impl PromptTokenMask {
       for segment in token_text.graphemes(true) {
         let width = crate::width::str_width(segment);
         if width == 0 {
-          // Zero-width graphemes stay literal: invisible either
-          // way, and the restored text stays exact.
           text.push_str(segment);
           continue;
         }
@@ -364,14 +283,7 @@ impl PromptTokenMask {
     self.graphemes.get(index as usize)
   }
 
-  /// TS `restoreLine`: replace each placeholder in a rendered line with
-  /// its grapheme in the token's color; every other char keeps the span's
-  /// own styling. Contiguous placeholders of one color restore as one
-  /// run (TS merges same-color runs), so a whole token renders as a
-  /// single styled span. Literal mask-range characters from an unmasked
-  /// source stay untouched.
   pub fn restore_line(&self, theme: &Theme, line: &Line) -> Line {
-    // Contiguous same-style runs merge (TS merges same-color runs).
     let push = |out: &mut Line, content: &str, style: Style| {
       if let Some(last) = out.last_mut() {
         if last.style == style {
@@ -412,21 +324,13 @@ impl PromptTokenMask {
   }
 }
 
-/// TS `COMMAND_TOKEN_PATTERN` (`/^(\s*)\/(\S+)/`): the leading `/name` run
-/// of an editor line. Char offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandToken {
-  /// First char of the `/` (after the leading whitespace).
   pub start: usize,
-  /// One past the name run's last char.
   pub end: usize,
-  /// The typed name (the non-whitespace run after the `/`).
   pub name: String,
 }
 
-/// Match a [`CommandToken`] at the start of `line` (TS
-/// `COMMAND_TOKEN_PATTERN.exec`); `None` when the line does not open with
-/// (optional whitespace and) a `/name` run.
 pub fn command_token(line: &str) -> Option<CommandToken> {
   let leading = line.chars().take_while(|c| c.is_whitespace()).count();
   let mut rest = line.chars().skip(leading);
@@ -444,13 +348,6 @@ pub fn command_token(line: &str) -> Option<CommandToken> {
   })
 }
 
-/// The highlight ranges of one laid-out editor chunk (TS
-/// `ArgTokenHighlighter.highlightLine` + `CustomEditor.styleCommandToken`):
-/// the source line's argument tokens clipped to the chunk, plus -- when the
-/// chunk is the first layout line and opens with a recognized builtin
-/// command (aliases included; TS accents argument-taking commands only --
-/// the operator's 2026-09-29 divergence) the cursor does not sit inside --
-/// the command token in accent. Char offsets over the chunk, in order.
 pub fn editor_chunk_highlights(
   chunk: &str,
   line_spans: &[ArgTokenSpan],
@@ -484,11 +381,6 @@ pub fn editor_chunk_highlights(
   out
 }
 
-/// The visible text spans of one editor chunk: highlight-colored runs with
-/// the cursor cell reverse-video. The reversed cell carries the highlight
-/// color under it (TS `highlightLine` re-wraps the cursor splice inside the
-/// token color); the appended end-of-line cursor cell stays default, like
-/// the TS `\x1b[7m \x1b[27m` splice beyond the last token.
 pub fn editor_text_spans(
   theme: &Theme,
   chunk: &str,
@@ -534,7 +426,6 @@ pub fn editor_text_spans(
     if selection.is_some_and(|(s, e)| s <= start && start < e) {
       style = style.add_modifier(Modifier::REVERSED);
     }
-    // The cursor covers exactly the one char under it.
     if cursor_on_chunk == Some(start) && end == start + 1 {
       style = style.add_modifier(Modifier::REVERSED);
     }
@@ -602,7 +493,6 @@ mod tests {
         },
       ]
     );
-    // A bare `--` only highlights with the separator pattern.
     assert_eq!(find_arg_tokens("x -- y", 0, false).len(), 0);
     assert_eq!(
       find_arg_tokens("x -- y", 0, true),
@@ -612,7 +502,6 @@ mod tests {
         color: ThemeColor::MdLink
       }]
     );
-    // Quoted @-paths keep their spaces.
     assert_eq!(
       find_arg_tokens(r#"a @"my file" b"#, 0, false),
       vec![ArgTokenSpan {
@@ -621,7 +510,6 @@ mod tests {
         color: ThemeColor::Success
       }]
     );
-    // An unterminated quote falls back to the bare-path form.
     assert_eq!(
       find_arg_tokens(r#"a @"open b"#, 0, false),
       vec![ArgTokenSpan {
@@ -630,8 +518,6 @@ mod tests {
         color: ThemeColor::Success
       }]
     );
-    // A backslash escape can carry a non-space char; the token stops at
-    // the first whitespace either way.
     assert_eq!(
       find_arg_tokens(r"a @pa\th b", 0, false),
       vec![ArgTokenSpan {
@@ -653,8 +539,6 @@ mod tests {
         color: ThemeColor::Success
       }]
     );
-    // A token starting before `from_index` is skipped even with a
-    // boundary (TS filters matches that start early).
     assert_eq!(find_arg_tokens("@a --b", 2, false).len(), 1);
     assert_eq!(
       find_arg_tokens("@a --b", 2, false)[0].start,
@@ -663,10 +547,6 @@ mod tests {
     );
   }
 
-  /// A pasted prompt costs core work only where a token can lie: a 2 MB
-  /// line without `@` or `--` gives the core nothing to read, and of a
-  /// mixed text the core reads only each token line's rest from its first
-  /// `@` or `--`.
   #[test]
   fn arg_tokens_ask_the_core_only_about_token_lines() {
     let paste = "alpha12 beta-33 gamma ".repeat(100_000);
@@ -696,10 +576,6 @@ mod tests {
     );
   }
 
-  /// The fits read line by line are the fits of the whole text: tokens on
-  /// later lines, a quoted path over spaces hiding an `@` inside it, a
-  /// separator at a line end, CR line ends, wide chars before a token, a
-  /// backslash before a line feed, and `from_index` past a line.
   #[test]
   fn arg_tokens_by_line_match_the_whole_text_reading() {
     let texts = [
@@ -766,7 +642,6 @@ mod tests {
         ("--draft".to_string(), md_link()),
       ]
     );
-    // Aliases highlight with their typed name.
     let line = style_queued_message_preview(&theme(), "/clear now", "Follow-up");
     assert_eq!(
       spans(&line),
@@ -776,7 +651,6 @@ mod tests {
         (" now".to_string(), dim()),
       ]
     );
-    // Argument-taking commands highlight a bare separator; others do not.
     let line = style_queued_message_preview(&theme(), "/new x -- y", "Steering");
     assert!(spans(&line)
       .iter()
@@ -795,7 +669,6 @@ mod tests {
       spans(&line),
       vec![("Steering: /definitely-not-builtin x".to_string(), dim())]
     );
-    // Argument tokens keep their own color after the dim label.
     let line = style_queued_message_preview(&theme(), "run @check", "Steering");
     assert_eq!(
       spans(&line),
@@ -808,14 +681,11 @@ mod tests {
 
   #[test]
   fn leading_slash_command_parses_the_ts_shape() {
-    // TS `parseSlashCommand`: the slash at char 0, a non-empty
-    // non-whitespace name, trimmed args.
     assert_eq!(
       leading_slash_command("/new foo bar"),
       Some(("new", "foo bar"))
     );
     assert_eq!(leading_slash_command("/new"), Some(("new", "")));
-    // No leading slash, an empty name, or a mid-text slash: no command.
     assert_eq!(leading_slash_command("new"), None);
     assert_eq!(leading_slash_command("/ foo"), None);
     assert_eq!(leading_slash_command("/"), None);
@@ -824,24 +694,18 @@ mod tests {
 
   #[test]
   fn user_message_command_span_needs_a_recognized_builtin() {
-    // The accent span covers the leading `/name` only for recognized
-    // builtins; a bare `--` separator rides argument-taking commands.
     assert_eq!(user_message_command_span("/hotkeys"), (8, false));
     assert_eq!(
       user_message_command_span("/new draft @docs -- x"),
       (4, true)
     );
-    // `/clear` stays the no-argument alias even though `/new` takes one.
     assert_eq!(user_message_command_span("/clear"), (6, false));
-    // Unknown names and plain prompts mask no command segment.
     assert_eq!(user_message_command_span("/nope x"), (0, false));
     assert_eq!(user_message_command_span("fix @Cargo.toml"), (0, false));
   }
 
   #[test]
   fn slash_command_source_spans_cover_the_ts_echo_shape() {
-    // TS `styleSlashCommandText`: accent on the leading `/name` (the
-    // typed name, recognized or not) plus the rest's argument tokens.
     assert_eq!(
       slash_command_source_spans("/compact fix @Cargo.toml --quiet"),
       vec![
@@ -891,11 +755,7 @@ mod tests {
   #[test]
   fn mask_replaces_token_graphemes_with_same_width_placeholders() {
     let mask = PromptTokenMask::new("fix @Cargo.toml now", 0, false);
-    // The plain text is untouched; the token's graphemes map to
-    // consecutive private-use base chars.
     assert_eq!(mask.text, "fix \u{E000}\u{E001}\u{E002}\u{E003}\u{E004}\u{E005}\u{E006}\u{E007}\u{E008}\u{E009}\u{E00A} now");
-    // A wide grapheme pads its placeholder with the extra-width char
-    // per extra column: "@" spans one column, "\u{65E5}" spans two.
     let mask = PromptTokenMask::new("@\u{65E5}", 0, false);
     assert_eq!(mask.text, "\u{E000}\u{E001}\u{FF9E}");
     assert_eq!(
@@ -903,14 +763,10 @@ mod tests {
       crate::width::str_width("@\u{65E5}"),
       "the placeholder keeps the grapheme's width for the layout"
     );
-    // Zero-width graphemes stay literal.
     let mask = PromptTokenMask::new("@a\u{200B}b", 0, false);
     assert_eq!(mask.text, "\u{E000}\u{E001}\u{200B}\u{E002}");
-    // Tabs expand before masking (a masked raw tab would restore into a
-    // three-column layout).
     let mask = PromptTokenMask::new("a\t@b", 0, false);
     assert_eq!(mask.text, "a   \u{E000}\u{E001}");
-    // The command span masks in accent first.
     let mask = PromptTokenMask::new("/hotkeys", 8, false);
     assert_eq!(
       mask.text,
@@ -939,8 +795,6 @@ mod tests {
         (" now".to_string(), Style::default()),
       ]
     );
-    // Adjacent placeholders of one color restore as their graphemes;
-    // a literal mask-range char (unmasked source) stays untouched.
     let mask = PromptTokenMask::new("plain \u{E123} text", 0, false);
     let line: Line = vec![Span::raw("plain \u{E123} text")];
     let restored = mask.restore_line(&theme, &line);
@@ -981,8 +835,6 @@ mod tests {
   fn editor_highlights_clip_to_the_chunk() {
     let source = "/new @docs/plan.md --draft";
     let spans = find_arg_tokens(source, 0, true);
-    // A chunk starting after the @-token: only the flag token
-    // intersects, at its clipped offset.
     let chunk = " --draft";
     let highlights = editor_chunk_highlights(chunk, &spans, 18, None, None);
     assert_eq!(
@@ -1002,10 +854,8 @@ mod tests {
         (0, 6, ThemeColor::Accent)
       ]
     );
-    // The cursor inside the token suppresses it entirely.
     let highlights = editor_chunk_highlights("/model", &[], 0, Some(&command), Some(3));
     assert_eq!(highlights.len(), 0);
-    // An unknown command never highlights.
     let command = command_token("/nope").unwrap();
     assert_eq!(
       editor_chunk_highlights("/nope", &[], 0, Some(&command), None).len(),
@@ -1013,8 +863,6 @@ mod tests {
     );
   }
 
-  /// A selection range renders reversed-video, clipped to the chunk, and
-  /// the cursor cell keeps its reverse on top of it.
   #[test]
   fn editor_text_spans_render_the_selection_reversed() {
     let styled = editor_text_spans(
@@ -1043,7 +891,6 @@ mod tests {
         ("rld".to_string(), false),
       ]
     );
-    // A selection fully past the chunk clips away entirely.
     let none = editor_text_spans(&theme(), "hi", &[], Some((9, 12)), None, Style::default());
     assert!(none.len() == 1 && !none[0].style.add_modifier.contains(Modifier::REVERSED));
   }
@@ -1052,7 +899,6 @@ mod tests {
   fn editor_text_spans_carry_the_cursor_reverse() {
     let theme = theme();
     let bg = Style::default();
-    // Cursor inside an accent token: the reversed cell carries accent.
     let styled = editor_text_spans(
       &theme,
       "/new",
@@ -1072,7 +918,6 @@ mod tests {
         ("w".to_string(), accent()),
       ]
     );
-    // Cursor at the end: the appended reversed space stays default.
     let styled = editor_text_spans(
       &theme,
       "/new",
@@ -1091,7 +936,6 @@ mod tests {
         (" ".to_string(), bg.add_modifier(Modifier::REVERSED)),
       ]
     );
-    // No highlights: a single plain run, cursor reversed over its char.
     let styled = editor_text_spans(&theme, "hello", &[], None, Some(2), bg);
     assert_eq!(
       styled

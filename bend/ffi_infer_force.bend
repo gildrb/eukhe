@@ -2,26 +2,9 @@ import Base
 import ./wire.bend as W
 import ./infer_force.bend as M
 
-# ffi_infer_force: the steps of a forced tool call (bend/infer_force.bend
-# `flag`, `after`; bend/infer.bend section 2) as an entry of the compiled
-# Bend core. Rust (crates/eukhe-durable generation.rs) keeps the count of
-# the requests made and sends it; the model decides.
-# Request: a tag, then
-#   0  the native flag of a request: its attempt (0: the first), whether
-#      the provider supports the flag, whether it is free
-#   1  after the reply to a request: its attempt, the call's retries,
-#      whether the reply called the tool
-# Reply to 0: the flag (Bool). Reply to 1: 0 the tool was called | 1 the
-# next request goes | 2 the forced call fails. Any other input: the error
-# form.
-
-# A request of the entry
 type Req is Data:
   QFlag{i: Nat, sup: Bool, free: Bool}
   QAfter{i: Nat, r: Nat, c: Bool}
-
-# Decoding
-# --------
 
 def get_flag.free(i: Nat, sup: Bool, d: W.Dec<Bool>) -> W.Dec<Req>:
   match d:
@@ -81,12 +64,8 @@ def get_req.go(d: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_next(n: M.Next) -> String:
   match n:
@@ -97,7 +76,6 @@ def put_next(n: M.Next) -> String:
     case M.Fails{}:
       W.put_nat(2n, "")
 
-# the answer to a request
 def answer(q: Req) -> String:
   match q:
     case QFlag{i, sup, free}:

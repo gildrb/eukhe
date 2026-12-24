@@ -44,7 +44,6 @@ use crate::types::{
   TaskOwnership, TaskState, WriteSubmission,
 };
 
-/// `defineDoc<{ text: string }>({ kind, version: 1, scope: "session", initial: () => ({ text: "" }) })`.
 macro_rules! notes_doc {
   ($kind:literal) => {
     match SessionDoc::define(DocDefinition {
@@ -62,10 +61,8 @@ macro_rules! notes_doc {
 
 type StepTask = Task<JsonValue, JsonValue, JsonValue, ()>;
 
-/// The `run` callback of [`one_step_running`].
 type Run = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
-/// A one-phase task running `run` and completing with null.
 fn one_step_running(name: &str, run: Run) -> StepTask {
   define_task(
     TaskDefinition::<JsonValue, JsonValue, JsonValue, ()>::new(
@@ -86,7 +83,6 @@ fn one_step_running(name: &str, run: Run) -> StepTask {
   )
 }
 
-/// A one-phase task completing with null at once.
 fn one_step(name: &str) -> StepTask {
   one_step_running(name, Arc::new(|| async {}.boxed()))
 }
@@ -111,17 +107,14 @@ async fn start_with(conversation: &Conversation, task: &StepTask, options: TaskO
     .unwrap()
 }
 
-/// TS `start(conversation, task)`.
 async fn start(conversation: &Conversation, task: &StepTask) -> TaskId {
   start_with(conversation, task, conversation_task_options(None)).await
 }
 
-/// TS `start(conversation, task, true)`.
 async fn start_background(conversation: &Conversation, task: &StepTask) -> TaskId {
   start_with(conversation, task, conversation_task_options(Some(true))).await
 }
 
-/// Whether a raw Storage read still succeeds, as code of a joined invocation relies on.
 async fn storage_open(storage: &dyn Storage) -> bool {
   storage
     .task(TaskId::from_number(1), context())
@@ -129,7 +122,6 @@ async fn storage_open(storage: &dyn Storage) -> bool {
     .is_ok()
 }
 
-/// Commit a conversation with a `running` task, as a crash leaves it, so open has a reconciliation commit to fail.
 async fn seed_running_task(storage: &dyn Storage) {
   let conversation_id = ConversationId::from_number(storage.mint_id().await.unwrap());
   let id: TaskId = TaskId::from_number(storage.mint_id().await.unwrap());
@@ -177,8 +169,6 @@ fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A handler that ignores its signal: it reports reaching, waits for the
-/// gate, then records whether Storage is still open.
 #[derive(Clone)]
 struct Stubborn {
   reached: Deferred,
@@ -209,7 +199,6 @@ impl Stubborn {
   }
 }
 
-/// `ControlledStorage` whose close fails after the inner close.
 struct FailingClose {
   inner: Arc<ControlledStorage>,
 }
@@ -227,8 +216,6 @@ impl crate::storage::intercept::Intercept for FailingClose {
     .boxed()
   }
 }
-
-// describe("Harness open")
 
 #[tokio::test]
 async fn closes_without_a_cancelled_caller_context_and_rethrows_the_original_error_when_open_fails()
@@ -271,12 +258,9 @@ async fn rethrows_the_open_error_and_reports_it_once_though_closing_then_fails_t
     .await
     .unwrap_err();
   assert!(open_error.to_string().contains("disk full"), "{open_error}");
-  // The storage failure that failed open is the cause; the close that fails after it adds no report.
   let reported: Vec<String> = reports.all().iter().map(ToString::to_string).collect();
   assert_eq!(reported, ["disk full"]);
 }
-
-// describe("Harness close")
 
 #[tokio::test]
 async fn joins_a_task_handler_that_ignores_its_signal_before_closing_storage() {
@@ -520,7 +504,6 @@ async fn keeps_shutting_down_after_a_cancelled_close_and_a_second_close_awaits_t
     close_error.to_string().contains("stop waiting"),
     "{close_error}"
   );
-  // Admission stays sealed and the invocation still holds Storage open.
   let commit_error = harness
     .commit(|_| async { Ok(()) }, context())
     .await
@@ -573,7 +556,6 @@ async fn settles_durably_a_commit_whose_committer_was_cancelled_while_it_was_in_
 
 type Frames = Arc<Mutex<Vec<&'static str>>>;
 
-/// A watch listener that records `label` for every delivered frame.
 fn recorder<T: ObservedValue>(frames: &Frames, label: &'static str) -> WatchListener<T> {
   let frames = Arc::clone(frames);
   Arc::new(move |_, _, _| {
@@ -682,7 +664,6 @@ async fn publishes_no_frame_to_states_and_watches_from_a_commit_that_settles_dur
   assert_eq!(graph_watch.closed().await, WatchEnd::SessionClosed);
   assert_eq!(doc_watch.closed().await, WatchEnd::SessionClosed);
   assert_eq!(view_watch.closed().await, WatchEnd::SessionClosed);
-  // The commit itself settled.
   assert!(storage
     .last_commit()
     .iter()
@@ -715,7 +696,6 @@ async fn leaves_no_subscription_behind_a_watch_acquisition_cancelled_on_the_line
     .await
     .unwrap();
 
-  // Cancel a document watch while its acquisition loads the document on the line.
   harness.unload_documents().await.unwrap();
   let find = storage.hold_find_document();
   let (cancellable, cancel) = with_cancel(context());
@@ -729,7 +709,6 @@ async fn leaves_no_subscription_behind_a_watch_acquisition_cancelled_on_the_line
     "{watch_error}"
   );
 
-  // Cancel a view watch while it builds its mount on the line.
   harness.unload_documents().await.unwrap();
   let find = storage.hold_find_document();
   let (cancellable, cancel) = with_cancel(context());
@@ -742,7 +721,6 @@ async fn leaves_no_subscription_behind_a_watch_acquisition_cancelled_on_the_line
     watch_error.to_string().contains("cancelled"),
     "{watch_error}"
   );
-  // No observer kept the mount: the next observer builds a new one, and the one after that another.
   let first = root.view_state(context()).await.unwrap();
   let first_value = first.value();
   first.dispose().unwrap();
@@ -752,7 +730,6 @@ async fn leaves_no_subscription_behind_a_watch_acquisition_cancelled_on_the_line
   harness.close(context()).await.unwrap();
 }
 
-/// `"closed"` when the failure says so, else its message.
 fn describe_failure(error: &SessionError) -> String {
   let text = error.to_string();
   if text.contains("closed") {
@@ -762,7 +739,6 @@ fn describe_failure(error: &SessionError) -> String {
   }
 }
 
-/// TS `operation().then(() => "resolved", (error) => /closed/.test(String(error)) ? "closed" : String(error))`.
 async fn outcome<T>(operation: impl Future<Output = SessionResult<T>>) -> String {
   match operation.await {
     Ok(_) => "resolved".to_owned(),
@@ -919,7 +895,6 @@ async fn rejects_conversation_and_harness_operations_once_close_begins_inspect_q
   closing.await.unwrap().unwrap();
 }
 
-/// TS `settle(promise)` of a value that is never `undefined`, started now.
 fn settle<T, F>(operation: F) -> JoinHandle<String>
 where
   T: Send + 'static,
@@ -928,7 +903,6 @@ where
   tokio::spawn(outcome(operation))
 }
 
-/// TS `settle(promise)` of a value that may be `undefined`, started now.
 fn settle_optional<T, F>(operation: F) -> JoinHandle<String>
 where
   T: Send + 'static,
@@ -1027,8 +1001,6 @@ async fn completes_reads_queued_at_the_seal_and_rejects_queued_waits_and_acquisi
     ("watch", settle(root.watch(cx))),
     ("taskGraph", settle(harness.task_graph(cx))),
   ];
-  // TS promises start at once; Rust futures start when polled, so let every
-  // spawned operation reach the line before close seals it.
   flush().await;
   let closing = tokio::spawn(harness.close(context()));
   held.release();
@@ -1055,9 +1027,6 @@ async fn completes_reads_queued_at_the_seal_and_rejects_queued_waits_and_acquisi
   closing.await.unwrap().unwrap();
 }
 
-// describe("scheduling on a paused Harness")
-
-/// A paused Harness with one background task pending and a queued write submission.
 struct Paused {
   harness: Harness,
   root: Conversation,
@@ -1072,7 +1041,6 @@ impl Paused {
   }
 }
 
-/// Open a paused Harness with one background task pending and a queued write submission.
 async fn paused() -> Paused {
   let ran = Arc::new(AtomicBool::new(false));
   let marker = {
@@ -1096,7 +1064,6 @@ async fn paused() -> Paused {
     .root(RootOptions::default(), context())
     .await
     .unwrap();
-  // Background, so idle waits and conversation abort leave it alone.
   let id = start_background(&root, &marker).await;
   let conversation_id = root.id();
   let submission_id = harness
@@ -1204,7 +1171,6 @@ async fn never_schedules_from_a_read_only_viewer() {
   harness.close(context()).await.unwrap();
 }
 
-/// The progress calls that enable scheduling.
 #[derive(Clone, Copy, Debug)]
 enum ProgressCall {
   Submit,
@@ -1239,8 +1205,6 @@ impl ProgressCall {
     }
   }
 
-  /// Start the call; its outcome is ignored (TS `.catch(() => {})`): a
-  /// queued write's wait settles only on placement, and close rejects it.
   fn call(self, opened: &Paused) -> BoxFuture<'static, ()> {
     let cx = context();
     match self {
@@ -1311,7 +1275,6 @@ impl ProgressCall {
 async fn schedules_from_every_progress_call() {
   for call in ProgressCall::ALL {
     let opened = paused().await;
-    // A queued write's wait settles only on placement; close rejects it.
     let pending = tokio::spawn(call.call(&opened));
     let mut ran = false;
     for _ in 0..200 {
@@ -1326,8 +1289,6 @@ async fn schedules_from_every_progress_call() {
     pending.await.unwrap();
   }
 }
-
-// describe("registry changes before resume")
 
 #[tokio::test]
 async fn runs_what_the_registry_holds_at_resume_a_definition_installed_or_replaced_after_open() {
@@ -1380,7 +1341,6 @@ async fn runs_what_the_registry_holds_at_resume_a_definition_installed_or_replac
     ),
     "{tasks:?}"
   );
-  // The same extension name replaces the definition in place, still before resume.
   installed.dispose();
   add_task(&first.registry, define("v2").erase(), None).unwrap();
   first.harness.resume().unwrap();

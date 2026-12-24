@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_bool_exact
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/wire.bend as Wire
@@ -32,7 +30,6 @@ def wr_cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: B
         case True{} True{}:
           Equal.cong(Word(p), Word.Con<p>, w => WCon{True{}, w}, at, bt, rec(et))
 
-# words that compare EQ are the same word (u32_order: Word.cmp_eq)
 def wr_word_cmp_eq(+n: Nat, +a: Word(n), +b: Word(n)) ->
   {Word.cmp(n, a, b) == EQ{} : Cmp} -> {a == b : Word(n)}:
   match n:
@@ -46,7 +43,6 @@ def wr_word_cmp_eq(+n: Nat, +a: Word(n), +b: Word(n)) ->
           e => wr_cmp_eq_fin(p, at, bt, Word.cmp(p, at, bt), ab, bb, {==},
             wr_word_cmp_eq(p, at, bt), e)
 
-# U32 values that compare EQ are equal (u32_order: cmp_eq)
 def wr_cmp_eq(+a: U32, +b: U32) -> {U32.cmp(a, b) == EQ{} : Cmp} -> {a == b : U32}:
   match a b:
     case U32{+x} U32{+y}:
@@ -62,14 +58,9 @@ def wr_sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
     case GT{}:
       LLogicLogic.absurd({a == b : U32}, e)
 
-# U32.is_eq is real equality (u32_order: eq_sound)
 def wr_eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
   wr_sound_fin(a, b, U32.cmp(a, b), {==}, e)
 
-# Bool
-# ----
-
-# what a Bool decoder answer says about its input s
 def wr_pb(s: String, d: Wr.Dec<Bool>) -> Type:
   match d:
     case Wr.Got{b, r}:
@@ -91,7 +82,6 @@ def wr_bool_pick(+x: U32, +t: String, p: Bool, ep: {U32.is_eq(x, 84) == p : Bool
         case False{}:
           Unit{}
 
-# every Bool the decoder reads is the encoding of what it answers
 def wr_bool_spec(s: String) -> wr_pb(s, Wr.get_bool(s)):
   match s:
     case SNil{}:

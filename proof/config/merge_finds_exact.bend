@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW merge_finds_exact
-# The merged map lists the project entries before the global ones: a name
-# is found among the project entries first (an induction on them), then
-# among the global ones.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

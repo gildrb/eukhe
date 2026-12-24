@@ -1,6 +1,5 @@
 use super::{Path, PathBuf};
 
-/// `UUIDv7` (timestamp-ordered, like the TS `createSessionId`).
 pub(super) fn create_session_id() -> String {
   uuid::Uuid::now_v7().to_string()
 }
@@ -12,7 +11,6 @@ pub fn get_session_file_path(session_dir: &Path, session_id: &str) -> PathBuf {
 
 #[must_use]
 pub fn format_iso_now() -> String {
-  // ISO-8601 with millisecond precision, like `new Date().toISOString()`.
   let now = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .unwrap_or_default();
@@ -20,7 +18,6 @@ pub fn format_iso_now() -> String {
   format_iso(millis as i64)
 }
 
-/// Format unix milliseconds as an ISO-8601 UTC timestamp.
 #[must_use]
 pub fn format_iso(millis: i64) -> String {
   let days = millis.div_euclid(86_400_000);

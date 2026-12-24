@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_set_wins
-#
-# PROOF: per dimension, a given limit picks the arm of set (lsw.v).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
@@ -10,7 +6,6 @@ import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 
-# a given limit is taken, source set
 def lsw.v(v: L.Val, -d: B.Dim, -t: L.Toggle, -ps: List<&2, L.Lims>, -own: L.Lims, -table: L.Lims, g: {S.given(v) == True{} : Bool}) -> {L.Pick{L.Pick.v(L.by_set(v, d, t, ps, own, table)), L.Pick.src(L.by_set(v, d, t, ps, own, table))} == L.Pick{v, L.Set{}} : L.Pick}:
   match v:
     case L.Unset{}:

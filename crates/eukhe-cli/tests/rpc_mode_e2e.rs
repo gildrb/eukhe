@@ -18,25 +18,12 @@ use serde_json::{json, Value};
 mod eukhe;
 use eukhe::eukhe_command;
 
-/// The lane of the RPC children: plain children share it; the corpus
-/// children (10 MiB fixtures, the stalled-reader oracle's bounded poll)
-/// take it alone, so sibling children never starve them under a parallel
-/// test run. Children take it through [`LaneHold`] only.
 static CHILD_LANE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 thread_local! {
-    /// Whether this test thread holds a [`LaneHold`] right now.
     static HOLDS_LANE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// One child's hold on [`CHILD_LANE`] (`G`: the shared or the exclusive
-/// guard). A test thread holds one at a time: std's `RwLock` parks a new
-/// reader while a writer waits, so a second shared hold requested behind
-/// a queued corpus child deadlocks the thread on itself (its first hold
-/// keeps that writer waiting forever, and every later child queues
-/// behind the writer). The acquisition refuses the second hold outright,
-/// on every run, instead of hanging only when a corpus child happens to
-/// be queued.
 struct LaneHold<G> {
   _guard: G,
 }
@@ -79,28 +66,14 @@ impl<G> Drop for LaneHold<G> {
   }
 }
 
-/// The child plus the tempdir it runs in: the tempdir must outlive the
-/// child process (its cwd), so it is held on the struct.
 struct RpcChild {
   child: Child,
-  /// `Some` while the pipe is open: [`RpcChild::close_stdin_and_wait`]
-  /// takes it (the drop closes the child's stdin).
   stdin: Option<std::process::ChildStdin>,
   lines: Receiver<String>,
   next_id: u64,
-  /// Held so the child's cwd directory outlives the process; dropping
-  /// the tempdir deletes it and the child's `current_dir` fails (the
-  /// lease tests also read the agent dir off it).
   home: tempfile::TempDir,
   spawn_stderr: Option<std::process::ChildStderr>,
-  /// Drain the child's stderr AFTER the Drop kills and reaps it (a
-  /// read on a live pipe blocks until exit; the sibling ACP harness
-  /// reads post-kill).
   drain_stderr_on_drop: bool,
-  /// The shared [`CHILD_LANE`] hold: `Some` until the child is reaped
-  /// (by [`RpcChild::close_stdin_and_wait`] or the Drop) — the hold goes
-  /// with the process, so a test may spawn its next child while it keeps
-  /// this one's home (the fork test forks the reaped source's file).
   lane: Option<LaneHold<std::sync::RwLockReadGuard<'static, ()>>>,
 }
 
@@ -109,16 +82,10 @@ impl RpcChild {
     Self::spawn_seeded(args, script, None)
   }
 
-  /// Spawn with a seeded `models.json` (the registry catalog the
-  /// available/set-model surfaces compose: the faux provider needs its
-  /// provider entry + key to pass the registry's configured-auth gate,
-  /// the same shape the daemon harness seeds).
   fn spawn_seeded(args: &[&str], script: &Value, models: Option<Value>) -> RpcChild {
     Self::spawn_configured(args, script, models, |_, _| {})
   }
 
-  /// [`RpcChild::spawn_seeded`] with `configure` applied to the command
-  /// last (its environment, given the child's home).
   fn spawn_configured(
     args: &[&str],
     script: &Value,
@@ -190,8 +157,6 @@ impl RpcChild {
     id
   }
 
-  /// Read frames until the response `id` answers; returns the response
-  /// with the events seen before it, in order.
   fn wait_response(&self, id: &str, timeout: Duration) -> (Value, Vec<Value>) {
     let deadline = Instant::now() + timeout;
     let mut events = Vec::new();
@@ -221,8 +186,6 @@ impl RpcChild {
     }
   }
 
-  /// Read frames until one event of `event_type` arrives (the
-  /// event-gated wait: never a fixed sleep).
   fn wait_event(&self, event_type: &str, timeout: Duration) -> Value {
     let deadline = Instant::now() + timeout;
     loop {
@@ -254,15 +217,10 @@ impl RpcChild {
     response
   }
 
-  /// Log the child's stderr once the Drop reaps it (a live read would
-  /// block until exit; the drain moves to the post-kill site like the
-  /// sibling ACP harness).
   fn drain_stderr(&mut self) {
     self.drain_stderr_on_drop = true;
   }
 
-  /// Close stdin (the EOF the mode settles on), reap the child, and
-  /// release its lane hold; the home stays until the drop.
   fn close_stdin_and_wait(&mut self) -> std::process::ExitStatus {
     drop(self.stdin.take());
     let status = self
@@ -274,16 +232,11 @@ impl RpcChild {
     status
   }
 
-  /// The agent dir the child runs with (the harness seeds
-  /// `EUKHE_CODING_AGENT_DIR` here): the lease owner records
-  /// live under its `session-leases` tree.
   fn agent_dir(&self) -> std::path::PathBuf {
     self.home.path().join("agent")
   }
 }
 
-/// The session files holding a runtime lease right now (the owner
-/// records the fresh/fork paths acquire before the engine can write).
 fn leased_session_files(agent_dir: &std::path::Path) -> Vec<String> {
   let mut leased = Vec::new();
   let Ok(entries) = std::fs::read_dir(agent_dir.join("session-leases")) else {
@@ -303,9 +256,6 @@ fn leased_session_files(agent_dir: &std::path::Path) -> Vec<String> {
   leased
 }
 
-/// Canonical-path comparison (the owner record stores the canonical
-/// path; the test-side strings come from the same tree, but symlinks on
-/// the host must not mask the match).
 fn is_leased(leased: &[String], session_file: &str) -> bool {
   let session_file = std::path::Path::new(session_file);
   leased
@@ -313,11 +263,6 @@ fn is_leased(leased: &[String], session_file: &str) -> bool {
     .any(|leased| std::fs::canonicalize(leased).ok() == std::fs::canonicalize(session_file).ok())
 }
 
-/// Whether a durable session storage directory under `sessions_dir`
-/// (each `<sessions_dir>/<id>/` holds `main.jsonl` plus its sidecars)
-/// carries `needle` in one of its JSONL files. The legacy session file
-/// the storage was imported from (`legacy`) is never read: only the
-/// durable rows count.
 fn durable_storage_contains(
   sessions_dir: &std::path::Path,
   legacy: &std::path::Path,
@@ -363,9 +308,6 @@ fn turn_script(steps: &Value) -> Value {
   json!({ "responses": steps })
 }
 
-/// The mode answers `get_state` for a fresh session: the TS
-/// `RpcSessionState` fields, an idle queue projection, and no goal state
-/// (the removed goal's field is gone).
 #[test]
 fn rpc_get_state_answers_the_fresh_session() {
   let mut client = RpcChild::spawn(
@@ -395,11 +337,6 @@ fn rpc_get_state_answers_the_fresh_session() {
   client.drain_stderr();
 }
 
-/// Regression: in the first session of an install without the Python
-/// kernel the open wrote a `kernel_unavailable` row, so a fresh session
-/// answered `messageCount: 1` (eukhe-v0.10.67: 0). The kernel's absence
-/// is a notification of the interactive client (its startup notifications),
-/// never a session entry: rpc mode counts no message.
 #[test]
 fn rpc_fresh_session_without_a_kernel_counts_no_message() {
   let mut client = RpcChild::spawn_configured(
@@ -423,9 +360,6 @@ fn rpc_fresh_session_without_a_kernel_counts_no_message() {
   client.drain_stderr();
 }
 
-/// The prompt response precedes the turn's stream events (TS
-/// `promptResponsePending` buffering), and the turn settles with the
-/// full agent-event sequence.
 #[test]
 fn rpc_prompt_streams_events_after_the_response() {
   let mut client = RpcChild::spawn(
@@ -461,16 +395,12 @@ fn rpc_prompt_streams_events_after_the_response() {
   client.drain_stderr();
 }
 
-/// A malformed line and an unknown command answer the TS protocol
-/// errors (the `parse` command name and the `Unknown command` text).
 #[test]
 fn rpc_parse_and_unknown_command_errors() {
   let mut client = RpcChild::spawn(
     &["--mode", "rpc", "--no-session"],
     &turn_script(&json!(["unused"])),
   );
-  // A non-object line answers the parse error (no id to match on, so
-  // match the command name).
   client.send(&json!("not an object"));
   let deadline = Instant::now() + TIMEOUT;
   let parse_error = loop {
@@ -506,10 +436,6 @@ fn rpc_parse_and_unknown_command_errors() {
   client.drain_stderr();
 }
 
-/// Steer and follow-up queue behind a running turn; abort settles it
-/// and withdraws the queued inputs (the durable `Conversation.abort()`:
-/// queued inputs are withdrawn, the ordinary scope settles); the next
-/// prompt runs alone.
 #[test]
 fn rpc_steer_and_follow_up_queue_then_abort() {
   let gate_dir = tempfile::TempDir::new().expect("gate dir");
@@ -569,7 +495,6 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
     "the abort withdraws the queued inputs: {withdrawn}"
   );
   assert_eq!(withdrawn["data"]["isStreaming"], false);
-  // The next prompt runs alone: no withdrawn row reappears.
   let second = client.request(&json!({ "type": "prompt", "message": "continue" }));
   assert_eq!(second["success"], true);
   let end = client.wait_event("agent_end", TIMEOUT);
@@ -578,7 +503,6 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
     .expect("the run's messages on agent_end")
     .iter()
     .map(|message| {
-      // A user message's content is a plain string or text parts.
       message["content"].as_str().unwrap_or_else(|| {
         message["content"]
           .as_array()
@@ -602,9 +526,6 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
   client.drain_stderr();
 }
 
-/// `set_thinking_level` applies and emits `thinking_level_changed`;
-/// `cycle_thinking_level` steps through the supported levels (the faux
-/// reasoning model).
 #[test]
 fn rpc_thinking_level_set_and_cycle() {
   let script = json!({ "responses": ["unused"], "reasoning": true });
@@ -643,8 +564,6 @@ fn rpc_thinking_level_set_and_cycle() {
   client.drain_stderr();
 }
 
-/// `compact` on a fresh session answers the TS skip error, with the
-/// compaction frames around it.
 #[test]
 fn rpc_compact_answers_the_ts_skip_error() {
   let mut client = RpcChild::spawn(
@@ -675,8 +594,6 @@ fn rpc_compact_answers_the_ts_skip_error() {
   client.drain_stderr();
 }
 
-/// The daemon-mode families answer the exact TS in-process errors; the
-/// list/get commands answer their TS empty shapes.
 #[test]
 fn rpc_daemon_mode_families_answer_the_ts_inprocess_semantics() {
   let mut client = RpcChild::spawn(
@@ -713,16 +630,12 @@ fn rpc_daemon_mode_families_answer_the_ts_inprocess_semantics() {
   client.drain_stderr();
 }
 
-/// `set_session_name` persists the name and emits
-/// `session_info_changed`; an empty name answers the TS error.
 #[test]
 fn rpc_set_session_name_round_trip() {
   let mut client = RpcChild::spawn(
     &["--mode", "rpc", "--no-session"],
     &turn_script(&json!(["unused"])),
   );
-  // The changed event lands BEFORE the response: assert it among the
-  // pre-response frames (a later wait would never see a copy).
   let id = client.command(&json!({ "type": "set_session_name", "name": "  my session  " }));
   let (response, before) = client.wait_response(&id, TIMEOUT);
   assert_eq!(response["success"], true, "the response: {response}");
@@ -740,9 +653,6 @@ fn rpc_set_session_name_round_trip() {
   client.drain_stderr();
 }
 
-/// `get_fork_messages` lists the user rows; `fork` branches the session
-/// at the entry's parent leaf and moves the connection onto the fork
-/// (the persisted session-file path).
 #[test]
 fn rpc_fork_messages_and_fork_swap() {
   let script = turn_script(&json!(["one", "two"]));
@@ -782,7 +692,6 @@ fn rpc_fork_messages_and_fork_swap() {
   client.drain_stderr();
 }
 
-/// `new_session` replaces the runtime with a fresh session.
 #[test]
 fn rpc_new_session_swaps_the_engine() {
   let script = turn_script(&json!(["one", "unused"]));
@@ -802,8 +711,6 @@ fn rpc_new_session_swaps_the_engine() {
   client.drain_stderr();
 }
 
-/// `get_available_models` answers the refreshed catalog (the faux
-/// registration's model).
 #[test]
 fn rpc_get_available_models_lists_the_catalog() {
   let mut client = RpcChild::spawn_seeded(
@@ -835,13 +742,8 @@ fn rpc_get_available_models_lists_the_catalog() {
   client.drain_stderr();
 }
 
-/// `set_model` from a model that cannot think (its level is `off`) to one
-/// that can: the session takes the settings default level (`medium`), as a
-/// switch in a daemon session does, never the `off` the old model held.
 #[test]
 fn rpc_set_model_leaving_a_model_without_thinking_takes_the_default_level() {
-  // No faux script: the session's catalog is the models.json one, and
-  // no prompt runs.
   let mut client = RpcChild::spawn_configured(
     &[
       "--mode",
@@ -885,7 +787,6 @@ fn rpc_set_model_leaving_a_model_without_thinking_takes_the_default_level() {
   client.drain_stderr();
 }
 
-/// Stdin close settles the running turn and exits 0 (TS `onInputEnd`).
 #[test]
 fn rpc_eof_settles_and_exits_zero() {
   let script = json!({
@@ -898,7 +799,6 @@ fn rpc_eof_settles_and_exits_zero() {
   let response = client.request(&json!({ "type": "prompt", "message": "go" }));
   assert_eq!(response["success"], true);
   client.wait_event("message_start", TIMEOUT);
-  // Close stdin mid-turn: the child settles the turn and exits 0.
   let wait_status = client.close_stdin_and_wait();
   assert!(
     wait_status.success(),
@@ -906,8 +806,6 @@ fn rpc_eof_settles_and_exits_zero() {
   );
 }
 
-/// The stats command answers the TS `SessionStats` shape over the live
-/// messages.
 #[test]
 fn rpc_get_session_stats_answers_the_ts_shape() {
   let script = turn_script(&json!(["one"]));
@@ -930,17 +828,12 @@ fn rpc_get_session_stats_answers_the_ts_shape() {
   client.drain_stderr();
 }
 
-/// The mode must never surface the pre-port stub message: `--mode rpc`
-/// answers the protocol, so the misleading missing-subsystem line is
-/// gone (the regression test for the S5 stub).
 #[test]
 fn rpc_mode_never_prints_the_missing_subsystem_stub() {
   let mut client = RpcChild::spawn(
     &["--mode", "rpc", "--no-session"],
     &turn_script(&json!(["unused"])),
   );
-  // Any answered command proves the transport is live; the stub would
-  // exit 1 immediately with the misleading error on stderr/stdout.
   let response = client.request(&json!({ "type": "get_state" }));
   assert_eq!(response["success"], true);
   let wait_status = client.close_stdin_and_wait();
@@ -950,10 +843,6 @@ fn rpc_mode_never_prints_the_missing_subsystem_stub() {
   );
 }
 
-/// A fresh persisted session leases its eagerly selected file before
-/// the engine can write it (the UNGATED runtime acquire — the env-gated
-/// test helper answered `None` in production and left fresh sessions
-/// unleased): the owner record exists while the engine is live.
 #[test]
 fn rpc_fresh_sessions_lease_their_files() {
   let mut client = RpcChild::spawn(&["--mode", "rpc"], &turn_script(&json!(["one"])));
@@ -977,9 +866,6 @@ fn rpc_fresh_sessions_lease_their_files() {
   );
 }
 
-/// The `--fork` copy leases its materialized file before the engine
-/// writes it: another process resuming the new file can never become a
-/// second writer while this engine appends (the source is only read).
 #[test]
 fn rpc_fork_leases_the_materialized_file() {
   let mut source = RpcChild::spawn(&["--mode", "rpc"], &turn_script(&json!(["one"])));
@@ -991,8 +877,6 @@ fn rpc_fork_leases_the_materialized_file() {
     .as_str()
     .expect("the source session reports its file")
     .to_string();
-  // The source is reaped (its lane hold released) before the fork
-  // spawns; its home, the fork's source file, lives until the end.
   let wait_status = source.close_stdin_and_wait();
   assert!(
     wait_status.success(),
@@ -1024,11 +908,6 @@ fn rpc_fork_leases_the_materialized_file() {
   );
 }
 
-/// A FAILED whole-session replacement never strands the live session's
-/// queued work: the running turn's post-turn steering fold drains the
-/// parked row while the settle waits the turn out, and the re-armed
-/// pump covers the rest (the pre-settle epoch bump retired the old
-/// pump; the failure never owned the rows).
 #[test]
 fn rpc_failed_replacement_restarts_the_queue_pump() {
   let script = json!({ "responses": [
@@ -1039,7 +918,6 @@ fn rpc_failed_replacement_restarts_the_queue_pump() {
   let response = client.request(&json!({ "type": "prompt", "message": "go" }));
   assert_eq!(response["success"], true);
   client.wait_event("message_start", TIMEOUT);
-  // The steer parks behind the running turn.
   let steer = client.request(&json!({ "type": "steer", "message": "steer me" }));
   assert_eq!(steer["success"], true, "the steer queues: {steer}");
   let bad_file = client.agent_dir().join("bad-storage-session.jsonl");
@@ -1110,10 +988,6 @@ fn rpc_failed_replacement_restarts_the_queue_pump() {
   }
 }
 
-/// A signal exit during an in-flight whole-session replacement must not
-/// queue behind the replacement's settle: the shutdown broadcast aborts
-/// the running turn, the replacement refuses, and the 143 exit fires
-/// long before the stalled model call would finish.
 #[test]
 fn rpc_sigterm_during_replacement_exits_promptly() {
   let script = json!({ "responses": [ { "text": "slow", "delayMs": 30_000 } ] });
@@ -1121,8 +995,6 @@ fn rpc_sigterm_during_replacement_exits_promptly() {
   let response = client.request(&json!({ "type": "prompt", "message": "go" }));
   assert_eq!(response["success"], true);
   client.wait_event("message_start", TIMEOUT);
-  // The replacement queues behind the running turn's settle; SIGTERM
-  // must cut through both.
   client.send(&json!({ "type": "new_session", "id": "t-replace" }));
   let wait_status = std::process::Command::new("kill")
     .arg("-TERM")
@@ -1130,8 +1002,6 @@ fn rpc_sigterm_during_replacement_exits_promptly() {
     .status()
     .expect("send SIGTERM");
   assert!(wait_status.success(), "the SIGTERM dispatch succeeded");
-  // Event-gated wait: the stdout pipe closes exactly when the child
-  // exits — well inside the faux turn's 30s hold.
   let deadline = Instant::now() + Duration::from_secs(15);
   loop {
     match client.lines.recv_timeout(Duration::from_millis(500)) {
@@ -1150,19 +1020,8 @@ fn rpc_sigterm_during_replacement_exits_promptly() {
   client.spawn_stderr = None;
 }
 
-/// A faux context window whose summarizer input budget (0.8 of the window
-/// less the output reserves)
-/// holds a whole 10 MiB corpus (about 3M estimated tokens), so its history
-/// summary is one summarizer call.
 const CORPUS_CONTEXT_WINDOW: u64 = 8_000_000;
 
-/// A deterministic large session fixture in the corpus row schema (the
-/// bench generator's exact row shapes: the session header, the base
-/// harness-digest rows, then user -> assistant(tool call) -> toolResult
-/// turns with digest rows every 20 turns, and the final marker pair). A
-/// resumable session whose compaction's pre-summarizer CPU span is
-/// data-scaled — the same property the canonical 10MiB bench fixture
-/// has, sized for the compaction-visibility oracles.
 fn write_corpus_fixture(path: &std::path::Path, size_mib: usize) {
   let home = path.parent().unwrap().parent().unwrap();
   let mut rows: Vec<Value> = Vec::new();
@@ -1202,8 +1061,6 @@ fn write_corpus_fixture(path: &std::path::Path, size_mib: usize) {
     );
     rows.push(row);
   }
-  // ~40KB of assistant text per turn keeps the fixture at `size_mib`
-  // MiB over a few hundred turns (the bench corpus's per-turn scale).
   let paragraph = "Latency tools daemon terminal kernel parity settle memory viewport \
                      streaming cadence corpus sentinel transcript snapshot roster. "
     .repeat(10);
@@ -1333,20 +1190,13 @@ fn write_corpus_fixture(path: &std::path::Path, size_mib: usize) {
   std::fs::write(path, text).unwrap();
 }
 
-/// One RPC child over a corpus fixture for the compaction-frame oracles,
-/// with a deferrable stdout reader (the stalled-reader oracle holds the
-/// pipe unread until `begin_reading`).
 struct CorpusRpcChild {
   child: std::process::Child,
   stdin: std::process::ChildStdin,
   frames: Option<std::sync::mpsc::Receiver<Value>>,
-  /// Held while the reader is deferred (the stalled-reader oracle).
   pending_stdout: Option<std::process::ChildStdout>,
   next_id: u64,
-  /// Held so the tempdir (the child's cwd) outlives the child process:
-  /// the Drop reaps the child before the field drops.
   _home: tempfile::TempDir,
-  /// [`CHILD_LANE`] alone, released after the Drop reaps the child.
   _lane: LaneHold<std::sync::RwLockWriteGuard<'static, ()>>,
 }
 
@@ -1357,9 +1207,6 @@ impl CorpusRpcChild {
     child
   }
 
-  /// Spawn with the reader thread deferred: the stalled-reader oracle
-  /// holds the child's stdout pipe unread (a full pipe blocks the
-  /// writer task mid-write) until `begin_reading` starts the drain.
   fn spawn_stalled(fixture: &std::path::Path, script: &Value) -> CorpusRpcChild {
     let exclusive_lane = LaneHold::exclusive();
     let home = tempfile::TempDir::new().unwrap();
@@ -1394,8 +1241,6 @@ impl CorpusRpcChild {
     }
   }
 
-  /// Start the deferred reader thread (the stalled-reader oracle holds
-  /// it back until the stall window closes).
   fn begin_reading(&mut self) {
     let (tx, frames) = std::sync::mpsc::channel();
     let stdout = self.pending_stdout.take().expect("reader started once");
@@ -1443,8 +1288,6 @@ impl CorpusRpcChild {
     id
   }
 
-  /// Read frames until `id`'s response, returning the frames seen
-  /// before it, in order.
   fn wait_response(&self, id: &str, timeout: Duration) -> (Value, Vec<Value>) {
     let deadline = Instant::now() + timeout;
     let mut events = Vec::new();
@@ -1469,8 +1312,6 @@ impl CorpusRpcChild {
     }
   }
 
-  /// Read frames until the first event of `kind`, returning it with
-  /// the frames seen before it (responses included), in order.
   fn wait_event(&self, kind: &str, timeout: Duration) -> (Value, Vec<Value>) {
     let deadline = Instant::now() + timeout;
     let mut before = Vec::new();
@@ -1503,17 +1344,6 @@ impl Drop for CorpusRpcChild {
   }
 }
 
-/// The compaction's `compaction_start` frame reaches the client BEFORE
-/// the compaction pipeline settles (the served-path oracle): the start
-/// frame publishes at the task commit, ahead of the summarizer, so a
-/// client reacting to it still observes the compaction in flight. TS
-/// writes stdout frames synchronously at the emit; a start frame
-/// stranded in the writer queue behind the pipeline would reach the
-/// client only alongside its `compaction_end`. The scripted summarizer
-/// holds its request open (the faux `delayMs` hold), so the pipeline
-/// stays observably live while the client reacts: the oracle is the
-/// ordering of the client's own `get_state` round-trip against the
-/// compaction's settle, never a wall-clock budget.
 #[test]
 fn rpc_compact_flushes_the_start_frame_before_the_pipeline() {
   let home = tempfile::TempDir::new().unwrap();
@@ -1557,17 +1387,11 @@ fn rpc_compact_flushes_the_start_frame_before_the_pipeline() {
   );
 }
 
-/// Whether `frame` is the response to the command `id`.
 fn is_response(frame: &Value, id: &str) -> bool {
   frame.get("type").and_then(Value::as_str) == Some("response")
     && frame.get("id").and_then(Value::as_str) == Some(id)
 }
 
-/// A stalled reader never wedges a compaction: with the client's pipe
-/// full (an unread multi-MiB `get_messages` response) the writer task
-/// blocks mid-write, and the compaction must still complete — its
-/// durable entry lands, and every frame flows once the reader drains
-/// (TS never blocks a command on the reader).
 #[test]
 fn rpc_compact_flush_is_bounded_against_a_stalled_reader() {
   let home = tempfile::TempDir::new().unwrap();
@@ -1598,34 +1422,18 @@ fn rpc_compact_flush_is_bounded_against_a_stalled_reader() {
     "the compaction never ran behind the stalled reader: the flush \
          wedged the command on the reader"
   );
-  // The stall drains now: every held frame flows, the compact's
-  // response is among them, and the child never wedged.
   let _ = messages;
   client.begin_reading();
   let (response, _) = client.wait_response(&id, TIMEOUT);
   assert_eq!(response["success"], true, "the response: {response}");
 }
 
-/// The prompt-admitted `/compact`'s compaction frames ride the
-/// prompt-response buffer and publish AFTER the prompt's response (TS
-/// `promptResponsePending`: `outputConnectionEvent` buffers connection
-/// events while a prompt is pending; `handleInputLine`'s `finally`
-/// disarms and flushes them) — the port's buffered seam is the TS wire
-/// order, so NO early flush belongs on this path (the direct `compact`
-/// command's flush lives in its own handler, where no prompt buffer
-/// stands between the frame and the writer). The oracle pins the
-/// contract by ARRIVAL POSITION: the prompt response precedes
-/// `compaction_start`, which precedes `compaction_end` — an early
-/// publish (routing the frame past the buffer) or a late flush reorders
-/// the wire and fails the positions.
 #[test]
 fn rpc_prompt_admitted_compact_frames_flush_after_the_response() {
   let home = tempfile::TempDir::new().unwrap();
   let fixture = home.path().join("sess").join("fixture.jsonl");
   write_corpus_fixture(&fixture, 10);
   let script = json!({
-      // As in the stalled-reader test: two concurrent summarizer calls,
-      // one response each, the corpus inside one summarizer window.
       "contextWindow": CORPUS_CONTEXT_WINDOW,
       "responses": [
           { "text": "corpus history summary: the scale corpus ran" },

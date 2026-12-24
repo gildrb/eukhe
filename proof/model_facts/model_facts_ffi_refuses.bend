@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_refuses
-#
-# PROOF: the entry answers either a decision, which opens with a Bool or a
-# Nat (never 'E': wire_bool_not_err, wire_nat_not_err), or the one error
-# form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF
@@ -29,7 +23,6 @@ def mfx.rfields_ok(f: Fx.RFields) -> {LawsBase.wire_opens_err(FMF.put_rfields(f)
     case Fx.RNested{e}:
       Wire.wire_nat_not_err(2n, Wr.put_nat(e, ""))
 
-# no decision opens with 'E'
 def mfx.answer_ok(q: FMF.Req) -> {LawsBase.wire_opens_err(FMF.answer(q)) == False{} : Bool}:
   match q:
     case FMF.QFlag{a, d}:

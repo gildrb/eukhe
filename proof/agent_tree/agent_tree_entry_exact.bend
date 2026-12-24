@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW agent_tree_entry_exact
-#
-# PROOF: the decoder answers Got{q, rest} only for an input that is the
-# spelling of q before rest, every number and count within the wire
-# (atx.req, stage by stage; a node by induction on the fuel); the entry
-# answers a decision only for a request read whole with nothing left
-# (atx.top).
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/ffi_agent_tree.bend as FAt

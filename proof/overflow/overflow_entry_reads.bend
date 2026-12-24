@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW overflow_entry_reads
-#
-# PROOF: the question's tag and the stop's tag read back, then each field
-# by its wire round trip (every number and length fits by the premise), so
-# each stage of the decoder hands the next one exactly the rest after its
-# field.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

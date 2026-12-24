@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tool_surface_build_keeps_declared_intent
-# The intent is an element of the declared parameters (LATs.ts.elem_at),
-# so the model adds nothing.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tool_surface.bend as ToolSurface

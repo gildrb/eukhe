@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW need_first_running
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/info.bend as OInfo
@@ -10,7 +8,6 @@ import ../../laws/compactor.bend as Compactor
 import ../base/logic/bool.bend as LLogicBool
 import ./base.bend as LA
 
-# a waiting turn stops every call it does not need
 def pc.keep_need(c: Bool, +info: OInfo.Info, +v: List<&2, ONode.Node>, +b: ONode.Node, +rest: List<&2, ONode.Node>, ec: {c == Bool.and(ONode.Nodes.has(v, b), Bool.not(OInfo.Info.built(info, b))) : Bool}, +ih: {C.needed(info, v, rest) == True{} : Bool}) -> {C.needed(info, v, ONode.Nodes.keep(c, b, rest)) == True{} : Bool}:
   match c:
     case True{}:

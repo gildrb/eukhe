@@ -6,7 +6,6 @@ use crate::api::builtin::typesafe_system_one_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider};
 
-/// TS `typesafeProvider()`.
 #[must_use]
 pub fn typesafe_provider() -> Provider {
   build_provider(CreateProviderOptions {

@@ -6,25 +6,6 @@ use super::partial::Partial;
 use super::timing::PromptProgress;
 use super::usage::{DoneReason, ErrorReason};
 
-/// Event protocol for `AssistantMessageEventStream`.
-///
-/// Successful streams emit `start` before partial updates and terminate with
-/// `done`. A stream may terminate directly with `error` when request setup
-/// fails before generation starts; after `start`, failures also terminate
-/// with `error`. Updates and `done` never appear before `start`.
-/// Another `start` before the terminal event begins a new attempt (a
-/// provider failover hands the request to a sibling provider): its
-/// `partial` replaces the failed attempt's, whose content is dropped.
-/// `prompt_progress` (llama.cpp `llama-server`) comes between `start` and
-/// the first content event: how far the server got through the prompt.
-///
-/// `partial` is the response so far: one [`Partial`] shared by every event
-/// of the stream, read when handling the event (it may already be ahead).
-/// Text and thinking blocks are empty when their `*_start` event is emitted
-/// and grow only through their `*_delta` events until the authoritative
-/// `*_end`. Redacted thinking may be complete
-/// at start and emit no deltas. Tool-call arguments at `toolcall_start` are
-/// provider-specific; `toolcall_delta` carries subsequent JSON updates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum AssistantMessageEvent {
@@ -99,7 +80,6 @@ pub enum AssistantMessageEvent {
 }
 
 impl AssistantMessageEvent {
-  /// The `type` tag.
   #[must_use]
   pub const fn type_name(&self) -> &'static str {
     match self {
@@ -119,7 +99,6 @@ impl AssistantMessageEvent {
     }
   }
 
-  /// The completed response, whether successful or failed.
   #[must_use]
   pub const fn terminal_message(&self) -> Option<&AssistantMessage> {
     match self {
@@ -138,7 +117,6 @@ impl AssistantMessageEvent {
     }
   }
 
-  /// The live partial; `None` for `done` and `error`.
   #[must_use]
   pub const fn partial(&self) -> Option<&Partial> {
     match self {

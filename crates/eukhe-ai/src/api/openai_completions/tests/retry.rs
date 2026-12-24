@@ -32,16 +32,12 @@ fn retry_context() -> TranscriptContext {
   }))
 }
 
-/// One queued error response: status, headers, and message.
 struct QueuedError {
   status: u16,
   headers: &'static [(&'static str, &'static str)],
   message: &'static str,
 }
 
-/// A `fetch` answering the queued errors in order, then the TS success
-/// stream (`"ok"` then `finish_reason: "stop"`); records the tokio instant of
-/// every request.
 fn queued_fetch(
   errors: Vec<QueuedError>,
 ) -> (
@@ -101,7 +97,6 @@ async fn consume(
 
 #[tokio::test]
 async fn disables_sdk_retries_by_default() {
-  // A retryable 500 with no `max_retries`: exactly one HTTP request.
   let (fetch, requests, _) = queued_fetch(vec![QueuedError {
     status: 500,
     headers: &[("retry-after-ms", "0")],
@@ -132,7 +127,6 @@ async fn honors_provider_retries_while_keeping_sdk_retries_disabled() {
 
   let message = consume(fetch, Some(2), Some(100.0)).await;
 
-  // TS: 1 request at 0ms, still 1 at 99ms, 2 at 100ms, still 2 at 199ms, 3 at 200ms.
   let offsets: Vec<Duration> = instants
     .lock()
     .unwrap_or_else(PoisonError::into_inner)

@@ -10,30 +10,21 @@ use crate::types::{
   AnyTaskRecord, JoinPolicy, TaskAbortReason, TaskOutcome, TaskOutcomeStatus, TaskState,
 };
 
-/// The handle of the record's own checkpoint or outcome.
 const CURRENT: u64 = 0;
-/// The handle of the checkpoint or outcome a transition brings.
 const GIVEN: u64 = 1;
 
-/// Whether ordinary owned work below a task is live, so a decided outcome
-/// holds as `completing`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OwnedWork {
   Live,
   Gone,
 }
 
-/// A stored state after a restart.
 #[derive(Debug, PartialEq)]
 pub(super) struct Resumed {
-  /// The state the new Harness schedules.
   pub(super) state: TaskState,
-  /// A failFast wait: check its awaited tasks again.
   pub(super) check_fail_fast: bool,
 }
 
-/// What a transition brings besides the record: nothing, the state a
-/// running task commits, or an outcome the scheduler decided.
 enum Given<'a> {
   Nothing,
   Next(&'a TaskState),
@@ -58,7 +49,6 @@ fn outcome(outcome: &TaskOutcome, payload: u64) -> Outcome {
   Outcome { status, payload }
 }
 
-/// A state as the core reads it, its payload named by `handle`.
 fn model(state: &TaskState, handle: u64) -> life::State {
   match state {
     TaskState::Pending { .. } => life::State::Pending { checkpoint: handle },
@@ -82,8 +72,6 @@ fn unknown(handle: u64) -> SessionError {
   ))
 }
 
-/// Only a state can supply a checkpoint or a wait. A scheduler-decided
-/// outcome is a payload in its own right, handled by `held`.
 fn source<'a>(
   handle: u64,
   current: &'a TaskState,
@@ -113,7 +101,6 @@ fn held(handle: u64, current: &TaskState, given: &Given<'_>) -> SessionResult<Ta
     .ok_or_else(|| unknown(handle))
 }
 
-/// The record state the core's answer names, its payloads picked by handle.
 fn realize(state: life::State, current: &TaskState, given: &Given<'_>) -> SessionResult<TaskState> {
   Ok(match state {
     life::State::Pending { checkpoint: c } => TaskState::Pending {
@@ -170,33 +157,17 @@ impl OwnedWork {
   }
 }
 
-/// The state a reservation writes: a pending, running or waiting task runs
-/// at its checkpoint.
-///
 /// # Errors
-///
-/// A held or terminal task.
 pub(super) fn reserve(record: &AnyTaskRecord) -> SessionResult<TaskState> {
   step(record, Event::Reserve, &Given::Nothing)
 }
 
-/// A running task handed back to pending at its checkpoint, for a
-/// replacement definition.
-///
 /// # Errors
-///
-/// A task that is not running.
 pub(super) fn requeue(record: &AnyTaskRecord) -> SessionResult<TaskState> {
   step(record, Event::Requeue, &Given::Nothing)
 }
 
-/// The state a running task's commit of `next` writes: a decided outcome
-/// holds as `completing` while owned work is live.
-///
 /// # Errors
-///
-/// A task that is not running, or a `next` a runtime never commits
-/// (pending, completing).
 pub(super) fn commit(
   record: &AnyTaskRecord,
   next: &TaskState,
@@ -229,12 +200,7 @@ pub(super) fn commit(
   )
 }
 
-/// The state an outcome the scheduler decided writes for a live task that
-/// is not held: `completing` while owned work is live, else terminal.
-///
 /// # Errors
-///
-/// A held or terminal task.
 pub(super) fn settle(
   record: &AnyTaskRecord,
   decided: &TaskOutcome,
@@ -250,12 +216,7 @@ pub(super) fn settle(
   )
 }
 
-/// A held outcome once its owned work is checked: still `completing` while
-/// it is live, else terminal with the same outcome.
-///
 /// # Errors
-///
-/// A task that holds no outcome.
 pub(super) fn finalize(record: &AnyTaskRecord, owned: OwnedWork) -> SessionResult<TaskState> {
   step(
     record,
@@ -266,13 +227,7 @@ pub(super) fn finalize(record: &AnyTaskRecord, owned: OwnedWork) -> SessionResul
   )
 }
 
-/// A stored state when a new Harness opens: a running task is pending at
-/// its checkpoint, a failFast wait is checked again, nothing else changes.
-///
 /// # Errors
-///
-/// Only an answer that names a payload it was not given (an inconsistent
-/// build).
 pub(super) fn resume(record: &AnyTaskRecord) -> SessionResult<Resumed> {
   let resumed = expect_core(Entry::TaskLife, life::resume(model(&record.state, CURRENT)));
   Ok(Resumed {
@@ -281,12 +236,10 @@ pub(super) fn resume(record: &AnyTaskRecord) -> SessionResult<Resumed> {
   })
 }
 
-/// The join of a `policy` wait over its awaited tasks, in order.
 pub(super) fn join(policy_of: JoinPolicy, members: &[Member]) -> life::Join {
   expect_core(Entry::TaskLife, life::join(policy(policy_of), members))
 }
 
-/// The abort mark of a record.
 pub(super) fn mark_of(record: &AnyTaskRecord) -> Mark {
   match (record.abort_requested, record.abort_reason) {
     (false, None | Some(TaskAbortReason::Restart)) => Mark::Clear,
@@ -295,8 +248,6 @@ pub(super) fn mark_of(record: &AnyTaskRecord) -> Mark {
   }
 }
 
-/// The record with `mark`: `Restart` for an abandonment, `Request` for an
-/// abort request, which replaces `Restart`.
 pub(super) fn with_mark(record: &AnyTaskRecord, mark: Mark) -> AnyTaskRecord {
   let (abort_requested, abort_reason) = match mark {
     Mark::Clear => (false, None),
@@ -310,22 +261,16 @@ pub(super) fn with_mark(record: &AnyTaskRecord, mark: Mark) -> AnyTaskRecord {
   }
 }
 
-/// The stronger of `mark` and `by`.
 pub(super) fn merge(mark: Mark, by: Mark) -> Mark {
   expect_core(Entry::TaskLife, life::merge(mark, by))
 }
 
-/// The record marked with `by` merged into its mark, or `None` when its mark
-/// already holds.
 pub(super) fn marked(record: &AnyTaskRecord, by: Mark) -> Option<AnyTaskRecord> {
   let mark = mark_of(record);
   let next = merge(mark, by);
   (next != mark).then(|| with_mark(record, next))
 }
 
-/// The mark of each task an owner's walk reached, in order (`rows`): a
-/// live foreground task below an owner with cancellation intent takes the
-/// owner's reason; every other task keeps its mark.
 pub(super) fn cascade(owner: &AnyTaskRecord, rows: &[Row]) -> Vec<Mark> {
   expect_core(
     Entry::TaskLife,

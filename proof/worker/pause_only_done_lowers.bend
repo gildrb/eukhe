@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW pause_only_done_lowers
-#
-# PROOF of LAW pause_only_done_lowers: by the state and the event: a gate
-# of a running tree raises the count by one for a tool call (n <= n + 1)
-# and keeps it otherwise; every other event but a tool's end and the run's
-# end keeps it (n <= n); those two contradict the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/worker.bend as Wk

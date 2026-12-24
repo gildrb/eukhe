@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW restart_span_exact
-
 import Base
 import ../../bend/supervise.bend as Su
 import ../../laws/supervise.bend as Supervise

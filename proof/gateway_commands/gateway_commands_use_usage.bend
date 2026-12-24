@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_use_usage
-#
-# PROOF: as gateway_commands_use; with no argument or two or more the code answers the usage line (one argument contradicts count).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

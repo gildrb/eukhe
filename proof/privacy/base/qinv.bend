@@ -1,7 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: what the
-# IPv4 grammar reads is what the spec writes (a digit run, an octet, a dot
-# and an octet, four octets), followed by the rest of the text
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
@@ -13,10 +9,6 @@ import ./quad.bend as LQd
 import ./none.bend as LNn
 import ./cls.bend as LCl
 
-# Digit runs
-# ----------
-
-# a run r of s: s is its digits, then t, the rest of r
 def pqi.DP(s: String, r: Ip.Cut) -> Type:
   match r:
     case Ip.Cut{d, rest}:
@@ -40,7 +32,6 @@ def pqi.st4(+c: Char, -u: String, hk: {S.k_dec(LIp.pip.kind(Ip.Sym.of(c))) == Fa
   %Equal.sym(Bool, S.k_dec(LIp.pip.kind(Ip.Sym.of(c))), False{}, hk) : {Bool.not(_) == True{} : Bool}
   {==}
 
-# a char that is no decimal digit ends the run
 def pqi.stop4(+c: Char, +u: String, +hk: {S.k_dec(LIp.pip.kind(Ip.Sym.of(c))) == False{} : Bool}) -> pqi.DP(SCon{c, u}, Ip.drun(Ip.Sym.of(c) <> Ip.Sym.list(u))):
   %Equal.sym(Ip.Cut, Ip.drun(Ip.Sym.of(c) <> Ip.Sym.list(u)), Ip.Cut{SNil{}, Ip.Sym.of(c) <> Ip.Sym.list(u)}, LRd.prd.drun_stop(Ip.Sym.of(c), Ip.Sym.list(u), hk)) : pqi.DP(SCon{c, u}, _)
   (SCon{c, u}, ({==}, ({==}, ({==}, pqi.st4(c, u, hk)))))
@@ -69,7 +60,6 @@ def pqi.drun_c(+c: Char, +u: String, k: LCl.pcl.C(c, Ip.Sym.of(c)), ih: pqi.DP(u
                 case Inr{hs}:
                   pqi.stop4(c, u, LRd.prd.stop6_dec(LIp.pip.kind(Ip.Sym.of(c)), hs))
 
-# the digit run of every text
 def pqi.drun(s: String) -> pqi.DP(s, Ip.drun(Ip.Sym.list(s))):
   match s:
     case SNil{}:
@@ -77,10 +67,6 @@ def pqi.drun(s: String) -> pqi.DP(s, Ip.drun(Ip.Sym.list(s))):
     case SCon{+c, +u}:
       pqi.drun_c(c, u, LCl.pcl.of(c), pqi.drun(u))
 
-# Octets
-# ------
-
-# an octet read, then t
 def pqi.OP(s: String, m: Maybe<&2, Ip.Cut>) -> Type:
   match m:
     case None{}:
@@ -101,7 +87,6 @@ def pqi.octet3(a: Char, b: Char, c: Char, +h1: {Ip.oct_ok(SCon{a, SCon{b, SCon{c
       +hl = LIp.pip.and_r(Bool.not(Char.is_eq(Chr{x}, '0')), Ip.le255(Chr{x}, Chr{y}, Chr{z}), h1)
       LQd.pqd.and_i(Bool.and(Bool.and(S.dec(Chr{x}), S.dec(Chr{y})), Bool.and(S.dec(Chr{z}), Bool.not(Char.is_eq(Chr{x}, '0')))), Ip.le255(Chr{x}, Chr{y}, Chr{z}), LQd.pqd.and_i(Bool.and(S.dec(Chr{x}), S.dec(Chr{y})), Bool.and(S.dec(Chr{z}), Bool.not(Char.is_eq(Chr{x}, '0'))), LQd.pqd.and_i(S.dec(Chr{x}), S.dec(Chr{y}), ha, hb), LQd.pqd.and_i(S.dec(Chr{z}), Bool.not(Char.is_eq(Chr{x}, '0')), hc, h0)), hl)
 
-# the grammar's octet, all decimal digits, is the spec's
 def pqi.octet(d: String, +h1: {Ip.oct_ok(d) == True{} : Bool}, +h2: {S.all_dec(d) == True{} : Bool}) -> {S.octet(d) == True{} : Bool}:
   match d:
     case SNil{}:
@@ -139,12 +124,8 @@ def pqi.oct_of(-s: String, r: Ip.Cut, dp: pqi.DP(s, r)) -> pqi.OP(s, Ip.oct.of(r
     case Ip.Cut{+d, +rest}:
       pqi.oct_ok(s, d, rest, Ip.oct_ok(d), {==}, dp)
 
-# the octet of every text
 def pqi.oct(+s: String) -> pqi.OP(s, Ip.oct(Ip.Sym.list(s))):
   pqi.oct_of(s, Ip.drun(Ip.Sym.list(s)), pqi.drun(s))
-
-# A dot, then an octet
-# --------------------
 
 def pqi.DOP(s: String, m: Maybe<&2, Ip.Cut>) -> Type:
   match m:
@@ -197,7 +178,6 @@ def pqi.dot_c(+c: Char, +u: String, k: LCl.pcl.C(c, Ip.Sym.of(c))) -> pqi.DOP(SC
                 case Inr{hs}:
                   pqi.none_dop(SCon{c, u}, Ip.dot_oct(Ip.Sym.of(c) <> Ip.Sym.list(u)), LNn.pnn.dot(Ip.Sym.of(c) <> Ip.Sym.list(u), LNn.pnn.nodot_y(Ip.Sym.of(c), Ip.Sym.list(u), hs)))
 
-# a dot and an octet of every text
 def pqi.dot(s: String) -> pqi.DOP(s, Ip.dot_oct(Ip.Sym.list(s))):
   match s:
     case SNil{}:
@@ -205,10 +185,6 @@ def pqi.dot(s: String) -> pqi.DOP(s, Ip.dot_oct(Ip.Sym.list(s))):
     case SCon{+c, +u}:
       pqi.dot_c(c, u, LCl.pcl.of(c))
 
-# Quads
-# -----
-
-# a quad read, then t
 def pqi.QP(s: String, m: Maybe<&2, Ip.QCut>) -> Type:
   match m:
     case None{}:
@@ -276,6 +252,5 @@ def pqi.qa(-s: String, m: Maybe<&2, Ip.Cut>, op: pqi.OP(s, m)) -> pqi.QP(s, Ip.q
           %Equal.sym(List<&2, Ip.Sym>, rest, Ip.Sym.list(t1), e2) : pqi.QP(s, Ip.quad.b(a, Ip.dot_oct(_)))
           pqi.qb(s, a, t1, e1, e3, Ip.dot_oct(Ip.Sym.list(t1)), pqi.dot(t1))
 
-# the quad of every text
 def pqi.quad(+s: String) -> pqi.QP(s, Ip.quad(Ip.Sym.list(s))):
   pqi.qa(s, Ip.oct(Ip.Sym.list(s)), pqi.oct(s))

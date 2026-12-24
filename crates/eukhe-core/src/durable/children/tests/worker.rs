@@ -42,7 +42,6 @@ async fn say_content(opened: &Opened, content: UserContent) {
   submission.wait(cx()).await.unwrap();
 }
 
-/// What the host was asked to prompt: (key, prompt, kind, row id).
 fn prompts(host: &FakeHost) -> Vec<(String, String, ChildMessageKind, String)> {
   lock(&host.state)
     .prompts
@@ -89,7 +88,6 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
   assert!(lock(&host.state).spawns[0].worker);
   eventually(|| async { !prompts(&host).is_empty() }).await;
 
-  // The worker's task ends; its report reaches main.
   setup.faux.append_responses(vec![answer("noted")]);
   host.settle(
     &first.session_id,
@@ -106,7 +104,6 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
 
-  // A second task: only the new message goes, under a new task.
   host.settle(&first.session_id, RlmChildRunState::Running, None);
   setup
     .faux
@@ -138,7 +135,6 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
     ]
   );
 
-  // The re-task reports under its own request ids.
   setup.faux.append_responses(vec![answer("noted again")]);
   host.settle(
     &first.session_id,
@@ -173,8 +169,6 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A finished worker reports its outcome, not idle, and the next task
-/// re-tasks it instead of spawning another.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_finished_worker_reports_finished_and_the_next_task_reuses_it() {
   let setup = setup();
@@ -234,8 +228,6 @@ async fn a_finished_worker_reports_finished_and_the_next_task_reuses_it() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A fresh worker is another root: the first worker keeps its task while
-/// the second starts on its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fresh_worker_runs_beside_a_busy_one() {
   let setup = setup();
@@ -280,15 +272,12 @@ fn image(data: &str, mime_type: &str) -> ImageContent {
   }
 }
 
-/// The user's text block, then its images, as a prompt with pasted images
-/// arrives.
 fn words_with(text: &str, images: &[ImageContent]) -> UserContent {
   let mut blocks = vec![UserContentBlock::Text(TextContent::new(text.to_owned()))];
   blocks.extend(images.iter().cloned().map(UserContentBlock::Image));
   UserContent::Blocks(blocks)
 }
 
-/// What the worker was handed: (prompt, images), in order.
 fn handed(host: &FakeHost) -> Vec<(String, Vec<ImageContent>)> {
   lock(&host.state)
     .prompts
@@ -313,8 +302,6 @@ async fn a_hand_over_carries_the_users_images_and_file_references_once_in_order(
     image("dGhpcmQ=", "image/png"),
   );
 
-  // The first task: one message with a file reference and an image (the
-  // task's prompt reads the image back from main's transcript).
   setup
     .faux
     .append_responses(vec![call_tool("worker_assign"), answer("handed")]);
@@ -325,8 +312,6 @@ async fn a_hand_over_carries_the_users_images_and_file_references_once_in_order(
   .await;
   eventually(|| async { handed(&host).len() == 1 }).await;
 
-  // The running work gets two more images and a second reference as
-  // context: only the new message's, in their order.
   let mut context = JsonObject::new();
   context.insert("kind".to_owned(), json!("context"));
   setup.faux.append_responses(vec![
@@ -352,8 +337,6 @@ async fn a_hand_over_carries_the_users_images_and_file_references_once_in_order(
       ),
     ]
   );
-  // The rows show what went: each message's text, verbatim, and how many
-  // images rode them (the TUI's forwarded rows read exactly this).
   let details: Vec<_> = lock(&host.state)
     .prompts
     .iter()
@@ -379,8 +362,6 @@ async fn a_hand_over_carries_the_users_images_and_file_references_once_in_order(
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// `/auto` and `/autonomous` typed on main run on its worker, as typed;
-/// before main has a worker there is none to run them on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn main_directors_run_on_the_worker() {
   use crate::durable::children::worker_session_command;
@@ -734,9 +715,6 @@ async fn deleting_a_worker_retargets_its_queue_to_a_fresh_worker() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A re-task with `items` replaces the worker's item list and keeps its
-/// account: S2, accounted done in the first task, stays done; N1, new,
-/// is left, so the second task hands back stopped with N1 only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_re_task_replaces_the_items_and_keeps_the_account() {
   let setup = setup();
@@ -877,9 +855,6 @@ fn completed() -> RlmChildRunState {
   }
 }
 
-/// Work conservation: a worker settling takes the oldest queued assignment it
-/// can run in that same commit (skipping assignments pinned to a busy worker),
-/// and no eligible assignment stays queued while a worker is free.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_settled_worker_takes_the_oldest_eligible_assignment_at_once() {
   let setup = setup();
@@ -912,22 +887,18 @@ async fn a_settled_worker_takes_the_oldest_eligible_assignment_at_once() {
   say_with(&setup, &opened, "fifth", call_tool("worker_assign")).await;
   wait_queue_len(&opened.harness, 3).await;
 
-  // Worker 1 frees up: the head (pinned to busy worker-2) stays; the next
-  // eligible one runs on worker 1 in the same settle.
   setup.faux.append_responses(vec![answer("noted")]);
   host.settle(&first, completed(), None);
   await_prompts(&host, 3).await;
   assert_eq!(prompt_of(&host, 2), ("fourth".to_owned(), first.clone()));
   wait_queue_len(&opened.harness, 2).await;
 
-  // Worker 2 frees up: it takes its own pinned assignment.
   setup.faux.append_responses(vec![answer("noted")]);
   host.settle(&second, completed(), None);
   await_prompts(&host, 4).await;
   assert_eq!(prompt_of(&host, 3), ("third".to_owned(), second.clone()));
   wait_queue_len(&opened.harness, 1).await;
 
-  // Worker 1 finishes again: the last queued assignment starts at once.
   setup.faux.append_responses(vec![answer("noted")]);
   host.settle(&first, completed(), None);
   await_prompts(&host, 5).await;
@@ -953,8 +924,6 @@ struct Schedule {
   makespan: std::time::Duration,
 }
 
-/// One queued task starts per worker settle; measures the settle-to-prompt
-/// latency and the makespan of draining `queued` tasks over `workers`.
 async fn schedule_measurement(workers: usize, queued: usize) -> Schedule {
   let setup = setup();
   let host = FakeHost::new();
@@ -1016,8 +985,6 @@ async fn schedule_measurement(workers: usize, queued: usize) -> Schedule {
   }
 }
 
-/// Measurement, not a gate: dispatch latency and makespan of a drained worker
-/// queue. Run with `cargo nextest run -p eukhe-core --run-ignored only -E 'test(measure_worker_queue)' --no-capture`.
 #[ignore = "measurement: prints scheduling latency and makespan; not a correctness gate"]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn measure_worker_queue_dispatch_latency_and_makespan() {

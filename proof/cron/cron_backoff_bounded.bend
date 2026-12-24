@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_backoff_bounded
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron
@@ -61,9 +59,6 @@ def pc.stops_of(s: Cr.S, inv: LALogic.pc.Inv(s)) -> Cr.StopsAll(Cr.S.recs(s)):
 def cron_step.pc.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
   cron.pc.le_refl(n)
 
-# A stopped job stays stopped
-# ---------------------------
-
 def pc.PSJ(j: Cr.Job) -> Data:
   {Cr.Job.status(j) == Cr.Paused{} : Cr.Status}
 
@@ -78,7 +73,6 @@ def pc.SDA(st: Cr.Status, A: Type) -> Type:
     case Cr.Cancelled{}:
       Unit
 
-# a status other than paused is not paused
 def pc.st_absurd(-A: Type, -st: Cr.Status, e: {st == Cr.Paused{} : Cr.Status}, u: pc.SDA(st, A)) -> A:
   %e : pc.SDA(_, A)
   u
@@ -261,7 +255,6 @@ def pc.status_append(rs: List<&2, Cr.Rec>, +ys: List<&2, Cr.Rec>, +i: Nat, h: {C
         case Cr.Known{+j}:
           pc.status_pick_app(Nat.is_eq(Cr.Job.id(j), i), Cr.Job.status(j), rest, ys, i, h, q => pc.status_append(rest, ys, i, q))
 
-# what the law asks of the records after a step
 def pc.SPO(+i: Nat, +s2: Cr.S) -> Type:
   Or({Cr.status_of(i, Cr.S.recs(s2)) == pc.SP() : Maybe<&2, Cr.Status>}, {Cr.status_of(i, Cr.S.recs(s2)) == None{} : Maybe<&2, Cr.Status>})
 
@@ -323,9 +316,6 @@ def pc.stays(s: Cr.S, +e: Cr.Ev, +i: Nat, +nu: {Cr.Ev.is_user(e) == False{} : Bo
         case Cr.Corrupt{t}:
           Inr{{==}}
 
-# The pause never shrinks
-# -----------------------
-
 def pc.delay_mono(k: Nat) -> {Nat.is_le(Cr.delay(k), Cr.delay(1n+k)) == True{} : Bool}:
   match k:
     case 0n:
@@ -371,7 +361,6 @@ def pc.ge_pick(b: Bool, +n: Nat, +u: Nat, eq: {Nat.is_lt(n, u) == b : Bool}) -> 
     case False{}:
       pc.not_lt_le(n, u, eq)
 
-# a failure never moves the next run before its pause ends
 def pc.later_ge(nx: Maybe<&2, Nat>, +u: Nat) -> {Nat.is_le(u, Cr.later(nx, u)) == True{} : Bool}:
   match nx:
     case None{}:

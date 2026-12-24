@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW thread_entry_reads
-#
-# PROOF: the spelled request is the list encoder's spelling of through,
-# verbatim and the starts (wire_nats_spells), which reads back whole by
-# the list round trip (wire_list_round_trip; it fits by the premise); a
-# list of at least two Nats is the request.
-
 import Base
 import ../../bend/ffi_thread.bend as FTh
 import ../../bend/wire.bend as Wr

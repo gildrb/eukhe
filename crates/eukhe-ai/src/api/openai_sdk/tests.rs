@@ -73,9 +73,6 @@ async fn stream_yields_json_until_done_sentinel() {
   assert_eq!(events[0].as_ref().expect("event"), &json!({ "type": "a" }));
 }
 
-/// Pins the fix upstream made in the old provider (a server holding the SSE
-/// response open past `data: [DONE]` stalled the turn): the stream ends at
-/// the sentinel without waiting for body EOF.
 #[tokio::test]
 async fn stream_ends_at_done_while_the_body_stays_open() {
   let open_body = body(&["data: {\"type\":\"a\"}\n\ndata: [DONE]\n\n"])
@@ -88,9 +85,6 @@ async fn stream_ends_at_done_while_the_body_stays_open() {
   assert_eq!(events[0].as_ref().expect("event"), &json!({ "type": "a" }));
 }
 
-/// Pins the fix upstream made in the old provider (a multi-byte character
-/// split across body chunks became U+FFFD): lines decode from bytes once
-/// complete.
 #[tokio::test]
 async fn a_utf8_sequence_split_across_chunks_survives() {
   let bytes = "data: {\"t\":\"日本\"}\n\n".as_bytes();

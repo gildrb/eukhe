@@ -16,9 +16,7 @@ use tokio::sync::oneshot;
 use super::{ClientFrame, Outcome, Reply, ReplyFrame, Request};
 use crate::memory::store::optional;
 
-/// How long a claimer waits for another claimer's takeover lock.
 const CLAIM_LOCK_WAIT: Duration = Duration::from_secs(10);
-/// Attempts at claiming before a transient connect error is final.
 const CLAIM_ATTEMPTS: u32 = 20;
 
 pub(super) enum Claim {
@@ -26,11 +24,6 @@ pub(super) enum Claim {
   Held(Box<dyn TransportStream>),
 }
 
-/// Bind `dir/lock`, or reach its live owner. A socket that refuses
-/// connections is stale (the OS frees it when its owner dies): it is
-/// removed and taken over, as is a link to such a socket. Claimers
-/// serialize on a lock directory so two of them never remove each other's
-/// fresh socket.
 pub(super) async fn claim(dir: &Path) -> anyhow::Result<Claim> {
   std::fs::create_dir_all(dir)?;
   crate::platform::restrict_dir(dir)?;
@@ -44,8 +37,6 @@ pub(super) async fn claim(dir: &Path) -> anyhow::Result<Claim> {
     };
     match outcome {
       Ok(claim) => return Ok(claim),
-      // A listener that is shutting down can accept and reset, or
-      // refuse with a full backlog: the owner is changing hands.
       Err(error)
         if attempt < CLAIM_ATTEMPTS
           && matches!(
@@ -95,9 +86,6 @@ async fn claim_locked(lock: &Path) -> anyhow::Result<Claim> {
   }
 }
 
-/// Connect to the owner behind `lock`: its endpoint, an earlier release's
-/// socket file there (Linux binds a long one through its directory), or
-/// the short endpoint a `lock` too long to name one links to.
 pub(super) async fn connect_lock(lock: &Path) -> anyhow::Result<Box<dyn TransportStream>> {
   connect_transport(lock, eukhe_bend::rules::server_peer::PEER_RULES).await
 }
@@ -127,14 +115,12 @@ async fn acquire_takeover_lock(lock: &Path) -> anyhow::Result<crate::platform::L
   }
 }
 
-/// The connection to the owner died; the request may or may not have run.
 #[derive(Debug)]
 pub(super) struct Disconnected;
 
 type Pending = std::sync::Mutex<HashMap<u64, oneshot::Sender<Outcome>>>;
 
 pub(super) struct Client {
-  /// Lines for the writer task, which sends each whole and in order.
   outgoing: tokio::sync::mpsc::UnboundedSender<String>,
   pending: Arc<Pending>,
   closed: Arc<AtomicBool>,
@@ -161,8 +147,6 @@ impl Client {
       async move {
         let mut reader = BufReader::new(read_half);
         let mut line = String::new();
-        // A malformed reply means the peer is not a chat
-        // owner of this version: drop the connection.
         while let Some(frame) = read_frame::<ReplyFrame>(&mut reader, &mut line, usize::MAX).await {
           let waiter = pending
             .lock()
@@ -188,13 +172,10 @@ impl Client {
     })
   }
 
-  /// Whether the connection to the owner is gone.
   pub(super) fn is_closed(&self) -> bool {
     self.closed.load(Ordering::SeqCst)
   }
 
-  /// Send `request` and wait for its outcome. Dropping the future tells
-  /// the owner to drop the wait.
   pub(super) async fn request(&self, request: &Request) -> Result<Outcome, Disconnected> {
     let id = self.next_id.fetch_add(1, Ordering::SeqCst);
     let (sender, receiver) = oneshot::channel();
@@ -232,11 +213,8 @@ impl Client {
   }
 }
 
-/// A request's waiter on the client side: when its future is dropped
-/// before the reply, the owner is told to drop the wait.
 struct CancelOnDrop<'a> {
   client: &'a Client,
-  /// `None` once the reply came (or the connection died).
   id: Option<u64>,
 }
 
@@ -251,12 +229,10 @@ impl Drop for CancelOnDrop<'_> {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .remove(&id);
-    // A closed connection has no waits left at the owner.
     let _ = send_frame(&self.client.outgoing, &ClientFrame::Cancel { id });
   }
 }
 
-/// EOF, a failed read or a foreign frame all close the connection.
 pub(super) async fn read_frame<T: serde::de::DeserializeOwned>(
   reader: &mut BufReader<Box<dyn AsyncReadHalf>>,
   line: &mut String,
@@ -270,7 +246,6 @@ pub(super) async fn read_frame<T: serde::de::DeserializeOwned>(
   serde_json::from_str(line.trim_end()).ok()
 }
 
-/// Queue one frame for the writer task.
 pub(super) fn send_frame(
   outgoing: &tokio::sync::mpsc::UnboundedSender<String>,
   frame: &impl serde::Serialize,
@@ -280,15 +255,11 @@ pub(super) fn send_frame(
   outgoing.send(line).map_err(|_| Disconnected)
 }
 
-/// Write queued lines in order until the queue closes or the peer goes
-/// away. One task owns the write half, so a sender that is cancelled never
-/// leaves half a line on the socket.
 pub(super) async fn write_lines(
   mut writer: Box<dyn AsyncWriteHalf>,
   mut lines: tokio::sync::mpsc::UnboundedReceiver<String>,
 ) {
   while let Some(line) = lines.recv().await {
-    // The peer went away; the reading side sees the connection end.
     if writer.write_all(line.as_bytes()).await.is_err() {
       return;
     }
@@ -298,25 +269,15 @@ pub(super) async fn write_lines(
   }
 }
 
-/// The request id of a subscription on its own connection.
 const SUBSCRIPTION_ID: u64 = 1;
 
-/// A connection of its own to the owner that carries its updates: one
-/// `subscribe` request, then one reply frame per update, all under the
-/// request's id, until either side hangs up.
 pub(super) struct Subscription {
   lines: Lines<BufReader<Box<dyn AsyncReadHalf>>>,
-  /// Held open: dropping the write half ends the subscription.
   writer: Box<dyn AsyncWriteHalf>,
 }
 
 impl Subscription {
-  /// Connect to the owner of `dir` and subscribe; returns once the owner
-  /// registered the subscription.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the owner cannot be reached or refuses.
   pub(super) async fn open(dir: &Path) -> anyhow::Result<Subscription> {
     let stream = connect_lock(&dir.join("lock")).await?;
     let (read_half, mut writer) = stream.split();
@@ -344,16 +305,12 @@ impl Subscription {
     }
   }
 
-  /// The next update; `None` once the owner hung up or answered with
-  /// anything but an update.
   pub(super) async fn next(&mut self) -> Option<MemoryUpdate> {
     let line = self.lines.next_line().await.ok()??;
     let frame = serde_json::from_str::<ReplyFrame>(&line).ok()?;
     if let (SUBSCRIPTION_ID, Outcome::Ok(Reply::Update { update })) = (frame.id, frame.outcome) {
       return Some(update);
     }
-    // The owner refused (an older owner, or an error): this connection
-    // carries nothing more.
     let _ = self.writer.shutdown().await;
     None
   }

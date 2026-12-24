@@ -4,7 +4,6 @@
 // turn runs and the box has text, and the one action button (Send, muted
 // Send, Stop). Sends are optimistic; drafts persist per chat. `/effects`,
 // `/undo` and `/diff` run here (lib/effects.ts), never sent to the agent.
-
 import * as stylex from "@stylexjs/stylex";
 import { ArrowUp, Plus, Square, X } from "lucide-preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -18,7 +17,6 @@ import { stopTurn } from "./Conversation.tsx";
 import { IconButton, Segmented } from "./controls.tsx";
 import { ModelMenu, ReasoningMenu } from "./ModelMenu.tsx";
 
-/** The field's line height in px, for the height a script sets where `field-sizing` is missing. */
 const LINE = parseFloat(type.textLine);
 const MAX_LINES = 8;
 const DRAFT_DEBOUNCE_MS = 300;
@@ -28,12 +26,10 @@ type Image = Pending["images"][number];
 
 let fill: ((text: string, images?: Image[]) => void) | null = null;
 
-/** Put `text` (and images) in the composer and focus it: Edit on a queued or unsent message. */
 export function fillComposer(text: string, images: Image[] = []): void {
   fill?.(text, images);
 }
 
-/** The composer's field, for Esc and the skip link. */
 export const composerField: { current: HTMLTextAreaElement | null } = { current: null };
 
 function readImage(file: File): Promise<Image> {
@@ -90,6 +86,7 @@ export function Composer() {
         if (text) localStorage.setItem(`eukhe.draft.${sessionId}`, text);
         else localStorage.removeItem(`eukhe.draft.${sessionId}`);
       } catch {
+        // Storage full or blocked: the draft lives in the field.
         // Storage full or blocked: the draft lives in the field.
       }
     }, DRAFT_DEBOUNCE_MS);

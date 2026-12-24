@@ -7,7 +7,6 @@ use crate::rows::Gutter;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
-/// The usage of one turn so far.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TurnUsage {
   input: u64,
@@ -23,8 +22,6 @@ pub struct TurnUsage {
 }
 
 impl TurnUsage {
-  /// Add one settled assistant message: its usage, its tool calls, and
-  /// its span (the request start to the last token).
   pub fn add_message(&mut self, message: &AssistantMessage) {
     let usage = &message.usage;
     self.input = self.input.saturating_add(usage.input);
@@ -56,34 +53,25 @@ impl TurnUsage {
     }
   }
 
-  /// One of the turn's tool calls returned an error.
   pub fn tool_failed(&mut self) {
     self.failed = self.failed.saturating_add(1);
   }
 
-  /// No settled message reported a token yet: the turn has no footer.
   #[must_use]
   pub fn is_empty(&self) -> bool {
     self.input == 0 && self.output == 0 && self.cache_read == 0 && self.cache_write == 0
   }
 
-  /// The newest message called tools: the turn goes on with the next
-  /// request, even past a prompt that lands meanwhile.
   pub(crate) fn continues(&self) -> bool {
     self.continues
   }
 
-  /// From the first request's start to the last token.
   #[must_use]
   pub fn elapsed(&self) -> Option<Duration> {
     (self.ended_ms > self.started_ms)
       .then(|| Duration::from_millis(self.ended_ms - self.started_ms))
   }
 
-  /// The share of the prompt the cache served, in whole percent (cut,
-  /// never rounded up to a full hit): cache reads over the input, the
-  /// reads and the writes. `None` while the cache neither read nor
-  /// wrote.
   #[must_use]
   pub fn cache_hit_percent(&self) -> Option<u64> {
     if self.cache_read == 0 && self.cache_write == 0 {
@@ -96,15 +84,11 @@ impl TurnUsage {
     Some(u64::try_from(u128::from(self.cache_read) * 100 / u128::from(prompt)).unwrap_or(100))
   }
 
-  /// The footer's text: `-- 4.2s - 3 tools, 1 failed - in 1.9k - out
-  /// 352 - cache r 80.1k w 2.0k (95% hit) - $0.06`. The time, the tools,
-  /// the cache and the cost drop out while they are unknown or zero.
   #[must_use]
   pub fn row_text(&self) -> String {
     format!("{MARK_FOOTER} {}", self.figures())
   }
 
-  /// The footer's figures after its mark.
   fn figures(&self) -> String {
     let mut parts: Vec<String> = Vec::with_capacity(5);
     if let Some(elapsed) = self.elapsed() {
@@ -133,8 +117,6 @@ impl TurnUsage {
   }
 }
 
-/// The footer row: the `--` mark in the step gutter and the turn's
-/// figures, all in the chrome tier, cut at `width`.
 #[must_use]
 pub fn render_turn_footer(usage: &TurnUsage, theme: &Theme, width: usize) -> Vec<Line> {
   let dim = theme.fg_style(ThemeColor::Dim);
@@ -149,8 +131,6 @@ pub fn render_turn_footer(usage: &TurnUsage, theme: &Theme, width: usize) -> Vec
   )
 }
 
-/// Tokens: the count under 1000, then one decimal of thousands (`1.9k`,
-/// `80.1k`), millions (`1.2M`) or billions.
 fn format_tokens(count: u64) -> String {
   let count_f = count as f64;
   match count {
@@ -161,7 +141,6 @@ fn format_tokens(count: u64) -> String {
   }
 }
 
-/// `4.2s` under a minute, `1m20s` under an hour, `2h5m` above.
 fn format_elapsed(elapsed: Duration) -> String {
   let seconds = elapsed.as_secs();
   if seconds < 60 {
@@ -173,7 +152,6 @@ fn format_elapsed(elapsed: Duration) -> String {
   }
 }
 
-/// Cents from one cent up (`$0.06`), a tenth of a cent below it (`$0.004`).
 fn format_cost(cost: f64) -> String {
   if cost >= 0.01 {
     format!("${cost:.2}")

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_running_within_concurrency
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow
@@ -27,8 +25,6 @@ def pw.run_size(es: List<&2, W.Ev>, +p: W.Pool) -> {W.size(W.run(es, p)) == W.si
       {==}
     case +e <> rest:
       Equal.trans(Nat, W.size(W.run(rest, W.step(e, p))), W.size(W.step(e, p)), W.size(p), pw.run_size(rest, W.step(e, p)), pw.step_size(e, p))
-
-# (WF) Dynamic workflows
 
 def Workflow.wf_running_within_concurrency(cap, es):
   pw.run_size(es, W.pool(cap))

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW afw_pass_round_trip
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../bend/ffi_aux_fallback.bend as FAf
@@ -10,7 +8,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ./base.bend as LA
 import ./afw_evs_round_trip.bend as PAfwEvsRoundTrip
 
-# a list that fits reads back (turned around for rewriting)
 def pfw.evs(+xs: List<&2, Af.Ev>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Af.Ev, xs)), AuxFallbackWire.afw_evs_fit(xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Af.Ev, ~FAf.get_ev, Wr.put_list(~Af.Ev, ~FAf.put_ev, xs, rest)) : Wr.Dec<List<&2, Af.Ev>>}:
   Equal.sym(Wr.Dec<List<&2, Af.Ev>>, Wr.get_list(~Af.Ev, ~FAf.get_ev, Wr.put_list(~Af.Ev, ~FAf.put_ev, xs, rest)), Wr.Got{xs, rest}, AuxFallbackWire.afw_evs_round_trip(xs, rest, h))

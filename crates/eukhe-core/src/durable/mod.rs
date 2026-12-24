@@ -49,7 +49,6 @@ mod tool_contract;
 pub mod tool_surface;
 pub mod workflow;
 
-/// Checkpoint policy for a version-one conversation document.
 #[derive(Clone, Copy)]
 enum Checkpoint {
   Default,
@@ -57,8 +56,6 @@ enum Checkpoint {
   Never,
 }
 
-/// Version one has no earlier version to migrate; the store default is
-/// distinct from explicitly never checkpointing.
 const fn v1_doc<T: Default>(
   kind: &'static str,
   fork: eukhe_durable::types::LatestFork,
@@ -84,9 +81,6 @@ const fn v1_doc<T: Default>(
   }
 }
 
-/// Record `key` and append its entry in one conversation commit.
-///
-/// Replayed observations do not append another entry.
 pub(crate) async fn append_recorded_entry(
   conversation: &eukhe_durable::harness::Conversation,
   outcomes_doc: &'static eukhe_durable::documents::ConversationDoc<OutcomesState>,
@@ -124,10 +118,8 @@ pub(crate) async fn append_recorded_entry(
   Ok(())
 }
 
-/// Recorded task or entry ids whose outcome row has already been appended.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OutcomesState {
-  /// The ids already recorded.
   pub recorded: std::collections::HashMap<String, bool>,
 }
 

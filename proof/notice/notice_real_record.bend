@@ -1,17 +1,8 @@
-# eukhe: the proof of LAW notice_real_record
-#
-# A message of another role, or a custom message of another kind, shows
-# before and after any record. A restore notice stamped s of session q is
-# held after the record exactly when the record of ms for sid adds it
-# (sid = q and ms holds s) or rs held it before (LA.nt.held_rec); its
-# visibility is the negation, split by De Morgan.
-
 import Base
 import ../../bend/notice.bend as No
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
 
-# not (x or y) is (not y) and (not x)
 def nrr.dm(x: Bool, y: Bool) -> {Bool.not(Bool.or(x, y)) == Bool.and(Bool.not(y), Bool.not(x)) : Bool}:
   match x y:
     case True{} True{}:
@@ -23,7 +14,6 @@ def nrr.dm(x: Bool, y: Bool) -> {Bool.not(Bool.or(x, y)) == Bool.and(Bool.not(y)
     case False{} False{}:
       {==}
 
-# the decision on a custom message whose kind test answered b
 def nrr.at(b: Bool, +rs: List<&2, No.Seen>, +sid: String, +q: String, +ms: List<&2, No.Msg>, +s: String) -> {No.visible.at(No.record(rs, sid, ms), q, No.notice.of(b, s)) == Bool.and(No.visible.at(rs, q, No.notice.of(b, s)), Bool.not(Bool.and(b, Bool.and(Notice.nt_eq(sid, q), Notice.nt_has(ms, s))))) : Bool}:
   match b:
     case True{}:

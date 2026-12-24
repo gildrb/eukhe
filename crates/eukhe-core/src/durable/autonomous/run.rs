@@ -25,23 +25,19 @@ use crate::durable::budget::BudgetGate;
 use crate::durable::entries::custom_entry_draft;
 use crate::slash_command_args::format_autonomous_status;
 
-/// The persisted autonomous run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutonomousDocState {
   pub enabled: bool,
-  /// The continuations the run made with its prompt.
   pub continuations_used: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub started_at: Option<u64>,
   pub continuation_prompt: String,
-  /// Why the last run stopped; cleared when a run is enabled.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_stop: Option<AutonomousStop>,
 }
 
 impl AutonomousDocState {
-  /// A run that is off (the document's initial value).
   #[must_use]
   pub fn initial() -> Self {
     Self {
@@ -53,8 +49,6 @@ impl AutonomousDocState {
     }
   }
 
-  /// The `/auto` status under the session's `budget` (`None`: no
-  /// budget).
   #[must_use]
   pub fn status(&self, budget: Option<BudgetReport>) -> AgentAutonomousStatus {
     AgentAutonomousStatus {
@@ -66,7 +60,6 @@ impl AutonomousDocState {
     }
   }
 
-  /// The run turned on with `config`'s prompt: counters reset.
   fn on(&self, config: &AgentAutonomousConfig) -> Self {
     Self {
       enabled: true,
@@ -83,7 +76,6 @@ impl AutonomousDocState {
     }
   }
 
-  /// The run turned off, its last stop kept.
   fn off(&self) -> Self {
     Self {
       enabled: false,
@@ -93,42 +85,30 @@ impl AutonomousDocState {
   }
 }
 
-/// An `/auto` change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AutonomousChange {
-  /// Turn on (resetting the counters) with this configuration.
   On(AgentAutonomousConfig),
-  /// Turn off.
   Off,
 }
 
-/// What [`decide`] concluded for one final answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AutonomousYield {
-  /// The run is off, the answer broke, or the checks' return continues
-  /// the run: the run adds nothing.
   Inactive,
-  /// Continue the run with this user text.
   Continue {
     text: String,
     nudge: AutonomousNudge,
     next: AutonomousDocState,
   },
-  /// Stop the run.
   Stop {
     stop: AutonomousStop,
     next: AutonomousDocState,
   },
-  /// The claim passed and the budget admits work: the final-answer
-  /// judge's reading decides; [`decide`] again with it.
   Ask,
-  /// The claim passed but the final answer states work left: continue
-  /// the run with the work the answer left.
-  Finish { next: AutonomousDocState },
+  Finish {
+    next: AutonomousDocState,
+  },
 }
 
-/// How a final answer ended, for the rule; `None` for the reasons a
-/// final answer never carries.
 pub(super) fn answer_of(stop_reason: StopReason) -> Option<Answer> {
   match stop_reason {
     StopReason::Stop | StopReason::Length | StopReason::ToolUse => Some(Answer::Settled),
@@ -137,7 +117,6 @@ pub(super) fn answer_of(stop_reason: StopReason) -> Option<Answer> {
   }
 }
 
-/// The acceptance label of the core's `label`.
 fn acceptance_label(label: Label) -> AcceptanceLabel {
   match label {
     Label::Verified => AcceptanceLabel::Verified,
@@ -147,15 +126,7 @@ fn acceptance_label(label: Label) -> AcceptanceLabel {
   }
 }
 
-/// The step of `state` at a final answer that ended with `stop_reason`,
-/// with the checks' outcome `checks`, the session's `budget` and the
-/// final-answer judge's `reading` of the answer: the compiled core's
-/// decision. A run its checks stop keeps the label the checks ended the
-/// claim with.
-///
 /// # Errors
-///
-/// A compiled-core failure.
 pub(crate) fn decide(
   state: &AutonomousDocState,
   stop_reason: StopReason,
@@ -211,12 +182,7 @@ pub(crate) fn decide(
   )
 }
 
-/// The persisted autonomous run of `conversation_id` (the initial run
-/// that is off when none was ever enabled).
-///
 /// # Errors
-///
-/// Read failures.
 pub async fn autonomous_state(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -229,13 +195,7 @@ pub async fn autonomous_state(
   )
 }
 
-/// Apply an `/auto` change and append its `autonomous_status` row, in one
-/// commit; the principal's change sets the run's checks and limits.
-/// Returns the new status, with the session's `budget`.
-///
 /// # Errors
-///
-/// Read or commit failures, or no such conversation.
 pub async fn set_autonomous(
   harness: &Harness,
   budget: &Arc<BudgetGate>,
@@ -256,13 +216,7 @@ pub async fn set_autonomous(
   .await
 }
 
-/// Turn the autonomous run on from a session's startup configuration (the
-/// CLI flags, a client's create config): the state, the checks and the
-/// limits, no `autonomous_status` row. Returns the new status.
-///
 /// # Errors
-///
-/// Read or commit failures, or no such conversation.
 pub async fn configure_autonomous(
   harness: &Harness,
   budget: &Arc<BudgetGate>,
@@ -283,13 +237,7 @@ pub async fn configure_autonomous(
   .await
 }
 
-/// Turn the harness's own continuation on or off (autoresearch's loop):
-/// the state only. Its checks and limits stay as they are: the loop has
-/// its own end.
-///
 /// # Errors
-///
-/// Read or commit failures, or no such conversation.
 pub(crate) async fn set_internal_autonomous(
   harness: &Harness,
   budget: &Arc<BudgetGate>,
@@ -309,15 +257,12 @@ pub(crate) async fn set_internal_autonomous(
   .await
 }
 
-/// Whether a change appends its `autonomous_status` row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Announce {
   Row,
   Quiet,
 }
 
-/// The principal's terms of turning a run on: the checks (in `cwd`) and
-/// the limits the configuration asks.
 async fn principal_terms(
   harness: &Harness,
   budget: &Arc<BudgetGate>,
@@ -338,13 +283,7 @@ async fn principal_terms(
   set_run_limits(budget, config.limits()).await
 }
 
-/// Set `limits` on the run the principal starts next, over what was set
-/// for it before (the create's or the flags' budget); unset limits change
-/// nothing.
-///
 /// # Errors
-///
-/// The ledger's failures.
 pub async fn set_run_limits(budget: &Arc<BudgetGate>, limits: RunLimits) -> SessionResult<()> {
   if limits.is_unset() {
     return Ok(());
@@ -357,9 +296,6 @@ pub async fn set_run_limits(budget: &Arc<BudgetGate>, limits: RunLimits) -> Sess
   Ok(())
 }
 
-/// Apply `change` in one commit; `cwd` (the principal's change) sets the
-/// run's checks and limits first; `announce` appends its
-/// `autonomous_status` row, with the configuration's deprecation note.
 async fn apply_autonomous(
   harness: &Harness,
   budget: &Arc<BudgetGate>,
@@ -424,12 +360,6 @@ mod tests {
     AutonomousDocState::initial().on(&AgentAutonomousConfig::default())
   }
 
-  /// The core's step reaches the run: a continuation counts, a stop is
-  /// recorded with its cause (the label the checks ended the claim with,
-  /// not certified included), a return or a broken answer adds nothing; a
-  /// passing claim asks for the final-answer judge's reading, goes on
-  /// (counted) when the answer states work left and stops when it states
-  /// none.
   #[test]
   fn the_core_decides_each_final_answer() {
     let run = on();

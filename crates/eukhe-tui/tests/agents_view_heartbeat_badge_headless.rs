@@ -17,10 +17,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one agents-view connection: hello, then the command loop.
-  /// The first `heartbeats_list` answer is empty and pushes the
-  /// daemon-global `heartbeats_changed` broadcast, so the badge can
-  /// only render through the event-driven refetch.
   fn serve(self) {
     let (stream, _) = self.listener.accept().expect("accept view connection");
     stream
@@ -120,8 +116,6 @@ impl MockSupervisor {
   }
 }
 
-/// One best-effort line write: `false` reports the view connection died,
-/// so the serve loop ends instead of panicking inside the test thread.
 fn write_line(writer: &mut UnixStream, value: &Value) -> bool {
   let Ok(mut line) = serde_json::to_string(value) else {
     return false;
@@ -130,8 +124,6 @@ fn write_line(writer: &mut UnixStream, value: &Value) -> bool {
   writer.write_all(line.as_bytes()).is_ok() && writer.flush().is_ok()
 }
 
-/// The first `heartbeats_list` answer is an empty catalog; the next
-/// carries the roster session's own heartbeat.
 fn heartbeat_answer(heartbeats_served: usize) -> Value {
   if heartbeats_served == 1 {
     json!({ "heartbeats": [] })
@@ -175,9 +167,6 @@ fn respond_failure(writer: &mut UnixStream, id: &str, command: &str, error: &str
   )
 }
 
-/// One line with a bounded quiet window: the view connection sits quiet
-/// between its inputs, so timeouts keep the loop alive for a bounded
-/// span; `None` ends the serve loop on EOF or the quiet cap.
 fn read_line(reader: &mut BufReader<UnixStream>) -> Option<String> {
   const QUIET_WINDOW_MS: u32 = 90;
   let mut quiet_windows: u32 = 0;
@@ -207,7 +196,6 @@ fn read_line(reader: &mut BufReader<UnixStream>) -> Option<String> {
   }
 }
 
-/// One view options set.
 fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
   AgentsViewOptions {
     socket_path: socket.to_path_buf(),
@@ -231,14 +219,6 @@ fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
   }
 }
 
-/// The badge renders through the whole wiring: the open fetch lands an
-/// empty catalog, the daemon's `heartbeats_changed` broadcast re-reads
-/// the catalog (the only path the row's job arrives on), the landed
-/// answer jumps the armed render barrier (without the daemon-answer
-/// promotion it queues behind the hold it satisfies, the deadline pops
-/// it, and `Done` ends the run before the badge ever paints), and the
-/// row renders the dock's `@ N` vocabulary between its status icon and
-/// its title.
 #[tokio::test]
 async fn the_row_renders_its_heartbeat_count_after_a_heartbeats_changed() {
   let dir = tempfile::TempDir::new().expect("temp dir");

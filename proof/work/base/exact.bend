@@ -1,9 +1,3 @@
-# eukhe: lemmas of area work: the stepper's decoder answers Got only for
-# the laws' spelling of what it read before the rest, every number within
-# the wire (wire_nat_exact, wire_nat_decoded_fits), stage by stage: a
-# block (wre.blk), a list of blocks (wre.blks), an entry (wre.ent), a list
-# of entries (wre.ents), the view's place (wre.at), an event (wre.ev).
-
 import Base
 import ../../../bend/ffi_work.bend as FW
 import ../../../bend/progress.bend as Pr
@@ -13,9 +7,6 @@ import ../../../laws/wire.bend as Wire
 import ../../../laws/work.bend as Work
 import ../../wire/base/spell.bend as LAWireSpell
 import ../base.bend as LWork
-
-# A block
-# -------
 
 def wre.BP(s: String, d: Wr.Dec<Pr.Blk>) -> Type:
   match d:
@@ -90,14 +81,9 @@ def wre.blk_go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a decoded block is spelled, and its numbers fit
 def wre.blk(+s: String) -> wre.BP(s, FW.get_blk(s)):
   wre.blk_go(s, Wr.get_nat(s), {==})
 
-# A list of blocks
-# ----------------
-
-# what the item loop's answer says about its input s (m + 1 blocks)
 def wre.bPL(s: String, m: Nat, d: Wr.Dec<List<&2, Pr.Blk>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -117,7 +103,6 @@ def wre.b_step(-s: String, +x: Pr.Blk, +s3: String, -k: Nat, ex: {s == Work.wk_s
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled blocks that fit
 def wre.b_loop(m: Nat, cur: Wr.Dec<Pr.Blk>, +s: String, pc: wre.BP(s, cur)) -> wre.bPL(s, m, Wr.get_list.go(~Pr.Blk, ~FW.get_blk, m, cur)):
   match m cur:
     case 0n Wr.Got{+x, +s3}:
@@ -132,7 +117,6 @@ def wre.b_loop(m: Nat, cur: Wr.Dec<Pr.Blk>, +s: String, pc: wre.BP(s, cur)) -> w
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def wre.bLS(s: String, d: Wr.Dec<List<&2, Pr.Blk>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -183,12 +167,8 @@ def wre.b_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of blocks is spelled, its count and blocks within the wire
 def wre.blks(+s: String) -> wre.bLS(s, Wr.get_list(~Pr.Blk, ~FW.get_blk, s)):
   wre.b_top(s, Wr.get_nat(s), {==})
-
-# An entry
-# --------
 
 def wre.EP(s: String, d: Wr.Dec<Pr.Ent>) -> Type:
   match d:
@@ -217,12 +197,8 @@ def wre.ent_go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a decoded entry is spelled, and its numbers fit
 def wre.ent(+s: String) -> wre.EP(s, FW.get_ent(s)):
   wre.ent_go(s, Wr.get_nat(s), {==})
-
-# A list of entries
-# -----------------
 
 def wre.ePL(s: String, m: Nat, d: Wr.Dec<List<&2, Pr.Ent>>) -> Type:
   match d:
@@ -307,13 +283,8 @@ def wre.e_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of entries is spelled, its count and entries within the
-# wire
 def wre.ents(+s: String) -> wre.eLS(s, Wr.get_list(~Pr.Ent, ~FW.get_ent, s)):
   wre.e_top(s, Wr.get_nat(s), {==})
-
-# The view's place
-# ----------------
 
 def wre.AP(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -348,12 +319,8 @@ def wre.at_go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a decoded place is spelled, and fits
 def wre.at(+s: String) -> wre.AP(s, FW.get_at(s)):
   wre.at_go(s, Wr.get_nat(s), {==})
-
-# An event
-# --------
 
 def wre.VP(s: String, d: Wr.Dec<Pr.Ev>) -> Type:
   match d:
@@ -424,6 +391,5 @@ def wre.ev_go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a decoded event is spelled, and its numbers fit
 def wre.ev(+s: String) -> wre.VP(s, FW.get_ev(s)):
   wre.ev_go(s, Wr.get_nat(s), {==})

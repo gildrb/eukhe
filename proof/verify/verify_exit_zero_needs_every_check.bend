@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_exit_zero_needs_every_check
-#
-# PROOF: not every check holds (LL.vl.holds_around, by induction on the
-# checks before), and then the code is 1 or the run's nonzero code
-# (LL.vl.exit_nonzero).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

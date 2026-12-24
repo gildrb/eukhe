@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_notice_refines_spec
-#
-# PROOF: the eight inputs; both sides compute.
-
 import Base
 import ../../bend/job_notice.bend as JN
 import ../../laws/job_notice.bend as JobNotice

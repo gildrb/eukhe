@@ -11,7 +11,6 @@ use crate::utils::transcript::normalize_context;
 
 const BINDING_PREFIX: &str = "https://workers-binding.ai/ai-gateway/gateways/my-gateway";
 
-/// What the fake binding received.
 #[derive(Debug, Clone)]
 struct Seen {
   url: String,
@@ -122,7 +121,6 @@ async fn passes_requests_to_the_binding_untouched() {
     requests[0].headers,
     [
       ("content-type".to_owned(), "application/json".to_owned()),
-      // The gateway recognizes and strips the sentinel itself; nothing here touches headers.
       ("cf-aig-authorization".to_owned(), sentinel.clone()),
       ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
     ]

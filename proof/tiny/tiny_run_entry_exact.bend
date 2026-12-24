@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tiny_run_entry_exact
-#
-# PROOF: the outcome decoder answers Got{e, rest} only for an input that
-# is the spec's spelling of e before rest, with e within the wire
-# (tx.seen); the entry answers a reply, not the error form, only for an
-# outcome read whole with nothing left: that input is the spelled
-# outcome.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../bend/ffi_tiny_run.bend as FTr

@@ -14,12 +14,10 @@ use crate::utils::abort::{operation_signal, race_with_abort_signal};
 use crate::utils::diagnostics::Thrown;
 use crate::utils::models_error::{ModelsError, ModelsErrorCode};
 
-/// Per-call overrides of [`resolve_provider_auth`].
 #[derive(Debug, Clone, Default)]
 pub struct AuthResolutionOverrides {
   pub api_key: Option<String>,
   pub env: Option<ProviderEnv>,
-  /// Require this much remaining OAuth-token validity; defaults to five minutes.
   pub min_oauth_validity_ms: Option<f64>,
   pub signal: Option<AbortSignal>,
 }
@@ -28,15 +26,7 @@ fn models_error(code: ModelsErrorCode, message: String, cause: Thrown) -> Thrown
   Arc::new(ModelsError::with_cause(code, message, cause))
 }
 
-/// Auth resolution shared by all operations in a `Models` collection.
-/// A stored credential owns the provider: ambient/env is consulted only when
-/// nothing is stored. No silent env fallback after a failed refresh or for a
-/// credential type without a matching handler.
-///
 /// # Errors
-///
-/// `ModelsError` ("auth"/"oauth") on store, resolver, or refresh failure; the
-/// abort reason when `overrides.signal` aborts.
 pub async fn resolve_provider_auth(
   provider_id: &str,
   auth: &ProviderAuth,
@@ -142,7 +132,6 @@ async fn resolve_provider_auth_with_signal(
     };
   }
 
-  // Ambient (env vars, AWS profiles, ADC files).
   if let Some(api_key_auth) = &auth.api_key {
     resolve_api_key(
       request_auth_context,
@@ -157,7 +146,6 @@ async fn resolve_provider_auth_with_signal(
   }
 }
 
-/// Request env overrides first (non-empty values), then the base context.
 struct OverlayEnvAuthContext {
   base: Arc<dyn AuthContext>,
   env: ProviderEnv,
@@ -182,30 +170,9 @@ impl AuthContext for OverlayEnvAuthContext {
 const DEFAULT_OAUTH_MINIMUM_VALIDITY_MS: f64 = 5.0 * 60.0 * 1000.0;
 const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS: u64 = 15_000;
 
-/// How a refresh whose credential store failed (its lock still held past
-/// the store's wait, an unwritable document) begins its error, before the
-/// provider id: the login cannot serve the request, as when its refresh
-/// failed.
 pub const CREDENTIAL_STORE_FAILED: &str = "Credential store modify failed for ";
 
-/// Refresh a stored OAuth credential under the credential-store lock and
-/// persist the result before the lock is released. `needs_refresh` is
-/// re-checked under the lock, so concurrent callers and processes refresh
-/// only once.
-///
-/// `signal` cancels only the wait for the lock. Once a refresh starts, the
-/// provider may already have rotated the refresh token, so the refresh and
-/// its persistence ignore `signal` and are bounded only by a timeout.
-/// Callers that must return promptly on cancellation race this with their
-/// signal.
-///
-/// Resolves with the stored OAuth credential after the operation, or `None`
-/// when the provider no longer has an OAuth credential.
-///
 /// # Errors
-///
-/// `ModelsError` "oauth" when the refresh fails, "auth" when the store
-/// fails; the abort reason when `signal` aborts while waiting for the lock.
 pub async fn refresh_stored_oauth_credential<F>(
   credentials: &dyn CredentialStore,
   provider_id: &str,
@@ -241,10 +208,10 @@ where
       fn_stop.cancel();
       fn_signal.throw_if_aborted()?;
       let Some(Credential::OAuth(current)) = current else {
-        return Ok(None); // logged out meanwhile
+        return Ok(None);
       };
       if !needs_refresh(&current) {
-        return Ok(None); // another process/request refreshed
+        return Ok(None);
       }
       fn_oauth
         .refresh(current, timeout_signal(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS))
@@ -285,8 +252,6 @@ where
   }
 }
 
-/// OAuth resolution with double-checked locking: tokens with less than five
-/// minutes remaining are refreshed through [`refresh_stored_oauth_credential`].
 async fn resolve_stored_oauth(
   credentials: &dyn CredentialStore,
   provider_id: &str,
@@ -302,12 +267,11 @@ async fn resolve_stored_oauth(
   let mut credential = stored;
 
   if expires_soon(&credential) {
-    // Optimistic check said expired; the authoritative check runs under the lock.
     let post =
       refresh_stored_oauth_credential(credentials, provider_id, oauth, expires_soon, signal)
         .await?;
     let Some(post) = post else {
-      return Ok(None); // logged out meanwhile
+      return Ok(None);
     };
     credential = post;
     if min_oauth_validity_ms.is_some() && expires_soon(&credential) {

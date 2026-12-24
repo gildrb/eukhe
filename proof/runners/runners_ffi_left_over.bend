@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW runners_ffi_left_over
-# The entry's reader reads the request back with the input after it
-# (rn.rt); that input is not empty, so the request is not the whole input
-# (Wr.end is String.is_empty).
-
 import Base
 import ../../bend/ffi_runners.bend as FRu
 import ../../bend/wire.bend as Wr

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_settle_ends_done_certified
-#
-# PROOF: the spec's certified is the model's (LS.sg.certified); a step that ends
-# done is the end of a passing claim with no check due, whose label says
-# done (LS.sg.ends), so certified holds (LS.sg.done).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

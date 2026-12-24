@@ -25,19 +25,12 @@ use crate::agent_message_ingest::{any_queued, withdraw_queued};
 use crate::worker::durable_host::{meta, session_exists, storage_for_path};
 use crate::worker::{submit_input, InputRequest, SessionCore, SessionSlot, Worker};
 
-/// How long a scheduler fire waits for its submission to settle before
-/// answering the scheduler with a skip (a stuck turn must not pin the
-/// dispatch lane forever).
 const FIRE_SETTLE_TIMEOUT_MS: u64 = 15 * 60 * 1000;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The session-artifact directory for one session (TS
-/// `getSessionArtifactPathForFile`): `<sessions>/../session-artifacts/<id>`
-/// for both a storage directory `<sessions>/<id>/` and a legacy
-/// `<sessions>/<id>.jsonl`.
 pub(crate) fn session_artifact_dir(session_file: &Path, session_id: &str) -> Option<PathBuf> {
   session_file
     .parent()?
@@ -45,8 +38,6 @@ pub(crate) fn session_artifact_dir(session_file: &Path, session_id: &str) -> Opt
     .map(|root| root.join("session-artifacts").join(session_id))
 }
 
-/// The request-id prefix of one job's fires (`heartbeat:<id>:` or
-/// `cron:<id>:`).
 fn fire_request_prefix(job: &AgentCronJob) -> String {
   let kind = if is_heartbeat_cron_job(job) {
     "heartbeat"
@@ -56,10 +47,6 @@ fn fire_request_prefix(job: &AgentCronJob) -> String {
   format!("{kind}:{}:", job.id)
 }
 
-/// The heartbeat-management action a wire `action` names, or `None` for a
-/// string outside the vocabulary. The two arms that read it differ only in
-/// their default (`heartbeat_manage` resumes, `heartbeat_update` clears),
-/// so each names its own.
 pub(crate) fn wire_heartbeat_action(action: Option<&str>) -> Option<HeartbeatManagementAction> {
   match action {
     Some("pause") => Some(HeartbeatManagementAction::Pause),
@@ -69,19 +56,14 @@ pub(crate) fn wire_heartbeat_action(action: Option<&str>) -> Option<HeartbeatMan
   }
 }
 
-/// Whether a job is live (active or paused) rather than finished or
-/// cancelled: the cut both catalogs list by default.
 pub(crate) fn job_is_live(job: &AgentCronJob) -> bool {
   matches!(job.status, JobStatus::Active | JobStatus::Paused)
 }
 
-/// One job's wire row. A job always serializes, so the fallback never runs;
-/// the signature keeps the projection total.
 pub(crate) fn job_wire(job: &AgentCronJob) -> Value {
   serde_json::to_value(job).unwrap_or(Value::Null)
 }
 
-/// The scheduler hooks: how a claimed job reaches this session.
 pub(crate) struct QueueHooks {
   core: Arc<Mutex<SessionCore>>,
   session: SessionSlot,
@@ -91,9 +73,6 @@ pub(crate) struct QueueHooks {
 }
 
 impl QueueHooks {
-  /// The session's activity snapshot (TS `shouldDeferHeartbeatCronJob`
-  /// inputs): the shown conversation's run, compaction, retry, and inbox
-  /// plus the bash slot.
   fn activity(&self) -> HeartbeatSessionActivity {
     let core = lock(&self.core);
     let inbox = core.view.as_ref().map_or(0, |view| view.inbox.len());
@@ -110,11 +89,6 @@ impl QueueHooks {
     }
   }
 
-  /// TS `isPersistedCronJobRunnable` (the persisted-job half): a
-  /// persisted job may only fire at a session that still exists — its
-  /// storage present, still the job's session, and (for the hosted
-  /// session) not archived by a `kill`. A killed or deleted session fails
-  /// the check.
   async fn persisted_target_gone(&self, job: &AgentCronJob) -> bool {
     if job.session_file.is_empty() {
       return true;
@@ -138,9 +112,6 @@ impl QueueHooks {
       .map_or(true, |meta| meta.archived)
   }
 
-  /// The failed-runnable cancel (TS
-  /// `cancelScheduledJobsForSessionFile`): the store cancels the dead
-  /// session's whole job set by file, so the artifact never re-fires.
   fn cancel_jobs_for_dead_target(&self, job: &AgentCronJob) -> anyhow::Result<()> {
     self.store.cancel_jobs_for_session(
       &CancelJobsFilter {
@@ -153,8 +124,6 @@ impl QueueHooks {
     Ok(())
   }
 
-  /// `removeQueuedHeartbeatFollowUp` (TS daemon-mode): withdraw the
-  /// still-queued fires of a heartbeat job (its prompt and row).
   async fn remove_queued_heartbeat_follow_up(&self, job: &AgentCronJob) {
     if !is_heartbeat_cron_job(job) {
       return;
@@ -177,7 +146,6 @@ impl QueueHooks {
     }
   }
 
-  /// Whether a fire of `job` still waits in the session's inbox.
   async fn has_queued_fire(&self, job: &AgentCronJob) -> anyhow::Result<bool> {
     let Some(hosted) = self.session.get() else {
       return Ok(false);
@@ -189,8 +157,6 @@ impl QueueHooks {
     .await
   }
 
-  /// The fire's input: a heartbeat's `heartbeat_prompt` row and lane, or
-  /// a plain cron job's or a quota wake's follow-up prompt.
   fn fire_request(job: &AgentCronJob) -> InputRequest {
     let request_id = Some(format!("{}{}", fire_request_prefix(job), job.run_count));
     let plain = |origin| InputRequest {
@@ -247,19 +213,13 @@ impl AgentCronSchedulerHooks for QueueHooks {
     let Some(hosted) = self.session.get() else {
       return Ok(Some("skipped"));
     };
-    // A fire is a run start: it passes the run gate (it waits while an
-    // idle shutdown decides) before it resumes or admits anything.
     let admission = crate::worker::RunAdmission::enter(&self.core).await;
     crate::worker::resubmit_suspended(&hosted, &self.core, &self.events).await?;
     if queued_behind_turn {
-      // At most one queued fire per job: a fire still waiting stands
-      // for this one, which delivers nothing of its own (a skip).
       if self.has_queued_fire(job).await? {
         return Ok(Some("skipped"));
       }
     } else {
-      // The TS `heartbeat:<id>` queue key: a later fire replaces the
-      // queued one instead of stacking.
       self.remove_queued_heartbeat_follow_up(job).await;
     }
     if job.source != JobSource::QuotaResume && !activity.is_streaming {
@@ -292,17 +252,12 @@ impl AgentCronSchedulerHooks for QueueHooks {
           Ok(Some("skipped"))
         }
       },
-      // The session closed under the wait: the admitted fire is
-      // durable and runs when the session resumes.
       Ok(Err(_)) => Ok(None),
-      // The settle window expired: the fire did not run.
       Err(_) => Ok(Some("skipped")),
     }
   }
 }
 
-/// The worker's schedule catalog: the shared artifact store plus the
-/// scheduler (started when the first session binds).
 pub(crate) struct ScheduledJobs {
   store: Arc<AgentCronJobStore>,
   hooks: Arc<QueueHooks>,
@@ -343,15 +298,7 @@ impl ScheduledJobs {
     &self.store
   }
 
-  /// Bind the live session (TS `rebindCronJobsToState`): register the
-  /// session's artifact partition, move its stored jobs onto the live
-  /// ids (a heartbeat the move stops withdraws its queued fire), and
-  /// start (or wake) the scheduler.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the artifact directory cannot be created or
-  /// the job rebind cannot take the cron state lock or write the state.
   pub(crate) async fn bind_session(
     &self,
     binding: SessionBinding,
@@ -389,7 +336,6 @@ impl ScheduledJobs {
     Ok(())
   }
 
-  /// Re-arm the timer after a catalog mutation (TS `cronScheduler.wake`).
   pub(crate) async fn wake(&self) {
     let guard = self.scheduler.lock().await;
     if let Some(scheduler) = guard.as_ref() {
@@ -397,14 +343,6 @@ impl ScheduledJobs {
     }
   }
 
-  /// The kernel rlm heartbeat mutation hook (TS daemon-mode's
-  /// controller post-mutation work: `removeQueuedHeartbeatFollowUp`
-  /// where the mutation withdraws the queued fire, then
-  /// `cronScheduler.wake()`): carried by the session's kernel cron
-  /// wiring, invoked by the `rlm_heartbeat.*` host handlers after every
-  /// create/update/delete. Without the wake the bind-time arm — taken
-  /// over an empty store — leaves no timer, and a heartbeat created
-  /// afterwards never fires.
   pub(crate) fn mutation_hook(
     self: &Arc<Self>,
   ) -> eukhe_core::cron::rlm_heartbeat::RlmHeartbeatMutationHook {
@@ -418,7 +356,6 @@ impl ScheduledJobs {
     })
   }
 
-  /// Withdraw the old fire before the next timer can enqueue a replacement.
   async fn rearm(&self, withdraw: Option<&AgentCronJob>) {
     if let Some(job) = withdraw {
       self.hooks.remove_queued_heartbeat_follow_up(job).await;
@@ -436,8 +373,6 @@ impl ScheduledJobs {
   }
 }
 
-/// The bind inputs of one live session (TS `SessionBinding` plus the
-/// session's artifact partition): `None` for in-memory sessions.
 pub(crate) fn live_binding(core: &SessionCore) -> Option<(SessionBinding, Option<PathBuf>)> {
   let dir = core.session_dir.as_ref()?;
   Some((
@@ -452,10 +387,6 @@ pub(crate) fn live_binding(core: &SessionCore) -> Option<(SessionBinding, Option
 }
 
 impl Worker {
-  /// The kernel cron wiring of a session this worker opens (TS
-  /// daemon-mode wires its `AgentCronJobStore.forSessionArtifacts()` into
-  /// the session runtime): the shared store, the live/durable identity
-  /// kernel-created heartbeats bind to, and the mutation hook.
   pub(crate) fn kernel_cron_wiring(
     &self,
     session_id: &str,
@@ -475,8 +406,6 @@ impl Worker {
     }
   }
 
-  /// Register the live session's artifact partition on the store
-  /// (idempotent) so catalog reads see this session's jobs.
   fn bind_store_artifact(&self, core: &SessionCore) {
     let Some(dir) = core.session_dir.as_ref() else {
       return;
@@ -489,22 +418,12 @@ impl Worker {
     }
   }
 
-  /// The session core with this session's store partition bound: the
-  /// guard every store read starts from, so a read cannot be served
-  /// another session's jobs.
   fn bound_core(&self) -> std::sync::MutexGuard<'_, SessionCore> {
     let core = lock(&self.core);
     self.bind_store_artifact(&core);
     core
   }
 
-  /// TS `cancelScheduledJobsForSession(state)` (the killed close's
-  /// schedule cancel): the session's whole job set cancels (matched by
-  /// any of the session's three identities, exactly the TS filter), each
-  /// cancelled heartbeat's queued fire withdraws
-  /// (`removeQueuedHeartbeatFollowUp`), and the scheduler re-arms. The
-  /// cancel is durable, so the stopped session's own heartbeats can
-  /// never revive it; a failed store write surfaces to the caller.
   pub(crate) async fn cancel_session_scheduled_jobs(&self) -> anyhow::Result<()> {
     let (active_session_id, session_id, session_file) = {
       let core = lock(&self.core);
@@ -530,11 +449,6 @@ impl Worker {
     Ok(())
   }
 
-  /// TS `cancelSubagentRlmHeartbeats(state)` (the replaced close of a
-  /// subagent): only the subagent's RLM heartbeat jobs cancel; the plain
-  /// cron jobs survive the replacement. A top-level session cancels
-  /// nothing here (the TS `kind !== "subagent"` gate). A failed store
-  /// write surfaces to the caller.
   pub(crate) async fn cancel_session_rlm_heartbeats(&self) -> anyhow::Result<()> {
     let (is_subagent, active_session_id) = {
       let core = lock(&self.core);
@@ -555,14 +469,6 @@ impl Worker {
     Ok(())
   }
 
-  /// TS `cancelScheduledJobsForSessionFile` (the saved-session delete's
-  /// `afterFileRemoved` hook): register the deleted session's artifact
-  /// partition (only when its store file exists) and cancel its whole
-  /// job set by path, so the jobs die with the delete even if the
-  /// partition removal fails. The hook runs once the storage is gone, so
-  /// the partition derives from the path (`<id>/` or `<id>.jsonl`), not
-  /// from a session read. Best-effort: the deletion never fails on a
-  /// store error (the TS hook's failures are logged, not thrown).
   pub(crate) fn cancel_deleted_session_jobs(&self, session_file: &Path) {
     let (session_id, _) = storage_for_path(session_file);
     if session_id.is_empty() {
@@ -596,7 +502,5 @@ impl Worker {
 
 mod arms;
 
-// The inline unit battery lives in the child module (scheduled_jobs::tests);
-// its use-super glob resolves through this facade's bindings.
 #[cfg(test)]
 mod tests;

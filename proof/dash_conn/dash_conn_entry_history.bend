@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_history
-#
-# PROOF: the open is a waiting socket; then by induction on the events,
-# each spelled event moves the stepper as the model's step does and
-# answers its spelled verdict (dash_conn_entry_answers), so the next state
-# is the model's socket after it and the rest follows.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

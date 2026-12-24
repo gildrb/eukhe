@@ -8,7 +8,6 @@ use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use serde::{Deserialize, Serialize};
 
-/// The override of one conversation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MaxDepthState {
@@ -18,16 +17,11 @@ pub(crate) struct MaxDepthState {
 
 pub(crate) static MAX_DEPTH_DOC: ConversationDoc<MaxDepthState> = v1_doc(
   "eukhe.rlm.max-depth",
-  // A fork starts from the session's configured bound.
   LatestFork::Initial,
   Checkpoint::Default,
 );
 
-/// The runtime depth bound of `conversation_id`, when one was set.
-///
 /// # Errors
-///
-/// Document read failures.
 pub async fn read_max_depth_override(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -40,12 +34,7 @@ pub async fn read_max_depth_override(
   )
 }
 
-/// Set (or, with `None`, clear) the runtime depth bound of
-/// `conversation_id` in its own commit.
-///
 /// # Errors
-///
-/// A missing conversation or a failed commit.
 pub async fn set_max_depth_override(
   harness: &Harness,
   conversation_id: ConversationId,

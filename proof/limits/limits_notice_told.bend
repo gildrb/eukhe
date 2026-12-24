@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW limits_notice_told
-#
-# PROOF: the labels told of after are those at or past the line, then those
-# told of that no window has, each once (membership survives notice.once:
-# lnd.once; membership in an append: lnd.app); a label is at or past the
-# line exactly when a window of it is (lnd.over); a told label stays
-# exactly when no window has it, the spec's text equality being equality
-# (lnd.keep, lnd.eq); a window of a label is at or past the line or below
-# it (lnd.labels).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/limits.bend as L
@@ -17,7 +7,6 @@ import ./base.bend as LB
 import ./limits_notice_tells.bend as PNoticeTells
 import ../autoresearch/base/line.bend as ALine
 
-# texts the spec calls the same are equal
 def lnd.eq(+a: String, +b: String, e: {S.same(a, b) == True{} : Bool}) -> {a == b : String}:
   match a b:
     case SNil{} SNil{}:
@@ -41,7 +30,6 @@ def lnd.or3(a: Bool, -b: Bool, -c: Bool) -> {Bool.or(a, Bool.or(b, c)) == Bool.o
     case False{}:
       {==}
 
-# membership in an append is membership in either part
 def lnd.app(+s: String, a: List<&2, String>, +b: List<&2, String>) -> {S.among(s, List.append(&2, String, a, b)) == Bool.or(S.among(s, a), S.among(s, b)) : Bool}:
   match a:
     case Nil{}:
@@ -64,7 +52,6 @@ def lnd.or_f(a: Bool, -z: Bool) -> {z == Bool.or(Bool.and(a, False{}), z) : Bool
     case False{}:
       {==}
 
-# a label added when its window is at or past the line
 def lnd.label(+s: String, b: Bool, +l: String, -x: List<&2, String>, -y: Bool, e: {S.among(s, x) == y : Bool}) -> {S.among(s, L.notice.label(b, l, x)) == Bool.or(Bool.and(S.same(s, l), b), y) : Bool}:
   match b:
     case True{}:
@@ -74,7 +61,6 @@ def lnd.label(+s: String, b: Bool, +l: String, -x: List<&2, String>, -y: Bool, e
       %e : {S.among(s, x) == Bool.or(Bool.and(S.same(s, l), False{}), _) : Bool}
       lnd.or_f(S.same(s, l), S.among(s, x))
 
-# the labels at or past the line are those of the windows reached
 def lnd.over(+s: String, ws: List<&2, L.Win>, +line: Nat) -> {S.among(s, L.notice.over(ws, line)) == S.reached(s, ws, line) : Bool}:
   match ws:
     case Nil{}:
@@ -125,7 +111,6 @@ def lnd.or_split(a: Bool, b: Bool, c: Bool, -d: Bool) -> {Bool.or(Bool.or(a, b),
     case False{}:
       lnd.or_mid(b, c, d)
 
-# a label of the windows is reached or below the line
 def lnd.labels(+s: String, ws: List<&2, L.Win>, +line: Nat) -> {S.among(s, S.labels(ws)) == Bool.or(S.reached(s, ws, line), S.below(s, ws, line)) : Bool}:
   match ws:
     case Nil{}:
@@ -147,7 +132,6 @@ def lnd.absorb(a: Bool, t: Bool) -> {Bool.or(Bool.not(a), Bool.and(t, Bool.not(a
     case False{} False{}:
       {==}
 
-# a told label of the same text as s stands or falls with s
 def lnd.keep_at(q: Bool, +s: String, +h: String, +ls: List<&2, String>, +t: List<&2, String>, eq: {S.same(s, h) == q : Bool}) -> {Bool.or(Bool.and(q, Bool.not(S.among(h, ls))), Bool.and(S.among(s, t), Bool.not(S.among(s, ls)))) == Bool.and(Bool.or(q, S.among(s, t)), Bool.not(S.among(s, ls))) : Bool}:
   match q:
     case True{}:
@@ -157,7 +141,6 @@ def lnd.keep_at(q: Bool, +s: String, +h: String, +ls: List<&2, String>, +t: List
     case False{}:
       {==}
 
-# a told label stays when no window has it
 def lnd.keep(+s: String, told: List<&2, String>, +ls: List<&2, String>) -> {S.among(s, L.notice.keep(told, ls)) == Bool.and(S.among(s, told), Bool.not(S.among(s, ls))) : Bool}:
   match told:
     case Nil{}:
@@ -167,7 +150,6 @@ def lnd.keep(+s: String, told: List<&2, String>, +ls: List<&2, String>) -> {S.am
       %Equal.sym(Bool, L.has(h, ls), S.among(h, ls), PNoticeTells.lnt.has(h, ls)) : {Bool.or(Bool.and(S.same(s, h), Bool.not(_)), Bool.and(S.among(s, t), Bool.not(S.among(s, ls)))) == Bool.and(Bool.or(S.same(s, h), S.among(s, t)), Bool.not(S.among(s, ls))) : Bool}
       lnd.keep_at(S.same(s, h), s, h, ls, t, {==})
 
-# the code's labels are the spec's
 def lnd.lbl(ws: List<&2, L.Win>) -> {L.notice.labels(ws) == S.labels(ws) : List<&2, String>}:
   match ws:
     case Nil{}:
@@ -183,7 +165,6 @@ def lnd.final(r: Bool, t: Bool, b: Bool) -> {Bool.or(r, Bool.and(t, Bool.not(Boo
     case False{}:
       {==}
 
-# s is in t when it has the text of h and h is in t
 def lnd.once_at(q: Bool, +s: String, +h: String, +t: List<&2, String>, eq: {S.same(s, h) == q : Bool}, ht: {S.among(h, t) == True{} : Bool}) -> {S.among(s, t) == Bool.or(q, S.among(s, t)) : Bool}:
   match q:
     case True{}:
@@ -193,7 +174,6 @@ def lnd.once_at(q: Bool, +s: String, +h: String, +t: List<&2, String>, eq: {S.sa
     case False{}:
       {==}
 
-# a label kept before the rest made once
 def lnd.once_lbl(b: Bool, +s: String, +h: String, +t: List<&2, String>, eb: {L.has(h, t) == b : Bool}, ih: {S.among(s, L.notice.once(t)) == S.among(s, t) : Bool}) -> {S.among(s, L.notice.label(Bool.not(b), h, L.notice.once(t))) == Bool.or(S.same(s, h), S.among(s, t)) : Bool}:
   match b:
     case True{}:
@@ -202,7 +182,6 @@ def lnd.once_lbl(b: Bool, +s: String, +h: String, +t: List<&2, String>, eb: {L.h
     case False{}:
       Equal.cong(Bool, Bool, z => Bool.or(S.same(s, h), z), S.among(s, L.notice.once(t)), S.among(s, t), ih)
 
-# a list made once holds the labels it came from
 def lnd.once(+s: String, ls: List<&2, String>) -> {S.among(s, L.notice.once(ls)) == S.among(s, ls) : Bool}:
   match ls:
     case Nil{}:

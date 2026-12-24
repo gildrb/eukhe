@@ -1,4 +1,3 @@
-/// `(value >>> 0).toString(36)`.
 fn to_base36(mut value: u32) -> String {
   const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
   let mut out = Vec::new();
@@ -13,8 +12,6 @@ fn to_base36(mut value: u32) -> String {
   String::from_utf8(out).unwrap_or_default()
 }
 
-/// Fast deterministic hash to shorten long strings (cyrb53-style over UTF-16
-/// code units, like the TS `charCodeAt` loop).
 #[must_use]
 pub fn short_hash(text: &str) -> String {
   let mut h1: u32 = 0xdead_beef;
@@ -37,7 +34,6 @@ mod tests {
 
   #[test]
   fn matches_the_ts_hash() {
-    // Values computed with the TS implementation under node.
     assert_eq!(short_hash(""), "k4n83c7h0j2b");
     assert_eq!(short_hash("hello"), "1h6qa0qrowduu");
     assert_eq!(short_hash("🙈 émoji"), "ynga8k1dfjjuz");

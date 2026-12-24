@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW ai_major_complete
-#
-# PROOF: "gemini-" strips off; for the live form `live-` is no digit, so
-# the second prefix strips off too; then the digits read back (aitm.digits).
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../bend/ai_text.bend as T

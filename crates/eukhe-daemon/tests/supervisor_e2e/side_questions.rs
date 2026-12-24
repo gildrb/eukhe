@@ -53,8 +53,6 @@ fn side_questions_start_abort_and_events_scripted() {
     .expect("session id")
     .to_string();
 
-  // Attach first: the supervisor fans worker frames (including
-  // `side_question_event`) out to clients attached to the session.
   client.send_command(
     "a1",
     &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
@@ -62,7 +60,6 @@ fn side_questions_start_abort_and_events_scripted() {
   let attached = client.read_response("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // Unknown session fails with the TS routing error.
   client.send_command(
     "sq-missing",
     &serde_json::json!({
@@ -76,7 +73,6 @@ fn side_questions_start_abort_and_events_scripted() {
   assert_eq!(missing["success"], false);
   assert_eq!(missing["error"], "Unknown active session: no-such-session");
 
-  // Start a side question; the response acknowledges immediately.
   client.send_command(
     "sq1",
     &serde_json::json!({
@@ -90,8 +86,6 @@ fn side_questions_start_abort_and_events_scripted() {
   let (started, mut sq1_lines) = client.read_response_and_lines("sq1");
   assert_eq!(started["success"], true, "start failed: {started}");
 
-  // The retry played out before the partial answer: the failure was
-  // transient and the second provider attempt answers.
   let mut running_answers: Vec<String> = Vec::new();
   let partial_answer = loop {
     let line = client.next_line_of_type(&mut sq1_lines, "side_question_event");
@@ -107,8 +101,6 @@ fn side_questions_start_abort_and_events_scripted() {
   };
   assert_eq!(running_answers[0], "", "first running event is empty");
 
-  // While the run is in flight (inside the scripted delay), the TS guards
-  // hold: duplicate ids are rejected, and one run per client per session.
   client.send_command(
     "sq-dup",
     &serde_json::json!({
@@ -140,7 +132,6 @@ fn side_questions_start_abort_and_events_scripted() {
     "A side question is already running for this client and session"
   );
 
-  // Aborting an unknown id reports { aborted: false }.
   client.send_command(
     "ab-unknown",
     &serde_json::json!({
@@ -153,8 +144,6 @@ fn side_questions_start_abort_and_events_scripted() {
   assert_eq!(aborted["success"], true, "abort failed: {aborted}");
   assert_eq!(aborted["data"], serde_json::json!({ "aborted": false }));
 
-  // Abort the live run: { aborted: true }, then a cancelled event carrying
-  // the partial answer streamed so far.
   client.send_command(
     "ab1",
     &serde_json::json!({
@@ -176,8 +165,6 @@ fn side_questions_start_abort_and_events_scripted() {
   };
   assert_eq!(cancelled["answer"], partial_answer);
 
-  // A cancelled run is gone: the same id starts again and this time
-  // completes (the next queued faux response, fresh conversation).
   client.send_command(
     "sq2",
     &serde_json::json!({

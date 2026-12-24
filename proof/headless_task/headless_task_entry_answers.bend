@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW headless_task_entry_answers
-#
-# PROOF: the entry's decoder is the laws' reader (ht.req), which reads
-# the spelled request back whole with nothing left (ht.req_rt), so the
-# entry answers the core's exit, spelled as the spec spells it (ht.put).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

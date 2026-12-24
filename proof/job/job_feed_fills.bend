@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW job_feed_fills
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
@@ -7,7 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ./base.bend as LA
 
-# n == min(m, n) when n <= m
 def pj.min_of_ge(m: Nat, n: Nat, h: {Nat.is_le(n, m) == True{} : Bool}) -> {n == Nat.min(m, n) : Nat}:
   match m n:
     case 0n 0n:
@@ -31,7 +28,6 @@ def pj.lt_le(t: Nat, n: Nat, h: {Nat.is_lt(t, n) == True{} : Bool}) -> {Nat.is_l
     case 1n+tp 1n+np:
       pj.lt_le(tp, np, h)
 
-# t - a <= n when t < a + n
 def pj.sub_le_of_lt(a: Nat, t: Nat, +n: Nat, h: {Nat.is_lt(t, Nat.add(a, n)) == True{} : Bool}) -> {Nat.is_le(Nat.sub(t, a), n) == True{} : Bool}:
   match a t:
     case 0n 0n:

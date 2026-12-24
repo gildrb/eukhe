@@ -7,10 +7,6 @@ fn temp_dir() -> PathBuf {
   dir
 }
 
-/// The captured-attribution fixture: real devbox session rows
-/// (content sanitized; cwd and repoUrl neutralized; ids, timestamps, and
-/// usage verbatim) — six `child_usage_attributed` entries target one
-/// assistant row.
 fn captured_attribution_fixture() -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/attribution-fold-captured.jsonl")
 }
@@ -42,8 +38,6 @@ fn bounded_header_rejects_a_non_json_first_line() {
 #[test]
 fn bounded_header_refuses_an_over_long_first_line() {
   let dir = temp_dir();
-  // A cwd long enough to push the serialized header past the 512-byte
-  // bound: the bounded read judges nothing; the line read still does.
   let mut session = SessionFile::create(&format!("/repo/{}", "x".repeat(600)), None, 0);
   let path = dir.join(session_file_name(session.session_id()));
   session.set_path(path.clone());
@@ -162,14 +156,6 @@ fn a_malformed_aggregate_does_not_zero_the_target_row() {
   assert_eq!(row.fields["message"]["usage"]["totalTokens"], json!(12));
 }
 
-/// The depth-2 chain (the Macroscope #2671 thread's design pin): a
-/// child session file carrying its OWN grandchild attributions (the
-/// child spawned a child) opens FOLDED — the end-of-load fold replaces
-/// the target assistant row's usage with the newest cumulative
-/// aggregate — and the observer walk (`child_usage_batches` over the
-/// OPENED store) reports the FOLDED aggregate to the root: the
-/// grandchild's billable spend reaches the root parent exactly like
-/// the TS in-process fold does.
 #[test]
 fn the_depth_two_chain_reports_the_folded_aggregate() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -215,7 +201,6 @@ fn the_depth_two_chain_reports_the_folded_aggregate() {
             .to_string(),
         ];
   std::fs::write(&path, lines.join("\n")).unwrap();
-  // The fold applies at open (TS applyChildUsageAttributions).
   let store = SessionFile::open(&path).unwrap();
   let folded = store.entry("a1").expect("the target row");
   assert_eq!(
@@ -225,12 +210,6 @@ fn the_depth_two_chain_reports_the_folded_aggregate() {
   );
 }
 
-/// The Anthropic subscription warning's once-per-session-lifecycle gate
-/// (operator directive 2026-09-29): a legacy file carrying the marker row
-/// hydrates the gate through BOTH reopen paths (the full
-/// [`SessionFile::open`] and the windowed [`SessionFile::open_windowed`])
-/// — a session that warned once never warns again however it reopens. A
-/// session without the row serves the gate closed.
 #[test]
 fn both_reopens_hydrate_the_warning_marker_row() {
   let dir = temp_dir();
@@ -247,13 +226,10 @@ fn both_reopens_hydrate_the_warning_marker_row() {
   session.set_path(path.clone());
   session.rewrite().unwrap();
 
-  // The full reopen (a plain resume) and the windowed reopen (the
-  // create-over-file replay of a long session) both hydrate the gate.
   let reopened = SessionFile::open(&path).unwrap();
   assert!(reopened.anthropic_warning_shown());
   let windowed = SessionFile::open_windowed(&path).unwrap();
   assert!(windowed.anthropic_warning_shown());
-  // A session that never warned stays closed through both opens.
   let mut fresh = SessionFile::create("/repo", None, 0);
   let fresh_path = dir.join(session_file_name(fresh.session_id()));
   fresh.set_path(fresh_path.clone());
@@ -266,13 +242,6 @@ fn both_reopens_hydrate_the_warning_marker_row() {
     .anthropic_warning_shown());
 }
 
-/// The bots' round on the full open (the PR's Medium): the gate rides
-/// the ACTIVE branch — a marker on an abandoned or sibling branch must
-/// never suppress the warning for the open leaf. The windowed walk
-/// already followed the active chain; the full open's all-entries scan
-/// disagreed, so the two reopen paths answered differently on the same
-/// file (and `install_full_history` could overwrite the windowed
-/// answer with the full scan's).
 #[test]
 fn an_off_branch_marker_never_hydrates_the_full_open_gate() {
   let dir = temp_dir();
@@ -297,8 +266,6 @@ fn an_off_branch_marker_never_hydrates_the_full_open_gate() {
     json!({"type": "session", "version": 3, "id": id, "timestamp": "2026-09-30T00:00:00.000Z", "cwd": "/tmp"}).to_string()
   };
 
-  // The marker hangs off u1 as a SIBLING of the live branch: the open
-  // leaf (the last row, b1) walks u1 -> header and never meets it.
   let path = dir.join("off-branch-marker.jsonl");
   std::fs::write(
     &path,
@@ -326,8 +293,6 @@ fn an_off_branch_marker_never_hydrates_the_full_open_gate() {
     "the windowed walk agrees: the active chain carries no marker"
   );
 
-  // The same marker ON the active branch answers open — the sibling
-  // branch's rows stay irrelevant.
   let path_on = dir.join("on-branch-marker.jsonl");
   std::fs::write(
     &path_on,
@@ -381,16 +346,11 @@ fn creates_and_loads_a_session() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// A corrupt file can hold a parent cycle; the branch walk must
-/// terminate anyway (the same guard `build_session_context` has). The
-/// session-model restore reads the branch through this walk, so a
-/// cyclic file would otherwise hang the create's blocking task.
 #[test]
 fn a_cyclic_parent_chain_terminates_the_branch_walk() {
   let mut session = SessionFile::create("/tmp", None, 0);
   session.append_message(&json!({"role": "user", "content": "a", "timestamp": 1u64}));
   session.append_message(&json!({"role": "user", "content": "b", "timestamp": 2u64}));
-  // Forge the cycle: the two entries point at each other.
   let first = session.entries[0].id.clone();
   let second = session.entries[1].id.clone();
   session.entries[0].parent_id = Some(second);
@@ -406,9 +366,6 @@ fn a_cyclic_parent_chain_terminates_the_branch_walk() {
   );
 }
 
-/// The persisted thinking level (`thinking_level_change`): the last
-/// entry wins, like the model; a malformed or empty level never
-/// replaces a prior good one.
 #[test]
 fn scan_keeps_the_latest_persisted_thinking_level() {
   let dir = temp_dir();
@@ -423,10 +380,6 @@ fn scan_keeps_the_latest_persisted_thinking_level() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// `branch_bridged` reconstructs the intended chain across a
-/// ghost-parent gap: the missing id was minted but never persisted, so
-/// the walk continues from the gap entry's file predecessor (the
-/// writer's leaf at the time).
 #[test]
 fn branch_bridged_bridges_ghost_parent_gaps() {
   let dir = temp_dir();
@@ -463,10 +416,6 @@ fn branch_bridged_bridges_ghost_parent_gaps() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// A gap after a persisted branch move follows the active lineage:
-/// the `branch_summary` marker is the gap entry's file predecessor
-/// and chains from the moved-to entry, so the bridged walk keeps the
-/// active branch and skips the abandoned fork.
 #[test]
 fn branch_bridged_skips_abandoned_chains_after_a_persisted_branch_move() {
   let dir = temp_dir();
@@ -494,9 +443,6 @@ fn branch_bridged_skips_abandoned_chains_after_a_persisted_branch_move() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// A clean file bridges nothing: the bridged walk equals the strict
-/// walk, and forked-off entries stay excluded (they resolve by parent
-/// id; only a MISSING parent bridges).
 #[test]
 fn branch_bridged_matches_the_strict_walk_on_clean_files() {
   let dir = temp_dir();
@@ -541,7 +487,6 @@ fn scan_builds_transcript_search_text() {
       "content": [{ "type": "text", "text": "fixed in auth.rs" }],
       "provider": "p", "model": "m", "timestamp": 2u64
   }));
-  // Tool traffic is counted but never enters the search corpus.
   session
     .append_message(&json!({"role": "toolResult", "content": "tool noise", "timestamp": 3u64}));
   session.rewrite().unwrap();
@@ -551,12 +496,6 @@ fn scan_builds_transcript_search_text() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// The saved-row usage summary folds like the TS scan: raw assistant
-/// usage keyed by entry id, the latest attribution aggregate replacing
-/// the raw block, every child block accumulating, summarization usage
-/// added, and the child spend subtracted — the child's own row carries
-/// it, so rollups never double count. `session_usage`'s tests pin the
-/// fold unit-by-unit; this pins the listing scan's wiring.
 #[test]
 fn scan_folds_the_saved_row_usage_summary() {
   let dir = temp_dir();
@@ -603,8 +542,6 @@ fn scan_folds_the_saved_row_usage_summary() {
   session.rewrite().unwrap();
 
   let info = read_session_info(&path).unwrap();
-  // Own: aggregate (150 in + 20 cache, 13 out, $0.5) + compaction
-  // (50, 5, $0.25) - child (30, 3, $0.125).
   assert_eq!(
     info.usage,
     Some(crate::session_usage::SessionUsageSummary {
@@ -616,10 +553,6 @@ fn scan_folds_the_saved_row_usage_summary() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// A persisted partial usage object (`{input, output, totalTokens}`
-/// without `cacheRead`/`cacheWrite`/`cost`) must not reject the whole
-/// entry: TS `JSON.parse` keeps the row, so the count, model, search
-/// text, and every present usage field survive.
 #[test]
 fn scan_keeps_messages_with_partial_usage_objects() {
   let dir = temp_dir();
@@ -650,8 +583,6 @@ fn scan_keeps_messages_with_partial_usage_objects() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// A session with no billable work publishes no usage field (TS
-/// `sessionUsageSummaryFrom` returns undefined).
 #[test]
 fn scan_omits_usage_without_billable_work() {
   let dir = temp_dir();
@@ -685,7 +616,6 @@ fn transcript_search_text_caps_at_the_ts_limit() {
     info.all_messages_text.chars().count(),
     SESSION_LIST_SEARCH_TEXT_MAX_CHARS
   );
-  // Space-joined like TS: exactly one separator between messages.
   assert!(info.all_messages_text.starts_with("0 xxx"));
   assert!(info.all_messages_text.contains("1 xxx"));
   let _ = fs::remove_dir_all(&dir);
@@ -718,14 +648,11 @@ fn search_text_char_counter_stays_in_lockstep_with_the_corpus() {
   }
   assert_eq!(acc.first_message, "fix the login bug");
   assert_eq!(acc.message_count, 5);
-  // The cap cut mid-message: the corpus holds exactly the limit.
   assert_eq!(acc.search_text_chars, SESSION_LIST_SEARCH_TEXT_MAX_CHARS);
 }
 
 #[test]
 fn search_text_char_counter_matches_the_legacy_append() {
-  // The reference append (the pre-counter shape: count, then extend)
-  // must produce the same corpus for the same sequence of texts.
   let mut corpus = String::new();
   let mut count = 0usize;
   let texts = [
@@ -776,7 +703,6 @@ fn search_text_counter_lockstep_names_every_corpus_mutation_path() {
     .to_string()
   };
 
-  // (1) fresh fold, past the cap.
   let generation = SessionInfoGeneration {
     len: 4096,
     dev: 0,
@@ -862,8 +788,6 @@ fn search_text_counter_lockstep_names_every_corpus_mutation_path() {
     uncapped_durable.search_text_chars
   );
 
-  // (4) a rewritten file re-folds from a fresh accumulator: both
-  // corpus and counter restart at zero together.
   let mut rewritten = SessionScanState::fresh(generation);
   assert_eq!(rewritten.acc.search_text_chars, 0);
   assert_eq!(rewritten.acc.all_messages_text.len(), 0);
@@ -891,9 +815,6 @@ fn entry_chain_links_parents() {
   assert_eq!(session.leaf_id(), Some(b.as_str()));
 }
 
-/// Appending costs the same whatever the store's size: the id mint checks
-/// collisions against the maintained `by_id` index instead of rebuilding an
-/// id map from every entry on each append.
 #[test]
 fn append_cost_does_not_grow_with_the_store() {
   let mut small = SessionFile::create("/tmp", None, 0);
@@ -907,8 +828,6 @@ fn append_cost_does_not_grow_with_the_store() {
       fields: json!({}),
     });
   }
-  // The fastest iteration per store, so a scheduler stall on one leg
-  // cannot flip the comparison.
   let mut small_fastest = std::time::Duration::MAX;
   let mut large_fastest = std::time::Duration::MAX;
   for _ in 0..500 {
@@ -945,16 +864,6 @@ fn skips_malformed_lines() {
   let _ = fs::remove_dir_all(&dir);
 }
 
-/// The durable compaction row must byte-serialize in the TS key order
-/// (TS `appendCompaction`'s `CompactionEntry` literal, verified against
-/// the TS binary's session file — battery run 20260921T140248Z,
-/// `ts/f7_compaction/sessions/*.jsonl`):
-/// type, id, parentId, timestamp, summary, firstKeptEntryId,
-/// tokensBefore, details, fromHook, customInstructions?, usage — with
-/// `details` as `{readFiles, modifiedFiles}` and
-/// `usage` in the TS `Usage` field order. The JSON map preserves
-/// insertion order (`serde_json` `preserve_order`), so any drift shows
-/// up here as a wrong key sequence, not just a wrong shape.
 #[test]
 fn durable_compaction_row_serializes_in_the_ts_key_order() {
   let entry = eukhe_types::session::CompactionEntry {
@@ -1023,10 +932,6 @@ fn durable_compaction_row_serializes_in_the_ts_key_order() {
   );
 }
 
-/// The in-place tail window matches the rolling `Vec` reference (the
-/// previous implementation) byte for byte across line-length regimes: the
-/// keep cut at the window edge, the short-line roll, the empty line, and
-/// multibyte bytes that never decode mid-window.
 #[test]
 fn resume_tail_window_matches_the_rolling_reference() {
   let mut state = SessionScanState::fresh(SessionInfoGeneration {
@@ -1073,12 +978,9 @@ fn resume_tail_window_matches_the_rolling_reference() {
     rolling_reference(&mut reference, line);
     assert_eq!(state.tail, reference, "line {line:?}");
   }
-  // The prefix-intact read keeps proving resumes from the same bytes.
   assert_eq!(state.tail, reference);
 }
 
-/// The session header line leads with the `type` tag, exactly like the
-/// TS session file's first line (`{"type":"session","version":...}`).
 #[test]
 fn session_header_line_leads_with_the_type_tag() {
   let header = SessionHeader {

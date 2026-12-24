@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_entry_exact
-#
-# PROOF: the host decoder answers Got{h, rest} only for the spelling of h before rest, h within the wire (dcw.str); the entry answers a value only when nothing is left: the input is the spelled host.
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../bend/ffi_mcp_url.bend as FMu

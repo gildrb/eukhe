@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW auto_new_act_counts
-# PROOF: a < b is 1 + a <= b, and an act the session never did grows the
-# work by at least one (LA.pp.new_work).
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr

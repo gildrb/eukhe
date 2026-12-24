@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW wait_any_open_ends
-#
-# PROOF: with no target counted as settled the code finds no index
-# (wap.none_first) and its live test is the spec's some_runs
-# (wap.live_runs), here True: each poll is the code's last step on the
-# cancel and the cap, which the three cases compute.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

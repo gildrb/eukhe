@@ -12,15 +12,10 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use stream::{wrap_stream_fn, wrap_stream_simple_fn};
 
-/// The outbound request-id header (TS `MODEL_REQUEST_ID_HEADER`).
 pub const MODEL_REQUEST_ID_HEADER: &str = "X-ACP-Model-Request-ID";
-/// The idempotency header carrying the same id (TS `IDEMPOTENCY_KEY_HEADER`).
 pub const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
-/// The ledger's file name inside its owning directory (TS
-/// `SEMANTIC_EDGES_LEDGER_FILENAME`).
 pub const SEMANTIC_EDGES_LEDGER_FILENAME: &str = "semantic-edges.jsonl";
 
-/// How a compaction settled (TS `CompactionStatus`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionStatus {
@@ -29,8 +24,6 @@ pub enum CompactionStatus {
   Cancelled,
 }
 
-/// One ledger line. Field order matches the TS object literals so the
-/// serialized bytes are identical (`JSON.stringify` insertion order).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SemanticEdgeLedgerEvent {
@@ -66,17 +59,10 @@ pub enum SemanticEdgeLedgerEvent {
     child_session_id: String,
     request_id: String,
   },
-  /// An event a newer writer appended (TS `JSON.parse` accepts any line
-  /// and the replay ignores unknown types): forward-compatible resume.
   #[serde(other)]
   Unknown,
 }
 
-/// The one derivation of where a session's ledger lives (TS
-/// `semanticEdgeLedgerPath`, "recorder and outbox must agree"): the RLM
-/// session dir when the session is a spawned child, else the session
-/// artifact dir. `None` keeps the recorder in memory-only mode (ids are
-/// still minted and sent, events are not).
 #[must_use]
 pub fn semantic_edge_ledger_path(
   rlm_session_dir: Option<&Path>,
@@ -87,9 +73,6 @@ pub fn semantic_edge_ledger_path(
     .map(|dir| dir.join(SEMANTIC_EDGES_LEDGER_FILENAME))
 }
 
-/// One session's ledger identity: the durable session id the events name,
-/// where the ledger lives, and the spawn provenance a child registers with
-/// (TS `SemanticEdgeRecorder`'s constructor options).
 #[derive(Debug, Clone)]
 pub struct SemanticEdgeIdentity {
   pub session_id: String,
@@ -98,13 +81,10 @@ pub struct SemanticEdgeIdentity {
   pub spawned_by_request_id: Option<String>,
 }
 
-/// A minted id (TS `mintId`: `randomUUID().replaceAll("-", "")`, 32
-/// lowercase hex).
 fn mint_id() -> String {
   uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// The two id-carrying headers one request sends (TS `modelRequestHeaders`).
 #[must_use]
 pub(crate) fn model_request_headers(
   request_id: &str,
@@ -118,9 +98,6 @@ pub(crate) fn model_request_headers(
   .collect()
 }
 
-/// The in-flight turn a parked retry may reuse (TS `_lastTurn`): the id,
-/// the recorder epoch it minted in, and the turn-body fingerprint captured
-/// before the wire call (a replayed turn has none, so it is never reused).
 #[derive(Debug, Clone)]
 struct Turn {
   request_id: String,
@@ -137,10 +114,6 @@ struct RecorderState {
   open_compactions: HashSet<String>,
 }
 
-/// Append-only semantic-edge recorder for one session (TS
-/// `SemanticEdgeRecorder`): it only WRITES events. Constructing one over
-/// an existing ledger replays it; registration is idempotent across
-/// resumes.
 pub struct SemanticEdgeRecorder {
   session_id: String,
   ledger_path: Option<PathBuf>,
@@ -148,11 +121,6 @@ pub struct SemanticEdgeRecorder {
 }
 
 impl SemanticEdgeRecorder {
-  /// Open (or reopen) this session's recorder: replay the ledger, fold the
-  /// replayed events back into memory, and register the session when its
-  /// id is not yet on the ledger. A missing or absent ledger starts empty;
-  /// a corrupt interior line or an unwritable ledger permanently disables
-  /// the recorder with one warning (TS `_disable`).
   #[must_use]
   pub fn open(identity: SemanticEdgeIdentity) -> Self {
     let mut state = RecorderState::default();
@@ -210,22 +178,12 @@ impl SemanticEdgeRecorder {
       .unwrap_or_else(std::sync::PoisonError::into_inner)
   }
 
-  /// Durable append first, in-memory state second (TS `_append`): a
-  /// failed write must not leave commit state pointing at events that
-  /// never reached the ledger. Requires the state lock; returns whether
-  /// the event recorded (a disabled or failed recorder records nothing).
   fn append(&self, state: &mut RecorderState, event: &SemanticEdgeLedgerEvent) -> bool {
     append_locked(state, &self.session_id, self.ledger_path.as_deref(), event)
   }
 
-  /// Mint (or, for a body-identical retry, reuse) the id for one turn
-  /// call (TS `startTurnRequest`). `None` means the recorder is disabled:
-  /// the call carries no id. A reused retry re-logs `request_started` so
-  /// the fold re-claims the failed attempt's returned pending edges.
   pub(crate) fn start_turn_request(&self, fingerprint: [u8; 32]) -> Option<String> {
     let mut state = self.state();
-    // A parked retry is consumed only by the body it parked for, in
-    // the epoch it parked in (TS `startTurnRequest`'s reuse gate).
     let epoch = state.epoch;
     let request_id = state
       .parked_retry
@@ -250,15 +208,12 @@ impl SemanticEdgeRecorder {
     Some(request_id)
   }
 
-  /// Park the last turn so the upcoming auto-retry reuses its id (TS
-  /// `prepareTurnRetry`).
   pub fn prepare_turn_retry(&self) {
     let mut state = self.state();
     let parked = state.last_turn.clone();
     state.parked_retry = parked;
   }
 
-  /// Commit one request (TS `finishRequest`).
   pub(crate) fn finish_request(&self, request_id: &str) {
     let mut state = self.state();
     self.append(
@@ -269,7 +224,6 @@ impl SemanticEdgeRecorder {
     );
   }
 
-  /// Fail one request (TS `failRequest`).
   pub(crate) fn fail_request(&self, request_id: &str) {
     let mut state = self.state();
     self.append(
@@ -280,8 +234,6 @@ impl SemanticEdgeRecorder {
     );
   }
 
-  /// The last turn's request id (TS `lastTurnRequestId`): the id a
-  /// mid-turn child spawn anchors to.
   #[must_use]
   pub(crate) fn last_turn_request_id(&self) -> Option<String> {
     self
@@ -291,9 +243,6 @@ impl SemanticEdgeRecorder {
       .map(|turn| turn.request_id.clone())
   }
 
-  /// The parent claims a child's return (TS `recordChildReturned`): the
-  /// child's last committed request, captured at the success point. A
-  /// child with nothing committed returns nothing (the no-op).
   pub fn record_child_returned(
     &self,
     child_session_id: &str,
@@ -314,11 +263,6 @@ impl SemanticEdgeRecorder {
   }
 }
 
-/// The last `request_finished` in a ledger: the parent's read of a child's
-/// last committed request (the cross-process form of TS's in-process
-/// `child.semanticEdges.lastCommittedRequestId`), through the same parser
-/// the recorder replays with. A missing ledger, a torn final line, or a
-/// corrupt read yields `None` — an absent edge beats a wrong one.
 #[must_use]
 pub fn last_committed_request_id(ledger_path: &Path) -> Option<String> {
   match ledger::read_events(ledger_path) {
@@ -330,9 +274,6 @@ pub fn last_committed_request_id(ledger_path: &Path) -> Option<String> {
   }
 }
 
-/// Durable append first, in-memory state second (TS `_append`): a failed
-/// write must not leave commit state pointing at events that never reached
-/// the ledger. Requires the state lock.
 fn append_locked(
   state: &mut RecorderState,
   session_id: &str,
@@ -352,8 +293,6 @@ fn append_locked(
   true
 }
 
-/// Fold one event back into the in-memory state (TS `_replay`): restores
-/// turn attribution and compaction epochs after a resume.
 fn replay_event(state: &mut RecorderState, session_id: &str, event: &SemanticEdgeLedgerEvent) {
   match event {
     SemanticEdgeLedgerEvent::RequestStarted {
@@ -391,8 +330,6 @@ fn replay_event(state: &mut RecorderState, session_id: &str, event: &SemanticEdg
   }
 }
 
-/// Permanently disable all writes with one warning (TS `_disable`), so the
-/// ledger-before-wire invariant is preserved rather than weakened.
 fn disable(state: &mut RecorderState, ledger_path: &Path, error: &str) {
   state.disabled = true;
   state.last_turn = None;

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_last_tag_is_last
-#
-# PROOF: by induction on the events before the last one, from any start
-# value: each event only sets the value the rest starts from; the last
-# event sets the answer.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny

@@ -1,15 +1,12 @@
 use crate::wire::Writer;
 use crate::Entry;
 
-/// A generated block of `tokens.stylex.ts`: the object it fills, and its
-/// lines in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
   pub name: String,
   pub lines: Vec<String>,
 }
 
-/// The generated blocks, in file order.
 #[must_use]
 pub fn blocks() -> Vec<Block> {
   Entry::Tokens.evaluate(Writer::new().tag(0), |reader| {
@@ -32,8 +29,6 @@ mod tests {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../eukhe-dashboard/ui/src/tokens.stylex.ts")
   }
 
-  /// `source` with each generated block's lines (between its marker
-  /// lines) replaced by the core's.
   fn generated(source: &str) -> String {
     let mut lines: Vec<String> = source.lines().map(str::to_owned).collect();
     for block in blocks() {
@@ -53,8 +48,6 @@ mod tests {
     text
   }
 
-  /// The token values of the web app are the compiled core's tables,
-  /// line for line.
   #[test]
   fn the_dashboard_token_file_holds_the_cores_tables() {
     let source = std::fs::read_to_string(file()).expect("tokens.stylex.ts");

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW proto_reply_ids
-#
-# PROOF: by induction on the first list: each reply's id goes in front of
-# the ids of the rest joined (pri.go); one reply's ids are its id, by
-# evaluation.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

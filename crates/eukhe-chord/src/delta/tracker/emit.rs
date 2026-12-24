@@ -11,7 +11,6 @@ use crate::json::JsonValue;
 
 const MAX_SIMPLE_OBJECT_NODES: usize = 128;
 
-/// Dirty base-array indices; switches to a bitmap at 256 entries.
 struct DenseCandidates {
   indices: Vec<usize>,
   bits: Option<Vec<bool>>,
@@ -43,8 +42,6 @@ impl DenseCandidates {
     self.bits = Some(bits);
   }
 
-  /// Runs with at least 256 dirty entries covering half their span, allowing
-  /// single-entry gaps (`buildDenseRegions`).
   fn regions(&self) -> Vec<(usize, usize)> {
     let Some(bits) = self.bits.as_ref() else {
       return Vec::new();
@@ -118,7 +115,6 @@ fn emit_base_delete(base: &JsonValue, path: &[Seg], operations: &mut Vec<Op>, ke
   }
 }
 
-/// Equal container writes require materializing the candidate from the emitted ops.
 fn emit_changed_value(
   operations: &mut Vec<Op>,
   path: Path,
@@ -137,7 +133,6 @@ fn emit_changed_value(
 }
 
 impl ContextState {
-  /// `emitOperations`.
   #[allow(clippy::too_many_lines)] // one TS function; splitting it would obscure the pass order
   pub(crate) fn emit_operations(&mut self) -> Vec<Op> {
     if let Some(simple) = self.emit_simple_object_operations() {
@@ -262,8 +257,6 @@ impl ContextState {
       .map_or(0, <[JsonValue]>::len)
   }
 
-  /// `emitSimpleObjectOperations`: the fast path for dirty objects outside
-  /// arrays.
   fn emit_simple_object_operations(&mut self) -> Option<Vec<Op>> {
     let mut nodes: Vec<(NodeId, Path)> = Vec::new();
     let dirty = self.dirty.clone();
@@ -294,7 +287,6 @@ impl ContextState {
         return None;
       }
     }
-    // Stable by depth.
     nodes.sort_by_key(|(_, path)| path.len());
     let mut operations = Vec::new();
     let mut can_materialize_directly = true;
@@ -310,8 +302,6 @@ impl ContextState {
     Some(operations)
   }
 
-  /// The base array and index a dirty node sits in, when every array on its
-  /// way is unstructured and still holds it (`locateDenseArrayPosition`).
   fn locate_dense_array_position(&mut self, node: NodeId) -> Option<(NodeId, usize)> {
     let mut child = node;
     while let Some(parent) = self.parent(child) {
@@ -373,7 +363,6 @@ impl ContextState {
       || entry.deletes.keys().any(|key| is_reserved_segment(key))
   }
 
-  /// A placement covers its child's edits; a folded parent covers its descendants.
   fn parent_edges(&self, mut node: NodeId) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
     std::iter::from_fn(move || {
       let parent = self.parent(node)?;
@@ -405,15 +394,12 @@ impl ContextState {
     emit_changed_value(operations, next_path, before.as_ref(), after)
   }
 
-  /// `emitObjectOperations`; returns whether a container write normalized
-  /// away (the candidate must then be materialized from the ops).
   fn emit_object_operations(
     &mut self,
     node: NodeId,
     path: &[Seg],
     operations: &mut Vec<Op>,
   ) -> bool {
-    // Delete-and-readd is explicit so replicas reproduce the key order.
     for key in self.nodes[node].readded.keys() {
       emit_base_delete(&self.nodes[node].base, path, operations, key);
     }
@@ -477,7 +463,6 @@ impl ContextState {
         }
         let mut items = Vec::new();
         for index in first..end {
-          // Materializing slots borrows the context but leaves the piece table intact.
           let piece = self.array(node).pieces()[index];
           for offset in 0..piece.length {
             let source_index = piece.at(offset);
@@ -531,8 +516,6 @@ impl ContextState {
     result
   }
 
-  /// The node's path in the candidate, or `None` when it was detached
-  /// (`resolvePath`; cached per prepare).
   pub(crate) fn resolve_path(&mut self, node: NodeId) -> Option<Path> {
     if let Some(path) = &self.nodes[node].prepared_path {
       return Some(path.clone());

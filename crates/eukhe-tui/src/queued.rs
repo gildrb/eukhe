@@ -7,31 +7,18 @@ use eukhe_types::input_origin::{InputOrigin, Report};
 #[cfg(test)]
 mod tests;
 
-/// The dim preview label for messages parked on the steering lane.
 pub const STEERING_LABEL: &str = "Steering";
-/// The dim preview label for messages parked on the follow-up lane.
 pub const FOLLOW_UP_LABEL: &str = "Follow-up";
-/// The dim preview label for the picked-up prompt whose turn is preparing
-/// (TS #2063 `Starting`): the queued strip keeps showing the prompt the
-/// pump selected while it is still on its way into the conversation.
 pub const STARTING_LABEL: &str = "Starting";
 
-/// The origin of a queued internal prompt: what the condensed row counts
-/// the prompt as.
 #[derive(Debug, Clone, Copy)]
 enum InternalPromptOrigin {
-  /// Mail from another agent session.
   AgentMessage,
-  /// A heartbeat fire.
   Heartbeat,
-  /// A child run's exit or failure report.
   ChildStatus,
-  /// Every other internal prompt: autonomous and director continuations, the
-  /// quota resume marker, finished background commands.
   Other,
 }
 
-/// The internal origin of a queued item, `None` for the user's own input.
 fn internal_origin(origin: &InputOrigin) -> Option<InternalPromptOrigin> {
   match origin {
     InputOrigin::User => None,
@@ -57,8 +44,6 @@ fn internal_origin(origin: &InputOrigin) -> Option<InternalPromptOrigin> {
   }
 }
 
-/// The queued internal prompts' counts by origin across both lanes, or
-/// `None` when every queued message is human-typed.
 #[derive(Debug, Default)]
 struct CondensedCounts {
   agent_messages: usize,
@@ -68,16 +53,10 @@ struct CondensedCounts {
 }
 
 impl CondensedCounts {
-  /// Every counted origin's total (zero means no condensed row).
   fn total(&self) -> usize {
     self.agent_messages + self.heartbeats + self.child_status + self.other
   }
 
-  /// The counted row's text: each origin with queued prompts and its
-  /// count, plural-correct (only a count of one reads singular - a
-  /// listed `0` would read plural too), in the fixed agent-message,
-  /// heartbeat, child-status, other order, joined into one concise
-  /// line. A zero-count origin never lists.
   fn row_text(&self) -> String {
     let mut parts = [
       (self.agent_messages, InternalPromptOrigin::AgentMessage),
@@ -102,15 +81,11 @@ impl CondensedCounts {
     if last > 0 {
       parts[last] = format!("and {}", parts[last]);
     }
-    // Two origins read "1 heartbeat and 1 other internal prompt" - the
-    // comma-list phrasing starts at three ("A, B, and C").
     let list_separator = if parts.len() == 2 { " " } else { ", " };
     format!("{} queued", parts.join(list_separator))
   }
 }
 
-/// Count every queued internal prompt by origin across both lanes, or
-/// `None` when every queued message is human-typed.
 fn condensed_counts(queue: &QueuedMessages) -> Option<CondensedCounts> {
   let mut counts = CondensedCounts::default();
   for (_, item) in queued_items(queue) {
@@ -126,8 +101,6 @@ fn condensed_counts(queue: &QueuedMessages) -> Option<CondensedCounts> {
   (counts.total() > 0).then_some(counts)
 }
 
-/// Walk the parked queue items lane-by-lane, oldest-first, with each
-/// item's lane.
 fn queued_items(queue: &QueuedMessages) -> impl Iterator<Item = (QueueLane, &QueuedItem)> {
   queue
     .steering
@@ -141,21 +114,10 @@ fn queued_items(queue: &QueuedMessages) -> impl Iterator<Item = (QueueLane, &Que
     )
 }
 
-/// The queued input lanes as the session reports them
-/// (`sessionActions.steering` / `.followUps`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueuedMessages {
-  /// Messages delivered at the next turn boundary (Enter while busy).
   pub steering: Vec<QueuedItem>,
-  /// Messages delivered when the run goes idle (the follow-up key).
   pub follow_ups: Vec<QueuedItem>,
-  /// The picked-up prompt whose turn is still preparing (TS #2063
-  /// `sessionActions.active` with `kind: "turn"` and
-  /// `phase: "preparing"`): the strip keeps it visible as its
-  /// "Starting" row until the turn's rows land -- the prompt left its
-  /// lane at pickup, so without the row it would be visible nowhere
-  /// until the turn renders it. Not browsable: the browse affordances
-  /// walk the parked lanes only (the prompt is already delivered).
   pub starting: Option<String>,
 }
 
@@ -166,7 +128,6 @@ impl QueuedMessages {
   }
 }
 
-/// TS `QueueLane`: one of the two queue lanes, by its wire name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueLane {
   Steering,
@@ -174,7 +135,6 @@ pub enum QueueLane {
 }
 
 impl QueueLane {
-  /// The wire name (`"steering"` / `"followUp"`).
   #[must_use]
   pub fn wire_name(&self) -> &'static str {
     match self {
@@ -183,7 +143,6 @@ impl QueueLane {
     }
   }
 
-  /// The browse-header display name (TS `getQueueSelectionHeader`).
   #[must_use]
   pub fn display_name(&self) -> &'static str {
     match self {
@@ -193,12 +152,6 @@ impl QueueLane {
   }
 }
 
-/// One addressable queue item (TS `QueueSelectionItem`). `internal`
-/// is the item's origin: `true` marks an internal prompt (a TS-labeled
-/// preview, an RLM child status notice, or an engine-minted
-/// continuation -- every non-user-origin item), which the browse walks
-/// READ-ONLY (the edit gates refuse internal items; the system owns
-/// them), `false` the human-typed row the edit affordances apply to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueSelectionItem {
   pub lane: QueueLane,
@@ -207,15 +160,6 @@ pub struct QueueSelectionItem {
   pub internal: bool,
 }
 
-/// The strip rows (TS `queuedMessagesContainer`): one blank spacer, the
-/// "Starting" row of a preparing turn (TS #2063) above a truncated dim
-/// preview per human-typed queued message, the one condensed
-/// internal-prompt row, and the queue hint. Empty input renders no rows
-/// at all -- a preparing turn alone still renders its row (the strip is
-/// the only place the picked-up prompt is visible until its turn runs),
-/// but never the hint (there is nothing parked to browse).
-/// `browse_key` is the effective binding display for
-/// `app.message.navigateOlder` (user overrides show).
 #[must_use]
 pub fn render_queue(
   theme: &Theme,
@@ -230,8 +174,6 @@ pub fn render_queue(
   if let Some(starting) = queue.starting.as_deref() {
     rows.push(preview_row(theme, STARTING_LABEL, starting, width));
   }
-  // The user's own messages render individually, so what the user
-  // parked stays explicit and prioritized above the condensed row.
   for (lane, item) in queued_items(queue) {
     if internal_origin(&item.origin).is_none() {
       let label = match lane {
@@ -245,7 +187,6 @@ pub fn render_queue(
     rows.push(condensed_row(theme, &counts, width));
   }
   if queue.is_empty() {
-    // A starting row alone carries no parked messages to browse.
     return rows;
   }
   let hint = format!(
@@ -263,12 +204,6 @@ pub fn render_queue(
   rows
 }
 
-/// The browse header text (TS `getQueueSelectionHeader`, the editor header
-/// line while a queued message is selected): the lane, its 1-based index,
-/// and the effective keys for the affordances. An internal prompt renders
-/// the read-only phrasing instead (the edit affordances never apply to
-/// it - the system owns the harness prompts, so the header offers
-/// browsing only, never the reorder/steer/queue/delete keys).
 #[must_use]
 pub fn browse_header_text(selected: &QueueSelectionItem, key_display: &QueueBrowseKeys) -> String {
   if selected.internal {
@@ -292,7 +227,6 @@ pub fn browse_header_text(selected: &QueueSelectionItem, key_display: &QueueBrow
   )
 }
 
-/// The effective key displays the browse header quotes.
 #[derive(Debug, Clone)]
 pub struct QueueBrowseKeys {
   pub navigate_older: String,
@@ -302,12 +236,6 @@ pub struct QueueBrowseKeys {
   pub follow_up: String,
 }
 
-/// One styled preview row (TS
-/// `TruncatedText(styleQueuedMessagePreview(...), 1, 0)`): the labeled
-/// message's first line with the TS prompt-highlight styling (dim base,
-/// accent on a leading recognized command's `/name` segment, colored
-/// argument tokens), truncated with `...` to the padded content width, with
-/// a plain 1-col left pad and the row padded to the full width.
 fn preview_row(theme: &Theme, label: &str, message: &str, width: usize) -> Line {
   let text = match message.split_once('\n') {
     Some((first_line, _)) => first_line,
@@ -324,11 +252,6 @@ fn preview_row(theme: &Theme, label: &str, message: &str, width: usize) -> Line 
   )
 }
 
-/// The condensed internal-prompt row (the sanctioned divergence, see the
-/// module docs): one dim line carrying the queued internal prompts'
-/// counts by origin instead of one preview row each, so the strip's
-/// per-message rows stay about the human prompts. Truncated and padded
-/// like a preview row.
 fn condensed_row(theme: &Theme, counts: &CondensedCounts, width: usize) -> Line {
   let line: crate::Line = vec![
     crate::Span::raw(" ".repeat(width.min(1))),
@@ -340,23 +263,15 @@ fn condensed_row(theme: &Theme, counts: &CondensedCounts, width: usize) -> Line 
   )
 }
 
-/// Browse direction: `Older` moves toward the oldest steering message,
-/// `Newer` toward the draft (TS `move(queue, draft, -1 | 1)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueBrowseDirection {
   Older,
   Newer,
 }
 
-/// Port of TS `QueueSelection`: which parked message the user is browsing
-/// with alt+up/alt+down. Items are addressed by (lane, index, text) - the
-/// text is the authoritative check when a mutation is applied, so no ids
-/// or revisions are needed. Browsing order is newest-first: draft -> last
-/// follow-up -> ... -> first steering.
 #[derive(Debug, Default)]
 pub struct QueueSelection {
   items: Vec<QueueSelectionItem>,
-  /// `None` = the draft; `Some(cursor)` indexes [`Self::items`].
   cursor: Option<usize>,
   draft: String,
   has_stashed_draft: bool,
@@ -378,8 +293,6 @@ impl QueueSelection {
     self.has_stashed_draft
   }
 
-  /// Move the cursor. Returns the text to show, or `None` for a boundary
-  /// noop; reaching the draft end the browse (the stashed draft returns).
   pub fn browse(
     &mut self,
     queue: &QueuedMessages,
@@ -387,9 +300,7 @@ impl QueueSelection {
     direction: QueueBrowseDirection,
   ) -> Option<String> {
     match (self.cursor, direction) {
-      // Browsing newer than the draft is a noop.
       (None, QueueBrowseDirection::Newer) => None,
-      // Leaving the draft stashes the current editor text first.
       (None, QueueBrowseDirection::Older) => {
         self.items = flatten(queue);
         if self.items.is_empty() {
@@ -409,10 +320,7 @@ impl QueueSelection {
           QueueBrowseDirection::Newer => Some(cursor + 1),
         };
         match next {
-          // Older than the oldest steering message is a noop.
           None => None,
-          // Newer than the newest follow-up lands back on the
-          // draft: restore it and end the browse.
           Some(next) if next > self.items.len() - 1 => Some(self.reset()),
           Some(next) => {
             self.cursor = Some(next);
@@ -423,9 +331,6 @@ impl QueueSelection {
     }
   }
 
-  /// Re-point the selection after a mutation or queue update. The
-  /// selection survives only when the addressed item is unchanged; a stale
-  /// selection resets and returns the stashed draft (TS `refreshAt`).
   pub fn refresh_at(
     &mut self,
     queue: &QueuedMessages,
@@ -449,7 +354,6 @@ impl QueueSelection {
     }
   }
 
-  /// Resolve the selection; returns the stashed draft (TS `reset`).
   pub fn reset(&mut self) -> String {
     self.cursor = None;
     self.has_stashed_draft = false;
@@ -457,11 +361,6 @@ impl QueueSelection {
   }
 }
 
-/// Mirror one applied lane move locally (TS
-/// `moveQueueSelection`'s local mirror): swap the item with its neighbor so
-/// the strip and the selection update without waiting for the
-/// `session_action_update` event. Out-of-range targets are a no-op (the
-/// daemon already rejected them).
 pub fn mirror_lane_move(queue: &mut QueuedMessages, lane: QueueLane, index: usize, target: i64) {
   if target < 0 {
     return;
@@ -476,9 +375,6 @@ pub fn mirror_lane_move(queue: &mut QueuedMessages, lane: QueueLane, index: usiz
   }
 }
 
-/// The flattened browse order (TS `flatten`): steering lane first, then the
-/// follow-up lane, both oldest-first, so the last item is the newest
-/// follow-up and the cursor walks newest-first down to the oldest steering.
 fn flatten(queue: &QueuedMessages) -> Vec<QueueSelectionItem> {
   let lane_items = |lane: QueueLane, items: &[QueuedItem]| {
     items

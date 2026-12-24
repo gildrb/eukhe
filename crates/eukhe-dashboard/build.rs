@@ -1,19 +1,6 @@
-//! Embeds the web app: every file under `web/` (dotfiles excepted) becomes
-//! one entry of the generated asset table, with its content type, its
-//! entity tag, and its bytes (`include_bytes!`). `web/` is the committed
-//! output of the UI build (`ui/`, `make dashboard-ui`), so cargo needs no
-//! Node: a new file under `web/` is served after the next cargo build,
-//! with no table to edit. Also computes the digest of the whole
-//! tree, which `hello` reports in its `build` value.
-//!
-//! A file whose extension has no known content type fails the build: the
-//! server never guesses a type for what it ships.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// FNV-1a 64-bit offset basis and prime: a small, stable content hash
-/// (no dependency, the same value on every platform and compiler).
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
@@ -22,8 +9,6 @@ fn main() {
     PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
   let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
   let web = manifest_dir.join("web");
-  // A directory is watched recursively: any added, removed or changed
-  // file reruns this script.
   println!("cargo:rerun-if-changed=web");
 
   let mut files = Vec::new();
@@ -44,7 +29,6 @@ fn main() {
       .replace('\\', "/");
     let bytes =
       std::fs::read(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    // The `Content-Type`, by extension.
     let extension = path
       .extension()
       .and_then(std::ffi::OsStr::to_str)
@@ -85,8 +69,6 @@ fn main() {
   std::fs::write(out_dir.join("web_assets.rs"), table).expect("write the asset table");
 }
 
-/// Every regular file under `dir`, recursively; dotfiles and dot-folders
-/// (editor and OS litter) are skipped.
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
   let entries =
     std::fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
@@ -107,7 +89,6 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
   }
 }
 
-/// FNV-1a over `bytes`, continuing from `hash`.
 fn fnv(hash: u64, bytes: &[u8]) -> u64 {
   bytes.iter().fold(hash, |hash, byte| {
     (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME)

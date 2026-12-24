@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_entry_exact
-#
-# PROOF: each decoder of bend/ffi_gateway_commands.bend answers
-# Got{x, rest} only for an input that is the spec's spelling of x before
-# rest, with x within the wire (gcx.*: a predicate per decoder answer,
-# carried stage by stage with the shared string and list exactness lemmas:
-# dcw.str, dcw.strs.list). The entry answers a value only for a request
-# read whole with nothing left: that input is the spelled request
-# (gcx.top).
-
 import Base
 import ../../bend/ffi_gateway_commands.bend as FGc
 import ../../bend/wire.bend as Wr
@@ -44,7 +34,6 @@ def gcx.text(+s: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s, d)) -> gcx.RP(s, FG
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def gcx.top(-s: String, d: Wr.Dec<FGc.Req>, rp: gcx.RP(s, d), ok: {LawsBase.wire_opens_err(FGc.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FGc.Req, r => {s == GatewayCommands.gc_w_req(r, "") : String} & {GatewayCommands.gc_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

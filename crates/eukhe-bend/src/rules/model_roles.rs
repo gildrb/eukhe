@@ -3,31 +3,16 @@ use eukhe_types::model_roles::ModelRole;
 use crate::wire::{WireError, Writer};
 use crate::{Entry, Error};
 
-/// The selector id of the all-roles setting (a role's own id is its index
-/// in `ModelRole::ALL` plus 1).
 const ALL_SELECTOR: u64 = 0;
 
-/// Where a role's model comes from (`bend/model_roles.bend` `Src`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoleSource {
-  /// The role's own setting.
   Own,
-  /// The all-roles setting (`modelRoles.all`).
   All,
-  /// The role's default (its chain, the session model, ...).
   Default,
 }
 
-/// The source of every role, in `ModelRole::ALL` order, from the compiled
-/// core. `own(role)`: the role's own setting is set; `all`:
-/// `modelRoles.all` is set.
-///
 /// # Errors
-///
-/// A core failure, or a reply out of shape ([`WireError::Malformed`]):
-/// rows other than `ModelRole::ALL` in order, an own row naming another
-/// role's setting, an all-roles row naming another selector than the
-/// all-roles one.
 pub fn role_sources(
   own: impl Fn(ModelRole) -> bool,
   all: bool,
@@ -59,7 +44,6 @@ pub fn role_sources(
           }
           RoleSource::All
         }
-        // `tag_of` answers a tag below 3: this is 2.
         _ => RoleSource::Default,
       };
       rows.push((role, source));
@@ -72,7 +56,6 @@ pub fn role_sources(
 mod tests {
   use super::*;
 
-  /// The table pairs every role, in order, with `source(role)`.
   fn table(source: impl Fn(ModelRole) -> RoleSource) -> Vec<(ModelRole, RoleSource)> {
     ModelRole::ALL
       .into_iter()
@@ -80,10 +63,6 @@ mod tests {
       .collect()
   }
 
-  /// The sources come from the compiled core: nothing set is every
-  /// default; the all-roles setting alone reaches every role but speech
-  /// and dictation; every own setting wins over it; a chat own setting
-  /// beside the all-roles setting keeps the chat on its own model.
   #[test]
   fn the_core_decides_every_role_source() {
     let local = |role: ModelRole| matches!(role, ModelRole::Speech | ModelRole::Dictation);

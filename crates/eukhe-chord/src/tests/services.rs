@@ -72,12 +72,10 @@ fn set_revision(state: &MutableReplicatedState, value: i64) {
     .unwrap();
 }
 
-/// Revision values as JSON.
 fn list(values: &[i64]) -> Vec<JsonValue> {
   values.iter().map(|value| rev(*value)).collect()
 }
 
-/// Appends an entry with `id` to the state's `entries` list.
 fn push_entry(state: &MutableReplicatedState, id: &str) -> Result<(), ChordError> {
   state.change(&bg(), |draft| {
     draft
@@ -87,8 +85,6 @@ fn push_entry(state: &MutableReplicatedState, id: &str) -> Result<(), ChordError
   })
 }
 
-/// Subscribes to a service's `state` member, recording each delivered value's
-/// `revision`.
 fn subscribe_revisions(
   handle: &ServiceHandle,
   revisions: Recorder<JsonValue>,
@@ -104,7 +100,6 @@ fn errors_recorder() -> (Recorder<ChordError>, ErrorReporter) {
   (errors, Arc::new(move |error| record.push(error)))
 }
 
-/// A `RemoteServiceProvider` for one singleton `service`, serving `object`.
 fn singleton_provider(
   service: &Service<()>,
   object: ServiceObject,
@@ -114,7 +109,6 @@ fn singleton_provider(
   Ok(provider)
 }
 
-/// The members of a provider subscription's single instance, as JSON.
 fn member_snapshots(subscription: &ProviderSubscription) -> Vec<JsonValue> {
   subscription.snapshot().instances[0]
     .members
@@ -123,7 +117,6 @@ fn member_snapshots(subscription: &ProviderSubscription) -> Vec<JsonValue> {
     .collect()
 }
 
-/// The recorded provider updates, as JSON.
 fn recorded_updates(updates: &Recorder<ServiceProviderUpdate>) -> Vec<JsonValue> {
   updates
     .get()
@@ -145,8 +138,6 @@ fn binding(
   )
 }
 
-/// A handle over `service` in a binding ready on the loopback transport of
-/// `provider`.
 async fn ready_handle(
   service: &Service<()>,
   provider: RemoteServiceProvider,
@@ -878,7 +869,6 @@ async fn keeps_deferred_service_handles_inaccessible_until_host_activation() -> 
   Ok(())
 }
 
-/// A transport whose `subscribe` is supplied per test.
 type SubscribeFn = dyn Fn(&str, ServiceMode, ServiceUpdateListener) -> Result<Box<dyn ServiceSubscription>, ChordError>
   + Send
   + Sync;
@@ -1007,7 +997,6 @@ async fn clears_replicated_state_after_an_operation_sequence(
     .unwrap_or_else(PoisonError::into_inner)
     .clone()
     .unwrap();
-  // Built directly: the TS test sends an unvalidated update.
   let update = ServiceProviderUpdate::State {
     instance: None,
     member: "state".to_owned(),
@@ -1016,7 +1005,6 @@ async fn clears_replicated_state_after_an_operation_sequence(
       j!({ "selected": null, "revision": sequence }),
     ))]),
   };
-  // TS ignores the listener's return value.
   drop(listener(update, &bg()));
   assert_eq!(handle.state_value("state")?, None);
   let reported = errors.get();

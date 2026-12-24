@@ -6,9 +6,6 @@ use tokio::sync::broadcast::{error::RecvError, Receiver};
 
 use super::{emit_event_locked, lock_core, EventPump, SessionCore};
 
-/// Send each report of `checks` as a `check_update` event. Ends with the
-/// session's feed, or when another follow took its place (`epoch` is no
-/// longer the core's budget epoch, which every follow moves).
 #[tracing::instrument(skip_all)]
 pub(super) async fn forward_checks(
   mut checks: Receiver<CheckProgress>,
@@ -30,8 +27,6 @@ pub(super) async fn forward_checks(
           SessionEvent::CheckUpdate { check, text },
         );
       }
-      // A report missed while the forwarder lagged is not sent
-      // again: the next one (at most an interval later) is.
       Err(RecvError::Lagged(_)) => {}
       Err(RecvError::Closed) => return,
     }

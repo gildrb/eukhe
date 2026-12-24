@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_step_answers_spelled
-#
-# PROOF: the spelled op is the entry's encoding (asp.op); the decoder
-# reads that encoding back (paw.op), so the step answers the model's next
-# controller (aws.step), whose encoding is its spelling (asp.live).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

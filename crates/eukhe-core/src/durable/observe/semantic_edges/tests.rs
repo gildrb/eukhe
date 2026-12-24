@@ -17,7 +17,6 @@ use super::{
 const FINGERPRINT_A: [u8; 32] = [1; 32];
 const FINGERPRINT_B: [u8; 32] = [2; 32];
 
-/// One identity over a fresh tempdir ledger.
 fn identity(session_id: &str) -> (SemanticEdgeIdentity, TempDir) {
   let dir = TempDir::new().unwrap();
   let identity = SemanticEdgeIdentity {
@@ -90,8 +89,6 @@ fn a_parked_retry_reuses_its_id_only_for_an_identical_body() {
   let first = recorder
     .start_turn_request(FINGERPRINT_A)
     .expect("the recorder mints ids");
-  // The parked retry reuses the id for the identical body and re-logs
-  // its request_started; a different body mints a fresh id.
   recorder.prepare_turn_retry();
   assert_eq!(
     recorder.start_turn_request(FINGERPRINT_A).as_deref(),
@@ -119,8 +116,6 @@ fn a_ledger_failure_drops_the_spawn_anchor() {
   recorder
     .start_turn_request(FINGERPRINT_A)
     .expect("the recorder mints ids");
-  // A directory at the ledger path fails the next append (works as
-  // root too).
   let path = identity.ledger_path.as_ref().unwrap();
   std::fs::remove_file(path).unwrap();
   std::fs::create_dir(path).unwrap();
@@ -141,15 +136,11 @@ fn a_torn_final_line_is_ignored_on_replay_and_truncated_before_the_next_append()
   torn.push('\n');
   torn.push_str("{\"type\":\"request_st");
   std::fs::write(identity.ledger_path.as_ref().unwrap(), torn).unwrap();
-  // The replay skips the unterminated final line even though its prefix
-  // parses: no turn is restored.
   let recorder = SemanticEdgeRecorder::open(identity.clone());
   assert_eq!(recorder.last_turn_request_id(), None);
   let request_id = recorder
     .start_turn_request(FINGERPRINT_A)
     .expect("the recorder mints ids");
-  // The append truncated the torn tail at its byte offset first: the
-  // file bytes are exactly the registered line and the new event.
   let mut expected = serde_json::to_string(&registered).unwrap().into_bytes();
   expected.push(b'\n');
   expected.extend(
@@ -162,9 +153,6 @@ fn a_torn_final_line_is_ignored_on_replay_and_truncated_before_the_next_append()
   assert_eq!(bytes, expected);
 }
 
-/// A stream fn that records the request options and serves the scripted
-/// events as one stream (an empty script serves a closed, unsettled
-/// stream).
 fn capturing_stream_fn(
   events: Vec<eukhe_types::pi_ai::AssistantMessageEvent>,
 ) -> (Arc<Mutex<Vec<ProviderStreamOptions>>>, StreamFn) {
@@ -211,7 +199,6 @@ fn terminal_event(reason: StopReason) -> eukhe_types::pi_ai::AssistantMessageEve
   }
 }
 
-/// The request id a wrapped call carried (both headers present, equal).
 fn bound_request_id(captured: &Mutex<Vec<ProviderStreamOptions>>) -> String {
   let options = captured.lock().unwrap().first().expect("one call").clone();
   let headers = options
@@ -234,8 +221,6 @@ fn bound_request_id(captured: &Mutex<Vec<ProviderStreamOptions>>) -> String {
   id
 }
 
-/// The minimal model a wrapped call names (the fingerprint only reads its
-/// identity fields).
 fn test_model() -> Model {
   Model {
     id: "m".into(),
@@ -270,7 +255,6 @@ fn wrapped_call(
   )
 }
 
-/// Let the wrapper's forwarding task run to its stream's end.
 async fn settle_forwarding_task() {
   for _ in 0..20 {
     tokio::task::yield_now().await;
@@ -281,8 +265,6 @@ async fn settle_forwarding_task() {
 async fn turn_requests_carry_both_headers_and_settle_by_stop_reason() {
   let (identity, _dir) = identity("session-d");
   let recorder = Arc::new(SemanticEdgeRecorder::open(identity.clone()));
-  // A stop stream commits, an error stream fails, and a dropped
-  // unsettled stream fails.
   let (captured_stop, stop_fn) = capturing_stream_fn(vec![terminal_event(StopReason::Stop)]);
   let (captured_error, error_fn) = capturing_stream_fn(vec![terminal_event(StopReason::Error)]);
   let (captured_dropped, dropped_fn) = capturing_stream_fn(Vec::new());
@@ -325,9 +307,6 @@ async fn turn_requests_carry_both_headers_and_settle_by_stop_reason() {
   );
 }
 
-/// A call that already carries an `Idempotency-Key` (an exactly-once
-/// request's, the same on every send) keeps it; the request-id header is
-/// still the minted id.
 #[tokio::test]
 async fn a_keyed_call_keeps_its_idempotency_key() {
   let (identity, _dir) = identity("session-k");

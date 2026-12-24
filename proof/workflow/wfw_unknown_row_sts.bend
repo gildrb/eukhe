@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW wfw_unknown_row_sts
-#
-# PROOF: the kind, the spelled prior (sp.prior, its round trip), the key,
-# the count and the first row's key read back; the row's status tag reads
-# as itself or Bad (ws_nat_read), and a tag of 6 or more is no status:
-# the row is Bad, so are the rows (whatever the count), and the entry
-# answers the malformed error form.
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr

@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW cvar_set_wins
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
 import ./base.bend as LA
 
-# the set of x to v hits x when it is valid
 def pv.hit_self(+ds: List<&2, Cv.Decl>, +x: Nat, +v: Cv.Val, ok: {Cv.valid(ds, Cv.Agent{}, Cv.Bind{x, v}) == True{} : Bool}) -> {Cv.hit.at([Cv.Bind{x, v}], ds, Cv.Agent{}, x) == True{} : Bool}:
   %LA.cvar.pv.eq_refl(x) : {Cv.hit.when(_, ds, Cv.Agent{}, Cv.Bind{x, v}) == True{} : Bool}
   ok

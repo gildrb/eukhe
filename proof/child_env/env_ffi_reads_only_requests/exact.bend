@@ -1,14 +1,3 @@
-# eukhe: lemmas of LAW env_ffi_reads_only_requests (and
-# env_ffi_malformed_unless_request): whatever the entry's decoder reads is
-# the laws' spelling of what it read, then its rest, and fits the wire
-#
-# A variable: two strings (dcw.str: each decoded string is spelled and
-# fits). A list of variables: its count (wire_nat_exact,
-# wire_nat_decoded_fits), then as many spelled variables (pex.vs.loop, as
-# dcw.strs.loop). A list of strings: wire_strs_exact,
-# wire_strs_decoded_fit. The request: the four lists in order (pex.req.*,
-# each stage carrying the input spelled up to its field: `pre`).
-
 import Base
 import ../../../bend/child_env.bend as Env
 import ../../../bend/ffi_child_env.bend as FEnv
@@ -23,12 +12,8 @@ import ../../wire/wire_strs_decoded_fit.bend as PWireStrsDecodedFit
 import ../../wire/base/spell.bend as LAWireSpell
 import ../../base/wire_dec.bend as LE
 
-# s spelled up to a field a is s spelled up to its spelling b
 def pex.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# A variable
-# ----------
 
 def pex.VP(s: String, d: Wr.Dec<Env.Var>) -> Type:
   match d:
@@ -53,14 +38,9 @@ def pex.var.name(-s: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s, d)) -> pex.VP(s
     case Wr.Bad{}:
       Unit{}
 
-# a variable decoded is spelled, and fits
 def pex.var(+s: String) -> pex.VP(s, FEnv.get_var(s)):
   pex.var.name(s, Wr.get_str(s), LE.dcw.str(s))
 
-# A list of variables
-# -------------------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def pex.vs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Env.Var>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -77,7 +57,6 @@ def pex.vs.step(-s: String, +x: Env.Var, +s3: String, -k: Nat, ex: {s == ChildEn
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled variables that fit
 def pex.vs.loop(m: Nat, cur: Wr.Dec<Env.Var>, +s: String, pc: pex.VP(s, cur)) -> pex.vs.PL(s, m, Wr.get_list.go(~Env.Var, ~FEnv.get_var, m, cur)):
   match m cur:
     case 0n Wr.Got{+x, +s3}:
@@ -91,7 +70,6 @@ def pex.vs.loop(m: Nat, cur: Wr.Dec<Env.Var>, +s: String, pc: pex.VP(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def pex.vs.LS(s: String, d: Wr.Dec<List<&2, Env.Var>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -132,15 +110,9 @@ def pex.vs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a list of variables decoded is spelled, and its count and every
-# variable fit
 def pex.vs.list(+s: String) -> pex.vs.LS(s, Wr.get_list(~Env.Var, ~FEnv.get_var, s)):
   pex.vs.top(s, Wr.get_nat(s), {==})
 
-# A list of strings
-# -----------------
-
-# the wire's test of every string is the laws' of the area
 def pex.ss.all(xs: List<&2, String>) -> {LawsBase.wire_strs_all(xs) == ChildEnv.env_strs_fit(xs) : Bool}:
   match xs:
     case Nil{}:
@@ -151,9 +123,6 @@ def pex.ss.all(xs: List<&2, String>) -> {LawsBase.wire_strs_all(xs) == ChildEnv.
 def pex.ss.fit(+xs: List<&2, String>, h: {LawsBase.wire_strs_fit(xs) == True{} : Bool}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, String, xs)), ChildEnv.env_strs_fit(xs)) == True{} : Bool}:
   %pex.ss.all(xs) : {Bool.and(LawsBase.wire_fits(List.length(&2, String, xs)), _) == True{} : Bool}
   h
-
-# The request
-# -----------
 
 def pex.RP(s: String, d: Wr.Dec<FEnv.Req>) -> Type:
   match d:
@@ -199,7 +168,5 @@ def pex.req.reg(+s: String, d: Wr.Dec<List<&2, String>>, ed: {Wr.get_list(~Strin
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def pex.req(+s: String) -> pex.RP(s, FEnv.get_req(s)):
   pex.req.reg(s, Wr.get_list(~String, ~Wr.get_str, s), {==})

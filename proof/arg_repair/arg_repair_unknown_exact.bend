@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW arg_repair_unknown_exact
-#
-# PROOF: the first argument's key (not decoded) has no refusal, no alias
-# and no declaration (base/look.bend's lookups), so a closed schema's
-# step refuses it as unknown with the declared names (ux.step), and a
-# refused first step refuses the call.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec

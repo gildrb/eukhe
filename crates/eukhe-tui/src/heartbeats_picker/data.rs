@@ -1,19 +1,15 @@
 use super::Value;
 
-/// One cron job as the view needs it (TS `AgentCronJob`), parsed from the
-/// daemon's `heartbeats_list` wire shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeartbeatJob {
   pub id: String,
   pub status: JobStatus,
   pub source: Option<JobSource>,
-  /// Absent: steer.
   pub delivery_mode: Option<DeliveryMode>,
   pub active_session_id: String,
   pub session_id: String,
   pub label: Option<String>,
   pub prompt: String,
-  /// The schedule expression (TS `job.schedule.expression`).
   pub schedule_expression: String,
   pub created_at: String,
   pub next_run_at: Option<String>,
@@ -21,8 +17,6 @@ pub struct HeartbeatJob {
   pub run_count: u64,
 }
 
-/// A job's status (the catalog carries `active` and `paused`); any other
-/// word renders as sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobStatus {
   Active,
@@ -39,7 +33,6 @@ impl JobStatus {
     }
   }
 
-  /// The wire word.
   #[must_use]
   pub fn as_str(&self) -> &str {
     match self {
@@ -56,8 +49,6 @@ impl std::fmt::Display for JobStatus {
   }
 }
 
-/// Who created a job: the user's `heartbeat`, else an agent's
-/// (`rlm_heartbeat` or a source this build does not know).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobSource {
   User,
@@ -73,8 +64,6 @@ impl JobSource {
   }
 }
 
-/// How a run's prompt reaches the session (`deliveryMode`); any word
-/// but `follow_up` steers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryMode {
   Steer,
@@ -103,24 +92,17 @@ impl HeartbeatJob {
     self.status == JobStatus::Active
   }
 
-  /// Whether this job belongs to the session: its durable session
-  /// matches, or its live session does (TS `scopeHeartbeatsToSession`'s
-  /// own-session arms). An empty id is no session identity: neither
-  /// arm matches on one.
   pub(crate) fn in_session(&self, active_session_id: Option<&str>, session_id: &str) -> bool {
     (!session_id.is_empty() && self.session_id == session_id)
       || active_session_id
         .is_some_and(|active| !active.is_empty() && self.active_session_id == active)
   }
 
-  /// Whether an agent created this job (TS source label test).
   fn is_user_created(&self) -> bool {
     self.source == Some(JobSource::User)
   }
 }
 
-/// One catalog row (TS `AgentConnectionHeartbeat`): a job plus the saved
-/// session's display name and first message, when the daemon knows them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeartbeatEntry {
   pub job: HeartbeatJob,
@@ -128,9 +110,6 @@ pub struct HeartbeatEntry {
   pub first_message: Option<String>,
 }
 
-/// Parse one cron-job wire object (TS `AgentCronJob`). `None` when the id
-/// is missing: rows without a parseable id drop, matching the
-/// supervisor's own id-keyed merge.
 pub fn parse_heartbeat_job(job: &Value) -> Option<HeartbeatJob> {
   let text = |field: &str| {
     job
@@ -169,8 +148,6 @@ pub fn parse_heartbeat_job(job: &Value) -> Option<HeartbeatJob> {
   })
 }
 
-/// Parse the daemon `heartbeats_list` response data (the `heartbeats`
-/// array) into catalog rows.
 pub fn parse_heartbeats(data: &Value) -> Vec<HeartbeatEntry> {
   let Some(rows) = data.get("heartbeats").and_then(Value::as_array) else {
     return Vec::new();
@@ -194,9 +171,6 @@ pub fn parse_heartbeats(data: &Value) -> Vec<HeartbeatEntry> {
     .collect()
 }
 
-/// TS `scopeHeartbeatsToSession`: a heartbeat is in scope when its durable
-/// session matches `session_id`, or its live session is the current one or
-/// one of the session's RLM children. No session identity shows nothing.
 #[must_use]
 pub fn scope_heartbeats(
   entries: Vec<HeartbeatEntry>,
@@ -216,20 +190,15 @@ pub fn scope_heartbeats(
     .collect()
 }
 
-/// TS `HeartbeatManagerComponent.heartbeats` sort: session label, then
-/// user-created before agent-created, then creation time.
 pub fn sort_heartbeats(entries: &mut [HeartbeatEntry]) {
   entries.sort_by(|left, right| {
     session_label(left)
       .cmp(&session_label(right))
-      // User-created (`heartbeat`) rows first.
       .then_with(|| right.job.is_user_created().cmp(&left.job.is_user_created()))
       .then_with(|| left.job.created_at.cmp(&right.job.created_at))
   });
 }
 
-/// TS `sessionLabel`: the saved session's name, else its first message,
-/// else the durable session id (all single-line).
 pub fn session_label(entry: &HeartbeatEntry) -> String {
   entry
     .session_name
@@ -247,7 +216,6 @@ pub fn session_label(entry: &HeartbeatEntry) -> String {
     .unwrap_or_else(|| entry.job.session_id.clone())
 }
 
-/// TS `sourceLabel`.
 #[must_use]
 pub fn source_label(entry: &HeartbeatEntry) -> &'static str {
   if entry.job.is_user_created() {
@@ -257,7 +225,6 @@ pub fn source_label(entry: &HeartbeatEntry) -> &'static str {
   }
 }
 
-/// TS `defaultHeartbeatName`.
 #[must_use]
 pub fn default_heartbeat_name(entry: &HeartbeatEntry) -> &'static str {
   if entry.job.is_user_created() {
@@ -267,13 +234,11 @@ pub fn default_heartbeat_name(entry: &HeartbeatEntry) -> &'static str {
   }
 }
 
-/// TS `singleLine`: collapse all whitespace runs to single spaces.
 #[must_use]
 pub fn single_line(value: &str) -> String {
   value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// TS `formatTimestamp`: ISO timestamps cut to `YYYY-MM-DD HH:MM`.
 #[must_use]
 pub fn format_timestamp(value: &str) -> String {
   let Some(cut) = value.get(..16) else {
@@ -287,14 +252,6 @@ pub fn format_timestamp(value: &str) -> String {
   }
 }
 
-/// The next-run label in natural language ("in 45s", "in 5m", "in 10h").
-/// The unit rules mirror TS `formatHeartbeatCountdown`: rounded seconds
-/// under a minute, then rounded minutes, hours, and days, with a
-/// one-second floor so a due or overdue run reads "in 1s". The `in `
-/// prefix is the operator's wording (2026-09-26 directive) -- TS renders
-/// the bare countdown in its agents view and a raw timestamp in its
-/// manager, both superseded here. A missing next run keeps the `--`
-/// placeholder; a value the clock cannot parse renders raw.
 #[must_use]
 pub fn next_run_label(next_run_at: Option<&str>, now_ms: u64) -> String {
   let Some(value) = next_run_at else {

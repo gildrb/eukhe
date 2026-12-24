@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_room_leaves_the_answer
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts
@@ -22,7 +20,6 @@ def pf.add_succ(+x: Nat, +q: Nat) -> {Nat.add(x, 1n+q) == 1n+Nat.add(x, q) : Nat
       %pf.add_succ(p, q) : {1n+Nat.add(p, 1n+q) == 1n+_ : Nat}
       {==}
 
-# (m - a) + a is m when a is at most m
 def pf.sub_add(+m: Nat, +a: Nat, h: {Nat.is_le(a, m) == True{} : Bool}) -> {Nat.add(Nat.sub(m, a), a) == m : Nat}:
   match m a:
     case 0n 0n:

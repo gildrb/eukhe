@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_rounds_example
-#
-# PROOF: the closed claim computes.
-
 import Base
 import ../../bend/stop.bend as S
 import ../../bend/ffi_stop.bend as FS

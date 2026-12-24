@@ -1,39 +1,22 @@
 use eukhe_types::budget::{BudgetAmounts, BUDGET_AMOUNT_MAX};
 use eukhe_types::pi_ai::{ModelCost, ModelCostRates, Usage};
 
-/// The multiplier of the input price that bounds a 1h cache write (the
-/// highest row of the rulebook's `cache_write_1h_prices`).
 const LONG_CACHE_WRITE_MULTIPLIER: f64 = 2.0;
 
-/// What bounds a model request before it is sent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RequestBound {
-  /// An upper bound of the request's input tokens: a tokenizer's count
-  /// where one is available, else an estimate scaled up by the caller.
-  /// They are charged at the worst input-side price.
   pub input_tokens: u64,
-  /// An upper bound of the input tokens the whole request is billed for
-  /// (plain, cached and written): a price tier applies only to a request
-  /// whose input passes the tier's threshold, so only the tiers whose
-  /// threshold lies below this bound are priced. Usually
-  /// `input_tokens`; the request's own input bound when only a part of
-  /// its spend is priced.
   pub billed_input_tokens: u64,
-  /// The request's output cap (`max_tokens`): the provider stops there.
   pub output_cap: u64,
-  /// The price multiplier of the service tier the request asks for
-  /// (1.0: the list price).
   pub price_multiplier: f64,
 }
 
-/// `dollars` in micro-dollars, rounded up, within a budget's range. A
-/// negative or not-a-number cost is zero.
 #[must_use]
 #[allow(
   clippy::cast_possible_truncation,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
-)] // The value is clamped to [0, BUDGET_AMOUNT_MAX], far below 2^53.
+)]
 pub fn micros_ceil(dollars: f64) -> u64 {
   ((dollars * 1_000_000.0).ceil() as u64).min(BUDGET_AMOUNT_MAX)
 }
@@ -46,15 +29,6 @@ fn input_rate(rates: ModelCostRates) -> f64 {
     .max(rates.input * LONG_CACHE_WRITE_MULTIPLIER)
 }
 
-/// The most the request can cost, in micro-dollars: every input token at
-/// the highest input-side price (plain input, cache read, cache write, 1h
-/// cache write) of the base prices and of every tier the request can reach
-/// (the price table applies a tier when the billed input passes its
-/// threshold, and the billed input is at most `billed_input_tokens`), the
-/// whole output cap at the highest output price of the same tiers, times
-/// the service tier's multiplier (never below 1), plus one micro-dollar:
-/// the price table's own sum of the same terms, in another order of
-/// floating-point operations, never rounds past it.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // Token counts are far below 2^53.
 pub fn worst_case_cost_micros(cost: &ModelCost, bound: RequestBound) -> u64 {
@@ -67,8 +41,6 @@ pub fn worst_case_cost_micros(cost: &ModelCost, bound: RequestBound) -> u64 {
       (input_rate(cost.rates()), cost.output),
       |(input, output), tier| (input.max(input_rate(tier.rates())), output.max(tier.output)),
     );
-  // f64::max returns the other operand for a NaN multiplier: a missing
-  // one is the list price, and none is below it.
   let multiplier = bound.price_multiplier.max(1.0);
   let dollars = (input * bound.input_tokens as f64 + output * bound.output_cap as f64)
     / 1_000_000.0
@@ -78,10 +50,6 @@ pub fn worst_case_cost_micros(cost: &ModelCost, bound: RequestBound) -> u64 {
     .min(BUDGET_AMOUNT_MAX)
 }
 
-/// What a finished request spent: the cost its usage reports (rounded up
-/// to a micro-dollar), every token the provider billed (input, output,
-/// cache reads and writes), and the one request. It made no tool call;
-/// time is the budget's deadline, not a spend.
 #[must_use]
 pub fn actual_spend(usage: &Usage) -> BudgetAmounts {
   let tokens = usage
@@ -119,9 +87,6 @@ mod tests {
     }
   }
 
-  /// The cost `eukhe_ai::models::calculate_cost` computes for `usage`
-  /// at `rates` (its formula, restated: the reference the bound is
-  /// tested against).
   #[allow(clippy::cast_precision_loss)]
   fn billed(rates: ModelCostRates, usage: &Usage, long_multiplier: f64) -> f64 {
     let long = usage.cache_write_1h.unwrap_or(0) as f64;
@@ -144,8 +109,6 @@ mod tests {
       price_multiplier: 1.0,
     };
     let worst = worst_case_cost_micros(&cost, bound);
-    // every split of the input between plain, cached and written
-    // tokens, with any output up to the cap, at either tier
     for (input, cache_read, cache_write, long) in [
       (250_000, 0, 0, 0),
       (0, 250_000, 0, 0),
@@ -173,9 +136,6 @@ mod tests {
     }
   }
 
-  /// The rates the price table applies to `usage` (its tier choice,
-  /// restated: the tier of the highest threshold the billed input
-  /// passes).
   fn table_rates(cost: &ModelCost, usage: &Usage) -> ModelCostRates {
     let billed_input = usage.input + usage.cache_read + usage.cache_write;
     cost
@@ -231,10 +191,6 @@ mod tests {
     }
   }
 
-  /// A request whose input cannot reach a tier's threshold is priced at
-  /// the prices below it: an 11k-token request to a model with a
-  /// long-context tier above 100k tokens ($0.1/M input, $0.5/M output
-  /// below; $0.5/M and $2.5/M above).
   #[test]
   fn a_tier_the_input_cannot_reach_is_not_priced() {
     let cost = ModelCost {
@@ -256,14 +212,10 @@ mod tests {
       output_cap: 8_000,
       price_multiplier: 1.0,
     };
-    // 10727 input tokens at the 1h write bound ($0.2/M), 8000 output
-    // tokens at $0.5/M, and the micro-dollar of rounding slack
     assert_eq!(
       worst_case_cost_micros(&cost, bound(10_727)),
       2_146 + 4_000 + 1
     );
-    // at the threshold the tier is still out of reach; past it, it is
-    // priced ($1/M input at the 1h write bound, $2.5/M output)
     assert_eq!(
       worst_case_cost_micros(&cost, bound(100_000)),
       20_000 + 4_000 + 1
@@ -292,8 +244,6 @@ mod tests {
         price_multiplier: 1.0,
       },
     );
-    // 1000 input tokens at the 1h write bound ($2/M), 100 output
-    // tokens at $5/M, and the micro-dollar of rounding slack
     assert_eq!(worst, 2_000 + 500 + 1);
   }
 

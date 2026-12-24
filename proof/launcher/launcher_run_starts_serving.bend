@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW launcher_run_starts_serving
-#
-# The start state computes; its workers are `open` of bs, and the i-th
-# of them is the i-th run, open (induction on bs and i together).
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

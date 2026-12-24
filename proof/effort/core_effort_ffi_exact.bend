@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW core_effort_ffi_exact
-# The entry's decoder reads every input as the laws' reader does, stage by
-# stage (ee.*: the entry's seq chains against the laws' readers, the lists
-# through ../director/list_ext.bend); the model's offer, clamp and cycle
-# are the laws' (the ladder filled from the chosen map and the default
-# ladders; the clamp's scan order; the wrapping step), and the entry
-# spells the reply as the laws' speller does.
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/ffi_effort.bend as FEf
@@ -13,9 +5,6 @@ import ../../bend/infer.bend as If
 import ../../bend/wire.bend as Wr
 import ../../laws/effort/entry.bend as EffortEntry
 import ../director/list_ext.bend as LX
-
-# Reading: the single fields
-# --------------------------
 
 def ee.lv_tag(t: Nat, -s: String) -> {FEf.get_lv.tag(t, s) == EffortEntry.er.lv.tag(t, s) : Wr.Dec<Ef.Lv>}:
   match t:
@@ -82,9 +71,6 @@ def ee.dir_go(r: Wr.Dec<Nat>) -> {FEf.get_dir.go(r) == EffortEntry.er.dir(r) : W
 
 def ee.lvs(+s: String) -> {FEf.get_lvs(s) == EffortEntry.er.lvs(s) : Wr.Dec<List<&2, Ef.Lv>>}:
   LX.lx.get(~Ef.Lv, ~FEf.get_lv, ~EffortEntry.er.lv, ~ee.lv, s)
-
-# Reading: the records
-# --------------------
 
 def ee.map7(+o: Ef.Ent, +mi: Ef.Ent, +lo: Ef.Ent, +me: Ef.Ent, +hi: Ef.Ent, +xh: Ef.Ent, d: Wr.Dec<Ef.Ent>) -> {FEf.get_map.of(FEf.seq.fin(~FEf.P2<FEf.P2<FEf.P2<FEf.P2<FEf.P2<Ef.Ent, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, ~Ef.Ent, FEf.P2{FEf.P2{FEf.P2{FEf.P2{FEf.P2{o, mi}, lo}, me}, hi}, xh}, d)) == EffortEntry.er.map.mx(o, mi, lo, me, hi, xh, d) : Wr.Dec<Ef.LvMap>}:
   match d:
@@ -284,9 +270,6 @@ def ee.req(r: Wr.Dec<Nat>) -> {FEf.get_req.go(r) == EffortEntry.er.req(r) : Wr.D
     case Wr.Bad{}:
       {==}
 
-# The ladder
-# ----------
-
 def ee.idx(l: Ef.Lv) -> {Ef.Lv.idx(l) == EffortEntry.es.idx(l) : Nat}:
   match l:
     case Ef.Off{}:
@@ -440,9 +423,6 @@ def ee.offered(f: FEf.Facts) -> {Ef.offered(FEf.model(f)) == EffortEntry.es.offe
       %ee.chosen(ex, ru) : {Ef.offered(FEf.model(FEf.Facts{flag, bm, ex, ru, rs, pl})) == EffortEntry.es.offer(EffortEntry.es.ladder(), If.lad.reasons(flag, bm, ex), _, rs, pl) : List<&2, Ef.Lv>}
       ee.offer(EffortEntry.es.ladder(), If.lad.reasons(flag, bm, ex), If.lad.chosen(ex, ru), rs, pl)
 
-# The clamp
-# ---------
-
 def ee.first(xs: List<&2, Ef.Lv>, d: Ef.Lv) -> {Ef.first(xs, d) == EffortEntry.es.first(xs, d) : Ef.Lv}:
   match xs:
     case Nil{}:
@@ -457,7 +437,6 @@ def ee.pick_step(b: Bool, +x: Ef.Lv, +rest: List<&2, Ef.Lv>, +lad: List<&2, Ef.L
     case False{}:
       ih
 
-# the scan from xs finds the first level of xs that lad lists, else d
 def ee.pick(xs: List<&2, Ef.Lv>, +lad: List<&2, Ef.Lv>, +d: Ef.Lv) -> {Ef.find.go(xs, lad, d, Ef.in.at(xs, lad)) == EffortEntry.es.or(EffortEntry.es.pick(lad, xs), d) : Ef.Lv}:
   match xs:
     case Nil{}:
@@ -483,7 +462,6 @@ def ee.scan(l: Ef.Lv) -> {Ef.scan(l) == l <> EffortEntry.es.others(l) : List<&2,
     case Ef.Max{}:
       {==}
 
-# a level lad does not list is skipped
 def ee.skip(+x: Ef.Lv, +rest: List<&2, Ef.Lv>, +lad: List<&2, Ef.Lv>, +d: Ef.Lv, e: {Ef.has(lad, x) == False{} : Bool}) -> {Ef.find.go(x <> rest, lad, d, Ef.has(lad, x)) == Ef.find.go(rest, lad, d, Ef.in.at(rest, lad)) : Ef.Lv}:
   %Equal.sym(Bool, Ef.has(lad, x), False{}, e) : {Ef.find.go(x <> rest, lad, d, _) == Ef.find.go(rest, lad, d, Ef.in.at(rest, lad)) : Ef.Lv}
   {==}
@@ -502,9 +480,6 @@ def ee.clamp_at(+lad: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, e: {Ef.has(lad, l) ==
 def ee.clamp(+lad: List<&2, Ef.Lv>, +l: Ef.Lv) -> {Ef.clamp.in(lad, l) == EffortEntry.es.clamp(lad, l) : Ef.Lv}:
   %ee.has(lad, l) : {Ef.clamp.in(lad, l) == EffortEntry.es.if(Ef.Lv, _, l, EffortEntry.es.or(EffortEntry.es.pick(lad, EffortEntry.es.others(l)), EffortEntry.es.first(lad, Ef.Off{}))) : Ef.Lv}
   ee.clamp_at(lad, l, Ef.has(lad, l), {==})
-
-# The cycle
-# ---------
 
 def ee.two(xs: List<&2, Ef.Lv>) -> {Ef.two(xs) == EffortEntry.es.two(xs) : Bool}:
   match xs:
@@ -578,9 +553,6 @@ def ee.cycle(+lad: List<&2, Ef.Lv>, +l: Ef.Lv, d: Ef.Dir) -> {Ef.cycle.in(lad, l
   %ee.two(lad) : {Ef.cycle.in(lad, l, d) == EffortEntry.es.if(Maybe<&2, Ef.Lv>, _, EffortEntry.es.step(d, lad, EffortEntry.es.clamp(lad, l)), None{}) : Maybe<&2, Ef.Lv>}
   ee.cycle_at(Ef.two(lad), lad, l, d)
 
-# Spelling
-# --------
-
 def ee.put_lv(l: Ef.Lv, rest: String) -> {FEf.put_lv(l, rest) == EffortEntry.es.lv(l, rest) : String}:
   match l:
     case Ef.Off{}:
@@ -619,9 +591,6 @@ def ee.answer(q: FEf.Req) -> {FEf.answer(q) == EffortEntry.es.reply(q) : String}
       %ee.offered(f) : {FEf.put_mlv(Ef.cycle(FEf.model(f), l, d), "") == EffortEntry.es.mlv(EffortEntry.es.cycle(_, l, d), "") : String}
       %ee.cycle(Ef.offered(FEf.model(f)), l, d) : {FEf.put_mlv(Ef.cycle(FEf.model(f), l, d), "") == EffortEntry.es.mlv(_, "") : String}
       ee.put_mlv(Ef.cycle(FEf.model(f), l, d), "")
-
-# The entry
-# ---------
 
 def ee.end(b: Bool, q: FEf.Req) -> {FEf.ffi.done(b, q) == EffortEntry.es.end(b, q) : String}:
   match b:

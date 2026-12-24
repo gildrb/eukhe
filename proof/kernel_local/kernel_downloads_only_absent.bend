@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW kernel_downloads_only_absent
-#
-# Each of the eight things a setup can find computes: the plan has a
-# fetch exactly when the uv or the CPython is not there.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

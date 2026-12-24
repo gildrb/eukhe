@@ -1,16 +1,3 @@
-# ffi_doc_tags: the entry of the compiled Bend core for grep's tags
-# (bend/doc_tags.bend `fates`; Rust: crates/eukhe-docs/src/grep/mod.rs).
-# The request is how grep searched each file of a page, in order; the
-# reply is what grep does with each file's tag (crates/eukhe-bend/WIRE.md
-# is the grammar):
-#
-#   request  List<Scan>   Scan = 0 Part | 1 Whole{utf8: Bool}
-#   reply    List<Fate>   Fate = 0 Tagged | 1 OverLimit | 2 NotUtf8
-#
-# Malformed input, or input left after the request, answers
-# `E doc_tags: malformed request`, never a default. Pure: no IO, no
-# @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./doc_tags.bend as Dt
@@ -53,7 +40,6 @@ def put_fate(f: Dt.Fate, rest: String) -> String:
     case Dt.NotUtf8{}:
       W.put_nat(2n, rest)
 
-# the reply of a request: the model's choice for each file, encoded
 def answer(ss: List<&2, Dt.Scan>) -> String:
   W.put_list(~Dt.Fate, ~put_fate, Dt.fates(ss), "")
 
@@ -71,6 +57,5 @@ def ffi.got(r: W.Dec<List<&2, Dt.Scan>>) -> String:
     case W.Bad{}:
       W.err("doc_tags: malformed request")
 
-# the entry: decode the request, answer the model's choices
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

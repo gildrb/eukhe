@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW theme_tok_get_append: induction on the first
-# run; an entry's pick commutes with the fallback to the second run
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

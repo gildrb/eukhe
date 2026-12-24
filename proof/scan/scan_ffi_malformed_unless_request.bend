@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW scan_ffi_malformed_unless_request
-#
-# PROOF: each decoder stage answers a value only for an input that spells
-# it before the rest (wire_nat_exact; scm.* carry the spelled prefix stage
-# by stage); when the decoder reads no request the entry answers the
-# malformed error, which the premise excludes.
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc
@@ -133,7 +126,6 @@ def scm.ReqP(s: String, d: Wr.Dec<FSc.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the cursor: its `after`, then its `order`
 def scm.cursor.mark(-s: String, +a: Sc.After, -s2: String, pre: {s == Wr.put_nat(1n, Scan.spell_after(a, s2)) : String}, d: Wr.Dec<Sc.Mark>, mp: scm.MarkP(s2, d)) -> scm.CursorP(s, FSc.get_cursor.mark(a, d)):
   match d:
     case Wr.Got{+m, +r}:
@@ -161,7 +153,6 @@ def scm.cursor(-s: String, d: Wr.Dec<Nat>, np: scm.NP(s, d)) -> scm.CursorP(s, F
     case Wr.Bad{}:
       Unit{}
 
-# a start: the order asked, the cursor, the default order
 def scm.start.fallback(-s: String, +asked: Maybe<&2, Sc.Order>, +c: Maybe<&2, Sc.Cursor>, -s3: String, pre: {s == Wr.put_nat(0n, Scan.spell_asked(asked, Scan.spell_cursor(c, s3))) : String}, d: Wr.Dec<Sc.Order>, op: scm.OrderP(s3, d)) -> scm.ReqP(s, FSc.get_start.fallback(asked, c, d)):
   match d:
     case Wr.Got{+f, +r}:
@@ -183,7 +174,6 @@ def scm.start(-s: String, -s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# a cursor id: the cursor, then its `after`
 def scm.id.after(-s: String, -s2: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(1n, s2)) : String}, d: Wr.Dec<Sc.After>, ap: scm.AfterP(s2, d)) -> scm.ReqP(s, FSc.get_id.after(d)):
   match d:
     case Wr.Got{+a, +r}:
@@ -216,9 +206,6 @@ def scm.req(-s: String, d: Wr.Dec<Nat>, np: scm.NP(s, d)) -> scm.ReqP(s, FSc.get
           Unit{}
     case Wr.Bad{}:
       Unit{}
-
-# The entry
-# ---------
 
 def scm.goal(+s: String) -> Type:
   &q: FSc.Req -> &rest: String -> {s == Scan.spell_req(q, rest) : String}

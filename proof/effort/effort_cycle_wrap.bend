@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW effort_cycle_wrap
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort

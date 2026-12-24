@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_unknown_menu
-#
-# PROOF of LAW command_ffi_unknown_menu: the tag 3n + n reads as itself when
-# it fits and as Bad when too long (ws_nat_read); both ways the menu reply
-# decoder answers Bad.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

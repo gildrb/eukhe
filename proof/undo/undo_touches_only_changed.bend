@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_touches_only_changed
-#
-# PROOF: by induction on the rows: a row's fix keeps it exactly when it is held or its two contents are the same (unt.cell, by cases; the code's blob equality is the spec's, LA.unb.nat_eq).
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU
@@ -9,7 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/undo.bend as Undo
 import ./base.bend as LA
-
 
 def unt.same_blob(x: Nat, y: Nat, q: Bool, e: {Nat.is_eq(x, y) == q : Bool}, fs: List<&2, U.Fix>) -> {Undo.sp_kept(U.fix.changed(Some{x}, Bool.not(q)) <> fs) == Undo.sp_nat_eq(x, y) <> Undo.sp_kept(fs) : List<&2, Bool>}:
   match q:

@@ -20,14 +20,9 @@ use crate::prompts::system_prompt::{
 };
 use crate::skills::Skill;
 
-/// The extension name.
 pub const PROMPT_EXTENSION: &str = "eukhe.prompt";
-/// The closing extension's name.
 pub const CLOSING_EXTENSION: &str = "eukhe.closing";
 
-/// Section keys of `eukhe.prompt` (the breakdown's segment names) in prompt
-/// order: the install-stable part before the closing block. The first
-/// [`SHARED_SECTIONS`] are shared.
 pub const SECTION_KEYS: [&str; 12] = [
   "memory",
   "custom",
@@ -43,19 +38,10 @@ pub const SECTION_KEYS: [&str; 12] = [
   "appended-prompt",
 ];
 
-/// How many of [`SECTION_KEYS`] lead the prompt as its shared prefix
-/// ([`PromptSection::shared`](eukhe_durable::harness::types::PromptSection)):
-/// the breakdown's static segments, the same in every session of an
-/// install for one memory side and model. Requests mark the prefix's end,
-/// so a session in another project, or a child, reads it from the
-/// provider's cache.
 pub const SHARED_SECTIONS: usize = 6;
 
-/// Section keys of `eukhe.closing` from the breakdown, in prompt order: the
-/// closing block, then what is stable for a project.
 pub const CLOSING_KEYS: [&str; 3] = [CLOSING_SEGMENT, "project-context", "environment"];
 
-/// The prompt inputs fixed for the session.
 struct SessionPrompt {
   custom_prompt: Option<SourcedPrompt>,
   context_files: Vec<(String, String)>,
@@ -65,20 +51,16 @@ struct SessionPrompt {
   allow_recursion: Option<bool>,
   rlm_depth: u32,
   parent_agent: Option<String>,
-  /// The session's place in the agent tree.
   tree: Option<TreePlace>,
-  /// No child host: `rlm.spawn` errors.
   daemonless: bool,
   generic_mcp_servers: Vec<String>,
   memory: Option<MemoryRole>,
   shape_role: ShapeRole,
   session_cwd: String,
   models: Models,
-  /// Where `model-prompts.toml` and its files live.
   agent_dir: PathBuf,
 }
 
-/// The inputs a request contributes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RequestPrompt {
   model: Option<String>,
@@ -174,13 +156,6 @@ impl PromptBuilder {
   }
 }
 
-/// The session's two prompt extensions sharing one breakdown: `eukhe.prompt`
-/// ([`SECTION_KEYS`]), which the registry installs first, and
-/// `eukhe.closing` ([`CLOSING_KEYS`], then `autoresearch` and
-/// `running-jobs`), which it
-/// installs last, after every other extension's sections. A user prompt
-/// that replaces the layered defaults drops the closing block: its section
-/// is then empty.
 #[must_use]
 pub fn extensions(deps: &Arc<HostDeps>) -> [Arc<Extension>; 2] {
   let builder = Arc::new(PromptBuilder {
@@ -253,11 +228,6 @@ pub fn extensions(deps: &Arc<HostDeps>) -> [Arc<Extension>; 2] {
   [prompt, closing]
 }
 
-/// Report a broken model-prompts rule map once per open: a display-only
-/// `model_prompt_error` row on the root conversation (problems disable the
-/// additions whatever the model, so the selector does not matter). The row
-/// is submitted in the background, as the kernel boot notices are: a
-/// submission resumes scheduling, which a service start must not do.
 fn report_model_prompt_errors(deps: &Arc<HostDeps>) {
   let errors = load_model_prompts(None, &deps.agent_dir).errors;
   if errors.is_empty() {

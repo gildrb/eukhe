@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_rewind_stops_orphans
-# The kills are the model's rewind (job_rewind_refines), which stops every
-# orphan (rewind_stops_orphans).
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job

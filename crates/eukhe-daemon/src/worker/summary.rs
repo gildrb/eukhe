@@ -33,8 +33,6 @@ use serde_json::json;
 use crate::session_usage::SessionUsageSummary;
 use eukhe_types::daemon::SessionSummary;
 
-/// Immutable records captured with the event sequence. The translator owns
-/// invalidation; readers can finish the expensive projection without core.
 #[derive(Debug)]
 pub(crate) struct SummaryHistory {
   entries: Vec<Arc<eukhe_durable::types::EntryRecord>>,
@@ -171,10 +169,6 @@ pub(crate) struct ConnectionSettings {
   auto_compaction_enabled: bool,
 }
 
-/// TS `sessionUsageSummaryFrom` over the shown conversation's own spend
-/// (`pi.usage`: its entries, summarization attempts, and tool results):
-/// `inputTokens` folds cache reads and writes in; absent when the session
-/// recorded no billable work.
 fn usage_summary(usage: &UsageState) -> Option<SessionUsageSummary> {
   let (mut input_tokens, mut output_tokens, mut cost) = (0u64, 0u64, 0.0);
   for usage in usage.models.values().chain(usage.tools.values()) {
@@ -193,7 +187,6 @@ fn shown_reference(core: &SessionCore) -> Option<&ModelRef> {
   core.view.as_ref()?.translator.mirror().agent.model.as_ref()
 }
 
-/// A snapshot resolves its catalog entry once. Refresh can change the next lookup.
 pub(crate) fn shown_model(core: &SessionCore, session: &SessionSlot) -> Option<Model> {
   let reference = shown_reference(core)?;
   session
@@ -203,7 +196,6 @@ pub(crate) fn shown_model(core: &SessionCore, session: &SessionSlot) -> Option<M
     .get_model(&reference.provider, &reference.model_id)
 }
 
-/// The context tree needs only the provider and id, even for a known model.
 pub(crate) fn model_identity(core: &SessionCore, catalog: Option<&Model>) -> Option<Value> {
   let (provider, id) = if let Some(model) = catalog {
     (model.provider.as_str(), model.id.as_ref())
@@ -214,7 +206,6 @@ pub(crate) fn model_identity(core: &SessionCore, catalog: Option<&Model>) -> Opt
   Some(json!({ "provider": provider, "id": id }))
 }
 
-/// Summary and attach carry the full catalog model, or just its unresolved identity.
 fn model_metadata(core: &SessionCore, catalog: Option<&Model>) -> Option<Value> {
   if let Some(model) = catalog {
     return Some(serde_json::to_value(model).unwrap_or(Value::Null));
@@ -223,7 +214,6 @@ fn model_metadata(core: &SessionCore, catalog: Option<&Model>) -> Option<Value> 
   Some(json!({ "id": reference.model_id, "provider": reference.provider }))
 }
 
-/// An unset level shows as `default`, not `off`. A known model clamps it to its ladder.
 fn thinking_level(core: &SessionCore, model: Option<&Model>) -> String {
   let level = core
     .view
@@ -240,8 +230,6 @@ fn thinking_level(core: &SessionCore, model: Option<&Model>) -> String {
     .to_owned()
 }
 
-/// The thinking levels the shown model supports (`["off"]` without a
-/// reasoning model).
 fn available_thinking_levels(model: Option<&Model>) -> Vec<String> {
   match model {
     Some(model) => eukhe_ai::models::get_supported_thinking_levels(model)
@@ -252,8 +240,6 @@ fn available_thinking_levels(model: Option<&Model>) -> Vec<String> {
   }
 }
 
-/// The service tiers the shown model honors (`["default"]` without one),
-/// by the quirks rulebook.
 fn available_service_tiers(model: Option<&Model>) -> Vec<String> {
   match model {
     Some(model) => eukhe_ai::quirks::service_tiers(model.into())
@@ -273,9 +259,6 @@ impl Worker {
       quota_park(&self.session),
     );
     let summary = &mut snapshot.summary;
-    // The worker's roster-delta counter at snapshot time and the
-    // process instance that read it: the supervisor's pull gate orders
-    // this summary against in-flight deltas.
     summary.roster_delta_sequence = Some(
       self
         .roster_delta_sequence
@@ -288,8 +271,6 @@ impl Worker {
     snapshot
   }
 
-  /// Publish `summary` as this session's own summary (the kernel
-  /// messaging controllers' sender block and family edges).
   pub(crate) fn publish_own_summary(&self, summary: &SessionSummary) {
     *self
       .own_summary
@@ -297,7 +278,6 @@ impl Worker {
       .unwrap_or_else(std::sync::PoisonError::into_inner) = serde_json::to_value(summary).ok();
   }
 
-  /// Push one roster delta from a command arm.
   pub(crate) fn push_roster_delta(&self) {
     self.roster_pushes.push();
   }
@@ -373,9 +353,6 @@ impl Worker {
     }
   }
 
-  /// The settings the connection state reads: the hosted session's
-  /// (reloaded when settings.json changes — the same values the Harness
-  /// reads per use), else the session cwd's over this worker's agent dir.
   pub(crate) fn connection_settings(&self) -> ConnectionSettings {
     let cwd = lock_core(&self.core).cwd.clone();
     let settings = self.session.get().map_or_else(
@@ -418,17 +395,14 @@ impl Worker {
     state
   }
 
-  /// Record the revival evidence through the worker's journal.
   pub(crate) fn record_recovery(&self, busy: bool, operation: &str) -> Result<()> {
     super::record_recovery_with(&self.recovery, &self.core, busy, operation)
   }
 
-  /// Sequence and broadcast one `session_event` frame at the worker level.
   pub(crate) fn emit_worker_event(&self, event: SessionEvent) {
     emit_worker_event_with(&self.core, &self.events, event);
   }
 
-  /// Broadcast the queue projection when it changed.
   pub(crate) fn emit_action_update(&self) {
     let mut core = lock_core(&self.core);
     emit_action_update_locked(&mut core, &self.events);
@@ -460,8 +434,6 @@ impl Worker {
   }
 }
 
-/// Sequence and broadcast one `session_event` under the held core lock (the
-/// event bridge's path: the mirror and the sequence advance together).
 pub(crate) fn emit_event_locked(core: &mut SessionCore, events: &EventPump, event: SessionEvent) {
   let sequence = core.last_event_sequence + 1;
   core.last_event_sequence = sequence;
@@ -483,8 +455,6 @@ pub(crate) fn emit_event_locked(core: &mut SessionCore, events: &EventPump, even
   }
 }
 
-/// Emit `session_action_update` when the queue projection changed since
-/// the last broadcast.
 pub(crate) fn emit_action_update_locked(core: &mut SessionCore, events: &EventPump) {
   let snapshot = session_snapshot(core);
   if core.last_action_snapshot.as_ref() == Some(&snapshot) {
@@ -507,7 +477,6 @@ pub(crate) fn emit_worker_event_with(
   emit_event_locked(&mut core, events, event);
 }
 
-/// The roster push context: what a `worker_roster_delta` summary reads.
 pub(crate) struct RosterPushContext {
   pub(crate) core: Arc<Mutex<SessionCore>>,
   pub(crate) session: SessionSlot,
@@ -518,9 +487,6 @@ pub(crate) struct RosterPushContext {
   pub(crate) roster_delta_sequence: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// The session's live quota park (the durable `eukhe.quota_park` state:
-/// its wake time and provider); `None` unparked or without a hosted
-/// session.
 fn quota_park(session: &SessionSlot) -> Option<QuotaPark> {
   let park = session.get()?.deps().provider_runtime.get()?.quota_park()?;
   Some(QuotaPark {
@@ -529,11 +495,6 @@ fn quota_park(session: &SessionSlot) -> Option<QuotaPark> {
   })
 }
 
-/// The report of the session's switches (the provider runtime's account
-/// switches, then its model moves, one line each, oldest first,
-/// [`eukhe_core::durable::ProviderRuntime::switch_report`]); `None` when
-/// its requests stayed on their accounts and models or no session is
-/// hosted.
 fn model_moves(session: &SessionSlot) -> Option<String> {
   let lines = session
     .get()?
@@ -544,10 +505,6 @@ fn model_moves(session: &SessionSlot) -> Option<String> {
   (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The account each provider's requests of the session use (identity by
-/// provider, [`eukhe_core::durable::ProviderRuntime::pinned_accounts`]);
-/// empty before the session sent to a provider or without a hosted
-/// session.
 fn pinned_accounts(session: &SessionSlot) -> std::collections::BTreeMap<String, String> {
   session
     .get()
@@ -561,16 +518,7 @@ fn pinned_accounts(session: &SessionSlot) -> std::collections::BTreeMap<String, 
     .unwrap_or_default()
 }
 
-/// What the session waits on now, as the summary carries it: the running
-/// work of the one rule of what a turn's end leaves running
-/// ([`pending_work`]); `None` when none runs or no session is hosted (a
-/// result held for a watching wait is that wait's, not a wait of the
-/// session's).
-///
 /// # Errors
-///
-/// The main conversation, its children document or its workflow-run
-/// document cannot be read.
 pub(crate) async fn read_waiting_on(
   session: &SessionSlot,
 ) -> std::result::Result<Option<WaitingOn>, PendingWorkError> {
@@ -604,9 +552,6 @@ pub(crate) async fn read_waiting_on(
   Ok((waiting != WaitingOn::default()).then_some(waiting))
 }
 
-/// What the session's last run found left of its task, as `get_state`
-/// carries it ([`run_left`]); `None` when nothing is left, the next run
-/// started, no session is hosted, or the read failed (logged).
 pub(crate) async fn read_left(session: &SessionSlot) -> Option<Vec<String>> {
   let hosted = session.get()?;
   let read = match hosted.main() {
@@ -619,8 +564,6 @@ pub(crate) async fn read_left(session: &SessionSlot) -> Option<Vec<String>> {
   })
 }
 
-/// The wire kind of a pending job (the user's bash never waits a session,
-/// [`pending_work`] leaves it out).
 fn waiting_job_kind(kind: JobKind) -> WaitingJobKind {
   match kind {
     JobKind::Cell => WaitingJobKind::Cell,
@@ -629,11 +572,6 @@ fn waiting_job_kind(kind: JobKind) -> WaitingJobKind {
   }
 }
 
-/// The worker's roster-delta push: the fresh session summary rides the
-/// supervisor link with the worker's monotonic counter (the supervisor's
-/// stale-delta gate drops delayed older snapshots). The push queue's one
-/// consumer awaits each request, so a wedged supervisor holds at most one
-/// roster connection open and pushes never reorder.
 pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
   if std::env::var_os("EUKHE_WORKER_DISABLE_ROSTER_PUSH").is_some() {
     return;
@@ -641,11 +579,7 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
   if context.worker_token.is_empty() || context.roster_link.socket_path().as_os_str().is_empty() {
     return;
   }
-  // The waiting-on read goes first: it reads the Harness, which never
-  // runs under the core lock.
   let waiting_on = read_waiting_on(&context.session).await;
-  // A pull may race this push, but both read the counter with their core
-  // snapshot held: an equal-counter pull was captured after this push.
   let (snapshot, sequence_value) = {
     let mut core = lock_core(&context.core);
     core.note_waiting_on(waiting_on);
@@ -658,8 +592,6 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
     let summary = &mut snapshot.summary;
     summary.model_fallback_message = model_moves(&context.session);
     summary.accounts = pinned_accounts(&context.session);
-    // The embedded counter is the pre-stamp value: every sequence
-    // stamped before the snapshot is at or below it.
     summary.roster_delta_sequence = Some(
       context
         .roster_delta_sequence
@@ -687,7 +619,6 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
   }
 }
 
-/// Messages the transcript shows (attach `messages` rows).
 #[cfg(test)]
 fn message_count(core: &SessionCore) -> u32 {
   let count = core.view.as_ref().map_or(0, |view| {
@@ -702,8 +633,6 @@ fn message_count(core: &SessionCore) -> u32 {
   u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// The first user message's text (summary `firstMessage`); the engine's
-/// own inputs (hidden custom messages on the wire) are not the user's.
 pub(super) fn first_message(view: &ShownView) -> Option<String> {
   first_user_text(view.translator.mirror().entries.iter().map(AsRef::as_ref))
 }
@@ -796,29 +725,19 @@ fn history_note_candidates<'a>(
   NoteCandidates { task, report }
 }
 
-/// One timed roster-note candidate: its text and when it was written (ms).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TimedNote {
   pub(crate) text: String,
   pub(crate) at_ms: u64,
 }
 
-/// Historical task/report candidates. Live progress stays on the core and
-/// overlays these candidates at snapshot time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NoteCandidates {
-  /// The first user message, or the first agent message the session
-  /// received (a subagent's kickoff), whichever came first.
   pub(crate) task: Option<String>,
-  /// The last assistant message that stopped (`stopReason: stop`) with
-  /// text.
   pub(crate) report: Option<TimedNote>,
 }
 
-// Independent pre-optimization wire projection for complete-summary equivalence.
 #[cfg(test)]
-/// The task text one wire message carries: a user message's text, or an
-/// `agent_message` row's `details.message`.
 fn task_text(message: &Value) -> Option<String> {
   let text = match message_role(message)? {
     MessageRole::User => crate::types::message_text(message),
@@ -839,8 +758,6 @@ fn task_text(message: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
-/// The final report one wire message carries: an assistant message that
-/// stopped with text, timed by its timestamp.
 fn report_note(message: &Value) -> Option<TimedNote> {
   if message_role(message) != Some(MessageRole::Assistant)
     || message.get("stopReason").and_then(Value::as_str) != Some("stop")
@@ -855,8 +772,6 @@ fn report_note(message: &Value) -> Option<TimedNote> {
 }
 
 #[cfg(test)]
-/// The task and report candidates of a transcript's wire messages (the
-/// progress candidate lives on the core).
 fn note_candidates<I>(messages: I) -> NoteCandidates
 where
   I: DoubleEndedIterator<Item = Value> + Clone,
@@ -867,7 +782,6 @@ where
   }
 }
 
-/// Independent original note selection for the wire-history equivalence oracle.
 #[cfg(test)]
 fn reference_roster_note(
   candidates: &NoteCandidates,
@@ -907,7 +821,6 @@ fn roster_note_with_progress(
     .map(crate::rlm_child_model::compact_rlm_text)
 }
 
-/// The newest message timestamp (ms) of the shown conversation.
 #[cfg(test)]
 fn last_timestamp_ms(view: &ShownView) -> Option<u64> {
   view
@@ -920,14 +833,10 @@ fn last_timestamp_ms(view: &ShownView) -> Option<u64> {
     .filter(|timestamp| *timestamp > 0)
 }
 
-/// The inputs still owed a turn: the shown conversation's inbox, the
-/// inputs an abort suspended, and the admissions an input pause holds.
 pub(crate) fn queued_inputs(core: &SessionCore) -> usize {
   core.view.as_ref().map_or(0, |view| view.inbox.len()) + core.suspended.len() + core.held.len()
 }
 
-/// The shown conversation's last assistant message: the last run's
-/// terminal once no run is in flight.
 pub(crate) fn last_assistant(core: &SessionCore) -> Option<&AssistantMessage> {
   core.view.as_ref().and_then(|view| {
     view
@@ -947,8 +856,6 @@ pub(crate) fn last_assistant(core: &SessionCore) -> Option<&AssistantMessage> {
   })
 }
 
-/// A tree node's status: running while it works or waits on work, else
-/// how its last run ended.
 fn tree_status(working: bool, last: Option<&AssistantMessage>) -> TreeStatus {
   if working {
     return TreeStatus::Running;
@@ -982,8 +889,6 @@ fn summary_snapshot(
   let view = core.view.as_ref();
   let mirror = view.map(|view| view.translator.mirror());
   let last_activity_at = core.created_at.clone();
-  // The pinned agents block's live fields: the running tool, the retry
-  // wait, and the context use (the attach snapshot's count).
   let current_tool = mirror
     .and_then(|mirror| mirror.tools.first())
     .map(|tool| CurrentTool {
@@ -1082,11 +987,6 @@ fn session_summary(
   summary_snapshot(core, model, bash_running, quota_park).finish()
 }
 
-/// The queue snapshot for one core (TS `sessionActions`): the queued
-/// steer and follow-up inputs of the shown conversation's inbox, then the
-/// inputs an abort suspended and the admissions an input pause holds, each
-/// with its origin; `active` is the run the bridge's active action tracks
-/// (the strip's Starting row).
 pub(super) fn session_snapshot(core: &SessionCore) -> SessionActionSnapshot {
   let (steering, follow_ups) = QueuedMode::split(core.queued().map(|input| {
     (
@@ -1105,8 +1005,6 @@ pub(super) fn session_snapshot(core: &SessionCore) -> SessionActionSnapshot {
   }
 }
 
-/// The configured queue delivery mode (settings; the Harness reads the same
-/// setting per use).
 fn queue_mode_setting(mode: eukhe_core::settings::QueueModeSetting) -> String {
   match mode {
     eukhe_core::settings::QueueModeSetting::All => "all".to_string(),
@@ -1141,7 +1039,6 @@ pub(super) mod tests {
     }
   }
 
-  /// A core with the given inbox.
   pub(in crate::worker) fn core_with(
     inbox: Vec<QueuedInput>,
     suspended: Vec<QueuedInput>,
@@ -1173,8 +1070,6 @@ pub(super) mod tests {
     core
   }
 
-  /// Withdrawn and held inputs ride the strip after the inbox ones, each
-  /// with the origin its producer set.
   #[test]
   fn the_queue_items_carry_their_origins() {
     let child = InputOrigin::Report {
@@ -1222,7 +1117,6 @@ pub(super) mod tests {
     );
   }
 
-  /// The active action rides the projection as the bridge tracked it.
   #[test]
   fn the_active_action_rides_the_snapshot() {
     let mut core = core_with(vec![], vec![], vec![]);
@@ -1242,9 +1136,6 @@ pub(super) mod tests {
     );
   }
 
-  /// The summary carries the running tool, the retry wait, and the
-  /// context use the pinned agents block renders; a session with none
-  /// carries none.
   #[test]
   fn the_summary_carries_the_live_fields() {
     use eukhe_ai::providers::faux::{faux_provider, RegisterFauxProviderOptions};
@@ -1292,7 +1183,6 @@ pub(super) mod tests {
     );
   }
 
-  /// The strip label collapses whitespace and caps at 160 chars.
   #[test]
   fn the_compact_label_matches_the_ts_shape() {
     assert_eq!(crate::rlm_child_model::compact_rlm_text("  a   b  "), "a b");
@@ -1301,9 +1191,6 @@ pub(super) mod tests {
     assert!(long.ends_with("..."));
   }
 
-  /// The roster note's candidates: the kickoff agent message is the task
-  /// (before any later user row), the last stopped assistant text is the
-  /// report (tool-use turns and empty text never count).
   #[test]
   fn note_candidates_read_the_task_and_the_last_report() {
     use super::history_tests::{assistant, entry};
@@ -1351,8 +1238,6 @@ pub(super) mod tests {
     );
   }
 
-  /// The note is the newer of report and progress, else the task: its
-  /// first non-empty line, whitespace-collapsed and capped at 160 chars.
   #[test]
   fn the_roster_note_prefers_the_newest_report_or_progress() {
     let report = TimedNote {

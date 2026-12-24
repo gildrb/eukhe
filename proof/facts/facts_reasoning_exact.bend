@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW facts_reasoning_exact
-# By the shape; GPT by the entry, then the level (each default is a
-# literal); Claude and no shape are the thinking block on both sides.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

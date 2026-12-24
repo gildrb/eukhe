@@ -1,13 +1,8 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-/// The marker's file name in the agent state directory.
 const SHOWN_MARKER: &str = "kernel-unavailable-shown";
 
-/// Whether the notification shows now: true the first time since the
-/// kernel was last usable. The marker is created atomically, so two
-/// clients attaching at once show one notification. A marker that cannot
-/// be written shows the notification: shown twice beats never.
 #[must_use]
 pub fn first_showing(state_dir: &Path) -> bool {
   let marker = state_dir.join(SHOWN_MARKER);
@@ -25,8 +20,6 @@ pub fn first_showing(state_dir: &Path) -> bool {
   }
 }
 
-/// The kernel is usable: forget the shown notification, so a later loss
-/// shows it again.
 pub fn forget(state_dir: &Path) {
   let marker = state_dir.join(SHOWN_MARKER);
   match std::fs::remove_file(&marker) {
@@ -42,8 +35,6 @@ pub fn forget(state_dir: &Path) {
 mod tests {
   use super::*;
 
-  /// Once per install state: the first showing, not the next ones, and
-  /// again after the kernel was usable in between.
   #[test]
   fn the_notification_shows_once_until_the_kernel_was_usable_again() {
     let dir = tempfile::TempDir::new().expect("state dir");
@@ -56,8 +47,6 @@ mod tests {
     assert!(!first_showing(dir.path()));
   }
 
-  /// A state directory that cannot hold the marker never hides the
-  /// notification.
   #[test]
   fn a_marker_that_cannot_be_written_still_shows() {
     let dir = tempfile::TempDir::new().expect("state dir");

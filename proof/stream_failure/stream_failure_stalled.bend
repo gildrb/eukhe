@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_stalled
-#
-# PROOF: the stall's message is the stalled text with its detail after ": " (LA.sfm.detail).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

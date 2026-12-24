@@ -217,8 +217,6 @@ async fn rejects_images_for_classifier_models_without_image_input_before_calling
   assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-/// The catalog half of the TS case; the request through a custom `fetch` is
-/// in the `openai-decisions` module tests.
 #[test]
 fn routes_openai_gpt_6_luna_through_the_decisions_api_with_images() {
   let models = builtin_models(CreateModelsOptions::default());
@@ -229,7 +227,6 @@ fn routes_openai_gpt_6_luna_through_the_decisions_api_with_images() {
     &luna,
     &json!({ "api": "openai-decisions", "input": ["text", "image"], "contextWindow": 922_000 }),
   );
-  // The chat entry with the same id stays separate.
   assert_eq!(
     models
       .get_model("openai", "gpt-6-luna")
@@ -282,7 +279,6 @@ async fn lists_openai_decisions_models_only_for_api_key_credentials() {
       .expect("available"),
     []
   );
-  // Chat models stay available with ChatGPT OAuth.
   assert!(with_oauth
     .get_available(Some("openai"), AuthOperationOptions::default())
     .await
@@ -291,8 +287,6 @@ async fn lists_openai_decisions_models_only_for_api_key_credentials() {
     .any(|model| model.id.as_ref() == "gpt-6-luna"));
 }
 
-/// Closest Rust equivalent: `Models::classify` narrows with
-/// `assert_classifier_model`, which rejects chat models.
 #[test]
 fn rejects_chat_models_at_the_classifier_entry_point_at_runtime() {
   let chat = AnyModel::Chat(chat_model("test", "chat"));
@@ -329,8 +323,6 @@ fn exposes_jev_only_through_classifier_catalog_accessors() {
   );
 }
 
-/// The catalog half of the TS case; its request/answer assertions through
-/// a custom `fetch` are deferred to the `typesafe-system-one` module.
 fn routes_jev_to_its_typesafe_compatible_endpoint(provider: &str, id: &str) {
   let models = builtin_models(CreateModelsOptions::default());
   let jev = models

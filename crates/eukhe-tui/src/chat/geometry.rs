@@ -32,7 +32,6 @@ pub(super) fn thinking_style(md: &MarkdownStyle, theme: &Theme) -> MarkdownStyle
   let thinking = theme
     .fg_style(ThemeColor::ThinkingText)
     .add_modifier(Modifier::ITALIC);
-  // The thinking code blocks never highlight: one quiet style throughout.
   md.syntax = None;
   md.body = thinking;
   md.heading = thinking;

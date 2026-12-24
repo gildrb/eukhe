@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_hex_value
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/text.bend as Color

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW sel_drag_scrolls_none
-#
-# With no selection being made (idle, shown) a drag answers no scroll step;
-# while one is, the premise says the row is neither above lo nor below hi,
-# and M.pan of the drag's cell (LD.sdg.held) is then none.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection

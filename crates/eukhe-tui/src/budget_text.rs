@@ -4,7 +4,6 @@ use eukhe_types::budget::{
 };
 use eukhe_types::daemon::BudgetAudit;
 
-/// A token count, cut (never rounded up): `999`, `31.0k`, `200k`, `1.5M`.
 fn tokens(count: u64) -> String {
   match count {
     0..1_000 => count.to_string(),
@@ -17,8 +16,6 @@ fn tokens(count: u64) -> String {
   }
 }
 
-/// Milliseconds as whole seconds in the two largest units that count:
-/// `45s`, `3m 10s`, `10m`, `2h 5m`.
 fn duration(ms: u64) -> String {
   let seconds = ms / 1_000;
   match (seconds / 3_600, seconds % 3_600 / 60, seconds % 60) {
@@ -30,8 +27,6 @@ fn duration(ms: u64) -> String {
   }
 }
 
-/// Unix milliseconds as the UTC time `YYYY-MM-DD HH:MM:SS UTC` (the civil
-/// date of the days since 1970-01-01, Howard Hinnant's `civil_from_days`).
 fn utc_time(epoch_ms: u64) -> String {
   let seconds = epoch_ms / 1_000;
   let (days, rest) = (seconds / 86_400, seconds % 86_400);
@@ -51,7 +46,6 @@ enum Units {
   Report,
 }
 
-/// A ratio names the unit on the limit alone. Money and time carry their own.
 fn amount_text(dimension: BudgetDimension, amount: u64, units: Units) -> String {
   let (mut text, suffix) = match (dimension, units) {
     (BudgetDimension::Cost, _) => return dollars(amount),
@@ -69,13 +63,10 @@ fn amount_text(dimension: BudgetDimension, amount: u64, units: Units) -> String 
   text
 }
 
-/// `amount` of `dimension` with its unit as the budget line writes it:
-/// `$0.42`, `31.0k tok`, `3,200 requests`.
 fn long_amount(dimension: BudgetDimension, amount: u64) -> String {
   amount_text(dimension, amount, Units::Report)
 }
 
-/// What a dimension without a limit is named in `no <name> limit`.
 fn limit_name(dimension: BudgetDimension) -> &'static str {
   match dimension {
     BudgetDimension::Cost => "money",
@@ -86,7 +77,6 @@ fn limit_name(dimension: BudgetDimension) -> &'static str {
   }
 }
 
-/// The order limited dimensions are written in.
 const LIMITED_ORDER: [BudgetDimension; 5] = [
   BudgetDimension::Requests,
   BudgetDimension::ToolCalls,
@@ -95,7 +85,6 @@ const LIMITED_ORDER: [BudgetDimension; 5] = [
   BudgetDimension::Tokens,
 ];
 
-/// The order the spend of dimensions without a limit is written in.
 const SPENT_ORDER: [BudgetDimension; 4] = [
   BudgetDimension::Cost,
   BudgetDimension::Tokens,
@@ -103,8 +92,6 @@ const SPENT_ORDER: [BudgetDimension; 4] = [
   BudgetDimension::ToolCalls,
 ];
 
-/// The source a report gives `dimension`'s limit. A ledger written before
-/// runs were recorded (no kind) has only the principal's limits.
 fn limit_and_source(
   report: &BudgetReport,
   dimension: BudgetDimension,
@@ -117,9 +104,6 @@ fn limit_and_source(
   (limit, source)
 }
 
-/// The short word of who decided a limit, as the budget and status lines
-/// write it after a group: `limits on`, `set`, `/b <name>`; `None`: the
-/// default (until finished).
 fn source_word(source: &LimitSource) -> Option<String> {
   match source {
     LimitSource::UntilFinished => None,
@@ -129,8 +113,6 @@ fn source_word(source: &LimitSource) -> Option<String> {
   }
 }
 
-/// What is used of `dimension`: spent, held by requests in flight and
-/// lent to children.
 fn used(report: &BudgetReport, dimension: BudgetDimension) -> u64 {
   report
     .spent
@@ -139,7 +121,6 @@ fn used(report: &BudgetReport, dimension: BudgetDimension) -> u64 {
     .saturating_add(report.lent.get(dimension))
 }
 
-/// Limited dimensions, in display order. Time shows what is left.
 fn limited_items(
   report: &BudgetReport,
   now_ms: u64,
@@ -163,8 +144,6 @@ fn limited_items(
   })
 }
 
-/// `item` added to the group of `source`, a new group in order of first
-/// appearance.
 fn push_grouped<K: PartialEq>(groups: &mut Vec<(K, Vec<String>)>, source: K, item: String) {
   match groups.iter_mut().find(|(word, _)| *word == source) {
     Some((_, items)) => items.push(item),
@@ -172,7 +151,6 @@ fn push_grouped<K: PartialEq>(groups: &mut Vec<(K, Vec<String>)>, source: K, ite
   }
 }
 
-/// The phase and overrun parts after a line's dimensions.
 fn phase_parts(report: &BudgetReport, parts: &mut Vec<String>) {
   match (report.phase, report.short) {
     (BudgetPhase::Working, _) => {}
@@ -187,8 +165,6 @@ fn phase_parts(report: &BudgetReport, parts: &mut Vec<String>) {
   }
 }
 
-/// The non-zero dimensions of `amounts`, each with its unit:
-/// `$0.42, 31.0k tok, 12 calls, 3 req`; `nothing` when all are zero.
 fn amounts_text(amounts: &BudgetAmounts) -> String {
   let parts: Vec<String> = BudgetDimension::ALL
     .into_iter()
@@ -203,8 +179,6 @@ fn amounts_text(amounts: &BudgetAmounts) -> String {
   }
 }
 
-/// What the principal set or added for the next run while the session
-/// was idle: `next run: 2h, $5.00, +100 requests`.
 fn next_part(report: &BudgetReport, parts: &mut Vec<String>) {
   let Some(next) = &report.next else {
     return;
@@ -226,26 +200,12 @@ fn next_part(report: &BudgetReport, parts: &mut Vec<String>) {
   }
 }
 
-/// What is left of the budget's time at `now_ms`: until its deadline, or
-/// what the report says was left when it was read.
 fn time_left(report: &BudgetReport, now_ms: u64) -> u64 {
   report.deadline_ms.map_or(report.free.time_ms, |deadline| {
     deadline.saturating_sub(now_ms)
   })
 }
 
-/// The one line a budget report reads as at `now_ms` (Unix
-/// milliseconds): its dimensions grouped by who decided their limit,
-/// each group followed by its source word; a limited dimension as used
-/// against the limit (time: what is left), one the principal left
-/// unlimited as its spend and `no <name> limit`, one without a limit by
-/// default as its spend; then the program runs, the agent's phase when it
-/// is not working and the overrun when there is one:
-/// `budget: 12/3,200 requests, 41/4,000 tool calls, 3h 58m left (limits
-/// on); $0.42 spent, no money limit (set); 31.0k tok; 3 program runs
-/// (unconfined, a lower bound)`, or for a run without limits `budget:
-/// until finished (default); spent $0.42, 31.0k tok, 12 requests, 41 tool
-/// calls`.
 #[must_use]
 pub fn report_line(report: &BudgetReport, now_ms: u64) -> String {
   let mut groups: Vec<(Option<String>, Vec<String>)> = Vec::new();
@@ -303,10 +263,6 @@ pub fn report_line(report: &BudgetReport, now_ms: u64) -> String {
   format!("budget: {}", parts.join("; "))
 }
 
-/// The status line's budget segment: the limited dimensions as used
-/// against their limit (time: left), grouped by source word (`12/3,200
-/// req (limits on)`), or `until finished` for a run without limits; then
-/// the phase.
 #[must_use]
 pub fn status_text(report: &BudgetReport, now_ms: u64) -> String {
   let mut groups: Vec<(String, Vec<String>)> = Vec::new();
@@ -325,9 +281,6 @@ pub fn status_text(report: &BudgetReport, now_ms: u64) -> String {
   parts.join("; ")
 }
 
-/// [`report_line`] with what a full answer about the budget adds: the
-/// deadline (UTC) of a budget with a time limit, and the account's owner
-/// when the agent draws from another session's budget.
 #[must_use]
 pub fn report_detail(report: &BudgetReport, now_ms: u64) -> String {
   let mut line = report_line(report, now_ms);
@@ -342,8 +295,6 @@ pub fn report_detail(report: &BudgetReport, now_ms: u64) -> String {
   line
 }
 
-/// The time now in Unix milliseconds, for [`report_line`] and
-/// [`report_detail`] (0 before the epoch).
 #[must_use]
 pub fn now_ms() -> u64 {
   std::time::SystemTime::now()
@@ -353,8 +304,6 @@ pub fn now_ms() -> u64 {
     })
 }
 
-/// The one line a ledger audit reads as: `ledger exact: 14 records,
-/// settled $0.42, 31.0k tok`, or where the ledger stops adding up.
 #[must_use]
 pub fn audit_line(audit: &BudgetAudit) -> String {
   match audit.first_mismatch {

@@ -11,7 +11,6 @@ use crate::protocol::{local_reply, response_failure, response_success};
 use crate::supervisor::{client_command_payload, client_route, Supervisor, ROUTE_TIMEOUT_MS};
 use crate::worker::{CommandResult, Worker};
 
-/// A cancellation can be forwarded only once the route has a worker.
 #[derive(Clone)]
 enum PromptAdmission {
   Waiting,
@@ -31,7 +30,6 @@ impl PromptAdmission {
     self.clone()
   }
 
-  /// The caller may have reused its public id while the worker answered.
   fn record_cancel(&mut self, token: uuid::Uuid, status: Option<&str>) {
     if matches!(self, Self::Routed { token: current, .. } if *current == token) {
       match status {
@@ -43,13 +41,10 @@ impl PromptAdmission {
   }
 }
 
-/// The TS admission key: session + public admission id.
 fn prompt_admission_key(active_session_id: &str, admission_id: &str) -> String {
   format!("{active_session_id}\u{0}{admission_id}")
 }
 
-/// Why a prompt admission id was not registered (the TS parse-time
-/// errors).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AdmissionRegisterError {
   #[error("admissionId must not be empty")]
@@ -64,7 +59,6 @@ pub(crate) enum AdmissionRegisterError {
   InUse { admission_id: String },
 }
 
-/// The reservation lasts until the route returns or its future is dropped.
 pub(crate) struct PromptRoute<'a> {
   table: &'a PromptAdmissionTable,
   key: String,
@@ -78,7 +72,6 @@ impl Drop for PromptRoute<'_> {
   }
 }
 
-/// The per-connection admission registry.
 #[derive(Default)]
 pub(crate) struct PromptAdmissionTable {
   admissions: Mutex<HashMap<String, PromptAdmission>>,
@@ -120,15 +113,11 @@ impl PromptAdmissionTable {
     }))
   }
 
-  /// The TS parse-time registration: a `prompt/prompt_and_wait` carrying
-  /// an `admissionId` reserves it (duplicates answer the TS error).
   fn register(
     &self,
     active_session_id: &str,
     admission_id: &str,
   ) -> Result<String, AdmissionRegisterError> {
-    // The TS checks in order: the empty admission id answers its own
-    // error, then a missing session selector answers the generic one.
     if admission_id.is_empty() {
       return Err(AdmissionRegisterError::EmptyAdmissionId);
     }
@@ -172,13 +161,6 @@ impl PromptAdmissionTable {
     admissions.get_mut(key).map(f)
   }
 
-  /// Move one admission under a new key (the stale-active-id rebind: a
-  /// cancellation addresses the admission by the session id the client
-  /// currently holds). Returns whether the admission now lives at `to`:
-  /// a missing source is a settled admission and an occupied
-  /// destination stays intact (overwriting would lose a concurrent
-  /// prompt's record), so on `false` the caller keeps addressing the
-  /// entry where it is.
   fn rekey(&self, from: &str, to: &str) -> bool {
     if from == to {
       return true;
@@ -205,8 +187,6 @@ impl PromptAdmissionTable {
       .map(|state| (key, state))
   }
 
-  /// Repeated replacements can leave only the public id. Select and cancel
-  /// under one lock so a second session cannot make the match ambiguous.
   fn cancel_sole(&self, admission_id: &str) -> Option<(String, PromptAdmission)> {
     let mut admissions = self
       .admissions
@@ -232,8 +212,6 @@ impl PromptAdmissionTable {
       .remove(key);
   }
 
-  /// The disconnect cleanup (TS `cancelWaitingPromptAdmissionsForClient`):
-  /// every waiting admission cancels so its in-flight prompt fails.
   pub(crate) fn cancel_all_waiting(&self) {
     let mut admissions = self
       .admissions
@@ -251,7 +229,6 @@ impl PromptAdmissionTable {
 }
 
 impl Supervisor {
-  /// Resolve a reserved prompt, then publish the cancellation target atomically.
   pub(crate) async fn route_prompt_with_admission(
     self: &Arc<Self>,
     mut route: PromptRoute<'_>,
@@ -270,7 +247,6 @@ impl Supervisor {
       return Self::admission_failure(&command_id, &type_name, "Prompt admission was cancelled.");
     }
     let (timeout, admission) = client_route(command);
-    // Resolve the session (the generic route's wake-aware resolution).
     let mut rebound_to: Option<String> = None;
     let resident = match self.registry.resolve(active_session_id).await {
       Ok(resident) => resident,
@@ -310,7 +286,6 @@ impl Supervisor {
       Err(error) => return Self::admission_failure(&command_id, &type_name, &error.to_string()),
     };
     payload["admissionId"] = Value::String(format!("supervisor-admission:{token}"));
-    // A rebind retargets the routed frame to the session's current id.
     if let Some(current) = &rebound_to {
       payload["activeSessionId"] = json!(current);
     }
@@ -323,15 +298,11 @@ impl Supervisor {
       Ok(response) => response,
       Err(error) => return Self::admission_failure(&command_id, &type_name, &error.to_string()),
     };
-    // The worker has settled. Release the reservation before publishing its response.
     drop(route);
     response.id = Some(command_id);
     local_reply(&response)
   }
 
-  /// `cancel_prompt_admission` (the TS supervisor arm): the status
-  /// ladder, with the worker forward for a cancellation racing a live
-  /// prompt route.
   pub(crate) async fn handle_cancel_prompt_admission(
     self: &Arc<Self>,
     table: &PromptAdmissionTable,
@@ -404,35 +375,22 @@ impl Supervisor {
   }
 }
 
-/// One prompt admission on the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WorkerAdmission {
-  /// Registered; the prompt has not committed.
   Waiting,
-  /// Committed; the prompt has not started on what it becomes (it may
-  /// wait at a closed run gate). A `cancelOwned` cancel withdraws it here.
   Committed,
-  /// Starting as its submission or its held input; a `cancelOwned` cancel
-  /// waits for which.
   Starting,
-  /// Queued as this durable submission (its request id is the admission
-  /// id).
   Admitted(eukhe_durable::types::SubmissionId),
-  /// Parked in the held inputs by an input-pause lease (its request id is
-  /// the admission id).
   Held,
-  /// Running as a typed session command or a `/budget` toggle.
   Command,
 }
 
-/// Cancellation scopes differ at the commit boundary.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CancelScope {
   Waiting,
   Owned,
 }
 
-/// The cancellation's immediate answer or the exact work left to withdraw.
 #[derive(Debug, PartialEq, Eq)]
 enum Cancellation {
   Unknown,
@@ -468,8 +426,6 @@ impl WorkerAdmissions {
   pub(crate) fn register(&self, admission_id: &str) -> PendingAdmission {
     let id = Arc::<str>::from(admission_id);
     let mut admissions = self.lock();
-    // Equal keys retain the old allocation on insert. A replacement needs
-    // its own identity so an old completion cannot clear the new prompt.
     match admissions.entry(Arc::clone(&id)) {
       Entry::Vacant(slot) => {
         slot.insert(WorkerAdmission::Waiting);
@@ -487,7 +443,6 @@ impl WorkerAdmissions {
     }
   }
 
-  /// Reused ids compare equal by content; only the original allocation owns a transition.
   fn current<R>(
     &self,
     id: &Arc<str>,
@@ -503,7 +458,6 @@ impl WorkerAdmissions {
   async fn cancel(&self, id: &str, scope: CancelScope) -> Cancellation {
     let mut starting = None;
     loop {
-      // Subscribe before checking; the submission can land before the await.
       let changed = self.0.changed.notified();
       {
         let mut admissions = self.lock();
@@ -551,7 +505,6 @@ impl WorkerAdmissions {
 #[error("Prompt admission was cancelled.")]
 pub(crate) struct AdmissionCancelled;
 
-/// The prompt owns cleanup even while a budget check is suspended.
 pub(crate) struct PendingAdmission {
   admissions: WorkerAdmissions,
   id: Arc<str>,
@@ -579,7 +532,6 @@ impl PendingAdmission {
     changed.unwrap_or(Err(AdmissionCancelled))
   }
 
-  /// After durable placement succeeds only a replacement can have taken the slot.
   fn placed(&self, next: WorkerAdmission) {
     self.admissions.current(&self.id, |mut slot| {
       *slot.get_mut() = next;
@@ -618,29 +570,17 @@ impl CommittedAdmission {
       .advance(WorkerAdmission::Committed, WorkerAdmission::Command)
   }
 
-  /// The settlement task takes the guard along with the submission.
   pub(crate) fn admitted(self, submission: eukhe_durable::types::SubmissionId) -> Self {
     self.0.placed(WorkerAdmission::Admitted(submission));
     self
   }
 
-  /// The held record outlives the prompt and leaves through withdrawal.
   pub(crate) fn held(self) {
     self.0.placed(WorkerAdmission::Held);
   }
 }
 
 impl Worker {
-  /// `cancel_prompt_admission` (the worker arm the supervisor forwards
-  /// to): the TS status ladder over the worker's registry. A plain cancel
-  /// stops a waiting admission (`cancelled`) and answers `owned` for a
-  /// committed one. A `cancelOwned` cancel answers what it did:
-  /// `cancelled` when the prompt never runs (it had not started),
-  /// `owned` when it withdrew the queued submission or the held input,
-  /// or aborted the run that placed it, `ran` when the prompt already ran
-  /// (or runs) as a command or a settled submission, and `notWithdrawn`
-  /// when the prompt left where the cancel could reach it (a held input
-  /// a release delivered or a clear dropped).
   pub(crate) async fn handle_cancel_prompt_admission(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let admission_id = payload
@@ -656,7 +596,6 @@ impl Worker {
     Ok(Some(json!({ "status": status })))
   }
 
-  /// Only started submissions and held inputs require durable withdrawal.
   async fn withdraw_owned(
     &self,
     hosted: &crate::worker::HostedSession,
@@ -670,7 +609,6 @@ impl Worker {
       Cancellation::Held(admission_id) => {
         let removed =
           crate::worker::mutate_withdrawn(hosted, &self.core, &self.events, |mut state| {
-            // The store gate may have let a newer hold through first.
             let removed = self
               .prompt_admissions
               .current(&admission_id, |_| {
@@ -748,7 +686,6 @@ mod tests {
     assert!(table.rekey(&old_key, &new_key));
     assert!(table.with(&old_key, |_| ()).is_none());
     assert!(table.with(&new_key, |_| ()).is_some());
-    // A settled (already-removed) admission stays absent.
     table.remove(&new_key);
     assert!(!table.rekey(&new_key, &old_key));
     assert!(table.with(&old_key, |_| ()).is_none());
@@ -774,8 +711,6 @@ mod tests {
       table.cancel_sole("adm-1").map(|(key, _)| key),
       Some(prompt_admission_key("sess-a", "adm-1"))
     );
-    // The same admission id under a second session is ambiguous: no
-    // last-resort match.
     table.register("sess-b", "adm-1").expect("register");
     assert!(table.cancel_sole("adm-1").is_none());
     assert!(table.cancel_sole("").is_none());
@@ -796,17 +731,10 @@ mod tests {
         .map_err(|error| error.to_string()),
       Err("activeSessionId must not contain NUL".to_string())
     );
-    // Both refusals left nothing registered, so neither forged key
-    // exists under any half-split.
     assert!(table.cancel_sole("target").is_none());
     assert!(table.cancel_sole("t\0u").is_none());
   }
 
-  /// A `cancelOwned` cancel answers what the admission became: one that
-  /// has not started (its prompt waits at the run gate) is withdrawn at
-  /// once and never starts; a starting one is waited for until it is
-  /// queued, held or gone; a running command answers itself and clears
-  /// when it ends. A plain cancel before the commit refuses the prompt.
   #[tokio::test]
   async fn a_cancel_owned_answers_what_the_admission_became() {
     let admissions = WorkerAdmissions::new();
@@ -911,8 +839,6 @@ mod tests {
     Some(json!({ "status": status }))
   }
 
-  /// Drive `prompt` until its admission commits (it may wait on the
-  /// session's own writes first).
   async fn until_committed<F: Future>(
     worker: &Worker,
     mut prompt: std::pin::Pin<&mut F>,
@@ -924,10 +850,6 @@ mod tests {
     }
   }
 
-  /// A `cancelOwned` cancel that arrives while a restart decision holds
-  /// the run gate closed answers at once, and the prompts waiting at the
-  /// gate (a typed prompt and a `/compact`) never run: the cancels finish
-  /// before the gate opens.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_cancel_owned_behind_a_closed_run_gate_answers_at_once() {
     let (_dir, worker) = crate::durable_test_support::created_worker_with(
@@ -943,7 +865,6 @@ mod tests {
     let compact_payload = json!({ "message": "/compact", "admissionId": "adm-compact" });
     let compact = worker.dispatch("prompt_and_wait", &compact_payload);
     tokio::pin!(compact);
-    // Each prompt commits its admission, then waits at the closed gate.
     until_committed(&worker, typed.as_mut(), "adm-typed").await;
     until_committed(&worker, compact.as_mut(), "adm-compact").await;
 
@@ -967,10 +888,6 @@ mod tests {
     assert!(answers.is_empty(), "a cancelled prompt ran: {answers:?}");
   }
 
-  /// A `cancelOwned` cancel of a prompt an input-pause lease parked
-  /// withdraws it from the held inputs, and answers `notWithdrawn` for
-  /// one a queue clear already dropped: never `owned` with nothing
-  /// withdrawn. Neither runs once the lease is released.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_cancel_owned_withdraws_a_held_prompt() {
     let (_dir, worker) = crate::durable_test_support::created_worker_with(
@@ -1024,8 +941,6 @@ mod tests {
       )
       .await;
     assert!(released.success, "{released:?}");
-    // Nothing withdrawn is delivered: the next prompt is the only one
-    // the session placed.
     let next = worker
       .dispatch("prompt_and_wait", &json!({ "message": "next" }))
       .await;
@@ -1035,9 +950,6 @@ mod tests {
     assert!(users[0].to_string().contains("next"), "{users:?}");
   }
 
-  /// A prompt that runs as a typed session command or a `/budget` toggle
-  /// answers `ran` to a `cancelOwned` cancel while it runs (there is
-  /// nothing to withdraw), and its admission clears once it ends.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_cancel_owned_of_a_session_command_answers_that_it_ran() {
     let (_dir, worker) = crate::durable_test_support::created_worker_with(
@@ -1046,7 +958,6 @@ mod tests {
       json!({ "noSession": true }),
     )
     .await;
-    // The admission as a command prompt holds it while the command runs.
     let mut running = worker
       .prompt_admissions
       .register("adm-running")

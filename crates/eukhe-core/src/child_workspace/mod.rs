@@ -33,12 +33,8 @@ pub use units::{unit_of, unit_patch};
 use files::{Copied, Listing};
 use merge::Plan;
 
-/// The future of one jj operation, built on the blocking thread that runs
-/// it: jj-lib futures are `!Send`.
 type JjFuture<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>>>>;
 
-/// Run a jj operation on a blocking thread, on its own current-thread
-/// runtime: jj-lib futures are `!Send`, so they never cross a thread.
 async fn on_jj_thread<T: Send + 'static>(
   operation: impl FnOnce() -> JjFuture<T> + Send + 'static,
 ) -> anyhow::Result<T> {
@@ -54,17 +50,11 @@ async fn on_jj_thread<T: Send + 'static>(
 
 const MANIFEST: &str = "manifest.json";
 const HANDBACK: &str = "handback.json";
-/// The paths a hand-back finished, written after each one; a crash
-/// resumes after them, and the final record removes it.
 const HANDBACK_PROGRESS: &str = "handback.progress.json";
 const BASE: &str = "base";
 const TREE: &str = "tree";
 const CONFLICTS: &str = "conflicts";
-/// The jj workspace checked out at `tree/`; `base/` is the repository's
-/// default workspace, holding the parent's files as the child found them.
 const CHILD_WORKSPACE: &str = "child";
-/// The most paths an isolated workspace copies: a parent working in a
-/// home directory without git must not clone it whole.
 pub const MAX_WORKSPACE_FILES: usize = 100_000;
 
 fn tree_root(dir: &Path) -> Option<&Path> {
@@ -73,12 +63,6 @@ fn tree_root(dir: &Path) -> Option<&Path> {
     .filter(|_| dir.file_name() == Some(OsStr::new(TREE)))
 }
 
-/// The variable a command run in `dir` gets so mise trusts there what the
-/// parent's workspace trusts, when `dir` is a child's live copy (the
-/// `tree/` of a created workspace not yet closed): its name
-/// (`MISE_TRUSTED_CONFIG_PATHS`) and value (the copy's trusted config
-/// files, then the host's own value). `None` anywhere else, and for a copy
-/// whose parent trusts no mise config.
 #[must_use]
 pub fn tool_env(dir: &Path) -> Option<(&'static str, String)> {
   let root =
@@ -89,52 +73,34 @@ pub fn tool_env(dir: &Path) -> Option<(&'static str, String)> {
     .map(|value| (trust::TRUSTED_CONFIG_PATHS, value))
 }
 
-/// Where a spawned child works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceMode {
-  /// In its parent's working directory, as its parent does.
   #[default]
   Shared,
-  /// In its own copy of its parent's workspace, handed back at its end.
   Isolated,
 }
 
-/// How the workspace's seed copy of the parent was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyReport {
-  /// The parent's paths copied into the seed.
   pub files: u64,
-  /// Copies that copied no data (extent clones and symlinks).
   pub cloned: u64,
-  /// Copies of the bytes, where the filesystem could not clone.
   pub copied: u64,
 }
 
-/// What a scoped hand-back did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopedHandback {
-  /// The paths the child changed whose content the parent's workspace
-  /// now has.
   pub taken: Vec<String>,
-  /// The paths the child changed outside its scope: never applied.
   pub outside: Vec<String>,
-  /// The paths in the child's scope both changed differently (or whose
-  /// place in the parent is blocked): the parent's content stayed.
   pub conflicts: Vec<String>,
-  /// The directory that keeps the child's versions of `outside` and
-  /// `conflicts`; `None` when both are empty.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub kept: Option<String>,
-  /// The child's patch per unit (`Some(1)`: changed), for the crown's
-  /// `Finish` event.
   pub patch: Patch,
 }
 
 impl ScopedHandback {
-  /// The hand-back as the parent reads it.
   #[must_use]
   pub fn text(&self) -> String {
     use std::fmt::Write as _;
@@ -165,19 +131,15 @@ impl ScopedHandback {
   }
 }
 
-/// The record of a workspace, written when its copies are complete.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
-  /// The parent's workspace.
   parent: PathBuf,
   copy: CopyReport,
-  /// The copy's mise config files whose originals the parent trusts.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   trusted: Vec<PathBuf>,
 }
 
-/// One child's workspace, under its root directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildWorkspace {
   root: PathBuf,
@@ -194,52 +156,37 @@ impl ChildWorkspace {
     &self.root
   }
 
-  /// The child's working directory.
   #[must_use]
   pub fn tree(&self) -> PathBuf {
     self.root.join(TREE)
   }
 
-  /// The copies are complete (a hand-back may have ended them since).
   #[must_use]
   pub fn is_created(&self) -> bool {
     self.root.join(MANIFEST).is_file()
   }
 
-  /// The hand-back wrote its record: the child's changes are back (its
-  /// copies stay until [`Self::close`]).
   #[must_use]
   pub fn is_handed_back(&self) -> bool {
     self.root.join(HANDBACK).is_file()
   }
 
-  /// The child's copies are there: created, and not closed.
   #[must_use]
   pub fn has_copies(&self) -> bool {
     self.is_created() && self.root.join(BASE).is_dir()
   }
 
-  /// The workspace whose child copy is `dir`, its copies there (handed
-  /// back or not); `None` when `dir` is no child's copy.
   pub(crate) fn copy_at(dir: &Path) -> Option<Self> {
     let workspace = Self::at(tree_root(dir)?.to_path_buf());
     workspace.has_copies().then_some(workspace)
   }
 
-  /// The workspace whose child copy is `dir`; `None` when `dir` is no
-  /// child's copy (or the copy was handed back).
   #[must_use]
   pub fn of_tree(dir: &Path) -> Option<Self> {
     Self::copy_at(dir).filter(|workspace| !workspace.is_handed_back())
   }
 
-  /// Make the child's copy a git repository of its own whose index and
-  /// one commit are the copy as the child found it (`base/`), unless it
-  /// is one already ([`git_view`]).
-  ///
   /// # Errors
-  ///
-  /// The workspace has no copies, or a git step fails.
   #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
   pub async fn git_view(&self) -> anyhow::Result<GitView> {
     if !self.has_copies() || self.is_handed_back() {
@@ -248,21 +195,7 @@ impl ChildWorkspace {
     git_view::make(&self.root, &self.root.join(BASE), &self.tree()).await
   }
 
-  /// Seed `base/` with `parent`'s workspace, import it into a private jj
-  /// repository, and check out the child's jj workspace at `tree/`.
-  /// Idempotent: a workspace already created is kept, a create a crash cut
-  /// starts over.
-  ///
-  /// `state` names Eukhe's own state directories (the agent dir, the
-  /// work root): the seed never holds one that lies inside `parent` (a
-  /// parent working in the home directory holds `~/.eukhe`), whose
-  /// files the daemon writes and renames while the copy runs.
-  ///
   /// # Errors
-  ///
-  /// The parent's workspace has more than [`MAX_WORKSPACE_FILES`]
-  /// paths, or a path cannot be listed, read or copied, or a jj step
-  /// fails.
   #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
   pub async fn create(&self, parent: &Path, state: &[&Path]) -> anyhow::Result<CopyReport> {
     self
@@ -270,8 +203,6 @@ impl ChildWorkspace {
       .await
   }
 
-  /// [`Self::create`], asking `mise` (the program) for the parent's
-  /// trust.
   async fn create_asking(
     &self,
     parent: &Path,
@@ -291,7 +222,6 @@ impl ChildWorkspace {
       );
     }
     let trusted = trust::carried(mise, parent, &self.tree(), &paths).await;
-    // A create a crash cut starts over: drop what an earlier run left.
     files::if_present(fs::remove_dir_all(&self.root))?;
     let base = self.root.join(BASE);
     fs::create_dir_all(&base)?;
@@ -334,13 +264,7 @@ impl ChildWorkspace {
     Ok(report)
   }
 
-  /// The paths the child added, modified or removed since its start,
-  /// relative to the workspace (the files its check covers).
-  ///
   /// # Errors
-  ///
-  /// The workspace has no copies (not created, or closed), or a path
-  /// cannot be read.
   #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
   pub async fn changed(&self) -> anyhow::Result<Vec<PathBuf>> {
     if !self.has_copies() {
@@ -353,15 +277,7 @@ impl ChildWorkspace {
     Ok(status.changes)
   }
 
-  /// Take the child's changes inside `scope` (a mask over `units`) back
-  /// into the parent's workspace; see the module doc. Idempotent and
-  /// resumable; the copies stay until [`Self::close`].
-  ///
   /// # Errors
-  ///
-  /// `scope` and `units` differ in length, the workspace has no
-  /// manifest, or a path cannot be read or replaced (the hand-back can
-  /// run again).
   #[tracing::instrument(skip(self, units, scope), fields(root = %self.root.display()))]
   pub async fn hand_back_scoped(
     &self,
@@ -374,13 +290,7 @@ impl ChildWorkspace {
       .await
   }
 
-  /// [`Self::hand_back_scoped`] under the claim owner `owner`: the parent
-  /// session's own claims do not refuse its child's hand-back, another
-  /// session's do.
-  ///
   /// # Errors
-  ///
-  /// As [`Self::hand_back_scoped`].
   #[tracing::instrument(skip(self, units, scope), fields(root = %self.root.display(), owner))]
   pub async fn hand_back_scoped_for(
     &self,
@@ -415,12 +325,7 @@ impl ChildWorkspace {
     .await?
   }
 
-  /// End a handed-back workspace: drop the base and the child's copy,
-  /// and leave `tree/` a symlink to the parent's workspace. Idempotent.
-  ///
   /// # Errors
-  ///
-  /// The hand-back has no record yet, or a copy cannot be removed.
   #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
   pub async fn close(&self) -> anyhow::Result<()> {
     let root = self.root.clone();
@@ -434,11 +339,7 @@ impl ChildWorkspace {
     .await?
   }
 
-  /// Remove the workspace and everything under it.
-  ///
   /// # Errors
-  ///
-  /// The root exists and cannot be removed.
   #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
   pub async fn remove(&self) -> anyhow::Result<()> {
     let root = self.root.clone();
@@ -447,7 +348,6 @@ impl ChildWorkspace {
   }
 }
 
-/// `path`'s JSON value; `None` when there is no file.
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
   let Some(bytes) = files::if_present(fs::read(path))? else {
     return Ok(None);
@@ -465,7 +365,6 @@ fn workspace_parent(root: &Path) -> anyhow::Result<PathBuf> {
   Ok(manifest.parent)
 }
 
-/// Write `value` to `path` in one rename, synced.
 fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
   let staged = path.with_extension("json.staged");
   let file = fs::File::create(&staged)?;
@@ -478,9 +377,6 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// The directories of `dirs` that lie inside `parent`, relative to it: as
-/// named, or resolved (symlinks, `..`) when both resolve. A directory
-/// `parent` is, or lies in, is not inside it.
 fn inside(parent: &Path, dirs: &[&Path]) -> Vec<PathBuf> {
   let resolved = fs::canonicalize(parent).ok();
   let spellings = dirs.iter().flat_map(|dir| {
@@ -506,8 +402,6 @@ fn inside(parent: &Path, dirs: &[&Path]) -> Vec<PathBuf> {
   inside
 }
 
-/// Copy `paths` of `parent` into `base`, the seed checkout of the jj
-/// repository under `root`.
 fn copy_in(base: &Path, parent: &Path, paths: &BTreeSet<PathBuf>) -> anyhow::Result<CopyReport> {
   let mut report = CopyReport {
     files: 0,
@@ -518,7 +412,6 @@ fn copy_in(base: &Path, parent: &Path, paths: &BTreeSet<PathBuf>) -> anyhow::Res
     match files::copy_entry(&parent.join(path), &base.join(path))? {
       Copied::Cloned => report.cloned += 1,
       Copied::Plain => report.copied += 1,
-      // Gone since the listing, or a directory (a submodule).
       Copied::Skipped => {}
     }
   }
@@ -526,8 +419,6 @@ fn copy_in(base: &Path, parent: &Path, paths: &BTreeSet<PathBuf>) -> anyhow::Res
   Ok(report)
 }
 
-/// `path`'s place in `parent` cannot take the child's file: a directory
-/// there, or a file or symlink where one of its directories goes.
 fn blocked(parent: &Path, path: &Path) -> io::Result<bool> {
   if fs::symlink_metadata(parent.join(path)).is_ok_and(|meta| meta.is_dir()) {
     return Ok(true);
@@ -545,8 +436,6 @@ fn blocked(parent: &Path, path: &Path) -> io::Result<bool> {
   Ok(false)
 }
 
-/// The scoped hand-back of the workspace at `root` over the child's
-/// `changed` paths (from the jj workspace snapshot).
 fn hand_back_at(
   root: &Path,
   changed: &[PathBuf],
@@ -610,10 +499,6 @@ fn hand_back_at(
     }
     planned.push((path, work));
   }
-  // Claim only the paths this hand-back mutates: a conflict or a kept
-  // parent file is reported without taking a claim. The hand-back's
-  // owner is its parent session, so the parent's own claims do not
-  // refuse it; another session's claim does.
   claims.claim(&targets)?;
   for (path, work) in planned {
     let name = path.to_string_lossy().into_owned();
@@ -658,8 +543,6 @@ fn hand_back_at(
   Ok(handback)
 }
 
-/// End a handed-back workspace: drop the base and the child's copy, and
-/// leave `tree` a symlink to the parent's workspace. Idempotent.
 fn finish(root: &Path, parent: &Path) -> io::Result<()> {
   let tree = root.join(TREE);
   files::if_present(fs::remove_file(root.join(HANDBACK_PROGRESS)))?;

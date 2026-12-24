@@ -1,40 +1,5 @@
-# child: the life of one subagent as its parent's durable task sees it
-# (LAWS.bend H5). The Rust code is the `eukhe.rlm.child` task
-# (crates/eukhe-core/src/durable/children/task.rs) and its watch verdict
-# (children/watch.rs).
-#
-# - The watch polls the child. A poll reads the child unsettled (running,
-#   or idle with background jobs) with its progress token, or settled
-#   (answered, failed, gone), or fails (the probe got no answer).
-# - The watch's clock (`W`) counts down two things: `left`, the ms of no
-#   progress the child may still show before it is stalled, and `tries`,
-#   the failed polls in a row before it is unreachable. A poll whose token
-#   is new (progress) sets both back to full.
-# - Then the task owes one report. It submits it to the parent under
-#   request id n; the parent knows each id once. The parent's inbox holds
-#   every submission: its run places queued ones, an abort, a close or a
-#   withdrawal of one input withdraws them, and each settles once (a
-#   withdrawal that loses the race to a placement leaves it placed). The
-#   task reads its submission's fate: placed ends it, withdrawn has it
-#   submit again under n + 1. A closing parent admits no submission.
-# - The parent may read the settled child's outcome itself (`rlm.collect`,
-#   `rlm.answer`): the report reached it, so the read withdraws the queued
-#   submission (one already placed stays placed) and the task ends without
-#   submitting again. A parent that already answered is never woken by a
-#   notice it read.
-# - An abort of the task (`Cut`) submits nothing: the report it owes (a
-#   delete owes a cancelled report) goes on under the same rule.
-#
-# LAWS.bend states what must hold (section H5); PROOF.bend proves it with
-# proof/child/. The Rust task runs `verdict`, `owe.next` and
-# `cut.ph` as the compiled Bend core (bend/ffi_child.bend).
-
 import Base
 
-# Settings
-# --------
-
-# stall: subagentStallMs; fails: CHILD_POLL_FAILURES
 type Cfg is Data:
   Cfg{stall: Nat, fails: Nat}
 
@@ -48,11 +13,6 @@ def Cfg.fails(c: Cfg) -> Nat:
     case Cfg{s, f}:
       f
 
-# The watch
-# ---------
-
-# tok: the child's last progress token; left: ms of no progress left
-# before a stall; tries: failed polls in a row left before unreachable
 type W is Data:
   W{tok: Maybe<&2, Nat>, left: Nat, tries: Nat}
 
@@ -71,11 +31,9 @@ def W.tries(w: W) -> Nat:
     case W{t, l, n}:
       n
 
-# a full clock after progress to token t
 def W.fresh(+cfg: Cfg, t: Maybe<&2, Nat>) -> W:
   W{t, Cfg.stall(cfg), Cfg.fails(cfg)}
 
-# what one poll read
 type Obs is Data:
   Busy{tok: Maybe<&2, Nat>}
   PollFailed{}
@@ -83,7 +41,6 @@ type Obs is Data:
   Broke{}
   Gone{}
 
-# what the parent is told
 type Report is Data:
   Completed{}
   Failed{}
@@ -91,8 +48,6 @@ type Report is Data:
   Stalled{}
   Unreachable{}
 
-# the watch's verdict: watch on, owe a report, or end without one (the
-# child already replied to its parent)
 type Next is Data:
   Watch{w: W}
   Owe{k: Report}
@@ -107,7 +62,6 @@ def Next.watching(x: Next) -> Bool:
     case Quiet{}:
       False{}
 
-# whether token t is progress after tok
 def moved.some(tok: Maybe<&2, Nat>, +x: Nat) -> Bool:
   match tok:
     case None{}:
@@ -122,7 +76,6 @@ def moved(tok: Maybe<&2, Nat>, t: Maybe<&2, Nat>) -> Bool:
     case Some{x}:
       moved.some(tok, x)
 
-# a poll without progress: `rest` ms are left; none left is a stall
 def spend(rest: Nat, tok: Maybe<&2, Nat>, tries: Nat) -> Next:
   match rest:
     case 0n:
@@ -130,7 +83,6 @@ def spend(rest: Nat, tok: Maybe<&2, Nat>, tries: Nat) -> Next:
     case 1n+p:
       Watch{W{tok, 1n+p, tries}}
 
-# a failed poll that took e ms
 def lost(w: W, +e: Nat) -> Next:
   match w:
     case W{tok, left, tries}:
@@ -144,7 +96,6 @@ def lost(w: W, +e: Nat) -> Next:
             case 1n+q:
               spend(Nat.sub(left, e), tok, 1n+q)
 
-# an unsettled child, `news` when its token t moved
 def busy(news: Bool, +cfg: Cfg, w: W, t: Maybe<&2, Nat>, +e: Nat) -> Next:
   match news:
     case True{}:
@@ -161,7 +112,6 @@ def settled(replied: Bool) -> Next:
     case False{}:
       Owe{Completed{}}
 
-# the watch's verdict on one poll that read o and took e ms since the last
 def look(+cfg: Cfg, +w: W, +e: Nat, o: Obs) -> Next:
   match o:
     case Busy{+t}:
@@ -175,12 +125,6 @@ def look(+cfg: Cfg, +w: W, +e: Nat, o: Obs) -> Next:
     case Gone{}:
       Owe{Failed{}}
 
-# Quiet polls
-# -----------
-# A poll that shows no progress: the child unsettled with the token the
-# watch already holds, or a failed poll. Each takes 1 + dt ms (the Rust
-# watch sleeps a poll interval between polls).
-
 type Hush is Data:
   Same{dt: Nat}
   Miss{dt: Nat}
@@ -192,7 +136,6 @@ def Hush.look(+cfg: Cfg, +w: W, h: Hush) -> Next:
     case Miss{dt}:
       look(cfg, w, 1n+dt, PollFailed{})
 
-# one more quiet poll, if the watch still runs
 def hush.step(+cfg: Cfg, h: Hush, x: Next) -> Next:
   match x:
     case Watch{w}:
@@ -202,7 +145,6 @@ def hush.step(+cfg: Cfg, h: Hush, x: Next) -> Next:
     case Quiet{}:
       Quiet{}
 
-# the verdict after the quiet polls hs, from verdict x
 def hush(hs: List<&2, Hush>, +cfg: Cfg, x: Next) -> Next:
   match hs:
     case Nil{}:
@@ -210,31 +152,20 @@ def hush(hs: List<&2, Hush>, +cfg: Cfg, x: Next) -> Next:
     case h <> t:
       hush(t, cfg, hush.step(cfg, h, x))
 
-# The task
-# --------
-
-# a submission's fate in the parent's inbox: queued, withdrawn, placed in
-# its transcript, or read (the parent read the report itself: the
-# submission, if one was queued, was withdrawn for it)
 type Fate is Data:
   Queued{}
   Withdrawn{}
   Placed{}
   Read{}
 
-# one submission of the report: its id (1, 2, ...) and fate
 type Sub is Data:
   Sub{id: Nat, fate: Fate}
 
-# watching the child, owing report k under id n, or ended
 type Ph is Data:
   Watching{w: W}
   Owing{k: Report, n: Nat}
   Ended{}
 
-# ph: the task's phase; cut: the task's abort mark (Some{delete}); open:
-# the parent is open; inbox: the parent's submissions of the report,
-# newest first
 type St is Data:
   St{ph: Ph, cut: Maybe<&2, Bool>, open: Bool, inbox: List<&2, Sub>}
 
@@ -251,7 +182,6 @@ def St.inbox(s: St) -> List<&2, Sub>:
     case St{ph, c, o, i}:
       i
 
-# the id the task's report goes under (0 when it owes none)
 def St.owed(s: St) -> Nat:
   match s:
     case St{ph, c, o, i}:
@@ -272,13 +202,6 @@ def Ph.owing(ph: Ph) -> Bool:
     case Ended{}:
       False{}
 
-# The parent's inbox
-# ------------------
-# What the parent does to its queued submissions: its run places one (m),
-# it withdraws one (m), or an abort or a close withdraws them all. A
-# settled submission stays as it settled: a withdrawal that loses the race
-# to a placement leaves it placed.
-
 type Act is Data:
   Place{m: Nat}
   Pull{m: Nat}
@@ -291,7 +214,6 @@ def Act.hit(hit: Bool, f: Fate) -> Fate:
     case False{}:
       Queued{}
 
-# the act on the queued submission with id i
 def Act.queued(a: Act, +i: Nat) -> Fate:
   match a:
     case Place{m}:
@@ -328,8 +250,6 @@ def fate.here(same: Bool, f: Fate) -> Maybe<&2, Fate>:
     case False{}:
       None{}
 
-# the fate of the submission with id n, if the parent has one (the Rust
-# harness finds a submission by its request id)
 def fate(inbox: List<&2, Sub>, +n: Nat) -> Maybe<&2, Fate>:
   match inbox:
     case Nil{}:
@@ -339,10 +259,6 @@ def fate(inbox: List<&2, Sub>, +n: Nat) -> Maybe<&2, Fate>:
         case Sub{+i, f}:
           Maybe.or(&2, Fate, fate.here(Nat.is_eq(i, n), f), fate(rest, n))
 
-# The one report rule, on the fate of submission n of report k: none yet,
-# submit it (a closing parent admits none: the task waits); queued, wait;
-# withdrawn, owe the report under n + 1 (the Rust report phase commits the
-# next id, and its next invocation submits it); placed or read, end.
 def owe.new(open: Bool, k: Report, +n: Nat, inbox: List<&2, Sub>) -> St:
   match open:
     case True{}:
@@ -365,15 +281,6 @@ def owe(f: Maybe<&2, Fate>, k: Report, +n: Nat, open: Bool, inbox: List<&2, Sub>
         case Read{}:
           St{Ended{}, None{}, open, inbox}
 
-# The parent's read of the report
-# -------------------------------
-# The read reaches the report the task owes under n: its submission n,
-# queued or withdrawn, is read (the read withdraws a queued one); one
-# placed stays placed (the read lost the race to the placement); with no
-# submission n yet, a read one stands for it. A watched child has no
-# report yet (the parent reads only a settled child) and an ended task has
-# none left: the read changes nothing.
-
 def Fate.read(f: Fate) -> Fate:
   match f:
     case Queued{}:
@@ -394,7 +301,6 @@ def read.at(same: Bool, +n: Nat, s: Sub, rest: List<&2, Sub>) -> List<&2, Sub>:
     case False{}:
       Sub{n, Read{}} <> s <> rest
 
-# the inbox after the parent read report n (the newest submission first)
 def read.sub(inbox: List<&2, Sub>, +n: Nat) -> List<&2, Sub>:
   match inbox:
     case Nil{}:
@@ -413,10 +319,6 @@ def read(ph: Ph, +inbox: List<&2, Sub>) -> List<&2, Sub>:
     case Ended{}:
       inbox
 
-# The abort submits nothing: an owed report (a delete owes a cancelled
-# one) goes on to a new task in the report phase under the same ids,
-# which the abort does not reach; the model keeps it as this task, its
-# mark cleared. A plain cancel of a watched child owes nothing.
 def cut.ph(ph: Ph, del: Bool) -> Ph:
   match ph:
     case Watching{w}:
@@ -430,7 +332,6 @@ def cut.ph(ph: Ph, del: Bool) -> Ph:
     case Ended{}:
       Ended{}
 
-# the watch phase's next phase
 def watched(x: Next) -> Ph:
   match x:
     case Watch{w}:
@@ -440,7 +341,6 @@ def watched(x: Next) -> Ph:
     case Quiet{}:
       Ended{}
 
-# the task's step with no abort mark
 def task.run(+cfg: Cfg, ph: Ph, open: Bool, +inbox: List<&2, Sub>, +dt: Nat, o: Obs) -> St:
   match ph:
     case Watching{w}:
@@ -450,8 +350,6 @@ def task.run(+cfg: Cfg, ph: Ph, open: Bool, +inbox: List<&2, Sub>, +dt: Nat, o: 
     case Ended{}:
       St{Ended{}, None{}, open, inbox}
 
-# the task's step: an abort mark runs the abort; a closing parent stops
-# only its submissions
 def task(+cfg: Cfg, ph: Ph, cut: Maybe<&2, Bool>, open: Bool, +inbox: List<&2, Sub>, +dt: Nat, o: Obs) -> St:
   match cut:
     case None{}:
@@ -459,8 +357,6 @@ def task(+cfg: Cfg, ph: Ph, cut: Maybe<&2, Bool>, open: Bool, +inbox: List<&2, S
     case Some{del}:
       St{cut.ph(ph, del), None{}, open, inbox}
 
-# the abort mark after a cancel (del false) or a delete: a delete stays
-# (the Rust abort reads the row's deletion when it runs)
 def mark(cut: Maybe<&2, Bool>, del: Bool) -> Maybe<&2, Bool>:
   match cut:
     case None{}:
@@ -468,9 +364,6 @@ def mark(cut: Maybe<&2, Bool>, del: Bool) -> Maybe<&2, Bool>:
     case Some{d}:
       Some{Bool.or(d, del)}
 
-# the parent's events, and the task's next step (a poll that reads o in
-# the watch phase); Collect: the parent read the settled child's outcome
-# itself (`rlm.collect`, `rlm.answer`)
 type Ev is Data:
   Poll{dt: Nat, o: Obs}
   Deliver{m: Nat}
@@ -508,9 +401,6 @@ def run(evs: List<&2, Ev>, +cfg: Cfg, s: St) -> St:
       s
     case e <> t:
       run(t, cfg, step(cfg, s, e))
-
-# What the laws count
-# -------------------
 
 def Fate.placed(f: Fate) -> Nat:
   match f:
@@ -556,7 +446,6 @@ def Fate.read_n(f: Fate) -> Nat:
     case Read{}:
       1n
 
-# the report's entries in the parent's transcript: its placed submissions
 def placed(inbox: List<&2, Sub>) -> Nat:
   match inbox:
     case Nil{}:
@@ -566,7 +455,6 @@ def placed(inbox: List<&2, Sub>) -> Nat:
         case Sub{i, f}:
           Nat.add(Fate.placed(f), placed(rest))
 
-# the submissions that are queued or placed
 def live(inbox: List<&2, Sub>) -> Nat:
   match inbox:
     case Nil{}:
@@ -576,8 +464,6 @@ def live(inbox: List<&2, Sub>) -> Nat:
         case Sub{i, f}:
           Nat.add(Fate.live(f), live(rest))
 
-# the submissions still queued: each wakes the parent when its run places
-# it
 def queued(inbox: List<&2, Sub>) -> Nat:
   match inbox:
     case Nil{}:
@@ -587,7 +473,6 @@ def queued(inbox: List<&2, Sub>) -> Nat:
         case Sub{i, f}:
           Nat.add(Fate.queued(f), queued(rest))
 
-# the reads of the report by the parent
 def reads(inbox: List<&2, Sub>) -> Nat:
   match inbox:
     case Nil{}:
@@ -606,8 +491,6 @@ def St.queued(s: St) -> Nat:
 def St.read(s: St) -> Nat:
   reads(St.inbox(s))
 
-# the times the report reached the parent: placed in its transcript, or
-# read by the parent itself
 def St.reached(+s: St) -> Nat:
   Nat.add(St.placed(s), St.read(s))
 
@@ -630,7 +513,6 @@ def Ev.cut(e: Ev) -> Nat:
     case Collect{}:
       0n
 
-# the parent's withdrawals: aborts, closes, withdrawals of one input
 def cuts(evs: List<&2, Ev>) -> Nat:
   match evs:
     case Nil{}:
@@ -638,7 +520,6 @@ def cuts(evs: List<&2, Ev>) -> Nat:
     case e <> t:
       Nat.add(cuts(t), Ev.cut(e))
 
-# failed polls that took 1 + d ms each
 def misses(ds: List<&2, Nat>) -> List<&2, Hush>:
   match ds:
     case Nil{}:
@@ -646,7 +527,6 @@ def misses(ds: List<&2, Nat>) -> List<&2, Hush>:
     case d <> t:
       Miss{d} <> misses(t)
 
-# the clock is at most full
 def within(+cfg: Cfg, x: Next) -> Bool:
   match x:
     case Watch{+w}:
@@ -656,21 +536,10 @@ def within(+cfg: Cfg, x: Next) -> Bool:
     case Quiet{}:
       True{}
 
-# The task's decisions
-# --------------------
-# The Rust task runs these as the compiled Bend core: the verdict on one
-# poll of the watch phase (`verdict`), the report phase's move on the
-# fate of its submission (`owe.next`) and the abort (`cut.ph`).
-
-# where a settled child's outcome goes: a report in the parent's inbox,
-# or nowhere (a silent task only settles the child's row)
 type Mode is Data:
   Inbox{}
   Silent{}
 
-# what the task does after one poll: watch on with clock w, report k to
-# the parent, or end with no report (why: the report a silent task does
-# not send; None when the child already replied to its parent)
 type Call is Data:
   Watches{w: W}
   Reports{k: Report}
@@ -692,8 +561,6 @@ def call.of(x: Next, m: Mode) -> Call:
     case Quiet{}:
       Settles{None{}}
 
-# the task's call on one poll that read o and took e ms since the last,
-# in mode m
 def verdict(+cfg: Cfg, +w: W, +e: Nat, o: Obs, m: Mode) -> Call:
   call.of(look(cfg, w, e, o), m)
 
@@ -706,7 +573,6 @@ def Call.reports(c: Call) -> Bool:
     case Settles{why}:
       False{}
 
-# the report phase's move on the fate of submission n of its report
 type Move is Data:
   Submit{n: Nat}
   Await{}
@@ -724,8 +590,6 @@ def owe.next.fate(x: Fate, +n: Nat) -> Move:
     case Read{}:
       Delivered{}
 
-# none yet: submit it under n; queued: wait; withdrawn: owe it under
-# n + 1; placed or read: end
 def owe.next(f: Maybe<&2, Fate>, +n: Nat) -> Move:
   match f:
     case None{}:
@@ -733,8 +597,6 @@ def owe.next(f: Maybe<&2, Fate>, +n: Nat) -> Move:
     case Some{x}:
       owe.next.fate(x, n)
 
-# the task after move mv of report k owed under n (a closing parent's
-# inbox admits no submission)
 def owe.do(mv: Move, k: Report, +n: Nat, open: Bool, inbox: List<&2, Sub>) -> St:
   match mv:
     case Submit{m}:

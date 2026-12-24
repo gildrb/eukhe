@@ -14,24 +14,16 @@ use crate::durable::entries::input_entry;
 use crate::durable::main_conversation::main_conversation_id;
 use crate::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
 
-/// How a run left `running`, as the executor reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum RunEnd {
-  /// Every state settled without an error.
   Done,
-  /// A state errored (its failure policy ended the run, or the run
-  /// finished with errored states).
   Failed,
-  /// A limit, or a stop from the factory view, ended the run.
   Stopped,
-  /// An `escalate` failure paused the run: the agent resumes or stops it.
   Paused,
 }
 
 impl RunEnd {
-  /// The report header's status: a paused run reports the failure that
-  /// paused it.
   fn status(self) -> CellStatus {
     match self {
       Self::Done => CellStatus::Ok,
@@ -41,14 +33,11 @@ impl RunEnd {
   }
 }
 
-/// One `factory.report` payload.
 #[derive(Debug, Deserialize)]
 struct FactoryReport {
   run_id: String,
-  /// The milestone's ledger seq within the run.
   seq: u64,
   state: RunEnd,
-  /// The report body: the run's outcome and its states by status.
   report: String,
 }
 
@@ -64,9 +53,6 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
     .register("factory.report", handler);
 }
 
-/// Admit the report into the conversation of the cell that sent it, else
-/// the session's main conversation (a run's control loop outlives the cell
-/// that started it). A closing session admits none.
 async fn deliver(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
   let report: FactoryReport = serde_json::from_value(call.data)
     .map_err(|error| anyhow::anyhow!("factory.report: {error}"))?;

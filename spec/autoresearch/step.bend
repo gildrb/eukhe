@@ -1,25 +1,9 @@
-# autoresearch (spec): one event on autoresearch's state, restated from
-# the requirements (R1-R10, R13-R15) with the refusal texts of
-# bend/autoresearch/step.bend, which are part of the contract. Each event
-# is a transition: what it needs (the first unmet need, in the order
-# written below, answers its refusal; a refusal keeps the state), else
-# the state it leaves, the effect the host runs and whether the segment
-# reached its cap. The METRIC parser (~parse), the order of metrics
-# (~cmp) and the printer of a metric (~show) are parameters: the laws
-# pass the shipped ones, which metric_line_reads / metric_line_sound,
-# metric_order_exact, metric_print_round_trip and metric_show_spec (the
-# printer is spec/autoresearch/metric_line.bend's value_text for every
-# decimal) pin on their own. A spec: the shipped code never calls it.
-
 import Base
 import ../../bend/autoresearch/dec.bend as D
 import ../../bend/autoresearch/line.bend as L
 import ../../bend/autoresearch/state.bend as S
 import ./metric_line.bend as SL
 import ./segment.bend as SG
-
-# Refusals
-# --------
 
 def count(rs: List<&2, S.Row>) -> Nat:
   match rs:
@@ -35,7 +19,6 @@ def pend_count(pend: Maybe<&2, S.Pend>) -> Nat:
     case Some{p}:
       1n
 
-# the id of the next run: one more than the runs started so far
 def next_id(runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> Nat:
   1n+Nat.add(count(runs), pend_count(pend))
 
@@ -68,7 +51,6 @@ def kv_drop.at(hit: Bool, k: String, v: D.Dec, later: List<&2, L.Kv>) -> List<&2
     case False{}:
       L.Kv{k, v} <> later
 
-# the run's metrics other than x
 def kv_drop(kvs: List<&2, L.Kv>, +x: String) -> List<&2, L.Kv>:
   match kvs:
     case Nil{}:
@@ -83,7 +65,6 @@ def kv_value.at(hit: Bool, v: D.Dec, later: Maybe<&2, D.Dec>) -> Maybe<&2, D.Dec
     case False{}:
       later
 
-# the value the run printed for name x (R2 keeps one per name)
 def kv_value(kvs: List<&2, L.Kv>, +x: String) -> Maybe<&2, D.Dec>:
   match kvs:
     case Nil{}:
@@ -91,15 +72,11 @@ def kv_value(kvs: List<&2, L.Kv>, +x: String) -> Maybe<&2, D.Dec>:
     case L.Kv{+k, v} <> t:
       kv_value.at(String.eq(k, x), v, kv_value(t, x))
 
-# the row the pending run p becomes in segment seg, under primary metric
-# m: its id, status and description; its primary metric apart from the
-# others; whether it passed and finished; not flagged
 def row_of(+m: String, seg: Nat, p: S.Pend, st: Maybe<&2, S.Status>, desc: String) -> S.Row:
   match p:
     case S.Pend{id, +kvs, +fin}:
       S.Row{id, seg, st, kv_value(kvs, m), kv_drop(kvs, m), fin_passed(fin), fin_done(fin), False{}, desc}
 
-# R1, R7: the pending run, if any, ends abandoned: a row with no status
 def gone(+m: String, seg: Nat, pend: Maybe<&2, S.Pend>) -> List<&2, S.Row>:
   match pend:
     case None{}:
@@ -113,8 +90,6 @@ def not_next(n: Nat) -> String:
 def took(s: S.St) -> S.Res:
   S.Took{s, S.Nothing{}, False{}}
 
-# run n starts, the only pending one, with no metrics; the pending run
-# before it, if any, ends abandoned
 def start(ok: Bool, +n: Nat, +c: S.Cfg, +seg: Nat, mode: S.Mode, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   match ok:
     case False{}:
@@ -135,7 +110,6 @@ def begin(s: S.St, +run: Nat) -> S.Res:
 def idle() -> String:
   "autoresearch: no run is in progress"
 
-# a running run ends: it passed when it exits 0 (not negative) in time
 def ended(s: S.St, neg: Bool, code: Nat, timeout: Bool) -> S.Res:
   match s:
     case S.St{cfg, seg, mode, runs, pend}:
@@ -166,13 +140,11 @@ def has_status(st: Maybe<&2, S.Status>) -> Bool:
     case Some{k}:
       True{}
 
-# r is the logged run n (abandoned runs are not logged)
 def logged_as(r: S.Row, +n: Nat) -> Bool:
   match r:
     case S.Row{id, sg, st, m, ms, ps, fn, fl, desc}:
       Bool.and(Nat.is_eq(id, n), has_status(st))
 
-# some run of rs is the logged run n
 def has_logged(rs: List<&2, S.Row>, +n: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -192,8 +164,6 @@ def mark.at(hit: Bool, r: S.Row, t: List<&2, S.Row>, later: List<&2, S.Row>) -> 
     case False{}:
       r <> later
 
-# R8: the first row that is the logged run n, flagged; the others as
-# they are
 def mark(rs: List<&2, S.Row>, +n: Nat) -> List<&2, S.Row>:
   match rs:
     case Nil{}:
@@ -204,7 +174,6 @@ def mark(rs: List<&2, S.Row>, +n: Nat) -> List<&2, S.Row>:
 def no_reason() -> String:
   "autoresearch.flag: a flag needs a reason"
 
-# a flag needs a reason and a logged run n; it flags that run only
 def flag.why(ok: Bool, s: S.St, +n: Nat) -> S.Res:
   match ok:
     case False{}:
@@ -217,7 +186,6 @@ def flag.why(ok: Bool, s: S.St, +n: Nat) -> S.Res:
 def flag(s: S.St, +n: Nat, reason: String) -> S.Res:
   flag.why(SL.nonempty(reason), s, n)
 
-# a cap, if any, of at least 1 run
 def cap_ok(m: Maybe<&2, Nat>) -> Bool:
   match m:
     case None{}:
@@ -248,12 +216,9 @@ def cfg_dir(c: S.Cfg) -> S.Dir:
 def no_harness() -> String:
   "autoresearch.init: build the benchmark harness first (a script that exits 0 and prints METRIC <name>=<value>), run it once, then call autoresearch.init() again"
 
-# an accepted init: configuration c, segment seg2, mode On, the pending
-# run abandoned under the old metric m and segment seg
 def opened(c: S.Cfg, seg2: Nat, +m: String, +seg: Nat, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   took(S.St{Some{c}, seg2, S.On{}, List.append(&2, S.Row, runs, gone(m, seg, pend)), None{}})
 
-# a first init or a new segment: it needs the harness
 def init.fresh(harness: Bool, c: S.Cfg, seg2: Nat, +m: String, +seg: Nat, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   match harness:
     case False{}:
@@ -264,7 +229,6 @@ def init.fresh(harness: Bool, c: S.Cfg, seg2: Nat, +m: String, +seg: Nat, runs: 
 def new_kind() -> String:
   "autoresearch.init: a new metric or direction needs new_segment=True: the runs so far measure something else"
 
-# the same segment: the metric and direction must stay
 def init.same(kind: Bool, c: S.Cfg, +m: String, +seg: Nat, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   match kind:
     case False{}:
@@ -294,7 +258,6 @@ def init.after(old: Maybe<&2, S.Cfg>, +c: S.Cfg, fresh: Bool, harness: Bool, +se
         case False{}:
           init.same(Bool.and(String.eq(cfg_metric(o), cfg_metric(c)), same_dir(cfg_dir(o), cfg_dir(c))), c, cfg_metric(o), seg, runs, pend)
 
-# the configuration first: a METRIC name, then a cap of at least 1
 def init.checked(name: Bool, cap: Bool, old: Maybe<&2, S.Cfg>, c: S.Cfg, fresh: Bool, harness: Bool, seg: Nat, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   match name:
     case False{}:
@@ -306,7 +269,6 @@ def init.checked(name: Bool, cap: Bool, old: Maybe<&2, S.Cfg>, c: S.Cfg, fresh: 
         case True{}:
           init.after(old, c, fresh, harness, seg, runs, pend)
 
-# a name a METRIC line can carry: one or more of A-Z a-z 0-9 _ . -
 def name_ok(+n: String) -> Bool:
   Bool.and(SL.nonempty(n), SL.all_name(n))
 
@@ -328,7 +290,6 @@ def at_cap.max(m: Maybe<&2, Nat>, +n: Nat) -> Bool:
     case Some{k}:
       Nat.is_le(k, n)
 
-# the segment logged n runs and the configuration caps it at n or fewer
 def at_cap(c: Maybe<&2, S.Cfg>, +n: Nat) -> Bool:
   match c:
     case None{}:
@@ -343,13 +304,9 @@ def mode_after(stop: Bool, mode: S.Mode) -> S.Mode:
     case False{}:
       mode
 
-# the run logged: its row appended (status st, the parsed metric), no
-# run pending, the effect; once the segment's logged runs (flagged ones
-# too) reach the cap the step stops and the mode is Off
 def logged.with(+stop: Bool, cfg: Maybe<&2, S.Cfg>, seg: Nat, mode: S.Mode, runs2: List<&2, S.Row>, eff: S.Eff) -> S.Res:
   S.Took{S.St{cfg, seg, mode_after(stop, mode), runs2, None{}}, eff, stop}
 
-# the primary metric's name; none before the first init
 def primary(c: Maybe<&2, S.Cfg>) -> String:
   match c:
     case None{}:
@@ -364,8 +321,6 @@ def logged(+cfg: Maybe<&2, S.Cfg>, +seg: Nat, mode: S.Mode, runs: List<&2, S.Row
 def unjustified() -> String:
   "autoresearch.log: the run changed files outside the scope; a keep needs a justification"
 
-# a keep that beats the segment: a run that left the scope needs a
-# justification
 def keep.scope(ok: Bool, +cfg: Maybe<&2, S.Cfg>, +seg: Nat, mode: S.Mode, runs: List<&2, S.Row>, p: S.Pend, desc: String) -> S.Res:
   match ok:
     case False{}:
@@ -380,8 +335,6 @@ def last_kept.or(k: Maybe<&2, D.Dec>, later: Maybe<&2, D.Dec>) -> Maybe<&2, D.De
     case Some{x}:
       Some{x}
 
-# the newest kept metric of the segment that is not flagged (each keep
-# beats every one before it: the best, which a refused keep names)
 def last_kept(rs: List<&2, S.Row>, +seg: Nat) -> Maybe<&2, D.Dec>:
   match rs:
     case Nil{}:
@@ -413,8 +366,6 @@ def why_given(w: Maybe<&2, String>) -> Bool:
     case Some{t}:
       SL.nonempty(t)
 
-# R5, R14: strictly better than every kept run of the segment that is
-# not flagged (none kept: the baseline)
 def keep.better(~show: D.Dec -> String, ok: Bool, +x: D.Dec, +dir: S.Dir, why: Maybe<&2, String>, devs: Nat, +cfg: Maybe<&2, S.Cfg>, +seg: Nat, mode: S.Mode, +runs: List<&2, S.Row>, p: S.Pend, desc: String) -> S.Res:
   match ok:
     case False{}:
@@ -425,7 +376,6 @@ def keep.better(~show: D.Dec -> String, ok: Bool, +x: D.Dec, +dir: S.Dir, why: M
 def no_metric(n: String) -> String:
   String.append("autoresearch.log: the run printed no METRIC ", String.append(n, "=<value> line, so it cannot be kept; fix the harness, or log discard"))
 
-# R5: the run printed the primary metric
 def keep.metric(~cmp: D.Dec -> D.Dec -> Cmp, ~show: D.Dec -> String, m: Maybe<&2, D.Dec>, +c: S.Cfg, why: Maybe<&2, String>, devs: Nat, +seg: Nat, mode: S.Mode, +runs: List<&2, S.Row>, p: S.Pend, desc: String) -> S.Res:
   match m:
     case None{}:
@@ -433,7 +383,6 @@ def keep.metric(~cmp: D.Dec -> D.Dec -> Cmp, ~show: D.Dec -> String, m: Maybe<&2
     case Some{+x}:
       keep.better(~show, SG.all_beaten(~cmp, cfg_dir(c), x, runs, seg), x, cfg_dir(c), why, devs, Some{c}, seg, mode, runs, p, desc)
 
-# R5: a run that passed, of an experiment
 def keep(~cmp: D.Dec -> D.Dec -> Cmp, ~show: D.Dec -> String, passed: Bool, cfg: Maybe<&2, S.Cfg>, why: Maybe<&2, String>, devs: Nat, +seg: Nat, mode: S.Mode, +runs: List<&2, S.Row>, id: Nat, +kvs: List<&2, L.Kv>, desc: String) -> S.Res:
   match passed:
     case False{}:
@@ -448,7 +397,6 @@ def keep(~cmp: D.Dec -> D.Dec -> Cmp, ~show: D.Dec -> String, passed: Bool, cfg:
 def passed_crash() -> String:
   "autoresearch.log: the run passed; log keep, discard or checks_failed"
 
-# R6: what each status needs of a finished run
 def log.of(~cmp: D.Dec -> D.Dec -> Cmp, ~show: D.Dec -> String, st: S.Status, +passed: Bool, desc: String, why: Maybe<&2, String>, devs: Nat, +cfg: Maybe<&2, S.Cfg>, +seg: Nat, mode: S.Mode, +runs: List<&2, S.Row>, +id: Nat, +kvs: List<&2, L.Kv>) -> S.Res:
   match st:
     case S.Keep{}:
@@ -474,7 +422,6 @@ def nothing_to_log() -> String:
 def still_running() -> String:
   "autoresearch.log: the run has not finished"
 
-# R4: a log needs a pending run that finished
 def log(~cmp: D.Dec -> D.Dec -> Cmp, ~show: D.Dec -> String, s: S.St, st: S.Status, desc: String, why: Maybe<&2, String>, devs: Nat) -> S.Res:
   match s:
     case S.St{cfg, seg, mode, runs, pend}:
@@ -495,8 +442,6 @@ def kv_set.at(hit: Bool, k: String, v: D.Dec, t: List<&2, L.Kv>, n: String, d: D
     case False{}:
       L.Kv{k, v} <> later
 
-# R2: name n now worth d (the last value wins): its entry replaced where
-# it stands, or a new entry at the end
 def kv_set(kvs: List<&2, L.Kv>, +n: String, +d: D.Dec) -> List<&2, L.Kv>:
   match kvs:
     case Nil{}:
@@ -511,7 +456,6 @@ def output.kv(m: Maybe<&2, L.Kv>, kvs: List<&2, L.Kv>) -> List<&2, L.Kv>:
     case Some{L.Kv{n, d}}:
       kv_set(kvs, n, d)
 
-# a line of a running run's output: a METRIC line sets that metric
 def output(~parse: String -> Maybe<&2, L.Kv>, s: S.St, text: String) -> S.Res:
   match s:
     case S.St{cfg, seg, mode, runs, pend}:
@@ -530,7 +474,6 @@ def set_mode(s: S.St, m: S.Mode) -> S.Res:
     case S.St{cfg, seg, mode, runs, pend}:
       took(S.St{cfg, seg, m, runs, pend})
 
-# one event on state s
 def step(~cmp: D.Dec -> D.Dec -> Cmp, ~parse: String -> Maybe<&2, L.Kv>, ~show: D.Dec -> String, s: S.St, e: S.Ev) -> S.Res:
   match e:
     case S.Init{c, fresh, harness}:

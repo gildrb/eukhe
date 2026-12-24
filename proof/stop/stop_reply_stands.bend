@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_reply_stands
-#
-# PROOF: the closed claims compute.
-
 import Base
 import ../../bend/stop.bend as S
 import ../../bend/ffi_stop.bend as FS

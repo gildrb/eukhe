@@ -1,9 +1,3 @@
-# eukhe: lemmas of the doc_commit entry proofs: the list of Met (check)
-#
-# A spelled list of Met reads back (dcw.mets.rt) and a decoded one is
-# spelled with a count that fits (dcw.mets.list): item by item with
-# wire_bool_exact, the count with wire_nat_exact and wire_nat_decoded_fits.
-
 import Base
 import ../../../bend/doc_commit.bend as Cm
 import ../../../bend/ffi_doc_commit.bend as FCm
@@ -14,10 +8,6 @@ import ../../../laws/wire.bend as Wire
 import ../base.bend as LA
 import ../../base/wire_dec.bend as LE
 
-# One item
-# --------
-
-# a spelled Met reads back
 def dcw.mets.item_rt(x: Cm.Met, +rest: String) -> {FCm.get_met(DocCommit.sp_w_met(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Cm.Met>}:
   match x:
     case Cm.Met{c, t}:
@@ -53,14 +43,9 @@ def dcw.met.changed(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.D
     case Wr.Bad{}:
       Unit{}
 
-# a Met decoded is spelled
 def dcw.mets.item(+s: String) -> dcw.mets.IP(s, FCm.get_met(s)):
   dcw.met.changed(s, Wr.get_bool(s), {==})
 
-# The spelling
-# ------------
-
-# the spec's items of xs, then rest
 def dcw.mets.items(xs: List<&2, Cm.Met>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -77,16 +62,11 @@ def dcw.mets.put_go(xs: List<&2, Cm.Met>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Cm.Met, ~DocCommit.sp_w_met, t, rest), (List.length(&2, Cm.Met, t), dcw.mets.items(t, rest)), dcw.mets.put_go(t, rest)) : {Wr.put_list.step(~Cm.Met, ~DocCommit.sp_w_met, x, _) == (1n+List.length(&2, Cm.Met, t), DocCommit.sp_w_met(x, dcw.mets.items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def dcw.mets.put(+xs: List<&2, Cm.Met>, -rest: String) ->
   {Wr.put_list(~Cm.Met, ~DocCommit.sp_w_met, xs, rest) == Wr.put_nat(List.length(&2, Cm.Met, xs), dcw.mets.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Cm.Met, ~DocCommit.sp_w_met, xs, rest), (List.length(&2, Cm.Met, xs), dcw.mets.items(xs, rest)), dcw.mets.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Cm.Met, xs), dcw.mets.items(xs, rest)) : String}
   {==}
 
-# Round trip
-# ----------
-
-# the item loop reads back x then t
 def dcw.mets.go_rt(+t: List<&2, Cm.Met>, +x: Cm.Met, +rest: String) ->
   {Wr.get_list.go(~Cm.Met, ~FCm.get_met, List.length(&2, Cm.Met, t), FCm.get_met(DocCommit.sp_w_met(x, dcw.mets.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cm.Met>>}:
   match t:
@@ -99,7 +79,6 @@ def dcw.mets.go_rt(+t: List<&2, Cm.Met>, +x: Cm.Met, +rest: String) ->
       %Equal.sym(Wr.Dec<List<&2, Cm.Met>>, Wr.get_list.go(~Cm.Met, ~FCm.get_met, List.length(&2, Cm.Met, u), FCm.get_met(r2)), Wr.Got{y <> u, rest}, dcw.mets.go_rt(u, y, rest)) : {Wr.get_list.cons(Cm.Met, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Cm.Met>>}
       {==}
 
-# a spelled list whose count fits reads back, and the rest is untouched
 def dcw.mets.rt(xs: List<&2, Cm.Met>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Cm.Met, xs)) == True{} : Bool}) ->
   {Wr.get_list(~Cm.Met, ~FCm.get_met, Wr.put_list(~Cm.Met, ~DocCommit.sp_w_met, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Cm.Met>>}:
   match xs:
@@ -112,15 +91,10 @@ def dcw.mets.rt(xs: List<&2, Cm.Met>, +rest: String, hn: {LawsBase.wire_fits(Lis
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Cm.Met, x <> t), items)), Wr.Got{List.length(&2, Cm.Met, x <> t), items}, Wire.wire_nat_round_trip(List.length(&2, Cm.Met, x <> t), items, hn)) : {Wr.get_list.start(~Cm.Met, ~FCm.get_met, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cm.Met>>}
       dcw.mets.go_rt(t, x, rest)
 
-# the round trip, turned around
 def dcw.mets.back(+xs: List<&2, Cm.Met>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Cm.Met, xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Cm.Met, ~FCm.get_met, Wr.put_list(~Cm.Met, ~DocCommit.sp_w_met, xs, rest)) : Wr.Dec<List<&2, Cm.Met>>}:
   Equal.sym(Wr.Dec<List<&2, Cm.Met>>, Wr.get_list(~Cm.Met, ~FCm.get_met, Wr.put_list(~Cm.Met, ~DocCommit.sp_w_met, xs, rest)), Wr.Got{xs, rest}, dcw.mets.rt(xs, rest, hn))
 
-# Exactness
-# ---------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def dcw.mets.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cm.Met>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -139,7 +113,6 @@ def dcw.mets.step(-s: String, +x: Cm.Met, +s3: String, -k: Nat, ex: {s == DocCom
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled items
 def dcw.mets.loop(m: Nat, cur: Wr.Dec<Cm.Met>, +s: String, pc: dcw.mets.IP(s, cur)) ->
   dcw.mets.PL(s, m, Wr.get_list.go(~Cm.Met, ~FCm.get_met, m, cur)):
   match m cur:
@@ -153,7 +126,6 @@ def dcw.mets.loop(m: Nat, cur: Wr.Dec<Cm.Met>, +s: String, pc: dcw.mets.IP(s, cu
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def dcw.mets.LS(s: String, d: Wr.Dec<List<&2, Cm.Met>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -203,6 +175,5 @@ def dcw.mets.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a list decoded is spelled, and what it holds fits the wire
 def dcw.mets.list(+s: String) -> dcw.mets.LS(s, Wr.get_list(~Cm.Met, ~FCm.get_met, s)):
   dcw.mets.top(s, Wr.get_nat(s), {==})

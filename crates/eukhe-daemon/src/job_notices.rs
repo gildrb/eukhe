@@ -21,48 +21,33 @@ use crate::worker::{
   lock_core, submit_input, InputRequest, RunAdmission, SessionCore, SessionSlot, Worker,
 };
 
-/// The kernel read a finished command's result before its notice
-/// delivered (the `bash.consumed` host request): the queued notice is
-/// stale and must withdraw (TS `_withdrawAsyncBashCompletionNotice`).
 #[derive(Debug, Clone, Copy)]
 struct BashConsumedNotice<'a> {
   pid: u32,
   command: &'a str,
 }
 
-/// One admitted bash notice a later `bash.consumed` may still withdraw.
 struct PendingNotice {
   request_id: String,
   pid: u32,
   command: String,
 }
 
-/// Where one session's settle notices are admitted.
 #[derive(Clone)]
 enum WakeTarget {
-  /// A daemon worker's hosted session, admitted through its run gate;
-  /// a closed or closing session refuses notices silently.
   Worker {
     session: SessionSlot,
     core: Arc<Mutex<SessionCore>>,
   },
-  /// A headless (print/json/RPC) session of this process, bound once it
-  /// opened ([`HeadlessWakes::bind`]); a dropped session refuses notices
-  /// silently.
   Headless(Arc<OnceLock<Weak<EukheSession>>>),
 }
 
-/// The settle notices being admitted right now, shared by every clone of
-/// one [`JobNotices`]: a job reads ended only after its notice entered
-/// this count, so a quiescence check that reads the running jobs, then
-/// this count, then the conversation's idleness never misses a wake.
 #[derive(Default)]
 struct InFlight {
   count: AtomicUsize,
   changed: Notify,
 }
 
-/// One notice being admitted; dropping it leaves the count.
 struct Admitting(Arc<InFlight>);
 
 impl Admitting {
@@ -79,9 +64,6 @@ impl Drop for Admitting {
   }
 }
 
-/// The job-settled seam of one durable session: where it admits, the bash
-/// notices admitted so far (process memory: the kernel that sends the
-/// withdrawals dies with the process), and the notices in flight.
 #[derive(Clone)]
 pub(crate) struct JobNotices {
   target: WakeTarget,
@@ -106,19 +88,14 @@ impl JobNotices {
     self.pending.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// The settle notices being admitted right now.
   pub(crate) fn in_flight(&self) -> usize {
     self.in_flight.count.load(Ordering::SeqCst)
   }
 
-  /// Resolves after the in-flight count next drops. Enable it before a
-  /// check so a drop racing the check still wakes the waiter.
   pub(crate) fn changed(&self) -> Notified<'_> {
     self.in_flight.changed.notified()
   }
 
-  /// The `job_settled` sink: the notice counts as in flight from the
-  /// call (before the job reads ended) until its admission is done.
   fn sink(&self) -> eukhe_core::durable::JobSettledSink {
     let notices = self.clone();
     Arc::new(move |settled: JobSettled, admission: NoticeAdmission| {
@@ -134,9 +111,6 @@ impl JobNotices {
     })
   }
 
-  /// Register the validated `bash.completed`/`bash.consumed` handlers
-  /// (TS `createAsyncBashCompletionHostHandler` /
-  /// `createAsyncBashConsumedHostHandler`).
   pub(crate) fn register(&self, handlers: &mut HostRequestHandlers) {
     let completion = self.clone();
     handlers.register(
@@ -145,7 +119,6 @@ impl JobNotices {
         let notices = completion.clone();
         async move {
           let settled = validate_completion(&payload.data)?;
-          // The kernel keeps the command active until this reply.
           let admitting = Admitting::start(&notices.in_flight);
           notices.deliver(settled).await?;
           drop(admitting);
@@ -167,14 +140,6 @@ impl JobNotices {
     );
   }
 
-  /// Admit one settled job (TS `bash.completed` ->
-  /// `_promptInjectedMessage(message, { streamingBehavior: "steer",
-  /// queueIfBusy: true, resumeIfIdle: true })`). A closed or closing
-  /// session refuses it silently, like TS `_disposed`. Whether the end
-  /// wakes is the compiled core's (`bend/ffi_job_notice.bend`): a
-  /// `bash()` command the agent itself stopped (`handle.kill()`) is
-  /// dropped, its end no news to the agent, so it neither wakes the
-  /// session nor steers its turn. A notice holds a result no call took.
   async fn deliver(&self, settled: JobSettled) -> anyhow::Result<()> {
     match job_notice::notice(stopper_of(&settled), false) {
       Notice::Drop => return Ok(()),
@@ -222,18 +187,11 @@ impl JobNotices {
         pid,
         command,
       }),
-      // A cell's or script's output rides its notice; no read
-      // withdraws it.
       JobSettled::Cell { .. } | JobSettled::Shell { .. } => {}
     }
     Ok(())
   }
 
-  /// Withdraw one queued notice (TS `bash.consumed` ->
-  /// `_withdrawAsyncBashCompletionNotice`): the kernel read the finished
-  /// command's result before the notice delivered. One read withdraws
-  /// one notice — the front-most still-queued one for this pid and
-  /// command (pids are reused across handles).
   async fn withdraw(&self, notice: BashConsumedNotice<'_>) -> anyhow::Result<()> {
     let (harness, main) = match &self.target {
       WakeTarget::Worker { session, .. } => {
@@ -256,14 +214,11 @@ impl JobNotices {
       .map(|pending| pending.request_id.clone())
       .collect();
     for request_id in candidates {
-      // A notice queued before inputs carried their row as their entry
-      // may still have its row queued as a separate `:row` write.
       let row_id = format!("{request_id}:row");
       let withdrawn = withdraw_queued(&harness, &main, |queued| {
         queued == request_id.as_str() || queued == row_id.as_str()
       })
       .await?;
-      // Withdrawn or already placed, the notice is settled either way.
       self
         .pending()
         .retain(|pending| pending.request_id != request_id);
@@ -279,12 +234,6 @@ impl JobNotices {
 }
 
 impl Worker {
-  /// Wire this worker's kernel host seams into a session it opens: the
-  /// scheduled-jobs cron wiring (`rlm_heartbeat.*`), the job-settled wake
-  /// (`bash.completed`/`bash.consumed` and the detached-cell sink), and
-  /// the agent messaging bridges (`agent_message.*`/`agent_observe.*`),
-  /// merged into the config's extra host handlers. Returns the session's
-  /// notices (their in-flight count is part of its quiescence).
   pub(crate) fn wire_session_host(&self, config: &mut SessionConfig) -> JobNotices {
     let storage_dir = match &config.storage {
       SessionStorage::Jsonl { dir, .. } => Some(dir.clone()),
@@ -306,12 +255,6 @@ impl Worker {
   }
 }
 
-/// The job-settled wake of one headless (print/json/RPC) session: the
-/// same notices a daemon worker admits (a settled detached cell or `bash`
-/// tool script, a finished background kernel `bash()` command), admitted
-/// straight into the session's main conversation, so an idle session
-/// wakes into the turn and a busy one takes the notice at its next
-/// boundary.
 #[derive(Clone)]
 pub struct HeadlessWakes {
   session: Arc<OnceLock<Weak<EukheSession>>>,
@@ -329,8 +272,6 @@ impl Default for HeadlessWakes {
 }
 
 impl HeadlessWakes {
-  /// Wire the wake into a session about to open: the `job_settled` sink
-  /// and the `bash.completed`/`bash.consumed` host handlers.
   pub fn wire(&self, config: &mut SessionConfig) {
     let handlers = config
       .extra_host_handlers
@@ -339,30 +280,20 @@ impl HeadlessWakes {
     config.job_settled = Some(self.notices.sink());
   }
 
-  /// Admit into `session` from now on (a notice before the bind, or
-  /// after the session dropped, is refused silently).
   pub fn bind(&self, session: &Arc<EukheSession>) {
-    // A second bind of the same wake keeps the first session: one
-    // wake belongs to one open.
     let _first_bind_wins = self.session.set(Arc::downgrade(session));
   }
 
-  /// The settle notices being admitted right now.
   #[must_use]
   pub fn in_flight(&self) -> usize {
     self.notices.in_flight()
   }
 
-  /// Resolves after the in-flight count next drops (see
-  /// [`HeadlessWakes::in_flight`]); enable it before a check.
   pub fn changed(&self) -> Notified<'_> {
     self.notices.changed()
   }
 }
 
-/// Who stopped a settled job, as the compiled core's notice reads it: a
-/// `bash()` command's `stopped_by`; a detached cell or a `bash` tool
-/// script carries no stopper.
 fn stopper_of(settled: &JobSettled) -> Option<Stopper> {
   match settled {
     JobSettled::Bash { stopped_by, .. } => stopped_by.map(|by| match by {
@@ -374,9 +305,6 @@ fn stopper_of(settled: &JobSettled) -> Option<Stopper> {
   }
 }
 
-/// TS `createAsyncBashCompletionHostHandler` validation: a positive
-/// integer pid, a non-empty string command, an integer exit code, and an
-/// optional `stoppedBy` naming who stopped the command.
 fn validate_completion(data: &Value) -> anyhow::Result<JobSettled> {
   let consumed = validate_consumed(data)?;
   let exit_code = data
@@ -399,9 +327,6 @@ fn validate_completion(data: &Value) -> anyhow::Result<JobSettled> {
   })
 }
 
-/// TS `createAsyncBashConsumedHostHandler` validation: a positive
-/// integer pid and a non-empty string command (pids are reused across
-/// handles, so the command disambiguates).
 fn validate_consumed(data: &Value) -> anyhow::Result<BashConsumedNotice<'_>> {
   let pid = data
     .get("pid")
@@ -443,9 +368,6 @@ mod tests {
     }
   }
 
-  /// A busy session queues the notice (a steer placed as its card); the
-  /// kernel's read withdraws exactly one queued notice, and a read for
-  /// another command withdraws nothing.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_queued_notice_is_withdrawn_by_its_read() {
     let (_dir, worker) =
@@ -484,8 +406,6 @@ mod tests {
     assert!(aborted.success, "{aborted:?}");
   }
 
-  /// An idle session wakes into the turn whose input is placed as the
-  /// `async_bash_completion` row.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn an_idle_session_wakes_on_the_notice() {
     let (_dir, worker) = created_worker(SESSION, json!(["woken"])).await;
@@ -508,9 +428,6 @@ mod tests {
     assert_eq!(answers.len(), 1);
   }
 
-  /// The drill's dev server, stopped by the agent's own `kill()` after
-  /// its final answer: an idle session stays idle, with no row; no turn
-  /// repeats the answer.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn an_agent_stopped_command_does_not_wake_an_idle_session() {
     let (_dir, worker) = created_worker(SESSION, json!(["repeated report"])).await;
@@ -538,8 +455,6 @@ mod tests {
     );
   }
 
-  /// A busy session gets nothing queued for the agent's own stop: no
-  /// steer into its turn.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn an_agent_stopped_command_never_steers_a_busy_turn() {
     let (_dir, worker) =
@@ -569,9 +484,6 @@ mod tests {
     assert!(aborted.success, "{aborted:?}");
   }
 
-  /// A command the user stopped from the bash view, or an interrupt
-  /// stopped, is news to the agent: each notice queues as a steer into
-  /// the busy turn (a natural end wakes too: the tests above).
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn an_externally_stopped_command_steers_a_busy_turn() {
     let (_dir, worker) =

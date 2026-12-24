@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW child_parent_settles_the_named
-# An id is the id it names (LAR.pcr.named); an abort and a close compute.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

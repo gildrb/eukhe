@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW infer_guard_ffi_open
-# The window reads back (LWire.pw6.nat) and nothing is left.
-
 import Base
 import ../../bend/infer_guard.bend as M
 import ../../bend/ffi_infer_guard.bend as FG

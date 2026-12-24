@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW failover_delay_capped
-# A switch is the fresh pick, which waits 0, or the return pick, which
-# waits at most max (LW.fw.split, LW.fw.fresh_of, LW.fw.back_of).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

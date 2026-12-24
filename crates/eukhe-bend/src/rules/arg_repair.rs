@@ -3,13 +3,8 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry};
 
-/// A string's text crosses the wire when it has at most this many chars; a
-/// longer string spells no boolean and no integer (its other readings
-/// still count).
 pub const SPELL_MAX: usize = 4096;
 
-/// A declared argument: its name, its `type` and its `items.type` (each
-/// `None` when absent or not a string).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prop<'a> {
   pub name: &'a str,
@@ -17,46 +12,32 @@ pub struct Prop<'a> {
   pub items: Option<&'a str>,
 }
 
-/// The tool's parameters: its declared arguments in order, and whether the
-/// schema is closed (`additionalProperties: false`).
 #[derive(Clone, Debug)]
 pub struct Schema<P> {
   pub props: P,
   pub closed: bool,
 }
 
-/// The dialect a tool declares: `(alias, canonical)` pairs it accepts and
-/// `(key, hint)` pairs it refuses, each in order.
 #[derive(Clone, Debug)]
 pub struct Dialect<A, R> {
   pub aliases: A,
   pub refused: R,
 }
 
-/// What a string's trimmed text opens with, and the container Rust's JSON
-/// reader (with repair) reads it as.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Container {
-  /// It opens with neither `{` nor `[`.
   #[default]
   Plain,
-  /// It opens with `{`; the object it reads as.
   Brace(Option<JsonObject>),
-  /// It opens with `[`; the array it reads as.
   Bracket(Option<Vec<JsonValue>>),
 }
 
-/// What the caller read in a string value's trimmed text (the default for
-/// any other value, which ignores it).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
-  /// The number its f64 reading is (`str::parse::<f64>`, finite).
   pub number: Option<JsonValue>,
   pub container: Container,
 }
 
-/// A sent argument: its key, the key with its JSON string encoding removed
-/// (`None`: the key is no JSON string), its value and the readings of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arg {
   pub key: String,
@@ -65,12 +46,12 @@ pub struct Arg {
   pub reading: Reading,
 }
 
-/// One applied repair.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Record {
-  /// A key read as another name (an alias, or a key in a JSON string).
-  Alias { from: String, to: String },
-  /// A value read as the value the schema declares.
+  Alias {
+    from: String,
+    to: String,
+  },
   Coercion {
     key: String,
     from: JsonValue,
@@ -78,16 +59,16 @@ pub enum Record {
   },
 }
 
-/// Why no repair makes the arguments valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-  /// A key of another dialect, with the hint that teaches this one; an
-  /// alias whose canonical name is refused names that name.
-  Refused { key: String, hint: String },
-  /// A key a closed schema does not declare, no alias of a declared one;
-  /// an alias whose canonical name it does not declare names that name.
-  Unknown { key: String, valid: Vec<String> },
-  /// Two keys read as one name: the name, the key sent first, this key.
+  Refused {
+    key: String,
+    hint: String,
+  },
+  Unknown {
+    key: String,
+    valid: Vec<String>,
+  },
   Ambiguous {
     canonical: String,
     first: String,
@@ -95,10 +76,8 @@ pub enum Refusal {
   },
 }
 
-/// The core's decision on a call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
-  /// The arguments in the tool's dialect, with one record per change.
   Repaired {
     arguments: JsonObject,
     records: Vec<Record>,
@@ -106,13 +85,7 @@ pub enum Verdict {
   Rejected(Refusal),
 }
 
-/// The arguments `args` in `dialect` of `schema`, decided by the compiled
-/// core.
-///
 /// # Errors
-///
-/// [`WireError::StrTooLong`] when a key, a name or a hint is longer than
-/// the wire carries (the call cannot be read; nothing is decided).
 pub fn repair<'a, P, A, R>(
   schema: Schema<P>,
   dialect: Dialect<A, R>,
@@ -197,7 +170,6 @@ fn put_value(writer: &mut Writer, value: &JsonValue, reading: &Reading) {
   }
 }
 
-/// A value read as the declared type, as the core answers it.
 enum To {
   Value(JsonValue),
   One,
@@ -249,7 +221,6 @@ fn decide(reader: &mut Reader<'_>, args: Vec<Arg>) -> Result<Verdict, WireError>
         let valid = reader.list(crate::wire::read_string)?;
         Refusal::Unknown { key, valid }
       }
-      // `tag_of` answers a tag below 3: this is 2.
       _ => Refusal::Ambiguous {
         canonical: reader.str()?.to_owned(),
         first: reader.str()?.to_owned(),
@@ -277,14 +248,11 @@ fn read_to(reader: &mut Reader<'_>) -> Result<To, WireError> {
       2 => To::Value(JsonValue::String(reader.str()?.to_owned())),
       3 => To::One,
       4 => To::Object,
-      // `tag_of` answers a tag below 6: this is 5.
       _ => To::Array,
     },
   )
 }
 
-/// The value `to` stands for, from the sent value and the container its
-/// text reads as.
 fn materialize(to: To, sent: &JsonValue, container: Container) -> Result<JsonValue, WireError> {
   match (to, container) {
     (To::Value(value), _) => Ok(value),
@@ -341,9 +309,6 @@ mod tests {
     .unwrap()
   }
 
-  /// The core reads a padded boolean and an alias holding a lone string,
-  /// one record per change; a string past `SPELL_MAX` chars crosses
-  /// without its text, so it spells no boolean.
   #[test]
   fn the_core_reads_spellings_up_to_spell_max() {
     let padded = format!("{}yes", " ".repeat(SPELL_MAX - 3));
@@ -389,9 +354,6 @@ mod tests {
     );
   }
 
-  /// An alias's canonical name is admitted as that name sent would be: a
-  /// closed schema that does not declare it, or a dialect that refuses
-  /// it, rejects the call naming the canonical name.
   #[test]
   fn an_alias_is_admitted_as_its_canonical_name_sent() {
     let command = [Prop {

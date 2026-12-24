@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tools_ffi_exact
-# The entry's segment table is the spec's; its resolution is the spec's
-# (path_resolve_spec); its reply speller is the spec's.
-
 import Base
 import ../../bend/ffi_tools.bend as FTl
 import ../../bend/tools.bend as Tl

@@ -1,9 +1,3 @@
-//! A foreground subagent tool: the parent's tool call creates a child conversation it owns, runs one task there, and
-//! returns the child's answer. Aborting the tool call aborts the child. A UI finds the child through the tool's running
-//! details and shows its events under the call.
-//! Uses `OpenAI` when `OPENAI_API_KEY` is set, and a scripted faux model otherwise.
-//! Run:
-//!   cargo run -p eukhe-durable --example 22-subagent-foreground
 use std::collections::HashSet;
 use std::future::Future;
 use std::io::Write;
@@ -54,25 +48,16 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
-/// `openai_api_key` selects the `OpenAI` branch; the provider itself reads
-/// `OPENAI_API_KEY` from the environment, like TS `openaiProvider()`.
-///
 /// # Errors
-///
-/// Harness failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
   openai_api_key: Option<&str>,
 ) -> Result<(), BoxError> {
-  // Listeners print through a channel; this task writes its lines to `out` in order.
   let (print, mut lines) = unbounded_channel::<String>();
   drain(out, &mut lines, foreground(print, openai_api_key.is_some())).await
 }
 
-/// Writes every printed line to `out` while `work` runs, then the rest.
 async fn drain(
   out: &mut (dyn Write + Send),
   lines: &mut UnboundedReceiver<String>,
@@ -99,8 +84,6 @@ fn text_of(message: &AssistantMessage) -> String {
     .filter_map(AssistantContentBlock::text_block)
     .collect()
 }
-
-// ─── Product code: the subagent extension ───────────────────────────────────
 
 async fn answer_text(
   api: &Arc<dyn ToolExecutionApi>,
@@ -130,7 +113,6 @@ fn details(conversation_id: ConversationId) -> SessionResult<DurableJson> {
     .map_err(SessionError::other)
 }
 
-/// The subagent extension (TS `const Subagent`); its tool removes it from the child it creates.
 static SUBAGENT: LazyLock<Arc<Extension>> = LazyLock::new(subagent_extension);
 
 fn subagent_extension() -> Arc<Extension> {
@@ -141,98 +123,85 @@ fn subagent_extension() -> Arc<Extension> {
       "task",
       Type::string_with(Options::new().set("description", "What the subagent should do")),
     )]),
-    |args: JsonValue, api: Arc<dyn ToolExecutionApi>, call_context: Context| {
-      async move {
-        let task = args
-          .get("task")
-          .and_then(JsonValue::as_str)
-          .unwrap_or_default()
-          .to_owned();
-        let task_id = api.task_id();
-        // The child is owned by this tool call's task, so aborting the call aborts the child, and the call
-        // finishes only once the child's work is done.
-        let extension = Arc::clone(&SUBAGENT);
-        let child = api
-          .commit(
-            move |tx| async move {
-              // Ownership records the child: a rerun of this call finds it instead of creating another.
-              let query = ConversationQuery {
-                owner_task_id: Some(task_id),
-                ..ConversationQuery::default()
-              };
-              if let Some(existing) = tx.scan_conversations(query, 1, None).await?.items.first() {
-                return Ok(existing.id);
-              }
-              // Starts as a copy of this conversation's agent: model, thinking level, cwd, extensions,
-              // tools.
-              let created = tx
-                .create_conversation(ConversationOwnership::Task { task_id })
-                .await?;
-              // Without this extension, the child is not offered this tool.
-              configure(
-                &tx,
-                created.id,
-                &AgentChange {
-                  extensions: FieldChange::Set(ExtensionsChange::Edit {
-                    add: None,
-                    remove: Some(vec![extension]),
-                  }),
-                  ..AgentChange::default()
-                },
-              )
+    |args: JsonValue, api: Arc<dyn ToolExecutionApi>, call_context: Context| async move {
+      let task = args
+        .get("task")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default()
+        .to_owned();
+      let task_id = api.task_id();
+      let extension = Arc::clone(&SUBAGENT);
+      let child = api
+        .commit(
+          move |tx| async move {
+            let query = ConversationQuery {
+              owner_task_id: Some(task_id),
+              ..ConversationQuery::default()
+            };
+            if let Some(existing) = tx.scan_conversations(query, 1, None).await?.items.first() {
+              return Ok(existing.id);
+            }
+            let created = tx
+              .create_conversation(ConversationOwnership::Task { task_id })
               .await?;
-              Ok(created.id)
-            },
-            &call_context,
-          )
-          .await?;
-        // A UI watching the parent sees this and can attach to the child.
-        api.details(details(child)?, &call_context).await?;
+            configure(
+              &tx,
+              created.id,
+              &AgentChange {
+                extensions: FieldChange::Set(ExtensionsChange::Edit {
+                  add: None,
+                  remove: Some(vec![extension]),
+                }),
+                ..AgentChange::default()
+              },
+            )
+            .await?;
+            Ok(created.id)
+          },
+          &call_context,
+        )
+        .await?;
+      api.details(details(child)?, &call_context).await?;
 
-        let handle = api
-          .conversation(child, &call_context)
-          .await?
-          .ok_or_else(|| SessionError::error(format!("Conversation {child} not found")))?;
-        // The request ID makes a rerun get back the submission it made before the crash.
-        let request = InputSubmissionDraft {
-          request_id: Some(format!("subagent:{task_id}")),
-          content: UserContent::Text(task),
-          when_busy: None,
-          origin: eukhe_types::input_origin::InputOrigin::User,
-          entry: None,
+      let handle = api
+        .conversation(child, &call_context)
+        .await?
+        .ok_or_else(|| SessionError::error(format!("Conversation {child} not found")))?;
+      let request = InputSubmissionDraft {
+        request_id: Some(format!("subagent:{task_id}")),
+        content: UserContent::Text(task),
+        when_busy: None,
+        origin: eukhe_types::input_origin::InputOrigin::User,
+        entry: None,
+      };
+      let settled = handle
+        .submit(request, &call_context)
+        .await?
+        .wait(&call_context)
+        .await?;
+      let Some(answer) = settled.state.answer() else {
+        let status = match settled.state.status() {
+          SubmissionStatus::Queued => "queued",
+          SubmissionStatus::Placed => "placed",
+          SubmissionStatus::Done => "done",
+          SubmissionStatus::Unanswered => "unanswered",
         };
-        let settled = handle
-          .submit(request, &call_context)
-          .await?
-          .wait(&call_context)
-          .await?;
-        let Some(answer) = settled.state.answer() else {
-          let status = match settled.state.status() {
-            SubmissionStatus::Queued => "queued",
-            SubmissionStatus::Placed => "placed",
-            SubmissionStatus::Done => "done",
-            SubmissionStatus::Unanswered => "unanswered",
-          };
-          return Err(SessionError::error(format!("Subagent failed: {status}")));
-        };
-        let text = answer_text(&api, answer, &call_context).await?;
-        Ok(ToolExecutionResult {
-          output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
-          details: Some(details(child)?),
-          ..ToolExecutionResult::default()
-        })
-      }
+        return Err(SessionError::error(format!("Subagent failed: {status}")));
+      };
+      let text = answer_text(&api, answer, &call_context).await?;
+      Ok(ToolExecutionResult {
+        output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
+        details: Some(details(child)?),
+        ..ToolExecutionResult::default()
+      })
     },
   );
-  // Safe to rerun after a crash: a rerun finds the child it already created and the submission it already made.
   tool.replay = Some(ToolReplay::Safe);
   define_extension(Extension {
     tools: vec![define_tool(tool)],
     ..Extension::named("subagent")
   })
 }
-
-// ─── UI: the parent's events, with each subagent's events indented under its call ───
 
 fn print_event(print: &UnboundedSender<String>, indent: &str, event: &AgentEvent) {
   let line = match event {
@@ -253,7 +222,6 @@ fn print_event(print: &UnboundedSender<String>, indent: &str, event: &AgentEvent
     _ => None,
   };
   if let Some(line) = line {
-    // The receiver lives until `run` returns.
     let _ = print.send(line);
   }
 }
@@ -263,7 +231,6 @@ struct Ui {
   harness: Harness,
   print: UnboundedSender<String>,
   attached: Arc<Mutex<HashSet<ConversationId>>>,
-  /// The newest entry whose `message_end` any attached stream printed.
   printed: Arc<watch::Sender<Option<EntryId>>>,
 }
 
@@ -323,7 +290,6 @@ impl Ui {
 
 async fn foreground(print: UnboundedSender<String>, openai: bool) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
-  // ─── Host setup ─────────────────────────────────────────────────────────────
   let models = create_models(CreateModelsOptions::default());
   let mut model = ModelRef {
     provider: "openai".to_owned(),
@@ -332,7 +298,6 @@ async fn foreground(print: UnboundedSender<String>, openai: bool) -> Result<(), 
   if openai {
     models.set_provider(openai_provider());
   } else {
-    // The parent delegates, the child answers, and the parent reports.
     let faux = faux_provider(RegisterFauxProviderOptions::default());
     models.set_provider(faux.provider.clone());
     model = ModelRef {
@@ -412,15 +377,12 @@ async fn foreground(print: UnboundedSender<String>, openai: bool) -> Result<(), 
     .await?;
   submission.wait(context).await?;
   harness.wait_for_idle(context).await?;
-  // Event callbacks run after their commit; let the last ones print. TS waits one `setTimeout(0)`; this waits
-  // until the parent's newest message was printed.
   ui.printed_newest(&root, context).await?;
   harness.close(context).await?;
   Ok(())
 }
 
 impl Ui {
-  /// Resolve once an attached stream printed the newest message of `conversation`.
   async fn printed_newest(&self, conversation: &Conversation, cx: &Context) -> SessionResult<()> {
     let newest = conversation
       .entries(ConversationEntryQuery::default(), 20, None, cx)
@@ -429,7 +391,6 @@ impl Ui {
       .into_iter()
       .find(|entry| entry.model.as_ref().is_some_and(|model| !model.is_empty()));
     if let Some(entry) = newest {
-      // The sender lives in the UI, which outlives this wait.
       let _ = self
         .printed
         .subscribe()

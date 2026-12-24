@@ -1,15 +1,9 @@
-# eukhe: the proof of LAW compactor_ffi_malformed_exact
-# The laws' reader reads every input as the entry does, request by
-# request projected to its numbers (cme.ask); where the reader finds no
-# whole request, the entry found none either and answers its error form.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/ffi_compactor.bend as FC
 import ../../bend/wire.bend as Wr
 import ../../laws/compactor.bend as Compactor
 
-# a request as its numbers
 def cme.rep(r: FC.Rep) -> Maybe<&2, Nat>:
   match r:
     case FC.RErr{}:
@@ -43,9 +37,6 @@ def cme.dec(r: Wr.Dec<FC.Req>) -> Wr.Dec<Compactor.Ask_orig>:
       Wr.Got{cme.ask(q), s}
     case Wr.Bad{}:
       Wr.Bad{}
-
-# The reader, stage by stage
-# --------------------------
 
 def cme.m_some(r: Wr.Dec<Nat>) -> {Compactor.read_m.some(r) == FC.get_mnat.some(r) : Wr.Dec<Maybe<&2, Nat>>}:
   match r:
@@ -183,16 +174,12 @@ def cme.ask_tag(t: Nat, s: String) -> {Compactor.read_ask.tag(t, s) == cme.dec(F
     case 3n+p:
       {==}
 
-# the laws' reader reads every input as the entry does
 def cme.go(r: Wr.Dec<Nat>) -> {Compactor.read_ask.go(r) == cme.dec(FC.get_req.go(r)) : Wr.Dec<Compactor.Ask_orig>}:
   match r:
     case Wr.Got{t, s}:
       cme.ask_tag(t, s)
     case Wr.Bad{}:
       {==}
-
-# The answer
-# ----------
 
 def cme.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -219,7 +206,6 @@ def cme.whole(r: Wr.Dec<FC.Req>, no: {Compactor.read_ask.whole(cme.dec(r)) == No
     case Wr.Bad{}:
       {==}
 
-# the reader found no whole request: the entry's decode, projected, is that
 def cme.no(x: Wr.Dec<Nat>, no: {Compactor.read_ask.whole(Compactor.read_ask.go(x)) == None{} : Maybe<&2, Compactor.Ask_orig>}) -> {Compactor.read_ask.whole(cme.dec(FC.get_req.go(x))) == None{} : Maybe<&2, Compactor.Ask_orig>}:
   %cme.go(x) : {Compactor.read_ask.whole(_) == None{} : Maybe<&2, Compactor.Ask_orig>}
   no

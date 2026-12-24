@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cow_entry
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/sandbox.bend as Sb
@@ -7,9 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/sandbox.bend as Sandbox
 import ../base/wire.bend as LWire
-
-# Sandbox
-# -------
 
 def pw6.doc(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {Wr.Got{m, rest} == FSb.get_doc(FSb.put_doc(m, rest)) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:

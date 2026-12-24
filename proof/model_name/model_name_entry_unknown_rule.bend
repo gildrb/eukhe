@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW model_name_entry_unknown_rule
-#
-# PROOF: each count and the rule tag read as themselves when they fit and
-# as Bad when too long (ws_nat_read); the rule tag 6 + n is Bad both ways,
-# a list loop that meets Bad is Bad, so the request is Bad.
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../bend/ffi_model_name.bend as FM
@@ -19,7 +13,6 @@ def mnk.rule_bad(b: Bool, -n: Nat, -rest: String) -> {FM.get_rule.tag(LAWireSpel
     case False{}:
       {==}
 
-# the rule at Z is Bad
 def mnk.rule(+n: Nat, +rest: String) -> {FM.get_rule(Wr.put_nat(6n+n, rest)) == Wr.Bad{} : Wr.Dec<M.Rule>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(6n+n, rest)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(6n+n), 6n+n, rest), LAWireSpell.ws_nat_read(6n+n, rest)) : {FM.get_rule.tag(_) == Wr.Bad{} : Wr.Dec<M.Rule>}
   mnk.rule_bad(LawsBase.wire_fits(6n+n), n, rest)
@@ -46,7 +39,6 @@ def mnk.set_at(b: Bool, +j: Nat, +z: String, hz: {FM.get_rule(z) == Wr.Bad{} : W
     case False{}:
       {==}
 
-# the set at Y is Bad
 def mnk.set(+j: Nat, +z: String, hz: {FM.get_rule(z) == Wr.Bad{} : Wr.Dec<M.Rule>}) -> {FM.get_set(Wr.put_nat(1n+j, z)) == Wr.Bad{} : Wr.Dec<List<&2, M.Rule>>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(1n+j, z)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(1n+j), 1n+j, z), LAWireSpell.ws_nat_read(1n+j, z)) : {Wr.get_list.start(~M.Rule, ~FM.get_rule, _) == Wr.Bad{} : Wr.Dec<List<&2, M.Rule>>}
   mnk.set_at(LawsBase.wire_fits(1n+j), j, z, hz)

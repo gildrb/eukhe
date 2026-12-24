@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW wait_ends_once
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws
 import ./base.bend as LA
-
-# Exactly once
-# ------------
 
 def pw.once(xs: List<&2, Wt.Sig>, +l: Maybe<&2, Nat>) -> {List.length(&2, Wt.End, Wt.go(xs, Wt.Open{l})) == WaitLaws.ww_bit(WaitLaws.ww_exits(LA.pw.up(l), xs)) : Nat}:
   match xs:
@@ -38,9 +33,6 @@ def pw.once(xs: List<&2, Wt.Sig>, +l: Maybe<&2, Nat>) -> {List.length(&2, Wt.End
                 case 1n+q:
                   pw.once(rest, Some{q})
 
-# The laws
-# --------
-
 def wait_ends_once(+dl: Maybe<&2, Nat>, +xs: List<&2, Wt.Sig>) -> {List.length(&2, Wt.End, Wt.run(dl, xs)) == WaitLaws.ww_bit(WaitLaws.ww_exits(dl, xs)) : Nat}:
   match dl:
     case None{}:
@@ -52,8 +44,6 @@ def wait_ends_once(+dl: Maybe<&2, Nat>, +xs: List<&2, Wt.Sig>) -> {List.length(&
           {==}
         case 1n+m:
           pw.once(xs, Some{m})
-
-# (D4) Every wait has an exit
 
 def WaitLaws.wait_ends_once(dl, xs):
   wait_ends_once(dl, xs)

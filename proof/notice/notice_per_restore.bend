@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW notice_per_restore
-
 import Base
 import ../../bend/notice.bend as No
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
-
-# Numbers
-# -------
 
 def pn.add_zero(a: Nat) -> {Nat.add(a, 0n) == a : Nat}:
   match a:
@@ -23,9 +18,6 @@ def pn.add_succ_r(a: Nat, +m: Nat) -> {Nat.add(a, 1n+m) == 1n+Nat.add(a, m) : Na
     case 1n+p:
       %pn.add_succ_r(p, m) : {1n+Nat.add(p, 1n+m) == 1n+_ : Nat}
       {==}
-
-# notice_per_restore
-# ------------------
 
 def pn.len_snoc(ns: List<&2, No.N>, +x: No.N) -> {List.length(&2, No.N, List.append(&2, No.N, ns, [x])) == 1n+List.length(&2, No.N, ns) : Nat}:
   match ns:
@@ -58,7 +50,6 @@ def pn.len_rebuild(ns: List<&2, No.N>) -> {List.length(&2, No.N, No.rebuild(ns))
       %pn.len_rebuild(t) : {1n+List.length(&2, No.N, No.rebuild(t)) == 1n+_ : Nat}
       {==}
 
-# the view stores one notice for each restore
 def pn.len_go(evs: List<&2, No.Ev>, +ns: List<&2, No.N>) -> {List.length(&2, No.N, No.go(evs, ns)) == Nat.add(Notice.nt_restores(evs), List.length(&2, No.N, ns)) : Nat}:
   match evs:
     case Nil{}:
@@ -83,7 +74,6 @@ def pn.len_go(evs: List<&2, No.Ev>, +ns: List<&2, No.N>) -> {List.length(&2, No.
           %pn.len_rebuild(ns) : {Nat.add(r, List.length(&2, No.N, No.rebuild(ns))) == Nat.add(r, _) : Nat}
           {==}
 
-# after an attach, each stored notice showed once
 def pn.full(ns: List<&2, No.N>, +h: {LA.pn.all_ok(ns) == True{} : Bool}) -> {Notice.nt_sum(Notice.nt_shown(No.rebuild(ns))) == List.length(&2, No.N, ns) : Nat}:
   match ns:
     case Nil{}:
@@ -93,7 +83,6 @@ def pn.full(ns: List<&2, No.N>, +h: {LA.pn.all_ok(ns) == True{} : Bool}) -> {Not
       %pn.full(t, LA.notice.pn.and_r(LA.pn.ok(n), LA.pn.all_ok(t), h)) : {1n+Notice.nt_sum(Notice.nt_shown(No.rebuild(t))) == 1n+_ : Nat}
       {==}
 
-# the events, then the last event an attach
 def pn.go_snoc(evs: List<&2, No.Ev>, +ns: List<&2, No.N>, +e: No.Ev) -> {No.go(List.append(&2, No.Ev, evs, [e]), ns) == No.step(No.go(evs, ns), e) : List<&2, No.N>}:
   match evs:
     case Nil{}:

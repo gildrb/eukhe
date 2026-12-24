@@ -8,21 +8,16 @@ use super::*;
 use crate::models::roles::{role_table, RoleModel};
 use crate::settings::Persisted;
 
-/// Two battery models with a configured key.
 const BATTERY: &str = r#"{ "providers": { "battery": {
     "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "battery-key", "api": "openai-completions",
     "models": [ { "id": "mock-reason", "reasoning": true }, { "id": "mock-plain" } ]
 } } }"#;
 
-/// A catalog unlike the one the choices were saved under: a new battery
-/// model listed first, the startup model when nothing is saved.
 const UPDATED: &str = r#"{ "providers": { "battery": {
     "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "battery-key", "api": "openai-completions",
     "models": [ { "id": "mock-new" }, { "id": "mock-reason", "reasoning": true }, { "id": "mock-plain" } ]
 } } }"#;
 
-/// An agent dir under a temporary home, with a models.json, and a working
-/// directory outside it.
 struct Home {
   _dir: tempfile::TempDir,
   cwd: PathBuf,
@@ -48,8 +43,6 @@ impl Home {
     SettingsManager::create(&self.cwd, &self.agent)
   }
 
-  /// `set <id> <value>` in the global config.cfg (the `/model` hub's and
-  /// the daemon's write).
   fn set_global(&self, id: &str, value: &str) {
     self
       .settings()
@@ -60,7 +53,6 @@ impl Home {
       .unwrap();
   }
 
-  /// The bytes of the global settings files (`None`: absent).
   fn files(&self) -> [Option<Vec<u8>>; 2] {
     let read = |name: &str| std::fs::read(self.agent.join(name)).ok();
     [read("settings.json"), read("config.cfg")]
@@ -79,7 +71,6 @@ impl Home {
     .unwrap()
   }
 
-  /// The resolved model and every role's model of these settings.
   async fn resolved_roles(&self) -> (Option<ResolvedModel>, Vec<RoleModel>) {
     let models = offline_models(&self.agent).models;
     let settings = self.settings();
@@ -111,12 +102,6 @@ fn row(role: ModelRole, source: RoleSource, selector: Option<&str>) -> RoleModel
   }
 }
 
-/// Regression ("every update resets my model"): the choices the previous
-/// version saved (the `/model` switch's `defaultProvider`/`defaultModel`,
-/// the hub's role settings in config.cfg) resolve to the same models after
-/// an update whose catalog would pick another model with nothing saved.
-/// With `settings.json` rewritten without the default model (the old Home
-/// Manager activation), `modelRoles.all` keeps the chat model.
 #[tokio::test]
 async fn saved_choices_survive_an_update_and_a_settings_json_rewrite() {
   let home = Home::new(BATTERY);
@@ -200,11 +185,6 @@ async fn saved_choices_survive_an_update_and_a_settings_json_rewrite() {
   );
 }
 
-/// A saved chat model the catalog lacks (from `defaultModel`, or from
-/// `modelRoles.all` with or without a provider) gives the next startup
-/// model with a notice that names the model and its setting; a saved
-/// model without credentials leaves the session without a model, and the
-/// fix names its setting. The resolution writes no settings file.
 #[tokio::test]
 async fn a_missing_saved_model_names_its_setting_and_writes_nothing() {
   let saved_default = Home::new(BATTERY);
@@ -254,9 +234,6 @@ async fn a_missing_saved_model_names_its_setting_and_writes_nothing() {
     );
 }
 
-/// A home with no usable model opens without one and points at `/login`
-/// and `/model`: with nothing saved, and with a saved default whose
-/// provider this build no longer carries (an earlier release's default).
 #[tokio::test]
 async fn a_home_without_a_usable_model_points_at_login_and_model() {
   let empty = Home::new(r#"{ "providers": {} }"#);

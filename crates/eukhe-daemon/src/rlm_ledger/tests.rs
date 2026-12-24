@@ -11,15 +11,10 @@ fn ledger_for(dir: &Path) -> RlmSpawnLedger {
   RlmSpawnLedger::new(dir, &dir.join("sessions"), |_| {})
 }
 
-/// A ledger over an explicit agent dir and sessions dir (the artifact
-/// tree roots under the agent dir).
 fn ledger_over(agent_dir: &Path, sessions_dir: &Path) -> RlmSpawnLedger {
   RlmSpawnLedger::new(agent_dir, sessions_dir, |_| {})
 }
 
-/// The legacy registry probe reads the parent's FIRST line bounded
-/// (the header id), never the whole transcript: a parent far past the
-/// cap still resolves, and an over-long first line reads as absent.
 #[test]
 fn legacy_registry_probe_reads_the_header_line_bounded() {
   let dir = temp_dir("legacy-bounded");
@@ -47,11 +42,6 @@ fn legacy_registry_probe_reads_the_header_line_bounded() {
   );
 }
 
-/// The bounded probe resolves a readable header over a corrupt tail:
-/// the whole-file read the probe replaced failed on any invalid UTF-8
-/// in the file; the first-line read judges the header alone (a torn
-/// write mid-file no longer masks a live parent - display-grade
-/// metadata either way, disclosed in the bounded probe's commit).
 #[test]
 fn legacy_registry_probe_resolves_a_readable_header_over_a_corrupt_tail() {
   let dir = temp_dir("legacy-corrupt-tail");
@@ -118,7 +108,6 @@ fn spawn_rename_delete_replay_in_order() {
   let tombstones = ledger.edges(true).unwrap();
   assert_eq!(tombstones.len(), 1);
   assert_eq!(tombstones[0].deleted, Some(RlmLedgerDeleteReason::User));
-  // The stat guard serves the same replay until the file changes.
   assert_eq!(ledger.edges(true).unwrap(), tombstones);
 }
 
@@ -141,13 +130,10 @@ fn edge_is_live_reflects_tombstones_and_files() {
     })
     .unwrap();
   assert!(ledger.edge_is_live("sub-1", &child_path));
-  // The child file vanishing flips the answer even without a
-  // tombstone.
   fs::remove_file(&child).unwrap();
   assert!(!ledger.edge_is_live("sub-1", &child_path));
   fs::write(&child, "{}").unwrap();
   assert!(ledger.edge_is_live("sub-1", &child_path));
-  // A dead parent reads as not-live, like `live_edges` drops it.
   fs::remove_file(&parent).unwrap();
   assert!(!ledger.edge_is_live("sub-1", &child_path));
   fs::write(&parent, "{}").unwrap();
@@ -175,7 +161,6 @@ fn edge_is_live_reflects_tombstones_and_files() {
     ledger.edge_is_live("sub-1", &other_child.to_string_lossy()),
     "the live sibling still reads live"
   );
-  // An unknown child reads as not-live.
   assert!(!ledger.edge_is_live("sub-none", &child_path));
 }
 
@@ -199,14 +184,9 @@ fn dead_child_or_parent_drops_from_live_edges() {
   assert_eq!(ledger.live_edges().unwrap().len(), 1);
   fs::remove_file(&child).unwrap();
   assert_eq!(ledger.live_edges().unwrap().len(), 0);
-  // The edge stays in the raw replay.
   assert_eq!(ledger.edges(false).unwrap().len(), 1);
 }
 
-/// A recorded edge path whose file moved (a storage-root migration)
-/// resolves through its durable session id — the sessions dir or the
-/// session-artifacts tree — and the returned edge carries the
-/// resolved path; a session with no file anywhere stays dead.
 #[test]
 fn moved_edge_paths_resolve_through_the_session_id() {
   let agent_dir = temp_dir("agent");
@@ -214,8 +194,6 @@ fn moved_edge_paths_resolve_through_the_session_id() {
   fs::create_dir_all(&sessions_dir).unwrap();
   let ledger = ledger_over(&agent_dir, &sessions_dir);
 
-  // The parent moved: recorded under an old root, now resident in
-  // the artifacts tree; the child moved into the sessions dir.
   let recorded_parent = "/old-root/sessions/sess-p.jsonl";
   let recorded_child = "/old-root/session-artifacts/sess-p/sub-1/sess-c.jsonl";
   let live_parent = agent_dir
@@ -239,8 +217,6 @@ fn moved_edge_paths_resolve_through_the_session_id() {
 
   let edges = ledger.live_edges().unwrap();
   assert_eq!(edges.len(), 1, "{edges:?}");
-  // The resolved paths are canonicalized (the sessions dir the
-  // resolver anchors to is canonical).
   let canonical = |path: &Path| -> String {
     crate::lease::canonical_session_path(path)
       .to_string_lossy()
@@ -257,10 +233,8 @@ fn moved_edge_paths_resolve_through_the_session_id() {
     "the child edge resolves to the migrated path"
   );
 
-  // A session with no file anywhere is dead: the edge drops.
   fs::remove_file(&live_child).unwrap();
   assert_eq!(ledger.live_edges().unwrap().len(), 0);
-  // The raw replay keeps the recorded paths untouched.
   let raw = ledger.edges(false).unwrap();
   assert_eq!(raw.len(), 1);
   assert_eq!(raw[0].parent, recorded_parent);
@@ -300,7 +274,6 @@ fn duplicate_child_path_and_bad_spawn_inputs_fail_but_bad_lines_skip() {
     name: "w".into(),
   });
   assert!(depth_zero.is_err());
-  // A torn tail or bad line costs that record only; later appends still land.
   let path = ledger.ledger_path().to_path_buf();
   let mut content = fs::read_to_string(&path).unwrap();
   content.push_str("{\"v\":1,\"op\":\"spawn\"}\n{\"v\":1,\"op\":\"spa");
@@ -377,7 +350,6 @@ fn seeds_from_legacy_registries_once_and_atomically() {
       .to_string_lossy()
       .to_string()
   );
-  // The seed file carries the meta header first.
   let content = fs::read_to_string(ledger.ledger_path()).unwrap();
   let first = content.lines().next().unwrap();
   assert!(first.contains("\"op\":\"meta\""));
@@ -408,7 +380,6 @@ fn display_entries_round_trip_and_tombstones_stick() {
   let mut tombstone = entry.clone();
   tombstone.status = DisplayStatus::Deleted;
   assert!(write_rlm_subagent_display(&tombstone).unwrap());
-  // A resurrection write is refused over a tombstone.
   assert!(!write_rlm_subagent_display(&entry).unwrap());
 }
 
@@ -433,8 +404,6 @@ fn display_entry_file_is_owner_only() {
     created_at: 1,
   };
   assert!(write_rlm_subagent_display(&entry).unwrap());
-  // The TS display writer creates its temp 0o600; the rename carries
-  // that mode onto the visible file.
   let mode = fs::metadata(child_dir.join("rlm-subagent.json"))
     .unwrap()
     .permissions()
@@ -451,8 +420,6 @@ fn usage_summary(cost: f64) -> crate::session_usage::SessionUsageSummary {
   }
 }
 
-/// One assistant row with billable usage (the scan's only foldable
-/// row shape).
 fn assistant_usage_row(id: &str, cost: f64) -> String {
   serde_json::json!({
         "type": "message",
@@ -472,9 +439,6 @@ fn assistant_usage_row(id: &str, cost: f64) -> String {
     .to_string()
 }
 
-/// The deletion amendment's snapshot rides the delete record, merges
-/// into the same tombstoned edge, and survives an idempotent
-/// re-tombstone (sticky) until a fresh capture replaces it.
 #[test]
 fn delete_amendment_carries_the_usage_snapshot() {
   let dir = temp_dir("amendment");
@@ -499,7 +463,6 @@ fn delete_amendment_carries_the_usage_snapshot() {
       RlmLedgerDeleteReason::User,
     )
     .unwrap();
-  // No capture yet: the tombstone predates the settlement barrier.
   assert_eq!(
     ledger.edges(true).unwrap()[0].deleted_usage,
     None,
@@ -517,7 +480,6 @@ fn delete_amendment_carries_the_usage_snapshot() {
   assert_eq!(edges.len(), 1, "the amendment merges into the one edge");
   assert_eq!(edges[0].deleted, Some(RlmLedgerDeleteReason::User));
   assert_eq!(edges[0].deleted_usage, Some(usage_summary(0.40)));
-  // A re-tombstone without usage never clears a captured snapshot.
   ledger
     .append_delete(
       "sub-1",
@@ -530,7 +492,6 @@ fn delete_amendment_carries_the_usage_snapshot() {
     Some(usage_summary(0.40)),
     "the snapshot is sticky across re-tombstones"
   );
-  // A retried capture replaces it (last writer wins).
   ledger
     .append_delete_with_usage(
       "sub-1",
@@ -545,10 +506,6 @@ fn delete_amendment_carries_the_usage_snapshot() {
   );
 }
 
-/// The writer never records what the reader refuses: a negative or
-/// NaN usage cost rides as absent (a bare delete record), so the
-/// ledger stays readable after deleting a session whose file carried
-/// a negative cost.
 #[test]
 fn append_delete_with_usage_sanitizes_a_rejectable_cost() {
   let dir = temp_dir("usage-neg");
@@ -581,7 +538,6 @@ fn append_delete_with_usage_sanitizes_a_rejectable_cost() {
       "a cost the reader would reject rides as absent ({bad_cost})",
     );
   }
-  // A valid capture after the sanitized ones still lands.
   ledger
     .append_delete_with_usage(
       "neg",
@@ -596,8 +552,6 @@ fn append_delete_with_usage_sanitizes_a_rejectable_cost() {
   );
 }
 
-/// A bulk path tombstone (the saved-session delete) carries the
-/// captured usage onto every edge at the path.
 #[test]
 fn tombstone_child_path_with_usage_snapshots_every_edge() {
   let dir = temp_dir("path-usage");
@@ -637,13 +591,6 @@ fn tombstone_child_path_with_usage_snapshots_every_edge() {
   }
 }
 
-/// The deleted-descendant bucket: the numeric fixture (own $0 + deleted
-/// child $0.40 + its deleted grandchild $0.10 + live child $0.20 +
-/// surviving grandchild $0.30 => the parent's bucket $0.50, and the
-/// agents-view subtree total $1.00 once the live descendant rows add
-/// their own spend). The snapshots are OWN-ONLY: a snapshot that wrongly
-/// carried the child's aggregate (its own + its attributed grandchild)
-/// would double count the deleted grandchild into $0.60.
 #[test]
 fn bucket_folds_own_snapshots_post_order_without_double_counting() {
   let dir = temp_dir("bucket-fixture");
@@ -697,7 +644,6 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
     .unwrap();
   fs::remove_file(&child_1).unwrap();
   fs::remove_file(&grandchild_1).unwrap();
-  // The live child subtree never enters the bucket.
   let bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
   let parent_key = crate::lease::canonical_session_path(&parent)
     .to_string_lossy()
@@ -718,8 +664,6 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
     "the tombstoned intermediate keeps its inert TS key"
   );
   assert_eq!(bucket.len(), 2, "live descendants contribute no bucket");
-  // The regression pin: a snapshot carrying the child's aggregate
-  // (0.50 instead of own 0.40) double counts the grandchild.
   let mut ledger_lines: Vec<String> = fs::read_to_string(ledger.ledger_path())
     .unwrap()
     .lines()
@@ -739,10 +683,6 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
   );
 }
 
-/// Legacy tombstones (pre-capture): a live transcript rides its own
-/// row (the bucket never claims a live file — billing both would
-/// double the spend); once the transcript is gone the documented
-/// historical gap bills zero — never a fabricated number.
 #[test]
 fn bucket_legacy_tombstones_fall_back_then_gap_to_zero() {
   let dir = temp_dir("bucket-legacy");
@@ -777,8 +717,6 @@ fn bucket_legacy_tombstones_fall_back_then_gap_to_zero() {
     !bucket.contains_key(&parent_key),
     "a live transcript rides its own row, not the bucket"
   );
-  // The transcript goes (a saved-session delete, a cleanup): no
-  // snapshot, no file, no spend — the gap is zero, not invented.
   fs::remove_file(&child).unwrap();
   let bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
   assert!(
@@ -787,13 +725,6 @@ fn bucket_legacy_tombstones_fall_back_then_gap_to_zero() {
   );
 }
 
-/// A tombstoned child whose transcript lives under session-artifacts
-/// (every real RLM child: the flat catalog scans only the sessions dir,
-/// so no archived row bills it) has no catalog row: the bucket bills its
-/// captured snapshot, and a legacy tombstone that predates the capture
-/// falls back to the transcript's own-usage fold. A transcript directly
-/// in the sessions dir keeps its catalog row and stays skipped (the
-/// flat-dir tests above pin that half).
 #[test]
 fn bucket_bills_tombstoned_children_without_catalog_rows() {
   let dir = temp_dir("bucket-no-row");
@@ -802,8 +733,6 @@ fn bucket_bills_tombstoned_children_without_catalog_rows() {
   fs::create_dir_all(&sessions).unwrap();
   let parent = sessions.join("p.jsonl");
   fs::write(&parent, "{}").unwrap();
-  // The real RLM child locations: under the agent dir's
-  // session-artifacts tree, one per child id.
   let snapshot_child = dir
     .join("session-artifacts")
     .join("p")
@@ -858,7 +787,6 @@ fn bucket_bills_tombstoned_children_without_catalog_rows() {
   };
   spawn("sub-1", &snapshot_child);
   spawn("sub-2", &legacy_child);
-  // The captured delete, and the legacy (snapshot-less) delete.
   ledger
     .append_delete_with_usage(
       "sub-1",
@@ -892,8 +820,6 @@ fn bucket_bills_tombstoned_children_without_catalog_rows() {
   );
 }
 
-/// A raced ledger claims each tombstoned path once (first writer wins):
-/// one child path billed to two parents would double the spend.
 #[test]
 fn bucket_claims_each_tombstoned_path_once() {
   let dir = temp_dir("bucket-claim");
@@ -936,8 +862,6 @@ fn bucket_claims_each_tombstoned_path_once() {
   fs::create_dir_all(path.parent().unwrap()).unwrap();
   fs::write(&path, body).unwrap();
   let ledger = ledger_for(&dir);
-  // The raced child's transcript is gone (the bucket is for files
-  // that died — a live file rides its own row).
   fs::remove_file(&child).unwrap();
   let bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
   let key_a = crate::lease::canonical_session_path(&parent_a)
@@ -960,8 +884,6 @@ fn bucket_claims_each_tombstoned_path_once() {
   );
 }
 
-/// A recreated path is live: its old tombstone never bills spend that
-/// the new live child's own row carries.
 #[test]
 fn bucket_skips_recreated_live_paths() {
   let dir = temp_dir("bucket-live");
@@ -989,7 +911,6 @@ fn bucket_skips_recreated_live_paths() {
       &usage_summary(0.20),
     )
     .unwrap();
-  // A fresh child spawns at the same path: the path is live again.
   ledger
     .append_spawn(&RlmSpawnInput {
       child_id: "new".into(),

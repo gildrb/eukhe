@@ -1,15 +1,9 @@
-# eukhe: lemmas of the METRIC line parser (bend/autoresearch/line.bend):
-# each stage read forward on the text the spec spells, and inverted
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as D
 import ../../../bend/autoresearch/line.bend as L
 import ../../../spec/autoresearch/decimal.bend as SD
 import ../../../spec/autoresearch/metric_line.bend as SL
-
-# Logic
-# -----
 
 def al.MIf(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -18,7 +12,6 @@ def al.MIf(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       G
 
-# None is not Some: anything follows
 def al.none_some(-A: Data, -b: A, -G: Type, e: {None{} == Some{b} : Maybe<&2, A>}) -> G:
   %e : al.MIf(A, _, G)
   Unit{}
@@ -68,9 +61,6 @@ def al.nat_eq(+x: Nat, +y: Nat, e: {Nat.is_eq(x, y) == True{} : Bool}) -> {x == 
     case 1n+p 1n+q:
       %al.nat_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
-
-# U32.is_eq is equality (copied from proof/wire/wire_bool_exact.bend)
-# ------------------------------------------------------------------
 
 def al.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
   Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
@@ -130,16 +120,11 @@ def al.sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
 def al.eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
   al.sound_fin(a, b, U32.cmp(a, b), {==}, e)
 
-# same_char true: the chars are equal
 def al.char_eq(c: Char, k: Char, e: {L.same_char(c, k) == True{} : Bool}) -> {c == k : Char}:
   match c k:
     case Chr{+x} Chr{+y}:
       Equal.cong(U32, Char, u => Chr{u}, x, y, al.eq_sound(x, y, e))
 
-# Chars
-# -----
-
-# F(n) is True, n is k, F(k) is False: anything follows
 def al.bad(-F: Nat -> Bool, -n: Nat, -k: Nat, -G: Type, e: {n == k : Nat}, h: {F(n) == True{} : Bool}, f: {F(k) == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, F(n), True{}, Equal.sym(Bool, F(n), False{}, Equal.trans(Bool, F(n), F(k), False{}, Equal.cong(Nat, Bool, F, n, k, e), f)), h))
 
@@ -154,7 +139,6 @@ def al.nb(+n: Nat, h: {SL.is_name(n) == True{} : Bool}, b1: Bool, eb1: {Nat.is_e
         case False{}:
           {==}
 
-# a name char is no blank
 def al.name_not_blank(+n: Nat, h: {SL.is_name(n) == True{} : Bool}) -> {L.blank(n) == False{} : Bool}:
   al.nb(n, h, Nat.is_eq(n, 32n), {==}, Nat.is_eq(n, 9n), {==})
 
@@ -168,14 +152,9 @@ def al.snd(-A: Type, -B: Type, p: A & B) -> B:
     case (a, b):
       b
 
-# F(c) is True, c is k, F(k) is False: anything follows
 def al.badc(-F: Char -> Bool, -c: Char, -k: Char, -G: Type, e: {c == k : Char}, h: {F(c) == True{} : Bool}, f: {F(k) == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, F(c), True{}, Equal.sym(Bool, F(c), False{}, Equal.trans(Bool, F(c), F(k), False{}, Equal.cong(Char, Bool, F, c, k, e), f)), h))
 
-# Digits
-# ------
-
-# c is the char of the digit d
 def al.DigOk(c: Char, d: Nat) -> Type:
   {c == SL.char(Nat.add(48n, d)) : Char} & {Nat.is_lt(d, 10n) == True{} : Bool}
 
@@ -198,14 +177,12 @@ def al.digit_fin(+x: U32, +d0: Nat, -d: Nat, h: {Nat.is_lt(d0, 10n) == True{} : 
           %h3 : al.DigOk(Chr{x}, _)
           (Equal.cong(U32, Char, u => Chr{u}, x, U32.from_nat(Nat.add(48n, d0)), al.eq_sound(x, U32.from_nat(Nat.add(48n, d0)), h2)), h1)
 
-# the digit a char reads is the char's digit
 def al.digit_sound(c: Char, -d: Nat, e: {L.digit(c) == Some{d} : Maybe<&2, Nat>}) -> al.DigOk(c, d):
   match c:
     case Chr{+x}:
       +d0 = Nat.sub(U32.to_nat(x), 48n)
       al.digit_fin(x, d0, d, al.digit_of(Nat.is_lt(d0, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d0))), d0, d, e))
 
-# the facts of the chars of the ten digits
 def al.DF(d: Nat) -> Type:
   {L.digit(SL.char(Nat.add(48n, d))) == Some{d} : Maybe<&2, Nat>} & ({SL.is_trail(SL.code(SL.char(Nat.add(48n, d)))) == False{} : Bool} & {L.same_char(SL.char(Nat.add(48n, d)), '-') == False{} : Bool})
 
@@ -275,7 +252,6 @@ def al.trail_nd_m(c: Char, h: {SL.is_trail(SL.code(c)) == True{} : Bool}, m: May
     case Some{+d}:
       al.trail_nd_s(c, d, h, al.digit_sound(c, d, em))
 
-# a trailing blank is no digit
 def al.trail_nd(+c: Char, h: {SL.is_trail(SL.code(c)) == True{} : Bool}) -> {L.digit(c) == None{} : Maybe<&2, Nat>}:
   al.trail_nd_m(c, h, L.digit(c), {==})
 
@@ -286,7 +262,6 @@ def al.trail_dot_b(c: Char, h: {SL.is_trail(SL.code(c)) == True{} : Bool}, b: Bo
     case False{}:
       {==}
 
-# a trailing blank is no point
 def al.trail_not_dot(+c: Char, h: {SL.is_trail(SL.code(c)) == True{} : Bool}) -> {L.same_char(c, '.') == False{} : Bool}:
   al.trail_dot_b(c, h, L.same_char(c, '.'), {==})
 
@@ -296,7 +271,6 @@ def al.df1(+d: Nat, lt: {Nat.is_lt(d, 10n) == True{} : Bool}) -> {L.digit(SL.cha
 def al.df3(+d: Nat, lt: {Nat.is_lt(d, 10n) == True{} : Bool}) -> {L.same_char(SL.char(Nat.add(48n, d)), '-') == False{} : Bool}:
   al.snd({SL.is_trail(SL.code(SL.char(Nat.add(48n, d)))) == False{} : Bool}, {L.same_char(SL.char(Nat.add(48n, d)), '-') == False{} : Bool}, al.snd({L.digit(SL.char(Nat.add(48n, d))) == Some{d} : Maybe<&2, Nat>}, {SL.is_trail(SL.code(SL.char(Nat.add(48n, d)))) == False{} : Bool} & {L.same_char(SL.char(Nat.add(48n, d)), '-') == False{} : Bool}, al.dig10(d, lt)))
 
-# the code's printer spells digits as the spec does
 def al.put_spell(ds: List<&2, Nat>, -rest: String) -> {D.put_ds(ds, rest) == SL.spell_ds(ds, rest) : String}:
   match ds:
     case Nil{}:
@@ -304,7 +278,6 @@ def al.put_spell(ds: List<&2, Nat>, -rest: String) -> {D.put_ds(ds, rest) == SL.
     case d <> t:
       al.scon_eq(D.dchar(d), D.put_ds(t, rest), SL.spell_ds(t, rest), al.put_spell(t, rest))
 
-# the code's trailing test is the spec's
 def al.trail_eq(s: String) -> {L.trail_all(s) == SL.all_trail(s) : Bool}:
   match s:
     case SNil{}:
@@ -313,9 +286,6 @@ def al.trail_eq(s: String) -> {L.trail_all(s) == SL.all_trail(s) : Bool}:
       match c:
         case Chr{x}:
           Equal.cong(Bool, Bool, b => Bool.and(SL.is_trail(U32.to_nat(x)), b), L.trail_all(t), SL.all_trail(t), al.trail_eq(t))
-
-# Spans, forward: a run of the class, then a char out of it
-# --------------------------------------------------------
 
 def al.span_at_ok(b: Bool, eb: {b == True{} : Bool}, -c: Char, -u: String, r: String & String, -a: String, -rest: String, er: {r == (a, rest) : String & String}) -> {L.span.at(b, c, u, r) == (SCon{c, a}, rest) : String & String}:
   match b:
@@ -357,10 +327,6 @@ def al.span_d_app(ds: List<&2, Nat>, +rest: String, +ok: {SD.digits_ok(ds) == Tr
     case +d <> +t:
       al.span_d_at_ok(L.digit(SL.char(Nat.add(48n, d))), d, al.df1(d, al.and_l(Nat.is_lt(d, 10n), SD.digits_ok(t), ok)), SL.char(Nat.add(48n, d)), SL.spell_ds(t, rest), L.span_d(SL.spell_ds(t, rest)), t, rest, al.span_d_app(t, rest, al.and_r(Nat.is_lt(d, 10n), SD.digits_ok(t), ok), stop))
 
-# Stops
-# -----
-
-# the digits stop at a trailing blank or the end
 def al.stop_d_trail(tr: String, h: {SL.all_trail(tr) == True{} : Bool}) -> {L.span_d(tr) == (Nil{}, tr) : List<&2, Nat> & String}:
   match tr:
     case SNil{}:
@@ -369,7 +335,6 @@ def al.stop_d_trail(tr: String, h: {SL.all_trail(tr) == True{} : Bool}) -> {L.sp
       %Equal.sym(Maybe<&2, Nat>, L.digit(c), None{}, al.trail_nd(c, al.and_l(SL.is_trail(SL.code(c)), SL.all_trail(t), h))) : {L.span_d.at(_, c, t, L.span_d(t)) == (Nil{}, SCon{c, t}) : List<&2, Nat> & String}
       {==}
 
-# the blanks stop at a name's first char
 def al.stop_b_name(name: String, -rest: String, ne: {SL.nonempty(name) == True{} : Bool}, ok: {SL.all_name(name) == True{} : Bool}) -> {L.span_b(String.append(name, rest)) == (SNil{}, String.append(name, rest)) : String & String}:
   match name:
     case SNil{}:
@@ -379,9 +344,6 @@ def al.stop_b_name(name: String, -rest: String, ne: {SL.nonempty(name) == True{}
         case Chr{+x}:
           %Equal.sym(Bool, L.blank(U32.to_nat(x)), False{}, al.name_not_blank(U32.to_nat(x), al.and_l(SL.is_name(U32.to_nat(x)), SL.all_name(t), ok))) : {L.span.at(_, Chr{x}, String.append(t, rest), L.span_b(String.append(t, rest))) == (SNil{}, SCon{Chr{x}, String.append(t, rest)}) : String & String}
           {==}
-
-# Spans, inverted: the span and the rest make the text; the span is of the class
-# ------------------------------------------------------------------------------
 
 def al.SB(u: String, q: String & String) -> Type:
   match q:
@@ -461,16 +423,12 @@ def al.span_d_inv(u: String) -> al.SDg(u, L.span_d(u)):
     case SCon{+c, +t}:
       al.span_d_at(c, t, L.digit(c), {==}, L.span_d(t), al.span_d_inv(t))
 
-# Lists and numbers
-# -----------------
-
 def al.lcons_eq(-x: Nat, -a: List<&2, Nat>, -b: List<&2, Nat>, e: {a == b : List<&2, Nat>}) -> {x <> a == x <> b : List<&2, Nat>}:
   Equal.cong(List<&2, Nat>, List<&2, Nat>, l => x <> l, a, b, e)
 
 def al.succ_eq(-a: Nat, -b: Nat, e: {a == b : Nat}) -> {1n+a == 1n+b : Nat}:
   Equal.cong(Nat, Nat, n => 1n+n, a, b, e)
 
-# the code's cat is List.append
 def al.cat_app(xs: List<&2, Nat>, -ys: List<&2, Nat>) -> {D.cat(xs, ys) == List.append(&2, Nat, xs, ys) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -478,7 +436,6 @@ def al.cat_app(xs: List<&2, Nat>, -ys: List<&2, Nat>) -> {D.cat(xs, ys) == List.
     case x <> t:
       al.lcons_eq(x, D.cat(t, ys), List.append(&2, Nat, t, ys), al.cat_app(t, ys))
 
-# the code's len is the spec's dlen
 def al.len_dlen(xs: List<&2, Nat>) -> {D.len(xs) == SL.dlen(xs) : Nat}:
   match xs:
     case Nil{}:
@@ -486,7 +443,6 @@ def al.len_dlen(xs: List<&2, Nat>) -> {D.len(xs) == SL.dlen(xs) : Nat}:
     case x <> t:
       al.succ_eq(D.len(t), SL.dlen(t), al.len_dlen(t))
 
-# the code's drop is the spec's trim_lead
 def al.drop_trim(xs: List<&2, Nat>) -> {L.drop(xs) == SL.trim_lead(xs) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -526,7 +482,6 @@ def al.cmp_self(n: Nat) -> {Cmp.is_eq(Nat.cmp(n, n)) == True{} : Bool}:
     case 1n+m:
       al.cmp_self(m)
 
-# shifting by a + b is shifting by a, then by b
 def al.shift_add(a: Nat, -b: Nat, x: Nat) -> {SD.shift(Nat.add(a, b), x) == SD.shift(b, SD.shift(a, x)) : Nat}:
   match a:
     case 0n:
@@ -541,7 +496,6 @@ def al.shift_zero(k: Nat) -> {SD.shift(k, 0n) == 0n : Nat}:
     case 1n+j:
       al.shift_zero(j)
 
-# k zeros after acc shift it k places
 def al.num_zeros(k: Nat, +acc: Nat) -> {SD.num.go(D.zeros(k), acc) == SD.shift(k, acc) : Nat}:
   match k:
     case 0n:
@@ -557,7 +511,6 @@ def al.num_app_zeros(xs: List<&2, Nat>, k: Nat, +acc: Nat) -> {SD.num.go(List.ap
     case x <> t:
       al.num_app_zeros(t, k, Nat.add(Nat.mul(acc, 10n), x))
 
-# leading zeros are worth nothing
 def al.num_drop(xs: List<&2, Nat>) -> {SD.num.go(L.drop(xs), 0n) == SD.num.go(xs, 0n) : Nat}:
   match xs:
     case Nil{}:
@@ -569,7 +522,6 @@ def al.num_drop(xs: List<&2, Nat>) -> {SD.num.go(L.drop(xs), 0n) == SD.num.go(xs
         case 1n+e:
           {==}
 
-# the trailing zeros strip drops
 def al.tz.at(r: List<&2, Nat>, x: Nat, m: Nat) -> Nat:
   match r:
     case Nil{}:
@@ -599,7 +551,6 @@ def al.strip_tz_at(r: List<&2, Nat>, x: Nat, -m: Nat, -t: List<&2, Nat>, ih: {Li
     case y <> u:
       al.lcons_eq(x, List.append(&2, Nat, y <> u, D.zeros(m)), t, ih)
 
-# strip drops tz zeros
 def al.strip_tz(xs: List<&2, Nat>) -> {List.append(&2, Nat, L.strip(xs), D.zeros(al.tz(xs))) == xs : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -621,9 +572,6 @@ def al.dlen_app_zeros(f: List<&2, Nat>, +k: Nat) -> {SL.dlen(List.append(&2, Nat
     case x <> t:
       Equal.trans(Nat, 1n+SL.dlen(List.append(&2, Nat, t, D.zeros(k))), 1n+Nat.add(k, D.len(t)), Nat.add(k, 1n+D.len(t)), al.succ_eq(SL.dlen(List.append(&2, Nat, t, D.zeros(k))), Nat.add(k, D.len(t)), al.dlen_app_zeros(t, k)), Equal.sym(Nat, Nat.add(k, 1n+D.len(t)), 1n+Nat.add(k, D.len(t)), al.add_succ(k, D.len(t))))
 
-# Reversal: the code's strip is the spec's trim_trail
-# --------------------------------------------------
-
 def al.rev_acc(xs: List<&2, Nat>, +acc: List<&2, Nat>) -> {SL.rev(xs, acc) == List.append(&2, Nat, SL.rev(xs, Nil{}), acc) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -638,7 +586,6 @@ def al.rev_snoc(z: List<&2, Nat>, +x: Nat) -> {SL.rev(List.append(&2, Nat, z, [x
     case +y <> +w:
       Equal.trans(List<&2, Nat>, SL.rev(List.append(&2, Nat, w, [x]), [y]), List.append(&2, Nat, SL.rev(List.append(&2, Nat, w, [x]), Nil{}), [y]), x <> SL.rev(w, [y]), al.rev_acc(List.append(&2, Nat, w, [x]), [y]), Equal.trans(List<&2, Nat>, List.append(&2, Nat, SL.rev(List.append(&2, Nat, w, [x]), Nil{}), [y]), x <> List.append(&2, Nat, SL.rev(w, Nil{}), [y]), x <> SL.rev(w, [y]), Equal.cong(List<&2, Nat>, List<&2, Nat>, l => List.append(&2, Nat, l, [y]), SL.rev(List.append(&2, Nat, w, [x]), Nil{}), x <> SL.rev(w, Nil{}), al.rev_snoc(w, x)), al.lcons_eq(x, List.append(&2, Nat, SL.rev(w, Nil{}), [y]), SL.rev(w, [y]), Equal.sym(List<&2, Nat>, SL.rev(w, [y]), List.append(&2, Nat, SL.rev(w, Nil{}), [y]), al.rev_acc(w, [y])))))
 
-# trim_lead of a list with x after it
 def al.tl.at(z: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
   match z:
     case Nil{}:
@@ -675,7 +622,6 @@ def al.strip_tl(z: List<&2, Nat>, x: Nat) -> {L.strip.at(x, SL.rev(z, Nil{})) ==
     case +c <> +u:
       Equal.trans(List<&2, Nat>, L.strip.at(x, SL.rev(u, [c])), x <> SL.rev(u, [c]), SL.rev(List.append(&2, Nat, c <> u, [x]), Nil{}), Equal.trans(List<&2, Nat>, L.strip.at(x, SL.rev(u, [c])), L.strip.at(x, List.append(&2, Nat, SL.rev(u, Nil{}), [c])), x <> SL.rev(u, [c]), Equal.cong(List<&2, Nat>, List<&2, Nat>, r => L.strip.at(x, r), SL.rev(u, [c]), List.append(&2, Nat, SL.rev(u, Nil{}), [c]), al.rev_acc(u, [c])), Equal.trans(List<&2, Nat>, L.strip.at(x, List.append(&2, Nat, SL.rev(u, Nil{}), [c])), x <> List.append(&2, Nat, SL.rev(u, Nil{}), [c]), x <> SL.rev(u, [c]), al.strip_at_snoc(SL.rev(u, Nil{}), c, x), al.lcons_eq(x, List.append(&2, Nat, SL.rev(u, Nil{}), [c]), SL.rev(u, [c]), Equal.sym(List<&2, Nat>, SL.rev(u, [c]), List.append(&2, Nat, SL.rev(u, Nil{}), [c]), al.rev_acc(u, [c]))))), Equal.sym(List<&2, Nat>, SL.rev(List.append(&2, Nat, c <> u, [x]), Nil{}), x <> SL.rev(c <> u, Nil{}), al.rev_snoc(c <> u, x)))
 
-# the code's strip is the spec's trim_trail
 def al.strip_trim(xs: List<&2, Nat>) -> {L.strip(xs) == SL.trim_trail(xs) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -683,10 +629,6 @@ def al.strip_trim(xs: List<&2, Nat>) -> {L.strip(xs) == SL.trim_trail(xs) : List
     case +x <> +t:
       Equal.trans(List<&2, Nat>, L.strip.at(x, L.strip(t)), L.strip.at(x, SL.rev(SL.trim_lead(SL.rev(t, Nil{})), Nil{})), SL.rev(SL.trim_lead(SL.rev(t, [x])), Nil{}), Equal.cong(List<&2, Nat>, List<&2, Nat>, r => L.strip.at(x, r), L.strip(t), SL.rev(SL.trim_lead(SL.rev(t, Nil{})), Nil{}), al.strip_trim(t)), Equal.trans(List<&2, Nat>, L.strip.at(x, SL.rev(SL.trim_lead(SL.rev(t, Nil{})), Nil{})), SL.rev(al.tl.at(SL.trim_lead(SL.rev(t, Nil{})), x), Nil{}), SL.rev(SL.trim_lead(SL.rev(t, [x])), Nil{}), al.strip_tl(SL.trim_lead(SL.rev(t, Nil{})), x), Equal.sym(List<&2, Nat>, SL.rev(SL.trim_lead(SL.rev(t, [x])), Nil{}), SL.rev(al.tl.at(SL.trim_lead(SL.rev(t, Nil{})), x), Nil{}), Equal.cong(List<&2, Nat>, List<&2, Nat>, l => SL.rev(l, Nil{}), SL.trim_lead(SL.rev(t, [x])), al.tl.at(SL.trim_lead(SL.rev(t, Nil{})), x), Equal.trans(List<&2, Nat>, SL.trim_lead(SL.rev(t, [x])), SL.trim_lead(List.append(&2, Nat, SL.rev(t, Nil{}), [x])), al.tl.at(SL.trim_lead(SL.rev(t, Nil{})), x), Equal.cong(List<&2, Nat>, List<&2, Nat>, l => SL.trim_lead(l), SL.rev(t, [x]), List.append(&2, Nat, SL.rev(t, Nil{}), [x]), al.rev_acc(t, [x])), al.tl_snoc(SL.rev(t, Nil{}), x))))))
 
-# Canonical digits
-# ----------------
-
-# the first digit is not 0 (or there is none)
 def al.headnz(ds: List<&2, Nat>) -> Bool:
   match ds:
     case Nil{}:
@@ -773,7 +715,6 @@ def al.drop_last(xs: List<&2, Nat>, h: {SD.last_nz(xs) == True{} : Bool}) -> {SD
         case 1n+e:
           h
 
-# strip leaves nothing, or a last digit that is not 0
 def al.SS(r: List<&2, Nat>) -> Type:
   {Bool.or(Nat.is_eq(D.len(r), 0n), SD.last_nz(r)) == True{} : Bool}
 
@@ -809,9 +750,6 @@ def al.or_false(x: Bool, h: {Bool.or(x, False{}) == True{} : Bool}) -> {x == Tru
     case False{}:
       h
 
-# Prefix, inverted
-# ----------------
-
 def al.prefix_at(+pc: Char, -pt: String, +c: Char, -t: String, -r: String, b: Bool, eb: {L.same_char(c, pc) == b : Bool}, e: {L.prefix.at(b, L.prefix(pt, t)) == Some{r} : Maybe<&2, String>}, ih: {L.prefix(pt, t) == Some{r} : Maybe<&2, String>} -> {String.append(pt, r) == t : String}) -> {SCon{pc, String.append(pt, r)} == SCon{c, t} : String}:
   match b:
     case True{}:
@@ -820,7 +758,6 @@ def al.prefix_at(+pc: Char, -pt: String, +c: Char, -t: String, -r: String, b: Bo
     case False{}:
       al.none_some(String, r, {SCon{pc, String.append(pt, r)} == SCon{c, t} : String}, e)
 
-# s less the prefix P is r: s is P, then r
 def al.prefix_inv(P: String, +s: String, -r: String, e: {L.prefix(P, s) == Some{r} : Maybe<&2, String>}) -> {String.append(P, r) == s : String}:
   match P:
     case SNil{}:

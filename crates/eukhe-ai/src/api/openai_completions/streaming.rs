@@ -23,7 +23,6 @@ use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_argu
 
 use self::leaked_thinking::{LeakedThinkingScanner, Scanned};
 
-/// `customInput` of a streaming custom (grammar) tool call.
 #[derive(Debug, Clone)]
 struct CustomInput {
   property: String,
@@ -31,8 +30,6 @@ struct CustomInput {
 }
 
 impl CustomInput {
-  /// Validate before publishing new arguments. A provider can switch back
-  /// to function arguments mid-call, so the live arguments are authoritative.
   fn append(
     &mut self,
     call: &mut ToolCall,
@@ -56,9 +53,6 @@ impl CustomInput {
   }
 }
 
-/// The streaming scratch fields TS keeps on a tool-call block
-/// (`partialArgs`, `customInput`, `streamIndex`); they never reach events
-/// or the final message.
 #[derive(Debug, Clone, Default)]
 struct ToolScratch {
   partial_args: String,
@@ -66,8 +60,6 @@ struct ToolScratch {
   stream_index: Option<u64>,
 }
 
-/// An incoming tool fragment. Function metadata wins over custom metadata,
-/// but a missing function name or argument delta can still come from `custom`.
 struct ToolDelta<'a> {
   stream_index: Option<u64>,
   id: Option<&'a str>,
@@ -94,7 +86,6 @@ impl<'a> ToolDelta<'a> {
       .and_then(JsonValue::as_str)
       .unwrap_or_default();
     Self {
-      // Match on the bit pattern of the JS number.
       stream_index: call
         .get("index")
         .and_then(JsonValue::as_f64)
@@ -108,7 +99,6 @@ impl<'a> ToolDelta<'a> {
   }
 }
 
-/// TS `mapStopReason`.
 pub(crate) fn map_stop_reason(reason: &str) -> (StopReason, Option<String>) {
   match reason {
     "stop" | "end" => (StopReason::Stop, None),
@@ -121,7 +111,6 @@ pub(crate) fn map_stop_reason(reason: &str) -> (StopReason, Option<String>) {
   }
 }
 
-/// `value || 0` for a token count.
 fn count_or_zero(value: Option<&JsonValue>) -> f64 {
   value
     .and_then(JsonValue::as_f64)
@@ -129,7 +118,6 @@ fn count_or_zero(value: Option<&JsonValue>) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// `a ?? b ?? ...` over numeric properties.
 fn first_count(values: &[Option<&JsonValue>]) -> f64 {
   values
     .iter()
@@ -148,10 +136,6 @@ fn tokens(value: f64) -> u64 {
   value.max(0.0) as u64
 }
 
-/// TS `parseChunkUsage`: cached tokens are cache reads; providers place them
-/// in `prompt_tokens_details.cached_tokens` (`OpenAI`/`OpenRouter`),
-/// `prompt_cache_hit_tokens` (`DeepSeek`), or top-level `cached_tokens` (Kimi).
-/// Cache writes are counted separately and never subtracted from reads.
 pub(crate) fn parse_chunk_usage(raw_usage: &JsonValue, model: &Model) -> Usage {
   let details = raw_usage.get("prompt_tokens_details");
   let prompt_tokens = count_or_zero(raw_usage.get("prompt_tokens"));
@@ -163,7 +147,6 @@ pub(crate) fn parse_chunk_usage(raw_usage: &JsonValue, model: &Model) -> Usage {
   let cache_write_tokens =
     count_or_zero(details.and_then(|details| details.get("cache_write_tokens")));
   let input = (prompt_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
-  // OpenAI completion_tokens already includes reasoning_tokens.
   let output_tokens = count_or_zero(raw_usage.get("completion_tokens"));
   let reasoning = count_or_zero(
     raw_usage
@@ -184,10 +167,6 @@ pub(crate) fn parse_chunk_usage(raw_usage: &JsonValue, model: &Model) -> Usage {
   usage
 }
 
-/// eukhe addition: llama.cpp `llama-server`'s `prompt_progress` (sent on a
-/// stream chunk when the request sets `return_progress`): `total`, `cache`,
-/// `processed` (the cached tokens included) and `time_ms`. `None` when
-/// `total` or `processed` is missing.
 pub(crate) fn parse_prompt_progress(raw: &JsonValue) -> Option<PromptProgress> {
   let count = |key: &str| raw.get(key).and_then(JsonValue::as_f64).map(tokens);
   Some(PromptProgress {
@@ -198,7 +177,6 @@ pub(crate) fn parse_prompt_progress(raw: &JsonValue) -> Option<PromptProgress> {
   })
 }
 
-/// Streaming state of one response.
 pub(crate) struct StreamState<'a> {
   pub(crate) output: AssistantMessage,
   stream: &'a AssistantMessageEventStream,
@@ -209,20 +187,10 @@ pub(crate) struct StreamState<'a> {
   tool_blocks_by_index: HashMap<u64, usize>,
   tool_blocks_by_id: HashMap<String, usize>,
   scratch: HashMap<usize, ToolScratch>,
-  /// `reasoning_details` are replay metadata, not user-visible deltas: kept
-  /// in memory and serialized once when the thinking block is finalized.
   streamed_reasoning_details: Vec<JsonValue>,
-  /// eukhe addition: the `service_tier` the provider reports on its chunks.
   pub(crate) response_service_tier: Option<String>,
-  /// Splits reasoning the model leaked into `delta.content` out of the
-  /// visible text. Absent on the official `OpenAI` endpoint, which never
-  /// leaks.
   leaked_thinking: Option<LeakedThinkingScanner>,
-  /// The stream carried a reasoning field: reasoning tags in its content
-  /// repeat that reasoning.
   has_reasoning_field: bool,
-  /// The leading text block was reasoning behind a template-prefilled
-  /// opener: it ended empty, and its text went on as thinking.
   reprojected_leading_text: bool,
 }
 
@@ -255,12 +223,10 @@ impl<'a> StreamState<'a> {
     }
   }
 
-  /// Push the non-terminal event built around the live partial.
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
     self.stream.push_partial(&self.output, event);
   }
 
-  /// Details are added only after opening the stream's single thinking block.
   pub(crate) fn apply_streamed_reasoning_details(&mut self) {
     if self.streamed_reasoning_details.is_empty() {
       return;
@@ -273,12 +239,10 @@ impl<'a> StreamState<'a> {
       thinking.thinking_signature = Some(json_stringify(&JsonValue::Array(details)));
     }
   }
-  /// The `start` event.
   pub(crate) fn push_start(&self) {
     self.emit(|partial| AssistantMessageEvent::Start { partial });
   }
 
-  /// Scratch state lives exactly as long as its open tool-call block.
   fn tool_parts(&mut self, index: usize) -> (&mut ToolCall, &mut ToolScratch) {
     let AssistantContentBlock::ToolCall(call) = &mut self.output.content[index] else {
       unreachable!("tool-call bookkeeping only indexes tool-call blocks")
@@ -348,9 +312,6 @@ impl<'a> StreamState<'a> {
     });
   }
 
-  /// Content the leaked-reasoning scanner split, in stream order. Leaked
-  /// reasoning is unsigned thinking; in a stream that also carries a
-  /// reasoning field it repeats the field and is dropped.
   fn append_scanned(&mut self, pieces: Vec<Scanned>) {
     for piece in pieces {
       match piece {
@@ -379,7 +340,6 @@ impl<'a> StreamState<'a> {
   }
 
   fn ensure_tool_call_block(&mut self, delta: &ToolDelta<'_>) -> usize {
-    // The provider index wins over an id; either can arrive late.
     let existing = delta
       .stream_index
       .and_then(|key| self.tool_blocks_by_index.get(&key))
@@ -401,7 +361,6 @@ impl<'a> StreamState<'a> {
       delta.id.unwrap_or_default().clone_into(&mut call.id);
     }
     if delta.custom_only && scratch.custom_input.is_none() {
-      // Keep invented tools' input under the default property.
       let property = properties
         .get(&call.name)
         .cloned()
@@ -435,11 +394,7 @@ impl<'a> StreamState<'a> {
     index
   }
 
-  /// One parsed chunk of the provider stream.
-  ///
   /// # Errors
-  ///
-  /// Grammar tool input that changed non-monotonically.
   // One linear body mirroring the TS chunk loop.
   #[allow(clippy::too_many_lines)]
   pub(crate) fn handle_chunk(&mut self, chunk: &JsonValue) -> Result<(), Thrown> {
@@ -447,7 +402,6 @@ impl<'a> StreamState<'a> {
       return Ok(());
     };
 
-    // Each chunk of a streamed completion carries the same id.
     if self.output.response_id.as_deref().is_none_or(str::is_empty) {
       if let Some(id) = chunk.get("id").and_then(JsonValue::as_str) {
         self.output.response_id = Some(id.to_owned());
@@ -468,7 +422,6 @@ impl<'a> StreamState<'a> {
         self.output.response_model = Some(chunk_model.to_owned());
       }
     }
-    // eukhe addition: remember the tier that served the request.
     if let Some(service_tier) = chunk.get("service_tier").and_then(JsonValue::as_str) {
       self.response_service_tier = Some(service_tier.to_owned());
     }
@@ -476,7 +429,6 @@ impl<'a> StreamState<'a> {
     if let Some(usage) = chunk_usage {
       self.output.usage = parse_chunk_usage(usage, self.model);
     }
-    // eukhe addition: llama.cpp prompt progress, before the first token.
     if let Some(progress) = chunk.get("prompt_progress").and_then(parse_prompt_progress) {
       self.emit(|partial| AssistantMessageEvent::PromptProgress { progress, partial });
     }
@@ -490,8 +442,6 @@ impl<'a> StreamState<'a> {
       return Ok(());
     };
 
-    // Fallback: some providers (e.g., Moonshot) return usage in
-    // choice.usage instead of the standard chunk.usage.
     if chunk_usage.is_none() {
       if let Some(usage) = choice.get("usage").filter(|usage| js_truthy(usage)) {
         self.output.usage = parse_chunk_usage(usage, self.model);
@@ -511,8 +461,6 @@ impl<'a> StreamState<'a> {
       return Ok(());
     };
 
-    // Some endpoints return reasoning in reasoning_content (llama.cpp) or
-    // reasoning; use the first non-empty field to avoid duplication.
     let reasoning = REASONING_FIELDS
       .into_iter()
       .find_map(|field| nonempty(delta.get(field)).map(|value| (field, value)));
@@ -579,19 +527,12 @@ impl<'a> StreamState<'a> {
     Ok(())
   }
 
-  /// TS `finishBlock` over every block, in order.
-  ///
   /// # Errors
-  ///
-  /// Grammar tool input that changed after it was closed.
   pub(crate) fn finish_blocks(&mut self) -> Result<(), Thrown> {
-    // The content the scanner held back: a tail that could have grown
-    // into a reasoning tag, an unterminated reasoning section.
     if let Some(scanner) = &mut self.leaked_thinking {
       let pieces = scanner.flush();
       self.append_scanned(pieces);
     }
-    // The re-projected leading block already emitted its TextEnd.
     let first_block = usize::from(self.reprojected_leading_text);
     for index in first_block..self.output.content.len() {
       match &self.output.content[index] {
@@ -637,7 +578,6 @@ impl<'a> StreamState<'a> {
         }
       }
     }
-    // The settled message holds no trace of the re-projected block.
     if self.reprojected_leading_text {
       self.output.content.remove(0);
     }

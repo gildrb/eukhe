@@ -147,8 +147,6 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
   let supervisor = MockSupervisor::bind(&socket);
   let handle = std::thread::spawn(move || supervisor.serve());
 
-  // The shared stash store: the first run's auto-stash is the second
-  // run's restore-on-open head.
   let stash: std::sync::Arc<std::sync::Mutex<eukhe_tui::prompt_stash::PromptStashStore>> =
     std::sync::Arc::default();
 
@@ -157,8 +155,6 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
     .build()
     .expect("tokio runtime");
 
-  // Run one: type the draft, then leave for the agents view — the draft
-  // auto-stashes as the session's restore-on-open head on the way out.
   let mut first = options(socket.clone(), agents_view_exit_bindings());
   first.prompt_stash = std::sync::Arc::clone(&stash);
   let first_plan = HeadlessPlan {
@@ -173,8 +169,6 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
     .block_on(run_interactive(first, UiMode::Headless(first_plan)))
     .expect("first interactive run");
 
-  // Run two: reopen the SAME session against the stalled attach and
-  // press Ctrl+D while the open is still in flight.
   let mut second = options(socket, eukhe_tui::keybindings::KeybindingsManager::new());
   second.prompt_stash = std::sync::Arc::clone(&stash);
   let second_plan = HeadlessPlan {
@@ -211,8 +205,6 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
     !second_outcome.frames.is_empty(),
     "the run exited during the stalled reopen instead of restoring the draft"
   );
-  // The first run must have taken the agents-view way out (the handoff
-  // that auto-stashes): the draft rode the shared store into run two.
   assert!(
     first_outcome.return_to_agents_view,
     "the first run must hand off to the agents view so its draft \

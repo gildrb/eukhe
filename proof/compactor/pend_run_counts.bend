@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW pend_run_counts
-# Induction on the outcomes, over the failures left: a built line stays
-# built (prc.made); a saved line builds; a failure with none left builds
-# (more failures than left: the count says so too), with some left it
-# counts one down (prc.down: one failure fewer on both sides); a disk
-# error and a stop change neither the line nor the counts.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

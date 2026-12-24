@@ -68,7 +68,6 @@ async fn tool_call_name_round_trip(
 #[tokio::test]
 #[ignore = "needs PI_TEST_ANTHROPIC_TOKEN (Anthropic OAuth); run with --ignored"]
 async fn should_normalize_user_defined_tool_matching_cc_name() {
-  // User defines "todowrite"; CC has "TodoWrite": this should round-trip.
   let name = tool_call_name_round_trip(
     "todowrite",
     "Write a todo item",
@@ -77,14 +76,12 @@ async fn should_normalize_user_defined_tool_matching_cc_name() {
     "Add a todo: buy milk. Use the todowrite tool.",
   )
   .await;
-  // The tool call should come back with the ORIGINAL name "todowrite", not "TodoWrite"
   assert_eq!(name.as_deref(), Some("todowrite"));
 }
 
 #[tokio::test]
 #[ignore = "needs PI_TEST_ANTHROPIC_TOKEN (Anthropic OAuth); run with --ignored"]
 async fn should_handle_pis_built_in_tools() {
-  // Pi's tools use lowercase names, CC uses PascalCase
   let name = tool_call_name_round_trip(
     "read",
     "Read a file",
@@ -93,14 +90,12 @@ async fn should_handle_pis_built_in_tools() {
     "Read the file /tmp/test.txt using the read tool.",
   )
   .await;
-  // The tool call should come back with the ORIGINAL name "read", not "Read"
   assert_eq!(name.as_deref(), Some("read"));
 }
 
 #[tokio::test]
 #[ignore = "needs PI_TEST_ANTHROPIC_TOKEN (Anthropic OAuth); run with --ignored"]
 async fn should_not_map_find_to_glob() {
-  // Pi has a "find" tool, CC has "Glob": these are DIFFERENT tools.
   let name = tool_call_name_round_trip(
     "find",
     "Find files by pattern",
@@ -109,7 +104,6 @@ async fn should_not_map_find_to_glob() {
     "Find all .ts files using the find tool.",
   )
   .await;
-  // Sent as "find" (no CC tool named "Find") and received back as "find".
   assert_eq!(name.as_deref(), Some("find"));
 }
 
@@ -124,6 +118,5 @@ async fn should_handle_custom_tools_that_dont_match_any_cc_tool_names() {
     "Use my_custom_tool with input 'hello'.",
   )
   .await;
-  // Custom tool names should pass through unchanged
   assert_eq!(name.as_deref(), Some("my_custom_tool"));
 }

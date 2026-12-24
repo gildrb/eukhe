@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW strict_by_priority
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -20,7 +18,6 @@ def pi.nle_le(a: Nat, b: Nat, +h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       pi.nle_le(p, q, h)
 
-# every tool of ys has a priority of at most p
 def pi.below(ys: List<&2, If.ToolPrio>, +p: Nat) -> Bool:
   match ys:
     case Nil{}:
@@ -28,7 +25,6 @@ def pi.below(ys: List<&2, If.ToolPrio>, +p: Nat) -> Bool:
     case +y <> rest:
       Bool.and(Nat.is_le(If.ToolPrio.prio(y), p), pi.below(rest, p))
 
-# priorities never rise along xs
 def pi.sorted(xs: List<&2, If.ToolPrio>) -> Bool:
   match xs:
     case Nil{}:
@@ -44,8 +40,6 @@ def pi.below_mono(+ys: List<&2, If.ToolPrio>, +p: Nat, +q: Nat, +b: {pi.below(ys
       +a = Nat.is_le(If.ToolPrio.prio(y), p)
       pi.and_t(Nat.is_le(If.ToolPrio.prio(y), q), pi.below(rest, q), LA.pi.le_trans(If.ToolPrio.prio(y), p, q, LA.pi.and_l(a, pi.below(rest, p), b), le), pi.below_mono(rest, p, q, LA.pi.and_r(a, pi.below(rest, p), b), le))
 
-# merging x <> xt and y <> yt, each under the bound P, stays under P,
-# whatever the verdict c is
 def pms.below_mg(+xt: List<&2, If.ToolPrio>, +yt: List<&2, If.ToolPrio>, +x: If.ToolPrio, +y: If.ToolPrio, c: Bool, +P: Nat,
   +bx: {pi.below(x <> xt, P) == True{} : Bool},
   +by: {pi.below(y <> yt, P) == True{} : Bool})
@@ -80,8 +74,6 @@ def pms.below_mg(+xt: List<&2, If.ToolPrio>, +yt: List<&2, If.ToolPrio>, +x: If.
       pi.and_t(a, pi.below(M, P), LA.pi.and_l(a, pi.below(y2 <> yt2, P), by),
         pms.below_mg(x2 <> xt2, yt2, x, y2, Nat.is_le(If.ToolPrio.prio(y2), If.ToolPrio.prio(x)), P, bx, LA.pi.and_r(a, pi.below(y2 <> yt2, P), by)))
 
-# merging the sorted x <> xt and y <> yt, with c the verdict
-# Nat.is_le(prio y, prio x), gives a sorted list
 def pms.sorted_mg(+xt: List<&2, If.ToolPrio>, +yt: List<&2, If.ToolPrio>, +x: If.ToolPrio, +y: If.ToolPrio, c: Bool,
   +eb: {Nat.is_le(If.ToolPrio.prio(y), If.ToolPrio.prio(x)) == c : Bool},
   +sx: {pi.sorted(x <> xt) == True{} : Bool},
@@ -156,7 +148,6 @@ def pms.sorted_mg(+xt: List<&2, If.ToolPrio>, +yt: List<&2, If.ToolPrio>, +x: If
           LA.pi.and_l(pi.below(Y, py), pi.sorted(Y), sy)),
         pms.sorted_mg(X, yt2, x, y2, c2, {==}, sx, LA.pi.and_r(pi.below(Y, py), pi.sorted(Y), sy)))
 
-# merging two sorted lists gives a sorted list
 def pms.sorted_merge(+xs: List<&2, If.ToolPrio>, +ys: List<&2, If.ToolPrio>,
   +sx: {pi.sorted(xs) == True{} : Bool}, +sy: {pi.sorted(ys) == True{} : Bool})
   -> {pi.sorted(If.tmerge(xs, ys)) == True{} : Bool}:
@@ -170,7 +161,6 @@ def pms.sorted_merge(+xs: List<&2, If.ToolPrio>, +ys: List<&2, If.ToolPrio>,
     case +x <> +xt +y <> +yt:
       pms.sorted_mg(xt, yt, x, y, Nat.is_le(If.ToolPrio.prio(y), If.ToolPrio.prio(x)), {==}, sx, sy)
 
-# tsort sorts every tree
 def pms.sorted_tsort(t: If.TTree) -> {pi.sorted(If.tsort(t)) == True{} : Bool}:
   match t:
     case If.TTip{}:
@@ -180,7 +170,6 @@ def pms.sorted_tsort(t: If.TTree) -> {pi.sorted(If.tsort(t)) == True{} : Bool}:
     case If.TNode{+l, +r}:
       pms.sorted_merge(If.tsort(l), If.tsort(r), pms.sorted_tsort(l), pms.sorted_tsort(r))
 
-# ranking sorts by priority
 def pi.sorted_rank(+ts: List<&2, If.ToolPrio>) -> {pi.sorted(If.rank(ts)) == True{} : Bool}:
   pms.sorted_tsort(If.tjoin(If.tbuild(ts, If.TEnd{}), If.TTip{}))
 
@@ -211,7 +200,6 @@ def pi.below_drop(+xs: List<&2, If.ToolPrio>, +n: Nat, +p: Nat, +b: {pi.below(xs
     case h <> t 1n+q:
       pi.below_drop(t, q, p, LA.pi.and_r(Nat.is_le(If.ToolPrio.prio(h), p), pi.below(t, p), b))
 
-# a sorted list's take dominates its drop
 def pi.dom_split(+xs: List<&2, If.ToolPrio>, +n: Nat, +s: {pi.sorted(xs) == True{} : Bool}) -> {If.dominates(List.take(&2, If.ToolPrio, xs, n), List.drop(&2, If.ToolPrio, xs, n)) == True{} : Bool}:
   match xs n:
     case Nil{} _:

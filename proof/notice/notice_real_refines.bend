@@ -1,23 +1,7 @@
-# eukhe: the proof of LAW notice_real_refines
-
 import Base
 import ../../bend/notice.bend as No
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
-
-# The scenario runs the rule on the stored notices at positions 0, 1, ..
-# (stamp i is i chars, Notice.nt_stamp). The invariant `nr.Inv` ties the
-# scenario's record and counts to the model's notices: the counts are the
-# model's, the record holds the stamp of position i exactly when the model
-# says notice i is seen (`nr.flags`), and every stamp it holds is shorter
-# than the number of stored notices (`nr.low`, so a new notice is not held).
-# Each event keeps it: a restore adds an unseen notice; a live notice
-# records the newest stamp when it shows (the others differ:
-# `nr.same_stamp`); an attach records every stored notice the record did
-# not hold (`nr.scan_has`), so after it each is held.
-
-# Numbers
-# -------
 
 def nr.lt(a: Nat, b: Nat) -> Bool:
   match a b:
@@ -168,10 +152,6 @@ def nr.le_next(i: Nat, j: Nat, hle: {nr.le(i, j) == True{} : Bool}, hne: {nr.eqn
     case 1n+p 1n+q:
       nr.le_next(p, q, hle, hne)
 
-# Positions and stamps
-# --------------------
-
-# the position after the notices ns, from position i
 def nr.pos(ns: List<&2, No.N>, i: Nat) -> Nat:
   match ns:
     case Nil{}:
@@ -221,7 +201,6 @@ def nr.pos_ne(u: List<&2, No.N>, +i: Nat, +j: Nat, h: {nr.lt(j, i) == True{} : B
     case m <> w:
       nr.pos_ne(w, 1n+i, j, nr.lt_succ(j, i, h))
 
-# the stamps of positions k and j are the same exactly when k is j
 def nr.same_stamp(k: Nat, j: Nat) -> {No.same(Notice.nt_stamp(k), Notice.nt_stamp(j)) == nr.eqn(k, j) : Bool}:
   match k j:
     case 0n 0n:
@@ -244,7 +223,6 @@ def nr.eq_stamp(k: Nat, j: Nat) -> {Notice.nt_eq(Notice.nt_stamp(k), Notice.nt_s
     case 1n+p 1n+q:
       nr.eq_stamp(p, q)
 
-# b is shorter than n chars
 def nr.below(b: String, n: Nat) -> Bool:
   match b n:
     case SNil{} 0n:
@@ -278,7 +256,6 @@ def nr.below_succ(b: String, n: Nat, h: {nr.below(b, n) == True{} : Bool}) -> {n
     case SCon{c, t} 1n+p:
       nr.below_succ(t, p, h)
 
-# a stamp shorter than n chars is not the stamp of position n
 def nr.same_below(b: String, n: Nat, h: {nr.below(b, n) == True{} : Bool}) -> {No.same(b, Notice.nt_stamp(n)) == False{} : Bool}:
   match b n:
     case SNil{} 0n:
@@ -291,10 +268,6 @@ def nr.same_below(b: String, n: Nat, h: {nr.below(b, n) == True{} : Bool}) -> {N
       %Equal.sym(Bool, No.same(t, Notice.nt_stamp(p)), False{}, nr.same_below(t, p, h)) : {Bool.and(Char.is_eq(c, '1'), _) == False{} : Bool}
       LA.nt.and_false(Char.is_eq(c, '1'))
 
-# The record
-# ----------
-
-# the record holds the stamp of position i (in the scenario's session)
 def nr.H(rs: List<&2, No.Seen>, +i: Nat) -> Bool:
   No.held(rs, Notice.nt_sid(), Notice.nt_stamp(i))
 
@@ -325,12 +298,9 @@ def nr.flags.go(ns: List<&2, No.N>, +rs: List<&2, No.Seen>, +i: Nat) -> Bool:
         case No.N{s, c}:
           Bool.and(nr.beq(nr.H(rs, i), s), nr.flags.go(t, rs, 1n+i))
 
-# from position i on, the record holds the stamp of each notice exactly
-# when the model says it is seen
 def nr.flags(rs: List<&2, No.Seen>, i: Nat, ns: List<&2, No.N>) -> Bool:
   nr.flags.go(ns, rs, i)
 
-# every stamp the record holds is shorter than n chars
 def nr.low(rs: List<&2, No.Seen>, +n: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -349,7 +319,6 @@ def nr.low_succ(rs: List<&2, No.Seen>, +n: Nat, +h: {nr.low(rs, n) == True{} : B
         case No.Seen{a, +b}:
           LA.notice.pn.and_t(nr.below(b, 1n+n), nr.low(t, 1n+n), nr.below_succ(b, n, LA.notice.pn.and_l(nr.below(b, n), nr.low(t, n), h)), nr.low_succ(t, n, LA.notice.pn.and_r(nr.below(b, n), nr.low(t, n), h)))
 
-# a record whose stamps are shorter than n does not hold the stamp of position n
 def nr.held_low(rs: List<&2, No.Seen>, +n: Nat, +q: String, +h: {nr.low(rs, n) == True{} : Bool}) -> {No.held(rs, q, Notice.nt_stamp(n)) == False{} : Bool}:
   match rs:
     case Nil{}:
@@ -361,7 +330,6 @@ def nr.held_low(rs: List<&2, No.Seen>, +n: Nat, +q: String, +h: {nr.low(rs, n) =
           %Equal.sym(Bool, Bool.and(No.same(a, q), False{}), False{}, LA.nt.and_false(No.same(a, q))) : {Bool.or(_, No.held(t, q, Notice.nt_stamp(n))) == False{} : Bool}
           nr.held_low(t, n, q, LA.notice.pn.and_r(nr.below(b, n), nr.low(t, n), h))
 
-# the record, with the stamp of position k when b
 def nr.add_if(b: Bool, rs: List<&2, No.Seen>, +k: Nat) -> List<&2, No.Seen>:
   match b:
     case True{}:
@@ -390,7 +358,6 @@ def nr.low_add_if(b: Bool, +rs: List<&2, No.Seen>, +k: Nat, +n: Nat, hr: {nr.low
     case False{}:
       hr
 
-# what a record of messages k keeps short
 def nr.mlow(m: No.Msg, +n: Nat) -> Bool:
   match m:
     case No.Other{}:
@@ -426,18 +393,12 @@ def nr.low_rec(ms: List<&2, No.Msg>, +sid: String, +rs: List<&2, No.Seen>, +n: N
     case +m <> +t:
       nr.low_rec(t, sid, No.record.one(No.notice(m), sid, rs), n, LA.notice.pn.and_r(nr.mlow(m, n), nr.klow(t, n), hk), nr.low_one(m, sid, rs, n, LA.notice.pn.and_l(nr.mlow(m, n), nr.klow(t, n), hk), hr))
 
-# The invariant
-# -------------
-
 def nr.recs(p: List<&2, No.Seen> & List<&2, Nat>) -> List<&2, No.Seen>:
   (rs, cs) = p
   rs
 
 def nr.Inv(p: List<&2, No.Seen> & List<&2, Nat>, ns: List<&2, No.N>) -> Type:
   {Notice.nt_counts(p) == Notice.nt_shown(ns) : List<&2, Nat>} & ({nr.flags(nr.recs(p), 0n, ns) == True{} : Bool} & {nr.low(nr.recs(p), nr.pos(ns, 0n)) == True{} : Bool})
-
-# A restore
-# ---------
 
 def nr.shown_snoc(ns: List<&2, No.N>, +s: Bool, +c: Nat) -> {List.append(&2, Nat, Notice.nt_shown(ns), [c]) == Notice.nt_shown(List.append(&2, No.N, ns, [No.N{s, c}])) : List<&2, Nat>}:
   match ns:
@@ -472,9 +433,6 @@ def nr.restore_inv(+rs: List<&2, No.Seen>, +cs: List<&2, Nat>, +ns: List<&2, No.
   (hb, hc) = more
   nr.restore_go(rs, cs, ns, ha, hb, hc)
 
-# A live notice
-# -------------
-
 def nr.cons_recs(c: Nat, r: List<&2, No.Seen> & List<&2, Nat>) -> {nr.recs(Notice.nt_live.cons(c, r)) == nr.recs(r) : List<&2, No.Seen>}:
   (a, b) = r
   {==}
@@ -490,7 +448,6 @@ def nr.last_recs(b: Bool, rs: List<&2, No.Seen>, c: Nat, +i: Nat) -> {nr.recs(No
     case False{}:
       {==}
 
-# the record after a live notice: the stamp of the newest added when it showed
 def nr.la_recs(t: List<&2, No.N>, c: Nat, +i: Nat, +rs: List<&2, No.Seen>) -> {nr.recs(Notice.nt_live.at(Notice.nt_shown(t), c, i, rs)) == nr.add_if(Bool.not(nr.H(rs, nr.pos(t, i))), rs, nr.pos(t, i)) : List<&2, No.Seen>}:
   match t:
     case Nil{}:
@@ -507,7 +464,6 @@ def nr.last_counts(s: Bool, +c: Nat, +rs: List<&2, No.Seen>, +i: Nat) -> {Notice
     case False{}:
       {==}
 
-# the counts after a live notice are the model's
 def nr.la_counts(t: List<&2, No.N>, +s: Bool, +c: Nat, +i: Nat, +rs: List<&2, No.Seen>, +hb: {nr.flags(rs, i, No.N{s, c} <> t) == True{} : Bool}) -> {Notice.nt_counts(Notice.nt_live.at(Notice.nt_shown(t), c, i, rs)) == Notice.nt_shown(No.live.at(t, No.N{s, c})) : List<&2, Nat>}:
   match t:
     case Nil{}:
@@ -531,7 +487,6 @@ def nr.last_flags(s: Bool, +c: Nat, +i: Nat, +rs: List<&2, No.Seen>, +e: {nr.H(r
       %Equal.sym(Bool, nr.H(No.Seen{Notice.nt_sid(), Notice.nt_stamp(i)} <> rs, i), True{}, nr.H_self(rs, i)) : {Bool.and(nr.beq(_, True{}), True{}) == True{} : Bool}
       {==}
 
-# the record after a live notice holds the model's seen notices
 def nr.la_flags(t: List<&2, No.N>, +s: Bool, +c: Nat, +i: Nat, +rs: List<&2, No.Seen>, +hb: {nr.flags(rs, i, No.N{s, c} <> t) == True{} : Bool}) -> {nr.flags(nr.recs(Notice.nt_live.at(Notice.nt_shown(t), c, i, rs)), i, No.live.at(t, No.N{s, c})) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -571,9 +526,6 @@ def nr.live_inv(+rs: List<&2, No.Seen>, +cs: List<&2, Nat>, +ns: List<&2, No.N>,
   %Equal.sym(List<&2, Nat>, cs, Notice.nt_shown(ns), ha) : nr.Inv(Notice.nt_live(_, rs), No.live(ns))
   nr.live_ns(ns, rs, hb, hc)
 
-# An attach
-# ---------
-
 def nr.keep(r: List<&2, No.Msg> & List<&2, Nat>) -> List<&2, No.Msg>:
   (ks, cs) = r
   ks
@@ -601,7 +553,6 @@ def nr.head_cnt(s: Bool, +c: Nat, -y: List<&2, Nat>, -z: List<&2, No.N>, ey: {y 
     case False{}:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, x => (1n+c) <> x, y, Notice.nt_shown(z), ey)
 
-# the counts after an attach are the model's
 def nr.scan_cnt(ns: List<&2, No.N>, +i: Nat, +rs: List<&2, No.Seen>, +hb: {nr.flags(rs, i, ns) == True{} : Bool}) -> {nr.cnt(Notice.nt_scan(Notice.nt_shown(ns), i, rs)) == Notice.nt_shown(No.rebuild(ns)) : List<&2, Nat>}:
   match ns:
     case Nil{}:
@@ -636,7 +587,6 @@ def nr.sh_case(b: Bool, +i: Nat, +j: Nat, +rs: List<&2, No.Seen>, +k: List<&2, N
     case False{}:
       nr.has_if(Bool.not(nr.H(rs, i)), Notice.nt_note(i), k, Notice.nt_stamp(j), ih(nr.le_next(i, j, hle, eb)))
 
-# an attach keeps the notice of every position j from i on that the record did not hold
 def nr.scan_has(ns: List<&2, No.N>, +i: Nat, +rs: List<&2, No.Seen>, +j: Nat, hle: {nr.le(i, j) == True{} : Bool}, hlt: {nr.lt(j, nr.pos(ns, i)) == True{} : Bool}, +hh: {nr.H(rs, j) == False{} : Bool}) -> {Notice.nt_has(nr.keep(Notice.nt_scan(Notice.nt_shown(ns), i, rs)), Notice.nt_stamp(j)) == True{} : Bool}:
   match ns:
     case Nil{}:
@@ -656,7 +606,6 @@ def nr.klow_if(b: Bool, +x: No.Msg, +xs: List<&2, No.Msg>, +n: Nat, hx: {nr.mlow
     case False{}:
       h
 
-# what an attach keeps is shorter than n
 def nr.scan_klow(ns: List<&2, No.N>, +i: Nat, +rs: List<&2, No.Seen>, +n: Nat, +hp: {nr.le(nr.pos(ns, i), n) == True{} : Bool}) -> {nr.klow(nr.keep(Notice.nt_scan(Notice.nt_shown(ns), i, rs)), n) == True{} : Bool}:
   match ns:
     case Nil{}:
@@ -679,7 +628,6 @@ def nr.re_held2(hv: Bool, +rs: List<&2, No.Seen>, +k: List<&2, No.Msg>, +j: Nat,
       %Equal.sym(Bool, Notice.nt_has(k, Notice.nt_stamp(j)), True{}, has(eh)) : {Bool.or(Bool.and(No.same(Notice.nt_sid(), Notice.nt_sid()), _), nr.H(rs, j)) == True{} : Bool}
       {==}
 
-# after an attach the record holds every stored notice
 def nr.re_held(+ns0: List<&2, No.N>, +rs: List<&2, No.Seen>, +j: Nat, +hj: {nr.lt(j, nr.pos(ns0, 0n)) == True{} : Bool}) -> {nr.H(No.record(rs, Notice.nt_sid(), nr.keep(Notice.nt_scan(Notice.nt_shown(ns0), 0n, rs))), j) == True{} : Bool}:
   +k = nr.keep(Notice.nt_scan(Notice.nt_shown(ns0), 0n, rs))
   %Equal.sym(Bool, No.held(No.record.go(k, Notice.nt_sid(), rs), Notice.nt_sid(), Notice.nt_stamp(j)), Bool.or(Bool.and(No.same(Notice.nt_sid(), Notice.nt_sid()), Notice.nt_has(k, Notice.nt_stamp(j))), nr.H(rs, j)), LA.nt.held_rec(k, Notice.nt_sid(), rs, Notice.nt_sid(), Notice.nt_stamp(j))) : {_ == True{} : Bool}
@@ -717,9 +665,6 @@ def nr.re_inv(+rs: List<&2, No.Seen>, +cs: List<&2, Nat>, +ns: List<&2, No.N>, i
   (hb, hc) = more
   %Equal.sym(List<&2, Nat>, cs, Notice.nt_shown(ns), ha) : nr.Inv(Notice.nt_reattach(rs, _), No.rebuild(ns))
   nr.re_ns(ns, rs, hb, hc)
-
-# The run
-# -------
 
 def nr.step_inv(e: No.Ev, +rs: List<&2, No.Seen>, +cs: List<&2, Nat>, +ns: List<&2, No.N>, inv: nr.Inv((rs, cs), ns)) -> nr.Inv(Notice.nt_step(e, (rs, cs)), No.step(ns, e)):
   match e:

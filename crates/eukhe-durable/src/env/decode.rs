@@ -1,4 +1,3 @@
-/// Where decoded text goes: a string, or only its UTF-8 length.
 trait Utf8Sink {
   fn push_str(&mut self, text: &str);
   fn push_char(&mut self, character: char);
@@ -14,7 +13,6 @@ impl Utf8Sink for String {
   }
 }
 
-/// Counts the UTF-8 bytes of decoded text without building it.
 struct ByteCount(usize);
 
 impl Utf8Sink for ByteCount {
@@ -27,10 +25,6 @@ impl Utf8Sink for ByteCount {
   }
 }
 
-/// A WHATWG UTF-8 decoder with BOM handling off (`ignoreBOM: true`): the JS
-/// `new TextDecoder("utf-8", { ignoreBOM: true })`. Invalid input becomes
-/// U+FFFD per maximal subpart, exactly as the WHATWG Encoding Standard
-/// specifies.
 #[derive(Clone, Debug)]
 pub struct Utf8Decoder {
   code_point: u32,
@@ -47,7 +41,6 @@ impl Default for Utf8Decoder {
 }
 
 impl Utf8Decoder {
-  /// A decoder at the start of a stream.
   #[must_use]
   pub fn new() -> Self {
     Self {
@@ -59,23 +52,18 @@ impl Utf8Decoder {
     }
   }
 
-  /// `decode(bytes, { stream: true })`: text for `bytes`, holding back an
-  /// incomplete character.
   pub fn decode_chunk(&mut self, bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());
     self.run(bytes, &mut text);
     text
   }
 
-  /// `decode()`: the end of the stream; an incomplete character becomes
-  /// U+FFFD. The decoder is then ready for a new stream.
   pub fn finish(&mut self) -> String {
     let mut text = String::new();
     self.end(&mut text);
     text
   }
 
-  /// `decode(bytes)` without `stream`: the chunk and the end of the stream.
   pub fn decode_all(&mut self, bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());
     self.run(bytes, &mut text);
@@ -83,14 +71,12 @@ impl Utf8Decoder {
     text
   }
 
-  /// UTF-8 length of what [`Utf8Decoder::decode_chunk`] would return.
   pub(crate) fn decode_chunk_len(&mut self, bytes: &[u8]) -> usize {
     let mut count = ByteCount(0);
     self.run(bytes, &mut count);
     count.0
   }
 
-  /// UTF-8 length of what [`Utf8Decoder::finish`] would return.
   pub(crate) fn finish_len(&mut self) -> usize {
     let mut count = ByteCount(0);
     self.end(&mut count);
@@ -116,7 +102,6 @@ impl Utf8Decoder {
     let mut rest = bytes;
     while !rest.is_empty() {
       if self.bytes_needed == 0 {
-        // Valid runs decode at once; std validation is the same as WHATWG's.
         match std::str::from_utf8(rest) {
           Ok(text) => {
             sink.push_str(text);
@@ -131,7 +116,6 @@ impl Utf8Decoder {
           }
         }
       }
-      // Byte by byte until the decoder is between characters again.
       loop {
         let Some((&byte, tail)) = rest.split_first() else {
           return;
@@ -146,8 +130,6 @@ impl Utf8Decoder {
     }
   }
 
-  /// One step of the WHATWG UTF-8 decoder; returns whether `byte` was
-  /// consumed (false: it must be processed again).
   fn step(&mut self, byte: u8, sink: &mut impl Utf8Sink) -> bool {
     if self.bytes_needed == 0 {
       match byte {
@@ -198,21 +180,16 @@ impl Utf8Decoder {
   }
 }
 
-/// A streaming decoder for a byte range; callers that start at the beginning
-/// of a file skip a leading mark themselves.
 #[must_use]
 pub fn range_decoder() -> Utf8Decoder {
   Utf8Decoder::new()
 }
 
-/// Whether decoding the whole input drops its first three bytes as a
-/// byte-order mark.
 #[must_use]
 pub fn starts_with_bom(first_bytes: &[u8]) -> bool {
   first_bytes.starts_with(&[0xef, 0xbb, 0xbf])
 }
 
-/// Decodes one stream chunk by chunk exactly like decoding all of it at once.
 #[derive(Clone, Debug, Default)]
 pub struct StreamDecoder {
   decoder: Utf8Decoder,
@@ -220,19 +197,16 @@ pub struct StreamDecoder {
 }
 
 impl StreamDecoder {
-  /// A decoder at the start of a stream.
   #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Text for `bytes`, holding back an incomplete character.
   pub fn decode(&mut self, bytes: &[u8]) -> String {
     let text = self.decoder.decode_chunk(bytes);
     self.strip_leading_mark(text)
   }
 
-  /// The end of the stream: the TS `decode()` without bytes.
   pub fn finish(&mut self) -> String {
     let text = self.decoder.finish();
     self.strip_leading_mark(text)
@@ -243,8 +217,6 @@ impl StreamDecoder {
       return text;
     }
     self.started = true;
-    // U+FEFF encodes only as EF BB BF, so a leading U+FEFF is exactly a
-    // byte-order mark at the stream's start.
     match text.strip_prefix('\u{feff}') {
       Some(rest) => rest.to_owned(),
       None => text,

@@ -141,7 +141,6 @@ pub mod workflow_view;
 
 use crate::style::Style;
 
-/// A styled run of text. `style` applies to the whole `content`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
   pub style: Style,
@@ -164,5 +163,4 @@ impl Span {
   }
 }
 
-/// A rendered line: styled spans laid out left to right.
 pub type Line = Vec<Span>;

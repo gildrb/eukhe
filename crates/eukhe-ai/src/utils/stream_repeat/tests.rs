@@ -38,17 +38,12 @@ fn blank_and_whitespace_lines_are_not_chunks() {
 #[test]
 fn interleaved_blocks_keep_their_own_partial_lines_and_share_one_run() {
   let mut guard = RepetitionGuard::new(2);
-  // Text (block 0) and thinking (block 1) interleave mid-line: each keeps
-  // its partial line, and their complete lines count in arrival order.
   assert_eq!(guard.push(0, "lo"), None);
   assert_eq!(guard.push(1, "lo\n"), None);
   assert_eq!(guard.push(0, "op\n"), None);
   assert_eq!(guard.push(1, "loop\n"), Some(cut(3, 1, "loop")));
 }
 
-/// Regression (audit H3): a failover's sibling attempt opens with its own
-/// `start`, and the guard counted the failed attempt's lines with the
-/// sibling's, so a preamble both attempts wrote read as a loop.
 #[test]
 fn a_new_attempt_restarts_the_guard() {
   use crate::types::ProviderRequestOptions;
@@ -75,9 +70,6 @@ fn a_new_attempt_restarts_the_guard() {
   assert_eq!(cuts, [false; 6]);
 }
 
-/// A loop with no newline (`abab…`) is cut into chunks of
-/// `MAX_CHUNK_BYTES`, so the guard still cuts it, and it never buffers
-/// more than one chunk.
 #[test]
 fn a_loop_with_no_newline_is_cut_in_bounded_chunks() {
   let mut guard = RepetitionGuard::new(3);
@@ -93,7 +85,6 @@ fn a_loop_with_no_newline_is_cut_in_bounded_chunks() {
   );
 }
 
-/// A long line ends its chunks on character boundaries.
 #[test]
 fn a_long_line_is_chunked_on_character_boundaries() {
   let mut guard = RepetitionGuard::new(2);
@@ -104,8 +95,6 @@ fn a_long_line_is_chunked_on_character_boundaries() {
   );
 }
 
-/// The start of a thinking block that qwen3.8-27b (openai-completions)
-/// streamed in a real session, up to its loop.
 const OBSERVED_START: &str = "\
 The user is asking where they can find deep cybersecurity circles/communities to learn about this field — forums like Twitter where recommendations are shared and the people there actually know what they're talking about.
 
@@ -130,7 +119,6 @@ Deep cybersecurity circles:
    - @0x69
 ";
 
-/// The block of 7 lines that the observed thinking then repeated.
 const OBSERVED_CYCLE: &str = "   - @hacks4pancakes
    - @mitchellh
    - @GossiTheDog
@@ -140,8 +128,6 @@ const OBSERVED_CYCLE: &str = "   - @hacks4pancakes
    - @0x69
 ";
 
-/// The whole observed thinking: 23,957 characters, 1,359 non-blank lines,
-/// until the stream ended with stop reason `stop` and no text.
 fn observed_thinking() -> String {
   format!(
     "{OBSERVED_START}{}   - @hacks4pancakes\n   - @mitchellh\n   - @GossiTheDog\n   - @The",
@@ -149,16 +135,11 @@ fn observed_thinking() -> String {
   )
 }
 
-/// The observed loop is a cycle of 7 lines in which no line comes twice in
-/// a row, so the former rule (one line `k` times in a row) never cut it:
-/// the model looped for 1,359 lines. The default window of 64 lines takes
-/// periods up to 16: the 77th line completes 64 lines of period 7.
 #[test]
 fn the_observed_thinking_loop_is_cut_at_its_77th_line() {
   let thinking = observed_thinking();
   assert_eq!(thinking.chars().count(), 23_957);
   let mut guard = RepetitionGuard::new(super::DEFAULT_STREAM_REPEAT_LIMIT);
-  // The deltas of a stream: a few characters each.
   let deltas: Vec<String> = thinking
     .chars()
     .collect::<Vec<_>>()
@@ -187,8 +168,6 @@ async fn a_looping_stream_is_cut_with_a_retryable_repeating_failure() {
   let faux = faux_provider(RegisterFauxProviderOptions::default());
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(faux.provider.clone());
-  // Thinking and text lines count in one run: two from the thinking and
-  // the first of the text make the third.
   faux.set_responses(vec![faux_assistant_message(
     vec![
       faux_thinking("step\nstep\n"),
@@ -218,8 +197,6 @@ async fn a_looping_stream_is_cut_with_a_retryable_repeating_failure() {
   );
 }
 
-/// The observed thinking loop, streamed with the default settings, ends
-/// with a retryable repeating failure that names the cycle.
 #[tokio::test]
 async fn the_observed_thinking_loop_fails_as_repeating_by_default() {
   let faux = faux_provider(RegisterFauxProviderOptions::default());

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW admission_leave_grants
-#
-# PROOF: per status of ticket k: a waiter (queued or granted) is read as
-# the ticket after pre (pat.got), ended in place (pat.put), and the
-# model's grant loop is the two passes (pag.grant); no other status is a
-# waiter.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

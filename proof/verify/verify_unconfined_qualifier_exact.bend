@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_unconfined_qualifier_exact
-#
-# PROOF: the label is the model's label of whether a check is refuted and
-# whether every check holds; the cases of confinement and of those two
-# (LL.vl.qualifier).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../laws/verify.bend as Verify

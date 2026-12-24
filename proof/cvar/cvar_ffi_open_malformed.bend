@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cvar_ffi_open_malformed
-
 import Base
 import ../../bend/ffi_cvar.bend as FCv
 import ../../bend/wire.bend as Wr

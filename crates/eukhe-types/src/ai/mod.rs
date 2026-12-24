@@ -8,68 +8,42 @@ use crate::{JsNumber, JsonMap};
 
 pub use crate::pi_ai::Api;
 
-/// TS `Provider`: the wire value is an arbitrary string.
 pub type Provider = String;
 
 pub use crate::pi_ai::ModelThinkingLevel;
 
-/// Maps Eukhe thinking levels to provider/model-specific values.
-/// `None` values mark a level as unsupported.
-///
-/// Ordered (`BTreeMap`): the map serializes into wire JSON (the model
-/// catalog) and unordered iteration would leak random key order into the
-/// bytes.
 pub type ThinkingLevelMap = std::collections::BTreeMap<ModelThinkingLevel, Option<String>>;
 
 pub use crate::pi_ai::Transport;
 
-/// TS `ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | null`.
-/// The wire value can be absent or an explicit null, both mapping to `None`.
 pub use crate::pi_ai::ServiceTier;
 
 pub use crate::pi_ai::CacheBreakpoint;
 
-/// Text content block (`type: "text"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextContent {
   pub text: Arc<str>,
-  /// `OpenAI` Responses message metadata: a legacy id string or a
-  /// `TextSignatureV1` JSON payload (TS wire key `textSignature`; the
-  /// camelCase rename keeps the provider signature attached to the block
-  /// across wire-shape round trips and matches the TS session files and
-  /// event frames).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub text_signature: Option<String>,
-  /// An explicit prompt-cache breakpoint after this block (wire key
-  /// `cacheBreakpoint`; absent on every unmarked block).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub cache_breakpoint: Option<CacheBreakpoint>,
   #[serde(flatten)]
   pub rest: JsonMap,
 }
 
-/// Thinking content block (`type: "thinking"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThinkingContent {
   pub thinking: Arc<str>,
-  /// Provider reasoning item id (e.g. `OpenAI` Responses), or the encoded
-  /// reasoning-details payload for redacted blocks. TS wire key
-  /// `thinkingSignature`; the camelCase rename keeps the provider
-  /// signature attached to the block across wire-shape round trips (a
-  /// `snake_case` key would be dropped by camelCase readers) and matches
-  /// the TS product's session files and event frames.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub thinking_signature: Option<String>,
-  /// True when the thinking content was redacted by safety filters.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub redacted: Option<bool>,
   #[serde(flatten)]
   pub rest: JsonMap,
 }
 
-/// Image content block (`type: "image"`); data is base64.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImageContent {
   pub data: String,
@@ -79,38 +53,22 @@ pub struct ImageContent {
   pub rest: JsonMap,
 }
 
-/// Tool call content block (`type: "toolCall"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
   pub id: String,
   pub name: String,
   pub arguments: JsonMap,
-  /// Google-specific opaque signature for reusing thought context (TS
-  /// wire key `thoughtSignature`; see [`ThinkingContent`] for why the
-  /// rename is camelCase).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub thought_signature: Option<String>,
   #[serde(flatten)]
   pub rest: JsonMap,
 }
 
-/// Content blocks allowed in user and tool-result messages.
-///
-/// The tagged forms (`type: "text"` / `type: "image"`) are the TS wire
-/// contract, but live session files also carry text blocks written without a
-/// `type` tag (earlier daemon builds persisted `{"text": ...}` directly), and
-/// newer builds may write block kinds this version does not model. Any block
-/// that is not a well-formed known variant is preserved verbatim as
-/// [`UserContentBlock::Raw`] so a session load never fails on an unknown
-/// shape and every entry round-trips losslessly - the same catch-all
-/// contract [`crate::session::FileEntry`] applies to whole entries.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UserContentBlock {
   Text(TextContent),
   Image(ImageContent),
-  /// Un-modeled block: a missing or unknown `type` tag, or any other JSON
-  /// shape that is not a known variant. Serialized verbatim.
   Raw(Value),
 }
 
@@ -124,8 +82,6 @@ impl Serialize for UserContentBlock {
   }
 }
 
-/// Serialize a known block as its flat wire object: the content fields plus
-/// the `type` tag (same output as the derived `#[serde(tag = "type")]` form).
 fn serialize_tagged_block<T: Serialize, S: serde::Serializer>(
   tag: &str,
   content: &T,
@@ -141,7 +97,6 @@ fn serialize_tagged_block<T: Serialize, S: serde::Serializer>(
   value.serialize(serializer)
 }
 
-/// Only a recognized tag is consumed. Unknown blocks keep their original map.
 fn block_payload(mut map: JsonMap) -> Value {
   map.remove("type");
   Value::Object(map)
@@ -163,8 +118,6 @@ impl<'de> Deserialize<'de> for UserContentBlock {
 }
 
 impl UserContentBlock {
-  /// Text of a modeled text block; an image or an un-modeled raw block
-  /// is not text here, even when the raw block carries a `text` field.
   #[must_use]
   pub fn tagged_text(&self) -> Option<&str> {
     match self {
@@ -173,12 +126,6 @@ impl UserContentBlock {
     }
   }
 
-  /// Text carried by this block for provider payload conversion: the modeled
-  /// text, or the `text` string of an un-modeled block (live session files
-  /// carry bare `{"text": ...}` blocks with no `type` tag, and a provider
-  /// prompt must not silently lose them). Image blocks and raw blocks
-  /// without a `text` field return `None`. TS display paths stay
-  /// tag-strict ([`UserContent::text`] does not use this helper).
   pub fn text(&self) -> Option<&str> {
     match self {
       Self::Text(content) => Some(&*content.text),
@@ -187,9 +134,6 @@ impl UserContentBlock {
     }
   }
 
-  /// Base64 image data and mime type carried by this block for provider
-  /// payload conversion: the modeled image, or the `data`/`mimeType`
-  /// fields of an un-modeled block.
   pub fn image(&self) -> Option<(&str, &str)> {
     match self {
       Self::Image(content) => Some((content.data.as_str(), content.mime_type.as_str())),
@@ -203,7 +147,6 @@ impl UserContentBlock {
   }
 }
 
-/// Content blocks allowed in assistant messages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AssistantContentBlock {
@@ -213,7 +156,6 @@ pub enum AssistantContentBlock {
 }
 
 impl AssistantContentBlock {
-  /// Text of a text block; thinking and tool calls carry none.
   #[must_use]
   pub fn text(&self) -> Option<&str> {
     match self {
@@ -223,7 +165,6 @@ impl AssistantContentBlock {
   }
 }
 
-/// User/tool-result content: a plain string or a list of text/image blocks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum UserContent {
@@ -232,8 +173,6 @@ pub enum UserContent {
 }
 
 impl UserContent {
-  /// Concatenated text of all text blocks, including un-modeled blocks
-  /// that carry a `text` field, run together with no separator.
   #[must_use]
   pub fn loose_text(&self) -> String {
     match self {
@@ -242,8 +181,6 @@ impl UserContent {
     }
   }
 
-  /// Concatenated text of the modeled text blocks, joined with
-  /// `separator`; a string is returned as-is.
   #[must_use]
   pub fn tagged_text_joined(&self, separator: &str) -> String {
     match self {
@@ -256,11 +193,6 @@ impl UserContent {
     }
   }
 
-  /// Concatenated text of all text blocks (string content is returned as-is).
-  ///
-  /// Tag-strict like the TS text extraction (`block.type === "text"`):
-  /// un-modeled [`UserContentBlock::Raw`] blocks contribute nothing here
-  /// even when they carry a bare `text` field.
   #[must_use]
   pub fn text(&self) -> String {
     self.tagged_text_joined(" ")
@@ -294,10 +226,6 @@ pub struct Usage {
 }
 
 impl Usage {
-  /// Sum one wire call's billed usage into this total (TS
-  /// `addAssistantUsage`). Token fields saturate at `u64::MAX`: JS numbers
-  /// saturate to `Infinity` rather than wrapping, and one overflowing
-  /// persisted record must never panic a whole-file reader.
   pub fn add_usage(&mut self, usage: &Usage) {
     self.input = self.input.saturating_add(usage.input);
     self.output = self.output.saturating_add(usage.output);
@@ -312,9 +240,6 @@ impl Usage {
     self.cost.total = add_cost(self.cost.total, usage.cost.total);
   }
 
-  /// Remove one usage block from this total, clamping every field at zero
-  /// (TS `subtractAssistantUsage`: "Remove a previously added usage,
-  /// clamping at zero to absorb attribution drift").
   pub fn subtract_usage(&mut self, usage: &Usage) {
     self.input = self.input.saturating_sub(usage.input);
     self.output = self.output.saturating_sub(usage.output);
@@ -336,10 +261,6 @@ impl Usage {
 pub enum StopReason {
   Stop,
   Length,
-  /// Terminal reason of a turn that ended in tool calls. Deserialization
-  /// also accepts the raw `OpenAI` wire value `tool_calls` (TS's loader
-  /// keeps any `stopReason` string, so a session file written by the TS
-  /// product or a foreign tool never loses its assistant rows).
   #[serde(alias = "tool_calls")]
   ToolUse,
   Error,
@@ -350,13 +271,11 @@ pub enum StopReason {
 #[serde(rename_all = "camelCase")]
 pub struct UserMessage {
   pub content: UserContent,
-  /// Unix timestamp in milliseconds.
   pub timestamp: u64,
   #[serde(flatten)]
   pub rest: JsonMap,
 }
 
-/// One redacted provider/runtime diagnostic attached to an assistant message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantMessageDiagnostic {
@@ -369,7 +288,6 @@ pub struct AssistantMessageDiagnostic {
   pub details: Option<JsonMap>,
 }
 
-/// Error info captured inside a diagnostic.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticErrorInfo {
@@ -378,7 +296,6 @@ pub struct DiagnosticErrorInfo {
   pub message: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub stack: Option<String>,
-  /// TS `string | number`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub code: Option<DiagnosticCode>,
   #[serde(flatten)]
@@ -399,26 +316,19 @@ pub struct AssistantMessage {
   pub api: Api,
   pub provider: Provider,
   pub model: Arc<str>,
-  /// Concrete `chunk.model` when different from the requested model.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub response_model: Option<String>,
-  /// Provider-specific response identifier, when exposed upstream.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub response_id: Option<String>,
-  /// Redacted provider/runtime diagnostics for failures and recoveries.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub diagnostics: Option<Vec<AssistantMessageDiagnostic>>,
   pub usage: Usage,
   pub stop_reason: StopReason,
-  /// Provider's raw stop/finish reason when it mapped to `"error"`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub stop_reason_raw: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error_message: Option<String>,
-  /// Unix timestamp in milliseconds.
   pub timestamp: u64,
-  /// When the stream gave its first byte, first token and last token
-  /// (milliseconds after `timestamp`).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub timing: Option<ResponseTiming>,
   #[serde(flatten)]
@@ -429,20 +339,13 @@ pub struct AssistantMessage {
 #[serde(rename_all = "camelCase")]
 pub struct ToolResultMessage {
   pub tool_call_id: String,
-  /// The tool's name. The product always writes it, but a session file
-  /// from a foreign tool or an older build may omit it — the TS loader
-  /// keeps such rows (an undefined name renders empty), so the field
-  /// defaults instead of degrading the whole entry. An empty name is not
-  /// re-serialized, keeping the round trip lossless against the source.
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub tool_name: String,
   pub content: Vec<UserContentBlock>,
-  /// Structured details for logs or UI rendering.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub details: Option<Value>,
   #[serde(rename = "isError")]
   pub is_error: bool,
-  /// Unix timestamp in milliseconds.
   pub timestamp: u64,
   #[serde(flatten)]
   pub rest: JsonMap,
@@ -451,7 +354,6 @@ pub struct ToolResultMessage {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCost {
-  /// $/million tokens.
   pub input: JsNumber,
   pub output: JsNumber,
   #[serde(rename = "cacheRead")]
@@ -473,15 +375,11 @@ pub use routing::{
   DataCollection, NumOrString, OpenRouterMaxPrice, OpenRouterRouting, OpenRouterSort,
   OpenRouterThreshold, VercelGatewayRouting,
 };
-/// `skip_serializing_if` predicate for [`Model::max_tokens_explicit`]: the
-/// wire/catalog JSON stays byte-identical for catalog models (the flag
-/// serializes only when set).
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip predicate ABI takes the field by reference
 fn is_false(value: &bool) -> bool {
   !*value
 }
 
-/// Unified model descriptor for the model registry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -500,48 +398,30 @@ pub struct Model {
   pub context_window: u64,
   #[serde(rename = "maxTokens")]
   pub max_tokens: u64,
-  /// Set when `maxTokens` came from explicit configuration rather than the
-  /// model catalog (a models.json entry, a per-model override). An explicit
-  /// value bypasses the 32 000 default output ceiling so a configured cap
-  /// reaches the provider unchanged; catalog values stay capped.
   #[serde(default, skip_serializing_if = "is_false")]
   pub max_tokens_explicit: bool,
-  /// Flagship model surfaced above non-featured models of the same provider.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub featured: Option<bool>,
-  /// Extra request headers. Ordered (`BTreeMap`): the model serializes
-  /// into wire JSON (the model catalog) and unordered iteration would
-  /// leak random key order into the bytes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub headers: Option<std::collections::BTreeMap<String, String>>,
-  /// Compatibility overrides; auto-detected from `baseUrl` when absent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub compat: Option<ModelCompat>,
-  /// Catalog-reported intelligence index.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub int: Option<JsNumber>,
-  /// Catalog-reported output speed in tokens per second.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tps: Option<JsNumber>,
 }
 
-/// What a provider's model list at the last `eukhe model refresh` says of
-/// one model for the signed-in account (wire: `offered`, `notOffered`,
-/// `notRefreshed`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AccountOffer {
-  /// The list named the model.
   Offered,
-  /// The list answered without the model: the account cannot use it.
   NotOffered,
-  /// No refresh has recorded the provider's list.
   #[default]
   NotRefreshed,
 }
 
 impl AccountOffer {
-  /// True for [`AccountOffer::NotRefreshed`], the value the wire omits.
   #[must_use]
   pub fn is_not_refreshed(&self) -> bool {
     match self {
@@ -551,14 +431,6 @@ impl AccountOffer {
   }
 }
 
-/// One entry of the daemon's `get_model_catalog` answer: the registry
-/// model plus the thinking levels and service tiers it offers. The daemon
-/// reads both lists from the eukhe-ai quirks rulebook; clients show them
-/// and compute no ladder or tier of their own. On the wire the lists ride
-/// the model object as `thinkingLevels` (wire names, ladder order) and
-/// `serviceTiers` (wire names, [`ServiceTier::ALL`] order), and `account`
-/// carries the [`AccountOffer`] (absent: not refreshed, as an older daemon
-/// sends it).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogModel {
@@ -570,7 +442,5 @@ pub struct CatalogModel {
   pub account: AccountOffer,
 }
 
-// The unit battery lives in the child module (ai::tests); its use-super
-// glob resolves through this facade's bindings and re-exports.
 #[cfg(test)]
 mod tests;

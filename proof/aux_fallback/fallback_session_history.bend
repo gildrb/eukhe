@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW fallback_session_history
-#
-# PROOF: a session of ps then x is the events of ps, then x's events with
-# the keys shown after ps (afh.go_app); a key is shown after ps exactly
-# when a pass of ps fell back with it (afh.aft_listed), so x's events are
-# the spec's (afh.last).
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../laws/aux_fallback/model.bend as AuxFallback

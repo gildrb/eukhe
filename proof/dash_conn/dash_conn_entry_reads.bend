@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_reads
-#
-# PROOF: each field reads back by the wire's round trips (LA.dcn.rt).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

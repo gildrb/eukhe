@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW metric_print_round_trip
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL

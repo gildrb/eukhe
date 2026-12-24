@@ -15,41 +15,23 @@ futures.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 eukhe-types.workspace = true
-# The compiled Bend core: the rules with a Bend model run as that model.
 eukhe-bend.workspace = true
-# The theme resolver and color math the HTML export shares with the TUI.
 eukhe-theme = { path = "../eukhe-theme" }
 eukhe-models = { path = "../eukhe-models" }
-# The eukhe agent on the durable Harness (`durable` module): the Harness,
-# its pi-ai model layer, and chord contexts/JSON.
 eukhe-durable.workspace = true
 eukhe-ai.workspace = true
 eukhe-chord.workspace = true
-# The summarizer model's tokenizer: the summary requests' sizes for the
-# auxiliary-model routing and the branch summary's slice.
 eukhe-tokens.workspace = true
 eukhe-docs = { path = "../eukhe-docs" }
-# The `bash` tool's in-process interpreter and its own-path refusal.
 eukhe-shell.workspace = true
-# The computer tools' desktop: windows, screenshots, trees, input steps.
 eukhe-desktop = { path = "../eukhe-desktop" }
-# The ledger of a session's budget: every provider request and tool call
-# reserves there before it runs and settles after (`durable::budget`).
 eukhe-budget.workspace = true
-# S9 local tiny models: the role resolution, the worker client, the
-# title/judge/translate prompts (`tiny` module).
 eukhe-tiny = { path = "../eukhe-tiny" }
-# Isolated child workspaces: one private jj workspace per subagent, seeded
-# from the parent's files and snapshotted on demand (`child_workspace`).
 eukhe-jj = { path = "../eukhe-jj" }
 base64 = "0.22"
 fancy-regex = "0.14"
 libc = "0.2"
-# platform: signals, sessions, rlimits, pidfd polling, lock-dir mtimes and
-# the macOS kqueue exit watch through safe wrappers. MIT.
 nix = { version = "0.29", features = ["signal", "process", "user", "fs", "dir", "resource", "poll", "event"] }
-# platform/local_time: the instant in the process time zone (`TZ`, else
-# the system zone) without libc's unsafe `localtime_r`. Unlicense OR MIT.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "v7"] }
@@ -59,24 +41,15 @@ getrandom = "0.3"
 url = "2"
 toml.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
-# kernel/bootstrap/toolchain: the pinned uv release is a `.tar.gz`; Eukhe
-# unpacks its one file itself (no `tar` program is asked of the machine).
-# MIT OR Apache-2.0, both.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 unicode-normalization = "0.1"
 serde-saphyr = { version = "1.3", default-features = false, features = ["deserialize"] }
 ignore = "0.4"
 
-# platform/process: pidfd_open/pidfd_send_signal, which nix does not
-# wrap; child_workspace: FICLONE extent clones. Already in the graph
-# through eukhe-ai. MIT OR Apache-2.0.
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["process", "fs"] }
 
-# platform/process: `kern.maxfilesperproc` through a safe sysctl
-# wrapper. MIT. child_workspace: clonefile extent clones through rustix
-# (already in the graph through tempfile). MIT OR Apache-2.0.
 [target.'cfg(target_os = "macos")'.dependencies]
 sysctl = "0.7"
 rustix = { version = "1", features = ["fs"] }
@@ -84,10 +57,7 @@ rustix = { version = "1", features = ["fs"] }
 [dev-dependencies]
 tempfile = "3"
 proptest = { workspace = true }
-# The traces rate-gate test runs on paused tokio time (the 12s platform
-# interval auto-advances).
 tokio = { workspace = true, features = ["test-util"] }
-# The stale-socket fixtures bind a socket that never listens.
 socket2 = "0.6"
 
 [lints]

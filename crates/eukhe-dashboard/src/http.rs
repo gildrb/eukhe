@@ -19,27 +19,18 @@ use crate::protocol::{Pairing, ServerFrame, OPS, PROTOCOL_VERSION};
 use crate::DashboardConfig;
 use eukhe_client::saved_sessions::DaemonLauncher;
 
-/// The path suffix of the bridge's WebSocket.
 const SOCKET_PATH: &str = "/api/ws";
 
-/// How long a new socket may take to send its pairing frame.
 const PAIR_WAIT: Duration = Duration::from_secs(10);
 
-/// The app's content policy: its own files, fonts, worker, manifest and
-/// socket only; images also from `data:` and `blob:` URLs (pasted images).
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 type Body = Full<Bytes>;
 
-/// The text of `name`'s header: the request's first value when it reads
-/// as text, else none (a header hyper keeps but does not spell as text is
-/// treated as absent, as every check here did).
 fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
   headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-/// Accept connections until the task is dropped; each runs on its own
-/// task.
 #[tracing::instrument(skip_all)]
 pub(crate) async fn serve<L: DaemonLauncher>(
   listener: tokio::net::TcpListener,
@@ -67,7 +58,6 @@ pub(crate) async fn serve<L: DaemonLauncher>(
   }
 }
 
-/// The answer to one request.
 fn route<L: DaemonLauncher>(
   request: Request<Incoming>,
   config: Arc<DashboardConfig>,
@@ -140,8 +130,6 @@ fn route<L: DaemonLauncher>(
   response
 }
 
-/// Upgrade the request to the bridge's WebSocket and, once the socket
-/// pairs, start the bridge on the upgraded connection.
 #[allow(clippy::too_many_lines)] // The socket's whole life in order: handshake, pairing, greeting, bridge.
 fn upgrade<L: DaemonLauncher>(
   mut request: Request<Incoming>,
@@ -174,7 +162,6 @@ fn upgrade<L: DaemonLauncher>(
     };
     let mut socket =
       WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None).await;
-    // The first text frame must pair; nothing else runs before it.
     let first = tokio::time::timeout(PAIR_WAIT, async {
       loop {
         match socket.next().await {
@@ -187,13 +174,11 @@ fn upgrade<L: DaemonLauncher>(
     })
     .await;
     let first = match first {
-      // The tab left before it paired.
       Ok(None) => return,
       Ok(Some(Some(text))) => match serde_json::from_str::<Pairing>(text.as_str()) {
         Ok(Pairing::Pair { token }) => First::Pair(token),
         Err(_) => First::NotPairing,
       },
-      // A binary first frame, or none in time.
       Ok(Some(None)) | Err(_) => First::NoText,
     };
     let mut gate = Gate::open();
@@ -252,8 +237,6 @@ fn upgrade<L: DaemonLauncher>(
   }
 }
 
-/// Send a tab the reason its socket ends (it shows it), then close the
-/// socket.
 async fn close_with<S>(mut socket: WebSocketStream<S>, frame: &ServerFrame<'_>)
 where
   S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,

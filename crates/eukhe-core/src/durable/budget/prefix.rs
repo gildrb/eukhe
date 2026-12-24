@@ -5,12 +5,8 @@ use eukhe_types::budget_input::{key_dimension, parse_limit, BudgetTextError};
 use super::runs::{RunError, RunStart};
 use super::BudgetGate;
 
-/// The presets every principal has: `quick` (a quarter of the limits
-/// profile) and `deep` (four times it).
 const SHIPPED_PRESETS: [&str; 2] = ["quick", "deep"];
 
-/// What a message's `/b` prefix asks of its run: the presets it names, in
-/// order, the limits its `key=value` pairs set, and the message after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RunAsk {
   presets: Vec<String>,
@@ -18,25 +14,15 @@ struct RunAsk {
   rest: String,
 }
 
-/// Why a message's run did not begin: nothing is sent, the budget is as
-/// it was.
 #[derive(Debug, thiserror::Error)]
 pub enum MessageError {
-  /// A `/b` pair with an empty value, a key given twice, or a value that
-  /// is no amount of its key: the error names the word.
   #[error(transparent)]
   Prefix(#[from] BudgetTextError),
-  /// The run's limits did not fill.
   #[error(transparent)]
   Run(#[from] RunError),
 }
 
-/// The `/b` prefix of `message` read against the preset `names`; `None`
-/// for a message without one. A message the compiled core does not take
-/// (past its wire) has no prefix.
 fn run_prefix(message: &str, names: &[&str]) -> Result<Option<RunAsk>, BudgetTextError> {
-  // Only a message that starts with a slash (full-width included) can
-  // carry a prefix.
   if !message.starts_with(['/', '\u{ff0f}']) {
     return Ok(None);
   }
@@ -88,18 +74,7 @@ fn run_prefix(message: &str, names: &[&str]) -> Result<Option<RunAsk>, BudgetTex
 }
 
 impl BudgetGate {
-  /// The principal's message `text`: sent while the session runs
-  /// nothing (`joins` false) it starts a new run of `kind`, filled with
-  /// what its `/b` prefix asks; one that joins the running run (queued,
-  /// steering, a later `-p` message) sets what its prefix asks on that
-  /// run. Returns the text the conversation gets: the message after its
-  /// prefix. Blocking file IO.
-  ///
   /// # Errors
-  ///
-  /// A prefix that does not read, and the failures of
-  /// [`Self::start_run`] and [`Self::set_asked`]: the budget is as it
-  /// was and nothing is to be sent.
   pub fn begin_message(
     &self,
     kind: RunKind,
@@ -145,8 +120,6 @@ mod tests {
 
   use super::{run_prefix, RunAsk};
 
-  /// A message's `/b` prefix names presets and limits; a message without
-  /// one has none, and a value that does not read is refused by name.
   #[test]
   fn the_b_prefix_reads_presets_and_limits() {
     let read =

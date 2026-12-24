@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW layout_child_at
-#
-# PROOF: induction on the heights and the index: child 0 is placed at the
-# start row; child 1 + j of h <> rest is child j of rest stacked from
-# y + h, and (above + (y + h)) = ((h + above) + y) by commutativity and
-# associativity (layout.shift).
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen

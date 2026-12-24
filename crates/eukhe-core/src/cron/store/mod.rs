@@ -25,14 +25,12 @@ pub use session_artifacts::read_scheduled_jobs_artifact;
 
 pub const SESSION_SCHEDULED_JOBS_FILENAME: &str = "scheduled-jobs.json";
 
-/// One claimed dispatch of a due job.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentCronDispatch {
   pub id: String,
   pub job: AgentCronJob,
 }
 
-/// One claim on record: a dispatch of a job and the process that runs it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentCronDispatchRecord {
@@ -43,9 +41,6 @@ pub(crate) struct AgentCronDispatchRecord {
   pub owner: ProcessIdentity,
 }
 
-/// One jobs file. Records this build cannot read (a newer writer's, or a
-/// claim of an older build without an owner) and top-level keys it does not
-/// know are kept as they are and written back unchanged.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct CronJobsState {
   pub(crate) jobs: Vec<AgentCronJob>,
@@ -55,7 +50,6 @@ pub(crate) struct CronJobsState {
   pub(crate) other_keys: serde_json::Map<String, serde_json::Value>,
 }
 
-/// The read jobs come first and the unread ones after them, in their order.
 struct Records<'a, T>(&'a [T], &'a [serde_json::Value]);
 
 impl<T: Serialize> Serialize for Records<'_, T> {
@@ -86,18 +80,11 @@ impl Serialize for CronJobsState {
   }
 }
 
-/// The file-backed job store.
 pub struct AgentCronJobStore {
   file_path: Option<PathBuf>,
-  /// Interior-mutex so a store shared behind `Arc` (the daemon worker
-  /// keeps one store for its whole process) can register a session's
-  /// artifact partition as sessions bind.
   session_artifact_files: std::sync::Mutex<HashMap<String, PathBuf>>,
   heartbeat_change_listeners: Vec<Box<dyn Fn() + Send + Sync>>,
-  /// Called after any write that changed a job file (every job and claim
-  /// record, not just the heartbeat catalog).
   job_change_listeners: Vec<Box<dyn Fn() + Send + Sync>>,
-  /// The owner of the claims this store makes: this process.
   owner: Arc<owner::ClaimOwner>,
 }
 
@@ -111,8 +98,6 @@ pub(crate) fn iso_from_millis(millis: u64) -> String {
   crate::session::manager::format_iso(millis as i64)
 }
 
-/// Opaque debug form (the store holds change listeners that have no debug
-/// representation); config dumps carry it as an unread marker.
 impl std::fmt::Debug for AgentCronJobStore {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("AgentCronJobStore").finish_non_exhaustive()
@@ -120,13 +105,11 @@ impl std::fmt::Debug for AgentCronJobStore {
 }
 
 impl AgentCronJobStore {
-  /// Store backed by a single file.
   #[must_use]
   pub fn new(file_path: PathBuf) -> Self {
     Self::with_owner(file_path, owner::ClaimOwner::this_process())
   }
 
-  /// Store backed by a single file whose claims belong to `owner`.
   pub(crate) fn with_owner(file_path: PathBuf, owner: Arc<owner::ClaimOwner>) -> Self {
     Self::with_files(Some(file_path), owner)
   }
@@ -141,7 +124,6 @@ impl AgentCronJobStore {
     }
   }
 
-  /// Store spanning per-session artifact files.
   #[must_use]
   pub fn for_session_artifacts() -> Self {
     Self::with_files(/*file_path*/ None, owner::ClaimOwner::this_process())
@@ -157,8 +139,6 @@ impl AgentCronJobStore {
     }
   }
 
-  /// Register `listener` for every write that changed a job file: a
-  /// cached copy of the job list is stale after it fires.
   pub fn on_job_change(&mut self, listener: Box<dyn Fn() + Send + Sync>) {
     self.job_change_listeners.push(listener);
   }
@@ -200,7 +180,6 @@ impl AgentCronJobStore {
   }
 }
 
-/// Input to `create`/`create_heartbeat`/`create_rlm_heartbeat`.
 #[derive(Debug, Clone, Default)]
 pub struct CreateAgentCronJobInput {
   pub active_session_id: String,
@@ -256,9 +235,7 @@ pub struct RlmHeartbeatUpdate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchOutcome {
-  /// The job ran (with or without an error).
   Ran,
-  /// The job did not run (busy session, deferral).
   Skipped,
 }
 
@@ -287,7 +264,6 @@ struct HeartbeatCatalogEntry<'a> {
   created_at: &'a str,
 }
 
-/// Shared builder for [`CreateAgentCronJobInput`] used by the store's tests.
 #[cfg(test)]
 pub(crate) fn input(prompt: &str, schedule_text: &str, now: u64) -> CreateAgentCronJobInput {
   CreateAgentCronJobInput {

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_plan_ack_durable
-#
-# The plan's epoch is the model's (log_plan_runs_the_model), whose
-# acknowledged commits a crash keeps (log_ack_durable).
-
 import Base
 import ../../spec/durable/log.bend as Lg
 import ../../laws/log.bend as Log

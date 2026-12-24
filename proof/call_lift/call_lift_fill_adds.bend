@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_fill_adds
-#
-# PROOF: has is "the names do not lack k" (cll.has_is), so the premise makes the test false, and the op appends the added argument and the filled receipt.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

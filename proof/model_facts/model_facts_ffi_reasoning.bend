@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_reasoning
-# The shape, the entry and the level read back (LAMF.mfb.*); the entry's
-# reply is the laws' reply form (LAMF.mfb.rfields).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF

@@ -23,15 +23,8 @@ use super::notices;
 use super::{Admission, BudgetGate, Held};
 use crate::durable::rlm::now_millis;
 
-/// The output a classifier answer is bounded by: its answers are labels
-/// and scores.
 const CLASSIFY_OUTPUT_CAP: u64 = 1024;
 
-/// The stream of one chat request of `gate`'s agent: `inner`'s own stream
-/// when the gate starts no runs and the session has no budget (one
-/// `stat`), else the gated request's.
-/// Must be called inside a tokio runtime (the provider contract runs every
-/// request on one).
 fn gated<O: GatedOptions>(
   gate: &Arc<BudgetGate>,
   inner: &Row<O>,
@@ -54,7 +47,6 @@ fn gated<O: GatedOptions>(
   outer
 }
 
-/// `provider` with every operation that reaches its service behind `gate`.
 fn gate_provider(gate: &Arc<BudgetGate>, mut provider: Provider) -> Provider {
   let stream: StreamFn = {
     let gate = Arc::clone(gate);
@@ -83,11 +75,6 @@ fn gate_provider(gate: &Arc<BudgetGate>, mut provider: Provider) -> Provider {
   provider
 }
 
-/// Gate every provider row of `models` (re-wrapped in place), and every
-/// provider registered on it later: each request of the collection passes
-/// one reservation and one settlement of `gate`'s ledger. Install it
-/// before the provider admission gate, and on every other collection the
-/// agent sends requests through.
 pub fn wrap_models_with_budget(models: &Models, gate: &Arc<BudgetGate>) {
   for provider in models.get_providers() {
     models.set_provider(gate_provider(gate, (*provider).clone()));
@@ -96,12 +83,6 @@ pub fn wrap_models_with_budget(models: &Models, gate: &Arc<BudgetGate>) {
   models.layer_new_providers(Arc::new(move |provider| gate_provider(&gate, provider)));
 }
 
-/// A deferred response's fetch settles the reservation its request left
-/// open: at its usage when the response is done, kept open while it is
-/// still deferred, and on a failure at what the provider reported (whole
-/// when it reported nothing). A handle this process holds no reservation
-/// for (the session opened again, which settled it at what it held; or no
-/// budget) fetches as it came.
 fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDeferredFn {
   Arc::new(move |model, handle, mut options| {
     let key = deferred_key(handle);
@@ -165,13 +146,11 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
       drop(events);
       drop(response);
       let spend = spend.unwrap_or_else(|| {
-        // What streamed: the live message, else the error's own.
         let error = last
           .as_ref()
           .and_then(AssistantMessageEvent::terminal_message);
         let snapshot = started.map(|partial| partial.snapshot());
         let Some(streamed) = snapshot.as_ref().or(error) else {
-          // The stream ended with no event: nothing is known.
           return held.full;
         };
         failed_spend(
@@ -192,8 +171,6 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
   })
 }
 
-/// A cancelled deferred response settles its open reservation whole: what
-/// the provider did with it is not known.
 fn gate_cancel_deferred(gate: Arc<BudgetGate>, inner: CancelDeferredFn) -> CancelDeferredFn {
   Arc::new(move |model, handle, options| {
     let held = gate.take_deferred(&deferred_key(handle));
@@ -210,9 +187,6 @@ fn gate_cancel_deferred(gate: Arc<BudgetGate>, inner: CancelDeferredFn) -> Cance
   })
 }
 
-/// Classifier and image requests are side requests (B6). Start the
-/// provider only after a grant or a pass. A timeout or missing usage
-/// settles the whole hold before the caller gets the answer.
 async fn run_other<T, F: Future<Output = T>>(
   gate: &Arc<BudgetGate>,
   label: String,
@@ -263,10 +237,6 @@ async fn run_other<T, F: Future<Output = T>>(
   result
 }
 
-/// A classifier request reserves its worst case (its whole context window
-/// in, [`CLASSIFY_OUTPUT_CAP`] out) and settles at its usage (whole when it
-/// reports none). A refused one answers an error without reaching the
-/// service.
 fn gate_classify(gate: Arc<BudgetGate>, inner: ClassifyFn) -> ClassifyFn {
   Arc::new(move |model, context, options| {
     if !gate.ledger.exists() {
@@ -315,10 +285,6 @@ fn gate_classify(gate: Arc<BudgetGate>, inner: ClassifyFn) -> ClassifyFn {
   })
 }
 
-/// An image request has no bound a price table gives: it fits only a
-/// budget that limits neither money nor tokens (it reserves their
-/// largest), and settles at its usage. A refused one answers an error
-/// without reaching the service.
 fn gate_generate_images(gate: Arc<BudgetGate>, inner: GenerateImagesFn) -> GenerateImagesFn {
   Arc::new(move |model, context, options| {
     if !gate.ledger.exists() {

@@ -2,26 +2,19 @@ use super::decode::{range_decoder, starts_with_bom, Utf8Decoder};
 use super::LineScan;
 
 const NEWLINE: u8 = b'\n';
-/// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// The JS `RangeError("Invalid line range")` of the `LineScanner` constructor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("Invalid line range")]
 pub struct InvalidLineRange;
 
-/// `Number.isSafeInteger(value)`.
 pub(crate) fn is_safe_integer(value: f64) -> bool {
   value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER
 }
 
-/// Computes a [`LineScan`] from a file's bytes fed in order, so an environment
-/// can scan any size in bounded memory. Decoded sizes use the same streaming
-/// WHATWG decoder as decoding the whole file at once.
 #[derive(Clone, Debug)]
 pub struct LineScanner {
   start_line: u64,
-  /// `None`: to the end (`Infinity` in TS).
   end_line: Option<u64>,
   position: u64,
   newlines: u64,
@@ -34,19 +27,12 @@ pub struct LineScanner {
   first_line_bytes: u64,
   selection: Option<Utf8Decoder>,
   first_line: Option<Utf8Decoder>,
-  /// The first bytes, held until it is known whether they are a byte-order
-  /// mark.
   head: Option<Vec<u8>>,
   bom: bool,
 }
 
 impl LineScanner {
-  /// `start_line` and `end_line` must be non-negative integers with
-  /// `end_line > start_line`; `end_line` absent (or `Infinity`): to the end.
-  ///
   /// # Errors
-  ///
-  /// [`InvalidLineRange`] when the range is not such a range.
   #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -84,12 +70,10 @@ impl LineScanner {
     Ok(scanner)
   }
 
-  /// Whether `line` is the last selected line.
   fn is_last_line(&self, line: u64) -> bool {
     self.end_line.is_some_and(|end_line| line == end_line - 1)
   }
 
-  /// Feed the next bytes of the file.
   pub fn push(&mut self, chunk: &[u8]) {
     let mut chunk = chunk;
     if let Some(head) = &mut self.head {
@@ -116,8 +100,6 @@ impl LineScanner {
     let mut search = 0;
     while let Some(found) = chunk[search..].iter().position(|&byte| byte == NEWLINE) {
       let index = search + found;
-      // The newline ends line `self.newlines`. It belongs to the selection
-      // between selected lines only.
       self.feed(chunk, base, from, index);
       let line = self.newlines;
       let position = base + index as u64;
@@ -143,7 +125,6 @@ impl LineScanner {
     self.position += chunk.len() as u64;
   }
 
-  /// The scan of all bytes fed.
   pub fn finish(&mut self) -> LineScan {
     if self.head.is_some() {
       self.release_head();
@@ -171,7 +152,6 @@ impl LineScanner {
       start,
       end: self.end.unwrap_or(size),
       first_line_end: self.first_line_end.unwrap_or(size),
-      // A selection that reaches past the last line ends with the last line.
       last_line_start: self.last_line_start.unwrap_or(self.line_start),
       selected_bytes: self.selected_bytes,
       first_line_bytes: self.first_line_bytes,
@@ -201,13 +181,9 @@ impl LineScanner {
     }
   }
 
-  /// Feed `chunk[from, to)`, which starts at file offset `base`, to the
-  /// decoders of the ranges still open.
   fn feed(&mut self, chunk: &[u8], base: u64, from: usize, to: usize) {
     let mut from = from;
-    // Decoding the whole file drops a leading byte-order mark.
     if self.bom && base + (from as u64) < 3 {
-      // `base < 3` here, so the difference fits.
       let skip = usize::try_from(3 - base).unwrap_or(usize::MAX);
       from = to.min(skip);
     }

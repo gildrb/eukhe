@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW flight_unwind_other_leaves
-# The desk finds caller k after pre (FR.fr.find); it does not lead (the
-# premise, through LAE.ae.leads), so it just leaves (FR.fr.cut) and the
-# reply names nobody.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S

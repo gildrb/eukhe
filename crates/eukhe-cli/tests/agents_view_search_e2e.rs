@@ -21,8 +21,6 @@ mod process;
 mod supervisor;
 use supervisor::spawn_supervisor;
 
-/// One saved-session fixture: header, display name, and a user/assistant
-/// exchange whose texts feed the name/first-message/transcript search.
 fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> PathBuf {
   let path = dir.join(format!("{id}.jsonl"));
   let mut content = format!(
@@ -59,9 +57,6 @@ fn frame_of(frames: &[String], marker: &str) -> String {
     .clone()
 }
 
-/// Writes every captured frame under `EUKHE_SEARCH_FRAMES_DIR` when set: the
-/// before/after evidence capture for the search redesign (run the same
-/// driver against the base tree to diff behavior).
 fn dump_frames(label: &str, frames: &[String]) {
   let Some(dir) = std::env::var("EUKHE_SEARCH_FRAMES_DIR")
     .ok()
@@ -144,27 +139,22 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
         needle: "4 inactive".to_string(),
         timeout_ms: 10_000,
       },
-      // A noisy word: transcripts mention it, names mostly do not.
       AgentsStep::Type("fast".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
       AgentsStep::Key("escape".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
-      // Transcript-only text: no identity field carries it.
       AgentsStep::Type("backoff".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
       AgentsStep::Key("escape".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
-      // Fuzzy name fragment ranks the gateway session first.
       AgentsStep::Type("gtwy".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
       AgentsStep::Key("escape".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
-      // Durable-id targeting: the id fragment lives nowhere else.
       AgentsStep::Type("probe-0".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
       AgentsStep::Key("escape".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
-      // Enter opens the filtered match.
       AgentsStep::Type("gateway".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 300 },
       AgentsStep::Key("enter".to_string()),
@@ -180,8 +170,6 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
   assert!(!outcome.frames.is_empty(), "frames were captured");
   dump_frames("lane", &outcome.frames);
 
-  // Name query: only the named hit renders — the sibling transcripts
-  // that mention "fast" stay hidden (the redesign's headline behavior).
   let fast_frame = frame_of(&outcome.frames, " >  fast");
   assert!(
     fast_frame.contains("fast lane refactor"),
@@ -199,14 +187,12 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
     );
   }
 
-  // Transcript-only text never matches: content is not a picker filter.
   let backoff_frame = frame_of(&outcome.frames, " >  backoff");
   assert!(
     backoff_frame.contains("No sessions match"),
     "transcript-only queries match nothing:\n{backoff_frame}"
   );
 
-  // Fuzzy name fragment: the gateway session is the sole hit.
   let gtwy_frame = frame_of(&outcome.frames, " >  gtwy");
   assert!(
     gtwy_frame.contains("gateway worker"),
@@ -217,7 +203,6 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
     "unrelated names hide under the fuzzy query:\n{gtwy_frame}"
   );
 
-  // Id targeting: "probe-0" hits only through the session id.
   let id_frame = frame_of(&outcome.frames, " >  probe-0");
   assert!(
     id_frame.contains("alpha probe"),
@@ -228,7 +213,6 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
     "other rows hide under the id query:\n{id_frame}"
   );
 
-  // Enter opens the filtered match.
   assert_eq!(
     outcome.selection,
     Some(SessionSelection::Resume(gateway_path)),

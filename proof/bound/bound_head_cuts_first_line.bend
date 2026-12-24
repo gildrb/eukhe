@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_head_cuts_first_line: the first line does not fit, so the fill keeps nothing and keep cuts that line
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

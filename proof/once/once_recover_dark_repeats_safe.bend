@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_recover_dark_repeats_safe
-#
-# PROOF: by the policy: `never`, and a keyed effect whose target has no
-# declaration, are not repeat-safe (the premise is refuted); `safe`
-# computes to a launch; a keyed effect whose target declares lasting is
-# sent again while fewer than cap (LA.ob.keyed_launch).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

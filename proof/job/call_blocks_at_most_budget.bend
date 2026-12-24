@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW call_blocks_at_most_budget
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
 import ../base/logic/logic.bend as LLogicLogic
-
-# Blocking calls
-# --------------
 
 def pj.blocks(es: List<&2, Jb.JEv>, +b: Nat, long: {Nat.is_le(b, Jb.ticks(es)) == True{} : Bool}) -> {Maybe.is_some(&2, Jb.Wait, Jb.wait(es, b)) == True{} : Bool}:
   match es:

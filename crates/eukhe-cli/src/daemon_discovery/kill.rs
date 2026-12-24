@@ -5,17 +5,8 @@ use eukhe_types::platform::process::{is_process_alive, process_start_id};
 
 use super::{evaluate_shutdown_quiet_period, DaemonStateRoot, DiscoveredDaemonProcess};
 
-/// How long the residual sweep may run before it declares the listener set
-/// stuck (TS `SHUTDOWN_CONVERGENCE_TIMEOUT_MS`).
 const SHUTDOWN_CONVERGENCE_TIMEOUT_MS: u128 = 10_000;
 
-/// Verified force-kill (TS `forceKillDaemon`, hardened): SIGTERM, a 1s
-/// grace, then SIGKILL, then a poll loop (25ms slices, 1s deadline) that
-/// reports the kill only once the process is confirmed gone (zombies count
-/// as dead -- [`is_process_alive`]'s lease semantics). TS fires the
-/// SIGKILL and returns without verifying; the supervisor-side stop paths
-/// here must not claim a stop a D-state process never performed, so the
-/// verdict is the divergence.
 pub(super) fn force_kill_daemon(pid: u32) -> bool {
   kill_daemon(pid);
   let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -46,9 +37,6 @@ pub(super) fn is_alive(pid: u32) -> bool {
   is_process_alive(pid).unwrap_or(false)
 }
 
-/// Remove a socket file if present; false when the unlink fails (TS
-/// `removeSocketFile`). Never-touch paths are refused here as the last line
-/// of containment, whatever the caller derived.
 pub(super) fn remove_socket_file(socket_path: &Path) -> bool {
   if super::is_never_touch(socket_path) {
     return false;
@@ -60,10 +48,6 @@ pub(super) fn remove_socket_file(socket_path: &Path) -> bool {
   }
 }
 
-/// Stop every worker tracked for one supervisor socket and clean up its
-/// records (TS `forceStopTrackedWorkers`). Returns the failure reasons.
-/// Workers are read from the given agent dir only (the invocation's state
-/// root), never the ambient agent dir.
 pub(super) fn force_stop_tracked_workers(
   supervisor_socket_path: &Path,
   agent_dir: &Path,
@@ -84,15 +68,10 @@ pub(super) fn force_stop_tracked_workers(
   failures
 }
 
-/// Whether process `pid` now is the one `expected_start_id` names: no
-/// expected id leaves the gate open, and a pid reused since discovery
-/// answers differently.
 fn start_id_matches(pid: u32, expected_start_id: Option<&str>) -> bool {
   expected_start_id.is_none_or(|expected| process_start_id(pid).as_deref() == Some(expected))
 }
 
-/// Polls in 50ms slices until process `pid`'s start id stops matching
-/// `expected_start_id` or one second passes.
 fn wait_start_id_gone(pid: u32, expected_start_id: Option<&str>) {
   let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
   while start_id_matches(pid, expected_start_id) && std::time::Instant::now() < deadline {
@@ -100,9 +79,6 @@ fn wait_start_id_gone(pid: u32, expected_start_id: Option<&str>) {
   }
 }
 
-/// Identity-gated stop: SIGTERM the worker (it exits keeping its resume
-/// entry), then SIGKILL if it hangs (TS `stopTrackedProcess`). The start-id
-/// gate defeats pid reuse between discovery and the signal.
 pub(super) fn stop_tracked_process(pid: u32, expected_start_id: Option<&str>) -> bool {
   if !is_alive(pid) {
     return true;
@@ -129,11 +105,6 @@ pub(super) fn stop_tracked_process(pid: u32, expected_start_id: Option<&str>) ->
   !is_alive(pid)
 }
 
-/// The `--force` residual sweep (TS `terminateVerifiedResiduals`): kill
-/// whatever product listeners remain in the invocation's state root until
-/// the set quiets down or proves stuck; report the survivors as failures.
-/// The sweep re-scans with the same root it was given, so daemons in any
-/// other root -- or on the never-touch list -- are never candidates.
 pub(super) fn terminate_verified_residuals(
   root: &DaemonStateRoot,
   stopped: &mut Vec<(String, String)>,
@@ -201,8 +172,6 @@ pub(super) fn record_residuals(
   }
 }
 
-/// Kill one verified listener (TS `terminateVerifiedListener`): the start-id
-/// gate must still name the same process before and after the signal.
 pub(super) fn terminate_verified_listener(listener: &DiscoveredDaemonProcess) -> bool {
   let Some(start_id) = process_start_id(listener.pid) else {
     return false;
@@ -243,8 +212,6 @@ mod tests {
   use std::collections::HashSet;
   use std::path::PathBuf;
 
-  /// A state root inside a test-created fixture dir; the ambient
-  /// environment's real paths are never part of any sweep.
   fn fixture_root(dir: &Path) -> DaemonStateRoot {
     let socket_dir = dir.join("agent").join("sockets");
     DaemonStateRoot {
@@ -259,8 +226,6 @@ mod tests {
 
   #[test]
   fn residual_sweep_over_an_empty_fixture_root_reports_nothing() {
-    // No product daemon is spawned here: the sweep over an empty listener
-    // set completes after the quiet period and reports nothing.
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = fixture_root(tmp.path());
     let mut stopped: Vec<(String, String)> = Vec::new();
@@ -278,8 +243,6 @@ mod tests {
 
   #[test]
   fn residual_sweep_never_touches_a_never_touch_dir() {
-    // The ambient mission daemon's workers listen under these dirs; a
-    // sweep rooted on them must see no listeners and harm nothing.
     for dir in ["/tmp/mission-tmp/eukhe-1000", "/tmp/eukhe-1000"] {
       let root = DaemonStateRoot {
         agent_dir: PathBuf::from(dir),
@@ -328,8 +291,6 @@ mod tests {
   #[test]
   fn force_kill_daemon_escalates_to_sigkill_and_waits_for_the_death() {
     let mut child = spawn_term_ignoring_shell();
-    // This child ignores the 1s SIGTERM grace, so the confirmed-death
-    // verdict can only come from the post-SIGKILL verify loop.
     assert!(
       force_kill_daemon(child.id()),
       "the post-SIGKILL verify loop must confirm the death"

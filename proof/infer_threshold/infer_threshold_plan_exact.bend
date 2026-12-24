@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_plan_exact
-# Part by part: the base (taking the sizes away one at a time is taking
-# their sum, ipe.less), the budget (the target is the spec's,
-# LAThreshold.gt.target), the cut (the forward walk is the spec's scan,
-# LAWalk.iw.cut), the threshold (the hard window is the spec's test,
-# ipe.past; the last turn's threshold is LAW infer_threshold_over_exact)
-# and the gate (taking the kept sizes from the room left is comparing
-# their sum, ipe.within).
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../laws/infer_threshold.bend as InferThreshold
@@ -15,7 +6,6 @@ import ./base.bend as LAThreshold
 import ./base/walk.bend as LAWalk
 import ./infer_threshold_over_exact.bend as PInferThresholdOverExact
 
-# t less a, then less b, is t less a + b
 def ipe.sub_sub(a: Nat, t: Nat, -b: Nat) -> {Nat.sub(Nat.sub(t, a), b) == Nat.sub(t, Nat.add(a, b)) : Nat}:
   match a t:
     case 0n 0n:
@@ -27,7 +17,6 @@ def ipe.sub_sub(a: Nat, t: Nat, -b: Nat) -> {Nat.sub(Nat.sub(t, a), b) == Nat.su
     case 1n+a1 1n+t1:
       ipe.sub_sub(a1, t1, b)
 
-# the base: t less every size, taken one at a time
 def ipe.less(xs: List<&2, Nat>, +t: Nat) -> {M.less(xs, t) == Nat.sub(t, InferThreshold.sum(xs)) : Nat}:
   match xs:
     case Nil{}:
@@ -43,7 +32,6 @@ def ipe.less(xs: List<&2, Nat>, +t: Nat) -> {M.less(xs, t) == Nat.sub(t, InferTh
         Equal.trans(Nat, Nat.sub(Nat.sub(t, x), s), Nat.sub(t, Nat.add(x, s)), Nat.sub(t, Nat.add(s, x)),
           ipe.sub_sub(x, t, s), Equal.cong(Nat, Nat, z => Nat.sub(t, z), Nat.add(x, s), Nat.add(s, x), LNat.add_comm(x, s))))
 
-# a + K is within n exactly when a is and K is within what a leaves of n
 def ipe.le_add(a: Nat, n: Nat, -k: Nat) -> {Nat.is_le(Nat.add(a, k), n) == Bool.and(Nat.is_le(a, n), Nat.is_le(k, Nat.sub(n, a))) : Bool}:
   match a n:
     case 0n 0n:
@@ -55,7 +43,6 @@ def ipe.le_add(a: Nat, n: Nat, -k: Nat) -> {Nat.is_le(Nat.add(a, k), n) == Bool.
     case 1n+a1 1n+n1:
       ipe.le_add(a1, n1, k)
 
-# the k newest sizes taken from room one at a time: their sum is within it
 def ipe.within(xs: List<&2, Nat>, k: Nat, +room: Nat) -> {M.kept_within(xs, k, room) == Nat.is_le(InferThreshold.held(k, xs), room) : Bool}:
   match xs:
     case Nil{}:
@@ -74,9 +61,6 @@ def ipe.within(xs: List<&2, Nat>, k: Nat, +room: Nat) -> {M.kept_within(xs, k, r
           %ipe.le_add(x, room, h) : {_ == Nat.is_le(Nat.add(h, x), room) : Bool}
           Equal.cong(Nat, Bool, z => Nat.is_le(z, room), Nat.add(x, h), Nat.add(h, x), LNat.add_comm(x, h))
 
-# The budget
-# ----------
-
 def ipe.least(le: Bool, a: Nat, b: Nat) -> {M.least(a, b, le) == InferThreshold.budget_spec.min(le, a, b) : Nat}:
   match le:
     case True{}:
@@ -92,14 +76,10 @@ def ipe.budget(w: Nat, +r: M.Z, +m: M.Z, +keep: Nat, +base: Nat) -> {M.budget(w,
       %LAThreshold.gt.target(1n+v, r, m) : {M.least(keep, Nat.sub(M.target(1n+v, r, m), base), Nat.is_le(keep, Nat.sub(M.target(1n+v, r, m), base))) == InferThreshold.budget_spec.min(Nat.is_le(keep, Nat.sub(_, base)), keep, Nat.sub(_, base)) : Nat}
       ipe.least(Nat.is_le(keep, Nat.sub(M.target(1n+v, r, m), base)), keep, Nat.sub(M.target(1n+v, r, m), base))
 
-# the cut within the model's budget is the spec's within the spec's
 def ipe.cut(+xs: List<&2, Nat>, +cuts: List<&2, Nat>, +full: Nat, +w: Nat, +r: M.Z, +m: M.Z, +keep: Nat, +ba: Nat, -bs: Nat, eb: {ba == bs : Nat}) -> {M.cut(xs, cuts, M.budget(w, r, m, keep, ba), full) == InferThreshold.cut_spec(xs, cuts, InferThreshold.budget_spec(w, r, m, keep, bs), full) : Maybe<&2, Nat>}:
   %eb : {M.cut(xs, cuts, M.budget(w, r, m, keep, ba), full) == InferThreshold.cut_spec(xs, cuts, InferThreshold.budget_spec(w, r, m, keep, _), full) : Maybe<&2, Nat>}
   %ipe.budget(w, r, m, keep, ba) : {M.cut(xs, cuts, M.budget(w, r, m, keep, ba), full) == InferThreshold.cut_spec(xs, cuts, _, full) : Maybe<&2, Nat>}
   LAWalk.iw.cut(xs, cuts, M.budget(w, r, m, keep, ba), full)
-
-# The gate
-# --------
 
 def ipe.early(b: Bool) -> {M.over.early(b) == InferThreshold.reach_spec.at(b) : M.Over}:
   match b:
@@ -133,11 +113,6 @@ def ipe.gate(o: M.Over, c: Maybe<&2, Nat>, +xs: List<&2, Nat>, +base: Nat, +tgt:
         case Some{k}:
           {==}
 
-# The threshold after the turn
-# ----------------------------
-
-# a request is past the hard window: t > w, or t + r > w with a negative
-# reserve
 def ipe.past(+w: Nat, r: M.Z, +t: Nat) -> {Nat.is_le(M.hard_at(w, r), t) == InferThreshold.past_spec(t, r, w) : Bool}:
   match r:
     case M.Up{a}:
@@ -152,7 +127,6 @@ def ipe.due.at(p: Bool, +last: Nat, +w: Nat, +r: M.Z, +m: M.Z) -> {M.due.at(p, l
     case False{}:
       InferThreshold.infer_threshold_over_exact(True{}, last, w, r, m)
 
-# the threshold a request compacts at is the spec's
 def ipe.due(on: Bool, +t: Nat, +last: Nat, w: Nat, +r: M.Z, +m: M.Z) -> {M.due(on, t, last, w, r, m) == InferThreshold.due_spec(on, t, last, w, r, m) : M.Over}:
   match on:
     case False{}:
@@ -164,9 +138,6 @@ def ipe.due(on: Bool, +t: Nat, +last: Nat, w: Nat, +r: M.Z, +m: M.Z) -> {M.due(o
         case 1n++v:
           %ipe.past(1n+v, r, t) : {M.due.at(Nat.is_le(M.hard_at(1n+v, r), t), last, 1n+v, r, m) == InferThreshold.due_spec.at(_, last, r, m, 1n+v) : M.Over}
           ipe.due.at(Nat.is_le(M.hard_at(1n+v, r), t), last, 1n+v, r, m)
-
-# The plan
-# --------
 
 def ipe.fin(+xs: List<&2, Nat>, +o: M.Over, -o2: M.Over, +c: Maybe<&2, Nat>, -c2: Maybe<&2, Nat>, +ba: Nat, -ba2: Nat, +tg: Nat, -tg2: Nat, eo: {o == o2 : M.Over}, ec: {c == c2 : Maybe<&2, Nat>}, eb: {ba == ba2 : Nat}, et: {tg == tg2 : Nat}) -> {M.Plan{M.gate(o, c, xs, ba, tg), c} == M.Plan{InferThreshold.gate_spec(o2, c2, xs, ba2, tg2), c2} : M.Plan}:
   %eo : {M.Plan{M.gate(o, c, xs, ba, tg), c} == M.Plan{InferThreshold.gate_spec(_, c2, xs, ba2, tg2), c2} : M.Plan}

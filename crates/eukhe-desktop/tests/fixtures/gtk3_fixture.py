@@ -6,7 +6,6 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-# Focusing the entry keeps its caret instead of selecting all its text.
 Gtk.Settings.get_default().set_property("gtk-entry-select-on-focus", False)
 
 window = Gtk.Window(title="eukhe fixture")

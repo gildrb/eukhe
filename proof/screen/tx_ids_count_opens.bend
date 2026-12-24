@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tx_ids_count_opens
-#
-# PROOF: induction on the events, for every blocks and next id. An Open
-# appends one block of id n (ids.app) and counts n up (ids.add_succ); a
-# grow, a final and a flush keep the ids (ids.edit, ids.flush) and the next
-# id; a resize keeps both.
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/events.bend as ScreenEvents
@@ -29,7 +22,6 @@ def ids.app(bs: List<&2, Sc.Blk>, -ys: List<&2, Sc.Blk>, -zs: List<&2, Nat>) -> 
         case Sc.Blk{i, s, l}:
           ids.cons(i, List.append(&2, Nat, ScreenEvents.tx_ids(List.append(&2, Sc.Blk, br, ys)), zs), List.append(&2, Nat, ScreenEvents.tx_ids(br), List.append(&2, Nat, ScreenEvents.tx_ids(ys), zs)), ids.app(br, ys, zs))
 
-# an edited block keeps its id
 def ids.one(+i: Nat, s: Sc.St, +l: Nat, g: Maybe<&2, Nat>, -rest: List<&2, Sc.Blk>) -> {ScreenEvents.tx_ids(Sc.edit.one(Sc.Blk{i, s, l}, g) <> rest) == i <> ScreenEvents.tx_ids(rest) : List<&2, Nat>}:
   match s g:
     case Sc.Active{} None{}:

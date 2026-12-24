@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW config_ffi_refuses
-# The entry answers what the reader reads (LFT.pto.ffi): a refusal is the
-# error form; a decision never opens with it (LFT.pto.reply_not_err).
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../bend/ffi_config.bend as FC

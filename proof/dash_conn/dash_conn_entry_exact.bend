@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_exact
-#
-# PROOF: each stage of the shipped decoder answers Got{x, rest} only for an
-# input that is Rust's spelling of x before rest, with x within the wire
-# (the primitives' predicates dx.* of proof/dash/dash_entry_exact.bend,
-# from the wire's exactness laws; dce.*: the first frame, the Bool, the
-# event). The step answers a verdict only for an event read whole with
-# nothing left: that input is the spelled event (dce.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
@@ -23,9 +14,6 @@ import ../dash/dash_entry_exact.bend as PDx
 def dce.and_tt(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   eb
-
-# First frames
-# ------------
 
 def dce.FP(s: String, d: Wr.Dec<Da.First>) -> Type:
   match d:
@@ -64,9 +52,6 @@ def dce.first.go(-s: String, d: Wr.Dec<Nat>, np: PDx.dx.NP(s, d)) -> dce.FP(s, F
 def dce.first(+s: String) -> dce.FP(s, FDa.get_first(Wr.get_nat(s))):
   dce.first.go(s, Wr.get_nat(s), PDx.dx.nat(s))
 
-# Bools
-# -----
-
 def dce.BP(s: String, d: Wr.Dec<Bool>) -> Type:
   match d:
     case Wr.Got{b, r}:
@@ -83,9 +68,6 @@ def dce.bool.at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
 
 def dce.bool(+s: String) -> dce.BP(s, Wr.get_bool(s)):
   dce.bool.at(s, Wr.get_bool(s), {==})
-
-# Events
-# ------
 
 def dce.EP(s: String, d: Wr.Dec<Da.CEv>) -> Type:
   match d:
@@ -152,7 +134,6 @@ def dce.ev.go(-s: String, d: Wr.Dec<Nat>, np: PDx.dx.NP(s, d)) -> dce.EP(s, FDa.
 def dce.ev(+s: String) -> dce.EP(s, FDa.get_ev(s)):
   dce.ev.go(s, Wr.get_nat(s), PDx.dx.nat(s))
 
-# a verdict answered: an event read whole, nothing left
 def dce.top(-s: String, +c: Da.Conn, d: Wr.Dec<Da.CEv>, ep: dce.EP(s, d), ok: {LawsBase.wire_opens_err(DashConn.cs_out(FDa.step.ev(c, d))) == False{} : Bool}) -> Sigma<&1, &1, Da.CEv, e => {s == DashConn.sp_w_ev(e, "") : String} & {DashConn.sp_fit_ev(e) == True{} : Bool}>:
   match d:
     case Wr.Got{+e, rest}:

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW runners_ffi_answers
-# The entry's reader reads back the request Rust writes with nothing left
-# (rn.rt), and the entry spells the model's decision as the laws do
-# (rn.reply).
-
 import Base
 import ../../bend/ffi_runners.bend as FRu
 import ../../bend/wire.bend as Wr

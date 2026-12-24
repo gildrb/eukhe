@@ -10,8 +10,6 @@ use crate::rlm_ledger::{
 };
 use crate::session_store::{read_session_info, storage_session_path, SessionInfo};
 
-/// Hydration metadata fields beyond the edge (prompt, model, node ids):
-/// display-grade, never topology.
 #[derive(Debug, Clone, Default)]
 pub struct RlmChildMetadata {
   pub spawn_code: Option<String>,
@@ -19,30 +17,20 @@ pub struct RlmChildMetadata {
   pub parent_session_id: Option<String>,
 }
 
-/// One walk root: a saved or resident session file. Resident roots carry
-/// their active session id (a passive child of a resident parent reports it
-/// as `parentActiveSessionId`).
 #[derive(Debug, Clone)]
 pub struct RosterWalkRoot {
   pub session_file: PathBuf,
   pub active_session_id: Option<String>,
 }
 
-/// One walked passive child: the authoritative ledger edge plus the
-/// display-grade session info and hydration metadata.
 #[derive(Debug, Clone)]
 pub struct PassiveRlmChild {
   pub edge: RlmLedgerEdge,
   pub info: SessionInfo,
   pub metadata: RlmChildMetadata,
-  /// Set when the child's direct parent is a resident root (TS: a
-  /// chain of length one rooted at a resident parent).
   pub parent_active_session_id: Option<String>,
 }
 
-/// Walk every non-resident child reachable from the roots. A ledger read
-/// error propagates (the caller decides between failing the command and
-/// degrading); unreadable child files are skipped row-less, never fatal.
 pub fn walk_passive_rlm_children(
   ledger: &RlmSpawnLedger,
   roots: &[RosterWalkRoot],
@@ -50,8 +38,6 @@ pub fn walk_passive_rlm_children(
   walk_passive_rlm_children_with(ledger, roots, || true, read_session_info)
 }
 
-/// The catalog's cancellable blocking walk. A cancelled walk returns no
-/// authoritative result; its caller checks cancellation before publishing.
 pub(crate) fn walk_passive_rlm_children_with(
   ledger: &RlmSpawnLedger,
   roots: &[RosterWalkRoot],
@@ -82,8 +68,6 @@ pub(crate) fn walk_passive_rlm_children_with(
     .iter()
     .map(|root| session_family_key(&root.session_file))
     .collect();
-  // Roots in order (saved first, then residents); children are visited
-  // in ledger order within each parent.
   let mut queue: Vec<PathBuf> = roots
     .iter()
     .map(|root| session_family_key(&root.session_file))
@@ -103,8 +87,6 @@ pub(crate) fn walk_passive_rlm_children_with(
       if !visited.insert(child.clone()) {
         continue;
       }
-      // A resident child contributes no passive row: its row comes
-      // from the live registry, and it walks as its own root.
       if resident_paths.contains_key(&child) {
         queue.push(child);
         continue;
@@ -125,18 +107,12 @@ pub(crate) fn walk_passive_rlm_children_with(
         metadata,
         parent_active_session_id,
       });
-      // Passive children are walk roots for their own children.
       queue.push(child);
     }
   }
   Ok(walked)
 }
 
-/// The walk identity of a session path: its canonical path, except that a
-/// legacy `<id>.jsonl` whose durable storage `<id>/` exists (the first open
-/// imported it) is that storage. Ledger edges keep naming the legacy file
-/// they were written with, while the catalog and the registry name the
-/// storage once it exists; both must key one family.
 pub(crate) fn session_family_key(path: &Path) -> PathBuf {
   let canonical = canonical_session_path(path);
   if canonical
@@ -151,9 +127,6 @@ pub(crate) fn session_family_key(path: &Path) -> PathBuf {
   canonical
 }
 
-/// The deleted-descendant bucket keyed by family key: the ledger keys it
-/// by each edge's parent path as written, a legacy `.jsonl` that names its
-/// imported storage once the storage exists. Keys that meet sum.
 pub(crate) fn bucket_by_family(
   bucket: HashMap<String, crate::session_usage::SessionUsageSummary>,
 ) -> HashMap<String, crate::session_usage::SessionUsageSummary> {
@@ -176,9 +149,6 @@ pub(crate) fn bucket_by_family(
   keyed
 }
 
-/// Lifecycle for an off-daemon session (TS `inactiveLifecycleForSession`):
-/// explicit archived/crash markers stay archived, everything else is live
-/// once a message exists, draft otherwise.
 pub(crate) fn inactive_lifecycle(info: &SessionInfo) -> &'static str {
   match info.state.as_deref() {
     Some("archived" | "crash") => "archived",
@@ -187,10 +157,6 @@ pub(crate) fn inactive_lifecycle(info: &SessionInfo) -> &'static str {
   }
 }
 
-/// Hydration metadata for one live ledger edge: the child's display file
-/// first, then the parent's legacy registry for pre-ledger children (one
-/// registry read per parent, cached for the walk). The edge itself is
-/// always the topology authority. Mirrors TS `passiveRlmSubagentEntryForEdge`.
 pub(crate) fn rlm_child_metadata(
   edge: &RlmLedgerEdge,
   registry_cache: &mut HashMap<PathBuf, HashMap<String, LegacyRlmSubagentEntry>>,
@@ -221,9 +187,6 @@ pub(crate) fn rlm_child_metadata(
   }
 }
 
-/// One passive child as a daemon list summary row (TS
-/// `buildSessionListWithPassiveRlmSubagents`: the inactive-session summary
-/// with the subagent identity fields merged in).
 pub fn passive_child_summary(child: &PassiveRlmChild) -> Value {
   let PassiveRlmChild {
     edge,
@@ -278,9 +241,6 @@ pub fn passive_child_summary(child: &PassiveRlmChild) -> Value {
   row
 }
 
-/// The passive child as a saved-session catalog row: the ordinary session
-/// info with the ledger edge as the topology authority (TS
-/// `withPassiveRlmDescendantInfos`).
 pub(crate) fn passive_child_info(child: PassiveRlmChild) -> SessionInfo {
   let mut info = child.info;
   info.parent_session_path = Some(storage_session_path(&child.edge.parent));
@@ -308,9 +268,6 @@ mod tests {
     fs::write(path, content).unwrap();
   }
 
-  /// The passive-child summary row carries the persisted thinking level:
-  /// a passivated subagent keeps rendering "model:level" in the agents
-  /// view, like its live counterpart.
   #[test]
   fn passive_child_summary_carries_the_persisted_thinking_level() {
     let dir = temp_dir("thinking");
@@ -335,7 +292,6 @@ mod tests {
     let summary = passive_child_summary(&child_row);
     assert_eq!(summary["thinkingLevel"], json!("high"));
 
-    // A child file without a persisted level stays bare.
     let plain = dir.join("sub-plain.jsonl");
     write_session(&plain, "sub-plain", 0);
     let plain_info = read_session_info(&plain).expect("plain info");
@@ -359,9 +315,6 @@ mod tests {
       .is_none());
   }
 
-  /// The passive-child row carries the saved session's own-usage
-  /// summary: a passivated subagent's spend keeps rendering in the
-  /// `list --all` roster and parent rollups.
   #[test]
   fn passive_child_summary_carries_the_saved_usage_summary() {
     let dir = temp_dir("usage");
@@ -452,7 +405,6 @@ mod tests {
         name: "gone".into(),
       })
       .unwrap();
-    // A deleted child tombstones out of the walk.
     ledger
       .append_delete(
         "sub-3",
@@ -460,7 +412,6 @@ mod tests {
         RlmLedgerDeleteReason::User,
       )
       .unwrap();
-    // A tombstoned edge whose child file exists still walks nothing.
     assert!(!dead.exists());
 
     let roots = vec![RosterWalkRoot {
@@ -474,8 +425,6 @@ mod tests {
     assert_eq!(walked[1].edge.child_id, "sub-2");
     assert_eq!(walked[1].edge.depth, 2);
 
-    // A resident child contributes no row but stays a walk root for
-    // its own children; a resident parent keys parentActiveSessionId.
     let roots = vec![
       RosterWalkRoot {
         session_file: parent.clone(),
@@ -491,7 +440,6 @@ mod tests {
     assert_eq!(walked[0].edge.child_id, "sub-2");
     assert_eq!(walked[0].parent_active_session_id.as_deref(), Some("act-1"));
 
-    // Saved children of the walk are not re-listed as passive rows.
     let roots = vec![
       RosterWalkRoot {
         session_file: parent,

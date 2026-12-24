@@ -1,8 +1,5 @@
 use super::*;
 
-/// A multi-session roster for the selection-persistence probes: six
-/// idle top-level sessions with distinct activity stamps (newest
-/// first, matching the Idle section's recency sort).
 fn churn_roster() -> Vec<serde_json::Value> {
   (1..=6)
     .map(|n| {
@@ -24,19 +21,10 @@ fn churn_roster() -> Vec<serde_json::Value> {
     .collect()
 }
 
-/// Kevin's dogfood symptom (2026-09-21): arrowing down while the
-/// roster churns (subagent spawns, activity re-sorts) must keep the
-/// selection on the same SESSION, and the list window must keep
-/// showing it. The selection is session-keyed (identity, then
-/// active/session id -- TS `resolveAgentsViewSelectionState`), so a
-/// rebuild that adds rows ABOVE the selection follows the session
-/// down, and the render window (TS `renderSessionRows`) centers on it
-/// instead of snapping back to the top of the list.
 #[test]
 fn selection_follows_the_session_through_spawn_churn() {
   let roster = churn_roster();
   let mut mode = fresh_mode(roster.clone());
-  // Arrow down three times: the selection sits on session 4.
   for _ in 0..3 {
     mode.handle_key("down");
   }
@@ -61,22 +49,16 @@ fn selection_follows_the_session_through_spawn_churn() {
     &child_summary("w", "s1", "spawned worker"),
   ));
   mode.apply_roster_update(churned.clone(), Vec::new(), false);
-  // The selection follows session 4's identity, not the row index.
   assert_eq!(
     mode.rows[mode.selected].title, "session 4",
     "spawn churn must not move the selection off the selected session"
   );
-  // The selected session stays selectable and its key stays synced
-  // (TS `syncSelectedRowState`): further churn keeps following it.
   for _ in 0..3 {
     mode.apply_roster_update(churned.clone(), Vec::new(), false);
   }
   assert_eq!(mode.rows[mode.selected].title, "session 4");
 }
 
-/// TS parity: an idle roster re-push (same sessions, same states) is a
-/// no-op -- the rebuild must not touch the selection at all (same row,
-/// same index, same identity).
 #[test]
 fn selection_untouched_by_noop_roster_updates() {
   let roster = churn_roster();
@@ -89,17 +71,12 @@ fn selection_untouched_by_noop_roster_updates() {
     mode.rows[mode.selected].identity.clone(),
     mode.selected_key.clone(),
   );
-  // The daemon re-pushes identical entries (idle status ticks).
   mode.apply_roster_update(roster, Vec::new(), false);
   assert_eq!(mode.selected, index);
   assert_eq!(mode.rows[mode.selected].identity, identity);
   assert_eq!(mode.selected_key, key);
 }
 
-/// The selected session left the roster (archived away, no saved-catalog
-/// row for it): the resolution cannot re-find it, and TS
-/// `resolveAgentsViewSelectionState` keeps the bounded current index --
-/// never a reset to the top of the list.
 #[test]
 fn selected_session_gone_keeps_the_bounded_position() {
   let roster = churn_roster();
@@ -114,18 +91,10 @@ fn selected_session_gone_keeps_the_bounded_position() {
     .count();
   mode.apply_roster_update(Vec::new(), vec!["s4".to_string()], false);
   assert_eq!(mode.roster.len(), shrunk);
-  // The identity and its keys are gone: the selection keeps the
-  // bounded index (the row that now occupies the slot), not 0.
   assert_eq!(mode.selected, 3);
   assert_eq!(mode.rows[mode.selected].title, "session 5");
 }
 
-/// TS `renderSessionRows` window parity: the list window centers on
-/// the selected row and names the clipped overflow in `^ N more` /
-/// `v N more` rows, so arrowing below the fold keeps the selection
-/// visible: the Rust view used to render from the top and truncate,
-/// which read as the selection teleporting back up while the roster
-/// churned.
 #[test]
 fn list_window_follows_the_selection_below_the_fold() {
   let roster: Vec<serde_json::Value> = (1..=12)
@@ -174,8 +143,6 @@ fn list_window_follows_the_selection_below_the_fold() {
   );
   assert!(!texts.iter().any(|t| t.contains("session 7")));
   assert!(!texts.last().is_some_and(|t| t.contains("more")));
-  // The selected row carries the ONE shared selection style
-  // (`Theme::selection_row_style`, one constant).
   let selected_line = mode.render_list(120, 8);
   let band = mode.theme.selection_row_style();
   let painted = selected_line
@@ -190,8 +157,6 @@ fn list_window_follows_the_selection_below_the_fold() {
     band.add_modifier.is_empty(),
     "no bold modifier rides the selection; the row's own styles stay"
   );
-  // Arrow back to the top: the leading more row goes away and the
-  // first rows render behind the legend again.
   for _ in 0..11 {
     mode.handle_key("up");
   }

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW once_undeduped_sends_once
-#
-# PROOF: a keyed effect whose target does not drop every repeat of its key
-# gets the verdict of a `never` effect at every restart (ou.same), so every
-# event moves its world as a `never` effect's (ou.step) and every history
-# leaves the same world (ou.run); a `never` effect the world is never
-# asked about is launched at most once (once_never_launches_twice).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once
@@ -13,7 +5,6 @@ import ../../spec/once/life.bend as S
 import ./base.bend as LA
 import ./once_never_launches_twice.bend as POnceNeverLaunchesTwice
 
-# at every restart the verdict of a `never` effect
 def ou.same(l: O.Life, s: O.Seen, m: O.Mode, d: O.Dedup, -cap: Nat, no: {S.lasting(d) == False{} : Bool}) -> {O.recover(l, s, m, O.Never{}) == O.recover(l, s, m, O.Keyed{d, cap}) : O.Verdict}:
   match l:
     case O.Absent{}:
@@ -43,7 +34,6 @@ def ou.same(l: O.Life, s: O.Seen, m: O.Mode, d: O.Dedup, -cap: Nat, no: {S.lasti
     case O.Void{}:
       {==}
 
-# every event moves the world as a `never` effect's
 def ou.step(e: S.Ev, w: S.World, d: O.Dedup, -cap: Nat, no: {S.lasting(d) == False{} : Bool}) -> {Once.wd_step(w, e, O.Never{}) == Once.wd_step(w, e, O.Keyed{d, cap}) : S.World}:
   match e:
     case S.Mean{}:
@@ -72,7 +62,6 @@ def ou.step(e: S.Ev, w: S.World, d: O.Dedup, -cap: Nat, no: {S.lasting(d) == Fal
         case S.Wd{l, live, hit, n, k, x1, x2}:
           {==}
 
-# every history leaves the world a `never` effect's leaves
 def ou.run(es: List<&2, S.Ev>, +w: S.World, +d: O.Dedup, +cap: Nat, +no: {S.lasting(d) == False{} : Bool}) -> {Once.wd_run(es, w, O.Never{}) == Once.wd_run(es, w, O.Keyed{d, cap}) : S.World}:
   match es:
     case Nil{}:

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_real_apart
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo
@@ -7,8 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
 
-# a record of session sid adds nothing for q: same(sid, q) is the spec's
-# nt_eq (LA.nt.same_eq), False
 def nra.at(b: Bool, +rs: List<&2, No.Seen>, +sid: String, +q: String, +ms: List<&2, No.Msg>, +s: String, h: {Notice.nt_eq(sid, q) == False{} : Bool}) -> {No.visible.at(No.record(rs, sid, ms), q, No.notice.of(b, s)) == No.visible.at(rs, q, No.notice.of(b, s)) : Bool}:
   match b:
     case True{}:

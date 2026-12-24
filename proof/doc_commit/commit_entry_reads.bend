@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW commit_entry_reads
-#
-# PROOF: tags compute; every field reads back by the wire's round trips
-# (each length and count fits by the premise): the lists item by item
-# (dcw.mets/fates/strs/ents.back), a Pub, a Base and a Disk
-# (dcw.rd_*), so each stage of the decoder hands the next one exactly the
-# rest after its field.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../bend/ffi_doc_commit.bend as FCm

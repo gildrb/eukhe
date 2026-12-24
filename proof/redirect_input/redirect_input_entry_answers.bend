@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (rie.req_rt), so the entry answers the model's answer, spelled by encoders that are the laws' spellers (rie.answer).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

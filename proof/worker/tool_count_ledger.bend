@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tool_count_ledger
-#
-# PROOF of LAW tool_count_ledger: by the state and the event, each
-# computes: a gate of a running tree starts the model's count of its kind,
-# which is one more for kind 1 and the same for 0 and 2 or more (tcl_gate);
-# a tool call's end settles to Base's n - 1 (tcl_done); the rest compute
-# to the ledger's count as they stand.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

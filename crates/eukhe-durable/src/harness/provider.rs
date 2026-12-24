@@ -8,7 +8,6 @@ use crate::session::{Session, SessionError, SessionResult, Tx};
 use crate::tasks::{TaskRuntime, TaskValue};
 use crate::types::{ConversationId, DocumentReaderExt, LatestFork};
 
-/// Stable provider-facing identity of one conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderState {
@@ -25,8 +24,6 @@ fn initial_provider_state() -> ProviderState {
   }
 }
 
-/// Built-in provider state; every fork starts with a fresh identity instead
-/// of copying its parent.
 pub static PROVIDER_DOC: ConversationDoc<ProviderState> = match ConversationDoc::define(
   DocDefinition {
     kind: "pi.provider",
@@ -41,13 +38,7 @@ pub static PROVIDER_DOC: ConversationDoc<ProviderState> = match ConversationDoc:
   Err(_) => panic!("pi.provider has a valid version"),
 };
 
-/// Return the persisted identity without writing in the normal path. A
-/// legacy conversation without `pi.provider` gets one migration commit whose
-/// `tx.doc()` runs `initial()` before the provider request starts.
-///
 /// # Errors
-///
-/// Read or commit failures of the runtime.
 pub async fn ensure_provider_session_id<I, S, R, H>(
   runtime: &TaskRuntime<I, S, R, H>,
   cx: &Context,
@@ -84,13 +75,7 @@ where
   created.ok_or_else(|| no_session_id(conversation_id))
 }
 
-/// [`ensure_provider_session_id`] outside a task invocation: the
-/// conversation's identity read through `session`, with the same migration
-/// commit for a legacy conversation.
-///
 /// # Errors
-///
-/// Read or commit failures of the session.
 pub(crate) async fn session_provider_session_id(
   session: &Session,
   conversation_id: ConversationId,
@@ -109,8 +94,6 @@ pub(crate) async fn session_provider_session_id(
     .ok_or_else(|| no_session_id(conversation_id))
 }
 
-/// The identity `tx` holds; reading `pi.provider` there runs `initial()`
-/// for a conversation without it.
 async fn stored_session_id(
   tx: &Tx,
   conversation_id: ConversationId,

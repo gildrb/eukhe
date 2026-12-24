@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: tree
-
 import Base
 import ../../bend/tree.bend as Tr
 import ./bool.bend as LBool
@@ -20,7 +18,6 @@ def tc.bst_ge(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LLogicBool.tc.
 def tc.bst_fork(+mid: Nat, +l: Tr.KMap, +r: Tr.KMap, +bl: {LLogicBool.tc.bst(l) == True{} : Bool}, +br: {LLogicBool.tc.bst(r) == True{} : Bool}, +ll: {LLogicBool.tc.lt(Tr.KMap.read(l), mid) == True{} : Bool}, +gr: {LLogicBool.tc.ge(Tr.KMap.read(r), mid) == True{} : Bool}) -> {LLogicBool.tc.bst(Tr.KMap.fork(mid, l, r)) == True{} : Bool}:
   LBool.tree.pt.and_t(LLogicBool.tc.bst(l), Bool.and(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid))), bl, LBool.tree.pt.and_t(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), br, LBool.tree.pt.and_t(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid), ll, gr)))
 
-# the first key test of a list before a list above the key
 def tc.first_app(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +e: Tr.Ent, +gb: {LLogicBool.tc.ge(B, b) == True{} : Bool}, +eb: {Nat.is_lt(Tr.Ent.k(e), b) == True{} : Bool}) -> {Tr.first(Tr.Ent.k(e), List.append(&2, Tr.Ent, A, B)) == Tr.first(Tr.Ent.k(e), A) : Cmp}:
   match A:
     case Nil{}:
@@ -55,12 +52,10 @@ def tc.set_go_app_l(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +e: Tr.E
           %Equal.sym(Cmp, Tr.first(Tr.Ent.k(e), List.append(&2, Tr.Ent, r, B)), Tr.first(Tr.Ent.k(e), r), tc.first_app(r, B, b, e, gb, eb)) : {a <> Tr.set.go(R, e, _) == List.append(&2, Tr.Ent, a <> Tr.set.go(r, e, Tr.first(Tr.Ent.k(e), r)), B) : List<&2, Tr.Ent>}
           Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => a <> ys, Tr.set.go(R, e, Tr.first(Tr.Ent.k(e), r)), List.append(&2, Tr.Ent, Tr.set.go(r, e, Tr.first(Tr.Ent.k(e), r)), B), tc.set_go_app_l(r, B, b, e, Tr.first(Tr.Ent.k(e), r), {==}, gb, eb))
 
-# a set below a bound sets the part below it
 def tc.set_app_l(+A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +e: Tr.Ent, +gb: {LLogicBool.tc.ge(B, b) == True{} : Bool}, +eb: {Nat.is_lt(Tr.Ent.k(e), b) == True{} : Bool}) -> {Tr.set(List.append(&2, Tr.Ent, A, B), e) == List.append(&2, Tr.Ent, Tr.set(A, e), B) : List<&2, Tr.Ent>}:
   %Equal.sym(Cmp, Tr.first(Tr.Ent.k(e), List.append(&2, Tr.Ent, A, B)), Tr.first(Tr.Ent.k(e), A), tc.first_app(A, B, b, e, gb, eb)) : {Tr.set.go(List.append(&2, Tr.Ent, A, B), e, _) == List.append(&2, Tr.Ent, Tr.set(A, e), B) : List<&2, Tr.Ent>}
   tc.set_go_app_l(A, B, b, e, Tr.first(Tr.Ent.k(e), A), {==}, gb, eb)
 
-# a set at or above a bound sets the part above it
 def tc.set_app_r(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +e: Tr.Ent, +la: {LLogicBool.tc.lt(A, b) == True{} : Bool}, +eb: {Nat.is_lt(Tr.Ent.k(e), b) == False{} : Bool}) -> {Tr.set(List.append(&2, Tr.Ent, A, B), e) == List.append(&2, Tr.Ent, A, Tr.set(B, e)) : List<&2, Tr.Ent>}:
   match A:
     case Nil{}:
@@ -71,7 +66,6 @@ def tc.set_app_r(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +e: Tr.Ent,
       %Equal.sym(Cmp, Nat.cmp(Tr.Ent.k(e), Tr.Ent.k(a)), GT{}, gt) : {Tr.set.go(a <> R, e, _) == a <> List.append(&2, Tr.Ent, r, Tr.set(B, e)) : List<&2, Tr.Ent>}
       Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => a <> ys, Tr.set(R, e), List.append(&2, Tr.Ent, r, Tr.set(B, e)), tc.set_app_r(r, B, b, e, LLogicBool.tc.lt_tail(a, r, b, la), eb))
 
-# an unset of a key at or above a bound unsets the part above it
 def tc.unset_app_r(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +x: Nat, +la: {LLogicBool.tc.lt(A, b) == True{} : Bool}, +xb: {Nat.is_lt(x, b) == False{} : Bool}) -> {Tr.unset(List.append(&2, Tr.Ent, A, B), x) == List.append(&2, Tr.Ent, A, Tr.unset(B, x)) : List<&2, Tr.Ent>}:
   match A:
     case Nil{}:
@@ -82,7 +76,6 @@ def tc.unset_app_r(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +x: Nat, 
       %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(a), x), False{}, ne) : {Tr.unset.go(a <> R, x, _) == a <> List.append(&2, Tr.Ent, r, Tr.unset(B, x)) : List<&2, Tr.Ent>}
       Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => a <> ys, Tr.unset(R, x), List.append(&2, Tr.Ent, r, Tr.unset(B, x)), tc.unset_app_r(r, B, b, x, LLogicBool.tc.lt_tail(a, r, b, la), xb))
 
-# an unset of a key below every key changes nothing
 def tc.unset_miss(B: List<&2, Tr.Ent>, +b: Nat, +x: Nat, +gb: {LLogicBool.tc.ge(B, b) == True{} : Bool}, +xb: {Nat.is_lt(x, b) == True{} : Bool}) -> {Tr.unset(B, x) == B : List<&2, Tr.Ent>}:
   match B:
     case Nil{}:
@@ -99,15 +92,12 @@ def tc.unset_step(+a: Tr.Ent, +r: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +x: Na
     case False{}:
       Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => a <> ys, Tr.unset(List.append(&2, Tr.Ent, r, B), x), List.append(&2, Tr.Ent, Tr.unset(r, x), B), ih)
 
-# an unset of a key below a bound unsets the part below it
 def tc.unset_app_l(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +x: Nat, +gb: {LLogicBool.tc.ge(B, b) == True{} : Bool}, +xb: {Nat.is_lt(x, b) == True{} : Bool}) -> {Tr.unset(List.append(&2, Tr.Ent, A, B), x) == List.append(&2, Tr.Ent, Tr.unset(A, x), B) : List<&2, Tr.Ent>}:
   match A:
     case Nil{}:
       tc.unset_miss(B, b, x, gb, xb)
     case +a <> +r:
       tc.unset_step(a, r, B, x, Nat.is_eq(Tr.Ent.k(a), x), tc.unset_app_l(r, B, b, x, gb, xb))
-
-# bounds over set and unset
 
 def tc.lt_set(t: List<&2, Tr.Ent>, +e: Tr.Ent, c: Cmp, +b: Nat, +lt: {LLogicBool.tc.lt(t, b) == True{} : Bool}, +eb: {Nat.is_lt(Tr.Ent.k(e), b) == True{} : Bool}) -> {LLogicBool.tc.lt(Tr.set.go(t, e, c), b) == True{} : Bool}:
   match t:
@@ -395,8 +385,6 @@ def tc.rec_bst(+m: Tr.KMap, +hs: List<&2, Nat>, r: Tr.Rec, +bt: {LLogicBool.tc.b
     case Tr.Rewind{+ops}:
       +n = Tr.KMap.patch(ops, hs, m)
       LPair.tc.keep_case_bst(Tr.KMap.hangs(Tr.KMap.onto(n, Nil{}), n), m, n, bt, tc.patch_bst(ops, hs, m, bt))
-
-# Journals
 
 def tc.go_bst(rs: List<&2, Tr.Rec>, +hs: List<&2, Nat>, +m: Tr.KMap, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {LLogicBool.tc.bst(Tr.KMap.go(rs, hs, m)) == True{} : Bool}:
   match rs:

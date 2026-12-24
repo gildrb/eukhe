@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/puts
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/logic/bool.bend as LLogicBool
@@ -9,7 +7,6 @@ import ./Ent.bend as LATreeEnt
 import ./dels.bend as LATreeDels
 import ./get.bend as LATreeGet
 
-# the puts leave a key the target lacks
 def pt.puts_miss(+a: List<&2, Tr.Ent>, s: List<&2, Tr.Ent>, hit: Bool, +m: Maybe<&2, Tr.Ent>, +x: Nat, +gn: {Tr.get(s, x) == None{} : Maybe<&2, Tr.Ent>}) -> {LALogic.pt.look(Tr.puts.go(a, s, hit), m, x) == m : Maybe<&2, Tr.Ent>}:
   match s:
     case Nil{}:
@@ -50,7 +47,6 @@ def pt.ph_go(+a: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +m: Maybe<&
       %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(e), x), False{}, ec) : {LALogic.pt.look(P, LALogic.tree.pt.pick(_, Some{E}, m), x) == LALogic.tree.pt.pick(Tr.same(Tr.get(a, x), Some{z}), m, Some{z}) : Maybe<&2, Tr.Ent>}
       ih(Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(r, x), Tr.get(e <> r, x), Some{z}, Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(e <> r, x), Tr.get(r, x), LATreeGet.pt.get_miss(e, r, x, ec)), gs))
 
-# the puts set a key the target holds, unless a holds it the same
 def pt.puts_hit(+a: List<&2, Tr.Ent>, s: List<&2, Tr.Ent>, hit: Bool, eh: {Tr.kept.at(a, s) == hit : Bool}, +m: Maybe<&2, Tr.Ent>, +x: Nat, +z: Tr.Ent, +st: {Tr.sorted(s) == True{} : Bool}) -> {Tr.get(s, x) == Some{z} : Maybe<&2, Tr.Ent>} -> {LALogic.pt.look(Tr.puts.go(a, s, hit), m, x) == LALogic.tree.pt.pick(Tr.same(Tr.get(a, x), Some{z}), m, Some{z}) : Maybe<&2, Tr.Ent>}:
   match s:
     case Nil{}:
@@ -76,7 +72,6 @@ def pt.reach_go(+a: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +x: Nat, +sb: {Tr.so
       +c = Tr.same(ga, Some{z})
       Equal.trans(Maybe<&2, Tr.Ent>, LALogic.pt.look(P, ga, x), LALogic.tree.pt.pick(c, ga, Some{z}), Tr.get(b, x), pt.puts_hit(a, b, Tr.kept.at(a, b), {==}, ga, x, z, sb)(eb), Equal.trans(Maybe<&2, Tr.Ent>, LALogic.tree.pt.pick(c, ga, Some{z}), Some{z}, Tr.get(b, x), LATreeGet.pt.reach_tail(a, x, z, c, {==}), Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(b, x), Some{z}, eb)))
 
-# after the rewind ops, the tree holds at x what the target holds
 def pt.reach_at(+a: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +x: Nat, +sb: {Tr.sorted(b) == True{} : Bool}) -> {Tr.get(Tr.patch(Tr.diff(a, b), a), x) == Tr.get(b, x) : Maybe<&2, Tr.Ent>}:
   +D = Tr.dels(a, b)
   +P = Tr.puts(a, b)

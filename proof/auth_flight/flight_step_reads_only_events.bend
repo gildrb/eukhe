@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW flight_step_reads_only_events
-# Whatever the entry's decoder reads from the input is an event spelled as
-# the laws spell it, then the rest, and the event fits (LAE.ae.spelled).
-# A failed read, or a rest that is not empty, answers the malformed-event
-# error form, which the premise excludes; so the rest is empty, the input
-# is the spelled event, and the entry steps F.desk.step on it (LAE.ae.put).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F

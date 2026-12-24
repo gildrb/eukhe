@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW limits_entry_exact
-#
-# PROOF: the decoder answers Got{q, rest} only for an input that is the
-# spelling of q before rest, every number, count and length within the
-# wire (lxe.req, stage by stage: a Nat by wire_nat_exact and
-# wire_nat_decoded_fits, a T|F by wire_bool_exact, a string by
-# wire_str_exact and wire_str_decoded_fits, a list of strings by
-# wire_strs_exact, a list of other items by wire_list_reads_items, item by
-# item, and wire_list_spells_items, the budget's asks, amounts and accounts
-# by budget's lemmas); the entry answers the model's answer only for a
-# request read whole with nothing left (lxe.top).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
@@ -33,14 +21,9 @@ import ../wire/wire_strs_spells.bend as PWireStrsSpells
 import ../wire/wire_list_reads_items.bend as PWireListReadsItems
 import ../wire/wire_list_spells_items.bend as PWireListSpellsItems
 
-# an equation on the input carried into a context F
 def lxe.tr(-s: String, -a: String, -b: String, -F: String -> String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# Tags
-# ----
-
-# what the toggle reader's answer says about its input s
 def lxe.TP(s: String, d: Wr.Dec<L.Toggle>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -62,11 +45,9 @@ def lxe.tog_b(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Boo
     case Wr.Bad{}:
       Unit{}
 
-# the toggle reader accepts only T and F
 def lxe.tog(+s: String) -> lxe.TP(s, FL.get_toggle(s)):
   lxe.tog_b(s, Wr.get_bool(s), {==})
 
-# what the kind reader's answer says about its input s
 def lxe.KP(s: String, d: Wr.Dec<L.Run>) -> Type:
   match d:
     case Wr.Got{k, r}:
@@ -99,11 +80,9 @@ def lxe.kind_n(-s: String, d: Wr.Dec<Nat>, np: BX.bx.NP(s, d)) -> lxe.KP(s, FL.g
     case Wr.Bad{}:
       Unit{}
 
-# the kind reader accepts only spelled kinds
 def lxe.kind(+s: String) -> lxe.KP(s, FL.get_kind(s)):
   lxe.kind_n(s, Wr.get_nat(s), BX.bx.nat(s))
 
-# what the auth reader's answer says about its input s
 def lxe.AP(s: String, d: Wr.Dec<L.Auth>) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -130,11 +109,9 @@ def lxe.auth_n(-s: String, d: Wr.Dec<Nat>, np: BX.bx.NP(s, d)) -> lxe.AP(s, FL.g
     case Wr.Bad{}:
       Unit{}
 
-# the auth reader accepts only spelled auths
 def lxe.auth(+s: String) -> lxe.AP(s, FL.get_auth(s)):
   lxe.auth_n(s, Wr.get_nat(s), BX.bx.nat(s))
 
-# what the scale reader's answer says about its input s
 def lxe.SP(s: String, d: Wr.Dec<L.Scale>) -> Type:
   match d:
     case Wr.Got{c, r}:
@@ -159,14 +136,9 @@ def lxe.scale_n(-s: String, d: Wr.Dec<Nat>, np: BX.bx.NP(s, d)) -> lxe.SP(s, FL.
     case Wr.Bad{}:
       Unit{}
 
-# the scale reader accepts only spelled scales
 def lxe.scale(+s: String) -> lxe.SP(s, FL.get_scale(s)):
   lxe.scale_n(s, Wr.get_nat(s), BX.bx.nat(s))
 
-# Limits
-# ------
-
-# what the limit reader's answer says about its input s
 def lxe.VP(s: String, d: Wr.Dec<L.Val>) -> Type:
   match d:
     case Wr.Got{v, r}:
@@ -201,11 +173,9 @@ def lxe.val_n(-s: String, d: Wr.Dec<Nat>, np: BX.bx.NP(s, d)) -> lxe.VP(s, FL.ge
     case Wr.Bad{}:
       Unit{}
 
-# the limit reader accepts only spelled limits that fit
 def lxe.val(+s: String) -> lxe.VP(s, FL.get_val(s)):
   lxe.val_n(s, Wr.get_nat(s), BX.bx.nat(s))
 
-# what the limits reader's answer says about its input s
 def lxe.LP(s: String, d: Wr.Dec<L.Lims>) -> Type:
   match d:
     case Wr.Got{l, r}:
@@ -213,7 +183,6 @@ def lxe.LP(s: String, d: Wr.Dec<L.Lims>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# limits, field by field (the last field first: a stage calls the next)
 def lxe.lims_r(-s: String, +c: L.Val, +k: L.Val, +m: L.Val, +n: L.Val, -sk: String, pre: {s == Limits.sp_w_val(c, Limits.sp_w_val(k, Limits.sp_w_val(m, Limits.sp_w_val(n, sk)))) : String}, fc: {Limits.sp_fit_val(c) == True{} : Bool}, fk: {Limits.sp_fit_val(k) == True{} : Bool}, fm: {Limits.sp_fit_val(m) == True{} : Bool}, fn: {Limits.sp_fit_val(n) == True{} : Bool}, d: Wr.Dec<L.Val>, np: lxe.VP(sk, d)) -> lxe.LP(s, FL.get_lims.r(c, k, m, n, d)):
   match d:
     case Wr.Got{+r, +sn}:
@@ -254,14 +223,9 @@ def lxe.lims_c(-s: String, d: Wr.Dec<L.Val>, np: lxe.VP(s, d)) -> lxe.LP(s, FL.g
     case Wr.Bad{}:
       Unit{}
 
-# the limits reader accepts only spelled limits that fit
 def lxe.lims(+s: String) -> lxe.LP(s, FL.get_lims(s)):
   lxe.lims_c(s, FL.get_val(s), lxe.val(s))
 
-# Lists
-# -----
-
-# what the item reader's answer says about its input s (k limits)
 def lxe.LIP(s: String, k: Nat, d: Wr.Dec<List<&2, L.Lims>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -273,7 +237,6 @@ def lxe.lims_at(+s: String, -d: Wr.Dec<L.Lims>, ed: {FL.get_lims(s) == d : Wr.De
   %ed : lxe.LP(s, _)
   lxe.lims(s)
 
-# an item before items read
 def lxe.lims_cons(-s: String, +c: L.Lims, +r1: String, -k: Nat, d: Wr.Dec<List<&2, L.Lims>>, ih: lxe.LIP(r1, k, d), cp: lxe.LP(s, Wr.Got{c, r1})) -> lxe.LIP(s, 1n+k, LawsBase.wire_items.cons(L.Lims, c, d)):
   match d:
     case Wr.Got{+xs, +r}:
@@ -283,7 +246,6 @@ def lxe.lims_cons(-s: String, +c: L.Lims, +r1: String, -k: Nat, d: Wr.Dec<List<&
     case Wr.Bad{}:
       Unit{}
 
-# mm + 1 items, the first read from s as cur
 def lxe.lims_items(mm: Nat, cur: Wr.Dec<L.Lims>, +s: String, er: {FL.get_lims(s) == cur : Wr.Dec<L.Lims>}) -> lxe.LIP(s, 1n+mm, LawsBase.wire_items.then(L.Lims, cur, r => LawsBase.wire_items(~L.Lims, ~FL.get_lims, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -302,7 +264,6 @@ def lxe.lims_items_of(k: Nat, +s: String) -> lxe.LIP(s, k, LawsBase.wire_items(~
     case 1n+mm:
       lxe.lims_items(mm, FL.get_lims(s), s, {==})
 
-# what the list reader's answer says about its input s
 def lxe.LLP(s: String, d: Wr.Dec<List<&2, L.Lims>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -333,12 +294,10 @@ def lxe.lims_count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<
     case Wr.Bad{}:
       Unit{}
 
-# the list reader accepts only spelled lists of limits that fit
 def lxe.limss(+s: String) -> lxe.LLP(s, Wr.get_list(~L.Lims, ~FL.get_lims, s)):
   %Equal.sym(Wr.Dec<List<&2, L.Lims>>, Wr.get_list(~L.Lims, ~FL.get_lims, s), LawsBase.wire_read_list(~L.Lims, ~FL.get_lims, s), Wire.wire_list_reads_items(~L.Lims, ~FL.get_lims, s)) : lxe.LLP(s, _)
   lxe.lims_count(s, Wr.get_nat(s), {==})
 
-# what the item reader's answer says about its input s (k Nats)
 def lxe.NIP(s: String, k: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -350,7 +309,6 @@ def lxe.nat_at(+s: String, -d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
   %ed : BX.bx.NP(s, _)
   BX.bx.nat(s)
 
-# an item before items read
 def lxe.nat_cons(-s: String, +c: Nat, +r1: String, -k: Nat, d: Wr.Dec<List<&2, Nat>>, ih: lxe.NIP(r1, k, d), cp: BX.bx.NP(s, Wr.Got{c, r1})) -> lxe.NIP(s, 1n+k, LawsBase.wire_items.cons(Nat, c, d)):
   match d:
     case Wr.Got{+xs, +r}:
@@ -360,7 +318,6 @@ def lxe.nat_cons(-s: String, +c: Nat, +r1: String, -k: Nat, d: Wr.Dec<List<&2, N
     case Wr.Bad{}:
       Unit{}
 
-# mm + 1 items, the first read from s as cur
 def lxe.nat_items(mm: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur : Wr.Dec<Nat>}) -> lxe.NIP(s, 1n+mm, LawsBase.wire_items.then(Nat, cur, r => LawsBase.wire_items(~Nat, ~Wr.get_nat, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -379,7 +336,6 @@ def lxe.nat_items_of(k: Nat, +s: String) -> lxe.NIP(s, k, LawsBase.wire_items(~N
     case 1n+mm:
       lxe.nat_items(mm, Wr.get_nat(s), s, {==})
 
-# what the list reader's answer says about its input s
 def lxe.NLP(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -410,18 +366,15 @@ def lxe.nat_count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# the list reader accepts only spelled lists of Nats that fit
 def lxe.nats(+s: String) -> lxe.NLP(s, Wr.get_list(~Nat, ~Wr.get_nat, s)):
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, s), LawsBase.wire_read_list(~Nat, ~Wr.get_nat, s), Wire.wire_list_reads_items(~Nat, ~Wr.get_nat, s)) : lxe.NLP(s, _)
   lxe.nat_count(s, Wr.get_nat(s), {==})
 
-# the label and the used permille of a window fit the wire
 def lxe.WF(w: L.Win) -> Type:
   match w:
     case L.Win{l, u}:
       {LawsBase.wire_fits(String.length(l)) == True{} : Bool} & {LawsBase.wire_fits(u) == True{} : Bool}
 
-# what the window reader's answer says about its input s
 def lxe.WP(s: String, d: Wr.Dec<L.Win>) -> Type:
   match d:
     case Wr.Got{w, r}:
@@ -445,11 +398,9 @@ def lxe.win_l(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<St
     case Wr.Bad{}:
       Unit{}
 
-# the window reader accepts only spelled windows that fit
 def lxe.win(+s: String) -> lxe.WP(s, FL.get_win(s)):
   lxe.win_l(s, Wr.get_str(s), {==})
 
-# what the item reader's answer says about its input s (k windows)
 def lxe.WIP(s: String, k: Nat, d: Wr.Dec<List<&2, L.Win>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -461,7 +412,6 @@ def lxe.win_at(+s: String, -d: Wr.Dec<L.Win>, ed: {FL.get_win(s) == d : Wr.Dec<L
   %ed : lxe.WP(s, _)
   lxe.win(s)
 
-# an item before items read
 def lxe.win_cons(-s: String, +c: L.Win, +r1: String, -k: Nat, d: Wr.Dec<List<&2, L.Win>>, ih: lxe.WIP(r1, k, d), cp: lxe.WP(s, Wr.Got{c, r1})) -> lxe.WIP(s, 1n+k, LawsBase.wire_items.cons(L.Win, c, d)):
   match c:
     case L.Win{+l, +u}:
@@ -473,7 +423,6 @@ def lxe.win_cons(-s: String, +c: L.Win, +r1: String, -k: Nat, d: Wr.Dec<List<&2,
         case Wr.Bad{}:
           Unit{}
 
-# mm + 1 items, the first read from s as cur
 def lxe.win_items(mm: Nat, cur: Wr.Dec<L.Win>, +s: String, er: {FL.get_win(s) == cur : Wr.Dec<L.Win>}) -> lxe.WIP(s, 1n+mm, LawsBase.wire_items.then(L.Win, cur, r => LawsBase.wire_items(~L.Win, ~FL.get_win, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -492,7 +441,6 @@ def lxe.win_items_of(k: Nat, +s: String) -> lxe.WIP(s, k, LawsBase.wire_items(~L
     case 1n+mm:
       lxe.win_items(mm, FL.get_win(s), s, {==})
 
-# what the list reader's answer says about its input s
 def lxe.WLP(s: String, d: Wr.Dec<List<&2, L.Win>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -523,12 +471,10 @@ def lxe.win_count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# the list reader accepts only spelled lists of windows that fit
 def lxe.wins(+s: String) -> lxe.WLP(s, Wr.get_list(~L.Win, ~FL.get_win, s)):
   %Equal.sym(Wr.Dec<List<&2, L.Win>>, Wr.get_list(~L.Win, ~FL.get_win, s), LawsBase.wire_read_list(~L.Win, ~FL.get_win, s), Wire.wire_list_reads_items(~L.Win, ~FL.get_win, s)) : lxe.WLP(s, _)
   lxe.win_count(s, Wr.get_nat(s), {==})
 
-# what the string list reader's answer says about its input s
 def lxe.SLP(s: String, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -544,14 +490,9 @@ def lxe.strs_at(+s: String, d: Wr.Dec<List<&2, String>>, ed: {Wr.get_list(~Strin
     case Wr.Bad{}:
       Unit{}
 
-# the string list reader accepts only spelled lists of strings that fit
 def lxe.strs(+s: String) -> lxe.SLP(s, Wr.get_list(~String, ~Wr.get_str, s)):
   lxe.strs_at(s, Wr.get_list(~String, ~Wr.get_str, s), {==})
 
-# The request
-# -----------
-
-# what the request reader's answer says about its input s
 def lxe.RP(s: String, d: Wr.Dec<FL.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -559,7 +500,6 @@ def lxe.RP(s: String, d: Wr.Dec<FL.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a fill, field by field (the last field first: a stage calls the next)
 def lxe.fill_own(-s: String, +t: L.Toggle, +k: L.Run, +a: L.Auth, +set: L.Lims, +ps: List<&2, L.Lims>, -sk: String, pre: {s == Limits.sp_w_fill_head(t, k, a, Limits.sp_w_lims(set, Wr.put_list(~L.Lims, ~Limits.sp_w_lims, ps, sk))) : String}, fset: {Limits.sp_fit_lims(set) == True{} : Bool}, fl: {LawsBase.wire_fits(List.length(&2, L.Lims, ps)) == True{} : Bool}, fps: {Limits.sp_fit_limss(ps) == True{} : Bool}, d: Wr.Dec<L.Lims>, np: lxe.LP(sk, d)) -> lxe.RP(s, FL.get_fill.own(t, k, a, set, ps, d)):
   match d:
     case Wr.Got{+own, +sn}:
@@ -605,7 +545,6 @@ def lxe.fill_t(-s: String, -sk: String, pre: {s == Wr.put_nat(0n, sk) : String},
     case Wr.Bad{}:
       Unit{}
 
-# a profile
 def lxe.profile_a(-s: String, +k: L.Run, -sk: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(Limits.sp_kind_tag(k), sk)) : String}, d: Wr.Dec<L.Auth>, np: lxe.AP(sk, d)) -> lxe.RP(s, FL.get_profile.a(k, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -620,7 +559,6 @@ def lxe.profile_k(-s: String, -sk: String, pre: {s == Wr.put_nat(1n, sk) : Strin
     case Wr.Bad{}:
       Unit{}
 
-# a preset
 def lxe.preset_a(-s: String, +c: L.Scale, +k: L.Run, -sk: String, pre: {s == Wr.put_nat(2n, Wr.put_nat(Limits.sp_scale_tag(c), Wr.put_nat(Limits.sp_kind_tag(k), sk))) : String}, d: Wr.Dec<L.Auth>, np: lxe.AP(sk, d)) -> lxe.RP(s, FL.get_preset.a(c, k, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -642,7 +580,6 @@ def lxe.preset_c(-s: String, -sk: String, pre: {s == Wr.put_nat(2n, sk) : String
     case Wr.Bad{}:
       Unit{}
 
-# a plan's wrap-up line
 def lxe.wraps_r(-s: String, +us: List<&2, Nat>, -sk: String, pre: {s == Wr.put_nat(3n, Wr.put_list(~Nat, ~Wr.put_nat, us, sk)) : String}, fl: {LawsBase.wire_fits(List.length(&2, Nat, us)) == True{} : Bool}, fus: {LawsBase.wire_nats_fit(us) == True{} : Bool}, d: Wr.Dec<Nat>, np: BX.bx.NP(sk, d)) -> lxe.RP(s, FL.get_wraps.r(us, d)):
   match d:
     case Wr.Got{+r, +sn}:
@@ -659,7 +596,6 @@ def lxe.wraps_us(-s: String, -sk: String, pre: {s == Wr.put_nat(3n, sk) : String
     case Wr.Bad{}:
       Unit{}
 
-# a plan notice
 def lxe.notice_told(-s: String, +ws: List<&2, L.Win>, +r: Nat, -sk: String, pre: {s == Wr.put_nat(4n, Wr.put_list(~L.Win, ~Limits.sp_w_win, ws, Wr.put_nat(r, sk))) : String}, fl: {LawsBase.wire_fits(List.length(&2, L.Win, ws)) == True{} : Bool}, fw: {Limits.sp_fit_wins(ws) == True{} : Bool}, fr: {LawsBase.wire_fits(r) == True{} : Bool}, d: Wr.Dec<List<&2, String>>, np: lxe.SLP(sk, d)) -> lxe.RP(s, FL.get_notice.told(ws, r, d)):
   match d:
     case Wr.Got{+told, +sn}:
@@ -684,7 +620,6 @@ def lxe.notice_ws(-s: String, -sk: String, pre: {s == Wr.put_nat(4n, sk) : Strin
     case Wr.Bad{}:
       Unit{}
 
-# a floor
 def lxe.floor_keep(-s: String, +l: L.Lims, +c: B.Ask, -sk: String, pre: {s == Wr.put_nat(5n, Limits.sp_w_lims(l, Budget.sp_w_ask(c, sk))) : String}, fl: {Limits.sp_fit_lims(l) == True{} : Bool}, fc: {Budget.sp_fit_ask(c) == True{} : Bool}, d: Wr.Dec<B.Ask>, np: BX.bx.KP(sk, d)) -> lxe.RP(s, FL.get_floor.keep(l, c, d)):
   match d:
     case Wr.Got{+keep, +sn}:
@@ -709,7 +644,6 @@ def lxe.floor_l(-s: String, -sk: String, pre: {s == Wr.put_nat(5n, sk) : String}
     case Wr.Bad{}:
       Unit{}
 
-# a renewal
 def lxe.renew_a(-s: String, +l: L.Lims, +mark: B.Amt, +now: Nat, -sk: String, pre: {s == Wr.put_nat(6n, Limits.sp_w_lims(l, Budget.sp_w_amt(mark, Wr.put_nat(now, sk)))) : String}, fl: {Limits.sp_fit_lims(l) == True{} : Bool}, fm: {Budget.sp_fit_amt(mark) == True{} : Bool}, fn: {LawsBase.wire_fits(now) == True{} : Bool}, d: Wr.Dec<B.Acct>, np: BX.bx.CP(sk, d)) -> lxe.RP(s, FL.get_renew.a(l, mark, now, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -742,7 +676,6 @@ def lxe.renew_l(-s: String, -sk: String, pre: {s == Wr.put_nat(6n, sk) : String}
     case Wr.Bad{}:
       Unit{}
 
-# a message's prefix
 def lxe.prefix_ns(-s: String, +text: String, -sk: String, pre: {s == Wr.put_nat(7n, Wr.put_str(text, sk)) : String}, ft: {LawsBase.wire_fits(String.length(text)) == True{} : Bool}, d: Wr.Dec<List<&2, String>>, np: lxe.SLP(sk, d)) -> lxe.RP(s, FL.get_prefix.ns(text, d)):
   match d:
     case Wr.Got{+ns, +sn}:
@@ -759,7 +692,6 @@ def lxe.prefix_text(+sk: String, -s: String, pre: {s == Wr.put_nat(7n, sk) : Str
     case Wr.Bad{}:
       Unit{}
 
-# the request of tag n
 def lxe.of(n: Nat, -s: String, +s1: String, pre: {s == Wr.put_nat(n, s1) : String}) -> lxe.RP(s, FL.get_req.of(n, s1)):
   match n:
     case 0n:
@@ -789,12 +721,8 @@ def lxe.tag(-s: String, d: Wr.Dec<Nat>, np: BX.bx.NP(s, d)) -> lxe.RP(s, FL.get_
     case Wr.Bad{}:
       Unit{}
 
-# the request reader accepts only spelled requests that fit
 def lxe.req(+s: String) -> lxe.RP(s, FL.get_req(s)):
   lxe.tag(s, Wr.get_nat(s), BX.bx.nat(s))
-
-# The entry
-# ---------
 
 def lxe.top(-s: String, d: Wr.Dec<FL.Req>, rp: lxe.RP(s, d), ok: {LawsBase.wire_opens_err(FL.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FL.Req, v => {s == Limits.sp_w_req(v, "") : String} & {Limits.sp_fit_req(v) == True{} : Bool}>:
   match d:

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_head_keeps_most_lines: by induction on the lines: when m first lines fit, the first fits, so the fill takes it and then at least m - 1 of the rest; a cut keeps no fewer lines than an empty fill
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
@@ -30,7 +28,6 @@ def hm.fill(xs: List<&2, Nat>, k: Nat, +b: Nat, +m: Nat, many: {Nat.is_le(m, k) 
               %Equal.sym(Bool, Nat.is_le(x, b), True{}, fx) : {Nat.is_le(1n+p, Bound.bd_win_lines(Bd.fill.pick(_, x, Bd.fill(rest, j, Nat.sub(b, x))))) == True{} : Bool}
               hm.more(p, x, Bd.fill(rest, j, Nat.sub(b, x)), hm.fill(rest, j, Nat.sub(b, x), p, many, have, LBound.bnd.le_add_r(x, Bound.bd_total(Bound.bd_take(rest, p)), b, fit)))
 
-# m <= 0 is m <= anything
 def hm.z(m: Nat, +n: Nat, h: {Nat.is_le(m, 0n) == True{} : Bool}) -> {Nat.is_le(m, n) == True{} : Bool}:
   match m:
     case 0n:

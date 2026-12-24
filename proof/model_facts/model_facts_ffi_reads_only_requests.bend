@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_reads_only_requests
-#
-# PROOF: whatever a decoder of bend/ffi_model_facts.bend reads is the
-# laws' spelling (laws/model_facts.bend mf.*) of what it read, then its
-# rest, and its numbers fit: a tag by the wire's exactness law
-# (wire_nat_exact; an unknown tag is Bad), a Bool by wire_bool_exact, a
-# number by wire_nat_exact and wire_nat_decoded_fits, the price rows by
-# their count and row by row, a request field by field, the equation of the
-# input so far carried from stage to stage (`pre`). An answer that is no
-# error form comes from a request read whole with nothing left (mfo.fin).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF
@@ -23,11 +12,9 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/base/spell.bend as LAWireSpell
 import ../base/logic/bool.bend as LLogicBool
 
-# s spelled up to a field a is s spelled up to its spelling b
 def mfo.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# a request as the laws spell it, then the rest r
 def mfo.spell(q: FMF.Req, r: String) -> String:
   match q:
     case FMF.QFlag{a, d}:
@@ -41,7 +28,6 @@ def mfo.spell(q: FMF.Req, r: String) -> String:
     case FMF.QReasoning{x, e, l}:
       Wr.put_nat(4n, ModelFacts.mf.shape(x, ModelFacts.mf.ent(e, ModelFacts.mf.elv(l, r))))
 
-# with nothing after it, it is the laws' speller
 def mfo.spell_nil(q: FMF.Req) -> {mfo.spell(q, "") == ModelFacts.mf.spell(q) : String}:
   match q:
     case FMF.QFlag{a, d}:
@@ -55,10 +41,6 @@ def mfo.spell_nil(q: FMF.Req) -> {mfo.spell(q, "") == ModelFacts.mf.spell(q) : S
     case FMF.QReasoning{x, e, l}:
       {==}
 
-# Fields
-# ------
-
-# the rulebook's answer: 0, the value | 1
 def mfo.Ans(x: String, d: Wr.Dec<If.Ans>) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -90,7 +72,6 @@ def mfo.ans.go(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>
 def mfo.ans(+x: String) -> mfo.Ans(x, FMF.get_ans(Wr.get_nat(x))):
   mfo.ans.go(x, Wr.get_nat(x), {==})
 
-# a Bool: T | F
 def mfo.Bool(x: String, d: Wr.Dec<Bool>) -> Type:
   match d:
     case Wr.Got{b, r}:
@@ -108,7 +89,6 @@ def mfo.bool.go(+x: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(x) == d : Wr.Dec<B
 def mfo.bool(+x: String) -> mfo.Bool(x, Wr.get_bool(x)):
   mfo.bool.go(x, Wr.get_bool(x), {==})
 
-# the compat flag: 0 | 1, the Bool
 def mfo.MBool(x: String, d: Wr.Dec<Maybe<&2, Bool>>) -> Type:
   match d:
     case Wr.Got{c, r}:
@@ -139,7 +119,6 @@ def mfo.mbool.go(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Na
 def mfo.mbool(+x: String) -> mfo.MBool(x, FMF.get_mbool(Wr.get_nat(x))):
   mfo.mbool.go(x, Wr.get_nat(x), {==})
 
-# a map entry: 0 | 1, 0 | 1, 1, the code
 def mfo.Ent(x: String, d: Wr.Dec<Maybe<&2, Maybe<&2, Nat>>>) -> Type:
   match d:
     case Wr.Got{e, r}:
@@ -184,7 +163,6 @@ def mfo.ent.go(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>
 def mfo.ent(+x: String) -> mfo.Ent(x, FMF.get_ent(Wr.get_nat(x))):
   mfo.ent.go(x, Wr.get_nat(x), {==})
 
-# a level: 0 .. 5
 def mfo.ELv(x: String, d: Wr.Dec<Fx.ELv>) -> Type:
   match d:
     case Wr.Got{l, r}:
@@ -219,7 +197,6 @@ def mfo.elv.go(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>
 def mfo.elv(+x: String) -> mfo.ELv(x, FMF.get_elv(Wr.get_nat(x))):
   mfo.elv.go(x, Wr.get_nat(x), {==})
 
-# a shape: 0 none | 1 Claude | 2 GPT
 def mfo.Shape(x: String, d: Wr.Dec<Maybe<&2, Fx.Shape>>) -> Type:
   match d:
     case Wr.Got{sh, r}:
@@ -248,7 +225,6 @@ def mfo.shape.go(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Na
 def mfo.shape(+x: String) -> mfo.Shape(x, FMF.get_shape(Wr.get_nat(x))):
   mfo.shape.go(x, Wr.get_nat(x), {==})
 
-# a row's model: 0 every model | 1, the model
 def mfo.MNat(x: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -280,10 +256,6 @@ def mfo.mnat.go(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat
 def mfo.mnat(+x: String) -> mfo.MNat(x, FMF.get_mnat(Wr.get_nat(x))):
   mfo.mnat.go(x, Wr.get_nat(x), {==})
 
-# The price rows
-# --------------
-
-# a row's numbers fit
 def mfo.row_fit(p: Fx.PRow) -> Bool:
   match p:
     case Fx.PRow{m, t, k}:
@@ -296,7 +268,6 @@ def mfo.rows_fit_cons(p: Fx.PRow, -ys: List<&2, Fx.PRow>, fp: {mfo.row_fit(p) ==
       +f2 = LLogicBool.and_r(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), LawsBase.wire_fits(k)), f1)
       LAWireSpell.ws_and_tt(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys))), LLogicBool.and_l(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), LawsBase.wire_fits(k)), f1), LAWireSpell.ws_and_tt(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys)), LLogicBool.and_l(LawsBase.wire_fits(t), LawsBase.wire_fits(k), f2), LAWireSpell.ws_and_tt(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys), LLogicBool.and_r(LawsBase.wire_fits(t), LawsBase.wire_fits(k), f2), fy)))
 
-# a row: its model, its tier, its multiplier
 def mfo.Row(x: String, d: Wr.Dec<Fx.PRow>) -> Type:
   match d:
     case Wr.Got{p, r}:
@@ -331,7 +302,6 @@ def mfo.row.m(+x: String, d: Wr.Dec<Maybe<&2, Nat>>, xd: mfo.MNat(x, d)) -> mfo.
 def mfo.row(+x: String) -> mfo.Row(x, FMF.get_row(x)):
   mfo.row.m(x, FMF.get_mnat(Wr.get_nat(x)), mfo.mnat(x))
 
-# what the row loop's answer says about its input x (k + 1 rows)
 def mfo.Tl(x: String, k: Nat, d: Wr.Dec<List<&2, Fx.PRow>>) -> Type:
   match d:
     case Wr.Got{ps, r}:
@@ -358,7 +328,6 @@ def mfo.tl.step(-x: String, +p: Fx.PRow, +x3: String, -k: Nat, d: Wr.Dec<List<&2
     case Wr.Bad{}:
       Unit{}
 
-# the row loop accepts only spelled rows
 def mfo.tl(k: Nat, cur: Wr.Dec<Fx.PRow>, +x: String, er: {FMF.get_row(x) == cur : Wr.Dec<Fx.PRow>}) -> mfo.Tl(x, k, FMF.get_rows.go(k, cur)):
   match k cur:
     case 0n Wr.Got{+p, +x3}:
@@ -370,7 +339,6 @@ def mfo.tl(k: Nat, cur: Wr.Dec<Fx.PRow>, +x: String, er: {FMF.get_row(x) == cur 
     case 1n++j Wr.Bad{}:
       Unit{}
 
-# what the rows decoder's answer says about its input x
 def mfo.Rows(x: String, d: Wr.Dec<List<&2, Fx.PRow>>) -> Type:
   match d:
     case Wr.Got{ps, r}:
@@ -415,10 +383,6 @@ def mfo.rows.top(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Na
 def mfo.rows(+x: String) -> mfo.Rows(x, FMF.get_rows(Wr.get_nat(x))):
   mfo.rows.top(x, Wr.get_nat(x), {==})
 
-# Requests
-# --------
-
-# what the request decoder's answer says about its input s
 def mfo.Q(s: String, d: Wr.Dec<FMF.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -426,7 +390,6 @@ def mfo.Q(s: String, d: Wr.Dec<FMF.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# 0 a flag: the answer, the default
 def mfo.flag.d(+s: String, +a: If.Ans, +x1: String, pre: {s == Wr.put_nat(0n, ModelFacts.mf.ans(a, x1)) : String}, f: {ModelFacts.mf.ans_fits(a) == True{} : Bool}, d: Wr.Dec<Bool>, xd: mfo.Bool(x1, d)) -> mfo.Q(s, FMF.get_flag.d(a, d)):
   match d:
     case Wr.Got{+b, +x2}:
@@ -442,7 +405,6 @@ def mfo.flag(+s: String, +x0: String, pre: {s == Wr.put_nat(0n, x0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# 1 adaptive thinking: the compat flag, the answer
 def mfo.ad.a(+s: String, +c: Maybe<&2, Bool>, +x1: String, pre: {s == Wr.put_nat(1n, ModelFacts.mf.mbool(c, x1)) : String}, d: Wr.Dec<If.Ans>, xd: mfo.Ans(x1, d)) -> mfo.Q(s, FMF.get_adaptive.a(c, d)):
   match d:
     case Wr.Got{+a, +x2}:
@@ -458,7 +420,6 @@ def mfo.ad(+s: String, +x0: String, pre: {s == Wr.put_nat(1n, x0) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-# 2 the Bedrock effort: six entries, the level
 def mfo.eff.l(+s: String, +mi: Maybe<&2, Maybe<&2, Nat>>, +lo: Maybe<&2, Maybe<&2, Nat>>, +me: Maybe<&2, Maybe<&2, Nat>>, +hi: Maybe<&2, Maybe<&2, Nat>>, +xh: Maybe<&2, Maybe<&2, Nat>>, +mx: Maybe<&2, Maybe<&2, Nat>>, +x6: String,
   pre: {s == Wr.put_nat(2n, ModelFacts.mf.ent(mi, ModelFacts.mf.ent(lo, ModelFacts.mf.ent(me, ModelFacts.mf.ent(hi, ModelFacts.mf.ent(xh, ModelFacts.mf.ent(mx, x6))))))) : String},
   f1: {ModelFacts.mf.ent_fits(mi) == True{} : Bool}, f2: {ModelFacts.mf.ent_fits(lo) == True{} : Bool}, f3: {ModelFacts.mf.ent_fits(me) == True{} : Bool}, f4: {ModelFacts.mf.ent_fits(hi) == True{} : Bool}, f5: {ModelFacts.mf.ent_fits(xh) == True{} : Bool}, f6: {ModelFacts.mf.ent_fits(mx) == True{} : Bool},
@@ -537,7 +498,6 @@ def mfo.eff(+s: String, +x0: String, pre: {s == Wr.put_nat(2n, x0) : String}, d:
     case Wr.Bad{}:
       Unit{}
 
-# 3 a tier's multiplier: the rows, the model, the tier
 def mfo.pr.t(+s: String, +rows: List<&2, Fx.PRow>, +m: Nat, +x2: String,
   pre: {s == Wr.put_nat(3n, Wr.put_nat(List.length(&2, Fx.PRow, rows), ModelFacts.mf.items(rows, Wr.put_nat(m, x2)))) : String},
   fl: {LawsBase.wire_fits(List.length(&2, Fx.PRow, rows)) == True{} : Bool}, fr: {ModelFacts.mf.rows_fit(rows) == True{} : Bool}, fm: {LawsBase.wire_fits(m) == True{} : Bool},
@@ -572,7 +532,6 @@ def mfo.pr(+s: String, +x0: String, pre: {s == Wr.put_nat(3n, x0) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-# 4 the Bedrock reasoning fields: the shape, the entry, the level
 def mfo.rs.l(+s: String, +sh: Maybe<&2, Fx.Shape>, +e: Maybe<&2, Maybe<&2, Nat>>, +x2: String, pre: {s == Wr.put_nat(4n, ModelFacts.mf.shape(sh, ModelFacts.mf.ent(e, x2))) : String}, f: {ModelFacts.mf.ent_fits(e) == True{} : Bool}, d: Wr.Dec<Fx.ELv>, xd: mfo.ELv(x2, d)) -> mfo.Q(s, FMF.get_reasoning.l(sh, e, d)):
   match d:
     case Wr.Got{+l, +x3}:
@@ -595,7 +554,6 @@ def mfo.rs(+s: String, +x0: String, pre: {s == Wr.put_nat(4n, x0) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-# the request: its tag, then its fields
 def mfo.req.tag(+s: String, t: Nat, +x0: String, en: {s == Wr.put_nat(t, x0) : String}) -> mfo.Q(s, FMF.get_req.tag(t, x0)):
   match t:
     case 0n:
@@ -618,19 +576,12 @@ def mfo.req.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def mfo.req(+s: String) -> mfo.Q(s, FMF.get_req(s)):
   mfo.req.go(s, Wr.get_nat(s), {==})
-
-# The entry
-# ---------
 
 def mfo.G(s: String) -> Type:
   Sigma<&1, &1, FMF.Req, q => {s == ModelFacts.mf.spell(q) : String} & {ModelFacts.mf.fits(q) == True{} : Bool}>
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def mfo.fin(+s: String, +q: FMF.Req, r: String, pre: {s == mfo.spell(q, r) : String}, f: {ModelFacts.mf.fits(q) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FMF.run.end(Wr.end(r), q)) == False{} : Bool}) -> mfo.G(s):
   match r:
     case SNil{}:

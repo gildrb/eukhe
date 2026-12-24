@@ -13,19 +13,12 @@ use crate::settings::cvar::{
 };
 use crate::settings::{SettingsError, SettingsManager, SettingsScope};
 
-/// The cfg file of every subagent's profile (Global scope).
 const SUBAGENT_CFG: &str = "subagent.cfg";
-/// The name of the root session's agent (`agents/main.cfg`).
 const ROOT_AGENT: &str = "main";
 
-/// Which agent a session is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CvarAgent {
-  /// A top-level session: agent `main`, profile `agents/main.cfg`.
   Root,
-  /// A spawned subagent: the family its parent had at spawn (root first),
-  /// then its profile (`subagent.cfg`, then `agents/<name>.cfg` when it
-  /// has a name).
   Subagent {
     inherited: Vec<AgentLayer>,
     name: Option<String>,
@@ -33,8 +26,6 @@ pub enum CvarAgent {
 }
 
 impl CvarAgent {
-  /// The agent's name, the stem of its `agents/<name>.cfg`. A name that
-  /// is not one plain file name (a path, `.`, `..`) names no file.
   #[must_use]
   pub fn name(&self) -> Option<&str> {
     let name = match self {
@@ -46,7 +37,6 @@ impl CvarAgent {
     })
   }
 
-  /// The agent's profile files, relative to the agent dir, in order.
   #[must_use]
   pub fn profile_files(&self) -> Vec<String> {
     let mut files = match self {
@@ -59,7 +49,6 @@ impl CvarAgent {
     files
   }
 
-  /// The layers above this agent (the family it inherited).
   #[must_use]
   pub fn inherited(&self) -> &[AgentLayer] {
     match self {
@@ -69,15 +58,12 @@ impl CvarAgent {
   }
 }
 
-/// One alias of the agent: its name and its body as a command list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AliasEntry {
   pub name: String,
   pub body: String,
 }
 
-/// The agent's own state: its sets (the last of each cvar) and the aliases
-/// its commands defined.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentState {
   #[serde(default)]
@@ -87,8 +73,6 @@ pub struct AgentState {
 }
 
 impl AgentState {
-  /// The state of `sets` (each cvar's last set kept, in the order of
-  /// those sets) and `aliases`.
   #[must_use]
   pub fn new(sets: &Sets, aliases: &Aliases) -> Self {
     let mut kept: Vec<Set> = Vec::with_capacity(sets.0.len());
@@ -108,9 +92,6 @@ impl AgentState {
     }
   }
 
-  /// The aliases as a table, and an error for each body that does not
-  /// parse (a document edited by hand), which defines nothing. A body is
-  /// a rendered command list, which parses back to the same commands.
   #[must_use]
   pub fn alias_table(&self) -> (Aliases, Vec<SettingsError>) {
     let mut aliases = Aliases::default();
@@ -132,8 +113,6 @@ impl AgentState {
   }
 }
 
-/// `eukhe.cvar.agent`: the agent state of one conversation. A fork starts
-/// from the state as of its fork point.
 pub static AGENT_DOC: RewindableConversationDoc<AgentState> = {
   let Ok(token) = RewindableConversationDoc::define(
     DocDefinition {
@@ -150,18 +129,12 @@ pub static AGENT_DOC: RewindableConversationDoc<AgentState> = {
   token
 };
 
-/// The agent state of `conversation`; the empty state when it has none.
-///
 /// # Errors
-///
-/// Document read failures, or a value that does not decode.
 pub async fn read_agent_state(
   reader: &(impl DocumentReader + ?Sized),
   conversation: &Conversation,
   cx: &Context,
 ) -> SessionResult<AgentState> {
-  // An absent document reads as the empty object, which decodes to the
-  // initial state: both `AgentState` fields default.
   let value = reader
     .snapshot(&AGENT_DOC, conversation.id(), cx)
     .await?
@@ -169,11 +142,7 @@ pub async fn read_agent_state(
   Ok(from_json(&JsonValue::Object(value))?)
 }
 
-/// Commit `state` as the agent state of `conversation`, in its own commit.
-///
 /// # Errors
-///
-/// Encoding or commit failures.
 async fn write_agent_state(
   conversation: &Conversation,
   state: &AgentState,
@@ -195,28 +164,20 @@ async fn write_agent_state(
     .await
 }
 
-/// Where a cvar command line applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CvarLineScope {
-  /// This session's own sets and aliases (`/set`, `/toggle`, `/alias`).
   Session,
-  /// The global config.cfg (`/set --global`): `set` and `toggle` only.
   Global,
 }
 
-/// Why a cvar command line did not apply.
 #[derive(Debug, thiserror::Error)]
 pub enum CvarLineError {
-  /// A command was rejected (nothing of the line applied).
   #[error(transparent)]
   Cvar(CvarError),
-  /// A global line with a command other than `set` or `toggle`.
   #[error("`{command}` does not apply to the global config: only `set` and `toggle` do")]
   NotGlobal { command: String },
-  /// A subagent without a name has no `agents/<name>.cfg` to save to.
   #[error("this agent has no name: it has no agents/<name>.cfg to save to")]
   Unnamed,
-  /// The document commit or a cfg write failed.
   #[error("{0}")]
   Io(String),
 }
@@ -230,16 +191,7 @@ impl From<CvarWriteError> for CvarLineError {
   }
 }
 
-/// Run the command list `line` for `session` (the daemon's `cvar`):
-/// [`CvarLineScope::Session`] runs it into the session's own sets with
-/// its aliases (config.cfg's, its profile's, its own) and commits the new
-/// agent state on a change; [`CvarLineScope::Global`] writes each `set` /
-/// `toggle` to the global config.cfg. A line with a rejected command
-/// applies nothing. Answers the replicated values after the line.
-///
 /// # Errors
-///
-/// A line that does not parse, a rejected command, or a failed write.
 #[tracing::instrument(skip(session, cx))]
 pub async fn run_cvar_line(
   session: &EukheSession,
@@ -253,11 +205,7 @@ pub async fn run_cvar_line(
   Ok(manager.cvars().replicated())
 }
 
-/// Apply a switch whose declaration and value are already separate words.
-///
 /// # Errors
-///
-/// The setting was rejected or its write failed.
 #[tracing::instrument(skip(session, decl, value, cx), fields(id = decl.id))]
 pub async fn set_cvar(
   session: &EukheSession,
@@ -274,8 +222,6 @@ pub async fn set_cvar(
   Ok(())
 }
 
-/// Capture the immutable post-write settings under the commit gate. Only a
-/// client that asked for the replicated values needs to materialize them.
 async fn apply_commands(
   session: &EukheSession,
   commands: impl AsRef<[Command]> + Send + 'static,
@@ -295,8 +241,6 @@ async fn apply_commands(
           command: command.to_string(),
         });
       }
-      // Locked, fsync'd file writes and a full reload: off the
-      // async worker.
       let global = std::sync::Arc::clone(settings);
       tokio::task::spawn_blocking(move || global.run_global(commands.as_ref()))
         .await
@@ -319,13 +263,7 @@ async fn apply_commands(
   Ok(settings.manager())
 }
 
-/// Write the session's own sets of `persist` cvars to its
-/// `agents/<name>.cfg` (the daemon's `cvar_save`), replacing the lines of
-/// the same cvars.
-///
 /// # Errors
-///
-/// An unnamed subagent, or a failed write.
 #[tracing::instrument(skip(session))]
 pub async fn save_agent_cfg(session: &EukheSession) -> Result<(), CvarLineError> {
   let settings = &session.deps().settings;
@@ -341,12 +279,7 @@ pub async fn save_agent_cfg(session: &EukheSession) -> Result<(), CvarLineError>
   Ok(())
 }
 
-/// Re-read the agent state of the session's main conversation into its
-/// settings (after open and whenever the main conversation changes).
-///
 /// # Errors
-///
-/// The document cannot be read.
 pub(crate) async fn load_agent_state(session: &EukheSession, cx: &Context) -> SessionResult<()> {
   let _gate = session.cvar_gate().lock().await;
   let state = read_agent_state(session.harness(), &session.main(), cx).await?;

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW work_entry_open_refused
-
 import Base
 import ../../laws/work.bend as Work
 import ../../bend/ffi_work.bend as FW

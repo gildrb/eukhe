@@ -88,7 +88,6 @@ fn never_aborted_signal() -> AbortSignal {
   AbortController::new().signal()
 }
 
-/// Answers prompts from a queue and records events.
 struct ScriptedInteraction {
   answers: Mutex<VecDeque<String>>,
   events: Mutex<Vec<AuthEvent>>,
@@ -308,7 +307,6 @@ fn levels(provider: &str, id: &str) -> Vec<ModelThinkingLevel> {
 
 #[test]
 fn uses_models_dev_effort_levels_for_google_thinking_models() {
-  // Regression test for https://github.com/earendil-works/pi/issues/9455
   use ModelThinkingLevel::{High, Low, Medium, Minimal};
   for provider in ["google", "google-vertex"] {
     assert!(levels(provider, "gemini-3.6-flash").contains(&Minimal));
@@ -403,7 +401,6 @@ fn routes_proxied_tool_changes_through_verified_transports_only() {
     ("opencode", "gpt-5.6-terra"),
     ("github-copilot", "gpt-5.6-terra"),
   ] {
-    // Proxies pass `additional_tools` through to OpenAI but are not verified for tool search.
     let compat = compat_json(&models, provider, id);
     assert_eq!(compat["supportsAdditionalTools"], true, "{provider}/{id}");
     assert!(
@@ -411,7 +408,6 @@ fn routes_proxied_tool_changes_through_verified_transports_only() {
       "{provider}/{id}"
     );
   }
-  // Proxied Anthropic endpoints reject `tool_addition`/`tool_removal` blocks.
   for provider in ["opencode", "github-copilot"] {
     assert!(compat_json(&models, provider, "claude-opus-5")
       .get("supportsMidConvoToolChanges")
@@ -421,7 +417,6 @@ fn routes_proxied_tool_changes_through_verified_transports_only() {
     compat_json(&models, "anthropic", "claude-opus-5")["supportsMidConvoToolChanges"],
     true
   );
-  // Kimi-style tool-bearing system messages survive Moonshot and OpenCode but not Copilot.
   for provider in ["moonshotai", "moonshotai-cn", "opencode", "opencode-go"] {
     assert_eq!(
       compat_json(&models, provider, "kimi-k3")["supportsMidConvoToolAdditions"],
@@ -783,7 +778,6 @@ async fn resolves_vertex_via_adc_file_plus_project_and_location() {
     .expect("source")
     .contains("application default"));
 
-  // ADC without project/location is not configured
   let partial = models_with_env(&[("GOOGLE_CLOUD_PROJECT", "proj")], &[adc]);
   partial.set_provider(google_vertex_provider());
   assert_eq!(
@@ -794,7 +788,6 @@ async fn resolves_vertex_via_adc_file_plus_project_and_location() {
     None
   );
 
-  // explicit key wins over ADC
   let keyed = models_with_env(&[("GOOGLE_CLOUD_API_KEY", "vertex-key")], &[]);
   keyed.set_provider(google_vertex_provider());
   let result = keyed
@@ -1074,7 +1067,6 @@ async fn merges_provider_resolved_env_into_stream_options() {
     .unwrap_or_else(PoisonError::into_inner)
     .clone();
   assert_eq!(api_key.as_deref(), Some("request-key"));
-  // TS `toEqual` ignores key order; the merged env keeps provider keys first.
   let mut env: Vec<(String, String)> = env.expect("env").into_iter().collect();
   env.sort();
   assert_eq!(
@@ -1097,8 +1089,6 @@ fn headers(entries: &[(&str, &str)]) -> ProviderHeaders {
 type FetchedDeferred = Arc<Mutex<Option<(Model, DeferredFetchOptions)>>>;
 type CancelledDeferred = Arc<Mutex<Option<DeferredCancelOptions>>>;
 
-/// The provider of the deferred request-options test: records what its
-/// deferred fetch and cancel implementations receive.
 fn deferred_recording_provider(
   deferred_model: &Model,
   fetched: &FetchedDeferred,
@@ -1206,7 +1196,6 @@ async fn applies_resolved_request_options_to_deferred_fetch_and_cancellation() {
   assert_deferred_request_options(&fetched, &cancelled);
 }
 
-/// Checks the options the deferred fetch and cancel implementations received.
 fn assert_deferred_request_options(fetched: &FetchedDeferred, cancelled: &CancelledDeferred) {
   let (fetched_model, fetched_options) = fetched
     .lock()
@@ -1565,8 +1554,6 @@ async fn records_cancellation_and_returns_deferred_fetch_failures_in_band() {
     .contains("was cancelled"));
 }
 
-/// Every API id a built-in model names has a built-in registry entry (the
-/// Rust counterpart of each `src/api/*.lazy.ts` import resolving).
 #[test]
 fn every_builtin_model_api_has_a_registered_implementation() {
   for provider in builtin_providers() {

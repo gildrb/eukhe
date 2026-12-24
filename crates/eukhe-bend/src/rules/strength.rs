@@ -2,22 +2,16 @@ use super::verify::{write_slots, Actor, Label as VerifyLabel, Slot};
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 
-/// What the owner asks of a check (`St.Bar`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bar {
-  /// A judge or the intent check: no code to break for it.
   Exempt,
-  /// The owner waived the check's strength (`--strength 0`).
   Waived,
-  /// The check must catch at least `pct` percent of the breaks.
   Needs { pct: u64 },
 }
 
-/// What the verifier measured for a check (`St.Mark`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
   Unmeasured,
-  /// The breaks caught, run and planned on the state `at`.
   Measured {
     caught: u64,
     ran: u64,
@@ -26,27 +20,17 @@ pub enum Mark {
   },
 }
 
-/// One check: the owner's bar and the verifier's mark (`St.Gauge`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gauge {
   pub bar: Bar,
   pub mark: Mark,
 }
 
-/// The largest share the compiled core is asked, in percent. A check
-/// catches at most the breaks that ran, so no share above 100 is ever met:
-/// 101 decides as every one of them does.
 pub const SHARE_MAX: u64 = 101;
 
-/// The largest break count the compiled core is asked (12 digits; the
-/// verifier runs at most 24 breaks). The core compares the share times the
-/// breaks run with 100 times the breaks caught; `SHARE_MAX * COUNT_MAX`
-/// stays below the 2^48-1 its numbers hold.
 pub const COUNT_MAX: u64 = 999_999_999_999;
 
 impl Mark {
-  /// The mark as the compiled core reads it: the counts at most
-  /// [`COUNT_MAX`], the state at most `NAT_MAX`.
   #[must_use]
   pub fn bounded(self) -> Self {
     match self {
@@ -79,9 +63,6 @@ impl Mark {
 }
 
 impl Gauge {
-  /// The gauge as the compiled core reads it and [`record`] answers it:
-  /// the share at most [`SHARE_MAX`], the mark [`Mark::bounded`]. Every
-  /// decision on it is the decision on the gauge itself.
   #[must_use]
   pub fn bounded(self) -> Self {
     Gauge {
@@ -108,12 +89,10 @@ impl Gauge {
     let bar = match reader.tag_of(3, "a bar")? {
       0 => Bar::Exempt,
       1 => Bar::Waived,
-      // `tag_of` answers a tag below 3: this is 2.
       _ => Bar::Needs { pct: reader.nat()? },
     };
     let mark = match reader.tag_of(2, "a mark")? {
       0 => Mark::Unmeasured,
-      // `tag_of` answers a tag below 2: this is 1.
       _ => Mark::Measured {
         caught: reader.nat()?,
         ran: reader.nat()?,
@@ -131,28 +110,20 @@ pub(super) fn write_gauges(request: &mut Writer, gauges: &[Gauge]) {
   });
 }
 
-/// The strength of a check on a state (`St.Strength`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strength {
-  /// Shown to catch at least the owner's share of the breaks.
   Strong,
-  /// It caught less, or there was nothing to break.
   Weak,
-  /// Not measured on this state, or the measurement was cut short.
   Unshown,
-  /// Exempt or waived.
   Free,
 }
 
-/// The label of a result (`St.Label`): verify's four, and not certified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Label {
   Verified,
   Failed,
   Unverified,
-  /// Checks passed, unconfined; done certified.
   Passed,
-  /// Every check confirmed, but not shown to catch broken code.
   Uncertified,
 }
 
@@ -171,22 +142,13 @@ impl Label {
   }
 }
 
-/// The verifier's step after verify ended a claim (`St.Step`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-  /// Break the code and run the check at `index` on the broken copies.
   Measure { index: u64 },
-  /// End the claim with this label.
   End(Label),
 }
 
-/// The verifier's step after verify ended a claim with `ended` on the
-/// state `now`: measure the next gauged check with no mark on `now`, or
-/// end the claim with the label.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Error> {
   let mut request = Writer::new();
   request.tag(0).tag(ended.tag()).nat(now.min(NAT_MAX));
@@ -196,17 +158,12 @@ pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Er
       0 => Step::Measure {
         index: reader.nat()?,
       },
-      // `tag_of` answers a tag below 2: this is 1.
       _ => Step::End(Label::read(reader)?),
     })
   })
 }
 
-/// The label of a result whose verify label is `label` on the state `now`.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn label(label: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Label, Error> {
   let mut request = Writer::new();
   request.tag(1).tag(label.tag()).nat(now.min(NAT_MAX));
@@ -214,13 +171,7 @@ pub fn label(label: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Label, Er
   Entry::Strength.query(&mut request, Label::read)
 }
 
-/// The exit code of a headless run whose own code is `base`: verify's, and
-/// 3 instead of 0 when every check (one or more) is confirmed on `now`
-/// but done is not certified.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn exit(base: u64, now: u64, slots: &[Slot], gauges: &[Gauge]) -> Result<u64, Error> {
   let mut request = Writer::new();
   request.tag(2).nat(base.min(NAT_MAX)).nat(now.min(NAT_MAX));
@@ -229,12 +180,7 @@ pub fn exit(base: u64, now: u64, slots: &[Slot], gauges: &[Gauge]) -> Result<u64
   Entry::Strength.query(&mut request, crate::wire::read_nat)
 }
 
-/// Record `mark` for check `index` as `who`: whether it is admitted (only
-/// the verifier, only for a check that exists), and the gauges after it.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn record(
   who: Actor,
   index: u64,
@@ -252,11 +198,7 @@ pub fn record(
   })
 }
 
-/// The strength of `gauge` on the state `now`.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn strength(now: u64, gauge: Gauge) -> Result<Strength, Error> {
   let mut request = Writer::new();
   request.tag(4).nat(now.min(NAT_MAX));
@@ -300,8 +242,6 @@ mod tests {
     mark: Mark::Unmeasured,
   };
 
-  /// A passed claim measures its gauged checks through the compiled core,
-  /// then ends certified only when they caught their share of the breaks.
   #[test]
   fn a_passed_claim_is_done_only_when_its_checks_caught_the_breaks() {
     let open = [JUDGE, needs(Mark::Unmeasured)];
@@ -309,7 +249,6 @@ mod tests {
       settle(VerifyLabel::Passed, 7, &open).expect("settle"),
       Step::Measure { index: 1 }
     );
-    // The worker records nothing.
     assert_eq!(
       record(Actor::Worker, 1, measured(24, 24, 7), &open).expect("record"),
       (false, open.to_vec())
@@ -354,8 +293,6 @@ mod tests {
     );
   }
 
-  /// A run whose checks passed without being shown to catch broken code
-  /// exits 3; certified it keeps its code; a failure keeps its own.
   #[test]
   fn an_uncertified_run_exits_three() {
     let confirmed = [Slot::Judged {
@@ -373,9 +310,6 @@ mod tests {
     );
   }
 
-  /// The largest numbers a gauge holds are answered (the core never
-  /// stops past its 48-bit numbers) with the decisions they make: a
-  /// share above 100 is never met, every break caught meets 100.
   #[test]
   fn the_largest_numbers_are_answered_with_their_decisions() {
     let all = measured(u64::MAX, u64::MAX, u64::MAX);

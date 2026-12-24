@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_exact
-#
-# PROOF of LAW path_policy_ffi_exact: the decoder reads only spelled
-# requests that fit, the rest after them untouched (pe.dec); an answer
-# that is not the error form read a request with nothing after it.
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/wire.bend as Wr

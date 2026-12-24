@@ -21,19 +21,12 @@ impl SessionManager {
     manager
   }
 
-  /// Create an in-memory manager rooted at `cwd`.
   #[must_use]
   pub fn in_memory(cwd: &Path) -> Self {
     Self::new_with(cwd.to_path_buf())
   }
 
-  /// Open only the compacted active window off the async executor. Use
-  /// `active_context` until `ensure_full_history` completes before accessing
-  /// historical entries, navigation, or exporting.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the windowed session store cannot be opened.
   #[cfg(test)]
   pub async fn open_windowed(cwd: &Path, session_file: &Path) -> anyhow::Result<Self> {
     let cwd = cwd.to_owned();
@@ -55,14 +48,6 @@ impl SessionManager {
     .await?
   }
 
-  /// Adopt a verified read-only window: the walk's parsed trees move in
-  /// (no `to_vec` clone), and the raw JSONL lines drop here — the file
-  /// itself is the raw copy, and a second resident typed copy plus the
-  /// raw lines measured ~29.5MiB of wire-equivalent duplication on the
-  /// 10MiB canonical fixture (worker-rss census, 2026-09-26). The window
-  /// stays attached for its snapshot/settings/metadata state;
-  /// `active_context` walks `file_entries` with the window's settings
-  /// overlay, so the served context is unchanged.
   pub fn adopt_window(&mut self, mut window: super::window::WindowedSessionStore) {
     let (entries, _raw_entries) = window.take_retained();
     self.file_entries = entries;
@@ -71,18 +56,10 @@ impl SessionManager {
     self.window = Some(window);
   }
 
-  /// Whether this manager may serve its retained rows as the historical
-  /// snapshot. Only a caller holding this session's runtime lease may
-  /// raise it (no other writer can extend the file), and every other
-  /// manager keeps the unleased default that re-reads the file.
   pub fn set_append_ownership(&mut self, ownership: super::window::AppendOwnership) {
     self.append_ownership = ownership;
   }
 
-  /// Load a legacy session file into memory (read-only). An empty or
-  /// headerless file starts a fresh in-memory session at that path; a
-  /// missing file does the same. Version migration and the forked
-  /// header's RLM-depth resolution apply to the in-memory entries only.
   pub fn set_session_file(
     &mut self,
     session_file: PathBuf,
@@ -108,8 +85,6 @@ impl SessionManager {
     self.session_file = Some(session_file);
   }
 
-  /// Start a new in-memory session: a fresh header (the requested id, or
-  /// a minted one) and an empty entry chain.
   pub fn new_session(&mut self, options: &NewSessionOptions) {
     self.session_id = options.id.clone().unwrap_or_else(create_session_id);
     let rlm_depth = options.rlm_depth.unwrap_or_else(|| {

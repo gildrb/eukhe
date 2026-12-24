@@ -110,8 +110,6 @@ async fn queues_a_display_only_write_behind_a_queued_reset_so_it_lands_after_the
   harness.close(context()).await.unwrap();
 }
 
-/// An aborted run leaves its conversation idle with the input queued behind
-/// it; a display-only write lands at once and places nothing.
 #[tokio::test]
 async fn a_display_only_write_after_an_aborted_run_leaves_the_queued_items_queued() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());

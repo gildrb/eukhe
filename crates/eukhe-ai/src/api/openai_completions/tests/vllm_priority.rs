@@ -4,8 +4,6 @@ use super::support::{capture_payload, context, model};
 use crate::api::openai_completions::OpenAICompletionsOptions;
 use crate::types::{JsonValue, Model};
 
-/// `getModel("openai", "gpt-4o-mini")` without its `compat`, as an
-/// `openai-completions` model, with `overrides` on top.
 fn create_model(overrides: &JsonValue) -> Model {
   let catalog = crate::providers::openai_models::OPENAI_MODELS
     .get("gpt-4o-mini")

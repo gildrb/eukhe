@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cron_entry_malformed_exact
-# The entry reads every input as the laws' reader does (LCe.cre.ask); where
-# that reader finds no whole request, the entry answers its error form.
-
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/ffi_cron.bend as FC

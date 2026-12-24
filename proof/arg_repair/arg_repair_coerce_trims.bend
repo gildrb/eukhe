@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW arg_repair_coerce_trims
-#
-# PROOF: a typed argument's string is read through `str::trim` of its text
-# alone (the boolean and the integer readings; the others read no text);
-# `str::trim` of White_Space, a bare text, White_Space is the bare text,
-# as is `str::trim` of the bare text (AC.ac.trim, AC.ac.trim_self).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair/coerce.bend as ArgRepairCoerce

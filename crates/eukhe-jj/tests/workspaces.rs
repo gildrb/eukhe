@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 
 use eukhe_jj as jj;
 
-/// A plain directory `repo` under a temp root, with one tracked file, one
-/// untracked non-ignored file and one ignored build output.
 fn repo() -> (tempfile::TempDir, PathBuf) {
   let tmp = tempfile::tempdir().unwrap();
   let root = tmp.path().join("repo");
@@ -32,8 +30,6 @@ async fn add_creates_a_checkout_of_the_current_state() {
   let added = jj::add(&root, "agent", None).await.unwrap();
   assert_eq!(added.name, "agent");
   assert_eq!(added.path, tmp.path().join("repo-agent"));
-  // The checkout carries the tracked and the untracked non-ignored files; the
-  // ignored build output stays out.
   assert_eq!(
     fs::read_to_string(added.path.join("a.txt")).unwrap(),
     "base"
@@ -50,7 +46,6 @@ async fn add_creates_a_checkout_of_the_current_state() {
   assert_eq!(agent.path.as_deref(), Some(added.path.as_path()));
   assert!(!agent.current);
   assert!(listed.iter().any(|e| e.name == "default" && e.current));
-  // A taken name and a non-empty destination are refused.
   assert!(jj::add(&root, "agent", None).await.is_err());
   let occupied = tmp.path().join("occupied");
   write(&occupied, "x.txt", "x");
@@ -101,7 +96,6 @@ async fn status_snapshots_and_merge_keeps_conflicts_non_blocking() {
   assert_eq!(merged.source, "agent");
   assert_eq!(merged.conflicts, vec![PathBuf::from("a.txt")]);
   assert!(merged.changes.contains(&PathBuf::from("b.txt")));
-  // The conflict did not block: the file carries both sides.
   let text = fs::read_to_string(root.join("a.txt")).unwrap();
   assert!(text.contains("ours") && text.contains("theirs"), "{text}");
   assert_eq!(
@@ -112,7 +106,6 @@ async fn status_snapshots_and_merge_keeps_conflicts_non_blocking() {
     fs::read_to_string(root.join("parent-only.txt")).unwrap(),
     "p"
   );
-  // The snapshot keeps the conflict and reports it.
   assert_eq!(
     jj::status(&root).await.unwrap().conflicts,
     vec![PathBuf::from("a.txt")]
@@ -148,11 +141,8 @@ async fn undo_restores_the_previous_operation_and_working_copies() {
 async fn add_refuses_a_destination_inside_a_recorded_workspace() {
   let (tmp, root) = repo();
   let added = jj::add(&root, "agent", None).await.unwrap();
-  // A checkout inside another workspace would be tracked by that workspace.
   let nested = added.path.join("nested");
   assert!(jj::add(&root, "other", Some(&nested)).await.is_err());
-  // Even after its directory disappears, the recorded root still holds the
-  // name: reusing it would let two workspaces map to one path.
   fs::remove_dir_all(&added.path).unwrap();
   assert!(jj::add(&root, "other", Some(&added.path)).await.is_err());
   assert!(jj::remove(&root, "agent").await.is_ok());
@@ -170,13 +160,11 @@ async fn init_and_track_all_import_ignored_files_and_add_a_child_workspace() {
   write(&seed, "secret.txt", "kept");
   write(&seed, "target/out", "built");
   jj::init(&seed).await.unwrap();
-  // A second init of the same root is refused.
   assert!(jj::init(&seed).await.is_err());
   jj::track_all(&seed).await.unwrap();
   let child = tmp.path().join("child");
   let added = jj::add(&seed, "child", Some(&child)).await.unwrap();
   assert_eq!(added.path, child);
-  // The checkout holds every seeded file, the ignored ones included.
   assert_eq!(
     fs::read_to_string(child.join("secret.txt")).unwrap(),
     "kept"
@@ -187,8 +175,6 @@ async fn init_and_track_all_import_ignored_files_and_add_a_child_workspace() {
     jj::status(&child).await.unwrap().changes,
     Vec::<PathBuf>::new()
   );
-  // An edit to a tracked-when-ignored file is a change; a new ignored file
-  // stays untracked and out of the changes.
   write(&child, "secret.txt", "changed");
   write(&child, "target/new", "output");
   write(&child, "b.txt", "new");
@@ -196,7 +182,6 @@ async fn init_and_track_all_import_ignored_files_and_add_a_child_workspace() {
     jj::status(&child).await.unwrap().changes,
     vec![PathBuf::from("b.txt"), PathBuf::from("secret.txt")]
   );
-  // The seed workspace keeps its files: the checkout is a copy.
   assert_eq!(fs::read_to_string(seed.join("a.txt")).unwrap(), "a0");
   assert_eq!(fs::read_to_string(seed.join("secret.txt")).unwrap(), "kept");
 }
@@ -223,7 +208,6 @@ async fn undo_after_add_forgets_and_deletes_the_checkout() {
   assert_eq!(undone.removed, ["agent"]);
   assert_eq!(names(&jj::list(&root).await.unwrap()), ["default"]);
   assert!(!added.path.exists());
-  // The name and the directory are free again.
   let again = jj::add(&root, "agent", None).await.unwrap();
   assert_eq!(again.path, added.path);
   assert_eq!(
@@ -246,7 +230,6 @@ async fn undo_keeps_unsnapshotted_edits_in_another_workspace() {
   assert_eq!(undone.workspaces, ["default"]);
   assert_eq!(undone.kept, ["agent"]);
   assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "base");
-  // The other workspace's unsaved edit is still there and snapshots cleanly.
   assert_eq!(
     fs::read_to_string(added.path.join("a.txt")).unwrap(),
     "agent-unsaved"

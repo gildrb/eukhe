@@ -1,15 +1,9 @@
-# eukhe: the proof of LAW infer_guard_steps
-# Induction on the stream, generalized over the chunks read: a chunk cuts
-# exactly when the counters fire (LAGuard.gb.fires), at the same count;
-# else both go on with it newest first.
-
 import Base
 import ../../bend/infer.bend as If
 import ../../bend/infer_guard.bend as M
 import ../../laws/infer_guard.bend as InferGuard
 import ./base.bend as LAGuard
 
-# a cut ends the drive, whatever chunks are left
 def gst.cut(rest: List<&2, Nat>, -at: Nat, -p: Nat) -> {InferGuard.drive(rest, M.Cuts{at, p}) == If.CutAt{at} : If.Cut}:
   match rest:
     case Nil{}:

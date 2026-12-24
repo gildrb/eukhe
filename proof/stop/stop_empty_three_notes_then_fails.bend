@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_empty_three_notes_then_fails
-#
-# PROOF: every note that is no empty note counts no empty note: the first empty reply gets note 1; the rows 1 to 3 compute.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/run/state.bend as RnState

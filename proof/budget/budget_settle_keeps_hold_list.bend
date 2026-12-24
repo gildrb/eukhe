@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW budget_settle_keeps_hold_list
-#
-# PROOF: the holds are xs, the hold under the id, ys, so the id is held
-# (bkl.has_mid) and the settlement leaves the code's others of them
-# (BS.bs.open). The others drop exactly the holds under the id: none in
-# xs (before) or ys (after), the one between them, so xs then ys stay
-# (bkl.others_mid, induction on xs; bkl.others_none, induction on ys).
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B
@@ -33,7 +25,6 @@ def bkl.or_false_r(b: Bool, -c: Bool, e: {Bool.or(b, c) == False{} : Bool}) -> {
     case False{}:
       e
 
-# the holds xs, the hold under the id, ys hold the id
 def bkl.has_mid(+id: Nat, +x: B.Amt, xs: List<&2, B.Hold>, +ys: List<&2, B.Hold>) -> {S.has(id, List.append(&2, B.Hold, xs, B.Hold{id, x} <> ys)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -53,7 +44,6 @@ def bkl.keep_none(same: Bool, -id: Nat, -i: Nat, -y: B.Amt, -r: List<&2, B.Hold>
       %Equal.sym(List<&2, B.Hold>, r, t, ih) : {B.Hold{i, y} <> _ == B.Hold{i, y} <> t : List<&2, B.Hold>}
       {==}
 
-# holds that do not hold the id are all the others of the id
 def bkl.others_none(+id: Nat, hs: List<&2, B.Hold>, +e: {S.has(id, hs) == False{} : Bool}) -> {B.others(id, hs) == hs : List<&2, B.Hold>}:
   match hs:
     case Nil{}:
@@ -63,7 +53,6 @@ def bkl.others_none(+id: Nat, hs: List<&2, B.Hold>, +e: {S.has(id, hs) == False{
         case B.Hold{+i, +y}:
           bkl.keep_none(Nat.is_eq(i, id), id, i, y, B.others(id, t), t, t, e, bkl.others_none(id, t, bkl.or_false_r(Nat.is_eq(i, id), S.has(id, t), e)))
 
-# the others of the id in xs, the hold under the id, ys are xs then ys
 def bkl.others_mid(+id: Nat, +x: B.Amt, xs: List<&2, B.Hold>, +ys: List<&2, B.Hold>, +before: {S.has(id, xs) == False{} : Bool}, after: {S.has(id, ys) == False{} : Bool}) -> {B.others(id, List.append(&2, B.Hold, xs, B.Hold{id, x} <> ys)) == List.append(&2, B.Hold, xs, ys) : List<&2, B.Hold>}:
   match xs:
     case Nil{}:

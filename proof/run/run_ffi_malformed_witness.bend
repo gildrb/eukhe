@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_ffi_malformed_witness
-
 import Base
 import ../../laws/run/entry.bend as Run
 

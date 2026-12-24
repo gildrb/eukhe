@@ -1,6 +1,3 @@
-# eukhe: lemmas of the refine_plan entry proofs: a decoded value is
-# spelled and fits: the options, rows, window, walk and requests
-
 import Base
 import ../../../bend/refine_plan.bend as Rp
 import ../../../bend/ffi_refine_plan.bend as FRp
@@ -390,7 +387,6 @@ def rpx.req(+s: String) -> rpx.req.P(s, FRp.get_req(s)):
 def rpx.T(s: String) -> Type:
   Sigma<&1, &1, FRp.Req, q => {s == E.rp_w_req(q, "") : String} & {E.rp_fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def rpx.top(-s: String, d: Wr.Dec<FRp.Req>, rp: rpx.req.P(s, d), ok: {LawsBase.wire_opens_err(FRp.ffi.got(d)) == False{} : Bool}) -> rpx.T(s):
   match d:
     case Wr.Got{+q, rest}:

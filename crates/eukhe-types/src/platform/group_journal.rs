@@ -9,19 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use super::process::process_start_id;
 
-/// One journal line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
-  /// The group id: the pid of its leader, the spawned command.
   pgid: u32,
-  /// The leader's start identity when the group was recorded running.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   start_id: Option<String>,
   running: bool,
 }
 
-/// This process's open journal and the count of groups it records running.
 struct Journal {
   file: File,
   running: usize,
@@ -29,12 +25,7 @@ struct Journal {
 
 static JOURNAL: OnceLock<Mutex<Journal>> = OnceLock::new();
 
-/// Open `path` as this process's group journal (a session worker, once at
-/// startup). Until it is open, [`RunningGroup::record`] records nothing.
-///
 /// # Errors
-///
-/// The file does not open, or this process already opened its journal.
 pub fn open(path: &Path) -> std::io::Result<()> {
   let file = OpenOptions::new()
     .create(true)
@@ -46,7 +37,6 @@ pub fn open(path: &Path) -> std::io::Result<()> {
     .map_err(|_| std::io::Error::other("the process group journal is already open"))
 }
 
-/// Append `record`; a failed write loses only this group's protection.
 fn append(file: &mut File, record: &Record) {
   let mut line = serde_json::to_vec(record).expect("a journal record serializes");
   line.push(b'\n');
@@ -55,19 +45,14 @@ fn append(file: &mut File, record: &Record) {
   }
 }
 
-/// A process group recorded running in the journal until the guard drops.
 #[must_use = "the group is recorded only while the guard lives"]
 pub struct RunningGroup(Option<u32>);
 
 impl RunningGroup {
-  /// Record the group `pgid` leads (a child spawned into a group of its
-  /// own: its pid) running. A process with no open journal records
-  /// nothing.
   pub fn record(pgid: u32) -> Self {
     let Some(journal) = JOURNAL.get() else {
       return Self(None);
     };
-    // The identity read may spawn `ps` (macOS): outside the lock.
     let record = Record {
       pgid,
       start_id: process_start_id(pgid),
@@ -97,21 +82,12 @@ impl Drop for RunningGroup {
         },
       );
     } else if let Err(error) = journal.file.set_len(0) {
-      // Nothing runs: the journal starts over (appends follow the
-      // new end).
       tracing::warn!(%error, "the process group journal did not empty");
     }
   }
 }
 
-/// Kill the groups the journal at `path` records running (a dead worker's)
-/// with SIGKILL, then delete it. A group whose leader no longer has its
-/// recorded start identity is left alone. Answers the groups signaled, in
-/// order. A missing journal records nothing.
-///
 /// # Errors
-///
-/// The journal exists but does not read or delete.
 pub fn reap(path: &Path) -> std::io::Result<Vec<u32>> {
   let contents = match std::fs::read_to_string(path) {
     Ok(contents) => contents,
@@ -119,7 +95,6 @@ pub fn reap(path: &Path) -> std::io::Result<Vec<u32>> {
     Err(error) => return Err(error),
   };
   let mut latest: HashMap<u32, Record> = HashMap::new();
-  // A kill can cut only the last line short: an unreadable line is skipped.
   for record in contents
     .lines()
     .filter_map(|line| serde_json::from_str::<Record>(line).ok())
@@ -134,7 +109,6 @@ pub fn reap(path: &Path) -> std::io::Result<Vec<u32>> {
       None => true,
     })
     .filter_map(|record| {
-      // Group 0 is the caller's own and 1 is init's: never a command's.
       let group = i32::try_from(record.pgid).ok().filter(|group| *group > 1)?;
       nix::sys::signal::killpg(
         nix::unistd::Pid::from_raw(group),
@@ -157,7 +131,6 @@ mod tests {
   use super::*;
   use std::os::unix::process::ExitStatusExt as _;
 
-  /// A child in a group of its own that runs until killed.
   fn group_leader() -> std::process::Child {
     use std::os::unix::process::CommandExt as _;
     std::process::Command::new("sleep")
@@ -171,8 +144,6 @@ mod tests {
     format!("{}\n", serde_json::to_string(record).unwrap())
   }
 
-  /// The reap kills the groups whose latest line is running with the
-  /// leader's identity, and only those, then deletes the journal.
   #[test]
   fn the_reap_kills_the_groups_recorded_running() {
     let dir = tempfile::tempdir().unwrap();
@@ -208,7 +179,6 @@ mod tests {
     .iter()
     .map(line)
     .collect::<String>();
-    // The torn last line of a killed writer.
     std::fs::write(&path, format!("{journal}{{\"pgid\":")).unwrap();
 
     assert_eq!(reap(&path).unwrap(), vec![running_pid]);

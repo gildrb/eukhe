@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW peer_own_accepted
-
 import Base
 import ../../bend/fsmode.bend as Fs
 import ../../laws/fsmode.bend as Fsmode
-
-# Numbers
-# -------
 
 def pf.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:

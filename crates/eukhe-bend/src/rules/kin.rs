@@ -1,67 +1,45 @@
 use crate::wire::Writer;
 use crate::Entry;
 
-/// An edge of the agent tree: `parent` spawned `child`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Edge<'a> {
-  /// The spawned agent.
   pub child: &'a str,
-  /// The agent that spawned it.
   pub parent: &'a str,
 }
 
-/// A message to admit: who sends it, to whom, in which tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Message<'a> {
-  /// The sending agent.
   pub sender: &'a str,
-  /// The agent the message is for.
   pub target: &'a str,
-  /// Every edge of the tree the sender knows.
   pub edges: &'a [Edge<'a>],
 }
 
-/// What the target is, seen from the sender.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Relation {
-  /// The target spawned the sender.
   Parent,
-  /// The sender spawned the target.
   Child,
 }
 
-/// The decision on a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Admission {
-  /// The message may go: the target is the sender's parent or child.
   Admit(Relation),
-  /// The message may not go; the text says why (the error the sender sees).
   Refuse(String),
 }
 
-/// The target's state when an admitted message reaches it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetState {
-  /// It is running a turn.
   Busy,
-  /// It is live and waiting for input.
   Idle,
-  /// It is parked: no worker runs it.
   Parked,
 }
 
-/// How an admitted message reaches the target's inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landing {
-  /// Queued; the target reads it after its turn.
   Queue,
-  /// Delivered now.
   Deliver,
-  /// The target is woken, then the message is delivered.
   WakeThenDeliver,
 }
 
-/// The decision on `message`, from the compiled core.
 #[must_use]
 pub fn admit(message: &Message<'_>) -> Admission {
   let mut request = Writer::new();
@@ -86,8 +64,6 @@ pub fn admit(message: &Message<'_>) -> Admission {
   })
 }
 
-/// How an admitted message reaches a target in `state`, from the compiled
-/// core.
 #[must_use]
 pub fn land(state: TargetState) -> Landing {
   let code = state as u32;
@@ -103,10 +79,6 @@ pub fn land(state: TargetState) -> Landing {
 mod tests {
   use super::*;
 
-  /// The decisions come from the compiled core, in the tree root -> a,
-  /// root -> b, a -> c and a second tree y -> x: a child reaches its
-  /// parent, a parent its child; a sibling, a grandparent, the agent
-  /// itself and an agent of the other tree are refused.
   #[test]
   fn the_core_decides_who_may_message_whom() {
     let edge = |child, parent| Edge { child, parent };
@@ -145,8 +117,6 @@ mod tests {
     );
   }
 
-  /// Every state lands the message in the inbox, from the compiled core:
-  /// busy queues, idle delivers, parked wakes then delivers.
   #[test]
   fn the_core_lands_a_message_in_every_state() {
     assert_eq!(

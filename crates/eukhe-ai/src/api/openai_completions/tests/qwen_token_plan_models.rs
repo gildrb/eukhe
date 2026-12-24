@@ -97,7 +97,6 @@ fn find_model(provider: &str, model_id: &str) -> Model {
     .unwrap_or_else(|| panic!("Missing model: {provider}/{model_id}"))
 }
 
-/// The TS fake's single chunk: `finish_reason: "stop"` with usage.
 fn fake_chunks() -> Vec<JsonValue> {
   vec![json!({
       "choices": [{ "delta": {}, "finish_reason": "stop" }],
@@ -110,8 +109,6 @@ fn fake_chunks() -> Vec<JsonValue> {
   })]
 }
 
-/// `streamSimple(model, { messages: [user "Hi"] }, { apiKey: "test",
-/// reasoning, onPayload })`; returns the payload.
 async fn simple_payload(model: &Model, reasoning: ThinkingLevel) -> JsonValue {
   let (fetch, _requests) = sse_fetch(fake_chunks());
   let (hook, seen) = payload_recorder();
@@ -157,9 +154,6 @@ async fn sends_qwen_thinking_fields() {
   }
 }
 
-/// The `qwen` dialect's level is the `enable_thinking` toggle alone: no
-/// `reasoning_effort` rides along, even where the model takes one
-/// elsewhere (the reference's Alibaba token plan on the same endpoint).
 #[tokio::test]
 async fn sends_no_qwen_reasoning_effort() {
   for (provider, model_id) in qwen_reasoning_effort_model_cases() {

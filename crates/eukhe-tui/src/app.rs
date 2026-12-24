@@ -12,13 +12,8 @@ use std::time::Duration;
 
 pub struct AppOptions {
   pub theme: Theme,
-  /// Replay delay per entry while streaming history (ms). 0 = instant load.
   pub replay_delay_ms: u64,
-  /// Auto-exit after this many ms of runtime (headless verification).
   pub auto_exit_ms: Option<u64>,
-  /// Panic after the first paint (the exit-restore verifier's panic-path
-  /// driver: a real unwind on the live surface must still leave the
-  /// terminal whole).
   pub panic_after_frame: bool,
 }
 
@@ -36,18 +31,7 @@ impl Default for AppOptions {
   }
 }
 
-/// Run the view against a session stream until the stream ends and the user
-/// exits. `on_submit` receives editor submissions (unused in replay mode).
-///
-/// Every error return funnels through the one exit restore: an early `?`
-/// after the mount (a stream read, a draw failure) must not hand the shell
-/// a terminal still in TUI state.
-///
 /// # Errors
-///
-/// Returns `Err` when the surface fails to mount or the replay loop fails
-/// (raw-mode enable, a stream read, or a draw); the exit restore runs
-/// first, so the shell never keeps a TUI-state terminal.
 pub fn run_app(
   stream: Box<dyn SessionStream>,
   options: &AppOptions,
@@ -67,14 +51,10 @@ fn run_app_surface(
   options: &AppOptions,
   mut on_submit: Box<dyn FnMut(&str) + Send>,
 ) -> Result<()> {
-  // The TS theme emits raw ANSI color codes regardless of NO_COLOR; match
-  // that so the same terminal renders the same frames either way.
   crossterm::style::force_color_output(true);
   let _surface_restore = crate::exit_restore::SurfaceRestore::armed();
   terminal::enable_raw_mode()?;
   eukhe_types::platform::terminal::restart_output();
-  // The replay surface owns the same enhanced-key modes as the session
-  // (TS `ProcessTerminal.start`): bracketed pastes arrive as one chunk.
   crate::enhanced_keys::enable(&mut std::io::stdout())?;
   let (width, height) = terminal::size()?;
   let mut term = InlineTerminal::new(width, height);
@@ -86,7 +66,6 @@ fn run_app_surface(
   let mut stream_ended = false;
 
   loop {
-    // Drain stream events.
     if !stream_ended {
       match stream.poll()? {
         SessionEvent::Item(item) => {
@@ -107,14 +86,11 @@ fn run_app_surface(
     view.set_terminal_rows(h);
     draw(&mut term, &mut view)?;
     let _shown = show_rejection(&mut view);
-    // The verifier's panic driver: the unwind must cross the live
-    // surface's unwind guard, not the already-restored exit.
     assert!(
       !options.panic_after_frame,
       "eukhe-tui-replay: --panic-exit reached"
     );
 
-    // Input.
     let timeout = Duration::from_millis(if stream_ended { 50 } else { 5 });
     if crossterm::event::poll(timeout)? {
       match crossterm::event::read()? {
@@ -124,8 +100,6 @@ fn run_app_surface(
         Event::Paste(text) => {
           view.editor.handle_paste(&text);
         }
-        // A resize keeps the scrollback: the inline terminal
-        // redraws only its live area at the new width.
         Event::Resize(..) => view.note_resize(),
         Event::FocusGained | Event::FocusLost | Event::Mouse(_) => {}
       }
@@ -160,8 +134,6 @@ fn handle_key(
   running: &mut bool,
   on_submit: &mut dyn FnMut(&str),
 ) {
-  // App-level bindings (coding-agent keybindings.ts):
-  // ctrl+c exits the app shell in replay mode; escape cancels autocomplete.
   if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
     if view.editor.is_showing_autocomplete() {
       view.editor.cancel_autocomplete();
@@ -179,8 +151,6 @@ fn handle_key(
     return;
   }
   if key.code == KeyCode::Char('o') && key.modifiers.contains(KeyModifiers::CONTROL) {
-    // Ctrl+O cycles conversation detail (TS `app.tools.expand`):
-    // overview -> details -> all -> overview.
     view.cycle_detail();
     return;
   }
@@ -198,8 +168,6 @@ pub fn dispatch_events(editor: &mut Editor, on_submit: &mut dyn FnMut(&str)) {
         editor.add_to_history(&text);
         on_submit(&text);
       }
-      // This minimal harness owns no terminal clipboard channel;
-      // the full session UI (session_ui.rs) performs the copy.
       EditorEvent::Changed(_)
       | EditorEvent::AutocompleteToggled(_)
       | EditorEvent::ClipboardWrite(_) => {}
@@ -207,10 +175,6 @@ pub fn dispatch_events(editor: &mut Editor, on_submit: &mut dyn FnMut(&str)) {
   }
 }
 
-/// Write one composed frame through the inline terminal: the terminal's
-/// size and the view's cursor visibility sync first, then the frame's
-/// history rows and live area. Both surfaces paint through here, so the
-/// order (size, cursor, paint) is stated once.
 fn paint_frame(
   term: &mut InlineTerminal,
   view: &AgentView,
@@ -235,13 +199,6 @@ fn paint_frame(
   Ok(())
 }
 
-/// Paint one chat frame through the inline terminal. No frame clears the
-/// screen or the scrollback: a width change redraws only the live area,
-/// and a new transcript starts below a separator row.
-/// The hardware cursor moves to the editor caret every frame (IME
-/// candidate windows anchor there) and shows only under
-/// `showHardwareCursor`. A frame the off-screen check rejects is not
-/// written; the rejection waits in `inline_term::take_rejection`.
 pub(crate) fn draw(term: &mut InlineTerminal, view: &mut AgentView) -> Result<()> {
   let (width, height) = terminal::size()?;
   let frame = view.compose(usize::from(width), usize::from(height));
@@ -256,9 +213,6 @@ pub(crate) fn draw(term: &mut InlineTerminal, view: &mut AgentView) -> Result<()
   )
 }
 
-/// Take the frame the off-screen check last rejected (any surface; the
-/// writer already logged it) and show it to the user as a toast.
-/// Returns whether there was one.
 pub(crate) fn show_rejection(view: &mut AgentView) -> bool {
   let Some(rejection) = crate::inline_term::take_rejection() else {
     return false;
@@ -269,20 +223,12 @@ pub(crate) fn show_rejection(view: &mut AgentView) -> bool {
   true
 }
 
-/// How much of the screen a fullscreen frame rewrites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Paint {
-  /// Only the rows that changed.
   Changed,
-  /// Clear the screen and paint every row (the screen was just
-  /// entered).
   Full,
 }
 
-/// Paint one fullscreen chat frame (exactly the terminal's height) into
-/// the alternate screen. A full paint or a frame that does not continue
-/// the last one (a resize, a changed shape, a new transcript) clears the
-/// screen and paints every row; the alternate screen has no scrollback.
 pub(crate) fn draw_fullscreen(
   term: &mut InlineTerminal,
   view: &mut AgentView,
@@ -298,8 +244,6 @@ pub(crate) fn draw_fullscreen(
   paint_frame(term, view, width, height, &[], &frame.live, frame.cursor)
 }
 
-/// One row as plain text: styling, the soft-wrap marker, OSC 133 zone
-/// markers, and OSC 8 hyperlinks stripped.
 pub(crate) fn plain_row(line: &crate::Line) -> String {
   let mut stripped = crate::soft_wrap::content(line).to_vec();
   crate::osc133::strip(&mut stripped);
@@ -307,10 +251,6 @@ pub(crate) fn plain_row(line: &crate::Line) -> String {
   stripped.iter().map(|s| s.content.as_str()).collect()
 }
 
-/// Compose one frame as plain text (headless structural dump used by the
-/// tmux verifier and diff tests): the history rows the frame commits,
-/// then the live area. A fresh view's first frame carries the whole
-/// transcript.
 pub fn render_frame_text(view: &mut AgentView, width: u16, height: u16) -> Vec<String> {
   let frame = view.compose(usize::from(width), usize::from(height));
   frame

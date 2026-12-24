@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW replace_ffi_unknown_caller
-#
-# PROOF of LAW replace_ffi_unknown_caller: the tag 1, both versions and
-# the flag read back (wire round trips); the caller tag 2 + n reads as
-# itself when it fits and as Bad when too long (ws_nat_read); both ways
-# the caller is Bad, so the request is malformed.
-
 import Base
 import ../../bend/ffi_replace.bend as FRp
 import ../../bend/wire.bend as Wr

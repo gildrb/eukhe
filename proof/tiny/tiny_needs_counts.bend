@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_needs_counts
-#
-# PROOF: by induction on the first run of events: a need adds one to both
-# sides (Nat.add steps on its first argument), an exit nothing; the two
-# single events compute.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny

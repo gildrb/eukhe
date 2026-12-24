@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW loop_step_fits
-#
-# PROOF: the state is opened and its fits split into one fact per field
-# (lsf.g*), the room into the iteration and the failed turns one more;
-# then per event, along the step: a state that keeps its fields fits by
-# the premise itself (lp_st_fits does not read the phase); a new state is
-# built field by field (lsf.mk). The new values: a fresh loop's count
-# and deadline (the deadline of a span: lf.cut_fits), its prompt
-# and condition from the event, the next iteration and one more failed
-# turn by the room, one automatic iteration fewer (lf.less_fits), the
-# evidence of a check from the event.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S
@@ -18,9 +6,6 @@ import ../../laws/loop/entry.bend as LoopEntry
 import ../wire/base/spell.bend as LAWireSpell
 import ./base/entry.bend as LALoopEntry
 import ./base/fits.bend as LALoopFits
-
-# The fits of a state, field by field
-# -----------------------------------
 
 def lsf.R6(f: Nat, x: Lp.Last) -> Bool:
   Bool.and(LawsBase.wire_fits(f), LoopEntry.lp_last_fits(x))
@@ -37,7 +22,6 @@ def lsf.R3(d: Maybe<&2, Nat>, c: Lp.Cond, b: String, f: Nat, x: Lp.Last) -> Bool
 def lsf.R2(l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, c: Lp.Cond, b: String, f: Nat, x: Lp.Last) -> Bool:
   Bool.and(LawsBase.wire_mfits(l), lsf.R3(d, c, b, f, x))
 
-# a state whose every field fits fits
 def lsf.mk(-p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, hi: {LawsBase.wire_fits(i) == True{} : Bool}, hl: {LawsBase.wire_mfits(l) == True{} : Bool}, hd: {LawsBase.wire_mfits(d) == True{} : Bool}, hc: {LoopEntry.lp_cond_fits(c) == True{} : Bool}, hb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}, hf: {LawsBase.wire_fits(f) == True{} : Bool}, hx: {LoopEntry.lp_last_fits(x) == True{} : Bool}) -> {LoopEntry.lp_st_fits(Lp.St{p, i, l, d, c, b, f, x}) == True{} : Bool}:
   LAWireSpell.ws_and_tt(LawsBase.wire_fits(i), lsf.R2(l, d, c, b, f, x), hi, LAWireSpell.ws_and_tt(LawsBase.wire_mfits(l), lsf.R3(d, c, b, f, x), hl, LAWireSpell.ws_and_tt(LawsBase.wire_mfits(d), lsf.R4(c, b, f, x), hd, LAWireSpell.ws_and_tt(LoopEntry.lp_cond_fits(c), lsf.R5(b, f, x), hc, LAWireSpell.ws_and_tt(LawsBase.wire_fits(String.length(b)), lsf.R6(f, x), hb, LAWireSpell.ws_and_tt(LawsBase.wire_fits(f), LoopEntry.lp_last_fits(x), hf, hx))))))
 
@@ -77,12 +61,8 @@ def lsf.gf(-p: Lp.Phase, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +c: Lp
 def lsf.gx(-p: Lp.Phase, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +c: Lp.Cond, +b: String, +f: Nat, +x: Lp.Last, h: {LoopEntry.lp_st_fits(Lp.St{p, i, l, d, c, b, f, x}) == True{} : Bool}) -> {LoopEntry.lp_last_fits(x) == True{} : Bool}:
   LALoopEntry.le.and_r(LawsBase.wire_fits(f), LoopEntry.lp_last_fits(x), lsf.t6(p, i, l, d, c, b, f, x, h))
 
-# the evidence of a check after iteration i fits
 def lsf.check(-i: Nat, -ev: Lp.Evid, hi: {LawsBase.wire_fits(i) == True{} : Bool}, hev: {LoopEntry.lp_evid_fits(ev) == True{} : Bool}) -> {LoopEntry.lp_last_fits(Lp.Check{i, ev}) == True{} : Bool}:
   LAWireSpell.ws_and_tt(LawsBase.wire_fits(i), LoopEntry.lp_evid_fits(ev), hi, hev)
-
-# The next iteration, or the end
-# ------------------------------
 
 def lsf.adv_on(h: Maybe<&2, Lp.End>, -i: Nat, +l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, hi: {LawsBase.wire_fits(i) == True{} : Bool}, hi1: {LawsBase.wire_fits(1n+i) == True{} : Bool}, hl: {LawsBase.wire_mfits(l) == True{} : Bool}, hd: {LawsBase.wire_mfits(d) == True{} : Bool}, hc: {LoopEntry.lp_cond_fits(c) == True{} : Bool}, hb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}, hf: {LawsBase.wire_fits(f) == True{} : Bool}, hx: {LoopEntry.lp_last_fits(x) == True{} : Bool}) -> {LoopEntry.lp_st_fits(S.state(Lp.advance.on(h, i, l, d, c, b, f, x))) == True{} : Bool}:
   match h:
@@ -93,9 +73,6 @@ def lsf.adv_on(h: Maybe<&2, Lp.End>, -i: Nat, +l: Maybe<&2, Nat>, -d: Maybe<&2, 
 
 def lsf.adv(-i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, +f: Nat, -x: Lp.Last, +now: Nat, +fu: Bool, hi: {LawsBase.wire_fits(i) == True{} : Bool}, hi1: {LawsBase.wire_fits(1n+i) == True{} : Bool}, hl: {LawsBase.wire_mfits(l) == True{} : Bool}, hd: {LawsBase.wire_mfits(d) == True{} : Bool}, hc: {LoopEntry.lp_cond_fits(c) == True{} : Bool}, hb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}, hf: {LawsBase.wire_fits(f) == True{} : Bool}, hx: {LoopEntry.lp_last_fits(x) == True{} : Bool}) -> {LoopEntry.lp_st_fits(S.state(Lp.advance(i, l, d, c, b, f, x, now, fu))) == True{} : Bool}:
   lsf.adv_on(Lp.halt(f, fu, l, d, now), i, l, d, c, b, f, x, hi, hi1, hl, hd, hc, hb, hf, hx)
-
-# A settled turn
-# --------------
 
 def lsf.gate(c: Lp.Cond, -i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, -b: String, +f: Nat, -x: Lp.Last, +now: Nat, +fu: Bool, hi: {LawsBase.wire_fits(i) == True{} : Bool}, hi1: {LawsBase.wire_fits(1n+i) == True{} : Bool}, hl: {LawsBase.wire_mfits(l) == True{} : Bool}, hd: {LawsBase.wire_mfits(d) == True{} : Bool}, hc: {LoopEntry.lp_cond_fits(c) == True{} : Bool}, hb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}, hf: {LawsBase.wire_fits(f) == True{} : Bool}, hx: {LoopEntry.lp_last_fits(x) == True{} : Bool}) -> {LoopEntry.lp_st_fits(S.state(Lp.gate(c, i, l, d, b, f, x, now, fu))) == True{} : Bool}:
   match c:
@@ -128,9 +105,6 @@ def lsf.settled(mine: Bool, -p: Lp.Phase, -i: Nat, +l: Maybe<&2, Nat>, +d: Maybe
       lsf.smine(bl, o, i, l, d, c, b, f, x, now, fu, hs, hi, hi1, hl, hd, hc, hb, hf1, hx)
     case False{}:
       hs
-
-# A judged check
-# --------------
 
 def lsf.verdict(v: Lp.Verdict, -i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, +f: Nat, -x: Lp.Last, -ev: Lp.Evid, +now: Nat, +fu: Bool, +hi: {LawsBase.wire_fits(i) == True{} : Bool}, hi1: {LawsBase.wire_fits(1n+i) == True{} : Bool}, hl: {LawsBase.wire_mfits(l) == True{} : Bool}, hd: {LawsBase.wire_mfits(d) == True{} : Bool}, hc: {LoopEntry.lp_cond_fits(c) == True{} : Bool}, hb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}, hf: {LawsBase.wire_fits(f) == True{} : Bool}, hx: {LoopEntry.lp_last_fits(x) == True{} : Bool}, hev: {LoopEntry.lp_evid_fits(ev) == True{} : Bool}) -> {LoopEntry.lp_st_fits(S.state(Lp.judged.verdict(v, i, l, d, c, b, f, x, ev, now, fu))) == True{} : Bool}:
   match v:
@@ -167,9 +141,6 @@ def lsf.judged(mine: Bool, -p: Lp.Phase, -i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<
       lsf.jmine(bl, i, l, d, c, b, f, x, ev, now, fu, hs, hi, hi1, hl, hd, hc, hb, hf, hx, hev)
     case False{}:
       hs
-
-# `/loop`, the stop, the interrupt, a prompt, a restart
-# ------------------------------------------------------
 
 def lsf.turns(lim: Lp.Limit, h: {LoopEntry.lp_limit_fits(lim) == True{} : Bool}) -> {LawsBase.wire_mfits(Lp.turns(lim)) == True{} : Bool}:
   match lim:
@@ -238,9 +209,6 @@ def lsf.restart(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c
       hs
     case Lp.Ended{w}:
       hs
-
-# The step
-# --------
 
 def lsf.ev(e: Lp.Ev, +p: Lp.Phase, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +c: Lp.Cond, +b: String, +f: Nat, +x: Lp.Last, +hs: {LoopEntry.lp_st_fits(Lp.St{p, i, l, d, c, b, f, x}) == True{} : Bool}, +room: {LoopEntry.lp_st_room(Lp.St{p, i, l, d, c, b, f, x}) == True{} : Bool}, +he: {LoopEntry.lp_ev_fits(e) == True{} : Bool}) -> {LoopEntry.lp_st_fits(S.next(Lp.St{p, i, l, d, c, b, f, x}, e)) == True{} : Bool}:
   match e:

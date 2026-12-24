@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW orphan_sound_iff
-# By cases on the state, then on the exit's abort flag, busy flag and work.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/orphan.bend as Or
@@ -47,8 +44,6 @@ def osi.sound_out(+e: Or.Exit, aborted: Bool, busy: Bool, work: Or.Work, c: {Orp
               ({==}, {==})
             case Or.Ongoing{}:
               LT.lt.absurd(Or.Sound(Or.Exited{Or.Out{e, Or.Ongoing{}, False{}, False{}}}), c)
-
-# Orphan
 
 def Orphan.orphan_sound_iff(s):
   match s:

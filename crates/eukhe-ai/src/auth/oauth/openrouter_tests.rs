@@ -62,7 +62,6 @@ fn never_prompt(
 
 type PageSlot = Arc<Mutex<Option<tokio::task::JoinHandle<Page>>>>;
 
-/// Notify handler that hits the callback URL with `code` (`nativeFetch`).
 fn hit_callback(
   code: &'static str,
   page: PageSlot,
@@ -427,8 +426,6 @@ async fn uses_the_configured_oauth_callback_host() {
     Some("localhost")
   );
 }
-
-// From test/oauth-auth.test.ts.
 
 #[tokio::test]
 async fn openrouter_derives_the_api_key_and_keeps_the_permanent_credential_on_refresh() {

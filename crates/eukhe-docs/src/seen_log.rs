@@ -1,9 +1,5 @@
 use std::path::PathBuf;
 
-/// Lines of one version of a file that became seen: the canonical path,
-/// the version's four-hex tag and the digest of its text (xxh64 of the
-/// LF-normalized text, 16 hex digits: the tag alone can collide), and the
-/// lines as runs `(lo, hi)`, both ends included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenRecord {
   pub path: PathBuf,
@@ -12,21 +8,11 @@ pub struct SeenRecord {
   pub runs: Vec<(u32, u32)>,
 }
 
-/// Where a session keeps its [`SeenRecord`]s, so a later process of the
-/// session (a headless `-c` turn, a worker restart, a resume) knows which
-/// lines the model saw. The store appends each record as it happens and
-/// loads them all once, at the first restore of the process.
-/// Implementations keep the records in order, need not sync them (a lost
-/// record costs a re-read, never a wrong edit), and report their own
-/// failures: `load` answers the records it could read.
 pub trait SeenJournal: Send + Sync {
-  /// Every record appended so far, in order.
   fn load(&self) -> Vec<SeenRecord>;
-  /// Append one record.
   fn append(&self, record: &SeenRecord);
 }
 
-/// The lines as maximal runs of consecutive lines, in order.
 pub(crate) fn runs(lines: &[u32]) -> Vec<(u32, u32)> {
   let mut sorted = lines.to_vec();
   sorted.sort_unstable();
@@ -34,7 +20,6 @@ pub(crate) fn runs(lines: &[u32]) -> Vec<(u32, u32)> {
   consecutive_runs(sorted).collect()
 }
 
-/// An iterator over maximal runs of consecutive ascending line numbers.
 pub(crate) struct ConsecutiveRuns<I> {
   lines: I,
   pending: Option<u32>,
@@ -68,9 +53,6 @@ where
   }
 }
 
-/// The records of one file a reload keeps when the file holds the text
-/// tagged `tag` with digest `digest`: exactly those of that version, in
-/// order (model `reload`).
 pub(crate) fn reload(records: Vec<SeenRecord>, tag: &str, digest: &str) -> Vec<SeenRecord> {
   records
     .into_iter()
@@ -92,7 +74,6 @@ mod tests {
   use crate::testing::Rng;
   use crate::{Documents, EditStore, Unwitnessed};
 
-  /// A journal in memory, shared by the "processes" of one session.
   #[derive(Default)]
   struct Memory(Mutex<Vec<SeenRecord>>);
 
@@ -115,12 +96,6 @@ mod tests {
     assert_eq!(runs(&[]), Vec::new());
   }
 
-  /// The laws `reload_splits`, `reload_keeps_live`, `reload_drops_stale`
-  /// and `reload_sees_exactly_the_live_records` on the real store: on 200
-  /// logs of one file over three versions (two of them with one tag, so
-  /// only the digest tells them apart), a later store restores, for the
-  /// version the file holds, exactly the lines the records of that
-  /// version name; of a file holding a version no record names, nothing.
   #[test]
   fn a_restore_sees_exactly_the_records_of_the_text_on_disk() {
     let (alike, other) = (1..)
@@ -167,9 +142,6 @@ mod tests {
     }
   }
 
-  /// A second process of the session (a new store on the same journal)
-  /// takes an edit on the lines the first one's edit showed, without a
-  /// read; a file changed between them is refused as unseen.
   #[test]
   fn the_next_process_edits_what_the_last_one_saw() {
     let dir = tempfile::tempdir().unwrap();

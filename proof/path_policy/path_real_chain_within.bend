@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW path_real_chain_within
-#
-# PROOF: in a chain of K links, the first link at /i+1 (i < K) is the one
-# to /i (pch.find_some), and /0 holds none (pch.find_none); so from /i with
-# at least i links left, each link is followed to the next one, one link
-# fewer each time, and /0 ends it without a loop (pch.walk, by induction
-# on i).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
@@ -14,7 +6,6 @@ import ./base.bend as LA
 import ./base/lemmas.bend as LAE
 import ./base/real.bend as Real
 
-# no link of a chain sits at /0
 def pch.find_none(k: Nat) -> {Pp.link.find(PathPolicy.pp_chain(k), [0n]) == None{} : Maybe<&2, Pp.Link>}:
   match k:
     case 0n:
@@ -22,7 +13,6 @@ def pch.find_none(k: Nat) -> {Pp.link.find(PathPolicy.pp_chain(k), [0n]) == None
     case 1n+j:
       pch.find_none(j)
 
-# the head of a chain of 1 + k links, by the test b of k against i
 def pch.fs_at(b: Bool, +k: Nat, +i: Nat, eb: {Nat.is_eq(k, i) == b : Bool}, le: {Nat.is_le(1n+i, 1n+k) == True{} : Bool}, ih: {Nat.is_le(1n+i, k) == True{} : Bool} -> {Pp.link.find(PathPolicy.pp_chain(k), [1n+i]) == Some{Pp.Link{[1n+i], True{}, [Tl.Name{i}]}} : Maybe<&2, Pp.Link>}) -> {Pp.link.pick(Bool.and(b, True{}), Pp.Link{[1n+k], True{}, [Tl.Name{k}]}, Pp.link.find(PathPolicy.pp_chain(k), [1n+i])) == Some{Pp.Link{[1n+i], True{}, [Tl.Name{i}]}} : Maybe<&2, Pp.Link>}:
   match b:
     case True{}:
@@ -31,7 +21,6 @@ def pch.fs_at(b: Bool, +k: Nat, +i: Nat, eb: {Nat.is_eq(k, i) == b : Bool}, le: 
     case False{}:
       ih(Real.prw.le_ne(i, k, le, eb))
 
-# the first link of a chain of k links at /1+i (i < k) is the one to /i
 def pch.find_some(k: Nat, +i: Nat) -> {Nat.is_le(1n+i, k) == True{} : Bool} -> {Pp.link.find(PathPolicy.pp_chain(k), [1n+i]) == Some{Pp.Link{[1n+i], True{}, [Tl.Name{i}]}} : Maybe<&2, Pp.Link>}:
   match k:
     case 0n:
@@ -39,7 +28,6 @@ def pch.find_some(k: Nat, +i: Nat) -> {Nat.is_le(1n+i, k) == True{} : Bool} -> {
     case 1n++j:
       h => pch.fs_at(Nat.is_eq(j, i), j, i, {==}, h, pch.find_some(j, i))
 
-# from /i, with f >= i links left, a chain of K >= i links ends at /0
 def pch.walk(i: Nat, f: Nat, +K: Nat, +iK: {Nat.is_le(i, K) == True{} : Bool}, fi: {Nat.is_le(i, f) == True{} : Bool}) -> {Pp.go(f, [Tl.Name{i}], PathPolicy.pp_chain(K), Nil{}, False{}, Pp.link.find(PathPolicy.pp_chain(K), [i])) == Pp.Res{[0n], False{}} : Pp.Res}:
   match i:
     case 0n:

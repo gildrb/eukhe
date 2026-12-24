@@ -128,7 +128,6 @@ def main() -> int:
     pane.keys(f"{binary} {shlex.quote(str(session))}", "Enter")
     time.sleep(3)
 
-    # --- structural contract ---------------------------------------
     marker = first_assistant_words(session)
     if marker:
       pane.check("first assistant text from session on screen", re.escape(marker))
@@ -139,7 +138,6 @@ def main() -> int:
     pane.check("prompt prefix present", r"^ ?> ?$|^ ?> .+$")
     pane.check("model footer line", r"internal/|glm|z-ai|[a-z]+:.+ \(0%\)|[a-z]+-[0-9]")
 
-    # --- interactive keys ------------------------------------------
     pane.keys("hello world")
     time.sleep(1)
     pane.check("typed text visible", r"^ ?> hello world *$")
@@ -153,7 +151,6 @@ def main() -> int:
     cursor = pane.tmux(
       "display-message", "-t", pane.name, "-p", "#{cursor_x},#{cursor_y}"
     ).strip()
-    # "hello worl" (10 chars) + 2 left moves: logical col 8, visual col 8+3 prompt.
     if re.match(r"1[01],", cursor):
       pane.ok(f"cursor after left moves ({cursor})")
     else:
@@ -163,17 +160,14 @@ def main() -> int:
     time.sleep(0.5)
     pane.check("arrow keys did not exit (prompt intact)", PROMPT)
 
-    # ctrl+o = app.tools.expand (cycle detail): must not exit or crash.
     pane.keys("C-o")
     time.sleep(1)
     pane.check("ctrl+o did not exit", PROMPT)
 
-    # escape cancels autocomplete/normal-mode actions: must not exit.
     pane.keys("Escape")
     time.sleep(1)
     pane.check("escape did not exit", PROMPT)
 
-    # ctrl+c exits the app cleanly (pane returns to the shell process).
     pane.keys("C-c")
     time.sleep(2)
     command = pane.tmux(

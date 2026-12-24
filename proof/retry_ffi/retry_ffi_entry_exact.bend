@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_entry_exact
-# The entry answers a value only for a request it read whole, with nothing
-# left; what its decoder reads is the encoding of that request
-# (retry_ffi_request_exact), which the laws spell (LARetryFfi.rf.req), and
-# fits the wire (LARetryFfi.rf.fr).
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/wire.bend as Wr

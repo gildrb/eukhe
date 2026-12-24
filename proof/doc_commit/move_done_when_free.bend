@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW move_done_when_free
-#
-# PROOF: a free destination takes the rename arm, and a rename keeps the number of files (dcl.rename_len).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm

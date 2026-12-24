@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW cvar_written_flagged
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
 import ./base.bend as LA
-
-# Written sets
-# ------------
 
 def pv.wf(ss: List<&2, Cv.Bind>, +ds: List<&2, Cv.Decl>, +f: Cv.Flag, hit: Bool, eh: {Cv.out.at(ss, ds, f) == hit : Bool}) -> {Cv.all_flag(Cv.written.go(ss, ds, f, hit), ds, f) == True{} : Bool}:
   match ss:

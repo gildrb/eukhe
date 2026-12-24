@@ -19,9 +19,6 @@ use crate::agents_view_state::{
 };
 
 use crate::agent_delivery::DeliveryError;
-/// The scope a scoped view opened on (TS `AgentsViewScopeKey` plus the
-/// display name): the view lists this session's descendants and the back
-/// key returns to it.
 pub use crate::agents_view_forest::AgentsViewScope;
 pub use crate::agents_view_forest::SelectionKey as AgentsViewSelectionKey;
 
@@ -58,80 +55,28 @@ use reply::{
 mod status;
 use status::{Status, StatusTone};
 
-/// Options for one agents-view run.
 #[derive(Debug, Clone)]
 pub struct AgentsViewOptions {
   pub socket_path: PathBuf,
   pub cwd: PathBuf,
   pub session_dir: Option<PathBuf>,
-  /// The resolved theme (the composition root resolves the settings
-  /// theme through [`crate::theme_catalog`]).
   pub theme: crate::theme::Theme,
   pub version: String,
-  /// The session the view was opened from: keeps its recency slot,
-  /// survives the empty-catalog filter, and anchors a fresh open's entry
-  /// selection on its row (the agents-back handoff selects the session
-  /// just left, not the first row).
   pub anchor_session_id: Option<String>,
-  /// The live session id (`activeSessionId`) of the chat this view was
-  /// entered from (agents-back or bare `/resume`): escape on an empty
-  /// unscoped view attaches back to it instead of exiting. A startup
-  /// launch straight into the view has none.
   pub return_active_session_id: Option<String>,
-  /// Open scoped to one session's subtree (the subagent summary line's
-  /// open action; TS `scoped_agents_view`): the root lists its
-  /// descendants, and the back key reopens this session.
   pub scope: Option<AgentsViewScope>,
-  /// The query restored from the previous view run (TS
-  /// `AgentsViewPersistentState.query`: returning from an opened chat
-  /// keeps the filter typed before opening it).
   pub query: Option<String>,
-  /// Session ids to re-expand on open, root-most first (TS
-  /// `pendingExpandedAncestorSessionIds`: returning from a drilled-in
-  /// child re-opens the tree down to the row the user left).
   pub expanded_ancestors: Vec<String>,
-  /// The row identity to restore the selection on (TS
-  /// `persistentState.selectedRowIdentity`).
   pub selected_row_identity: Option<String>,
-  /// The selection key that survives an identity flip (TS
-  /// `persistentState.selectedSessionKey`).
   pub selected_key: Option<SelectionKey>,
-  /// A status message the previous run left for this one (TS
-  /// `persistentState.statusMessage`): the unattachable-child fallback.
   pub status_message: Option<String>,
-  /// The effective key binds (user `binds.cfg` over the TS
-  /// defaults): every action and hint dispatches through this (TS
-  /// `AgentsViewMode` creates its own `KeybindingsManager`), the same
-  /// contract as the session view.
   pub keybindings: crate::keybindings::KeybindingsManager,
-  /// The `showHardwareCursor` setting snapshot the view mounts with (TS
-  /// `AgentsViewMode` constructs its TUI with
-  /// `settingsManager.getShowHardwareCursor()`, default false): the
-  /// hardware cursor is positioned at the search caret for IME every
-  /// frame, but only shown when this is set.
   pub show_hardware_cursor: bool,
-  /// Inline or fullscreen (`terminal.fullscreen`): fullscreen paints
-  /// the view as a screen-sized frame in the alternate screen.
   pub screen_mode: crate::screen_mode::ScreenMode,
-  /// The incident notice state carried across view runs (TS
-  /// `AgentsViewPersistentState.incidentNoticeState`): the windowed log
-  /// entries, the consumed log offset, and the dismissal horizons
-  /// survive leaving and re-entering the view, so a dismissed incident
-  /// never comes back and the poll does not re-read consumed bytes.
-  /// `None` on the first run creates a fresh state.
   pub incident_notice_state: Option<crate::incident_notices::IncidentNoticeState>,
-  /// The flow's own `create` config (TS `AgentsViewModeOptions.config`):
-  /// the base a saved reply's resume derives its config from (the
-  /// view's runtime config with the session's own cwd removed, or the
-  /// view's cwd when the saved directory no longer exists).
   pub create_config: serde_json::Value,
 }
 
-/// The open action the run ended with (TS `AgentsViewRunResult`'s
-/// `open`/`scope_back` arms, unified): the session the flow opens plus
-/// the row metadata it carries across the view/session loop -- the new
-/// sessions open the same way (TS `createNewSession`'s
-/// `finish({ type: "open" })`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenedRow {
   pub selection: SessionSelection,
@@ -141,18 +86,11 @@ pub struct OpenedRow {
   pub rlm_depth: Option<u32>,
   pub has_children: bool,
   pub status_message: Option<String>,
-  /// The opened session's own directory (the roster summary's `cwd`):
-  /// the session run rides it as its cwd (the completion base and the
-  /// session chrome browse the attached session's directory, not the
-  /// view's launch directory -- TS `getCurrentCwd`).
   pub cwd: Option<String>,
 }
 
-/// How the view is driven.
 pub enum AgentsViewUiMode {
   Terminal,
-  /// Headless plan: typed input plus settle barriers, with rendered
-  /// frames captured for the parity verifier.
   Headless(AgentsHeadlessPlan),
 }
 
@@ -165,174 +103,89 @@ pub struct AgentsHeadlessPlan {
 
 #[derive(Debug, Clone)]
 pub enum AgentsStep {
-  /// Type into the search box, character by character.
   Type(String),
-  /// One raw key id (e.g. "down", "enter", "ctrl+c").
   Key(String),
-  /// Hold until the roster settles (or the deadline passes).
   WaitSettle { timeout_ms: u64 },
-  /// Hold until a frame rendered after this step contains `needle`
-  /// (bounded by `timeout_ms`): the condition wait for daemon-driven
-  /// rows (the saved catalog's rows), which arrive on the event
-  /// cadence rather than a known wall-clock delay.
   WaitRender { needle: String, timeout_ms: u64 },
 }
 
-/// The result of one agents-view run.
 #[derive(Debug, Default)]
 pub struct AgentsViewOutcome {
-  /// The session the user opened; `None` when the flow exits here.
   pub selection: Option<SessionSelection>,
   pub frames: Vec<String>,
-  /// The query typed in this run, for the caller to restore on re-entry
-  /// (TS `AgentsViewPersistentState.query`).
   pub query: Option<String>,
-  /// The view exited through its parent key while scoped (TS
-  /// `scope_back`): the flow pops the scope frame, so a later agents-back
-  /// lands in the parent scope, not this one.
   pub scope_popped: bool,
-  /// The scope root left the roster mid-run (TS
-  /// `resolveAgentsViewScopeFrames` dropping a frame): the flow drops the
-  /// scope frame.
   pub scope_dropped: bool,
-  /// The scoped panel handed the pane back to its scope root's chat
-  /// (the parent key with pop, escape without -- TS `scope_back` in
-  /// both arms): the reopened chat starts with the dock focused on the
-  /// panel's own group (the Subagents item), not the prompt bar.
   pub scope_back: bool,
-  /// Session ids of the opened row's ancestors, root-most first (TS
-  /// `expandedAncestorSessionIds`): the flow feeds the next view run so
-  /// the tree re-expands to the drilled row.
   pub expanded_ancestors: Vec<String>,
-  /// The opened (or scope-back) row's identity and key, for the next
-  /// run's selection restore (TS `persistentState.selectedRowIdentity` /
-  /// `selectedSessionKey`).
   pub selected_row_identity: Option<String>,
   pub selected_key: Option<SelectionKey>,
-  /// The opened session's `rlmDepth` (TS `sessionDepth`): a drilled-in
-  /// child renders its `depth N` tray label.
   pub opened_rlm_depth: Option<u32>,
-  /// Whether the opened session has direct children (TS
-  /// `sessionHasChildren`).
   pub opened_has_children: bool,
-  /// The opened session's own directory (the roster summary's `cwd`):
-  /// the session run rides it as its cwd so the completion base and the
-  /// chrome browse the attached session's directory, not the launch
-  /// directory (TS `getCurrentCwd`).
   pub opened_cwd: Option<std::path::PathBuf>,
-  /// A status message the session opener left (TS
-  /// `statusMessage` on the open result): the unattachable-child
-  /// fallback surfaces it in the next view run.
   pub status_message: Option<String>,
-  /// The incident notice state this run ended with, for the caller to
-  /// restore on re-entry (TS `persistentState.incidentNoticeState`):
-  /// dismissal horizons and the consumed log offset survive.
   pub incident_notice_state: crate::incident_notices::IncidentNoticeState,
 }
 
-/// TS `WORKING_ICON_INTERVAL_MS`: the running-row icon frame cadence.
 const PULSE_INTERVAL_MS: u64 = 250;
 
-/// The saved-catalog stream's batch window (TS
-/// `SAVED_CATALOG_RECONCILE_INTERVAL_MS`): streamed rows reconcile into
-/// the view on this cadence, so a continuous scan still appears
-/// progressively without a rebuild per row.
 const SAVED_CATALOG_RECONCILE_INTERVAL_MS: u64 = 75;
 
-/// The transient status hint while the entry anchor still waits on its
-/// row (see [`AgentsViewMode::open_selected`]); dropped once the anchor
-/// lands.
 const ANCHOR_LOADING_HINT: &str =
   "Still loading sessions -- press down or up to pick a session now.";
 
-/// The saved-catalog failure status's prefix: retired when the catalog
-/// later loads, so a settled success never leaves an unavailable report.
 const SAVED_CATALOG_UNAVAILABLE_PREFIX: &str = "Saved sessions unavailable";
 
 enum UiInput {
   Key(String),
-  /// One paste (bracketed, or the paste-aware reader's coalesced
-  /// marker-less burst): the armed composer's editor takes it; the
-  /// search field ignores it.
   Paste(String),
-  /// The headless plan's `WaitRender` barrier: the loop holds the
-  /// queued plan batch behind it until a frame rendered after arming
-  /// contains the needle (the interactive harness's condition-wait
-  /// contract, view-scoped).
   WaitRender {
     needle: String,
     timeout_ms: u64,
   },
   Resize,
-  /// One mouse wheel notch (fullscreen only): moves the selection.
   Wheel(crate::screen_mode::WheelDirection),
   Settled,
   Done,
-  /// The saved-catalog fetch landed (TS `armSavedSearchFetch` applying
-  /// its result while the view already runs): the Inactive section
-  /// rebuilds from these rows.
   SavedLoaded {
     sessions: Vec<Value>,
   },
-  /// The saved-catalog fetch failed; the status line reports it.
   SavedFailed {
     error: SavedCatalogError,
   },
   Action(ActionUpdate),
   IncidentsLoaded(Result<Box<crate::incident_notices::IncidentNoticeState>, String>),
-  /// A heartbeat-catalog fetch landed (TS `refreshHeartbeats`'s apply):
-  /// rows re-render their `@` counts.
   HeartbeatsLoaded {
     generation: u64,
     heartbeats: Vec<crate::heartbeats_picker::HeartbeatEntry>,
   },
 }
 
-/// Updates the view still applies while draining in-flight actions on
-/// exit, before snapshotting the catalog for the next run.
 enum ActionUpdate {
-  /// One stop-or-delete dispatch landed (the ctrl+x flow): the status
-  /// line reports the outcome in the tone the dispatch classified it
-  /// with (success muted, a no-effect stop warning, a failure error).
   DeleteResult {
     message: String,
     tone: StatusTone,
-    /// The deleted saved session's path (the catalog key for the
-    /// immediate row removal); `None` for the other arms.
     deleted_saved_path: Option<String>,
   },
-  /// One rename dispatch landed (the ctrl+r flow): the status line
-  /// reports the outcome and a saved target's row patches in place.
   RenameResult {
     rename: Rename,
     outcome: Result<(), CommandFailed>,
   },
-  /// The armed target's last-assistant headline landed (or failed):
-  /// the header renders it; a re-targeted or disarmed composer drops
-  /// it.
   HeadlineResult {
     key: String,
     result: Result<Option<String>, CommandFailed>,
   },
-  /// The saved-resume path's mid-send status (TS `sendReply`: the
-  /// "Sending reply..." after "Resuming session..." -- the loop paints
-  /// each as it lands, never both at once).
   ReplyProgress(String),
-  /// One reply send landed: the resumed summary and the sticky cwd
-  /// notice on success, the wire's error on failure.
   ReplyResult {
     key: String,
     outcome: Result<reply::ReplySent, DeliveryError>,
   },
-  /// One `/kill` view-command dispatch landed.
   KillResult {
     key: String,
     outcome: Result<(), CommandFailed>,
   },
 }
 
-/// Why the saved-catalog fetch failed: the daemon's refusal (its message,
-/// when it gave one), or the request's own failure.
 #[derive(Debug, thiserror::Error)]
 enum SavedCatalogError {
   #[error("{}", message.as_deref().unwrap_or("unknown error"))]
@@ -341,23 +194,9 @@ enum SavedCatalogError {
   Request(#[source] anyhow::Error),
 }
 
-/// The flow's roster connection (TS `AgentsViewPersistentState.rosterClient`):
-/// the agents-view loop keeps one daemon connection alive across its view
-/// runs, so a handoff back from a chat reuses the live connection instead
-/// of reconnecting (the hello handshake and auth never run twice for the
-/// same flow). The connection stays unattached to any session; roster
-/// subscriptions come and go with the individual view runs.
 pub struct AgentsViewLink {
   client: DaemonClient,
   events: mpsc::UnboundedReceiver<DaemonClientEvent>,
-  /// The saved catalog the flow's previous view run loaded (TS
-  /// `AgentsViewPersistentState.savedSessions` + `savedCatalogLoaded`):
-  /// a re-entry paints the Inactive rows it already holds on its FIRST
-  /// frame instead of rebuilding the section from empty behind a fresh
-  /// scan, and a loaded catalog skips the re-fetch entirely (TS
-  /// `armSavedSearchFetch`'s early return). The chat handoff parks this
-  /// link; the next run seeds from it and writes its own final state
-  /// back for the run after that.
   saved_sessions: Vec<Value>,
   saved_catalog_loaded: bool,
 }
@@ -373,24 +212,16 @@ impl AgentsViewLink {
     })
   }
 
-  /// Release the connection; the supervisor drops the roster subscription
-  /// with the socket (TS `runAgentsViewMode` closes the persistent client
-  /// when its loop ends).
   pub fn close(&self) {
     self.client.close();
   }
 }
 
-/// One agents-view run plus the roster connection it kept alive for the
-/// next run in the same flow (`None` when the run exited fully and closed
-/// it).
 pub struct AgentsViewRun {
   pub outcome: AgentsViewOutcome,
   pub link: Option<AgentsViewLink>,
 }
 
-/// The agents view state: roster + catalog data, search, selection, and
-/// the pending exit/open requests.
 struct AgentsViewMode {
   options: AgentsViewOptions,
   theme: Theme,
@@ -398,155 +229,47 @@ struct AgentsViewMode {
   saved: Vec<Value>,
   rows: Vec<AgentsViewRow>,
   action_targets: action_targets::ActionTargets,
-  /// Compact return metadata from the same authoritative reconcile as
-  /// `rows`; Left/Escape never re-merge the catalog on the input thread.
   scope_return: Option<OpenedRow>,
   return_chat: Option<OpenedRow>,
   selected: usize,
   query: String,
-  /// The status line (TS `statusMessage` + `statusMessageTone` + the
-  /// 4.5s timer): rendered at the bottom hint row in its tone, expired
-  /// by the loop's deadline arm, sticky lines cleared by the next key.
   status: Option<Status>,
-  /// A multi-line notice from the previous run (a daemon refusal whose
-  /// ways out span lines, like the cross-product lease hold): rendered
-  /// as a dismissible panel above the hint line instead of the one-line
-  /// status truncation, so the full text -- both ways out included --
-  /// stays readable.
   notice: Option<String>,
-  /// The armed stop-or-delete confirm (TS `pendingDeleteAgent` /
-  /// `pendingKillSubagent`, keyed by row identity): the first ctrl+x
-  /// arms it over the selected row, the second press on the same row
-  /// executes, any other key clears it.
   pending_delete: Option<PendingDelete>,
-  /// The prompt's composition state (TS the editor's composer modes):
-  /// the search field, or the rename composer while a rename composes.
   composer: Composer,
-  /// The confirmed rename the run loop dispatches (the rename flow's
-  /// `pending_delete_action` shape: the wire call runs off the key
-  /// loop with the client).
   pending_rename: Option<Rename>,
-  /// The submitted reply the run loop dispatches (the reply flow's
-  /// same shape): the send runs off the key loop with the client, and
-  /// its keyed outcome re-enters as a `ReplyResult`.
   pending_reply: Option<ReplyRequest>,
-  /// One `/kill` view command the run loop dispatches (the reply
-  /// flow's shape): the keyed outcome re-enters as a `KillResult`.
   pending_kill: Option<KillRequest>,
-  /// The armed target whose headline fetch runs (its key and active
-  /// id): the loop dispatches the fetch, detached -- its keyed result
-  /// drops when the composer is gone or re-targeted.
   pending_headline: Option<(String, String)>,
-  /// The executed delete the run loop takes (the dispatch runs off the
-  /// key loop with the client, the saved-catalog fetch's pattern).
   pending_delete_action: Option<DeleteAction>,
-  /// Session paths deleted this run: an in-flight saved-catalog
-  /// response can still carry a file the daemon already deleted, so
-  /// the catalog apply filters these paths out (a deleted row never
-  /// reappears behind a slow fetch).
   deleted_saved_paths: std::collections::HashSet<String>,
-  /// The scope root's facts the scoped view renders and creates with
-  /// ([`ScopeRoot`]); `None` when the scope root is not on the roster
-  /// (the view falls back to the global list with a status message, TS
-  /// scope-resolution fallback).
   scope_root: Option<ScopeRoot>,
-  /// Whether the scope root left the roster mid-run (TS
-  /// `resolveAgentsViewScopeFrames` dropping the frame): reported on the
-  /// outcome so the flow drops the scope.
   scope_dropped: bool,
-  /// Parent row identities whose subagents lines are expanded (TS
-  /// `expandedSubagentParents`): the one summary line per parent
-  /// reads a single set.
   expanded_parents: std::collections::HashSet<String>,
-  /// Parent row identities whose spawn programs render inside their
-  /// open list (TS `programShownParents`). Like `expanded_parents`,
-  /// it never carries across view runs (a shown program without its
-  /// expansion is meaningless -- TS persists both, an inherited
-  /// divergence).
   program_shown_parents: std::collections::HashSet<String>,
-  /// Session ids to expand on the next rebuild (TS
-  /// `pendingExpandedAncestorSessionIds`, consumed once).
   pending_ancestors: Option<Vec<String>>,
-  /// The row identity the selection restores on (TS
-  /// `persistentState.selectedRowIdentity`).
   selected_identity: Option<String>,
-  /// The selection key that survives an identity flip (TS
-  /// `persistentState.selectedSessionKey`).
   selected_key: Option<SelectionKey>,
-  /// Whether the entry selection still waits on the anchor session's row:
-  /// a fresh open (the agents-back handoff opens the view on the session
-  /// just left) lands the selection there once the row appears -- a nested
-  /// anchor arrives with its ancestors' lists expanded -- and the first
-  /// user move cancels the wait. A scoped view never lists the anchor
-  /// (the scope root is excluded), so the first-row default stands there.
   anchor_selection_pending: bool,
-  /// The selection a cleared search returns to: the row selected when
-  /// the query went non-empty. A move while searching drops it, so the
-  /// clear keeps the user's pick.
   search_return: Option<(String, SelectionKey)>,
-  /// First ctrl+c shows the exit hint; the second exits.
   exit_armed: bool,
-  /// The double-Ctrl+C force-quit guard (the run's shared instance is
-  /// installed by `run_agents_view` after `new`).
   exit_guard: crate::exit_guard::ExitGuard,
   pulse: usize,
   running: bool,
-  /// The view exited through its parent key (TS `scope_back`): the flow
-  /// pops the scope frame.
   scope_popped: bool,
-  /// The scoped panel handed the pane back to its scope root's chat
-  /// (the parent key with pop, escape without): the reopened chat
-  /// restores the dock focus on the panel's own group instead of the
-  /// prompt bar.
   scope_back: bool,
-  /// The open action the run ended with (`None` while the view runs).
   opened: Option<OpenedRow>,
-  /// The effective keybindings (TS `AgentsViewMode.keybindings`): every
-  /// action and hint dispatches through this manager.
   keybindings: crate::keybindings::KeybindingsManager,
-  /// The terminal height of the last rendered frame (TS reads
-  /// `ui.terminal.rows` live at key time); 0 before the first render,
-  /// where `page_step` floors to the 4-row minimum anyway.
   last_height: usize,
-  /// The saved-catalog fetch settled on a terminal failure: the entry
-  /// anchor's wait ended with it, and the next query change re-arms one
-  /// retry (TS `rearmSavedSearchFetch`).
   saved_fetch_failed: bool,
-  /// The incident notice state (TS `persistentState.incidentNoticeState`
-  /// -- `??=` lazily initialized on first access, materialized here):
-  /// windowed log entries, the consumed log offset, dismissal horizons,
-  /// and the collapsed notice line.
   incident_notice_state: crate::incident_notices::IncidentNoticeState,
-  /// A single background poll owns the next incident read.
   incident_refreshing: bool,
-  /// A failed saved-catalog fetch wants re-arming on the query's next
-  /// change (the loop owns the client, so the mode records the intent).
   saved_query_rearm: bool,
-  /// The saved catalog's streamed rows waiting for the batch window
-  /// (TS `refreshSavedSessions`'s `onSession` progressive map): the
-  /// daemon streams `session_list_item` frames newest-first while the
-  /// scan runs, the loop buffers the live fetch's frames, and one
-  /// rebuild flushes the batch - the entry anchor's row lands long
-  /// before the scan's final response, so a dead continue-target is
-  /// selectable within the first window instead of the whole scan
-  /// (the operator's `Still loading sessions` hold).
   saved_stream: Vec<Value>,
-  /// The catalog settled on a successful load (TS
-  /// `AgentsViewPersistentState.savedCatalogLoaded`): the run arms no
-  /// fetch while it holds, and the exit link carries it so the flow's
-  /// next view run skips its own fetch.
   saved_catalog_loaded: bool,
-  /// The daemon's heartbeat catalog (the dock's source, TS
-  /// `heartbeats`): each row counts its own session's jobs.
   heartbeats: Vec<crate::heartbeats_picker::HeartbeatEntry>,
 }
 
-/// The prompt's composition state (TS the editor's composer modes): the
-/// plain search field, or one action's composer that owns the prompt
-/// and the key routing. Each composer owns its [`Editor`] -- the text,
-/// the provider, and the history can never leak between modes, and an
-/// editor while searching cannot be represented. [`Box`] keeps the
-/// variant against the unit `Search` under clippy's large-enum-variant.
 enum Composer {
   Search,
   Rename(Box<rename::RenameComposer>),
@@ -562,8 +285,6 @@ impl Composer {
     }
   }
 
-  /// The editor expands paste markers and trims on submit. Other
-  /// editor events have no host in the agents view.
   fn submitted(editor: &mut crate::editor::Editor, key: &str) -> Option<String> {
     editor.handle_input(key);
     editor
@@ -623,8 +344,6 @@ impl AgentsViewMode {
         .anchor_session_id
         .as_deref()
         .is_some_and(|anchor| !anchor.is_empty());
-    // TS `persistentState.incidentNoticeState ??= createIncidentNoticeState()`:
-    // the first run starts fresh; later runs continue the carried state.
     let incident_notice_state = options.incident_notice_state.take().unwrap_or_default();
     AgentsViewMode {
       options,
@@ -676,15 +395,6 @@ impl AgentsViewMode {
   }
 }
 
-/// Run the agents view until the user exits or opens a session.
-/// Open the roster connection and pull the first snapshot (TS
-/// `AgentsViewRosterStore` connect plus the `roster_subscribe`
-/// round-trip). The flow's parked connection comes first (TS
-/// `persistentState.rosterClient` staying connected across the loop); a
-/// fresh run connects its own, and a parked connection that died (daemon
-/// update) reconnects once. The roster snapshot precedes streaming
-/// pushes; updates that race the snapshot apply on top (idempotent by
-/// agent id, TS roster-store). Errors leave any opened connection closed.
 async fn open_roster_link(
   options: &AgentsViewOptions,
   link: Option<AgentsViewLink>,
@@ -733,7 +443,6 @@ async fn open_roster_link(
   Ok((client, events, roster, saved_sessions, saved_catalog_loaded))
 }
 
-/// A response data object's array field, or empty when absent or malformed.
 fn response_array(data: Option<&Value>, key: &str) -> Vec<Value> {
   data
     .and_then(|data| data.get(key))
@@ -742,9 +451,6 @@ fn response_array(data: Option<&Value>, key: &str) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-/// Spawn one confirmed action's dispatch when it is pending and retain the
-/// handle for the exit drain: the delete, rename, reply and `/kill` arms
-/// share the same take-spawn-retain contract.
 fn push_dispatch<T>(
   action_dispatches: &mut Vec<tokio::task::JoinHandle<()>>,
   client: &DaemonClient,
@@ -757,8 +463,6 @@ fn push_dispatch<T>(
   }
 }
 
-/// Settle the in-flight saved-catalog request: its stream stops applying,
-/// the batch window closes and a late frame can no longer match the gate.
 fn settle_saved_request(
   mode: &mut AgentsViewMode,
   saved_flush: &mut Option<tokio::time::Instant>,
@@ -769,18 +473,6 @@ fn settle_saved_request(
   *catalog_request = None;
 }
 
-/// The saved-catalog fetch (TS `armSavedSearchFetch`): one request whose
-/// result (or failure) re-enters the loop as a `UiInput`, while the scan's
-/// `session_list_item` stream re-enters as events under the fetch's own
-/// request id -- the id the loop compares against (TS's connection routes
-/// the stream to the originating `listDaemonSavedSessions` callbacks). The
-/// scan is the known-slow path -- the whole-file re-parse of every saved
-/// session -- so it rides the LONG-RUNNING request budget: the default 30s
-/// class would turn every large sessions dir into a false
-/// `Saved sessions unavailable` and leave the entry anchor's row
-/// permanently unloaded (the loading state that outlives the scan). A
-/// terminal failure re-arms on the next query change (the loop's
-/// `take_saved_fetch_rearm`), like TS `rearmSavedSearchFetch`.
 fn spawn_saved_catalog_fetch(
   client: &DaemonClient,
   ui_tx: mpsc::UnboundedSender<UiInput>,
@@ -827,15 +519,7 @@ fn spawn_saved_catalog_fetch(
   id
 }
 
-/// Run the agents view over the roster link (terminal or headless) and
-/// return its run state.
-///
 /// # Errors
-///
-/// Returns `Err` when the view surface fails (a roster-link failure,
-/// a draw failure, a transport error); a terminal-mode error runs the
-/// exit restore first when this run mounted the surface or adopted a
-/// pane already in TUI state.
 pub async fn run_agents_view(
   options: AgentsViewOptions,
   ui: AgentsViewUiMode,
@@ -873,8 +557,6 @@ async fn run_agents_view_surface(
       }
     };
 
-  // The double-Ctrl+C force-quit guard: same contract as the session
-  // loop (see `interactive::run_interactive`).
   let exit_guard = crate::exit_guard::ExitGuard::new();
   let mut mode = AgentsViewMode::new(options);
   mode.exit_guard = exit_guard.clone();
@@ -894,19 +576,9 @@ async fn run_agents_view_surface(
     mode.options.show_hardware_cursor,
     mode.options.screen_mode,
   )?;
-  // The first frame renders from the live roster the moment the surface
-  // mounts (TS `applySessionList(this.rosterStore.summaries(), true)`
-  // before its first `requestRender`): the saved-catalog fetch below
-  // applies as an input when it lands instead of holding the frame.
   mode.incident_refreshing = true;
   renderer.draw(&mut mode)?;
   open_incident::spawn_incident_refresh(&mut mode, ui_tx.clone());
-  // The saved catalog feeds the Inactive section (cwd + sessionDir
-  // scope). TS `armSavedSearchFetch` runs the scan while the view is
-  // already interactive, so a large catalog never delays the first
-  // frame; the result (or its failure) re-enters the loop as an input.
-  // The loop's re-arm closure shares these clones (the mode holds the
-  // row state, never the client).
   let cwd = mode.options.cwd.clone();
   let session_dir = mode.options.session_dir.clone();
   while events.try_recv().is_ok() {}
@@ -919,15 +591,8 @@ async fn run_agents_view_surface(
   }
   let mut pending = VecDeque::new();
   let mut last_pulse = tokio::time::Instant::now();
-  // No timer runs while a poll is in flight. Its landing schedules the
-  // next read; a slow filesystem never creates a backlog of polling jobs.
   let mut incident_poll_at = None;
-  // The saved-catalog stream's open batch window: the first buffered row
-  // arms it, the flush closes it (TS `refreshSavedSessions`'s
-  // `savedCatalogReconcileTimer`).
   let mut saved_flush: Option<tokio::time::Instant> = None;
-  // In-flight delete/rename dispatches; teardown waits for them so an exit
-  // right after a confirmed action does not drop the request.
   let mut action_dispatches: Vec<tokio::task::JoinHandle<()>> = Vec::new();
   let mut render_wait: Option<(usize, tokio::time::Instant)> = None;
 
@@ -941,7 +606,6 @@ async fn run_agents_view_surface(
         let frames = renderer.headless_frames().unwrap_or_default();
         let start =
           render_wait.map_or_else(|| frames.len().saturating_sub(1), |(baseline, _)| baseline);
-        // The newest frame counts at arming; older frames never do.
         if !frames[start..].iter().any(|frame| frame.contains(needle)) {
           if render_wait.is_none_or(|(_, deadline)| tokio::time::Instant::now() <= deadline) {
             render_wait.get_or_insert_with(|| {
@@ -952,8 +616,6 @@ async fn run_agents_view_surface(
             });
             return None;
           }
-          // Pop on timeout without quoting the needle: showing it
-          // in the status would satisfy the failed condition.
           mode.set_status("timed out waiting for the headless render condition");
           redraw = true;
         }
@@ -984,8 +646,6 @@ async fn run_agents_view_surface(
             mode.take_delete_action(),
             spawn_delete_dispatch,
           );
-          // The confirmed rename, dispatched off the key loop; its outcome lands
-          // as a `RenameResult` status.
           push_dispatch(
             &mut action_dispatches,
             &client,
@@ -1015,8 +675,6 @@ async fn run_agents_view_surface(
           mode.handle_paste(&text);
         }
         UiInput::Settled | UiInput::WaitRender { .. } => {}
-        // The live area re-fits the new height; the next frame
-        // repaints it whole.
         UiInput::Resize => renderer.resize()?,
         UiInput::Wheel(direction) => {
           let rows = crate::screen_mode::WHEEL_ROWS as isize;
@@ -1036,8 +694,6 @@ async fn run_agents_view_surface(
             );
           }
         }
-        // The saved-catalog scan landed (TS `armSavedSearchFetch`
-        // applying its result): the Inactive section builds now.
         UiInput::SavedLoaded { sessions } => {
           settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
           mode.apply_saved_loaded(sessions);
@@ -1059,8 +715,6 @@ async fn run_agents_view_surface(
             StatusTone::Error,
           );
         }
-        // Only the newest fetch applies (TS
-        // `heartbeatCatalogGeneration`): responses can reorder.
         UiInput::HeartbeatsLoaded {
           generation,
           heartbeats,
@@ -1071,8 +725,6 @@ async fn run_agents_view_surface(
         }
         UiInput::Done => mode.running = false,
       }
-      // An exit decision skips sync terminal I/O: a wedged pty must
-      // not prevent the reader-armed force-quit deadline from firing.
       if !mode.running {
         break;
       }
@@ -1124,24 +776,13 @@ async fn run_agents_view_surface(
                       continue;
                   }
               }
-              // Only a running row needs a periodic frame. The timer
-              // stays tied to the last pulse across unrelated inputs.
               () = tokio::time::sleep_until(last_pulse + Duration::from_millis(PULSE_INTERVAL_MS)),
                   if mode.has_running_rows() => {}
               () = wait_until(saved_flush) => {
                   redraw |= mode.flush_saved_stream();
                   saved_flush = None;
               }
-              // The incident-notice poll's wake-up: the deadline drain
-              // below the select does the refresh, so the arm only ends
-              // the wait (the pulse arm's shape).
               () = wait_until(incident_poll_at) => {}
-              // The render barrier's deadline: an armed hold whose
-              // needle never lands still pops here -- the plan proceeds
-              // and the assertion then reports the actual frame -- so a
-              // quiet daemon (a catalog answer that never comes)
-              // cannot wedge the loop waiting on events that never
-              // arrive.
               () = wait_until(render_at) => {}
               () = wait_until(status_at.map(tokio::time::Instant::from_std)) => {}
           }
@@ -1197,8 +838,6 @@ async fn run_agents_view_surface(
   for dispatch in action_dispatches {
     let _ = tokio::time::timeout_at(deadline, dispatch).await;
   }
-  // Apply queued delete/rename results before the catalog snapshot, so the
-  // next view run does not show a deleted path or the old saved name.
   for input in pending
     .into_iter()
     .chain(std::iter::from_fn(|| ui_rx.try_recv().ok()))
@@ -1206,8 +845,6 @@ async fn run_agents_view_surface(
     match input {
       UiInput::Action(update) => mode.apply_action(update),
       UiInput::IncidentsLoaded(result) => {
-        // Carry the latest consumed window across the handoff and retire
-        // its predecessor off-thread, just like a live delivery.
         mode.apply_incident_refresh(result);
       }
       _ => {}
@@ -1216,8 +853,6 @@ async fn run_agents_view_surface(
   if terminal_exit {
     exit_guard.arm_for_exit();
   }
-  // A handoff returns the roster connection for the flow's next view run
-  // (TS `persistentState.rosterClient`); a selection-less exit closes it.
   let mut outcome = AgentsViewOutcome {
     frames,
     query: (!mode.query.is_empty()).then_some(mode.query),
@@ -1249,7 +884,6 @@ async fn run_agents_view_surface(
   Ok(AgentsViewRun { outcome, link })
 }
 
-/// Advance the running icon at its fixed cadence, independent of other inputs.
 fn advance_running_pulse(
   mode: &mut AgentsViewMode,
   last_pulse: &mut tokio::time::Instant,
@@ -1266,11 +900,6 @@ fn advance_running_pulse(
   }
 }
 
-/// The daemon-driven answers that jump an armed render barrier: the
-/// saved catalog's landing (or its terminal failure), the heartbeat
-/// catalog's landing, and the stop-or-delete dispatch results are the
-/// events the plan's needles wait on -- they must never queue behind the
-/// hold they satisfy.
 fn is_daemon_answer(input: &UiInput) -> bool {
   matches!(
     input,
@@ -1282,7 +911,6 @@ fn is_daemon_answer(input: &UiInput) -> bool {
   )
 }
 
-/// An unarmed timer never wakes the event loop.
 async fn wait_until(deadline: Option<tokio::time::Instant>) {
   match deadline {
     Some(at) => tokio::time::sleep_until(at).await,

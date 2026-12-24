@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_answers_spelled
-#
-# PROOF: the spelled request is the entry's own writing of it
-# (LA.pp.req_spell), which the entry answers with its reply to the model's
-# judgment (path_policy_ffi_answers, its fit premise from the spec's by
-# LA.pp.fits_code), the spec's spelled answer (LA.pp.reply_spec).
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp

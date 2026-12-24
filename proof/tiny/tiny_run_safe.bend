@@ -1,20 +1,9 @@
-# eukhe: the proof of LAW tiny_run_safe
-#
-# PROOF: each single reply is allowed (tr.allowed, a case per phase and
-# outcome): a use answers only a pong whose tag is the run's (the code
-# compares the texts as the spec does, LA.te.same, and uses on True), a
-# shutdown only a pong of another tag (on False), a launch only a
-# missing or hung-up socket or a shutdown answered bye or cut by the
-# worker's exit; every other reply is allowed as it is. The walk is a
-# conjunction of single replies, by induction on the outcomes.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/base.bend as LawsBase
 import ../../laws/tiny/run.bend as TinyRun
 import ./base.bend as LA
 
-# a pong of tag t, which the spec compares to m as b
 def tr.pong_elect(+m: String, +t: String, b: Bool, e: {LawsBase.text_same(t, m) == b : Bool}) -> {TinyRun.tr_allowed(m, Tn.Pinged{Tn.Pong{t}}, TinyRun.tr_do(Tn.run.elect(m, Tn.elect.pong(b)))) == True{} : Bool}:
   match b:
     case True{}:
@@ -32,7 +21,6 @@ def tr.pong_check(+m: String, +g: Tn.Got, +t: String, b: Bool, e: {LawsBase.text
     case False{}:
       {==}
 
-# the code's comparison, as the spec sees it
 def tr.same(+t: String, +m: String) -> {LawsBase.text_same(t, m) == Tn.same(t, m) : Bool}:
   Equal.sym(Bool, Tn.same(t, m), LawsBase.text_same(t, m), LA.te.same(t, m))
 
@@ -158,7 +146,6 @@ def tr.locking(+m: String, s: Tn.Seen) -> {TinyRun.tr_allowed(m, s, TinyRun.tr_d
     case Tn.Locked{}:
       {==}
 
-# one reply of any run to any outcome is allowed
 def tr.allowed(x: Tn.Run, +s: Tn.Seen) -> {TinyRun.tr_allowed(TinyRun.tr_mine(x), s, TinyRun.tr_do(Tn.step_run(x, s))) == True{} : Bool}:
   match x:
     case Tn.Run{+m, ph}:

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW secret_needs_a_secret_path
-#
-# PROOF: a step has the secret effect exactly when some part's secret
-# field is True (LA.ps.secret_iff, by induction on the parts).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

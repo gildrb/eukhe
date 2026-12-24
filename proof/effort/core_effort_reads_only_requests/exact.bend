@@ -1,14 +1,3 @@
-# eukhe: the entry's decoders read only spelled values
-#
-# Whatever a decoder of bend/ffi_effort.bend reads is the laws' spelling
-# (laws/effort/ladder.bend core_effort_spell_*) of what it read, then its rest,
-# and the counts fit: a tag by the wire's exactness law (wire_nat_exact;
-# an unknown tag is Bad), a Bool by wire_bool_exact, a list by its count
-# (wire_nat_exact, wire_nat_decoded_fits) and item by item, a record (a
-# map, the facts, a request) stage by stage along the entry's seq, the
-# equation of the input so far carried in a predicate per stage (ex.M*,
-# ex.F*, ex.C*).
-
 import Base
 import ../../../bend/effort.bend as Ef
 import ../../../bend/ffi_effort.bend as FEf
@@ -21,12 +10,8 @@ import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def ex.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Tags
-# ----
 
 def ex.Lv(s: String, d: Wr.Dec<Ef.Lv>) -> Type:
   match d:
@@ -134,9 +119,6 @@ def ex.bool.go(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Bo
 
 def ex.bool(+s: String) -> ex.Bool(s, Wr.get_bool(s)):
   ex.bool.go(s, Wr.get_bool(s), {==})
-
-# A map: seven entries along the entry's seq
-# ------------------------------------------
 
 def ex.m2(q: FEf.P2<Ef.Ent, Ef.Ent>, r: String) -> String:
   match q:
@@ -363,10 +345,6 @@ def ex.mmap.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def ex.mmap(+s: String) -> ex.MMap(s, FEf.get_mmap(s)):
   ex.mmap.go(s, Wr.get_nat(s), {==})
 
-# A list of levels: its count, then item by item
-# ----------------------------------------------
-
-# what the item loop's answer says about its input s (m + 1 levels)
 def ex.Tl(s: String, m: Nat, d: Wr.Dec<List<&2, Ef.Lv>>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -388,7 +366,6 @@ def ex.tl.step(-s: String, +x: Ef.Lv, +s3: String, -k: Nat, ea: {s == EffortLadd
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled levels
 def ex.tl(m: Nat, cur: Wr.Dec<Ef.Lv>, +s: String, er: {FEf.get_lv(s) == cur : Wr.Dec<Ef.Lv>}) ->
   ex.Tl(s, m, Wr.get_list.go(~Ef.Lv, ~FEf.get_lv, m, cur)):
   match m cur:
@@ -402,7 +379,6 @@ def ex.tl(m: Nat, cur: Wr.Dec<Ef.Lv>, +s: String, er: {FEf.get_lv(s) == cur : Wr
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def ex.Lvs(s: String, d: Wr.Dec<List<&2, Ef.Lv>>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -447,12 +423,8 @@ def ex.lvs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# every list of levels the decoder reads is spelled, its count fits
 def ex.lvs(+s: String) -> ex.Lvs(s, FEf.get_lvs(s)):
   ex.lvs.top(s, Wr.get_nat(s), {==})
-
-# The facts: six fields along the entry's seq
-# -------------------------------------------
 
 def ex.f2(q: FEf.P2<Bool, Bool>, r: String) -> String:
   match q:
@@ -621,7 +593,6 @@ def ex.facts.of(-s: String, d: Wr.Dec<FEf.P2<FEf.P2<FEf.P2<FEf.P2<FEf.P2<Bool, B
     case Wr.Bad{}:
       Unit{}
 
-# every facts the decoder reads are spelled, their counts fit
 def ex.facts(+s: String) -> ex.Facts(s, FEf.get_facts(s)):
   +d1 = Wr.get_bool(s)
   +d2 = FEf.seq(~Bool, ~Bool, ~Wr.get_bool, d1)
@@ -630,9 +601,6 @@ def ex.facts(+s: String) -> ex.Facts(s, FEf.get_facts(s)):
   +d5 = FEf.seq(~FEf.P2<FEf.P2<FEf.P2<Bool, Bool>, Maybe<&2, Ef.LvMap>>, Maybe<&2, Ef.LvMap>>, ~List<&2, Ef.Lv>, ~FEf.get_lvs, d4)
   +d6 = FEf.seq(~FEf.P2<FEf.P2<FEf.P2<FEf.P2<Bool, Bool>, Maybe<&2, Ef.LvMap>>, Maybe<&2, Ef.LvMap>>, List<&2, Ef.Lv>>, ~List<&2, Ef.Lv>, ~FEf.get_lvs, d5)
   ex.facts.of(s, d6, ex.fs6(s, d5, ex.fs5(s, d4, ex.fs4(s, d3, ex.fs3(s, d2, ex.fs2(s, d1, ex.bool(s)))))))
-
-# A request: its tag, the facts, the level, the direction
-# -------------------------------------------------------
 
 def ex.c2(q: FEf.P2<FEf.Facts, Ef.Lv>, r: String) -> String:
   match q:
@@ -698,7 +666,6 @@ def ex.cs3(-s: String, d: Wr.Dec<FEf.P2<FEf.Facts, Ef.Lv>>, inv: ex.C2(s, d)) ->
     case Wr.Bad{}:
       Unit{}
 
-# what a request decoder's answer says about its input s
 def ex.Req(s: String, d: Wr.Dec<FEf.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -757,6 +724,5 @@ def ex.req.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and fits; the rest follows
 def ex.req(+s: String) -> ex.Req(s, FEf.get_req(s)):
   ex.req.go(s, Wr.get_nat(s), {==})

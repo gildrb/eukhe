@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_ffi_unknown_press
-#
-# PROOF of LAW command_ffi_unknown_press: after a table that reads back
-# (cfr_table_rt), the key tag 2, the line and the row read back (wire
-# laws, cfr_sel_rt); the key tag 2 + n reads as itself or as Bad
-# (ws_nat_read), and both ways the key is Bad, so the request is malformed.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../bend/ffi_command.bend as FCmd
@@ -17,7 +10,6 @@ import ./base/entry.bend as LACommandEntry
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ./command_ffi_round_trip.bend as PCommandFfiRoundTrip
-
 
 def cup_bad(b: Bool, -n: Nat, -rest: String) -> {FCmd.get_press.go(LAWireSpell.ws_nat_answer(b, 2n+n, rest)) == Wr.Bad{} : Wr.Dec<Cmd.Press>}:
   match b:

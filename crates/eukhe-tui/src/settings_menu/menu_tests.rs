@@ -44,8 +44,6 @@ fn tabs_partition_the_settings_rows() {
 #[test]
 fn an_empty_row_set_keeps_the_empty_state_and_closes() {
   let mut menu = SettingsMenu::new(Vec::new());
-  // No tab state exists: the navigation keys no-op (never panic)
-  // and the empty state renders with the tab-less hint.
   assert_eq!(menu.handle_key("down", &kb()), SettingsMenuAction::None);
   assert_eq!(menu.handle_key("2", &kb()), SettingsMenuAction::None);
   let text = render_text(&menu);
@@ -59,7 +57,6 @@ fn an_empty_row_set_keeps_the_empty_state_and_closes() {
 #[test]
 fn confirm_cycles_values_and_reports_the_change() {
   let mut menu = menu();
-  // Auto-compact starts true; Enter flips it to false.
   assert_eq!(
     menu.handle_key("enter", &kb()),
     SettingsMenuAction::Change {
@@ -79,16 +76,13 @@ fn confirm_cycles_values_and_reports_the_change() {
 #[test]
 fn enter_opens_the_thinking_submenu_and_selection_applies() {
   let mut menu = menu();
-  // 2 jumps to the Models tab (thinking lives there).
   menu.handle_key("2", &kb());
   assert_eq!(menu.handle_key("enter", &kb()), SettingsMenuAction::None);
-  // The submenu renders its title and options.
   let text = render_text(&menu);
   assert!(text.iter().any(|row| row.contains("Thinking Level")));
   assert!(text
     .iter()
     .any(|row| row.contains("Select reasoning depth for thinking-capable models")));
-  // Down selects `high`; Enter applies and closes the submenu.
   menu.handle_key("down", &kb());
   assert_eq!(
     menu.handle_key("enter", &kb()),
@@ -97,7 +91,6 @@ fn enter_opens_the_thinking_submenu_and_selection_applies() {
       value: "high".to_string()
     }
   );
-  // The submenu is gone (the hint line is back).
   let text = render_text(&menu);
   assert!(text.iter().any(|row| {
     row.contains("Type to search - Tab/1-6 tabs - left/right/Enter/Space change - Esc close")
@@ -107,17 +100,14 @@ fn enter_opens_the_thinking_submenu_and_selection_applies() {
 #[test]
 fn theme_submenu_previews_and_esc_restores() {
   let mut menu = menu();
-  // 3 jumps to the Display tab (theme leads it).
   menu.handle_key("3", &kb());
   menu.handle_key("enter", &kb());
-  // Selection change previews.
   assert_eq!(
     menu.handle_key("down", &kb()),
     SettingsMenuAction::PreviewTheme {
       name: "dark".to_string()
     }
   );
-  // Esc restores the row's theme (forge) and closes.
   assert_eq!(
     menu.handle_key("esc", &kb()),
     SettingsMenuAction::RestoreTheme {
@@ -135,8 +125,6 @@ fn enter_opens_the_service_tier_submenu_preselected_and_selection_applies() {
     ..Default::default()
   };
   let mut menu = SettingsMenu::new(settings_menu_rows(&values));
-  // 2 jumps to the Models tab; two downs reach the tier row
-  // (thinking, transport, default-service-tier).
   menu.handle_key("2", &kb());
   menu.handle_key("down", &kb());
   menu.handle_key("down", &kb());
@@ -146,8 +134,6 @@ fn enter_opens_the_service_tier_submenu_preselected_and_selection_applies() {
   assert!(text
     .iter()
     .any(|row| row.contains("Cheaper, slower, may hit capacity limits")));
-  // The submenu preselects the current value (flex is the second
-  // option): Enter applies it as the row's change.
   assert_eq!(
     menu.handle_key("enter", &kb()),
     SettingsMenuAction::Change {
@@ -155,7 +141,6 @@ fn enter_opens_the_service_tier_submenu_preselected_and_selection_applies() {
       value: "flex".to_string()
     }
   );
-  // A walk down to auto applies the same change shape.
   assert_eq!(menu.handle_key("enter", &kb()), SettingsMenuAction::None);
   menu.handle_key("down", &kb());
   menu.handle_key("down", &kb());
@@ -166,16 +151,12 @@ fn enter_opens_the_service_tier_submenu_preselected_and_selection_applies() {
       value: "auto".to_string()
     }
   );
-  // Esc inside the submenu closes it (TS `onCancel` -> `done()`)
-  // while the menu itself stays open.
   assert_eq!(menu.handle_key("enter", &kb()), SettingsMenuAction::None);
   assert_eq!(
     menu.handle_key("esc", &kb()),
     SettingsMenuAction::SubmenuClosed
   );
   let text = render_text(&menu);
-  // The menu hint returns with its full grammar (the tabs segment
-  // sits between the search and change segments).
   assert!(text
     .iter()
     .any(|row| row.contains("Enter/Space change - Esc close")));
@@ -184,14 +165,11 @@ fn enter_opens_the_service_tier_submenu_preselected_and_selection_applies() {
 #[test]
 fn typing_filters_the_active_tab_and_esc_cancels() {
   let mut menu = menu();
-  // 2 jumps to the Models tab (thinking + transport).
   menu.handle_key("2", &kb());
   for key in ["t", "r", "a", "n", "s", "p"] {
     menu.handle_key(key, &kb());
   }
   let text = render_text(&menu);
-  // The filter keeps the transport row visible and drops the
-  // tab's other row from the window.
   assert!(text.iter().any(|row| row.contains("Transport")));
   assert!(!text.iter().any(|row| row.contains("Thinking")));
   assert_eq!(menu.handle_key("esc", &kb()), SettingsMenuAction::Cancel);
@@ -200,11 +178,9 @@ fn typing_filters_the_active_tab_and_esc_cancels() {
 #[test]
 fn switching_tabs_shows_that_tabs_settings() {
   let mut menu = menu();
-  // General opens first.
   assert!(render_text(&menu)
     .iter()
     .any(|row| row.contains("Auto-compact")));
-  // 5 jumps to the Editor tab: the editor-side settings only.
   menu.handle_key("5", &kb());
   let text = render_text(&menu);
   assert!(text.iter().any(|row| row.contains("Editor padding")));
@@ -229,7 +205,6 @@ fn arrows_cycle_values_and_the_tab_keys_switch_tabs() {
   assert!(render_text(&menu)
     .iter()
     .any(|row| row.contains("Auto-compact")));
-  // left steps the other way: false -> true.
   assert_eq!(
     menu.handle_key("left", &kb()),
     SettingsMenuAction::Change {
@@ -237,8 +212,6 @@ fn arrows_cycle_values_and_the_tab_keys_switch_tabs() {
       value: "true".to_string()
     }
   );
-  // The arrows never switch tabs anymore: after three rights the
-  // General tab still owns the frame.
   for _ in 0..3 {
     menu.handle_key("right", &kb());
   }
@@ -248,22 +221,18 @@ fn arrows_cycle_values_and_the_tab_keys_switch_tabs() {
   assert!(!render_text(&menu)
     .iter()
     .any(|row| row.contains("Transport")));
-  // tab: General -> Models (the arrows' old job).
   menu.handle_key("tab", &kb());
   assert!(render_text(&menu)
     .iter()
     .any(|row| row.contains("Transport")));
-  // shift+tab: Models -> General.
   menu.handle_key("shift+tab", &kb());
   assert!(render_text(&menu)
     .iter()
     .any(|row| row.contains("Auto-compact")));
-  // 6 jumps to the Agents tab.
   menu.handle_key("6", &kb());
   assert!(render_text(&menu)
     .iter()
     .any(|row| row.contains("Skill commands")));
-  // tab from the last tab wraps to the first: Agents -> General.
   menu.handle_key("tab", &kb());
   assert!(render_text(&menu)
     .iter()
@@ -273,12 +242,8 @@ fn arrows_cycle_values_and_the_tab_keys_switch_tabs() {
 #[test]
 fn arrows_cycle_a_multi_option_row_in_place() {
   let mut menu = menu();
-  // 2 jumps to the Models tab; down reaches Transport (a
-  // four-value row, the multi-option cycling shape).
   menu.handle_key("2", &kb());
   menu.handle_key("down", &kb());
-  // The row's current value is the unset default, so right lands on
-  // the list's first option.
   assert_eq!(
     menu.handle_key("right", &kb()),
     SettingsMenuAction::Change {
@@ -300,7 +265,6 @@ fn arrows_cycle_a_multi_option_row_in_place() {
       value: "websocket-cached".to_string()
     }
   );
-  // left walks the list back the other way.
   assert_eq!(
     menu.handle_key("left", &kb()),
     SettingsMenuAction::Change {
@@ -308,12 +272,9 @@ fn arrows_cycle_a_multi_option_row_in_place() {
       value: "websocket".to_string()
     }
   );
-  // The row shows the cycled value (the change persisted into the
-  // menu's own display state).
   assert!(render_text(&menu)
     .iter()
     .any(|row| row.contains("websocket")));
-  // Enter keeps its cycle: the next value after websocket.
   assert_eq!(
     menu.handle_key("enter", &kb()),
     SettingsMenuAction::Change {
@@ -326,8 +287,6 @@ fn arrows_cycle_a_multi_option_row_in_place() {
 #[test]
 fn arrows_no_op_on_submenu_rows() {
   let mut menu = menu();
-  // 2 jumps to the Models tab; Thinking level is a submenu row --
-  // the arrows change nothing (Enter opens the submenu).
   menu.handle_key("2", &kb());
   assert_eq!(menu.handle_key("right", &kb()), SettingsMenuAction::None);
   assert_eq!(menu.handle_key("left", &kb()), SettingsMenuAction::None);
@@ -339,7 +298,6 @@ fn arrows_no_op_on_submenu_rows() {
 #[test]
 fn a_caret_move_keeps_the_filtered_selection() {
   let mut menu = menu();
-  // "mo" leaves two rows (steering-mode, follow-up-mode).
   for key in ["m", "o"] {
     menu.handle_key(key, &kb());
   }
@@ -347,7 +305,6 @@ fn a_caret_move_keeps_the_filtered_selection() {
   menu.handle_key("down", &kb());
   let selected = menu.tabs[menu.tab].selected;
   assert!(selected > 0);
-  // A caret move edits nothing: the selection stays on the row.
   menu.handle_key("ctrl+left", &kb());
   assert_eq!(
     menu.tabs[menu.tab].selected, selected,
@@ -384,8 +341,6 @@ fn a_paste_types_into_the_search_query_without_spaces() {
 #[test]
 fn digits_type_into_an_active_query() {
   let mut menu = menu();
-  // With an active query, digits are search text: 2 does not jump
-  // to the Models tab (a jump would clear the search).
   menu.handle_key("s", &kb());
   menu.handle_key("2", &kb());
   let text = render_text(&menu);
@@ -396,7 +351,6 @@ fn digits_type_into_an_active_query() {
 #[test]
 fn switching_tabs_keeps_each_tabs_search_and_selection() {
   let mut menu = menu();
-  // Down selects steering mode on General; the round trip keeps it.
   menu.handle_key("down", &kb());
   menu.handle_key("2", &kb());
   menu.handle_key("1", &kb());
@@ -425,8 +379,6 @@ fn switching_tabs_keeps_each_tabs_search_and_selection() {
 fn the_strip_lists_the_tabs_and_marks_the_active_one() {
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::Color256);
   let lines = menu().render(&theme, 100, &KeybindingsManager::new());
-  // The strip rides under the search field with a blank row on
-  // either side (the operator's 2026-09-28 spacing pass).
   let strip_blank_above: String = lines[3].iter().map(|span| span.content.as_str()).collect();
   assert_eq!(strip_blank_above, "");
   let text: String = lines[4].iter().map(|span| span.content.as_str()).collect();
@@ -478,8 +430,6 @@ fn render_shows_value_and_selected_description() {
   assert!(text.iter().any(|row| {
     row.contains("Type to search - Tab/1-6 tabs - left/right/Enter/Space change - Esc close")
   }));
-  // The selected first row carries the menu marker and its value
-  // rides the row's trailing cluster (the shared menu-row grammar).
   let selected = text
     .iter()
     .find(|row| row.starts_with('>'))
@@ -501,18 +451,12 @@ fn render_shows_value_and_selected_description() {
 #[test]
 fn opening_into_a_setting_keeps_the_top_bar_and_the_padding() {
   let mut menu = menu();
-  // 2 jumps to the Models tab; Enter opens the Thinking level
-  // submenu (the open-into-a-setting path).
   menu.handle_key("2", &kb());
   menu.handle_key("enter", &kb());
   let text = render_text(&menu);
   assert_eq!(text[0], "-".repeat(100));
-  // The setting's name and description keep the list rows'
-  // padding-x (the regression pin b).
   assert_eq!(text[1], "  Thinking Level");
   assert!(text[3].starts_with("  Select reasoning depth"));
-  // The submenu's own keyboard-shortcuts row carries the same
-  // padding (the padding family).
   assert!(text
     .iter()
     .any(|row| row.starts_with("  Enter select - Esc back")));

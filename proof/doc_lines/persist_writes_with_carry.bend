@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW persist_writes_with_carry: persist is start from
-# the held carry, and start weaves the carry rule (LAW persist_weaves_carry)
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

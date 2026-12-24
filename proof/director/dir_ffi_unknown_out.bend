@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_unknown_out
-#
-# PROOF: the cap, the steps left and the stack read back as in
-# dir_ffi_unknown_end; the end tag 1 reads back, and an outcome tag of 3
-# or more reads as itself, or as Bad when too long (ws_nat_read): the
-# outcome decoder answers Bad both ways.
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/ffi_director.bend as FDr
@@ -25,7 +18,6 @@ def pduo.ans(b: Bool, +n: Nat, +rest: String) -> {FDr.get_end.some(LAWireSpell.w
     case False{}:
       {==}
 
-# an ended loop with an outcome tag of 3 or more is Bad
 def pduo.bad(+n: Nat, +rest: String) -> {FDr.get_end(Wr.put_nat(1n, Wr.put_nat(3n+n, rest))) == Wr.Bad{} : Wr.Dec<Maybe<&2, Dr.Out>>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(1n, Wr.put_nat(3n+n, rest))), Wr.Got{1n, Wr.put_nat(3n+n, rest)}, Wire.wire_nat_round_trip(1n, Wr.put_nat(3n+n, rest), {==})) : {FDr.get_end.go(_) == Wr.Bad{} : Wr.Dec<Maybe<&2, Dr.Out>>}
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(3n+n, rest)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(3n+n), 3n+n, rest), LAWireSpell.ws_nat_read(3n+n, rest)) : {FDr.get_end.some(_) == Wr.Bad{} : Wr.Dec<Maybe<&2, Dr.Out>>}

@@ -6,23 +6,13 @@ use super::{
 };
 
 impl AgentsViewMode {
-  /// Rebuild rows from the current roster, catalog, and query (TS
-  /// `reconcileCatalogs` + `getFilteredRecords`). A scoped run lists the
-  /// scope root's subtree with the root's own row excluded (its direct
-  /// children list as top-level rows); a scope root that left the roster
-  /// falls back to the global list with a status message and reports the
-  /// drop so the flow discards the scope.
   pub(super) fn rebuild_rows(&mut self) {
     let selected = self.rows.get(self.selected);
     let identity = selected.map(|row| row.identity.clone());
-    // A selected branch that settles moves behind its parent's fold.
     let followed_parent = selected
       .filter(|row| row.kind == RowKind::Subagent)
       .and_then(|row| row.parent_identity.clone());
     let records = reconcile_unified_sessions(&self.roster, &self.saved);
-    // Scope resolution (TS `resolveAgentsViewScopeFrames`): a frame
-    // whose root is gone drops, with the nearest fallback surfaced as a
-    // status message.
     let scope = self.options.scope.as_ref().filter(|_| !self.scope_dropped);
     let (root, scoped) = scope
       .and_then(|scope| resolve_scope(&records, scope))
@@ -105,8 +95,6 @@ impl AgentsViewMode {
         }
       }
     }
-    // Keep the selection on the same row across rebuilds, falling back
-    // to the carried identity/key (TS `resolveAgentsViewSelectionState`).
     self.selected = resolve_selection(
       &rows,
       self.selected,
@@ -124,10 +112,6 @@ impl AgentsViewMode {
     self.rows = rows;
     self.action_targets = super::action_targets::ActionTargets::build(&records, &self.roster);
     self.rebuild_return_targets(&records);
-    // The armed confirm only rides a row the list still carries
-    // under the session key it armed with: a removed, re-created,
-    // or re-keyed row retires it, so the hint always matches a row
-    // the execution gate accepts.
     self.pending_delete = self.pending_delete.take().filter(|pending| {
       self
         .rows
@@ -254,8 +238,6 @@ impl AgentsViewMode {
       })
       .collect();
     self.saved_fetch_failed = false;
-    // The catalog settled (TS `persistentState.savedCatalogLoaded =
-    // true`): the flow's next view run reuses it without a fetch.
     self.saved_catalog_loaded = true;
   }
 
@@ -278,8 +260,6 @@ impl AgentsViewMode {
   }
 
   pub(super) fn handle_key(&mut self, key: &str) {
-    // TS `handleInput`'s first call: a sticky line clears on any
-    // keypress (the transient lines ride their own expiry).
     self.clear_sticky_status();
     let was_armed = self.exit_armed;
     if self.notice.take().is_some() && !self.keybindings.matches(key, "app.clear") {
@@ -322,8 +302,6 @@ impl AgentsViewMode {
       self.set_status("Incident notice dismissed");
       return;
     }
-    // TS `app.agents.rename` (default ctrl+r, empty editor only,
-    // before the delete arm -- TS :1153): enter the rename composer.
     if !has_query && matches("app.agents.rename") {
       self.enter_rename_mode();
       return;
@@ -372,8 +350,6 @@ impl AgentsViewMode {
       self.cycle_program_for_selected();
       return;
     }
-    // TS `app.agents.expand` (default alt+right, search empty): toggle
-    // the selected parent's list when it has children.
     if !has_query && matches("app.agents.expand") {
       if self
         .rows
@@ -388,8 +364,6 @@ impl AgentsViewMode {
       self.open_selected();
       return;
     }
-    // List navigation (TS `handleListNavigation`): the selection keys
-    // and the page keys move the selection.
     if matches("tui.select.up") {
       self.move_selection(-1);
       return;
@@ -442,15 +416,11 @@ impl AgentsViewMode {
       }
       return;
     }
-    // TS `app.exit` (default ctrl+d, empty editor -- the editor's
-    // `onCtrlD`): leave the view without opening a session.
     if !has_query && matches("app.exit") {
       self.running = false;
       return;
     }
     if matches("tui.editor.deleteCharBackward") {
-      // A no-op edit on an empty query changes nothing: the
-      // re-arm's expensive retry must not fire behind it.
       if self.query.pop().is_some() {
         self.query_changed(false);
       }
@@ -462,7 +432,6 @@ impl AgentsViewMode {
       }
       return;
     }
-    // TS `Editor.handleInput`'s `deleteWordBackward` (ctrl+w / alt+backspace).
     if matches("tui.editor.deleteWordBackward") {
       if truncate_trailing_word(&mut self.query) {
         self.query_changed(false);

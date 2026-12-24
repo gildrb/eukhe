@@ -1,10 +1,3 @@
-# eukhe: lemmas shared by the entry proofs (doc_commit, dash_access,
-# gateway_answer): a wire list of String
-#
-# A spelled list of strings that fit reads back (dcw.strs.rt) and a
-# decoded one is spelled, its count and every length within the wire
-# (dcw.strs.list).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/doc_commit.bend as DocCommit
@@ -13,9 +6,6 @@ import ../../laws/wire.bend as Wire
 import ./bool.bend as LBool
 import ./logic/bool.bend as LLogicBool
 import ./wire_dec.bend as LE
-
-# One item
-# --------
 
 def dcw.strs.item_rt(+x: String, +rest: String, h: {LawsBase.wire_fits(String.length(x)) == True{} : Bool}) -> {Wr.get_str(Wr.put_str(x, rest)) == Wr.Got{x, rest} : Wr.Dec<String>}:
   Wire.wire_str_round_trip(x, rest, h)
@@ -29,10 +19,6 @@ def dcw.strs.tl(+x: String, +t: List<&2, String>, h: {DocCommit.sp_fit_strs(x <>
 def dcw.strs.cons_fit(-x: String, -t: List<&2, String>, fx: {LawsBase.wire_fits(String.length(x)) == True{} : Bool}, ft: {DocCommit.sp_fit_strs(t) == True{} : Bool}) -> {DocCommit.sp_fit_strs(x <> t) == True{} : Bool}:
   LBool.cb_and_intro(LawsBase.wire_fits(String.length(x)), DocCommit.sp_fit_strs(t), fx, ft)
 
-# The spelling
-# ------------
-
-# the spec's items of xs, then rest
 def dcw.strs.items(xs: List<&2, String>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -49,16 +35,11 @@ def dcw.strs.put_go(xs: List<&2, String>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~String, ~Wr.put_str, t, rest), (List.length(&2, String, t), dcw.strs.items(t, rest)), dcw.strs.put_go(t, rest)) : {Wr.put_list.step(~String, ~Wr.put_str, x, _) == (1n+List.length(&2, String, t), Wr.put_str(x, dcw.strs.items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def dcw.strs.put(+xs: List<&2, String>, -rest: String) ->
   {Wr.put_list(~String, ~Wr.put_str, xs, rest) == Wr.put_nat(List.length(&2, String, xs), dcw.strs.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~String, ~Wr.put_str, xs, rest), (List.length(&2, String, xs), dcw.strs.items(xs, rest)), dcw.strs.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, String, xs), dcw.strs.items(xs, rest)) : String}
   {==}
 
-# Round trip
-# ----------
-
-# the item loop reads back x then t
 def dcw.strs.go_rt(+t: List<&2, String>, +x: String, +rest: String, h: {DocCommit.sp_fit_strs(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, t), Wr.get_str(Wr.put_str(x, dcw.strs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, String>>}:
   match t:
@@ -72,8 +53,6 @@ def dcw.strs.go_rt(+t: List<&2, String>, +x: String, +rest: String, h: {DocCommi
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, u), Wr.get_str(r2)), Wr.Got{y <> u, rest}, dcw.strs.go_rt(u, y, rest, dcw.strs.tl(x, y <> u, hh))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
       {==}
 
-# a spelled list whose count and items fit reads back, and the rest is
-# untouched
 def dcw.strs.rt(xs: List<&2, String>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, String, xs)) == True{} : Bool}, hf: {DocCommit.sp_fit_strs(xs) == True{} : Bool}) ->
   {Wr.get_list(~String, ~Wr.get_str, Wr.put_list(~String, ~Wr.put_str, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, String>>}:
   match xs:
@@ -86,15 +65,10 @@ def dcw.strs.rt(xs: List<&2, String>, +rest: String, hn: {LawsBase.wire_fits(Lis
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, String, x <> t), items)), Wr.Got{List.length(&2, String, x <> t), items}, Wire.wire_nat_round_trip(List.length(&2, String, x <> t), items, hn)) : {Wr.get_list.start(~String, ~Wr.get_str, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, String>>}
       dcw.strs.go_rt(t, x, rest, hf)
 
-# the round trip, turned around
 def dcw.strs.back(+xs: List<&2, String>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, String, xs)) == True{} : Bool}, hf: {DocCommit.sp_fit_strs(xs) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~String, ~Wr.get_str, Wr.put_list(~String, ~Wr.put_str, xs, rest)) : Wr.Dec<List<&2, String>>}:
   Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, Wr.put_list(~String, ~Wr.put_str, xs, rest)), Wr.Got{xs, rest}, dcw.strs.rt(xs, rest, hn, hf))
 
-# Exactness
-# ---------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def dcw.strs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -114,7 +88,6 @@ def dcw.strs.step(-s: String, +x: String, +s3: String, -k: Nat, ex: {s == Wr.put
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled items that fit
 def dcw.strs.loop(m: Nat, cur: Wr.Dec<String>, +s: String, pc: LE.dcw.SP(s, cur)) ->
   dcw.strs.PL(s, m, Wr.get_list.go(~String, ~Wr.get_str, m, cur)):
   match m cur:
@@ -130,7 +103,6 @@ def dcw.strs.loop(m: Nat, cur: Wr.Dec<String>, +s: String, pc: LE.dcw.SP(s, cur)
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def dcw.strs.LS(s: String, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -181,6 +153,5 @@ def dcw.strs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a list decoded is spelled, and what it holds fits the wire
 def dcw.strs.list(+s: String) -> dcw.strs.LS(s, Wr.get_list(~String, ~Wr.get_str, s)):
   dcw.strs.top(s, Wr.get_nat(s), {==})

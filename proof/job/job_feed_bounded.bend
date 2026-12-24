@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW job_feed_bounded
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
@@ -7,7 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ./base.bend as LA
 
-# a + m <= t when a <= t and m <= t - a
 def pj.add_le_sub(a: Nat, t: Nat, +m: Nat, ha: {Nat.is_le(a, t) == True{} : Bool}, hm: {Nat.is_le(m, Nat.sub(t, a)) == True{} : Bool}) -> {Nat.is_le(Nat.add(a, m), t) == True{} : Bool}:
   match a t:
     case 0n 0n:

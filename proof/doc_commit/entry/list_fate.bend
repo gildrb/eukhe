@@ -1,9 +1,3 @@
-# eukhe: lemmas of the doc_commit entry proofs: the list of Fate (answer)
-#
-# A spelled list of Fate reads back (dcw.fates.rt) and a decoded one is
-# spelled with a count that fits (dcw.fates.list): each Fate and its
-# Outcome tag by tag with wire_nat_exact.
-
 import Base
 import ../../../bend/doc_commit.bend as Cm
 import ../../../bend/ffi_doc_commit.bend as FCm
@@ -14,10 +8,6 @@ import ../../../laws/wire.bend as Wire
 import ../base.bend as LA
 import ../../base/wire_dec.bend as LE
 
-# One item
-# --------
-
-# a spelled Fate reads back
 def dcw.fates.item_rt(x: Cm.Fate, +rest: String) -> {FCm.get_fate(DocCommit.sp_w_fate(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Cm.Fate>}:
   match x:
     case Cm.Noop{}:
@@ -110,14 +100,9 @@ def dcw.fate.start(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dcw.fates
     case Wr.Bad{}:
       Unit{}
 
-# a Fate decoded is spelled
 def dcw.fates.item(+s: String) -> dcw.fates.IP(s, FCm.get_fate(s)):
   dcw.fate.start(s, Wr.get_nat(s), LE.dcw.nat(s))
 
-# The spelling
-# ------------
-
-# the spec's items of xs, then rest
 def dcw.fates.items(xs: List<&2, Cm.Fate>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -134,16 +119,11 @@ def dcw.fates.put_go(xs: List<&2, Cm.Fate>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Cm.Fate, ~DocCommit.sp_w_fate, t, rest), (List.length(&2, Cm.Fate, t), dcw.fates.items(t, rest)), dcw.fates.put_go(t, rest)) : {Wr.put_list.step(~Cm.Fate, ~DocCommit.sp_w_fate, x, _) == (1n+List.length(&2, Cm.Fate, t), DocCommit.sp_w_fate(x, dcw.fates.items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def dcw.fates.put(+xs: List<&2, Cm.Fate>, -rest: String) ->
   {Wr.put_list(~Cm.Fate, ~DocCommit.sp_w_fate, xs, rest) == Wr.put_nat(List.length(&2, Cm.Fate, xs), dcw.fates.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Cm.Fate, ~DocCommit.sp_w_fate, xs, rest), (List.length(&2, Cm.Fate, xs), dcw.fates.items(xs, rest)), dcw.fates.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Cm.Fate, xs), dcw.fates.items(xs, rest)) : String}
   {==}
 
-# Round trip
-# ----------
-
-# the item loop reads back x then t
 def dcw.fates.go_rt(+t: List<&2, Cm.Fate>, +x: Cm.Fate, +rest: String) ->
   {Wr.get_list.go(~Cm.Fate, ~FCm.get_fate, List.length(&2, Cm.Fate, t), FCm.get_fate(DocCommit.sp_w_fate(x, dcw.fates.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cm.Fate>>}:
   match t:
@@ -156,7 +136,6 @@ def dcw.fates.go_rt(+t: List<&2, Cm.Fate>, +x: Cm.Fate, +rest: String) ->
       %Equal.sym(Wr.Dec<List<&2, Cm.Fate>>, Wr.get_list.go(~Cm.Fate, ~FCm.get_fate, List.length(&2, Cm.Fate, u), FCm.get_fate(r2)), Wr.Got{y <> u, rest}, dcw.fates.go_rt(u, y, rest)) : {Wr.get_list.cons(Cm.Fate, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Cm.Fate>>}
       {==}
 
-# a spelled list whose count fits reads back, and the rest is untouched
 def dcw.fates.rt(xs: List<&2, Cm.Fate>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Cm.Fate, xs)) == True{} : Bool}) ->
   {Wr.get_list(~Cm.Fate, ~FCm.get_fate, Wr.put_list(~Cm.Fate, ~DocCommit.sp_w_fate, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Cm.Fate>>}:
   match xs:
@@ -169,15 +148,10 @@ def dcw.fates.rt(xs: List<&2, Cm.Fate>, +rest: String, hn: {LawsBase.wire_fits(L
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Cm.Fate, x <> t), items)), Wr.Got{List.length(&2, Cm.Fate, x <> t), items}, Wire.wire_nat_round_trip(List.length(&2, Cm.Fate, x <> t), items, hn)) : {Wr.get_list.start(~Cm.Fate, ~FCm.get_fate, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cm.Fate>>}
       dcw.fates.go_rt(t, x, rest)
 
-# the round trip, turned around
 def dcw.fates.back(+xs: List<&2, Cm.Fate>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Cm.Fate, xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Cm.Fate, ~FCm.get_fate, Wr.put_list(~Cm.Fate, ~DocCommit.sp_w_fate, xs, rest)) : Wr.Dec<List<&2, Cm.Fate>>}:
   Equal.sym(Wr.Dec<List<&2, Cm.Fate>>, Wr.get_list(~Cm.Fate, ~FCm.get_fate, Wr.put_list(~Cm.Fate, ~DocCommit.sp_w_fate, xs, rest)), Wr.Got{xs, rest}, dcw.fates.rt(xs, rest, hn))
 
-# Exactness
-# ---------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def dcw.fates.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cm.Fate>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -196,7 +170,6 @@ def dcw.fates.step(-s: String, +x: Cm.Fate, +s3: String, -k: Nat, ex: {s == DocC
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled items
 def dcw.fates.loop(m: Nat, cur: Wr.Dec<Cm.Fate>, +s: String, pc: dcw.fates.IP(s, cur)) ->
   dcw.fates.PL(s, m, Wr.get_list.go(~Cm.Fate, ~FCm.get_fate, m, cur)):
   match m cur:
@@ -210,7 +183,6 @@ def dcw.fates.loop(m: Nat, cur: Wr.Dec<Cm.Fate>, +s: String, pc: dcw.fates.IP(s,
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def dcw.fates.LS(s: String, d: Wr.Dec<List<&2, Cm.Fate>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -260,6 +232,5 @@ def dcw.fates.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# a list decoded is spelled, and what it holds fits the wire
 def dcw.fates.list(+s: String) -> dcw.fates.LS(s, Wr.get_list(~Cm.Fate, ~FCm.get_fate, s)):
   dcw.fates.top(s, Wr.get_nat(s), {==})

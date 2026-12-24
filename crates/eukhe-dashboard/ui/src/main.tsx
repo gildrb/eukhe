@@ -1,7 +1,6 @@
 // Boot: the theme, the link (frames folded into the session), the route
 // (which chat is bound), the 4 Hz tick while a turn runs or a loop's time
 // counts down, the document title and the notifications, then the app.
-
 import "./global.css";
 import { render } from "preact";
 import { App } from "./components/App.tsx";
@@ -83,6 +82,7 @@ function notify(title: string, body: string) {
       shown.close();
     });
   } catch {
+    // Some platforms only allow notifications from a service worker.
     // Some platforms only allow notifications from a service worker.
   }
 }

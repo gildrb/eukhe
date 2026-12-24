@@ -1,99 +1,76 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 
-/// A value: a Bool, or the caller's reference to a value of another type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Val {
   Nat(u64),
   Bool(bool),
 }
 
-/// The type of a cvar: Bool, or any other (a [`Val::Nat`] reference).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
   Nat,
   Bool,
 }
 
-/// A declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decl {
   pub id: u64,
   pub ty: Ty,
-  /// Local (each agent may have its own value), else Global.
   pub local: bool,
   pub persist: bool,
   pub replicate: bool,
   pub init: Val,
 }
 
-/// A set: cvar `id` takes `val`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bind {
   pub id: u64,
   pub val: Val,
 }
 
-/// An agent of a family: its profile and its own sets.
 #[derive(Clone, Copy, Debug)]
 pub struct Agent<'a> {
   pub profile: &'a [Bind],
   pub sets: &'a [Bind],
 }
 
-/// The layer a set goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
-  /// settings.json and config.cfg.
   Config,
-  /// A profile or an agent's own sets.
   Agent,
 }
 
-/// The flag [`written`] selects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
   Persist,
   Replicate,
 }
 
-/// The first declaration a registry drops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-  /// It repeats this id.
   Twice(u64),
-  /// Its default does not have its type.
   BadInit(u64),
 }
 
-/// The value of one cvar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resolved {
-  /// Its value (the default when no layer sets it).
   pub value: Val,
-  /// A layer sets it (else only the default applies).
   pub layered: bool,
 }
 
-/// The verdict on a toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
   Undeclared,
-  /// A Global cvar, in an agent layer.
   Global,
-  /// Its value is not a Bool.
   NotBool,
-  /// The set that flips it.
   Flip(Bind),
 }
 
-/// The verdict on a set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {
   Undeclared,
-  /// A Global cvar, in an agent layer.
   Global,
-  /// A value of the wrong type.
   BadType,
   Valid,
 }
@@ -153,9 +130,6 @@ fn read_binds(r: &mut Reader<'_>) -> Result<Vec<Bind>, WireError> {
   r.list(read_bind)
 }
 
-/// The first declaration of `decls` a registry drops (`Cv.refusal`): a
-/// second declaration of an id, or a default of the wrong type; `None`
-/// when every declaration is kept.
 #[must_use]
 pub fn refusal(table: &[Decl]) -> Option<Refusal> {
   let mut w = Writer::new();
@@ -170,9 +144,6 @@ pub fn refusal(table: &[Decl]) -> Option<Refusal> {
   })
 }
 
-/// The value of each cvar of `table`, in order, for the last agent of the
-/// family chain `chain` (root first) over config.cfg `cfg` (`Cv.value`,
-/// `Cv.layered`).
 #[must_use]
 pub fn values(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>]) -> Vec<Resolved> {
   let mut w = Writer::new();
@@ -191,8 +162,6 @@ pub fn values(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>]) -> Vec<Resolved
   })
 }
 
-/// A toggle of cvar `id` into `into` by the last agent of `chain`
-/// (`Cv.tog`).
 #[must_use]
 pub fn toggle(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>], into: Layer, id: u64) -> Toggle {
   let mut w = Writer::new();
@@ -212,7 +181,6 @@ pub fn toggle(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>], into: Layer, id
   })
 }
 
-/// The verdict on the set `set` in a layer `into` (`Cv.check`).
 #[must_use]
 pub fn check(table: &[Decl], into: Layer, set: Bind) -> Check {
   let mut w = Writer::new();
@@ -234,8 +202,6 @@ pub fn check(table: &[Decl], into: Layer, set: Bind) -> Check {
   })
 }
 
-/// The sets of `sets` an agent writes to its cfg ([`Flag::Persist`]) or
-/// replicates ([`Flag::Replicate`]), in order (`Cv.written`).
 #[must_use]
 pub fn written(table: &[Decl], sets: &[Bind], flag: Flag) -> Vec<Bind> {
   let mut w = Writer::new();
@@ -246,9 +212,6 @@ pub fn written(table: &[Decl], sets: &[Bind], flag: Flag) -> Vec<Bind> {
   Entry::CvarLayers.evaluate(&mut w, read_binds)
 }
 
-/// The config layer of a settings document (`Cv.document`): per
-/// declaration, the set of `merged` (a Local cvar) or of `global` (a
-/// Global cvar) when it is valid.
 #[must_use]
 pub fn document(table: &[Decl], merged: &[Bind], global: &[Bind]) -> Vec<Bind> {
   let mut w = Writer::new();

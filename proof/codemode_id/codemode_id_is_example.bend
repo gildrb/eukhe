@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW codemode_id_is_example
-
 import Base
 import ../../bend/codemode_id.bend as Ci
 import ../../bend/ffi_codemode_id.bend as FCi
@@ -12,8 +10,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../../laws/codemode_id.bend as CodemodeId
 import ./base.bend as LACodemodeId
-
-# PROOF of LAW codemode_id_is_example: each anchor computes.
 
 def CodemodeId.codemode_id_is_example():
   ({==}, ({==}, ({==}, ({==}, ({==}, {==})))))

@@ -1,40 +1,6 @@
-# ffi_work: the session's work as the stall checks measure it, as an
-# entry of the compiled Bend core (bend/progress.bend). Two parts:
-#
-# - the stepper: the work ledger of one conversation
-#   (crates/eukhe-core/src/durable/children/work.rs `WorkLedger`), kept in
-#   the Bend heap. Each step is one event to `M.next`; the reply is its
-#   answer.
-# - the call: which last check the autonomous run's progress check
-#   compares with (`M.compared`, eukhe-core's autonomous run); Rust then
-#   asks bend/ffi_progress.bend for the check.
-#
-# The codec is the wire format of bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#
-#   open    nothing                                   reply: empty
-#   step    Ev                                        reply: Out
-#   Ev      0, at: Maybe<Nat>, List<Ent> (the view) | 1, List<Ent> (a page)
-#           | 2, fp: Nat (a progress note)
-#   Ent     id: Nat, List<Blk>
-#   Blk     0, key: Nat, fp: Nat (a call) | 1, key: Nat, fp: Nat (a result)
-#           | 2, (text) | 3, (thinking) | 4, (user) | 5, (system)
-#   Out     0, work: Nat, read: Nat, last: Maybe<Nat> | 1, (again)
-#   ffi     Maybe<Last>, Last = run: Bool, stalls: Nat, work: Nat
-#                                                     reply: Maybe<Prior>,
-#           Prior = stalls: Nat, work: Nat
-#
-# A malformed event, or one with input left over, answers the wire's error
-# form and keeps the ledger; an open with input opens the refused state,
-# which answers every step with the error form; a malformed call answers
-# the error form. laws/work.bend (work_entry_*, prior_entry_*) pins the
-# entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./progress.bend as M
-
-# Decoders
-# --------
 
 def get_blk.res.fp(+k: Nat, r: W.Dec<Nat>) -> W.Dec<M.Blk>:
   match r:
@@ -88,7 +54,6 @@ def get_blk.go(r: W.Dec<Nat>) -> W.Dec<M.Blk>:
     case W.Bad{}:
       W.Bad{}
 
-# a block
 def get_blk(s: String) -> W.Dec<M.Blk>:
   get_blk.go(W.get_nat(s))
 
@@ -106,7 +71,6 @@ def get_ent.go(r: W.Dec<Nat>) -> W.Dec<M.Ent>:
     case W.Bad{}:
       W.Bad{}
 
-# an entry
 def get_ent(s: String) -> W.Dec<M.Ent>:
   get_ent.go(W.get_nat(s))
 
@@ -133,7 +97,6 @@ def get_at.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<Nat>
 def get_at(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_at.go(W.get_nat(s))
 
@@ -183,7 +146,6 @@ def get_ev.go(r: W.Dec<Nat>) -> W.Dec<M.Ev>:
     case W.Bad{}:
       W.Bad{}
 
-# the event of a step
 def get_ev(s: String) -> W.Dec<M.Ev>:
   get_ev.go(W.get_nat(s))
 
@@ -224,12 +186,8 @@ def get_last.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, M.Last>>:
     case W.Bad{}:
       W.Bad{}
 
-# the request of the call: the last check, if any
 def get_last(s: String) -> W.Dec<Maybe<&2, M.Last>>:
   get_last.go(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_at(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -238,7 +196,6 @@ def put_at(m: Maybe<&2, Nat>, rest: String) -> String:
     case Some{x}:
       W.put_nat(1n, W.put_nat(x, rest))
 
-# the reply of a step
 def put_out(o: M.Out) -> String:
   match o:
     case M.Read{w, r, z}:
@@ -246,7 +203,6 @@ def put_out(o: M.Out) -> String:
     case M.Again{}:
       W.put_nat(1n, "")
 
-# the reply of the call
 def put_prior(m: Maybe<&2, M.Prior>) -> String:
   match m:
     case None{}:
@@ -255,9 +211,6 @@ def put_prior(m: Maybe<&2, M.Prior>) -> String:
       match p:
         case M.Prior{s, w}:
           W.put_nat(1n, W.put_nat(s, W.put_nat(w, "")))
-
-# The call
-# --------
 
 def run.end(whole: Bool, m: Maybe<&2, M.Last>) -> String:
   match whole:
@@ -273,14 +226,9 @@ def run(r: W.Dec<Maybe<&2, M.Last>>) -> String:
     case W.Bad{}:
       W.err("work: malformed request")
 
-# the entry's call: the prior check the run's check compares with
 def ffi(input: String) -> String:
   run(get_last(input))
 
-# The stepper
-# -----------
-
-# the ledger, or a refused open
 type St is Data:
   Live{l: M.Led}
   Shut{}
@@ -292,7 +240,6 @@ def open.go(done: Bool) -> St & String:
     case False{}:
       (Shut{}, W.err("work: the open takes no input"))
 
-# open: a ledger that read nothing
 def open(input: String) -> St & String:
   open.go(W.end(input))
 
@@ -314,7 +261,6 @@ def step.ev(l: M.Led, r: W.Dec<M.Ev>) -> St & String:
     case W.Bad{}:
       (Live{l}, W.err("work: malformed event"))
 
-# step: one event of the ledger; the reply is its answer
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{l}:

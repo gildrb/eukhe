@@ -11,8 +11,6 @@ use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// A file a call is about to change: its real path and the digests of the
-/// bytes it replaces and of the bytes it writes (`None`: no file).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ProbedFile {
   path: PathBuf,
@@ -20,7 +18,6 @@ struct ProbedFile {
   next: Option<String>,
 }
 
-/// The record of a call: every file it is about to change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct WriteProbe {
   files: Vec<ProbedFile>,
@@ -30,14 +27,9 @@ fn digest(bytes: &[u8]) -> String {
   format!("{:x}", Sha256::digest(bytes))
 }
 
-/// The [`Witness`] of one documents tool call: it keeps every change the
-/// call's writes told it, one per file (a rebase replaces its file's), and
-/// records them all in the call's task before the write goes on.
 pub(super) struct ProbeWitness {
   api: Arc<dyn ToolExecutionApi>,
   cx: Context,
-  /// The runtime the record commits on; the witness runs on a blocking
-  /// thread of it.
   runtime: tokio::runtime::Handle,
   probe: Mutex<WriteProbe>,
 }
@@ -77,14 +69,11 @@ impl Witness for ProbeWitness {
   }
 }
 
-/// The probe of the documents tools that write: a file write, whose
-/// record's files are read on a blocking thread.
 pub(super) fn probe() -> ToolProbe {
   ToolProbe {
     effect: EffectKind::Write,
     look: Arc::new(|record: JsonValue| {
       async move {
-        // A probe that could not finish tells nothing.
         tokio::task::spawn_blocking(move || seen(&record))
           .await
           .unwrap_or(Seen::Dark)
@@ -94,10 +83,6 @@ pub(super) fn probe() -> ToolProbe {
   }
 }
 
-/// What the files of `record` show: every file holds the bytes the call
-/// wrote, [`Seen::Landed`]; every file holds the bytes it replaced,
-/// [`Seen::Clean`]; else (a file that holds other bytes or cannot be read,
-/// a record that is not a probe's) [`Seen::Dark`].
 fn seen(record: &JsonValue) -> Seen {
   let Ok(probe) = from_json::<WriteProbe>(record) else {
     return Seen::Dark;
@@ -126,7 +111,6 @@ fn seen(record: &JsonValue) -> Seen {
 mod tests {
   use super::*;
 
-  /// The probe of `files`, each `(name, base, next)` under `dir`.
   fn record(dir: &std::path::Path, files: &[(&str, Option<&str>, Option<&str>)]) -> JsonValue {
     to_json(&WriteProbe {
       files: files
@@ -152,12 +136,9 @@ mod tests {
       record(dir, &[("new.txt", Some("old\n"), Some("new\n"))]),
       record(dir, &[("old.txt", Some("old\n"), Some("new\n"))]),
       record(dir, &[("other.txt", Some("old\n"), Some("new\n"))]),
-      // A created file, there and not yet there.
       record(dir, &[("new.txt", None, Some("new\n"))]),
       record(dir, &[("absent.txt", None, Some("new\n"))]),
-      // A removed file.
       record(dir, &[("absent.txt", Some("old\n"), None)]),
-      // One file landed, the other not yet: a partial write.
       record(
         dir,
         &[

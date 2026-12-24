@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_compact_goes_on_with_room
-#
-# PROOF: by computation on the compaction's kind.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

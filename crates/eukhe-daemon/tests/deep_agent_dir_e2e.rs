@@ -13,8 +13,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// One test's sandbox: a root whose agent dir, socket and workspace sit
-/// past every endpoint name limit.
 struct Lane {
   _dir: tempfile::TempDir,
   root: PathBuf,
@@ -41,7 +39,6 @@ impl Lane {
     self.root.join("agent")
   }
 
-  /// The default supervisor socket of the agent dir.
   fn socket(&self) -> PathBuf {
     self.agent_dir().join("run").join("daemon.sock")
   }
@@ -72,7 +69,6 @@ impl Lane {
     )
   }
 
-  /// A faux script: the model's responses, one per model call.
   fn script(&self, name: &str, responses: &Value) -> PathBuf {
     let path = self.root.join(format!("{name}.json"));
     std::fs::write(
@@ -83,8 +79,6 @@ impl Lane {
     path
   }
 
-  /// A kernel cell running `body` with `record(value)` writing the
-  /// receipt `name`; a failure writes `<name>.error` and re-raises.
   fn cell(&self, name: &str, body: &str) -> String {
     let receipt = self.receipts().join(format!("{name}.json"));
     let error = self.receipts().join(format!("{name}.error"));
@@ -100,8 +94,6 @@ impl Lane {
         )
   }
 
-  /// The recorded receipt `name`, waiting for the cell that writes it;
-  /// a failed cell's traceback fails the test at once.
   fn receipt(&self, name: &str) -> Value {
     let receipt = self.receipts().join(format!("{name}.json"));
     let error = self.receipts().join(format!("{name}.error"));
@@ -119,14 +111,12 @@ impl Lane {
   }
 }
 
-/// Wait until the supervisor accepts connections; read its hello.
 fn connect(socket: &Path) -> Client {
   let (client, hello) = Client::connect(socket);
   assert_eq!(hello["type"], "daemon_hello", "{hello}");
   client
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<120, 240, 60>;
 
 fn tool_call(code: &str) -> Value {
@@ -135,13 +125,8 @@ fn tool_call(code: &str) -> Value {
     ] })
 }
 
-/// The body of the tree cell: a help leaf, then a split into two children;
-/// wait until all three settle and record how each ended.
 const TREE: &str = "helper = await rlm.spawn(\"look around\", name=\"helper\")\nleft, right = await rlm.split({\"scope\": [\"left.txt\"], \"task\": \"do the left half\", \"name\": \"left\"}, {\"scope\": [\"right.txt\"], \"task\": \"do the right half\", \"name\": \"right\"})\nwhile True:\n    results = await rlm.collect([helper, left, right], timeout_ms=60000)\n    if all(r.settled for r in results):\n        break\n    await asyncio.sleep(0.1)\nrecord(sorted([r.session_name, r.status, r.answer_preview] for r in results))";
 
-/// Spawn and split under an agent dir past every endpoint name limit: the
-/// supervisor, every child worker and the chat lock serve through links
-/// to short endpoints, and every child starts and settles.
 #[test]
 fn spawn_and_split_under_an_agent_dir_past_the_name_limit() {
   let lane = Lane::new();
@@ -187,8 +172,6 @@ fn spawn_and_split_under_an_agent_dir_past_the_name_limit() {
       ["right", "done", "child done"],
     ]),
   );
-  // The supervisor's socket and its workers' sockets beside it are links
-  // to short endpoints; so is the chat lock.
   let run = lane.socket().parent().expect("run dir").to_path_buf();
   assert!(std::fs::read_link(lane.socket()).is_ok());
   let worker_links = std::fs::read_dir(&run)

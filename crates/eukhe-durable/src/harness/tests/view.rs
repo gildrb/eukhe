@@ -53,7 +53,6 @@ fn ops_json(ops: &[Op]) -> JsonValue {
   ops.iter().map(Op::to_json).collect()
 }
 
-/// Start `watch`, recording every delivered frame.
 fn start(watch: &ConversationWatch) -> Frames {
   let frames: Frames = Arc::default();
   let sink = Arc::clone(&frames);
@@ -69,7 +68,6 @@ fn start(watch: &ConversationWatch) -> Frames {
   frames
 }
 
-/// A started watch of `conversation`: its acquisition revision and every delivered frame.
 async fn record(conversation: &Conversation) -> (ConversationView, Frames, ConversationWatch) {
   let watch = conversation.watch(context()).await.unwrap();
   let initial = watch.value();
@@ -77,7 +75,6 @@ async fn record(conversation: &Conversation) -> (ConversationView, Frames, Conve
   (initial, frames, watch)
 }
 
-/// A freshly built view of `conversation`, as JSON.
 async fn fresh(conversation: &Conversation) -> JsonValue {
   let state = conversation.view_state(context()).await.unwrap();
   let value = state.value();
@@ -85,7 +82,6 @@ async fn fresh(conversation: &Conversation) -> JsonValue {
   value
 }
 
-/// The view as committed state defines it, read without any mount.
 async fn committed(
   harness: &Harness,
   conversation: &Conversation,
@@ -133,7 +129,6 @@ async fn committed(
   JsonValue::Object(Arc::new(root))
 }
 
-/// Replay every frame's operations from `initial`, checking each delivered revision on the way.
 fn replay(initial: &ConversationView, frames: &[(ConversationView, Ops)]) -> JsonValue {
   let mut value = initial.to_json_value();
   for (frame, ops) in frames {
@@ -175,7 +170,6 @@ fn head(kind: &str, target: crate::types::EntryId) -> EntryDraft {
   draft
 }
 
-/// Counts commits that touch `conversation`'s mount.
 fn touches(harness: &Harness, conversation: &Conversation) -> Arc<Mutex<usize>> {
   let counter = Arc::new(Mutex::new(0));
   let sink = Arc::clone(&counter);
@@ -206,7 +200,6 @@ fn touches(harness: &Harness, conversation: &Conversation) -> Arc<Mutex<usize>> 
   counter
 }
 
-/// Faux step held until `release` or the request's abort.
 fn held(release: &Deferred, message: AssistantMessage) -> FauxResponseStep {
   let release = release.clone();
   FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
@@ -309,7 +302,6 @@ async fn publishes_one_frame_per_touching_commit_whose_operations_rebuild_every_
         && op[4][0]["kind"] == json(r#""pi.user""#)),
     "{first}"
   );
-  // Document operations keep their exact shape under the mount path.
   let expected = Op::Set(
     vec![
       Seg::from("docs"),
@@ -419,7 +411,6 @@ async fn keeps_only_mounted_entries_for_a_raw_head_write_that_targets_before_the
   let (_, frames, watch) = record(&root).await;
   note_with(&root, head("summary", old.id)).await;
   flush().await;
-  // Model context now starts at `old` again, but the mount never held it (spec §12); a rebuilt mount shows it.
   assert_eq!(kinds(frames_of(&frames)[0].0.entries()), ["summary"]);
   watch.stop().await;
   let rebuilt: Vec<String> = fresh(&root).await["entries"]
@@ -577,7 +568,6 @@ async fn keeps_states_and_watches_of_one_conversation_independent_and_remounts_a
   assert_eq!(state_kinds(&state), ["one", "two"]);
   let last = state.value();
   state.dispose().unwrap();
-  // No observer is left, so the mount was dropped: a new observer builds a new revision from committed state.
   let rebuilt = fresh(&root).await;
   assert_eq!(rebuilt, last);
   assert!(!rebuilt.strict_equals(&last));
@@ -597,7 +587,6 @@ async fn ends_states_and_watches_at_close_and_rejects_later_acquisition() {
   assert!(root.view_state(context()).await.is_err());
 }
 
-/// A commit of `root` held on the Session line until released.
 fn hold(root: &Conversation) -> (Deferred, tokio::task::JoinHandle<Result<(), SessionError>>) {
   let release: Deferred = deferred();
   let gate = release.clone();
@@ -699,7 +688,6 @@ async fn publishes_one_frame_for_a_commit_that_appends_several_entries_and_edits
     )
     .await
     .unwrap();
-  // A document that is not mounted publishes nothing.
   root
     .commit(
       move |tx| async move {

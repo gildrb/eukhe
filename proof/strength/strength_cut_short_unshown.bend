@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_cut_short_unshown
-#
-# PROOF: the mark is on the state now (LS.sv.eq_refl), but fewer breaks ran than
-# were planned, so planned <= ran is false (LS.sg.lt_not_le) and the
-# model answers unshown.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

@@ -7,8 +7,6 @@ use eukhe_tui::config_selector::{
 };
 use eukhe_tui::keybindings::KeybindingsManager;
 
-/// Run the config command. Returns the process exit code; the TS product
-/// exits 0 after the view closes (Esc) or immediately on Ctrl+C.
 pub fn run() -> i32 {
   let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
   let agent_dir = crate::config::get_agent_dir();
@@ -22,8 +20,6 @@ pub fn run() -> i32 {
     Ok(resolved) => resolved,
     Err(error) => return crate::public_command::fail(error),
   };
-  // The selector has no chat: packages that are not installed print
-  // before it mounts, each with the command that installs it.
   for missing in &resolved.missing_packages {
     eprintln!("Warning: {missing}");
   }
@@ -37,13 +33,10 @@ pub fn run() -> i32 {
   );
   let resolved_theme =
     eukhe_tui::theme_catalog::load_client_theme(Some(theme_settings.as_ref()), &theme_name);
-  // The selector has no chat: theme problems print before it mounts.
   for warning in &resolved_theme.warnings {
     eprintln!("Warning: {warning}");
   }
   let theme = resolved_theme.theme;
-  // TS `setKeybindings(KeybindingsManager.create())` in main.ts: the
-  // config selector navigates with the user's effective bindings too.
   let keybindings = KeybindingsManager::create(&agent_dir);
   let options = ConfigSelectorOptions::new(theme, keybindings, screen_mode);
   let mut toggle_settings = SettingsManager::create(&cwd, &agent_dir);
@@ -60,8 +53,6 @@ pub fn run() -> i32 {
   crate::public_command::finish(run_config_selector(selector, options, &mut on_toggle))
 }
 
-/// Flatten the resource groups into selector rows; item rows carry their
-/// index in the parallel item vector as the caller's identity key.
 fn selector_rows(
   groups: &[resource_config::ResourceGroup],
 ) -> (Vec<SelectorRow>, Vec<resource_config::ResourceItem>) {

@@ -15,13 +15,11 @@ use crate::hashline::{Basis, EditWriter, Published, WriteOp, WriteRequest as Edi
 use crate::store::EditStore;
 use crate::text::{self, encoding_name, LineEnding, Projection};
 
-/// An exclusive lock on one canonical path; released on drop.
 #[derive(Debug)]
 pub(crate) struct PathLock {
   _file: File,
 }
 
-/// Block until this process holds the lock of `canonical`.
 pub(crate) fn lock(lock_dir: &Path, canonical: &Path) -> std::io::Result<PathLock> {
   std::fs::create_dir_all(lock_dir)?;
   let key = XxHash64::oneshot(0, canonical.as_os_str().as_encoded_bytes());
@@ -36,7 +34,6 @@ pub(crate) fn lock(lock_dir: &Path, canonical: &Path) -> std::io::Result<PathLoc
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// The digest of `target`'s file name, which names its temporary files.
 fn name_digest(target: &Path) -> String {
   let name = target
     .file_name()
@@ -44,22 +41,12 @@ fn name_digest(target: &Path) -> String {
   format!("{:016x}", XxHash64::oneshot(0, name))
 }
 
-/// The name prefix of the temporary files of `target` (the core's
-/// [`crate::commit::prefix`]).
 #[cfg(test)]
 pub(crate) fn temp_prefix(target: &Path) -> String {
   crate::commit::prefix(&name_digest(target))
 }
 
-/// Remove the temporary files of the target whose file name has the digest
-/// `digest` that no live writer holds, as the core's sweep chooses. The
-/// caller holds the path lock of the target. Rust lists only the entries
-/// whose names start with `prefix` (the core's prefix: a lock is probed
-/// only by opening the file) and probes their locks; the core chooses
-/// which of them go.
 fn sweep_temps(directory: &Path, digest: &str, prefix: &str) {
-  // The sweep only cleans up: a directory it cannot list, or a file it
-  // cannot open or remove, stays for a later sweep.
   let Ok(entries) = std::fs::read_dir(directory) else {
     return;
   };
@@ -74,7 +61,6 @@ fn sweep_temps(directory: &Path, digest: &str, prefix: &str) {
     let Ok(file) = File::open(&path) else {
       continue;
     };
-    // A lock taken here is kept until the removal (the handle lives).
     let held = file.try_lock().is_err();
     facts.push((name.to_string_lossy().into_owned(), held));
     probed.push((path, file));
@@ -84,27 +70,17 @@ fn sweep_temps(directory: &Path, digest: &str, prefix: &str) {
   }
 }
 
-/// A point of a publish where a test can make it fail.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Stage {
-  /// The temporary file is written and synced; the target is not changed.
   BeforeRename,
-  /// The target holds the new bytes; the directory is not synced.
   AfterRename,
-  /// A move wrote its destination; the source is not removed.
   RemoveSource,
 }
 
-/// Failures a publish meets at each [`Stage`]. Production uses
-/// [`NoFaults`]; a test returns an error at a chosen stage to see what the
-/// writer then reports. An implementation returns `Ok(())` to let the
-/// stage run and an error to fail it, and has no other effect.
 pub(crate) trait Faults: Sync {
-  /// The failure of `stage` of the publish of `target`, if any.
   fn inject(&self, target: &Path, stage: Stage) -> std::io::Result<()>;
 }
 
-/// The production [`Faults`]: no stage fails.
 pub(crate) struct NoFaults;
 
 impl Faults for NoFaults {
@@ -113,8 +89,6 @@ impl Faults for NoFaults {
   }
 }
 
-/// One change a write is about to make to a file: its real path goes
-/// from `base` to `next` (`None`: no file there).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Change<'a> {
   pub real: &'a Path,
@@ -122,28 +96,11 @@ pub struct Change<'a> {
   pub next: Option<&'a [u8]>,
 }
 
-/// The host's record of what a write is about to change, so that after a
-/// crash it can tell whether the change landed: a file write as an
-/// exactly-once effect (`eukhe_bend::rules::once`).
-///
-/// A write calls [`Witness::changing`] under its path locks, after its
-/// checks and before any file can change: once with every change of the
-/// call, then once more for each rebase, with the change it makes of that
-/// file instead (`base`: the bytes another program wrote, `next`: the
-/// rebased bytes). An implementation returns once its record is durable;
-/// an error fails the write, and no file the call had not changed yet
-/// changes.
 pub trait Witness: Sync {
-  /// Record `changes` before any of them happens.
-  ///
   /// # Errors
-  ///
-  /// The record could not be made durable.
   fn changing(&self, changes: &[Change<'_>]) -> std::io::Result<()>;
 }
 
-/// The [`Witness`] of writes nobody tells apart after a crash (a kernel's
-/// `fs.*` request, an LSP rename): it records nothing.
 pub struct Unwitnessed;
 
 impl Witness for Unwitnessed {
@@ -152,33 +109,19 @@ impl Witness for Unwitnessed {
   }
 }
 
-/// How a publish may treat a file at the target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Publish<'a> {
-  /// Replace it, only while it holds `base`: the bytes the new ones were
-  /// made from. Over other bytes (another program wrote them, with no
-  /// path lock) the change is rebased onto them and checked again, or
-  /// refused ([`PublishError::Changed`]): the compiled core's step
-  /// (`bend/doc_publish.bend`).
   Replace { base: &'a [u8] },
-  /// Never replace it: a target that exists fails with
-  /// [`std::io::ErrorKind::AlreadyExists`] and is not changed.
   Create,
 }
 
-/// A publish whose bytes are at the target.
 #[derive(Debug)]
 pub(crate) struct Placed {
-  /// The text at the target when the change was rebased onto bytes
-  /// another program wrote meanwhile; `None`: the given bytes.
   pub(crate) rebased: Option<String>,
-  /// Why the directory sync failed: the new name may not survive a crash.
   pub(crate) unsynced: Option<std::io::Error>,
 }
 
 impl Placed {
-  /// The core's fact of this publish: the target holds the bytes, and
-  /// the directory sync succeeded only when none failed.
   fn spot(&self) -> crate::commit::Placed {
     crate::commit::Placed::Yes {
       synced: self.unsynced.is_none(),
@@ -186,37 +129,20 @@ impl Placed {
   }
 }
 
-/// Why a publish left the target as it was.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PublishError {
   #[error(transparent)]
   Io(#[from] std::io::Error),
-  /// Another program changed the target, and the change could not be
-  /// carried onto its bytes (they are gone, the rebase was refused, or
-  /// the rebases ran out).
   #[error("the file changed on disk while it was being written")]
   Changed,
 }
 
-/// What became of a temporary file once its publish looked at the target.
 enum Staged {
-  /// It is at the target.
   Placed,
-  /// The target holds these bytes, not the base: rebase onto them.
   Rebase(Vec<u8>),
-  /// Leave the target as it is.
   Refuse,
 }
 
-/// Put `bytes` at `target` atomically; `permissions` applies to the new
-/// file from its creation (the replaced file's mode; `None`: the default
-/// mode). A replace re-reads the target after the new bytes are synced,
-/// just before the rename, and renames only over its base; over other
-/// bytes it rebases the change onto them and tries again, as the core's
-/// step chooses: a publish never replaces bytes it did not read. The
-/// caller told `witness` of the change; each rebase tells it the change it
-/// makes instead before that can land. An error means the target did not
-/// change.
 pub(crate) fn publish(
   target: &Path,
   bytes: &[u8],
@@ -244,7 +170,6 @@ pub(crate) fn publish(
       None
     }
     Publish::Replace { base } => {
-      // The bytes the staged text was rebased onto, and that text.
       let mut restaged: Option<(Vec<u8>, String)> = None;
       let mut rebases = 0;
       loop {
@@ -271,7 +196,6 @@ pub(crate) fn publish(
           Staged::Rebase(head) => head,
           Staged::Refuse => return Err(PublishError::Changed),
         };
-        // Only text rebases: bytes that are not UTF-8 refuse the file.
         let (Ok(base), Ok(theirs), Ok(ours)) = (
           std::str::from_utf8(base),
           std::str::from_utf8(&head),
@@ -298,7 +222,6 @@ pub(crate) fn publish(
   Ok(Placed { rebased, unsynced })
 }
 
-/// The temporary files of one publish of `target`.
 struct Temps<'a> {
   directory: &'a Path,
   prefix: &'a str,
@@ -308,9 +231,6 @@ struct Temps<'a> {
 }
 
 impl Temps<'_> {
-  /// Write and sync `bytes` to a new temporary file, then let `then`
-  /// place it while its lock is held; a temporary file not placed is
-  /// removed.
   fn stage(
     &self,
     bytes: &[u8],
@@ -326,7 +246,6 @@ impl Temps<'_> {
       self.faults.inject(self.target, Stage::BeforeRename)?;
       then(&temp)
     });
-    // The temporary file may not exist; the write error is the one to report.
     if !matches!(staged, Ok(Staged::Placed)) {
       let _cleanup = std::fs::remove_file(&temp);
     }
@@ -334,9 +253,6 @@ impl Temps<'_> {
   }
 }
 
-/// Give `temp` the name `target` only when `target` does not exist: a hard
-/// link fails on an existing name, so no check can go stale. A file system
-/// without hard links gets a check under the path lock, then a rename.
 fn place_new(temp: &Path, target: &Path) -> std::io::Result<()> {
   match std::fs::hard_link(temp, target) {
     Ok(()) => {
@@ -353,7 +269,6 @@ fn place_new(temp: &Path, target: &Path) -> std::io::Result<()> {
   }
 }
 
-/// A dangling symlink also occupies the destination.
 fn destination_exists(target: &Path) -> std::io::Result<bool> {
   match std::fs::symlink_metadata(target) {
     Ok(_) => Ok(true),
@@ -362,8 +277,6 @@ fn destination_exists(target: &Path) -> std::io::Result<bool> {
   }
 }
 
-/// Create `path` with `bytes` and sync it; the returned handle holds the
-/// file's lock, which tells a sweep that its writer lives.
 fn write_synced(
   path: &Path,
   bytes: &[u8],
@@ -372,22 +285,18 @@ fn write_synced(
   let mut options = OpenOptions::new();
   options.write(true).create_new(true);
   if let Some(permissions) = &permissions {
-    // The mode applies at creation: no window where the bytes are
-    // readable under a wider mode.
     options.mode(permissions.mode());
   }
   let mut file = options.open(path)?;
   file.lock()?;
   file.write_all(bytes)?;
   if let Some(permissions) = permissions {
-    // The umask may have narrowed the creation mode.
     file.set_permissions(permissions)?;
   }
   file.sync_all()?;
   Ok(file)
 }
 
-/// Why a write failed.
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
   #[error("Cannot write {display}: it is a directory.")]
@@ -410,55 +319,37 @@ pub enum WriteError {
   },
 }
 
-/// Why a write did not happen before it touched the file.
 #[derive(Debug, thiserror::Error)]
 pub enum WriteRefusal {
-  /// The host's gate refused it.
   #[error(transparent)]
   Gate(#[from] AccessRefusal),
-  /// The real path changed between the gate and the path lock (a link
-  /// was made or moved meanwhile).
   #[error("its real path changed while the write waited (a symlink was made or moved). Nothing was written; retry.")]
   Moved,
 }
 
-/// Whether a write created or replaced its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteDisposition {
   Created,
   Overwrote,
 }
 
-/// A committed whole-file write.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WriteOutcome {
   pub path: String,
   pub absolute: PathBuf,
   pub disposition: WriteDisposition,
-  /// Bytes persisted.
   pub bytes: usize,
-  /// The new file tag; `None` when the file is too large to snapshot.
   pub tag: Option<String>,
-  /// What the write changed that the content did not ask for, and a
-  /// directory sync that failed after the bytes landed.
   pub warnings: Vec<String>,
-  /// `[path#TAG]`, the confirmation line, and the warnings.
   pub rendered: String,
 }
 
-/// What a write expects to replace.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Base<'a> {
-  /// No file, or bytes the session saw ([`EditStore::saw_bytes`]);
-  /// anything else is [`WriteError::Unseen`].
   Seen,
-  /// Exactly these bytes; anything else (or no file) is
-  /// [`WriteError::Changed`].
   Bytes(&'a [u8]),
 }
 
-/// The file's permissions when its current bytes are `expected`; `None`
-/// when they differ.
 fn permissions_if_unchanged(
   canonical: &Path,
   expected: &[u8],
@@ -470,21 +361,12 @@ fn permissions_if_unchanged(
   Ok(Some(std::fs::metadata(canonical)?.permissions()))
 }
 
-/// What the target held when the write locked it.
 struct Existing {
   bytes: Vec<u8>,
   permissions: Permissions,
   digest: String,
 }
 
-/// Create or overwrite `absolute` with `content` under its path lock, when
-/// its current bytes are `base`, after `gate` let the write of its real
-/// path and `witness` recorded the change.
-///
-/// A replaced file keeps its BOM, line endings, and mode, with a warning
-/// when the content had other endings or the file was not UTF-8; a created
-/// file gets `content` as given and the default mode (no execute bit).
-/// The written text is recorded in `store` with every line seen.
 #[allow(
   clippy::too_many_lines,
   clippy::too_many_arguments,
@@ -619,7 +501,6 @@ pub(crate) fn write_file(
     &NoFaults,
   )
   .map_err(|error| match error {
-    // Another program created the file after the check.
     PublishError::Io(error) if error.kind() == std::io::ErrorKind::AlreadyExists => unseen(),
     PublishError::Io(error) => io(error),
     PublishError::Changed => changed(),
@@ -674,14 +555,6 @@ pub(crate) fn write_file(
   })
 }
 
-/// The [`EditWriter`] of a session: a call lets `gate` check each real
-/// path it changes, takes the path locks of every file it touches, checks
-/// each file's current bytes against the bytes the edit was applied to
-/// (and that each move destination is free), tells `witness` every change,
-/// and only then replaces the files atomically (mode kept), in order. Each
-/// replace re-reads its file just before the rename ([`publish`]): bytes
-/// another program wrote since the check are rebased onto, or the file is
-/// not written.
 pub(crate) struct LockedWriter<'a> {
   pub(crate) lock_dir: &'a Path,
   pub(crate) gate: &'a dyn AccessGate,
@@ -689,7 +562,6 @@ pub(crate) struct LockedWriter<'a> {
   pub(crate) faults: &'a dyn Faults,
 }
 
-/// A path and its checked real path. Only a move has a second one.
 struct AllowedPath<'a> {
   absolute: &'a Path,
   display: &'a str,
@@ -721,8 +593,6 @@ impl Allowed<'_> {
 }
 
 impl LockedWriter<'_> {
-  /// Let the gate check the write of `absolute` (shown as `display`);
-  /// its real path.
   fn allow<'a>(&self, absolute: &'a Path, display: &'a str) -> Result<AllowedPath<'a>, EditError> {
     let real = check_write(self.gate, absolute, display).map_err(|reason| EditError::Refused {
       display: display.to_owned(),
@@ -735,7 +605,6 @@ impl LockedWriter<'_> {
     })
   }
 
-  /// Lock every path, then fail if a real path changed meanwhile.
   fn lock_all(&self, allowed: &[Allowed<'_>]) -> Result<Vec<PathLock>, EditError> {
     let paths = || {
       allowed
@@ -745,7 +614,6 @@ impl LockedWriter<'_> {
     let mut keys: Vec<(&Path, &str)> = paths()
       .map(|path| (path.real.as_path(), path.display))
       .collect();
-    // One global order keeps two writers of the same files from deadlocking.
     keys.sort_unstable_by_key(|(real, _)| *real);
     keys.dedup_by_key(|(real, _)| *real);
     let locks = keys
@@ -763,7 +631,6 @@ impl LockedWriter<'_> {
     Ok(locks)
   }
 
-  /// Place a move's destination, without touching the source on failure.
   fn place_move(
     &self,
     display: &str,
@@ -788,13 +655,10 @@ impl LockedWriter<'_> {
       PublishError::Io(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
         io_error(name, target, error)
       }
-      // A create never rebases: it never replaces a file.
       PublishError::Io(_) | PublishError::Changed => destination_taken(display, name),
     })
   }
 
-  /// Publish one checked request. The core chooses whether it landed and
-  /// which warning to report, including when removal failed after a move.
   fn publish(&self, plan: &Allowed<'_>, permissions: Permissions) -> Published {
     use crate::commit::{outcome, Outcome, Placed as Spot, Pub, Warn};
     let source = &plan.source.real;
@@ -913,9 +777,6 @@ fn destination_taken(display: &str, destination: &str) -> EditError {
   ))
 }
 
-/// Resolve `absolute` and let the gate check the write of its real path:
-/// the only refusal a refused write reports, whether the gate said no or
-/// the real path moved on.
 fn check_write(
   gate: &dyn AccessGate,
   absolute: &Path,
@@ -928,7 +789,6 @@ fn check_write(
   Ok(real)
 }
 
-/// The rejection of an edit whose file `display` changed since staging.
 fn changed_on_disk(display: &str) -> EditError {
   EditError::apply(format!(
     "Edit rejected for {display}: the file changed on disk while the edit was being \
@@ -940,8 +800,6 @@ fn sync_warning(display: &str, error: &std::io::Error) -> String {
   format!("{display} was written, but its directory sync failed: {error}")
 }
 
-/// The warning of a change rebased, while it was written, onto the bytes
-/// another program wrote to `display`.
 fn rebased_warning(display: &str) -> String {
   format!(
     "{display} was changed by another program while this change was being written; the \
@@ -951,8 +809,6 @@ fn rebased_warning(display: &str) -> String {
 }
 
 impl LockedWriter<'_> {
-  /// Tell the witness every change of the call before any lands: a move
-  /// creates its destination and removes its source.
   fn witness_all(&self, allowed: &[Allowed<'_>]) -> Result<(), EditError> {
     let Some(first) = allowed.first() else {
       return Ok(());

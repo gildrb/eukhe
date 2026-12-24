@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dmw_pick_round_trip
-
 import Base
 import ../../bend/default_model.bend as Dm
 import ../../bend/ffi_default_model.bend as FDm

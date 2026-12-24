@@ -1,11 +1,3 @@
-# eukhe: lemmas the proofs of area optchat share: the stepper entry
-# bend/ffi_optchat.bend
-#
-# The entry spells nodes as the laws do (oe.nodes); each whole request
-# runs as the laws' model asks (oe.serve); the entry reads every spelled
-# request that fits the wire back whole (oe.spelled), so it answers it as
-# the model does (oe.answers).
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../bend/ffi_optchat.bend as FOc
@@ -22,17 +14,11 @@ import ../../base/wire.bend as LWire
 import ../../base/logic/bool.bend as LLogicBool
 import ./batch.bend as LB
 
-# Logic
-# -----
-
 def oe.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   LLogicBool.and_l(a, b, e)
 
 def oe.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   LLogicBool.and_r(a, b, e)
-
-# The replies
-# -----------
 
 def oe.node(n: ONode.Node, -rest: String) -> {Optchat.oc_spell_node(n, rest) == FOc.put_node(n, rest) : String}:
   match n:
@@ -48,12 +34,10 @@ def oe.items(ns: List<&2, ONode.Node>, -rest: String) -> {Wr.put_list.go(~ONode.
       %oe.node(n, Optchat.oc_spell_nodes.items(t, rest)) : {(1n+List.length(&2, ONode.Node, t), _) == (1n+List.length(&2, ONode.Node, t), Optchat.oc_spell_node(n, Optchat.oc_spell_nodes.items(t, rest))) : Nat & String}
       {==}
 
-# the entry spells nodes as the laws do
 def oe.nodes(+ns: List<&2, ONode.Node>, -rest: String) -> {FOc.put_nodes(ns, rest) == Optchat.oc_spell_nodes(ns, rest) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~ONode.Node, ~FOc.put_node, ns, rest), (List.length(&2, ONode.Node, ns), Optchat.oc_spell_nodes.items(ns, rest)), oe.items(ns, rest)) : {Wr.put_list.fin(_) == Optchat.oc_spell_nodes(ns, rest) : String}
   {==}
 
-# a batch's reply, as the laws spell it
 def oe.answer(grow: Bool, +merged: List<&2, ONode.Node>, +s: OState.St) -> {FOc.msg.answer(grow, merged, s) == Optchat.oc_spell_batch(grow, merged, s) : String}:
   match grow:
     case False{}:
@@ -76,7 +60,6 @@ def oe.done(+cfg: OState.Cfg, r: OState.St & List<&2, ONode.Node>) -> {FOc.done(
 def oe.query(+cfg: OState.Cfg, +s: OState.St, +ns: List<&2, ONode.Node>) -> {(FOc.Live{cfg, s}, FOc.put_nodes(ns, "")) == (FOc.Live{cfg, s}, Optchat.oc_spell_nodes(ns, "")) : FOc.St & String}:
   Equal.cong(String, FOc.St & String, x => (FOc.Live{cfg, s}, x), FOc.put_nodes(ns, ""), Optchat.oc_spell_nodes(ns, ""), oe.nodes(ns, ""))
 
-# a whole request runs as the laws' model asks
 def oe.serve(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q) -> {FOc.serve(cfg, s, q) == (FOc.Live{cfg, Optchat.oc_next(cfg, s, q)}, Optchat.oc_reply(cfg, s, q)) : FOc.St & String}:
   match q:
     case FOc.QMsg{}:
@@ -99,16 +82,11 @@ def oe.serve(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q) -> {FOc.serve(cfg, s, q)
     case FOc.QBusy{}:
       {==}
 
-# Spelled requests read back
-# --------------------------
-
-# a node that fits reads back
 def oe.lk(+l: Nat, +k: Nat, +rest: String, fl: {LawsBase.wire_fits(l) == True{} : Bool}, fk: {LawsBase.wire_fits(k) == True{} : Bool}) -> {Wr.Got{FOc.Line{l, k}, rest} == FOc.get_line(Optchat.oc_spell_lk(l, k, rest)) : Wr.Dec<FOc.Line>}:
   %LWire.pc.nat(l, Wr.put_nat(k, rest), fl) : {Wr.Got{FOc.Line{l, k}, rest} == FOc.get_line.l(_) : Wr.Dec<FOc.Line>}
   %LWire.pc.nat(k, rest, fk) : {Wr.Got{FOc.Line{l, k}, rest} == FOc.get_line.k(l, _) : Wr.Dec<FOc.Line>}
   {==}
 
-# a built node that fits reads back
 def oe.lkz(+l: Nat, +k: Nat, +z: Nat, +rest: String, +f: {Bool.and(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), LawsBase.wire_fits(z))) == True{} : Bool}) -> {Wr.Got{FOc.Got{l, k, z}, rest} == FOc.get_got(Optchat.oc_spell_lk(l, k, Wr.put_nat(z, rest))) : Wr.Dec<FOc.Got>}:
   +fkz = oe.and_r(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), LawsBase.wire_fits(z)), f)
   %oe.lk(l, k, Wr.put_nat(z, rest), oe.and_l(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), LawsBase.wire_fits(z)), f), oe.and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(z), fkz)) : {Wr.Got{FOc.Got{l, k, z}, rest} == FOc.get_got.node(_) : Wr.Dec<FOc.Got>}
@@ -118,7 +96,6 @@ def oe.lkz(+l: Nat, +k: Nat, +z: Nat, +rest: String, +f: {Bool.and(LawsBase.wire
 def oe.lk_and(+l: Nat, +k: Nat, +rest: String, +f: {Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(k)) == True{} : Bool}) -> {Wr.Got{FOc.Line{l, k}, rest} == FOc.get_line(Optchat.oc_spell_lk(l, k, rest)) : Wr.Dec<FOc.Line>}:
   oe.lk(l, k, rest, oe.and_l(LawsBase.wire_fits(l), LawsBase.wire_fits(k), f), oe.and_r(LawsBase.wire_fits(l), LawsBase.wire_fits(k), f))
 
-# every request that fits the wire, spelled, reads back whole
 def oe.spelled(q: FOc.Q, +fits: {Optchat.oc_fits(q) == True{} : Bool}) -> {FOc.get_ev(Optchat.oc_spell(q)) == Wr.Got{q, ""} : Wr.Dec<FOc.Q>}:
   match q:
     case FOc.QMsg{}:
@@ -146,7 +123,6 @@ def oe.spelled(q: FOc.Q, +fits: {Optchat.oc_fits(q) == True{} : Bool}) -> {FOc.g
     case FOc.QBusy{}:
       {==}
 
-# a request that fits the wire, spelled, runs as the model asks
 def oe.answers(+cfg: OState.Cfg, +s: OState.St, +q: FOc.Q, +fits: {Optchat.oc_fits(q) == True{} : Bool}) -> {FOc.step(FOc.Live{cfg, s}, Optchat.oc_spell(q)) == (FOc.Live{cfg, Optchat.oc_next(cfg, s, q)}, Optchat.oc_reply(cfg, s, q)) : FOc.St & String}:
   %Equal.sym(Wr.Dec<FOc.Q>, FOc.get_ev(Optchat.oc_spell(q)), Wr.Got{q, ""}, oe.spelled(q, fits)) : {FOc.step.ev(cfg, s, _) == (FOc.Live{cfg, Optchat.oc_next(cfg, s, q)}, Optchat.oc_reply(cfg, s, q)) : FOc.St & String}
   oe.serve(cfg, s, q)

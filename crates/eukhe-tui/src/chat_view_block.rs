@@ -6,8 +6,6 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;
 use crate::{Line, Span};
 
-/// The collapsed row's text: `Chat view: N lines, M messages, X KB`, the
-/// size in decimal kilobytes to one decimal (the memory rows' convention).
 #[must_use]
 pub(crate) fn chat_view_summary(view: &ChatViewSnapshot) -> String {
   let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -19,8 +17,6 @@ pub(crate) fn chat_view_summary(view: &ChatViewSnapshot) -> String {
   )
 }
 
-/// The block's rows: an optional leading blank, the one-row summary, and --
-/// expanded -- the whole `<chat>` text under the branch gutter.
 pub(crate) fn render_chat_view(
   view: &ChatViewSnapshot,
   detail: Detail,
@@ -99,9 +95,6 @@ mod tests {
     );
   }
 
-  /// Collapsed, the block is the summary row alone; expanded, the raw
-  /// `<chat>` text follows under the branch gutter, one row per view
-  /// line (no markdown: `|` never becomes a table).
   #[test]
   fn the_block_expands_to_the_raw_view_text() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);

@@ -249,7 +249,6 @@ async fn undo_walks_back_the_turns() {
   );
   assert_eq!((turn, all), (names(&["b.txt"]), names(&["a.txt", "b.txt"])));
   let first = f.snapshots.undo(&ledger()).await.unwrap();
-  // A turn after the undo: its snapshot replaces the undone one.
   write(&f.workspace, "c.txt", b"3\n");
   assert_eq!(f.snapshots.take_turn(3).await.unwrap(), 2);
   write(&f.workspace, "a.txt", b"4\n");

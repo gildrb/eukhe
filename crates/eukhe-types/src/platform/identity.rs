@@ -2,9 +2,6 @@ use std::path::Path;
 
 use crate::daemon::SocketIdentity;
 
-/// The endpoint's identity: the listening abstract socket named by `path`
-/// (Linux), else the socket file's dev + ino; `None` when neither is
-/// there.
 #[must_use]
 pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
   use std::os::unix::fs::MetadataExt;
@@ -39,8 +36,6 @@ mod tests {
     assert_eq!(socket_identity(&dir.path().join("missing.sock")), None);
   }
 
-  /// An endpoint bound twice at one path has two identities; a closed
-  /// one has none (Linux: no file is left).
   #[tokio::test]
   async fn a_rebound_endpoint_has_a_new_identity() {
     let dir = tempfile::TempDir::new().expect("temp dir");

@@ -11,23 +11,16 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 
-/// Matches the placeholder the Anthropic API path uses for redacted thinking.
 pub(crate) const REDACTED_THINKING_PLACEHOLDER: &str = "[Reasoning redacted]";
 
-/// The streaming scratch fields TS keeps on each content block (TS `Block`):
-/// the provider block index, the tool-call `partialJson` buffer, and the
-/// encrypted reasoning chunks. Never part of the persisted message.
 #[derive(Debug, Default)]
 struct BlockScratch {
-  /// `block.index`; `None` once deleted (or created from an absent index).
   index: Option<JsonValue>,
   partial_json: String,
   redacted_bytes: Vec<u8>,
 }
 
 impl BlockScratch {
-  /// Encode the buffered encrypted reasoning and drop the buffer, both
-  /// on a block stop and when the stream ends without one.
   fn flush_redacted_content(&mut self, block: &mut ThinkingContent) {
     if !self.redacted_bytes.is_empty() {
       block.thinking_signature = Some(STANDARD.encode(std::mem::take(&mut self.redacted_bytes)));
@@ -35,16 +28,13 @@ impl BlockScratch {
   }
 }
 
-/// The scratch state parallel to `output.content`.
 #[derive(Debug, Default)]
 pub(crate) struct StreamBlocks {
   scratch: Vec<BlockScratch>,
 }
 
-/// JS `===` between two optional JSON values (`undefined` when `None`).
 fn strict_equals(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
   match (left, right) {
-    // Different frames never share a JS object identity.
     (Some(JsonValue::Array(_) | JsonValue::Object(_)), _) => false,
     (Some(JsonValue::Number(left)), Some(JsonValue::Number(right))) => {
       left.as_f64() == right.as_f64()
@@ -53,12 +43,10 @@ fn strict_equals(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
   }
 }
 
-/// JS `value && String(value)` for a string-typed member.
 fn truthy_string(value: Option<&JsonValue>) -> Option<String> {
   value.filter(|value| js_truthy(value)).map(js_to_string)
 }
 
-/// JS `value || 0` for a token count.
 // Token counts are integral JS numbers far below 2^53.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn count_or_zero(value: Option<&JsonValue>) -> u64 {
@@ -74,7 +62,6 @@ fn count_or_zero(value: Option<&JsonValue>) -> u64 {
     .unwrap_or(0)
 }
 
-/// The blob bytes of a validated base64 member (the SDK's `Uint8Array`).
 fn blob_bytes(value: Option<&JsonValue>) -> Vec<u8> {
   value
     .and_then(JsonValue::as_str)
@@ -108,7 +95,6 @@ impl StreamBlocks {
     content_index
   }
 
-  /// TS `handleContentBlockStart`.
   pub(crate) fn handle_content_block_start(
     &mut self,
     event: &JsonObject,
@@ -141,7 +127,6 @@ impl StreamBlocks {
     );
   }
 
-  /// TS `handleContentBlockDelta`.
   pub(crate) fn handle_content_block_delta(
     &mut self,
     event: &JsonObject,
@@ -155,7 +140,6 @@ impl StreamBlocks {
     let index = self.find(content_block_index);
 
     if let Some(text) = delta.get("text") {
-      // No `contentBlockStart` is sent for text blocks.
       let content_index = index.unwrap_or_else(|| {
         self.start(
           output,
@@ -228,7 +212,6 @@ impl StreamBlocks {
     output: &mut AssistantMessage,
     stream: &AssistantMessageEventStream,
   ) {
-    // Publish the text delta before changing its signature or redaction.
     if let Some(text) = reasoning.get("text").filter(|text| js_truthy(text)) {
       let AssistantContentBlock::Thinking(block) = &mut output.content[content_index] else {
         return;
@@ -245,8 +228,6 @@ impl StreamBlocks {
       return;
     };
     let redacted = blob_bytes(reasoning.get("redactedContent"));
-    // `thinkingSignature` holds either an Anthropic signature or an
-    // opaque redacted payload, never both.
     if block.redacted == Some(true) {
       self.scratch[content_index].redacted_bytes.extend(redacted);
       return;
@@ -260,8 +241,6 @@ impl StreamBlocks {
       }
       return;
     }
-    // Encrypted reasoning from non-Anthropic models (e.g. OpenAI
-    // GPT-5.6): kept verbatim and replayed on the next turn.
     block.redacted = Some(true);
     block.thinking_signature = Some(String::new());
     block.thinking = format!("{}{REDACTED_THINKING_PLACEHOLDER}", block.thinking).into();
@@ -273,7 +252,6 @@ impl StreamBlocks {
     self.scratch[content_index].redacted_bytes = redacted;
   }
 
-  /// TS `finalizeStreamingBlock` for every block: strips the scratch state.
   pub(crate) fn finalize(self, output: &mut AssistantMessage) {
     for (mut scratch, block) in self.scratch.into_iter().zip(&mut output.content) {
       if let AssistantContentBlock::Thinking(thinking) = block {
@@ -282,7 +260,6 @@ impl StreamBlocks {
     }
   }
 
-  /// TS `handleContentBlockStop`.
   pub(crate) fn handle_content_block_stop(
     &mut self,
     event: &JsonObject,
@@ -313,8 +290,6 @@ impl StreamBlocks {
         });
       }
       AssistantContentBlock::ToolCall(block) => {
-        // Finalize in place and strip the scratch buffer so replay only
-        // carries parsed arguments.
         let partial_json = std::mem::take(&mut scratch.partial_json);
         block.arguments = parse_tool_call_arguments(Some(&partial_json));
         let tool_call = block.clone();
@@ -328,7 +303,6 @@ impl StreamBlocks {
   }
 }
 
-/// TS `handleMetadata`.
 pub(crate) fn handle_metadata(event: &JsonObject, model: &Model, output: &mut AssistantMessage) {
   let Some(usage) = event.get("usage").filter(|usage| js_truthy(usage)) else {
     return;

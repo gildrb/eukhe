@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shell_flat_one_end
-# One list spelled before rest is one item per item, then the end mark,
-# then rest: its length (shfe.len) and the place after its items
-# (shfe.end).
-
 import Base
 import ../../bend/wire_flat.bend as Fl
 import ../../laws/shell.bend as Shell

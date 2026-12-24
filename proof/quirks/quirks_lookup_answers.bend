@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW quirks_lookup_answers
-# The four Nats read back (the wire's list round trip); the entry then
-# answers the model's lookup, spelled as the spec spells it.
-
 import Base
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If

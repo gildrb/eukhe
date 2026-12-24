@@ -6,7 +6,6 @@ use eukhe_desktop::{
 
 use super::policy::Policy;
 
-/// `window` as one line, ending in whether its app is allowed.
 fn window_line(out: &mut String, window: &Window, policy: &Policy) {
   let Window {
     id,
@@ -31,7 +30,6 @@ fn window_line(out: &mut String, window: &Window, policy: &Policy) {
   out.push('\n');
 }
 
-/// The window list of `computer_windows`.
 pub(super) fn windows(windows: &[Window], policy: &Policy) -> String {
   if windows.is_empty() {
     return "No windows match.".to_owned();
@@ -43,8 +41,6 @@ pub(super) fn windows(windows: &[Window], policy: &Policy) -> String {
   out
 }
 
-/// An observation: its window, the frame of the screenshot the model got,
-/// and its tree.
 pub(super) fn observation(
   out: &mut String,
   window: &Window,
@@ -74,7 +70,6 @@ pub(super) fn observation(
   }
 }
 
-/// The elements `find` matched, one per line with its ref.
 pub(super) fn found(out: &mut String, nodes: &[FoundNode]) {
   if nodes.is_empty() {
     out.push_str("No element matches.\n");
@@ -91,7 +86,6 @@ pub(super) fn found(out: &mut String, nodes: &[FoundNode]) {
   }
 }
 
-/// The step's kind as the tool names it.
 pub(super) fn kind(step: &Step) -> &'static str {
   match step {
     Step::Press { .. } => "press",
@@ -105,8 +99,6 @@ pub(super) fn kind(step: &Step) -> &'static str {
   }
 }
 
-/// Each step's effect, by the steps' `kinds`; the steps after the first
-/// one not confirmed did not run.
 pub(super) fn report(out: &mut String, kinds: &[&str], report: &ActReport) {
   for (index, kind) in kinds.iter().enumerate() {
     let _infallible = write!(out, "{}. {kind}: ", index + 1);
@@ -144,9 +136,6 @@ mod tests {
       .unwrap_or_else(|error| panic!("{reference}: {error:?}"))
   }
 
-  /// One line per step: what it did, why a step was refused or left
-  /// unconfirmed (the desktop's own typed reason), and which steps the
-  /// batch never ran.
   #[test]
   fn a_report_names_each_steps_effect() {
     let steps = [
@@ -197,7 +186,6 @@ mod tests {
     );
   }
 
-  /// A window outside `computer.apps` is listed and marked.
   #[test]
   fn the_window_list_marks_apps_the_user_did_not_allow() {
     let window = |id: &str, app: &str, focus: Focus| Window {

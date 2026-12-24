@@ -1,9 +1,3 @@
-# eukhe: lemmas the entry proofs of area loop share: the entry's own
-# encoders write what the spec spellers of laws/loop/entry.bend spell
-# (le.e_*), its readers read every spelled value that fits back (le.r_*:
-# the decoder of a request, and the reader of a stored state), and its
-# answer to a request is the spelled reply of the model (le.run).
-
 import Base
 import ../../../bend/loop.bend as Lp
 import ../../../bend/ffi_loop.bend as FLp
@@ -14,8 +8,6 @@ import ../../../laws/loop/entry.bend as LoopEntry
 import ../../base/wire.bend as LWire
 import ../../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../../wire/base/spell.bend as LAWireSpell
-
-# ---- Bool ----
 
 def le.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -30,8 +22,6 @@ def le.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
       e
     case False{}:
       LAWireSpell.ws_absurd({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, e))
-
-# ---- the encoders spell the spec ----
 
 def le.e_mnat(m: Maybe<&2, Nat>, -rest: String) -> {FLp.put_mnat(m, rest) == LoopEntry.lp_spell_mnat(m, rest) : String}:
   match m:
@@ -109,7 +99,6 @@ def le.e_last(x: Lp.Last, -rest: String) -> {FLp.put_last(x, rest) == LoopEntry.
       %le.e_evid(ev, rest) : {FLp.put_last(Lp.Check{at, ev}, rest) == Wr.put_nat(1n, Wr.put_nat(at, _)) : String}
       {==}
 
-# a state: phase, iter, left, deadline, cond, body, fails, last
 def le.e_st(x: Lp.St, -rest: String) -> {FLp.put_st(x, rest) == LoopEntry.lp_spell_st(x, rest) : String}:
   match x:
     case Lp.St{+p, +i, +l, +d, +c, +b, +f, +z}:
@@ -125,7 +114,6 @@ def le.e_st(x: Lp.St, -rest: String) -> {FLp.put_st(x, rest) == LoopEntry.lp_spe
       %le.e_last(z, rest) : {lhs == FLp.put_phase(p, Wr.put_nat(i, FLp.put_mnat(l, FLp.put_mnat(d, FLp.put_cond(c, Wr.put_str(b, Wr.put_nat(f, _))))))) : String}
       {==}
 
-# what Rust does
 def le.e_act(a: Lp.Act, -rest: String) -> {FLp.put_act(a, rest) == LoopEntry.lp_spell_act(a, rest) : String}:
   match a:
     case Lp.Rest{}:
@@ -144,7 +132,6 @@ def le.e_act(a: Lp.Act, -rest: String) -> {FLp.put_act(a, rest) == LoopEntry.lp_
     case Lp.Defer{}:
       {==}
 
-# a verdict
 def le.e_verdict(v: Lp.Verdict, -rest: String) -> {FLp.put_verdict(v, rest) == LoopEntry.lp_spell_verdict(v, rest) : String}:
   match v:
     case Lp.Confirmed{}:
@@ -156,14 +143,12 @@ def le.e_verdict(v: Lp.Verdict, -rest: String) -> {FLp.put_verdict(v, rest) == L
     case Lp.Unjudged{}:
       {==}
 
-# a step's reply: the state, then the act
 def le.e_stepped(r: Lp.St & Lp.Act) -> {FLp.ffi.stepped(r) == LoopEntry.lp_spell_stepped(r) : String}:
   (+x, +a) = r
   Equal.trans(String, FLp.put_st(x, FLp.put_act(a, "")), FLp.put_st(x, LoopEntry.lp_spell_act(a, "")), LoopEntry.lp_spell_st(x, LoopEntry.lp_spell_act(a, "")),
     Equal.cong(String, String, z => FLp.put_st(x, z), FLp.put_act(a, ""), LoopEntry.lp_spell_act(a, ""), le.e_act(a, "")),
     le.e_st(x, LoopEntry.lp_spell_act(a, "")))
 
-# the entry's answer to a request is the spelled reply of the model
 def le.run(r: FLp.Req) -> {FLp.ffi.run(r) == LoopEntry.lp_spell_reply(r) : String}:
   match r:
     case FLp.Step{x, e}:
@@ -174,8 +159,6 @@ def le.run(r: FLp.Req) -> {FLp.ffi.run(r) == LoopEntry.lp_spell_reply(r) : Strin
       le.e_verdict(Lp.said(u, ev), "")
     case FLp.Classify{u, w, x, q, f}:
       le.e_cond(Lp.classify(u, w, x, q, f), "")
-
-# ---- the readers read the spelling ----
 
 def le.r_nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -279,7 +262,6 @@ def le.r_last(x: Lp.Last, +rest: String, h: {LoopEntry.lp_last_fits(x) == True{}
       %Equal.sym(Wr.Dec<Lp.Evid>, FLp.get_evid(LoopEntry.lp_spell_evid(ev, rest)), Wr.Got{ev, rest}, le.r_evid(ev, rest, le.and_r(LawsBase.wire_fits(at), LoopEntry.lp_evid_fits(ev), hh))) : {FLp.get_last.ev(at, _) == Wr.Got{Lp.Check{at, ev}, rest} : Wr.Dec<Lp.Last>}
       {==}
 
-# a state that fits
 def le.r_st(x: Lp.St, +rest: String, h: {LoopEntry.lp_st_fits(x) == True{} : Bool}) -> {FLp.get_st(LoopEntry.lp_spell_st(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Lp.St>}:
   match x:
     case Lp.St{+p, +i, +l, +d, +c, +b, +f, +z}:
@@ -332,7 +314,6 @@ def le.r_out(o: Lp.Out, -rest: String) -> {FLp.get_out(LoopEntry.lp_spell_out(o,
     case Lp.Errored{}:
       {==}
 
-# an event that fits
 def le.r_ev(e: Lp.Ev, +rest: String, h: {LoopEntry.lp_ev_fits(e) == True{} : Bool}) -> {FLp.get_ev(LoopEntry.lp_spell_ev(e, rest)) == Wr.Got{e, rest} : Wr.Dec<Lp.Ev>}:
   match e:
     case Lp.Enter{+lim, +c, +pr, +now}:
@@ -390,7 +371,6 @@ def le.r_ev(e: Lp.Ev, +rest: String, h: {LoopEntry.lp_ev_fits(e) == True{} : Boo
     case Lp.Restart{}:
       {==}
 
-# a request that fits
 def le.r_req(r: FLp.Req, +rest: String, h: {LoopEntry.lp_req_fits(r) == True{} : Bool}) -> {FLp.get_req(LoopEntry.lp_spell_req(r, rest)) == Wr.Got{r, rest} : Wr.Dec<FLp.Req>}:
   match r:
     case FLp.Step{+x, +e}:
@@ -423,7 +403,5 @@ def le.r_req(r: FLp.Req, +rest: String, h: {LoopEntry.lp_req_fits(r) == True{} :
       %le.r_bool(f, rest) : {FLp.get_req.cls.found(u, w, x, q, _) == got : Wr.Dec<FLp.Req>}
       {==}
 
-# the entry on a spelled request that fits, then rest: the request is read
-# whole, then the rest decides
 def le.spelled(+r: FLp.Req, +rest: String, h: {LoopEntry.lp_req_fits(r) == True{} : Bool}) -> {FLp.ffi(LoopEntry.lp_spell_req(r, rest)) == FLp.ffi.whole(r, Wr.end(rest)) : String}:
   Equal.cong(Wr.Dec<FLp.Req>, String, d => FLp.ffi.go(d), FLp.get_req(LoopEntry.lp_spell_req(r, rest)), Wr.Got{r, rest}, le.r_req(r, rest, h))

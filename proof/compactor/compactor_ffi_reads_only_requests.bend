@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW compactor_ffi_reads_only_requests
-# The entry answers other than its error form only when its decoder read
-# a whole request: a known tag, every field, nothing left. Each Nat it read
-# is spelled and fits (wire_nat_exact, wire_nat_decoded_fits), so the
-# input, stage by stage (cro.*, each carrying the input spelled up to its
-# field: `pre`), is the laws' spelling of that request: a line opens; a
-# reply (a best reply and a reply text of the lengths read, one-byte
-# characters, cro.ones) to a line; a call of a pending line ended. Every
-# other branch answers the error form, which the premise rules out.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/ffi_compactor.bend as FC
@@ -26,7 +16,6 @@ def cro.E() -> String:
 def cro.G(s: String) -> Type:
   Sigma<&1, &1, Compactor.Ask, a => {(s, Compactor.ask_fits(a)) == (Compactor.spell_ask(a), True{}) : String & Bool}>
 
-# the error form is not other than itself
 def cro.no(-s: String, other: {True{} == False{} : Bool}) -> cro.G(s):
   LLogicLogic.absurd_true(cro.G(s), other)
 
@@ -35,11 +24,9 @@ def cro.pack(-s: String, -x: String, -b: Bool, e1: {s == x : String}, e2: {b == 
   %Equal.sym(String, s, x, e1) : {(_, True{}) == (x, True{}) : String & Bool}
   {==}
 
-# s is the tag t then s1, and s1 is x: s is the tag t then x
 def cro.after(-s: String, +t: Nat, -s1: String, -x: String, pre: {s == Wr.put_nat(t, s1) : String}, e: {s1 == x : String}) -> {s == Wr.put_nat(t, x) : String}:
   Equal.trans(String, s, Wr.put_nat(t, s1), Wr.put_nat(t, x), pre, Equal.cong(String, String, z => Wr.put_nat(t, z), s1, x, e))
 
-# a text of n one-byte characters, of n bytes
 def cro.ones(n: Nat) -> List<&2, C.W>:
   match n:
     case 0n:
@@ -55,9 +42,6 @@ def cro.ones_bytes(n: Nat) -> {Compactor.bytes(cro.ones(n)) == n : Nat}:
       %cro.ones_bytes(k) : {1n+Compactor.bytes(cro.ones(k)) == 1n+_ : Nat}
       {==}
 
-# A line opens
-# ------------
-
 def cro.open(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_open(d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+n, SNil{}}:
@@ -68,14 +52,9 @@ def cro.open(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d
     case Wr.Bad{}:
       cro.no(s, other)
 
-# A reply to a line
-# -----------------
-
-# the request's fields: tag 1, tries left, calls made, node, then x
 def cro.pre(l: Nat, m: Nat, n: Nat, x: String) -> String:
   Wr.put_nat(1n, Wr.put_nat(l, Wr.put_nat(m, Wr.put_nat(n, x))))
 
-# the best reply's length as the entry holds it
 def cro.mb(b: Maybe<&2, List<&2, C.W>>, bl: Nat) -> Maybe<&2, Nat>:
   match b:
     case None{}:
@@ -83,11 +62,9 @@ def cro.mb(b: Maybe<&2, List<&2, C.W>>, bl: Nat) -> Maybe<&2, Nat>:
     case Some{t}:
       Some{bl}
 
-# the fields up to the best reply, then x
 def cro.at(l: Nat, m: Nat, n: Nat, b: Maybe<&2, List<&2, C.W>>, bl: Nat, x: String) -> String:
   cro.pre(l, m, n, Compactor.spell_best(b, bl, x))
 
-# the numbers before the reply fit
 def cro.F(l: Nat, m: Nat, n: Nat, b: Maybe<&2, List<&2, C.W>>, bl: Nat) -> Type:
   {LawsBase.wire_fits(l) == True{} : Bool} & {LawsBase.wire_fits(m) == True{} : Bool} & {LawsBase.wire_fits(n) == True{} : Bool} & {Compactor.best_fits(b, bl) == True{} : Bool}
 
@@ -100,7 +77,6 @@ def cro.fits(+l: Nat, +m: Nat, +n: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, 
       LA.pc.and_true(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)), fn,
         LA.pc.and_true(Compactor.best_fits(b, bl), Compactor.reply_fits(r), fb, hr))))
 
-# the reply's length: nothing may follow it
 def cro.says(-s: String, +l: Nat, +m: Nat, +n: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +sy: String, pre: {s == cro.at(l, m, n, b, bl, Wr.put_nat(1n, sy)) : String}, f: cro.F(l, m, n, b, bl), d: Wr.Dec<Nat>, +ed: {Wr.get_nat(sy) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step.says(l, m, n, cro.mb(b, bl), d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+len, SNil{}}:
@@ -117,7 +93,6 @@ def cro.says(-s: String, +l: Nat, +m: Nat, +n: Nat, +b: Maybe<&2, List<&2, C.W>>
     case Wr.Bad{}:
       cro.no(s, other)
 
-# the reply: 0 an error (nothing may follow) | 1 a text's length
 def cro.rep(-s: String, +l: Nat, +m: Nat, +n: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +sx: String, pre: {s == cro.at(l, m, n, b, bl, sx) : String}, f: cro.F(l, m, n, b, bl), d: Wr.Dec<Nat>, +ed: {Wr.get_nat(sx) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step.tag(l, m, n, cro.mb(b, bl), d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+t, +sy}:
@@ -138,7 +113,6 @@ def cro.rep(-s: String, +l: Nat, +m: Nat, +n: Nat, +b: Maybe<&2, List<&2, C.W>>,
     case Wr.Bad{}:
       cro.no(s, other)
 
-# a best reply's length (Maybe tag 1)
 def cro.some(-s: String, +l: Nat, +m: Nat, +n: Nat, +s5: String, pre: {s == cro.pre(l, m, n, Wr.put_nat(1n, s5)) : String}, fl: {LawsBase.wire_fits(l) == True{} : Bool}, fm: {LawsBase.wire_fits(m) == True{} : Bool}, fn: {LawsBase.wire_fits(n) == True{} : Bool}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s5) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step.kind(l, m, n, FC.get_mnat.some(d))), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+bl, +s6}:
@@ -148,7 +122,6 @@ def cro.some(-s: String, +l: Nat, +m: Nat, +n: Nat, +s5: String, pre: {s == cro.
     case Wr.Bad{}:
       cro.no(s, other)
 
-# the best reply: 0 none | 1 and its length
 def cro.best(-s: String, +l: Nat, +m: Nat, +n: Nat, +s4: String, pre: {s == cro.pre(l, m, n, s4) : String}, fl: {LawsBase.wire_fits(l) == True{} : Bool}, fm: {LawsBase.wire_fits(m) == True{} : Bool}, fn: {LawsBase.wire_fits(n) == True{} : Bool}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s4) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step.kind(l, m, n, FC.get_mnat(d))), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+t, +s5}:
@@ -164,7 +137,6 @@ def cro.best(-s: String, +l: Nat, +m: Nat, +n: Nat, +s4: String, pre: {s == cro.
     case Wr.Bad{}:
       cro.no(s, other)
 
-# the node's size
 def cro.node(-s: String, +l: Nat, +m: Nat, +s3: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(l, Wr.put_nat(m, s3))) : String}, fl: {LawsBase.wire_fits(l) == True{} : Bool}, fm: {LawsBase.wire_fits(m) == True{} : Bool}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s3) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step.node(l, m, d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+n, +s4}:
@@ -173,7 +145,6 @@ def cro.node(-s: String, +l: Nat, +m: Nat, +s3: String, pre: {s == Wr.put_nat(1n
     case Wr.Bad{}:
       cro.no(s, other)
 
-# the calls made
 def cro.made(-s: String, +l: Nat, +s2: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(l, s2)) : String}, fl: {LawsBase.wire_fits(l) == True{} : Bool}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step.made(l, d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+m, +s3}:
@@ -182,16 +153,12 @@ def cro.made(-s: String, +l: Nat, +s2: String, pre: {s == Wr.put_nat(1n, Wr.put_
     case Wr.Bad{}:
       cro.no(s, other)
 
-# the tries left
 def cro.step(-s: String, +s1: String, pre: {s == Wr.put_nat(1n, s1) : String}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_step(d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+l, +s2}:
       cro.made(s, l, s2, cro.after(s, 1n, s1, Wr.put_nat(l, s2), pre, Wire.wire_nat_exact(s1, l, s2, ed)), Wire.wire_nat_decoded_fits(s1, l, s2, ed), Wr.get_nat(s2), {==}, other)
     case Wr.Bad{}:
       cro.no(s, other)
-
-# A call of a pending line ended
-# ------------------------------
 
 def cro.pfits(-n: Nat, f: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Compactor.pend_fits(C.Owed{n}) == True{} : Bool}:
   f
@@ -200,7 +167,6 @@ def cro.ended(-s: String, +p: C.Pend, +o: C.Outcome, +sx: String, pre: {s == Wr.
   +e2 = Equal.trans(String, s, Wr.put_nat(2n, Compactor.spell_pend(p, sx)), Compactor.spell_after(p, o), pre, Equal.cong(String, String, z => Wr.put_nat(2n, Compactor.spell_pend(p, z)), sx, Compactor.spell_outcome(o), e))
   (Compactor.AAfter{p, o}, cro.pack(s, Compactor.spell_after(p, o), Compactor.pend_fits(p), e2, fp))
 
-# how the call ended: a known tag, nothing after it
 def cro.how(-s: String, +p: C.Pend, +sx: String, pre: {s == Wr.put_nat(2n, Compactor.spell_pend(p, sx)) : String}, fp: {Compactor.pend_fits(p) == True{} : Bool}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(sx) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_after.how(p, d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+t, +s4}:
@@ -234,7 +200,6 @@ def cro.how(-s: String, +p: C.Pend, +sx: String, pre: {s == Wr.put_nat(2n, Compa
     case Wr.Bad{}:
       cro.no(s, other)
 
-# an owed line: the failures it has left
 def cro.owed(-s: String, +s2: String, pre: {s == Wr.put_nat(2n, Wr.put_nat(1n, s2)) : String}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_after.owed(d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+n, +s3}:
@@ -243,7 +208,6 @@ def cro.owed(-s: String, +s2: String, pre: {s == Wr.put_nat(2n, Wr.put_nat(1n, s
     case Wr.Bad{}:
       cro.no(s, other)
 
-# the line: 0 built | 1 owed
 def cro.pend(-s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_after(d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:
     case Wr.Got{+t, +s2}:
@@ -256,9 +220,6 @@ def cro.pend(-s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String}, d
           cro.no(s, other)
     case Wr.Bad{}:
       cro.no(s, other)
-
-# The request's tag
-# -----------------
 
 def cro.top(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, other: {String.eq(FC.run(FC.get_req.go(d)), cro.E()) == False{} : Bool}) -> cro.G(s):
   match d:

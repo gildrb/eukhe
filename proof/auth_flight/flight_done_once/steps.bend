@@ -1,10 +1,3 @@
-# eukhe: lemmas of the proof of LAW flight_done_once: every event keeps
-# each number held once and below the next one's (pid), an event that
-# ends caller i's refresh names i once, leaves it not live and numbered
-# below the next caller (pen), and an event from a desk where i is not
-# live and numbered below the next caller names no i and keeps it so
-# (pq).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
@@ -16,9 +9,6 @@ import ../base/callers.bend as AC
 import ../base/flights.bend as AF
 import ../base/moves.bend as MV
 import ../base/desk.bend as D
-
-
-
 
 def pid.board(w: Bool, +k: Nat, -j: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat, +ew: {S.af_inflight(p, cs) == w : Bool}, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, F.Loads{}}} : Maybe<&2, F.Cl>}, h: {MV.mv.ids(F.Desk{cs, n}) == True{} : Bool}) -> {MV.mv.ids(SS.af_after(D.af_board(w, k, cs, n))) == True{} : Bool}:
   match w:
@@ -161,10 +151,6 @@ def pid.step(d: F.Desk, e: F.DEv, h: {MV.mv.ids(d) == True{} : Bool}) -> {MV.mv.
         case F.Joiners{+p}:
           h
 
-
-
-
-
 def pen.board(w: Bool, +k: Nat, -j: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat, +ew: {S.af_inflight(p, cs) == w : Bool}, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, F.Loads{}}} : Maybe<&2, F.Cl>}, +i: Nat, hi: {MV.mv.ids(F.Desk{cs, n}) == True{} : Bool}, en: {SS.af_ends(i, SS.af_out(D.af_board(w, k, cs, n))) == True{} : Bool}) -> MV.mv.EndGoal(i, D.af_board(w, k, cs, n)):
   match w:
     case True{}:
@@ -306,10 +292,6 @@ def pen.step(d: F.Desk, e: F.DEv, +i: Nat, hi: {MV.mv.ids(d) == True{} : Bool}, 
         case F.Joiners{+p}:
           Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Joined{D.af_joiners(S.af_inflight(p, cs), p, cs)}}), en)
 
-
-
-
-
 def pq.board(w: Bool, +k: Nat, -j: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat, +ew: {S.af_inflight(p, cs) == w : Bool}, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, F.Loads{}}} : Maybe<&2, F.Cl>}, +i: Nat, q: ({SS.af_live(i, cs) == False{} : Bool} & {Nat.is_lt(i, n) == True{} : Bool})) -> MV.mv.QGoal(i, D.af_board(w, k, cs, n)):
   match w:
     case True{}:
@@ -450,5 +432,4 @@ def pq.step(d: F.Desk, e: F.DEv, +i: Nat, q: ({SS.af_live(i, S.af_cs(d)) == Fals
           pq.unwind(S.af_find(k, cs), k, cs, n, {==}, i, q)
         case F.Joiners{+p}:
           MV.mv.q_keep(i, cs, n, F.Joined{D.af_joiners(S.af_inflight(p, cs), p, cs)}, {==}, q)
-
 

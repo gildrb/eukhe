@@ -7,7 +7,6 @@ use eukhe_types::pi_ai::JsonValue;
 use crate::utils::diagnostics::{error_name, ErrorObject, Thrown};
 use crate::utils::js::is_js_whitespace;
 
-/// `Date.now()`: milliseconds since the Unix epoch.
 pub(crate) fn now_ms() -> f64 {
   let elapsed = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -21,8 +20,6 @@ pub(crate) fn now_ms() -> f64 {
   millis
 }
 
-/// JS `parseInt(text, radix)` for radix 10 (`Some(10)`) or the default radix
-/// (`None`: a `0x`/`0X` prefix selects 16). `NaN` when no digit parses.
 pub(crate) fn js_parse_int(text: &str, radix: Option<u32>) -> f64 {
   let text = text.trim_start_matches(is_js_whitespace);
   let signed = text.starts_with(['-', '+']);
@@ -49,7 +46,6 @@ pub(crate) fn js_parse_int(text: &str, radix: Option<u32>) -> f64 {
   value.map_or(f64::NAN, |value| if negative { -value } else { value })
 }
 
-/// `MakeDate` in milliseconds; `None` outside the JS time range (±8.64e15 ms).
 fn make_time_ms(year: i64, month: i64, day: i64, hms: (i64, i64, i64), millis: i64) -> Option<f64> {
   let (hour, minute, second) = hms;
   let total = days_from_civil(year, month, day) * 86_400_000
@@ -65,7 +61,6 @@ fn make_time_ms(year: i64, month: i64, day: i64, hms: (i64, i64, i64), millis: i
   (total.abs() <= 8.64e15).then_some(total)
 }
 
-/// A run of exactly `count` ASCII digits at the start of `text`.
 fn fixed_digits(text: &str, count: usize) -> Option<(i64, &str)> {
   let (digits, rest) = text.split_at_checked(count)?;
   let value = digits.bytes().try_fold(0_i64, |value, byte| {
@@ -76,8 +71,6 @@ fn fixed_digits(text: &str, count: usize) -> Option<(i64, &str)> {
   Some((value, rest))
 }
 
-/// Optional fractional seconds: absent is zero, while a present fraction
-/// requires at least one ASCII digit.
 fn fraction_millis(text: &str) -> Option<(i64, &str)> {
   let Some(after_dot) = text.strip_prefix('.') else {
     return Some((0, text));
@@ -87,15 +80,12 @@ fn fraction_millis(text: &str) -> Option<(i64, &str)> {
   Some((i64::from(millis), rest))
 }
 
-/// The `count` digits of `text` after `separator`, when the separator leads.
 fn digits_after(text: &str, separator: char, count: usize) -> Option<(i64, &str)> {
   text
     .strip_prefix(separator)
     .and_then(|after| fixed_digits(after, count))
 }
 
-/// The leading run of ASCII digits in `text`, with the rest; `None` when the
-/// run is empty.
 fn nonempty_digit_run(text: &str) -> Option<(&str, &str)> {
   let end = text
     .bytes()
@@ -104,11 +94,6 @@ fn nonempty_digit_run(text: &str) -> Option<(&str, &str)> {
   (end != 0).then(|| (&text[..end], &text[end..]))
 }
 
-/// JS `Date.parse` for the ECMAScript date-time string format
-/// (`YYYY[-MM[-DD]][THH:mm[:ss[.sss]][Z|±HH:mm]]`). Date-only forms are UTC;
-/// date-times without an offset are read as UTC as well (JS reads them as
-/// local time; the credential files the SDK writes always carry `Z`).
-/// `NaN` for any other text.
 pub(crate) fn js_date_parse(text: &str) -> f64 {
   parse_date_time_string(text).unwrap_or(f64::NAN)
 }
@@ -183,12 +168,7 @@ fn parse_date_time_string(text: &str) -> Option<f64> {
   )
 }
 
-/// `parseRfc3339DateTime` of `@smithy/core/serde`: `YYYY-MM-DDTHH:mm:ss[.f+]Z`
-/// with field range checks.
-///
 /// # Errors
-///
-/// The SDK's `TypeError` / `Error` messages for malformed or out-of-range values.
 pub(crate) fn parse_rfc3339_date_time(value: &str) -> Result<f64, ErrorObject> {
   let invalid = || ErrorObject::named("TypeError", "Invalid RFC-3339 date-time value");
   let (year, rest) = fixed_digits(value, 4).ok_or_else(invalid)?;
@@ -241,8 +221,6 @@ pub(crate) fn parse_rfc3339_date_time(value: &str) -> Result<f64, ErrorObject> {
   make_time_ms(year, month, day, (hour, minute, second), millis).ok_or_else(invalid)
 }
 
-/// `new Date(value)` of a parsed JSON value: numbers are time values, strings
-/// parse, everything else is an invalid date.
 pub(crate) fn js_date_from_json(value: &JsonValue) -> f64 {
   match value {
     JsonValue::Number(number) => number.as_f64().unwrap_or(f64::NAN),
@@ -253,11 +231,7 @@ pub(crate) fn js_date_from_json(value: &JsonValue) -> f64 {
   }
 }
 
-/// `Date.prototype.toISOString()`.
-///
 /// # Errors
-///
-/// `RangeError: Invalid time value` for an invalid date.
 pub(crate) fn to_iso_string(time_ms: f64) -> Result<String, ErrorObject> {
   if !(-8.64e15..=8.64e15).contains(&time_ms) {
     return Err(ErrorObject::named("RangeError", "Invalid time value"));
@@ -287,7 +261,6 @@ pub(crate) fn to_iso_string(time_ms: f64) -> Result<String, ErrorObject> {
   ))
 }
 
-/// JS `String(error)`: `name: message`, or the name alone for an empty message.
 pub(crate) fn js_error_string(error: &Thrown) -> String {
   let name = error_name(error.as_ref());
   let message = error.to_string();
@@ -298,12 +271,7 @@ pub(crate) fn js_error_string(error: &Thrown) -> String {
   }
 }
 
-/// JS `value[key]` on a parsed JSON value: objects yield the property, other
-/// primitives `undefined`.
-///
 /// # Errors
-///
-/// The `TypeError` JS throws when reading a property of `null`.
 pub(crate) fn json_property<'a>(
   value: &'a JsonValue,
   key: &str,
@@ -320,7 +288,6 @@ pub(crate) fn json_property<'a>(
   }
 }
 
-/// Node `path.join(base, rest)` with POSIX normalization.
 pub(crate) fn node_path_join(parts: &[&str]) -> String {
   let joined = parts
     .iter()
@@ -357,8 +324,6 @@ pub(crate) fn node_path_join(parts: &[&str]) -> String {
   normalized
 }
 
-/// The Node `fs` error for a failed `syscall` on `path` (`ENOENT: no such file
-/// or directory, open '<path>'`).
 pub(crate) fn node_fs_error(error: &io::Error, syscall: &str, path: &str) -> Thrown {
   let message = match error.kind() {
     io::ErrorKind::NotFound => {
@@ -367,7 +332,6 @@ pub(crate) fn node_fs_error(error: &io::Error, syscall: &str, path: &str) -> Thr
     io::ErrorKind::PermissionDenied => {
       format!("EACCES: permission denied, {syscall} '{path}'")
     }
-    // Node reports EISDIR from the `read` that follows a successful `open`.
     io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_owned(),
     _ => format!("{error}, {syscall} '{path}'"),
   };

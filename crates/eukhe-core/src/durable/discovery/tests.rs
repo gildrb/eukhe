@@ -18,8 +18,6 @@ pub(crate) fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// A sessions directory, an agent directory, and faux models answering
-/// `answer 1`, `answer 2`, ...
 pub(crate) struct Fixture {
   dir: tempfile::TempDir,
   pub(crate) agent_dir: PathBuf,
@@ -44,7 +42,6 @@ pub(crate) fn fixture() -> Fixture {
 }
 
 impl Fixture {
-  /// A project directory `name` (created).
   pub(crate) fn project(&self, name: &str) -> PathBuf {
     let path = self.dir.path().join(name);
     std::fs::create_dir_all(&path).expect("project");
@@ -72,7 +69,6 @@ impl Fixture {
     config
   }
 
-  /// Open the session `id` in its storage directory.
   pub(crate) async fn open(&self, id: &str, cwd: &Path) -> EukheSession {
     let dir = self.sessions.join(id);
     open_session(self.config(id, &dir, cwd), cx())
@@ -80,8 +76,6 @@ impl Fixture {
       .expect("open")
   }
 
-  /// A durable session `id` at `cwd` that was asked `prompts`; returns its
-  /// main conversation's entries, oldest first.
   pub(crate) async fn durable(&self, id: &str, cwd: &Path, prompts: &[&str]) -> Vec<EntryRecord> {
     let session = self.open(id, cwd).await;
     for prompt in prompts {
@@ -99,7 +93,6 @@ impl Fixture {
     entries
   }
 
-  /// A legacy `<id>.jsonl` at `cwd` holding one question and its answer.
   pub(crate) fn legacy(&self, id: &str, cwd: &Path) -> PathBuf {
     let path = self.sessions.join(format!("{id}.jsonl"));
     let rows = [
@@ -132,7 +125,6 @@ impl Fixture {
   }
 }
 
-/// A conversation's entries, oldest first.
 pub(crate) async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   let page = conversation
     .entries(ConversationEntryQuery::default(), 1000, None, cx())
@@ -158,7 +150,6 @@ fn text_of(message: &Message) -> Option<String> {
   }
 }
 
-/// The user and assistant texts of `entries`, in order.
 pub(crate) fn texts(entries: &[EntryRecord]) -> Vec<String> {
   entries
     .iter()
@@ -167,12 +158,10 @@ pub(crate) fn texts(entries: &[EntryRecord]) -> Vec<String> {
     .collect()
 }
 
-/// `1_700_000_000 + seconds` after the epoch.
 fn at(seconds: u64) -> SystemTime {
   SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + seconds)
 }
 
-/// Set the mtime of `path` (a file, or every file of a directory).
 fn touch(path: &Path, modified: SystemTime) {
   let files: Vec<PathBuf> = if path.is_dir() {
     std::fs::read_dir(path)
@@ -204,8 +193,6 @@ async fn lists_durable_and_legacy_sessions_newest_first() {
   let beta = fixture.project("beta");
   fixture.durable("durable-1", &alpha, &["hello"]).await;
   let legacy = fixture.legacy("legacy-1", &beta);
-  // Not sessions: a hidden staging dir, a dir without a commit log, a
-  // header-less file.
   std::fs::create_dir_all(fixture.sessions.join(".x.import-1")).expect("staging");
   std::fs::create_dir_all(fixture.sessions.join("artifacts")).expect("other dir");
   std::fs::write(fixture.sessions.join("broken.jsonl"), "not json\n").expect("broken");
@@ -244,7 +231,6 @@ async fn a_legacy_file_is_listed_as_its_storage_once_imported() {
     fixture.sessions.join("legacy-1")
   );
 
-  // Opening imports it into `<id>/`; the file stays and is hidden.
   let other = fixture.project("other");
   let session = fixture.open("legacy-1", &other).await;
   session.close(cx()).await.expect("close");
@@ -261,7 +247,6 @@ async fn a_legacy_file_is_listed_as_its_storage_once_imported() {
     list_sessions(&fixture.sessions, cx()).await,
     vec![imported.clone()]
   );
-  // The legacy location reads the imported storage's cwd.
   assert_eq!(
     read_session_cwd(&SessionLocation::Legacy(legacy), cx()).await,
     Some(cwd_string(&beta))
@@ -278,7 +263,6 @@ async fn listing_reads_without_writing_the_storage() {
   let alpha = fixture.project("alpha");
   fixture.durable("durable-1", &alpha, &["hello"]).await;
   let dir = fixture.sessions.join("durable-1");
-  // A torn sidecar tail, as a writer mid-commit leaves it.
   let sidecar = std::fs::read_dir(&dir)
     .expect("read dir")
     .map(|entry| entry.expect("entry").path())
@@ -300,7 +284,6 @@ async fn listing_reads_without_writing_the_storage() {
   assert_eq!(snapshot_files(&dir), before);
 }
 
-/// `(path, bytes)` of every file of `dir`, sorted.
 pub(crate) fn snapshot_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
   let mut files: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(dir)
     .expect("read dir")
@@ -410,7 +393,6 @@ async fn resolves_selectors_by_tier() {
     async move { resolve_session(selector, &alpha, &sessions, cx()).await }
   };
 
-  // Exact local, by normalized id.
   assert_eq!(
     resolve("01A0AB79503D768FBFE519A937DED438").await,
     Ok(ResolvedListing::Local(listing(
@@ -419,7 +401,6 @@ async fn resolves_selectors_by_tier() {
       &alpha
     )))
   );
-  // Partial local (prefix).
   assert_eq!(
     resolve("01a0ab79").await,
     Ok(ResolvedListing::Local(listing(
@@ -428,7 +409,6 @@ async fn resolves_selectors_by_tier() {
       &alpha
     )))
   );
-  // Global: another project's legacy file.
   assert_eq!(
     resolve("bbbb").await,
     Ok(ResolvedListing::Global(listing(
@@ -437,7 +417,6 @@ async fn resolves_selectors_by_tier() {
       &beta
     )))
   );
-  // Exact global beats a partial match.
   assert_eq!(
     resolve("aaaa0002").await,
     Ok(ResolvedListing::Global(listing(
@@ -446,7 +425,6 @@ async fn resolves_selectors_by_tier() {
       &beta
     )))
   );
-  // Ambiguous partial global, newest-first listing order (ties by id).
   let ambiguous = resolve("aaaa").await.unwrap_err();
   assert_eq!(
     ambiguous,
@@ -459,7 +437,6 @@ async fn resolves_selectors_by_tier() {
     ambiguous.message(),
     "Ambiguous saved session \"aaaa\": matches aaaa0001, aaaa0002"
   );
-  // Not found, with a suggestion.
   let missing = resolve("01a0ab79-503d-768f-bfee5-19a937ded438")
     .await
     .unwrap_err();

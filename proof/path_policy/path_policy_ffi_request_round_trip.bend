@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_request_round_trip
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp
@@ -11,9 +9,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
-
-# path_policy
-# -----------
 
 def fe.rules_of(rs: List<&2, Pp.Rule>) -> {FPp.rules.of(FPp.rules(rs)) == Some{rs} : Maybe<&2, List<&2, Pp.Rule>>}:
   match rs:

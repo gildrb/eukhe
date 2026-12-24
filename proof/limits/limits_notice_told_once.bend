@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW limits_notice_told_once
-#
-# PROOF: the labels told of after are a list with each label once
-# (notice.once): a label is kept only when the rest has no label of its
-# text, and the rest holds the same labels as the list it came from
-# (lto.once, on lnd.once and lnt.has).
-
 import Base
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -12,7 +5,6 @@ import ../../spec/budget/limits.bend as S
 import ./limits_notice_tells.bend as PNoticeTells
 import ./limits_notice_told.bend as PNoticeTold
 
-# a label kept before the rest made once
 def lto.once_lbl(b: Bool, +h: String, +t: List<&2, String>, eb: {L.has(h, t) == b : Bool}, ih: {Limits.sp_distinct(L.notice.once(t)) == True{} : Bool}) -> {Limits.sp_distinct(L.notice.label(Bool.not(b), h, L.notice.once(t))) == True{} : Bool}:
   match b:
     case True{}:
@@ -23,7 +15,6 @@ def lto.once_lbl(b: Bool, +h: String, +t: List<&2, String>, eb: {L.has(h, t) == 
       %Equal.sym(Bool, S.among(h, L.notice.once(t)), False{}, e1) : {Bool.and(Bool.not(_), Limits.sp_distinct(L.notice.once(t))) == True{} : Bool}
       ih
 
-# a list made once holds no label twice
 def lto.once(ls: List<&2, String>) -> {Limits.sp_distinct(L.notice.once(ls)) == True{} : Bool}:
   match ls:
     case Nil{}:

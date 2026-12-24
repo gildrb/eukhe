@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_sweep_keeps_unprefixed
-#
-# PROOF: the code's prefix test is Base's String.starts_with (dcq.starts_sw), so the entry is not swept (dcq.no_sweep) and the indices split around it (dcq.kept_at).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

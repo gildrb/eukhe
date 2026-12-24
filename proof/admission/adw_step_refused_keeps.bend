@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW adw_step_refused_keeps
-#
-# PROOF: every step on a running controller but a whole op read with
-# nothing left answers the controller kept; a whole op answers a
-# controller, which never opens with 'E' (asp.live_not_err), against the
-# premise.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

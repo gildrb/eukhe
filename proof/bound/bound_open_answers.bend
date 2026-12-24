@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_open_answers: the open reads back whole as the cap
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

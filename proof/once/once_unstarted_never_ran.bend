@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_unstarted_never_ran
-#
-# PROOF: the invariant LW.ov.inv holds of the first world and after every
-# event, for every policy (LW.ov.run); a world it holds of has an effect
-# reported not started only when it never took hold (LW.ov.outw).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

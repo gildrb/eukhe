@@ -34,26 +34,14 @@ use reconnect::{DAEMON_SHUTDOWN_RECONNECT_WINDOW, SHUTDOWN_RECONNECT_RETRY};
 
 mod run;
 
-// The startup open's failure routes (the agents-view fallback, the
-// failed daemon start shown in the frame, or the fatal return).
 mod open_failure;
 
-// The terminal status reports' edge (OSC 7501, OSC 9;4).
 mod status;
 
 pub use run::{run_interactive, run_interactive_with};
 
-/// The daemon an interactive run attaches to.
 pub enum DaemonLink {
-  /// Listening: the run connects before its surface mounts, so a connect
-  /// failure leaves the caller's terminal as it was.
   Up,
-  /// Still starting: the surface paints and takes typing at once, and the
-  /// open connects once `started` resolves. Its error, or the connect's,
-  /// shows in the painted frame and ends the run. Each of the start's
-  /// `lines` (what it waits for before it replaces an older daemon, the
-  /// replacement it made) shows in the frame as it comes, and stays in
-  /// the session's transcript.
   Starting {
     started: Pin<Box<dyn Future<Output = Result<()>> + Send>>,
     lines: mpsc::UnboundedReceiver<String>,
@@ -67,155 +55,59 @@ use tokio::sync::mpsc;
 #[cfg(test)]
 mod tests;
 
-/// Which session the interactive run opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionSelection {
-  /// Create a fresh session (`create`, then `attach`).
   New,
-  /// Create a fresh session bound under a parent session (the scoped
-  /// agents view's new action): the create records `parent_session_file`
-  /// as the session's `parentSessionPath` and runs it at `rlm_depth`
-  /// (one below the parent), so every roster surface nests it under the
-  /// parent.
   NewChild {
     parent_session_file: PathBuf,
     rlm_depth: u32,
   },
-  /// Attach an existing live session by active session id.
   Attach(String),
-  /// Create with `sessionPath`: reopen a saved session file (`--resume`).
   Resume(PathBuf),
 }
 
-/// Explicit model selection carried into every `create` config: the CLI
-/// `--provider`/`--model`/`--api-key`/`--thinking` flags. Explicit flags are
-/// authoritative end-to-end -- the daemon worker resolves its session model
-/// and thinking level from this selection instead of a process-wide fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelSelection {
   pub provider: Option<String>,
   pub model: Option<String>,
   pub api_key: Option<String>,
-  /// The requested thinking level (`--thinking`). The worker clamps it to
-  /// the model's supported levels and records the effective level.
   pub thinking: Option<eukhe_types::ai::ModelThinkingLevel>,
 }
 
-/// Options for one interactive run. `Debug` skips the opaque service
-/// handles (the trait objects are not `Debug`).
 #[derive(Clone)]
 pub struct InteractiveOptions {
   pub socket_path: PathBuf,
   pub cwd: PathBuf,
-  /// The model catalog for the `/model` picker (a startup snapshot
-  /// resolved by the composition root; eukhe-tui stays eukhe-types only, so
-  /// the registry itself lives above this crate). Each entry carries the
-  /// levels and tiers the model offers, as the daemon serves them. The
-  /// daemon's `get_model_catalog` refresh replaces it once it lands.
   pub model_catalog: Vec<eukhe_types::ai::CatalogModel>,
-  /// Providers with configured auth for the picker's sign-in marking.
   pub model_configured_providers: std::collections::HashSet<String>,
-  /// The settings recent-model list (`provider/id` keys, newest first).
   pub model_recent_models: Vec<String>,
-  /// The settings default thinking level (the picker's effort seed for
-  /// non-reasoning current models).
   pub default_thinking_level: Option<String>,
-  /// Persistence directory for new sessions (`sessionDir` in the create
-  /// config; defaults to the daemon's sessions dir when `None`).
   pub session_dir: Option<PathBuf>,
-  /// Scripted faux-engine script path. Verification seam only; the product
-  /// never sets it.
   pub script_path: Option<PathBuf>,
-  /// Model flags to carry into the create config.
   pub model_selection: ModelSelection,
-  /// The `--models` scope patterns (TS `parsed.models`): raw strings --
-  /// `provider/id`, globs, `:thinking` suffixes -- that ride the create
-  /// config's `models` field; the daemon resolves them against its
-  /// registry into the session's scoped list (Alt+M cycling, the
-  /// picker's scoped view). `None` leaves the scope unset.
   pub models: Option<Vec<String>>,
-  /// The `--budget-*` limits: they ride the create config's `budget`
-  /// field of every root session this run creates or reopens, the
-  /// session's standing limits (each run's set limits). `None` sets
-  /// none.
   pub budget: Option<eukhe_types::budget::RunLimits>,
-  /// Create without a session file (`--no-session`).
   pub no_session: bool,
   pub session: SessionSelection,
-  /// Prompt sent immediately after attach (CLI message arguments).
   pub initial_message: Option<String>,
-  /// The `terminal.showImages` setting, default true (TS `getShowImages`):
-  /// whether image blocks render their metadata rows or the
-  /// `[Image: ...]` placeholders.
   pub show_images: bool,
-  /// Inline or fullscreen (`terminal.fullscreen`), resolved by the
-  /// composition root; `/settings` can switch it while the chat runs.
   pub screen_mode: crate::screen_mode::ScreenMode,
-  /// The chat's layout: the studio layout (`--studio`) mounts fullscreen
-  /// whatever `terminal.fullscreen` says.
   pub layout: crate::studio::Layout,
   pub theme: String,
-  /// The chat markdown fenced-code indent, resolved by the composition
-  /// root from `markdown.codeBlockIndent` (TS `getCodeBlockIndent`;
-  /// default two spaces).
   pub code_block_indent: String,
-  /// The `/tree` selector's initial filter mode, resolved by the
-  /// composition root from the `treeFilterMode` setting (default view).
   pub tree_filter_mode: String,
-  /// The `branchSummary.skipPrompt` setting: `/tree` navigation skips the
-  /// "Summarize branch?" question and navigates with no summary.
   pub branch_summary_skip_prompt: bool,
-  /// Product version for the brand splash.
   pub version: String,
-  /// `/mcp login` / `/mcp logout`: the client-side auth flows the
-  /// composition root provides (they drive the inline auth panel).
-  /// `None` reports the commands as unavailable.
   pub client_auth: Option<crate::client_auth::ClientAuthCommandsHandle>,
-  /// `/login` + `/logout`: the provider auth flows (credential storage,
-  /// OAuth, the provider catalog) the composition root owns. `None`
-  /// reports the commands as unavailable.
   pub provider_auth: Option<crate::provider_auth::ProviderAuthCommandsHandle>,
-  /// The effective key binds (the user's `binds.cfg` over the default
-  /// binds, loaded by the composition root; TS
-  /// `KeybindingsManager.create()`): every hint and key handler renders
-  /// and dispatches through this set.
   pub keybindings: KeybindingsManager,
-  /// The client-owned prompt stash store shared across the chat views of
-  /// this TUI process (TS `ClientPromptStashStore`): an editor draft
-  /// left behind on a session switch returns when the session's chat
-  /// reopens. The composition root owns one store per process, so the
-  /// agents-view loop (view -> chat -> view) keeps every stashed draft.
   pub prompt_stash: std::sync::Arc<std::sync::Mutex<crate::prompt_stash::PromptStashStore>>,
-  /// The attached session's persisted RLM depth (TS `sessionDepth`):
-  /// the agents view passes it when it opens a row, and a subagent
-  /// session renders its `depth N` tray label.
   pub session_rlm_depth: Option<u32>,
-  /// Whether the opened session had direct children (TS
-  /// `sessionHasChildren`).
   pub session_has_children: bool,
-  /// The agents view handed the pane back from the dock's scoped panel
-  /// (TS `scope_back`: the parent key and escape both reopen the scope
-  /// root's chat): the reopened chat starts with the dock focused on
-  /// the panel's own group -- the Subagents item -- at its first paint
-  /// after the attach, instead of the prompt bar.
   pub restore_dock_focus: bool,
-  /// The client-process settings the interactive commands read and
-  /// persist (`/settings`). The
-  /// composition root implements the seam over the real store; `None`
-  /// reports the commands' persistence as unavailable.
   pub client_settings: Option<std::sync::Arc<dyn crate::client_settings::ClientSettings>>,
-  /// Dictation into the editor draft (`app.stt.pushToTalk`,
-  /// `app.stt.toggle`): the recorder and the `dictation` role the
-  /// composition root gives. `None` reports dictation as not available.
   pub dictation: Option<crate::dictation::Dictation>,
-  /// The background launcher of a daemon of this client's build: after an
-  /// unexpected daemon loss, the recovery relaunches the daemon through
-  /// it after the first failed reconnect. It starts a daemon only when
-  /// none listens and never replaces one. `None` only reconnects (a test
-  /// harness that owns its daemon).
   pub daemon_launcher: Option<eukhe_client::saved_sessions::SharedDaemonLauncher>,
-  /// `/restart` and the staged-update notice: the composition root's
-  /// install seam. `None` reports `/restart` as unavailable.
   pub restart: Option<eukhe_client::restart::SharedRestarter>,
 }
 
@@ -246,9 +138,6 @@ impl std::fmt::Debug for InteractiveOptions {
 }
 
 impl InteractiveOptions {
-  /// The `create` config carried on every new-session request (the
-  /// agents view reuses it as the base of a resume's config -- TS's
-  /// `AgentsViewModeOptions.config`).
   #[must_use]
   pub fn create_config(&self) -> Value {
     let mut config = json!({ "cwd": self.cwd.display().to_string() });
@@ -273,8 +162,6 @@ impl InteractiveOptions {
     if let Some(thinking) = self.model_selection.thinking {
       config["thinking"] = json!(thinking.wire_name());
     }
-    // TS `runtimeConfigFromArgs` carries the raw `--models` patterns:
-    // the daemon resolves them once per create (main.ts:838-851).
     if let Some(models) = &self.models {
       config["models"] = json!(models);
     }
@@ -286,8 +173,6 @@ impl InteractiveOptions {
         config["parentSessionPath"] = json!(parent_session_file.to_string_lossy());
         config["rlmDepth"] = json!(rlm_depth);
       }
-      // The launch budget rides a root session's create; a child's
-      // budget is carved from its parent's.
       SessionSelection::New | SessionSelection::Attach(_) | SessionSelection::Resume(_) => {
         if let Some(budget) = self.budget {
           config["budget"] = json!(budget);
@@ -298,67 +183,37 @@ impl InteractiveOptions {
   }
 }
 
-/// Result of an interactive run: session identity plus, in headless mode, the
-/// rendered frames.
 #[derive(Debug, Clone, Default)]
 pub struct InteractiveOutcome {
   pub active_session_id: String,
   pub session_id: String,
-  /// The TS `formatResumeHint` line (a resumable, flushed session) in the
-  /// theme's dim color (SGR), for the composition root to print as it is
-  /// after the terminal is restored.
   pub resume_hint: Option<String>,
   pub last_assistant_text: Option<String>,
   pub frames: Vec<String>,
-  /// OSC 52 clipboard sequences emitted during the run (headless capture
-  /// only; terminal runs write them to stdout directly).
   pub clipboard_emissions: Vec<String>,
-  /// The terminal status reports (OSC 7501, OSC 9;4) written during the
-  /// run (headless capture only; terminal runs write them to stdout).
   pub status_reports: Vec<String>,
-  /// `/resume` requested the agents view next (return-to-session flow).
   pub return_to_agents_view: bool,
-  /// The subagent summary line opened the agents view scoped to this
-  /// session's subtree; `None` with `return_to_agents_view` means the
-  /// plain view.
   pub agents_view_scope: Option<crate::agents_view::AgentsViewScope>,
-  /// `/resume <selector>` requested this session next.
   pub selection_request: Option<SessionSelection>,
-  /// A startup attach failed on a session that is truly gone: the run
-  /// hands off to the agents view (`return_to_agents_view`) and this
-  /// notice seeds the view's status line instead of the pane dying to
-  /// the shell.
   pub agents_view_notice: Option<String>,
-  /// `/restart` asked to start this build again on this session; the
-  /// composition root runs it once the terminal is restored.
   pub restart: Option<eukhe_client::restart::Target>,
 }
 
-/// Inputs consumed by the UI loop. Terminal keys arrive one event at a time;
-/// headless steps arrive as whole submissions.
 pub(crate) enum UiInput {
   Key(KeyEvent),
   Paste(String),
   Submit(String),
-  /// The headless `SubmitAndSettle` step (see [`HeadlessStep`]).
   SubmitAndSettle {
     text: String,
     timeout_ms: u64,
   },
-  /// One materialized input-idle tick (the headless `SettleIdle` step).
   SettleIdle,
   Wait {
     condition: headless::WaitFor,
     timeout_ms: u64,
   },
-  /// The terminal was resized: the next draw replays the history at
-  /// the new geometry.
   Resize,
-  /// A wheel notch over a fullscreen surface: scrolls the transcript
-  /// window (inline, nothing scrolls).
   Scroll(crate::view::ScrollRequest),
-  /// A left-button press, drag or release over a fullscreen surface:
-  /// the transcript's text selection takes it.
   Mouse(crossterm::event::MouseEvent),
   HeadlessDone,
 }

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_wait_server_past_cap
-# The wait of a retry is the wait of its jitter (retry_wait unfolds to
-# wait), which refuses a server wait past a positive cap
-# (retry_refuses_past_cap), whatever the jitter.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

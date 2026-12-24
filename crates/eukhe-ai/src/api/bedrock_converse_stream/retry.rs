@@ -19,7 +19,6 @@ const TRANSIENT_ERROR_CODES: [&str; 3] =
 
 pub(super) const MAXIMUM_RETRY_DELAY_MS: f64 = 20_000.0;
 
-/// The capacity and delay for a retry. Terminal errors carry no retry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Retry {
   pub(super) cost: u32,
@@ -57,7 +56,6 @@ impl Retry {
   }
 }
 
-/// `loadRestJsonErrorCode`'s `sanitizeErrorCode`.
 pub(super) fn sanitize_error_code(raw: &str) -> String {
   let clean = raw.split([',', ':']).next().unwrap_or(raw);
   clean.split('#').nth(1).unwrap_or(clean).to_owned()

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_done_ran
-#
-# PROOF: the invariant LW.od.inv holds of the first world and after every
-# event, for every policy (LW.od.run); a world it holds of has a finished
-# effect only when it took hold (LW.od.outw).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

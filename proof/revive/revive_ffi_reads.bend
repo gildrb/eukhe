@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW revive_ffi_reads
-# The entry reads every input as the spec's reader does (LRv.rvb.failed);
-# where that reader finds one whole request, the entry puts the veto on its
-# facts, which is the spec's reply (LRv.rvb.reply).
-
 import Base
 import ../../bend/ffi_revive.bend as FR
 import ../../bend/revive.bend as Rv

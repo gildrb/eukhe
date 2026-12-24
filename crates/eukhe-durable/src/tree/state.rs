@@ -15,24 +15,17 @@ use crate::types::{
 
 pub use eukhe_types::daemon::StateTreeKind as StateKind;
 
-/// The storage identity of a state node: its kind and its record id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum StateKey {
-  /// A conversation id.
   Conversation(String),
-  /// An entry id.
   Entry(String),
-  /// A task id.
   Task(String),
-  /// A submission id.
   Submission(String),
-  /// A document incarnation id.
   Document(String),
 }
 
 impl StateKey {
-  /// The kind of the record.
   #[must_use]
   pub fn kind(&self) -> StateKind {
     match self {
@@ -44,7 +37,6 @@ impl StateKey {
     }
   }
 
-  /// The record id.
   #[must_use]
   pub fn id(&self) -> &str {
     match self {
@@ -63,18 +55,12 @@ impl fmt::Display for StateKey {
   }
 }
 
-/// The value of a state node. Two nodes are equal when their contents are
-/// equal; a clone shares the JSON value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StateNode {
-  /// The kind of the record.
   pub kind: StateKind,
-  /// The record as JSON (see the module documentation).
   pub value: Arc<Value>,
 }
 
-/// Equal nodes hash the same: JSON objects are equal whatever the order of
-/// their keys, so an object hashes its entries in any order.
 impl Hash for StateNode {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.kind.hash(state);
@@ -106,44 +92,28 @@ fn hash_json<H: Hasher>(value: &Value, state: &mut H) {
   }
 }
 
-/// A change of a commit that the state tree cannot record.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StateError {
-  /// The parent of the record is not in the tree.
   #[error("commit {seq}: {key} hangs under {parent}, which the state tree does not have")]
   UnknownParent {
-    /// The commit.
     seq: Seq,
-    /// The record.
     key: StateKey,
-    /// Its parent.
     parent: StateKey,
   },
-  /// The commit changes or retires a document that is not in the tree.
   #[error("commit {seq}: {key} is not in the state tree")]
-  UnknownNode {
-    /// The commit.
-    seq: Seq,
-    /// The record.
-    key: StateKey,
-  },
+  UnknownNode { seq: Seq, key: StateKey },
 }
 
-/// A client cursor that is more than the cursor of the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("cursor {cursor} is ahead of the state tree cursor {current}")]
 pub struct CursorAhead {
-  /// The cursor asked for.
   pub cursor: usize,
-  /// The cursor of the tree.
   pub current: usize,
 }
 
-/// One planned change of a commit, before the ids are known.
 enum Planned {
   Put {
     key: StateKey,
-    /// `None`: the root.
     parent: Option<StateKey>,
     node: StateNode,
   },
@@ -152,32 +122,21 @@ enum Planned {
   },
 }
 
-/// The state tree of a session: the journal of [`StateNode`] records, the
-/// keys of the node ids, and the last commit it recorded.
 #[derive(Debug, Default)]
 pub struct StateTree {
   journal: Journal<StateNode>,
   ids: HashMap<StateKey, NodeId>,
-  /// `keys[n - 1]` is the key of `NodeId(n)`.
   keys: Vec<StateKey>,
   seq: Option<Seq>,
-  /// The conversation of each task the tree knows: the parent of a task
-  /// document in a storage write.
   task_conversations: HashMap<String, String>,
 }
 
 impl StateTree {
-  /// An empty state tree.
   #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Record one published commit. A commit at or before [`Self::seq`]
-  /// is already in the tree: it records nothing and returns no result.
-  /// Otherwise the result has one item per change that the tree takes:
-  /// a change whose parent or node is not in the tree is a
-  /// [`StateError`] and does not change the tree.
   pub fn record(&mut self, publication: &CommitPublication) -> Vec<Result<Applied, StateError>> {
     let seq = publication.seq;
     if self.seq.is_some_and(|last| seq <= last) {
@@ -228,12 +187,6 @@ impl StateTree {
     self.apply_commit(seq, planned)
   }
 
-  /// The tree of a stored history ([`JsonlStorage::take_history`]), in
-  /// sequence order, with the result of each change. It first learns the
-  /// conversation of every task in the history: a task document can come
-  /// before the first stored state of its task.
-  ///
-  /// [`JsonlStorage::take_history`]: crate::storage::jsonl::JsonlStorage::take_history
   #[must_use]
   pub fn from_history(history: &[HistoryCommit]) -> (Self, Vec<Result<Applied, StateError>>) {
     let mut tree = Self::new();
@@ -251,11 +204,6 @@ impl StateTree {
     (tree, results)
   }
 
-  /// Record one commit from its storage writes. The same commit makes the
-  /// same nodes as [`Self::record`] with its publication; the same rules
-  /// apply. A task document hangs under the conversation of its task,
-  /// which the tree knows from a task write before it, or from
-  /// [`Self::from_history`].
   pub fn record_writes(
     &mut self,
     seq: Seq,
@@ -280,8 +228,6 @@ impl StateTree {
               DocumentRecordScope::Conversation {
                 conversation_id, ..
               } => Some(StateKey::Conversation(conversation_id.to_string())),
-              // An unknown task stays the parent: the put fails as
-              // an unknown parent.
               DocumentRecordScope::Task { task_id } => {
                 let task = task_id.to_string();
                 Some(match self.task_conversations.get(&task) {
@@ -298,8 +244,6 @@ impl StateTree {
           )
         }
         StorageWrite::DocumentChange { id, .. } => {
-          // The node as an earlier write of this commit or the
-          // tree has it, changed at `seq`.
           let key = StateKey::Document(id.to_string());
           let earlier = planned.iter().rev().find_map(|plan| match plan {
             Planned::Put {
@@ -342,10 +286,6 @@ impl StateTree {
     results
   }
 
-  /// Apply the planned changes of one commit. The changes of a commit
-  /// come in no order: a `Put` waits until its parent is in the tree,
-  /// and the `Del`s come last (a commit retires a document after its
-  /// content).
   fn apply_commit(&mut self, seq: Seq, planned: Vec<Planned>) -> Vec<Result<Applied, StateError>> {
     let mut results = Vec::with_capacity(planned.len());
     let mut puts = Vec::new();
@@ -370,7 +310,6 @@ impl StateTree {
         };
         match parent_id {
           Some(parent_id) => {
-            // A new key takes the next id.
             let keys = &mut self.keys;
             let id = *self.ids.entry(key).or_insert_with_key(|key| {
               keys.push(key.clone());
@@ -407,35 +346,28 @@ impl StateTree {
     results
   }
 
-  /// The live tree.
   #[must_use]
   pub fn tree(&self) -> &SessionTree<StateNode> {
     self.journal.tree()
   }
 
-  /// The number of records: the cursor after the last record.
   #[must_use]
   pub fn cursor(&self) -> usize {
     self.journal.records().len()
   }
 
-  /// The last commit the tree recorded.
   #[must_use]
   pub fn seq(&self) -> Option<Seq> {
     self.seq
   }
 
-  /// The storage key of node `id`.
   #[must_use]
   pub fn key(&self, id: NodeId) -> Option<&StateKey> {
     let index = usize::try_from(id.0).ok()?.checked_sub(1)?;
     self.keys.get(index)
   }
 
-  /// The records after the first `cursor`.
-  ///
   /// # Errors
-  /// The cursor is more than [`Self::cursor`].
   pub fn records_since(&self, cursor: usize) -> Result<&[TreeRecord<StateNode>], CursorAhead> {
     self
       .journal
@@ -444,13 +376,8 @@ impl StateTree {
       .ok_or_else(|| self.ahead(cursor))
   }
 
-  /// The tree after the first `cursor` records.
-  ///
   /// # Errors
-  /// The cursor is more than [`Self::cursor`].
-  ///
   /// # Panics
-  /// When the compiled Bend core fails (an inconsistent build).
   pub fn snapshot_at(&self, cursor: usize) -> Result<SessionTree<StateNode>, CursorAhead> {
     if cursor > self.cursor() {
       return Err(self.ahead(cursor));
@@ -458,13 +385,8 @@ impl StateTree {
     Ok(self.journal.snapshot_at(cursor))
   }
 
-  /// What a rewind from the live tree to the snapshot at `cursor` does.
-  ///
   /// # Errors
-  /// The cursor is more than [`Self::cursor`].
-  ///
   /// # Panics
-  /// When the compiled Bend core fails (an inconsistent build).
   pub fn rewind_plan(&self, cursor: usize) -> Result<Vec<RewindEffect>, CursorAhead> {
     if cursor > self.cursor() {
       return Err(self.ahead(cursor));
@@ -479,7 +401,6 @@ impl StateTree {
     }
   }
 
-  /// The `Put` of a task, which the tree learns the conversation of.
   fn task_put(&mut self, record: &AnyTaskRecord) -> Planned {
     let conversation = record.conversation_id.to_string();
     self
@@ -496,7 +417,6 @@ impl StateTree {
 fn record_node(kind: StateKind, record: &impl Serialize) -> StateNode {
   StateNode {
     kind,
-    // The storage records serialize to JSON; a failure has no record to show.
     value: Arc::new(serde_json::to_value(record).unwrap_or(Value::Null)),
   }
 }
@@ -537,7 +457,6 @@ fn entry_put(record: &EntryRecord) -> Planned {
   }
 }
 
-/// The `Put` of a document under `parent` (`None`: the root).
 fn document_put(
   key: StateKey,
   parent: Option<StateKey>,

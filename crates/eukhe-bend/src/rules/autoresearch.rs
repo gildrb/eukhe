@@ -5,10 +5,6 @@ use crate::{Entry, Error, Stepper};
 
 pub use eukhe_types::autoresearch::{Config, Direction, Event, Mode, Status};
 
-/// An exact decimal metric, as a `METRIC <name>=<value>` line printed it,
-/// in canonical form (no leading zero digit, no trailing zero after the
-/// point, zero not negative); at most 15 significant digits. Only the
-/// core makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Metric {
   negative: bool,
@@ -17,19 +13,16 @@ pub struct Metric {
 }
 
 impl Metric {
-  /// Below zero.
   #[must_use]
   pub fn negative(&self) -> bool {
     self.negative
   }
 
-  /// The significant digits as one number: 125 for `-12.5`.
   #[must_use]
   pub fn digits(&self) -> u64 {
     self.digits
   }
 
-  /// How many of the digits follow the point: 1 for `-12.5`.
   #[must_use]
   pub fn scale(&self) -> u32 {
     self.scale
@@ -37,7 +30,6 @@ impl Metric {
 }
 
 impl fmt::Display for Metric {
-  /// The canonical text: `0`, `3`, `-12.5`, `0.005`.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let digits = self.digits.to_string();
     if self.negative {
@@ -55,109 +47,72 @@ impl fmt::Display for Metric {
   }
 }
 
-/// What the host does to the tree after an accepted event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
   Nothing,
-  /// Commit the run's changes.
   Commit,
-  /// Restore the tree to HEAD.
   Reset,
 }
 
-/// An accepted event: its effect, and whether the segment reached its cap
-/// (the mode is then Off).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
   pub effect: Effect,
   pub stopped: bool,
 }
 
-/// A refused event: the lab did not change; the text says what to do
-/// instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
   pub text: String,
 }
 
-/// A run, as a snapshot shows it.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRow {
   pub id: u32,
   pub segment: u32,
-  /// None: pending, or abandoned.
   pub status: Option<Status>,
   pub abandoned: bool,
   pub finished: bool,
-  /// The primary metric its output printed (the last value).
   pub metric: Option<Metric>,
-  /// The other metrics it printed, in first-seen order, last value each.
   pub metrics: Vec<(String, Metric)>,
-  /// Exit 0, no timeout.
   pub passed: bool,
   pub flagged: bool,
   pub description: String,
 }
 
-/// The lab's state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
   pub config: Option<Config>,
   pub segment: u32,
   pub mode: Mode,
-  /// Every run, oldest first; the pending one last.
   pub runs: Vec<RunRow>,
   pub pending: Option<u32>,
-  /// The segment's first kept run that is not flagged.
   pub baseline: Option<Metric>,
-  /// The segment's last kept run that is not flagged: every keep beats
-  /// all kept runs before it.
   pub best: Option<Metric>,
-  /// How many runs the segment logged (flagged ones too).
   pub logged_in_segment: u32,
-  /// |best - baseline| / MAD of the segment's metrics, in tenths.
   pub confidence_tenths: Option<u32>,
 }
 
-/// The lab, kept in the compiled core.
 #[derive(Debug)]
 pub struct Lab {
   stepper: Stepper,
 }
 
-/// The request tag of a snapshot.
 const SNAPSHOT: u32 = 7;
 
 impl Lab {
-  /// A lab with no experiment and no run; the host replays its event log
-  /// through [`Lab::step`].
-  ///
   /// # Errors
-  ///
-  /// A failure of the compiled core ([`Error`]): only an inconsistent
-  /// build.
   pub fn open() -> Result<Lab, Error> {
     let (stepper, ()) = Stepper::open_with(Entry::Autoresearch, |_| {}, get_open)?;
     Ok(Lab { stepper })
   }
 
-  /// One event: its outcome, or a refusal that leaves the lab as it was.
-  ///
   /// # Errors
-  ///
-  /// A string longer than the wire carries, or a failure of the compiled
-  /// core ([`Error`]).
   pub fn step(&mut self, event: &Event) -> Result<Result<Outcome, Refusal>, Error> {
     self.stepper.try_decide(|w| put_event(w, event), get_answer)
   }
 
-  /// The lab's state.
-  ///
   /// # Errors
-  ///
-  /// A failure of the compiled core ([`Error`]): only an inconsistent
-  /// build.
   pub fn snapshot(&mut self) -> Result<Snapshot, Error> {
     self.stepper.try_decide(
       |w| {
@@ -228,7 +183,6 @@ fn put_event(w: &mut Writer, e: &Event) {
   }
 }
 
-/// The open's reply: a lab opened.
 fn get_open(r: &mut Reader<'_>) -> Result<(), WireError> {
   if !r.bool()? {
     return Err(WireError::malformed("an open lab"));
@@ -283,8 +237,6 @@ fn get_status(r: &mut Reader<'_>) -> Result<Status, WireError> {
   r.choice("a status", Status::ALL)
 }
 
-/// A metric: its sign, its digits (each a `Nat` below 10, at most 15 of
-/// them: the core's canonical form), its scale.
 fn get_metric(r: &mut Reader<'_>) -> Result<Metric, WireError> {
   let negative = r.bool()?;
   let count = r.count()?;
@@ -383,13 +335,9 @@ mod tests {
     }
   }
 
-  /// What a step should answer.
   enum Want {
-    /// Taken with this effect, not stopped.
     Took(Effect),
-    /// Taken with this effect, and the segment reached its cap.
     Stop(Effect),
-    /// Refused with this text.
     No(&'static str),
   }
 
@@ -469,8 +417,6 @@ mod tests {
     }
   }
 
-  /// Four runs of a capped segment: refusals, keeps that must beat every
-  /// kept run, the cap that stops the loop.
   fn capped_session() -> Vec<(Event, Want)> {
     use Effect::{Commit, Nothing, Reset};
     vec![
@@ -528,10 +474,6 @@ mod tests {
         ]
   }
 
-  /// A session through the compiled core: the capped segment's snapshot,
-  /// a flag that drops a run from the best, a new segment that abandons
-  /// the pending run (the rule itself is pinned by
-  /// `laws/autoresearch/`).
   #[test]
   fn a_session_runs_in_the_core() {
     let mut lab = Lab::open().unwrap();
@@ -552,7 +494,6 @@ mod tests {
       baseline: Some(metric(false, 125, 1)),
       best: Some(metric(true, 5, 1)),
       logged_in_segment: 4,
-      // median 11.75, MAD 1, |-0.5 - 12.5| = 13
       confidence_tenths: Some(130),
     };
     assert_eq!(lab.snapshot().unwrap(), snapshot);
@@ -599,10 +540,6 @@ mod tests {
     assert_eq!(lab.snapshot().unwrap(), snapshot);
   }
 
-  /// The deviations are measured from the median of all metrics, the
-  /// smallest included: keeps of 2, 1 and 0 (median 1, MAD 1) put the
-  /// best 2 MADs from the baseline (a running minimum taken against the
-  /// baseline once answered none here; `confidence_exact`).
   #[test]
   fn confidence_counts_from_every_metric() {
     let mut lab = Lab::open().unwrap();
@@ -620,11 +557,6 @@ mod tests {
     assert_eq!(lab.snapshot().unwrap().confidence_tenths, Some(20));
   }
 
-  /// Metrics of 15 significant digits run in the compiled core: no Nat
-  /// past 2^48-1 is built from their digits (laws reason about unbounded
-  /// numbers, so only a run can show this). Keeps of 999999999999999,
-  /// 999999999999998 and 0.000000000000001 compare, print and feed the
-  /// confidence.
   #[test]
   fn fifteen_digit_metrics_run_in_the_core() {
     let mut lab = Lab::open().unwrap();
@@ -665,7 +597,6 @@ mod tests {
         );
   }
 
-  /// The text of a metric is the core's: the one its refusals show.
   #[test]
   fn a_metric_prints_as_the_core_prints_it() {
     let shown: Vec<String> = [

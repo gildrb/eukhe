@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW kernel_ffi_reads_only_requests
-#
-# Each decoder layer that answers Got gives the prefix of its input as the
-# laws spell it (the wire's exactness laws wire_nat_exact,
-# wire_bool_exact) and every Nat it read fits the wire
-# (wire_nat_decoded_fits); a predicate per layer (kr.NatOk .. kr.AskOk)
-# carries that, and each layer is proven from the one below it. The files
-# of a sweep: induction on the count. At the end, input left over, a Bad
-# layer or an unknown tag answers the error form, which the premise
-# refutes.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/kernel_local.bend as KL
@@ -20,9 +9,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./base.bend as LKL
-
-# The wire's primitives
-# ---------------------
 
 def kr.NatOk(s: String, r: Wr.Dec<Nat>) -> Type:
   match r:
@@ -59,10 +45,6 @@ def kr.bool_go(+s: String, r: Wr.Dec<Bool>, er: {Wr.get_bool(s) == r : Wr.Dec<Bo
 def kr.bool(+s: String) -> kr.BoolOk(s, Wr.get_bool(s)):
   kr.bool_go(s, Wr.get_bool(s), {==})
 
-# The request
-# -----------
-
-# the request a with rest after it
 def kr.sp(a: KL.Ask, rest: String) -> String:
   match a:
     case KL.AskPlan{uv, python, env}:
@@ -88,8 +70,6 @@ def kr.AskOk(s: String, r: Wr.Dec<KL.Ask>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# The plan: the uv, the CPython and the env, each there or not
-
 def kr.plan_env(-s: String, -s1: String, -s2: String, -s3: String, -u: Bool, -p: Bool, e0: {s == Wr.put_nat(0n, s1) : String}, e1: {s1 == Wr.put_bool(u, s2) : String}, e2: {s2 == Wr.put_bool(p, s3) : String}, r: Wr.Dec<Bool>, h: kr.BoolOk(s3, r)) -> kr.AskOk(s, FKL.get_plan.env(u, p, r)):
   match r:
     case Wr.Got{e, s4}:
@@ -110,8 +90,6 @@ def kr.plan(-s: String, -s1: String, e0: {s == Wr.put_nat(0n, s1) : String}, r: 
       kr.plan_python(s, s1, s2, u, e0, h, Wr.get_bool(s2), kr.bool(s2))
     case Wr.Bad{}:
       Unit{}
-
-# The sweep: the files, by count
 
 def kr.KindOk(s: String, r: Wr.Dec<KL.FileKind>) -> Type:
   match r:
@@ -219,8 +197,6 @@ def kr.sweep(-s: String, -s0: String, e0: {s == Wr.put_nat(1n, s0) : String}, r:
     case Wr.Bad{}:
       Unit{}
 
-# The lock: what the attempt saw
-
 def kr.SeenOk(s: String, r: Wr.Dec<KL.Seen>) -> Type:
   match r:
     case Wr.Got{x, rest}:
@@ -287,9 +263,6 @@ def kr.lock(-s: String, -s1: String, e0: {s == Wr.put_nat(2n, s1) : String}, r: 
     case Wr.Bad{}:
       Unit{}
 
-# The request, whole
-# ------------------
-
 def kr.ask(-s: String, r: Wr.Dec<Nat>, h: kr.NatOk(s, r)) -> kr.AskOk(s, FKL.get_ask.go(r)):
   match r:
     case Wr.Got{t, +s1}:
@@ -311,8 +284,6 @@ def kr.ask(-s: String, r: Wr.Dec<Nat>, h: kr.NatOk(s, r)) -> kr.AskOk(s, FKL.get
 def kr.G(s: String) -> Type:
   &a: KL.Ask -> ({s == KernelLocal.spell_ask(a) : String} & {KernelLocal.ask_fits(a) == True{} : Bool})
 
-# nothing left after the request: s is its spelling; anything else is the
-# error form, which ok refutes
 def kr.fin(-s: String, r: Wr.Dec<KL.Ask>, h: kr.AskOk(s, r), ok: {LawsBase.wire_opens_err(FKL.run(r)) == False{} : Bool}) -> kr.G(s):
   match r:
     case Wr.Got{+a, rest}:

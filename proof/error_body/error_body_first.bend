@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW error_body_first
-#
-# PROOF: every three probes: both sides compute (the code picks the place
-# the list's first place that holds something names, then trims and cuts
-# that text as the body of it alone).
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

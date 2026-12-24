@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_seen_fresh
-#
-# PROOF: unsee keeps a list with no copy of d (dcq.unsee_fresh); taking 8 of d and it computes.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

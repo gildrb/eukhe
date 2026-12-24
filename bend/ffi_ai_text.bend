@@ -1,27 +1,7 @@
-# ffi_ai_text: the entry of the compiled Bend core for texts the eukhe-ai
-# providers read (bend/ai_text.bend; Rust: eukhe-bend rules/ai_text.rs).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  0, id (String)             reply Maybe<String>: the Gemini
-#                                       major version's digits
-#            1, text (String)           reply Bool: an API version part
-#            2, chunks (List<String>)   reply Maybe<Nat>: the mime's length
-#                                       in chars of the data URL the chunks
-#                                       make
-#            3, buffer (String)         reply Maybe<(Nat, Nat)>: `0,` or
-#                                       `1,start,length,` of the first event
-#                                       boundary, in chars
-#            4, raw (String)            reply List<String>: the lines
-#
-# A request tag past 4, malformed input, or input left after the request
-# answers `E ai_text: malformed request`, never a default. Pure: no IO, no
-# @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./ai_text.bend as T
 
-# A request of the entry
 type Req is Data:
   QMajor{id: String}
   QApi{text: String}
@@ -86,12 +66,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# The entry
-# ---------
 
 def put_mstr(m: Maybe<&2, String>) -> String:
   match m:
@@ -116,7 +92,6 @@ def put_span(m: Maybe<&2, T.Span>) -> String:
         case T.Span{i, l}:
           W.put_nat(1n, W.put_nat(i, W.put_nat(l, "")))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QMajor{x}:
@@ -144,6 +119,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("ai_text: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

@@ -8,7 +8,6 @@ use eukhe_chord::context::AbortController;
 use futures::future::BoxFuture;
 use serde_json::json;
 
-/// `{ env: async (name) => table[name], fileExists: async () => false }`.
 struct TableAuthContext {
   env: HashMap<String, String>,
 }

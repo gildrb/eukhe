@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW headless_exit_budget_limited_zero
-#
-# PROOF: without the final answer from the reserve, budget_limited is
-# false, against the premise (limited); with it, case analysis on the
-# facts in the order the model reads them: every failure it does not
-# excuse makes budget_limited false; the wait at the deadline, a run and a
-# terminal entry the budget refused read on (Hx.excuse); with no other
-# failure the model ends budget-limited (hxl.*).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../laws/headless_exit.bend as HeadlessExit
@@ -70,7 +61,6 @@ def hxl.run(run: Hx.Run, p: Hx.Primary, c: Bool, h: {Bool.and(HeadlessExit.only_
         case Hx.BudgetRefused{}:
           hxl.primary(p, c, h)
 
-# the cause is budget-limited
 def hxl.cause(cf: Bool, w: Hx.Wait, run: Hx.Run, p: Hx.Primary, c: Bool, h: {HeadlessExit.budget_limited(Hx.Facts{cf, w, run, p, c, True{}}) == True{} : Bool}) -> {Hx.cause(Hx.Facts{cf, w, run, p, c, True{}}) == Hx.CBudgetLimited{} : Hx.Cause}:
   match cf:
     case True{}:

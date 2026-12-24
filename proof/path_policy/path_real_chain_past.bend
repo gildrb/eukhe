@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW path_real_chain_past
-#
-# PROOF: in a chain of K links, the first link at /1+i (i < K) is the one
-# to /i (pch.find_some); from /f+1+j with f links left, each link is
-# followed with one link fewer (pcp.walk, by induction on f), until no
-# link is left at /1+j: the link there is kept as a name and the path
-# loops. 41 + j is 40 + (1 + j).
-
 import Base
 import ./base/real.bend as Real
 import ../../bend/path_policy.bend as Pp
@@ -13,7 +5,6 @@ import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./path_real_chain_within.bend as PPathRealChainWithin
 
-# from /f+1+j with f links left, a chain of K >= f+1+j links loops at /1+j
 def pcp.walk(f: Nat, +j: Nat, +K: Nat, +le: {Nat.is_le(Nat.add(f, 1n+j), K) == True{} : Bool}) -> {Pp.go(f, [Tl.Name{Nat.add(f, 1n+j)}], PathPolicy.pp_chain(K), Nil{}, False{}, Pp.link.find(PathPolicy.pp_chain(K), [Nat.add(f, 1n+j)])) == Pp.Res{[1n+j], True{}} : Pp.Res}:
   match f:
     case 0n:

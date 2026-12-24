@@ -23,8 +23,6 @@ use crate::utils::wire_type::wire_type;
 
 const LABEL: &str = "OpenAI";
 
-/// The Responses-API `model`, `input`, and (with `include_tools`) `tools`
-/// of `context`, built by the streaming converter.
 fn responses_params(
   model: &Model,
   context: &TranscriptContext,
@@ -76,14 +74,12 @@ fn responses_params(
   Ok(params)
 }
 
-/// Whether [`responses_params`] declares the transcript's tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IncludeTools {
   Yes,
   No,
 }
 
-/// The input-token count of `context` (`POST /v1/responses/input_tokens`).
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn count_tokens(
   model: &Model,
@@ -106,7 +102,6 @@ pub(crate) async fn count_tokens(
   token_count(LABEL, body.get("input_tokens"))
 }
 
-/// The provider's models (`GET /v1/models`).
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn list_models(
   model: &Model,
@@ -146,7 +141,6 @@ pub(crate) async fn list_models(
   })
 }
 
-/// Embeddings of `request.inputs` (`POST /v1/embeddings`).
 #[tracing::instrument(skip_all, fields(model = %request.model))]
 pub(crate) async fn embed(
   model: &Model,
@@ -184,7 +178,6 @@ pub(crate) async fn embed(
   })
 }
 
-/// Images for `request.prompt` (`POST /v1/images/generations`).
 #[tracing::instrument(skip_all, fields(model = %request.model))]
 pub(crate) async fn generate_image(
   model: &Model,
@@ -229,8 +222,6 @@ pub(crate) async fn generate_image(
   Ok(GeneratedImages { images })
 }
 
-/// An answer to `request.query` from the `web_search` tool
-/// (`POST /v1/responses`).
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn web_search(
   model: &Model,
@@ -282,8 +273,6 @@ pub(crate) async fn web_search(
   Ok(result)
 }
 
-/// The provider's compacted replacement of `context`
-/// (`POST /v1/responses/compact`).
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn compact(
   model: &Model,

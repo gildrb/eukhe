@@ -24,7 +24,6 @@ fn get_all_models() -> Vec<Model> {
     .collect()
 }
 
-/// `model.compat?.forceAdaptiveThinking === true`.
 fn force_adaptive_thinking(model: &Model) -> bool {
   let value = serde_json::to_value(model).expect("model json");
   value["compat"]["forceAdaptiveThinking"] == serde_json::Value::Bool(true)

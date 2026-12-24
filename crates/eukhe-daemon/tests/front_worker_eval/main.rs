@@ -16,9 +16,7 @@ use serde_json::{json, Value};
 use tasks::{Task, BUILD_SECONDS, STATUS, TASKS};
 use wire_client::WireClient;
 
-/// One reply of the daemon.
 const REPLY: Duration = Duration::from_secs(60);
-/// The whole of one run, a real model's included.
 const RUN: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,12 +34,8 @@ impl Shape {
   }
 }
 
-/// The model every session of a run talks to.
 enum Engine {
-  /// Scripted faux responses (the mechanics).
   Faux,
-  /// A real provider: `provider/model` and the agent dir holding its
-  /// credentials.
   Provider { model: String, auth_dir: PathBuf },
 }
 
@@ -67,7 +61,6 @@ impl Engine {
   }
 }
 
-/// The kinds of the scripted mid-task messages, in the order they go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
   Context,
@@ -99,15 +92,11 @@ fn messages(task: &Task) -> Vec<(Kind, &'static str)> {
   all
 }
 
-/// How one mid-task message was handled.
 struct Handled {
   kind: Kind,
   text: &'static str,
-  /// Main's tools for it (`main-worker`), or `steer` (`single`).
   route: String,
-  /// The working session's user and custom rows that carry its words.
   delivered: usize,
-  /// From sending it to the first answer with text in the user's session.
   reply_ms: Option<u64>,
 }
 
@@ -167,7 +156,6 @@ fn elapsed_ms(since: Instant) -> u64 {
   u64::try_from(since.elapsed().as_millis()).expect("milliseconds fit u64")
 }
 
-/// The text of a wire message's content (a string or blocks).
 fn text_of(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -200,9 +188,6 @@ fn step(text: &str, code: &str) -> Value {
     ] })
 }
 
-/// The working session's script: the long build, then the file with every
-/// note folded in, then the answer (`single` also answers the unrelated
-/// request there: it has no one else to).
 fn worker_script(task: &Task, shape: Shape) -> Value {
   let content = serde_json::to_string(task.scripted_content).expect("a JSON string");
   let file = serde_json::to_string(task.file).expect("a JSON string");
@@ -229,8 +214,6 @@ fn worker_script(task: &Task, shape: Shape) -> Value {
   })
 }
 
-/// Main's script (`main-worker`): the hand-over, then per message the tool
-/// a router would pick and a short answer, then the worker's report.
 fn main_script(task: &Task) -> Value {
   let mut responses = vec![
     call("worker_assign", &json!({})),
@@ -282,8 +265,6 @@ impl Session<'_> {
     self.data(&json!({ "type": "get_state", "activeSessionId": session }))
   }
 
-  /// Wait until `session` is idle, observing the user's session's
-  /// answers meanwhile.
   fn idle_observing(
     &mut self,
     session: &str,
@@ -304,7 +285,6 @@ impl Session<'_> {
     }
   }
 
-  /// Main's workers' live ids and states.
   fn workers(&mut self, main: &str) -> Result<Vec<(String, String)>, String> {
     Ok(
       self.state(main)?["workers"]
@@ -333,17 +313,12 @@ impl Session<'_> {
   }
 }
 
-/// One answer of the user's session, as this client first saw it.
 struct Answer {
   seen_ms: u64,
   text: String,
-  /// Its tool calls (`name(kind)` for a forward).
   tools: Vec<String>,
 }
 
-/// The user's session's answers in the order this client first saw them:
-/// the faux model stamps its replies when its script loads, so the wire
-/// timestamps cannot time them.
 #[derive(Default)]
 struct Answers {
   rows: Vec<Answer>,
@@ -374,7 +349,6 @@ impl Answers {
     }
   }
 
-  /// When the first answer with text after `at` was seen.
   fn reply_after(&self, at: u64) -> Option<u64> {
     self
       .rows
@@ -384,7 +358,6 @@ impl Answers {
   }
 }
 
-/// Poll `probe` every 100 ms until it answers `Some`, at most `budget`.
 fn poll<T>(
   budget: Duration,
   what: &str,
@@ -402,7 +375,6 @@ fn poll<T>(
   }
 }
 
-/// Whether the working session has a model-issued call with no result yet.
 fn in_tool(messages: &[Value]) -> bool {
   let calls: usize = messages
     .iter()
@@ -533,7 +505,6 @@ fn run_into(
     Ok(in_tool(&wire.messages(&working)?).then_some(()))
   })?;
 
-  // The mid-task messages, while that call runs.
   let mut sent = Vec::new();
   for (kind, text) in messages(task) {
     let at = now_ms();
@@ -555,7 +526,6 @@ fn run_into(
     }
   }
 
-  // The end: the work settled and main answered its report.
   match shape {
     Shape::Single => wire.idle_observing(&main, &main, &mut answers)?,
     Shape::MainWorker => {
@@ -586,7 +556,6 @@ fn run_into(
   result.wall_ms = elapsed_ms(started);
   answers.observe(&wire.messages(&main)?);
 
-  // Score it.
   let mut sessions = vec![main.clone()];
   if shape == Shape::MainWorker {
     sessions.extend(wire.workers(&main)?.into_iter().map(|(id, _)| id));
@@ -740,7 +709,6 @@ fn summary(results: &[RunResult], shape: Shape) -> String {
   )
 }
 
-/// Tasks whose verdict differs across shapes or runs.
 fn flips(results: &[RunResult]) -> Vec<String> {
   let mut flipped = Vec::new();
   for task in &TASKS {

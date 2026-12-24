@@ -1,12 +1,3 @@
-# eukhe: lemmas of area listing: the rows and their sort
-#
-# Ls.rows makes the row of each listed entry (rows.go: place k for the
-# k-th entry), then sorts them by insertion (Ls.sort, Ls.ins). Insertion
-# keeps the count of every place (lr.count_ins, lr.count_sort); it keeps
-# the rows in order when every place is fresh (lr.sorted_ins, by the
-# strict order of proof/listing/base/order.bend). rows.go makes one row
-# per listed entry (lr.count_go), at places from k on (lr.below_go).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/staging.bend as Sg
@@ -14,9 +5,6 @@ import ../../../bend/listing.bend as Ls
 import ../../../laws/listing.bend as Listing
 import ./order.bend as LO
 import ./scan.bend as LS
-
-# Bool and Nat
-# ------------
 
 def lr.and_f(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
   match a:
@@ -64,7 +52,6 @@ def lr.or_false(a: Bool, -b: Bool, e: {Bool.or(a, b) == True{} : Bool}, f: {b ==
     case False{}:
       Equal.trans(Bool, False{}, b, True{}, Equal.sym(Bool, b, False{}, f), e)
 
-# a place below k is no place k or above
 def lr.lt_eq(i: Nat, k: Nat, h: {Nat.is_lt(i, k) == True{} : Bool}) -> {Nat.is_eq(k, i) == False{} : Bool}:
   match i k:
     case 0n 0n:
@@ -94,7 +81,6 @@ def lr.lt_self(k: Nat) -> {Nat.is_lt(k, 1n+k) == True{} : Bool}:
     case 1n+p:
       lr.lt_self(p)
 
-# a place not below k + 1 is not k and not below k
 def lr.ge_succ_eq(i: Nat, k: Nat, h: {Nat.is_lt(i, 1n+k) == False{} : Bool}) -> {Nat.is_eq(k, i) == False{} : Bool}:
   match i k:
     case 0n 0n:
@@ -124,10 +110,6 @@ def lr.eq_refl(k: Nat) -> {Nat.is_eq(k, k) == True{} : Bool}:
     case 1n+p:
       lr.eq_refl(p)
 
-# Places and counts
-# -----------------
-
-# how many entries of os from place k on are listed at the place i below k
 def lr.below(os: List<&2, Ls.Obs>, +all: List<&2, Sg.Seen>, +k: Nat, +i: Nat, +h: {Nat.is_lt(i, k) == True{} : Bool}) -> {Listing.sp_count_listed(os, all, k, i) == 0n : Nat}:
   match os:
     case Nil{}:
@@ -168,11 +150,6 @@ def lr.count_sort(xs: List<&2, Ls.Row>, +i: Nat) -> {Listing.sp_count(i, Listing
       %Equal.sym(Nat, Listing.sp_count(i, Listing.sp_ats(Ls.sort(rest))), Listing.sp_count(i, Listing.sp_ats(rest)), lr.count_sort(rest, i)) : {Nat.add(Listing.sp_bit(Nat.is_eq(ix, i)), _) == Nat.add(Listing.sp_bit(Nat.is_eq(ix, i)), Listing.sp_count(i, Listing.sp_ats(rest))) : Nat}
       {==}
 
-# The rows of the entries
-# -----------------------
-
-# what the row of an entry says: none, when it is not listed; else one at
-# its place
 def lr.MRow(m: Maybe<&2, Ls.Row>, k: Nat, b: Bool) -> Type:
   match m:
     case None{}:
@@ -232,7 +209,6 @@ def lr.put_count(m: Maybe<&2, Ls.Row>, -R: List<&2, Ls.Row>, +k: Nat, +i: Nat, -
           %ea : {Listing.sp_count(i, Listing.sp_ats(Ls.row.put(Some{Ls.Row{ir, pr, tr}}, R))) == Nat.add(Listing.sp_bit(Nat.is_eq(_, i)), Listing.sp_count(i, Listing.sp_ats(R))) : Nat}
           {==}
 
-# one row per listed entry, at its place
 def lr.count_go(os: List<&2, Ls.Obs>, +all: List<&2, Sg.Seen>, +k: Nat, +i: Nat) -> {Listing.sp_count(i, Listing.sp_ats(Ls.rows.go(os, all, k))) == Listing.sp_count_listed(os, all, k, i) : Nat}:
   match os:
     case Nil{}:
@@ -241,10 +217,6 @@ def lr.count_go(os: List<&2, Ls.Obs>, +all: List<&2, Sg.Seen>, +k: Nat, +i: Nat)
       %lr.count_go(rest, all, 1n+k, i) : {Listing.sp_count(i, Listing.sp_ats(Ls.rows.go(o <> rest, all, k))) == Nat.add(Listing.sp_bit(Bool.and(Nat.is_eq(k, i), Listing.sp_listed(o, all))), _) : Nat}
       lr.put_count(Ls.row(o, all, k), Ls.rows.go(rest, all, 1n+k), k, i, Listing.sp_listed(o, all), lr.row_rel(o, all, k))
 
-# The sort keeps the rows in order
-# --------------------------------
-
-# no place of a row comes again later
 def lr.Dist(xs: List<&2, Ls.Row>) -> Bool:
   match xs:
     case Nil{}:
@@ -284,7 +256,6 @@ def lr.fr_sb(+a: Ls.Row, +b: Ls.Row, e: {LO.lo.Fr(a, b) == True{} : Bool}) -> {L
 def lr.cb_fr(+a: Ls.Row, +b: Ls.Row, -v: Bool, e: {Ls.before(a, b) == v : Bool}) -> {LO.lo.Fr(a, b) == v : Bool}:
   Equal.trans(Bool, LO.lo.Fr(a, b), Ls.before(a, b), v, Equal.sym(Bool, Ls.before(a, b), LO.lo.Fr(a, b), LO.lo.before_code(a, b)), e)
 
-# x before y, y before every row of rest: x before every row of rest
 def lr.ab_trans(+x: Ls.Row, +y: Ls.Row, rest: List<&2, Ls.Row>, +hxy: {LO.lo.Fr(x, y) == True{} : Bool}, +hy: {Listing.sp_all_before(y, rest) == True{} : Bool}) -> {Listing.sp_all_before(x, rest) == True{} : Bool}:
   match rest:
     case Nil{}:
@@ -294,7 +265,6 @@ def lr.ab_trans(+x: Ls.Row, +y: Ls.Row, rest: List<&2, Ls.Row>, +hxy: {LO.lo.Fr(
       +hyr = lr.and_r(Listing.sp_before(y, z), Listing.sp_all_before(y, r), hy)
       lr.and_tt(Listing.sp_before(x, z), Listing.sp_all_before(x, r), lr.fr_sb(x, z, LO.lo.Fr_trans(x, y, z, hxy, lr.sb_fr(y, z, hyz))), lr.ab_trans(x, y, r, hxy, hyr))
 
-# z before every row of x inserted into ys: z before x and every row of ys
 def lr.ab_ins(+z: Ls.Row, ys: List<&2, Ls.Row>, +x: Ls.Row, h: Bool) -> {Listing.sp_all_before(z, Ls.ins(ys, x, h)) == Bool.and(Listing.sp_before(z, x), Listing.sp_all_before(z, ys)) : Bool}:
   match ys:
     case Nil{}:
@@ -347,9 +317,6 @@ def lr.sorted_sort(xs: List<&2, Ls.Row>, +d: {lr.Dist(xs) == True{} : Bool}) -> 
       +f = Equal.trans(Nat, Listing.sp_count(ix, Listing.sp_ats(Ls.sort(rest))), Listing.sp_count(ix, Listing.sp_ats(rest)), 0n, lr.count_sort(rest, ix), lr.is_eq_zero(Listing.sp_count(ix, Listing.sp_ats(rest)), d0))
       lr.sorted_ins(Ls.sort(rest), ix, px, tx, Ls.ins.head(Ls.Row{ix, px, tx}, Ls.sort(rest)), {==}, lr.sorted_sort(rest, dr), f)
 
-# rows.go: places fresh, from k on
-# --------------------------------
-
 def lr.dist_put(m: Maybe<&2, Ls.Row>, -R: List<&2, Ls.Row>, +k: Nat, -b: Bool, rel: lr.MRow(m, k, b), dR: {lr.Dist(R) == True{} : Bool}, fr: {Listing.sp_count(k, Listing.sp_ats(R)) == 0n : Nat}) -> {lr.Dist(Ls.row.put(m, R)) == True{} : Bool}:
   match m:
     case None{}:
@@ -369,9 +336,6 @@ def lr.dist_go(os: List<&2, Ls.Obs>, +all: List<&2, Sg.Seen>, +k: Nat) -> {lr.Di
     case +o <> +rest:
       +fr = Equal.trans(Nat, Listing.sp_count(k, Listing.sp_ats(Ls.rows.go(rest, all, 1n+k))), Listing.sp_count_listed(rest, all, 1n+k, k), 0n, lr.count_go(rest, all, 1n+k, k), lr.below(rest, all, 1n+k, k, lr.lt_self(k)))
       lr.dist_put(Ls.row(o, all, k), Ls.rows.go(rest, all, 1n+k), k, Listing.sp_listed(o, all), lr.row_rel(o, all, k), lr.dist_go(rest, all, 1n+k), fr)
-
-# The entries the scan skips
-# --------------------------
 
 def lr.seens(os: List<&2, Ls.Obs>) -> {Ls.seens(os) == Listing.sp_seens(os) : List<&2, Sg.Seen>}:
   match os:

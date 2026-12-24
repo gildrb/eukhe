@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW all_switch_runs_n
-#
-# PROOF: split the settings into fields and the role: every reached role
-# computes (its own setting cleared, or n for the chat; the table gives
-# All{n} or Own{n}); speech and dictation are not reached (the premise is
-# False == True).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../laws/model_roles.bend as ModelRoles

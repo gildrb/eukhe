@@ -30,7 +30,6 @@ use super::websocket::{
 const SESSION_WEBSOCKET_CACHE_TTL_MS: f64 = 5.0 * 60.0 * 1000.0;
 const SESSION_WEBSOCKET_MAX_AGE_MS: f64 = 55.0 * 60.0 * 1000.0;
 
-/// TS `OpenAICodexWebSocketDebugStats`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenAICodexWebSocketDebugStats {
@@ -54,7 +53,6 @@ pub struct OpenAICodexWebSocketDebugStats {
   pub last_websocket_error: Option<String>,
 }
 
-/// TS `CachedWebSocketContinuationState`.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_field_names)] // The TS field names.
 struct ContinuationState {
@@ -70,7 +68,6 @@ struct EntryState {
   continuation: Option<ContinuationState>,
 }
 
-/// TS `CachedWebSocketConnection`.
 struct CachedWebSocketConnection {
   socket: Arc<dyn WebSocketLike>,
   created_at: f64,
@@ -115,17 +112,13 @@ fn fallback_sessions() -> MutexGuard<'static, HashSet<String>> {
     .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The session id that keys the cache: absent and empty both mean none.
 fn cache_session_id(session_id: Option<&str>) -> Option<&str> {
   session_id.filter(|session_id| !session_id.is_empty())
 }
 
-/// TS `registerSessionResourceCleanup(closeOpenAICodexWebSocketSessions)`
-/// at module load: runs once, when the module is first used.
 pub(crate) fn register_session_cleanup() {
   static REGISTERED: Once = Once::new();
   REGISTERED.call_once(|| {
-    // The registration lives for the process, like the TS module-level call.
     let _unregister = register_session_resource_cleanup(Arc::new(|session_id| {
       close_openai_codex_websocket_sessions(session_id);
       Ok(())
@@ -133,14 +126,11 @@ pub(crate) fn register_session_cleanup() {
   });
 }
 
-/// TS `getOrCreateWebSocketDebugStats` with an update applied.
 fn update_debug_stats(session_id: &str, update: impl FnOnce(&mut OpenAICodexWebSocketDebugStats)) {
   let mut stats = debug_stats();
   update(stats.entry(session_id.to_owned()).or_default());
 }
 
-/// A copy of the WebSocket debug stats of `session_id`: TS
-/// `getOpenAICodexWebSocketDebugStats`.
 #[must_use]
 pub fn get_openai_codex_websocket_debug_stats(
   session_id: &str,
@@ -148,8 +138,6 @@ pub fn get_openai_codex_websocket_debug_stats(
   debug_stats().get(session_id).cloned()
 }
 
-/// Forget the debug stats and SSE fallback of one session, or of every
-/// session: TS `resetOpenAICodexWebSocketDebugStats`.
 pub fn reset_openai_codex_websocket_debug_stats(session_id: Option<&str>) {
   if let Some(session_id) = cache_session_id(session_id) {
     debug_stats().remove(session_id);
@@ -160,8 +148,6 @@ pub fn reset_openai_codex_websocket_debug_stats(session_id: Option<&str>) {
   fallback_sessions().clear();
 }
 
-/// Close the cached sockets of one session, or of every session: TS
-/// `closeOpenAICodexWebSocketSessions`.
 pub fn close_openai_codex_websocket_sessions(session_id: Option<&str>) {
   let close_entry = |entry: &CachedWebSocketConnection| {
     entry.clear_idle_timer();
@@ -184,12 +170,10 @@ pub fn close_openai_codex_websocket_sessions(session_id: Option<&str>) {
   }
 }
 
-/// TS `isWebSocketSseFallbackActive`.
 pub(crate) fn is_websocket_sse_fallback_active(session_id: Option<&str>) -> bool {
   cache_session_id(session_id).is_some_and(|session_id| fallback_sessions().contains(session_id))
 }
 
-/// TS `recordWebSocketSseFallback`.
 pub(crate) fn record_websocket_sse_fallback(session_id: Option<&str>) {
   let Some(session_id) = cache_session_id(session_id) else {
     return;
@@ -201,7 +185,6 @@ pub(crate) fn record_websocket_sse_fallback(session_id: Option<&str>) {
   });
 }
 
-/// TS `recordWebSocketFailure`.
 pub(crate) fn record_websocket_failure(session_id: Option<&str>, error: &Thrown) {
   let Some(session_id) = cache_session_id(session_id) else {
     return;
@@ -215,12 +198,10 @@ pub(crate) fn record_websocket_failure(session_id: Option<&str>, error: &Thrown)
   });
 }
 
-/// TS `isWebSocketSessionExpired`.
 fn is_websocket_session_expired(entry: &CachedWebSocketConnection) -> bool {
   clock_ms() - entry.created_at >= SESSION_WEBSOCKET_MAX_AGE_MS
 }
 
-/// Remove `entry` from the cache when it is still the account's entry.
 fn remove_cached_entry(session_id: &str, account_id: &str, entry: &Arc<CachedWebSocketConnection>) {
   let mut cache = session_cache();
   if let Some(account_entries) = cache.get_mut(session_id) {
@@ -236,7 +217,6 @@ fn remove_cached_entry(session_id: &str, account_id: &str, entry: &Arc<CachedWeb
   }
 }
 
-/// TS `scheduleSessionWebSocketExpiry`.
 fn schedule_session_websocket_expiry(
   session_id: &str,
   account_id: &str,
@@ -260,12 +240,8 @@ fn schedule_session_websocket_expiry(
   entry.state().idle_timer = Some(timer.abort_handle());
 }
 
-/// How an acquired socket is given back (TS `release`). A cached socket
-/// carries its cache entry, so the entry and the release can not disagree.
 enum Release {
-  /// A one-shot socket: always closed.
   Close,
-  /// The cached socket of `session_id`/`account_id`.
   Cached {
     session_id: String,
     account_id: String,
@@ -273,8 +249,6 @@ enum Release {
   },
 }
 
-/// TS `acquireWebSocket` result. Dropping without an explicit release closes
-/// the acquisition instead of leaving a cached entry busy.
 struct AcquiredWebSocket {
   socket: Arc<dyn WebSocketLike>,
   reused: bool,
@@ -307,7 +281,6 @@ impl Release {
 }
 
 impl AcquiredWebSocket {
-  /// TS `release({ keep })`; dropping without it closes the acquisition.
   fn release(mut self, keep: bool) {
     self.keep = keep;
   }
@@ -319,7 +292,6 @@ impl Drop for AcquiredWebSocket {
   }
 }
 
-/// Socket connection parameters.
 struct ConnectParams<'a> {
   url: &'a str,
   headers: &'a HeaderMap,
@@ -341,7 +313,6 @@ impl ConnectParams<'_> {
   }
 }
 
-/// TS `acquireWebSocket`.
 async fn acquire_websocket(
   params: &ConnectParams<'_>,
   session_id: Option<&str>,
@@ -417,7 +388,6 @@ async fn acquire_websocket(
   })
 }
 
-/// TS `requestBodyWithoutInput` serialized.
 fn request_body_without_input(body: &JsonValue) -> String {
   let rest: JsonObject = body
     .as_object()
@@ -436,8 +406,6 @@ fn body_input(body: &JsonValue) -> &[JsonValue] {
     .map_or(&[], Vec::as_slice)
 }
 
-/// TS `getCachedWebSocketInputDelta`: the input items of `body` after the
-/// last request's input and response items.
 fn get_cached_websocket_input_delta<'a>(
   body: &'a JsonValue,
   continuation: &ContinuationState,
@@ -454,7 +422,6 @@ fn get_cached_websocket_input_delta<'a>(
     return None;
   }
 
-  // Same length, so the arrays stringify alike exactly when every item does.
   let (prefix, delta) = current_input.split_at(baseline_len);
   let baseline = last_input.iter().chain(&continuation.last_response_items);
   prefix
@@ -464,7 +431,6 @@ fn get_cached_websocket_input_delta<'a>(
     .then_some(delta)
 }
 
-/// TS `buildCachedWebSocketRequestBody`.
 fn build_cached_websocket_request_body(
   entry: &CachedWebSocketConnection,
   body: &JsonValue,
@@ -480,8 +446,6 @@ fn build_cached_websocket_request_body(
     return body.clone();
   };
 
-  // `{ ...body, previous_response_id, input: delta }`: replaced keys keep
-  // their place; new keys follow in that order.
   let response_id = || JsonValue::String(continuation.last_response_id.clone());
   let mut next = JsonObject::new();
   for (key, value) in body.as_object().into_iter().flatten() {
@@ -501,7 +465,6 @@ fn build_cached_websocket_request_body(
   JsonValue::Object(next)
 }
 
-/// Parameters of one WebSocket request (TS `processWebSocketStream`).
 pub(crate) struct WebSocketRequest<'a> {
   pub url: &'a str,
   pub body: &'a JsonValue,
@@ -511,8 +474,6 @@ pub(crate) struct WebSocketRequest<'a> {
   pub account_id: &'a str,
 }
 
-/// TS `processWebSocketStream`. A WebSocket attempt starts at the first
-/// event handed to the Responses processor.
 pub(crate) async fn process_websocket_stream(
   request: &WebSocketRequest<'_>,
   output: &mut AssistantMessage,
@@ -537,8 +498,6 @@ pub(crate) async fn process_websocket_stream(
     options.stream.transport,
     Some(Transport::WebsocketCached | Transport::Auto)
   );
-  // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false").
-  // WebSocket continuation still works via connection-scoped previous_response_id state.
   let full_body = request.body;
   let request_body = match (&acquired.release, use_cached_context) {
     (Release::Cached { entry, .. }, true) => build_cached_websocket_request_body(entry, full_body),
@@ -637,8 +596,6 @@ fn websocket_events(
   Ok(events)
 }
 
-/// The assistant output as Responses input items for the continuation
-/// baseline (tool outputs excluded).
 fn response_items(
   model: &Model,
   output: &AssistantMessage,

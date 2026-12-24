@@ -28,29 +28,17 @@ use crate::{
   CHILD_MODE_ENV, CHILD_SOCKET_ENV, CHILD_TERM, KITTY_ANSWER, KITTY_FLAGS_PUSH, KITTY_QUERY,
 };
 
-/// One pty-backed product child: a mock-supervisor socket it attaches
-/// to (when the surface needs one), a raw pty whose master the harness
-/// reads non-blockingly, and a termios snapshot taken before the child
-/// spawns (the raw-mode differential rides on it).
 pub(crate) struct DifferentialHarness {
   pub(crate) child: Child,
   pub(crate) master: PtyReader,
-  /// The mock-supervisor listener the harness owns (a route may drop
-  /// it to refuse later connections).
   listener: Option<std::os::unix::net::UnixListener>,
   server: Option<std::thread::JoinHandle<()>>,
-  /// Set to stop the serve loop at its next accept.
   refusing: Arc<AtomicBool>,
-  /// The mock socket's path (the refusal wakes the accept through it).
   socket_path: PathBuf,
-  /// The pty's termios before the child spawned.
   pub(crate) before: Termios,
 }
 
 impl DifferentialHarness {
-  /// Spawn a child (this binary re-executed in a child mode) on a
-  /// fresh pty against a mock supervisor that answers every daemon
-  /// request except the ones a route stalls.
   pub(crate) fn start(spec: &ChildSpec) -> DifferentialHarness {
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -76,8 +64,6 @@ impl DifferentialHarness {
     restart_output_only_on_xon(&pty.master);
     let before = Termios::capture(&pty.master);
     let child = spawn_child(spec, &socket, &pty.slave);
-    // The child needs the socket and the temp dir for its lifetime;
-    // the whole tree dies with the child at teardown.
     std::mem::forget(dir);
     DifferentialHarness {
       child,
@@ -98,9 +84,6 @@ impl DifferentialHarness {
     self.master.write(payload);
   }
 
-  /// A write that tolerates the child being gone (the late-answer
-  /// route's answer can race the process death — when the child is
-  /// already out, there is no terminal left to re-arm).
   pub(crate) fn try_write(&mut self, payload: &[u8]) {
     self.master.try_write(payload);
   }
@@ -134,14 +117,6 @@ impl DifferentialHarness {
     }
   }
 
-  /// Answer the kitty query like a kitty terminal and require the flags
-  /// push before anything else. The probe takes an answer only inside
-  /// its 250ms window (`enhanced_keys`), which a harness that writes the
-  /// answer after reading the query misses whenever the box is loaded;
-  /// so the answer is typed ahead. Written once the child's raw bracket
-  /// is on (every mount arms it before the probe runs, and the raw line
-  /// discipline takes the bytes without an echo), the reply waits in the
-  /// tty, or parked in crossterm's reply queue, for the probe to find.
   pub(crate) fn answer_kitty_query(&mut self) {
     self.master.wait_raw_mode("the child's raw bracket");
     self.write(KITTY_ANSWER);
@@ -149,15 +124,6 @@ impl DifferentialHarness {
     self.wait_from_start(KITTY_FLAGS_PUSH, "the kitty flags push");
   }
 
-  /// Refuse every later daemon connection (the roster-failure route:
-  /// the agents view's connect behind the chat handoff fails). The
-  /// serve thread holds the last listener descriptor in a blocking
-  /// accept: the harness flags the refusal, drops its own descriptor,
-  /// and wakes the accept with one connection; the serve loop drops it
-  /// and returns, closing its listener. Once the thread is joined no
-  /// live descriptor remains, so every later connect gets
-  /// ECONNREFUSED. Already-served connections (the chat's) stay alive
-  /// on their own threads.
   pub(crate) fn refuse_later_connections(&mut self) {
     let (Some(listener), Some(server)) = (self.listener.take(), self.server.take()) else {
       return;
@@ -174,14 +140,9 @@ impl DifferentialHarness {
     );
   }
 
-  /// The whole-route assertion: the child exited, the byte stream is
-  /// drained, and the terminal state it leaves equals the state it
-  /// received — the mode ledger is empty AND the pty's termios is
-  /// byte-equal to the pre-spawn snapshot.
   pub(crate) fn assert_terminal_state_restored(&mut self, context: &str) {
     self.drain_until_quiet(10);
     let stream = self.output();
-    // Failure triage: keep the recorded tape next to the run.
     std::fs::write(
       std::env::temp_dir().join("terminal-state-differential-stream.bin"),
       &stream,
@@ -210,8 +171,6 @@ impl Drop for DifferentialHarness {
   }
 }
 
-/// The pty harnesses serialize: each drives process-group signals and a
-/// raw pty; concurrent byte-level waits flake on the shared sandbox CPUs.
 static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) fn harness_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -221,8 +180,6 @@ pub(crate) fn harness_lock() -> std::sync::MutexGuard<'static, ()> {
   }
 }
 
-/// Non-blocking reader over the pty master, collecting the raw byte
-/// stream the child writes (the recording mock terminal's tape).
 pub(crate) struct PtyReader {
   pub(crate) file: std::fs::File,
   pub(crate) output: Vec<u8>,
@@ -246,16 +203,11 @@ impl PtyReader {
     self.file.write_all(payload).expect("write to the pty");
   }
 
-  /// A write that tolerates the child being gone: a closed pty master
-  /// fails with EIO, and the route that injects an answer around the
-  /// exit treats "the child died first" as no answer, not a failure.
   pub(crate) fn try_write(&mut self, payload: &[u8]) {
     let _ = self.file.write_all(payload);
     let _ = self.file.flush();
   }
 
-  /// Drain the master until it goes quiet for `quiet_polls` consecutive
-  /// polls: a settle window keeps every later byte.
   pub(crate) fn drain_until_quiet(&mut self, quiet_polls: usize) {
     let mut quiet = 0;
     while quiet < quiet_polls {
@@ -271,8 +223,6 @@ impl PtyReader {
     }
   }
 
-  /// Drain the master until the needle appears in the output collected
-  /// since the given mark, bounded by a generous harness deadline.
   pub(crate) fn wait_from(&mut self, mark: usize, needle: &[u8], what: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -295,8 +245,6 @@ impl PtyReader {
     }
   }
 
-  /// Drain the master until the pty's line discipline is raw (canonical
-  /// input and echo off), bounded by the same harness deadline.
   pub(crate) fn wait_raw_mode(&mut self, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -326,9 +274,6 @@ pub(crate) fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> 
     .position(|window| window == needle)
 }
 
-/// The pty's line-discipline state (raw mode lives here — the escape
-/// stream cannot show it). Captured via the master fd: a pty pair shares
-/// one termios, so the master reads the slave's line discipline.
 pub(crate) struct Termios {
   iflag: libc::tcflag_t,
   oflag: libc::tcflag_t,
@@ -343,8 +288,6 @@ impl Termios {
     let raw = libc::termios::from(
       nix::sys::termios::tcgetattr(fd).expect("the harness could not read the pty's termios"),
     );
-    // The line discipline (`c_line`) is Linux only; other platforms'
-    // termios has no such field, so it reads 0 on both sides of a delta.
     #[cfg(target_os = "linux")]
     let line = raw.c_line;
     #[cfg(not(target_os = "linux"))]
@@ -375,24 +318,12 @@ impl Termios {
     )
   }
 
-  /// Whether the line discipline runs software flow control (IXON): the
-  /// flow e2e's routes are meaningless without it — a Ctrl+S byte must
-  /// be able to stop the tty for the stop-state contracts to prove
-  /// anything.
-  ///
-  /// The termios-process e2e binary's routes assert it; the
-  /// differential's own routes do not, so the method carries the
-  /// dead-code allow for that binary.
   #[allow(dead_code)]
   pub(crate) fn input_flow_control_on(&self) -> bool {
     self.iflag & libc::IXON != 0
   }
 }
 
-/// Make a fresh harness pty restart stopped output only on XON (IXANY
-/// off, Linux's pty default; macOS turns IXANY on), so a Ctrl+S stop
-/// holds until something lifts it on purpose: the flow routes' typed
-/// sentinels must not lift it themselves.
 pub(crate) fn restart_output_only_on_xon(master: &OwnedFd) {
   use nix::sys::termios::{tcgetattr, tcsetattr, InputFlags, SetArg};
   let mut termios = tcgetattr(master).expect("the harness could not read the pty's termios");
@@ -401,20 +332,9 @@ pub(crate) fn restart_output_only_on_xon(master: &OwnedFd) {
     .expect("the harness could not set the pty's termios");
 }
 
-/// One attached session behind a mock supervisor socket (the frame
-/// contract the kitty-release e2e harness serves): `daemon_hello`, a
-/// `create` + `attach` pair with a small transcript, and a catch-all
-/// for everything else. The stalled command types (`list`) are answered
-/// by silence — the bounded request hangs, the loop wedges, and the
-/// force-quit watchdog has its case.
 pub(crate) struct MockSupervisor;
 
 impl MockSupervisor {
-  /// One listener, every connection served on its own thread: the
-  /// accept loop must never block inside a connection (the
-  /// roster-failure route's refusal stops the loop at its next accept
-  /// once `refusing` is set), and a served connection (the chat's)
-  /// stays alive while the loop moves on.
   pub(crate) fn serve(
     listener: &std::os::unix::net::UnixListener,
     stall: &'static [&'static str],
@@ -467,8 +387,6 @@ impl MockSupervisor {
         .unwrap_or_default()
         .to_string();
       if stall.contains(&command_type.as_str()) {
-        // Answered by silence: the caller's bounded request hangs
-        // (the force-quit route's wedge).
         continue;
       }
       match command_type.as_str() {
@@ -516,9 +434,6 @@ pub(crate) fn write_json(writer: &mut std::os::unix::net::UnixStream, value: &Va
   writer.flush().expect("flush mock frame");
 }
 
-/// The attach snapshot: a small transcript whose last row carries a URL,
-/// so the paint (and the exit flush) exercise the OSC 8 hyperlink pairs
-/// the ledger balances.
 pub(crate) fn attach_data(id: &str) -> Value {
   let messages: Vec<Value> = (0..4_u64)
     .map(|index| {
@@ -576,23 +491,12 @@ pub(crate) fn attach_data(id: &str) -> Value {
   })
 }
 
-/// Where the child sits in the job-control tree.
 #[derive(Clone, Copy)]
 pub(crate) enum ChildSession {
-  /// Its own session with the pty slave as the controlling terminal.
   OwnTerminal,
-  /// Its own process group inside the runner's session, the pty slave
-  /// as its stdio only: the group's parent sits in another group of
-  /// the same session, so the group is not orphaned and SIGTSTP stops
-  /// it (a session leader's group is orphaned and the kernel discards
-  /// the stop).
   RunnerGroup,
 }
 
-/// One child route's spawn spec: the surface mode, the daemon commands
-/// the mock answers by silence (the force-quit wedge), the extra env the
-/// mode reads (the replay fixture, the selector flags), and the child's
-/// place in the job-control tree.
 pub(crate) struct ChildSpec {
   mode: &'static str,
   stall: &'static [&'static str],
@@ -626,29 +530,14 @@ impl ChildSpec {
   }
 }
 
-/// The env a [`ChildSession::OwnTerminal`] child is spawned with: its
-/// child mode claims the pty as its controlling terminal
-/// ([`enter_child_session`]). A [`ChildSession::RunnerGroup`] child never
-/// carries it.
 const CHILD_OWN_TERMINAL_ENV: &str = "EUKHE_DIFF_CHILD_OWN_TERMINAL";
 
-/// The child-mode prologue, run before anything touches the tty: a
-/// [`ChildSession::OwnTerminal`] child becomes a session leader with the
-/// pty slave as its controlling terminal (`setsid` + `TIOCSCTTY`); a
-/// [`ChildSession::RunnerGroup`] child stays in the group its parent
-/// gave it.
 pub(crate) fn enter_child_session() {
   if std::env::var_os(CHILD_OWN_TERMINAL_ENV).is_some() {
     crate::ctty::claim_controlling_tty();
   }
 }
 
-/// A child of this very binary, re-executed with the pty slave as its
-/// terminal. [`ChildSession::OwnTerminal`] also makes the pty its
-/// CONTROLLING terminal (`setsid` + `TIOCSCTTY`, claimed by the child
-/// mode itself in [`enter_child_session`]): crossterm's raw-mode and
-/// event reads go through `/dev/tty`, which must be the pty regardless of
-/// the runner's own session.
 pub(crate) fn spawn_child(spec: &ChildSpec, socket: &Path, slave: &OwnedFd) -> Child {
   let mut command = Command::new(std::env::current_exe().expect("test binary"));
   command
@@ -699,12 +588,6 @@ pub(crate) fn child_mode_test_name(mode: &str) -> &'static str {
   }
 }
 
-/// Silence the child-mode run's own epilogue: libtest prints its result
-/// lines AFTER the surface fn returns, and its reporter writes SGR
-/// colors and `ESC(B` charset designations on the same pty the
-/// differential audits. The PRODUCT's bytes are done by then; the
-/// reporter's are noise — redirect stdout and stderr to /dev/null so
-/// the recorded tape ends at the surface's own restore.
 pub(crate) fn quiet_child_epilogue() {
   let null = std::fs::OpenOptions::new()
     .write(true)

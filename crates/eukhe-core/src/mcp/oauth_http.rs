@@ -1,12 +1,10 @@
 use anyhow::{Context, Result};
 
-/// One OAuth HTTP request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthHttpRequest {
   pub method: OAuthHttpMethod,
   pub url: String,
   pub headers: Vec<(String, String)>,
-  /// Sent verbatim; form-encoded bodies are built by the caller.
   pub body: Option<String>,
 }
 
@@ -16,7 +14,6 @@ pub enum OAuthHttpMethod {
   Post,
 }
 
-/// One OAuth HTTP response. Header names are lowercased.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthHttpResponse {
   pub status: u16,
@@ -34,8 +31,6 @@ impl OAuthHttpResponse {
       .map(|(_, value)| value.as_str())
   }
 
-  /// The `content-type` media type (parameters stripped, lowercased),
-  /// matching `response.headers.get("content-type")?.split(";", 1)[0].trim()`.
   #[must_use]
   pub fn content_type(&self) -> Option<String> {
     self.header("content-type").map(|value| {
@@ -49,8 +44,6 @@ impl OAuthHttpResponse {
   }
 }
 
-/// The transport the OAuth flow issues its requests through. Dyn-dispatch
-/// on purpose: the product plugs in `reqwest`, tests plug in a scripted map.
 pub trait OAuthHttp: Send + Sync {
   fn request(
     &self,
@@ -58,7 +51,6 @@ pub trait OAuthHttp: Send + Sync {
   ) -> futures::future::BoxFuture<'_, Result<OAuthHttpResponse>>;
 }
 
-/// Production transport: one redirect-refusing `reqwest` client.
 pub struct ReqwestOAuthHttp {
   client: reqwest::Client,
 }
@@ -71,10 +63,6 @@ impl Default for ReqwestOAuthHttp {
 
 impl ReqwestOAuthHttp {
   /// # Panics
-  ///
-  /// Panics when the underlying `reqwest` client cannot be built; with no
-  /// TLS configuration and redirects disabled this construction cannot
-  /// fail.
   #[must_use]
   pub fn new() -> Self {
     ReqwestOAuthHttp {

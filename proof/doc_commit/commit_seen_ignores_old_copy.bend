@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_seen_ignores_old_copy
-#
-# PROOF: unsee drops the copy of d wherever it is (dcq.unsee_drop).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

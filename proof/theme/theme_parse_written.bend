@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW theme_parse_written
-# Place i of the palette is token i's value (PP.pp.get over the tokens
-# 0..58); token i below 57 has an ink role (a finite check, PP.pp.inks57),
-# and a token of an ink role keeps the value the file writes.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

@@ -26,9 +26,6 @@ mod durable_store;
 
 use durable_store::{legacy_storage, storage_contains};
 
-/// One saved-session fixture: header, display name, and a user/assistant
-/// exchange. Identical timestamps across fixtures make the list order fall
-/// to the title tie-break, so "cron keeper" lists before "gateway worker".
 fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> PathBuf {
   let path = dir.join(format!("{id}.jsonl"));
   let mut content = format!(
@@ -51,9 +48,6 @@ fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> Pa
   path
 }
 
-/// The agents-back handoff reopens the view anchored on the session just
-/// left: the entry selection lands on the anchor's row, so Enter opens the
-/// anchor's file — not the first-listed session's.
 #[tokio::test]
 async fn entry_anchor_selects_the_left_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -98,8 +92,6 @@ async fn entry_anchor_selects_the_left_session() {
   };
   let plan = AgentsHeadlessPlan {
     steps: vec![
-      // The roster snapshot precedes streaming pushes and the saved
-      // catalog lands right after open; settle before the open key.
       AgentsStep::WaitSettle { timeout_ms: 1000 },
       AgentsStep::Key("enter".to_string()),
     ],
@@ -112,8 +104,6 @@ async fn entry_anchor_selects_the_left_session() {
       .expect("agents view run")
       .outcome;
   assert!(!outcome.frames.is_empty(), "frames were captured");
-  // The entry selection sat on the anchor row: Enter opens the gateway
-  // session's file, not the first-listed cron session's.
   assert_eq!(
     outcome.selection,
     Some(SessionSelection::Resume(gateway_path.clone())),
@@ -126,12 +116,6 @@ async fn entry_anchor_selects_the_left_session() {
   );
 }
 
-/// The ctrl+r rename through the real daemon (the
-/// `rename_saved_session` wire path — the supervisor's name reservation
-/// ladder and the offline catalog rename, which a unit test cannot
-/// exercise): the saved fixture row renames, the status reports TS's
-/// row, the final frame lists the new name, and the session's durable
-/// storage holds the new name.
 #[tokio::test]
 async fn rename_saved_session_renames_the_row_and_the_file() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -169,8 +153,6 @@ async fn rename_saved_session_renames_the_row_and_the_file() {
   };
   let plan = AgentsHeadlessPlan {
     steps: vec![
-      // The saved catalog lands right after open; settle so the
-      // fixture's row is selectable before the rename key.
       AgentsStep::WaitSettle { timeout_ms: 1000 },
       AgentsStep::Key("ctrl+r".to_string()),
       AgentsStep::Key("ctrl+u".to_string()),

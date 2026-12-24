@@ -1,7 +1,5 @@
 use crate::text_range::Utf16Range;
 
-/// The character offsets `[start, end)` of a UTF-16 range in `value`; `None`
-/// past the end or inside a surrogate pair.
 pub(super) fn char_span(value: &str, range: Utf16Range) -> Option<(i32, i32)> {
   let end = range.start.checked_add(range.length)?;
   let start = char_offset(value, range.start)?;
@@ -23,8 +21,6 @@ fn char_offset(value: &str, units: usize) -> Option<usize> {
   (seen == units).then(|| value.chars().count())
 }
 
-/// The UTF-16 range of the character offsets `[start, end)` in `value`, in
-/// either order; `None` past the end.
 pub(super) fn utf16_span(value: &str, start: i32, end: i32) -> Option<Utf16Range> {
   let (low, high) = (start.min(end), start.max(end));
   let low = usize::try_from(low).ok()?;

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW kernel_verified_fetches_hashed
-#
-# Induction on the actions before the fetch: each passes a verified list
-# on to its rest (a Bool.and that is True has both sides True); at the
-# place itself a fetch's Bool.and(h, ..) is True, so h is, and an action
-# that fetches nothing is hashed by definition.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

@@ -189,7 +189,6 @@ fn sent_agent_messages_render_below_the_code() {
   assert_eq!(flat[summary].trim_end(), "   & Agent message - ^ Worker");
   assert_eq!(flat[summary + 1].trim_end(), "   `- Ping.");
   assert_eq!(flat[summary + 2].trim_end(), "      Then report back.");
-  // The summary carries no body preview and no receipt metadata.
   assert!(!flat.iter().any(|row| row.contains("agentmsg_1")));
   assert!(!flat.iter().any(|row| row.contains("deliveryStatus")));
 }
@@ -231,7 +230,6 @@ fn sent_agent_message_receipts_share_the_viewer_relative_arrow() {
     "got: {}",
     text_of(&lines[1])
   );
-  // Malformed entries render nothing.
   let details = json!({
       "status": "ok",
       "sentAgentMessages": [{ "id": "agentmsg_4" }, { "message": 1 }],

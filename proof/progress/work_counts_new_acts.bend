@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW work_counts_new_acts
-# PROOF: the ledger of xs ++ [x] reads x after the ledger of xs, which does
-# not hold x (x is not an act of xs), so it adds x: one act more.
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr

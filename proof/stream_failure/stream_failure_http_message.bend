@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_http_message
-#
-# PROOF: the code's message of a cause is none for unknown and the R2 message otherwise, cause by cause (LA.sfh.msg), at the HTTP cause's own kind and type.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

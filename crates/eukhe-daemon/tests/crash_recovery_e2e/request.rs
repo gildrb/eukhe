@@ -1,8 +1,5 @@
 use super::*;
 
-/// A world whose processes die at the request's lifecycle point `point`
-/// (the first process to pass it; `EUKHE_TEST_KILL_AT`), and the marker
-/// file the kill creates.
 fn world_killed_at(point: &str, settings: &Value) -> (World, PathBuf, tempfile::TempDir) {
   let marks = tempfile::tempdir().expect("marker dir");
   let marker = marks.path().join("killed");
@@ -17,7 +14,6 @@ fn world_killed_at(point: &str, settings: &Value) -> (World, PathBuf, tempfile::
   (world, marker, marks)
 }
 
-/// The session's model requests of the turn `tag`.
 fn turn_requests(world: &World, tag: &str) -> Vec<Logged> {
   world
     .mock
@@ -29,7 +25,6 @@ fn turn_requests(world: &World, tag: &str) -> Vec<Logged> {
     .collect()
 }
 
-/// The answers to `tag` the transcript stores.
 fn answers(world: &World, tag: &str) -> usize {
   messages_of(&world.transcript(), "assistant")
     .iter()
@@ -37,7 +32,6 @@ fn answers(world: &World, tag: &str) -> usize {
     .count()
 }
 
-/// The unknown effects the daemon lists for the session.
 fn unknown_effects(client: &mut WireClient, session_id: &str) -> Vec<Value> {
   let listed = client.request(
     &json!({ "type": "get_unknown_effects", "activeSessionId": session_id }),
@@ -50,8 +44,6 @@ fn unknown_effects(client: &mut WireClient, session_id: &str) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-/// Prompt `crash` in a world that dies at `point`, wait for the kill, the
-/// relaunch and the idle session; answers the world and the session id.
 fn crash_at(point: &str) -> (World, String) {
   let (world, marker, _marks) = world_killed_at(point, &json!({}));
   let mut client = world.connect();
@@ -76,7 +68,6 @@ fn crash_at(point: &str) -> (World, String) {
   (world, session_id)
 }
 
-/// Killed once the intent committed and before any send: it goes out once.
 #[test]
 fn a_request_killed_at_its_intent_goes_out_once() {
   let (world, _) = crash_at("intended");
@@ -85,9 +76,6 @@ fn a_request_killed_at_its_intent_goes_out_once() {
   assert_eq!(answers(&world, "crash"), 1);
 }
 
-/// Killed once its send committed and before it went out: the restart
-/// cannot tell whether it went out, so it is listed unknown and never
-/// sent again; the run goes on with a new request, answered once.
 #[test]
 fn a_request_killed_after_its_start_is_replaced_by_a_new_one() {
   let (world, _) = crash_at("started");
@@ -97,7 +85,6 @@ fn a_request_killed_after_its_start_is_replaced_by_a_new_one() {
   assert_eq!(answers(&world, "crash"), 1);
 }
 
-/// Killed once its reply committed: never sent again.
 #[test]
 fn a_request_killed_after_its_reply_committed_never_goes_out_again() {
   let (world, _) = crash_at("finished");
@@ -106,10 +93,6 @@ fn a_request_killed_after_its_reply_committed_never_goes_out_again() {
   assert_eq!(answers(&world, "crash"), 1);
 }
 
-/// In `world`, hold the `crash` turn's answer mid-stream and kill the
-/// worker `kills` times (each relaunch sends a request again, the same or
-/// a new one, and holds it once more); answers the session, a client and
-/// the prompt. `limits`: a budget the session is given before the prompt.
 fn killed_mid_stream(
   world: &World,
   kills: usize,
@@ -147,7 +130,6 @@ fn killed_mid_stream(
   (session_id, client, message)
 }
 
-/// The keys the sends of the `crash` turn carried, in order.
 fn keys(sent: &[Logged]) -> Vec<Option<String>> {
   sent
     .iter()
@@ -155,8 +137,6 @@ fn keys(sent: &[Logged]) -> Vec<Option<String>> {
     .collect()
 }
 
-/// The money the session's budget held for the request sent under `key`
-/// when the restart found it in flight: what the recovery charged it at.
 fn held_at_recovery(world: &World, key: &str) -> u64 {
   let budgets = world.agent_dir.join("budgets");
   let ledgers: Vec<PathBuf> = std::fs::read_dir(&budgets)
@@ -189,11 +169,6 @@ fn held_at_recovery(world: &World, key: &str) -> u64 {
     .sum()
 }
 
-/// Cut mid-stream once, the provider declaring no deduplication, in a
-/// session whose budget limits money: the restart never sends it again;
-/// the run goes on with a new request under a new key, which is answered,
-/// and the cut request is listed unknown with what was cut, why, and the
-/// money its reservation still holds counted (what the recovery charged).
 #[test]
 fn an_undeclared_request_cut_mid_stream_is_replaced_by_a_new_one() {
   let world = World::priced(128_000, &json!({}));
@@ -227,9 +202,6 @@ fn an_undeclared_request_cut_mid_stream_is_replaced_by_a_new_one() {
   );
 }
 
-/// Cut mid-stream once, the provider declaring that it drops every repeat
-/// of the key: the restart sends it again under the same key, the run
-/// answers once, and nothing is listed unknown.
 #[test]
 fn a_deduplicated_request_cut_mid_stream_goes_out_again_under_its_key() {
   let world = World::deduplicating(128_000, &json!({}));
@@ -249,9 +221,6 @@ fn a_deduplicated_request_cut_mid_stream_goes_out_again_under_its_key() {
   );
 }
 
-/// A deduplicated request cut past `retry.maxResends` (0 here): the restart
-/// sends it no more; it is listed unknown and the run goes on with a new
-/// request, which is answered.
 #[test]
 fn a_deduplicated_request_cut_past_its_resends_is_replaced_by_a_new_one() {
   let world = World::deduplicating(128_000, &json!({ "retry": { "maxResends": 0 } }));
@@ -271,10 +240,6 @@ fn a_deduplicated_request_cut_past_its_resends_is_replaced_by_a_new_one() {
   );
 }
 
-/// Cut as many times in a row as `retry.maxRetries` (1 here) allows new
-/// requests, and once more: each cut request is listed unknown, none is
-/// sent twice, and the run ends with an error that says so; the session
-/// still answers the next prompt.
 #[test]
 fn requests_cut_past_the_retries_end_the_run() {
   let world = World::new(128_000, &json!({ "retry": { "maxRetries": 1 } }));

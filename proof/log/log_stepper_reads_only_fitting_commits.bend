@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW log_stepper_reads_only_fitting_commits
-#
-# A list of Bools that reads gives the prefix of the input
-# (pe.bools_exact), and its count fits the wire: an encoding whose count
-# does not fit reads as no list (wire_nat_too_long), not as the list
-# decoded; input left over, no list or a refused open answers the error
-# form, which the premise refutes.
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr
@@ -28,7 +20,6 @@ def pk.got_bad(-G: Type, -x: List<&2, Bool>, -r: String, e: {Wr.Got{x, r} == Wr.
   %e : pk.DT(_, G)
   Unit{}
 
-# a decoded list's count fits
 def pk.fits.at(b: Bool, +s: String, +ds: List<&2, Bool>, +rest: String, eb: {LawsBase.wire_fits(List.length(&2, Bool, ds)) == b : Bool}, ex: {s == Wr.put_list(~Bool, ~Wr.put_bool, ds, rest) : String}, h: {Wr.get_list(~Bool, ~Wr.get_bool, s) == Wr.Got{ds, rest} : Wr.Dec<List<&2, Bool>>}) -> {LawsBase.wire_fits(List.length(&2, Bool, ds)) == True{} : Bool}:
   match b:
     case True{}:

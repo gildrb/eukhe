@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW list_import_lists_storage
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
@@ -12,7 +10,6 @@ def pg.or_t(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
     case False{}:
       {==}
 
-# the law list_import_lists_storage
 def pg.import_lists(+es: List<&2, Sg.Ent>, +s: Nat) -> {Sg.mem(s, Sg.durables(Sg.imported(s, es))) == True{} : Bool}:
   +d = {[Sg.Dir{s, True{}, False{}, True{}}] : List<&2, Sg.Ent>}
   %LA.pg.dur_app(es, d) : {Sg.mem(s, _) == True{} : Bool}

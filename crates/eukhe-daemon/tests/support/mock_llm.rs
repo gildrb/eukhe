@@ -9,48 +9,28 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-/// The pi compaction summarizer's fixed system prompt marker.
 pub const SUMMARIZER_MARKER: &str = "context summarization assistant";
 
-/// What a request is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestKind {
-  /// A session's model call.
   Turn,
-  /// The pi compaction summarizer.
   Summarizer,
-  /// The chat-memory compactor (one tree line).
   MemoryNode,
 }
 
-/// One request as the script sees it.
 #[derive(Debug, Clone)]
 pub struct Request {
   pub index: usize,
   pub kind: RequestKind,
-  /// The text of the last user message the harness did not add itself
-  /// (on a chat-memory root, the view and then the turn's message or the
-  /// compactor's task).
   pub last_user_text: String,
-  /// The last line of `last_user_text`: the prompt itself (prompts of
-  /// the scripts are one line).
   pub prompt: String,
-  /// Whether a tool result follows that message (the call after a tool
-  /// ran).
   pub after_tool: bool,
-  /// The tool call ids answered so far in the request.
   pub tool_results: Vec<String>,
-  /// The request's size as this provider counts it: a quarter of the
-  /// JSON's bytes, a provider tokenizer that disagrees with the
-  /// session's local count.
   pub prompt_tokens: u64,
   pub body: Value,
-  /// The request's `Idempotency-Key` header: every send of one model
-  /// request carries the same key.
   pub idempotency_key: Option<String>,
 }
 
-/// What the script answers.
 #[derive(Debug, Clone)]
 pub enum ReplyContent {
   Text(String),
@@ -59,14 +39,12 @@ pub enum ReplyContent {
     name: String,
     arguments: Value,
   },
-  /// A context-overflow error (HTTP 400, the `OpenAI` text).
   Overflow,
 }
 
 #[derive(Debug, Clone)]
 pub struct Reply {
   pub content: ReplyContent,
-  /// Hold the stream after its first chunk until this gate opens.
   pub hold: Option<String>,
 }
 
@@ -103,26 +81,19 @@ impl Reply {
   }
 }
 
-/// How one request ended on this side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Served {
-  /// Still streaming or held.
   Open,
-  /// The whole reply went out.
   Complete,
-  /// The client hung up first (held stream of a killed worker).
   Dropped,
-  /// Answered with the context-overflow error.
   Overflowed,
 }
 
-/// One logged request.
 #[derive(Debug, Clone)]
 pub struct Logged {
   pub request: Request,
   pub reply: Reply,
   pub served: Served,
-  /// Set while the stream waits on its gate.
   pub holding: bool,
 }
 
@@ -131,10 +102,7 @@ type Script = dyn Fn(&Request) -> Reply + Send + Sync;
 struct State {
   log: Vec<Logged>,
   open_gates: BTreeSet<String>,
-  /// Requests over this many tokens get the overflow error whatever the
-  /// script says (the provider's own context window).
   window: Option<u64>,
-  /// Bumped on every request and stream state change.
   changes: u64,
 }
 
@@ -149,7 +117,6 @@ impl Shared {
     self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Change the state under the lock and wake every waiter.
   fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
     let mut state = self.lock();
     let result = change(&mut state);
@@ -160,7 +127,6 @@ impl Shared {
   }
 }
 
-/// The running mock.
 #[derive(Clone)]
 pub struct MockLlm {
   shared: Arc<Shared>,
@@ -168,7 +134,6 @@ pub struct MockLlm {
 }
 
 impl MockLlm {
-  /// Start serving `script`, without a context window of its own.
   pub fn start(script: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> MockLlm {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind the mock provider");
     let port = listener.local_addr().expect("mock address").port();
@@ -193,13 +158,10 @@ impl MockLlm {
     MockLlm { shared, port }
   }
 
-  /// Enforce a context window: a request over `window` tokens gets the
-  /// context-overflow error.
   pub fn set_window(&self, window: u64) {
     self.shared.update(|state| state.window = Some(window));
   }
 
-  /// A counter that moves on every request and stream state change.
   pub fn changes(&self) -> u64 {
     self.shared.lock().changes
   }
@@ -208,8 +170,6 @@ impl MockLlm {
     format!("http://127.0.0.1:{}/v1", self.port)
   }
 
-  /// A `models.json` serving `model_id` from this mock as provider
-  /// `mock`.
   pub fn models_json(&self, model_id: &str, context_window: u64, max_tokens: u64) -> Value {
     json!({
         "providers": {
@@ -235,15 +195,10 @@ impl MockLlm {
       .update(|state| state.open_gates.insert(gate.to_string()));
   }
 
-  /// A copy of the request log.
   pub fn log(&self) -> Vec<Logged> {
     self.shared.lock().log.clone()
   }
 
-  /// Wait until `probe` holds over the log, failing after `budget`. A
-  /// request or stream state change wakes the wait at once; the probe
-  /// also runs every 50 ms, for a probe that reads state outside the log
-  /// (a client's responses).
   pub fn wait_for<T>(
     &self,
     budget: Duration,
@@ -272,7 +227,6 @@ impl MockLlm {
   }
 }
 
-/// One line per logged request, for failure messages.
 pub fn summary(log: &[Logged]) -> Vec<String> {
   log
     .iter()
@@ -303,9 +257,6 @@ fn message_text(message: &Value) -> String {
   }
 }
 
-/// A user message the harness adds on its own (`[python-state]`, ...,
-/// and the budget's notices, `[budget] This task has a budget: ...`,
-/// placed after the prompt before the request): never a prompt.
 fn is_harness_notice(message: &Value) -> bool {
   let text = message_text(message);
   text.starts_with("[budget] ")
@@ -324,8 +275,6 @@ fn classify(index: usize, body: Value, raw_len: usize, idempotency_key: Option<S
   let summarizer = messages
     .iter()
     .any(|message| message_text(message).contains(SUMMARIZER_MARKER));
-  // A chat-memory request carries the view first, then the turn's
-  // message or the compactor's task.
   let memory_node = [
     "Compaction: compress message",
     "Compaction: merge lines",
@@ -340,7 +289,6 @@ fn classify(index: usize, body: Value, raw_len: usize, idempotency_key: Option<S
   } else {
     RequestKind::Turn
   };
-  // A tool ran after the prompt: harness notices may follow its result.
   let after_tool = messages
     .iter()
     .skip(prompt_at.map_or(0, |at| at + 1))
@@ -367,10 +315,6 @@ fn classify(index: usize, body: Value, raw_len: usize, idempotency_key: Option<S
   }
 }
 
-/// The completion call's body, length and `Idempotency-Key` header; `None`
-/// for anything that is no completion call (POST) of the daemon's - an
-/// empty connection, or a localhost port scanner's `GET /v1/models` -
-/// which never enters the log.
 fn read_request(stream: &TcpStream) -> std::io::Result<Option<(Value, usize, Option<String>)>> {
   let mut reader = BufReader::new(stream.try_clone()?);
   let mut request_line = String::new();
@@ -467,7 +411,6 @@ fn respond(shared: &Shared, index: usize, reply: &Reply, stream: &mut TcpStream)
       return Served::Overflowed;
     }
     ReplyContent::Text(text) => {
-      // Split the text so a held stream has a partial message.
       let cut = text
         .char_indices()
         .nth(text.chars().count() / 2)
@@ -549,7 +492,6 @@ fn respond(shared: &Shared, index: usize, reply: &Reply, stream: &mut TcpStream)
   }
 }
 
-/// Hold until `gate` opens (true) or the client hangs up (false).
 fn wait_gate(shared: &Shared, index: usize, gate: &str, stream: &TcpStream) -> bool {
   shared.update(|state| state.log[index].holding = true);
   let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
@@ -560,7 +502,6 @@ fn wait_gate(shared: &Shared, index: usize, gate: &str, stream: &TcpStream) -> b
     }
     match stream.peek(&mut probe) {
       Ok(0) => break false,
-      // Bytes after the request (none expected): keep holding.
       Ok(_) => std::thread::sleep(Duration::from_millis(20)),
       Err(error)
         if matches!(

@@ -1,7 +1,3 @@
-// The list of chats: the wordmark, New chat, search, the chats grouped by
-// their last activity, and Settings with the theme switch at the bottom.
-// A persistent column on desktop; the drawer's content on phones and tablets.
-
 import * as stylex from "@stylexjs/stylex";
 import { Moon, Search, Settings, SquarePen, Sun, X } from "lucide-preact";
 import { useMemo, useRef, useState } from "react";
@@ -19,7 +15,6 @@ import { IconButton } from "./controls.tsx";
 const DAY = 86_400_000;
 export const NEW_CHAT_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘⇧O" : "Ctrl+Shift+O";
 
-/** Chats grouped as chatgpt.com does: Today, Yesterday, Previous 7 days, Previous 30 days, then months. */
 function groupRows(rows: SessionRow[], now: number): { label: string; rows: SessionRow[] }[] {
   const startOfToday = new Date(now).setHours(0, 0, 0, 0);
   const groups = new Map<string, SessionRow[]>();

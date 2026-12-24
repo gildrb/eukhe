@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW server_peer_other_uid
-#
-# PROOF: the uids compare unequal, and the uid decides first.
-
 import Base
 import ../../bend/server_peer.bend as Sp
 import ../../laws/server_peer.bend as ServerPeer

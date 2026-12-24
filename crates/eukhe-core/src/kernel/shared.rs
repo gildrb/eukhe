@@ -9,14 +9,10 @@ use serde_json::Value;
 
 use crate::kernel::bootstrap::KernelPythonSkill;
 
-/// Lock a mutex, surviving poisoning: the guarded state is plain data, and a
-/// panicked reader must not cascade into an unusable kernel.
 pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The last `max_chars` Unicode scalars of `text`, never splitting a
-/// character; a shorter text is returned whole.
 #[must_use]
 pub(crate) fn tail_chars(text: &str, max_chars: usize) -> &str {
   if text.len() <= max_chars {
@@ -31,9 +27,6 @@ pub(crate) fn tail_chars(text: &str, max_chars: usize) -> &str {
   &text[start..]
 }
 
-/// The type a host request payload names: its `type`, when it is a
-/// non-empty string. A frame without one is malformed for the gate, and
-/// the handler refuses it.
 #[must_use]
 pub(crate) fn host_request_type(payload: &serde_json::Map<String, Value>) -> Option<&str> {
   payload
@@ -46,62 +39,34 @@ pub const HOST_REQUEST_SHUTDOWN_TIMEOUT_MS: u64 = 5_000;
 pub const KERNEL_SHUTDOWN_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_SNAPSHOT_DEBOUNCE_MS: u64 = 1_500;
 pub const SNAPSHOT_EXECUTION_TIMEOUT_MS: u64 = 5_000;
-/// After a graceful teardown phase fails, the kernel's process group gets
-/// SIGTERM, then this long to exit before SIGKILL.
 pub const KERNEL_TERM_GRACE_MS: u64 = 2_000;
-/// After SIGKILL, the teardown waits this long for the exit it reports.
 pub const KERNEL_KILL_VERIFY_MS: u64 = 1_000;
-/// Restore deserializes everything a snapshot serializes: bounded like the repair step.
 pub const RESTORE_EXECUTION_TIMEOUT_MS: u64 = 30_000;
-/// The provisioner's runtime bootstrap imports the runtime and skills in one
-/// cell: bounded like the restore step, so a lost bootstrap frame fails the
-/// boot loudly instead of parking it forever. Shrunk in test builds so the
-/// regression test does not wait out the production bound.
 #[cfg(not(test))]
 pub const BOOTSTRAP_EXECUTION_TIMEOUT_MS: u64 = 30_000;
 #[cfg(test)]
 pub const BOOTSTRAP_EXECUTION_TIMEOUT_MS: u64 = 500;
-/// How long an aborted request may take to honor the interrupt before the
-/// kernel's process group is killed.
 pub const KERNEL_ABORT_GRACE_MS: u64 = 1_000;
 pub const MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS: usize = 256;
 
-/// Host memory ceiling for unattributed background output buffered between
-/// and during cells: nobody consumes it while it waits, so the rest is
-/// dropped and counted ([`BackgroundOutput::dropped_bytes`]).
 pub const MAX_BACKGROUND_OUTPUT_CHARS: usize = 64 * 1024;
 
 pub const MAX_KERNEL_STDERR_CHARS: usize = 8 * 1024;
 
-/// The `factory_activity` out-of-band frame's action vocabulary, mirroring
-/// the kernel executor's `ACTIVITY_ACTIONS` (the `/factory` view's bridge).
 pub const FACTORY_ACTIVITY_ACTIONS: [&str; 6] =
   ["graph", "status", "watch", "run", "stop", "resume"];
 
-/// Upper bound on one `factory_activity` watch's `timeoutMs` (the kernel
-/// caps its own at 60s; the host bridge pins the view's polling cadence
-/// lower). Mirrors the kernel's `ACTIVITY_TIMEOUT_MS_CAP` for the preflight.
 pub const FACTIVITY_WATCH_TIMEOUT_MS_CAP: u64 = 60_000;
 
-/// Fixed settle bound for one `factory_activity` request (a watch adds its
-/// own declared timeout on top, plus this margin for the executor's work).
 pub const FACTIVITY_SETTLE_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_KERNEL_STDERR_LOG_BYTES: u64 = 5 * 1024 * 1024;
 pub const KERNEL_STDERR_LOG_BUDGET_MARKER: &str = "[stderr log budget exhausted]\n";
 
-/// Hard ceiling on a single attachment's base64 payload, a defensive guard
-/// against a runaway direct display emit. The `attach-image` skill caps its own
-/// images well under this, so a skill-produced attachment is never dropped
-/// here — only a non-skill emit can hit this.
 pub const MAX_ATTACHMENT_DATA_CHARS: usize = 10_000_000;
 
-/// MIME tag the `attach-image` skill emits media payloads under.
 pub const ATTACHMENT_DISPLAY_MIME: &str = "application/vnd.eukhe.attachment+json";
-/// MIME tag the `agent-message` skill emits after sending a message.
 pub const AGENT_MESSAGE_DISPLAY_MIME: &str = "application/vnd.eukhe.agent-message+json";
-/// Internal lifetime notices, consumed before user display rendering.
 pub const BASH_ACTIVITY_DISPLAY_MIME: &str = "application/vnd.eukhe.bash-activity+json";
-/// One `bash()` call's command text (capped) and non-blank line count.
 pub const BASH_COMMAND_DISPLAY_MIME: &str = "application/vnd.eukhe.bash-command+json";
 
 pub const EXECUTE_STATUS_OK: &str = "ok";
@@ -109,17 +74,12 @@ pub const EXECUTE_STATUS_ERROR: &str = "error";
 pub const EXECUTE_STATUS_ABORTED: &str = "aborted";
 pub const EXECUTE_STATUS_KILLED: &str = "killed";
 
-/// Execution status of one cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExecuteStatus {
   #[default]
   Ok,
   Error,
-  /// The request honored the abort's interrupt.
   Aborted,
-  /// The request ignored the abort's interrupt past
-  /// [`KERNEL_ABORT_GRACE_MS`]: the kernel's process group was killed, so
-  /// the request's effects are unknown and the namespace is gone.
   Killed,
 }
 
@@ -135,59 +95,40 @@ impl ExecuteStatus {
   }
 }
 
-/// Stream a streamed chunk belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamName {
   Stdout,
   Stderr,
 }
 
-/// An owned chunk and its ordered async consumer. Capacity waits must yield
-/// rather than park the protocol reader's executor thread.
 pub type StreamCallback =
   Arc<dyn Fn(String, StreamName) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
-/// Where a request's stdout and stderr go.
 #[derive(Clone, Default)]
 pub enum OutputSink {
-  /// Kept in full on the result's `stdout` and `stderr`.
   #[default]
   Retain,
-  /// Handed to the callback chunk by chunk, in arrival order. The
-  /// consumer owns them: the result's `stdout` and `stderr` stay empty.
   Forward(StreamCallback),
 }
 
-/// Output that arrived without the cell's id (user threads, other cells'
-/// leftovers, raw fd writes), up to [`MAX_BACKGROUND_OUTPUT_CHARS`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundOutput {
   pub text: String,
-  /// Bytes past the ceiling, dropped.
   pub dropped_bytes: usize,
-  /// Line breaks in the dropped bytes.
   pub dropped_newlines: usize,
 }
 
-/// Fires when the kernel's last live background `bash()` handle settles
-/// (its activity track empties or the kernel tears down), so owed
-/// continuations can resume (TS `KernelManagerOptions.onBackgroundWorkSettled`).
 pub type BackgroundWorkSettledCallback = Arc<dyn Fn() + Send + Sync>;
 
-/// Callback receiving an agent message sent late by the kernel.
 pub type LateSentAgentMessageCallback = Arc<dyn Fn(KernelSentAgentMessage) + Send + Sync>;
 
-/// One media attachment, captured from an [`ATTACHMENT_DISPLAY_MIME`] display payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelAttachment {
   pub mime_type: String,
-  /// base64-encoded bytes.
   pub data: String,
-  /// Source path, surfaced to the TUI renderer.
   pub path: Option<String>,
 }
 
-/// A delivery receipt for one agent message sent from the kernel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelSentAgentMessage {
   pub id: String,
@@ -227,9 +168,6 @@ pub struct SentAgentMessageTarget {
 }
 
 impl KernelSentAgentMessage {
-  /// The wire form (TS `KernelSentAgentMessage`): `id`, `message`,
-  /// `deliveryStatus`, `receiverRole` when present, and the `target`
-  /// endpoint (`sessionName` only when present).
   #[must_use]
   pub fn to_json(&self) -> Value {
     let KernelSentAgentMessage {
@@ -267,7 +205,6 @@ impl KernelSentAgentMessage {
   }
 }
 
-/// The `bash()` commands one cell started, summarized for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelBashCommands {
   pub first: String,
@@ -275,7 +212,6 @@ pub struct KernelBashCommands {
   pub lines: usize,
 }
 
-/// A kernel error reported by a failed cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelError {
   pub ename: String,
@@ -283,18 +219,13 @@ pub struct KernelError {
   pub traceback: Vec<String>,
 }
 
-/// Result of executing one cell.
 #[derive(Debug, Clone)]
 pub struct ExecuteResult {
   pub stdout: String,
   pub stderr: String,
-  /// Text of the cell's trailing expression value, if the cell produced one.
   pub result: Option<String>,
-  /// Media attachments emitted via display events, in order.
   pub attachments: Option<Vec<KernelAttachment>>,
-  /// Agent messages sent from this cell, in order.
   pub sent_agent_messages: Option<Vec<KernelSentAgentMessage>>,
-  /// The `bash()` commands this cell started, summarized for display.
   pub bash_commands: Option<KernelBashCommands>,
   pub background_output: Option<BackgroundOutput>,
   pub status: ExecuteStatus,
@@ -302,39 +233,24 @@ pub struct ExecuteResult {
   pub duration_ms: u64,
 }
 
-/// Options for one `execute` call.
 #[derive(Default)]
 pub struct ExecuteOptions {
-  /// Aborting interrupts the kernel out-of-band.
   pub signal: Option<crate::kernel::cancellation::AbortSignal>,
   pub output: OutputSink,
-  /// Receives agent messages the kernel reports after the cell settled.
   pub on_late_sent_agent_message: Option<LateSentAgentMessageCallback>,
-  /// Synthetic host cell (snapshot/restore/list); excluded from lastCellCode attribution.
   pub internal: bool,
-  /// The protocol repair's own request; exempt from waiting on the repair it belongs to.
   pub protocol_repair: bool,
-  /// The durable tool call executing this cell. Host requests the cell
-  /// sends while it runs carry it to a [`KernelHostDispatch`].
   pub call: Option<KernelCallContext>,
-  /// The job this cell becomes when its call detaches at the blocking
-  /// budget (ADR 0010).
   pub job: Option<CellJob>,
 }
 
 impl ExecuteOptions {
-  /// The cell's call already settled (its job detached at the blocking
-  /// budget): nothing holds the cell any more.
   #[must_use]
   pub(crate) fn call_detached(&self) -> bool {
     self.job.as_ref().is_some_and(CellJob::is_detached)
   }
 }
 
-/// The job identity of a cell whose call may detach at the runtime's
-/// blocking budget. Once [`CellJob::detach`]ed, the call has settled: the
-/// cell's host requests no longer carry it, and the manager reports the
-/// cell as a pending job until its execution resolves.
 #[derive(Debug, Clone)]
 pub struct CellJob {
   id: JobId,
@@ -355,7 +271,6 @@ impl CellJob {
     &self.id
   }
 
-  /// The cell's call settled `detached`; the cell keeps running.
   pub fn detach(&self) {
     self.detached.store(true, Ordering::SeqCst);
   }
@@ -370,24 +285,14 @@ impl CellJob {
   }
 }
 
-/// The durable tool call (`python` invocation) that runs a kernel cell.
 pub type KernelCallContext = Arc<dyn eukhe_durable::harness::types::ToolExecutionApi>;
 
-/// A typed request from Python code running in the kernel to the host.
 #[derive(Debug, Clone)]
 pub struct HostRequestPayload {
-  /// The request payload with `cellSourceCode` merged in when known.
   pub data: Value,
-  /// Source of the cell that triggered the request, when attributable.
   pub cell_source_code: Option<String>,
 }
 
-/// One host request as a [`KernelHostDispatch`] receives it: the request
-/// type, the payload with `cellSourceCode` merged in when known, the cell
-/// source on its own, the durable call running the requesting cell
-/// (`None` when no cell is active, e.g. a detached task after its cell
-/// settled), and that cell's stop signal ([`ExecuteOptions::signal`]) when
-/// the cell itself (its code or a task it created) sent the request.
 #[derive(Clone)]
 pub struct KernelHostRequest {
   pub request_type: String,
@@ -397,21 +302,11 @@ pub struct KernelHostRequest {
   pub signal: Option<crate::kernel::cancellation::AbortSignal>,
 }
 
-/// Answers kernel host requests per request, looking the handler up at
-/// dispatch time. Installed with [`HostRequestHandlers::with_dispatch`], it
-/// replaces the static handler map: implementations resolve
-/// `request.request_type` against their own registry and answer
-/// [`host_request_unavailable`] for an unknown type.
 pub trait KernelHostDispatch: Send + Sync {
   fn dispatch(&self, request: KernelHostRequest) -> HostHandlerFuture;
-  /// Whether `dispatch` has a handler for `request_type`: the kernel's
-  /// frame gate refuses a host request of a type it does not serve
-  /// before any handler runs. Implementations answer from the same
-  /// registry `dispatch` resolves against.
   fn serves(&self, request_type: &str) -> bool;
 }
 
-/// The error a session answers for a host request type it does not serve.
 #[must_use]
 pub fn host_request_unavailable(request_type: &str) -> anyhow::Error {
   anyhow::anyhow!("host request type \"{request_type}\" is not available in this session")
@@ -420,8 +315,6 @@ pub fn host_request_unavailable(request_type: &str) -> anyhow::Error {
 pub type HostHandlerFuture = Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>>;
 pub type HostHandlerFn = Arc<dyn Fn(HostRequestPayload) -> HostHandlerFuture + Send + Sync>;
 
-/// Handles one typed request from Python code running in the kernel.
-/// The returned value is delivered verbatim to the Python caller.
 pub trait HostRequestHandler: Send + Sync {
   fn handle(&self, payload: HostRequestPayload) -> HostHandlerFuture;
 }
@@ -435,7 +328,6 @@ where
   }
 }
 
-/// Build a [`HostRequestHandler`] from a closure returning a future.
 pub fn host_handler<F, Fut>(f: F) -> HostHandlerFn
 where
   F: Fn(HostRequestPayload) -> Fut + Send + Sync + 'static,
@@ -444,8 +336,6 @@ where
   Arc::new(move |payload| Box::pin(f(payload)) as HostHandlerFuture)
 }
 
-/// Host request handlers keyed by request type (e.g. `rlm.run`, `directors.push`),
-/// or a per-request dispatch that replaces the map.
 #[derive(Clone, Default)]
 pub struct HostRequestHandlers {
   handlers: Arc<HashMap<String, HostHandlerFn>>,
@@ -458,8 +348,6 @@ impl HostRequestHandlers {
     Self::default()
   }
 
-  /// Handlers answered by `dispatch` per request: the kernel hands every
-  /// host request (with its durable call context) to it instead of the map.
   #[must_use]
   pub fn with_dispatch(dispatch: Arc<dyn KernelHostDispatch>) -> Self {
     Self {
@@ -468,14 +356,11 @@ impl HostRequestHandlers {
     }
   }
 
-  /// The per-request dispatch, when installed.
   #[must_use]
   pub fn dispatch(&self) -> Option<&Arc<dyn KernelHostDispatch>> {
     self.dispatch.as_ref()
   }
 
-  /// Whether a host request of `request_type` has a handler: the
-  /// dispatch's answer when one is installed, else the map's.
   #[must_use]
   pub fn serves(&self, request_type: &str) -> bool {
     match &self.dispatch {
@@ -484,7 +369,6 @@ impl HostRequestHandlers {
     }
   }
 
-  /// The registered handlers, in no particular order.
   pub fn iter(&self) -> impl Iterator<Item = (&str, &HostHandlerFn)> {
     self
       .handlers
@@ -499,9 +383,6 @@ impl HostRequestHandlers {
     self.handlers = Arc::new(map);
   }
 
-  /// Merge another registry into this one; the other registry's entries
-  /// (and its dispatch, when it has one) win on key collisions (later
-  /// registrations override).
   pub fn merge(&mut self, other: Self) {
     if other.dispatch.is_some() {
       self.dispatch = other.dispatch;
@@ -531,29 +412,15 @@ impl HostRequestHandlers {
   }
 }
 
-/// Where and how to persist the kernel's user namespace so it survives resume.
 #[derive(Debug, Clone)]
 pub struct KernelSnapshotConfig {
-  /// Absolute path for the dill payload.
   pub path: std::path::PathBuf,
-  /// Absolute path for the JSON manifest written alongside the payload.
   pub manifest_path: std::path::PathBuf,
-  /// Maximum aggregate snapshot size. Default 256 MiB.
   pub max_bytes: Option<u64>,
-  /// Maximum serialized size of one variable. Default 16 MiB.
   pub max_variable_bytes: Option<u64>,
-  /// Debounce window for the auto-snapshot after a successful execution. Default 1500 ms.
   pub debounce_ms: Option<u64>,
 }
 
-/// The credential names a local kernel keeps in its environment
-/// (`startup::child_env`, laws (G3)): the variables the user's own MCP
-/// config reads a credential from (an HTTP server's `bearerTokenEnvVar`,
-/// a stdio server's `{"env": NAME}` references, an `mcp:*` api key in
-/// `auth.json` that names a set variable). The kernel's MCP client reads
-/// them from its environment. Every other credential name is stripped, and
-/// a provider credential is stripped even when kept. Empty by default: the
-/// `bash` tool's external steps keep no credential.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptCredentials(pub(crate) BTreeSet<String>);
 
@@ -564,45 +431,28 @@ impl KeptCredentials {
   }
 }
 
-/// Options for constructing a [`ReplKernelManager`].
 #[derive(Clone, Default)]
 pub struct KernelManagerOptions {
-  /// Python interpreter with the kernel runtime available. Defaults to the auto-bootstrapped kernel.
   pub python: Option<std::path::PathBuf>,
   pub cwd: Option<std::path::PathBuf>,
   pub env: HashMap<String, String>,
   pub session_id: Option<String>,
   pub host_handlers: HostRequestHandlers,
   pub python_skills: Vec<KernelPythonSkill>,
-  /// Fires when the last live background `bash()` handle settles (its
-  /// activity track empties or the kernel tears down), so owed
-  /// continuations can resume.
   pub on_background_work_settled: Option<BackgroundWorkSettledCallback>,
-  /// Persist/revive the user namespace across kernel restarts and session resume.
   pub snapshot: Option<KernelSnapshotConfig>,
-  /// Runtime bootstrap re-run on a protocol-repaired kernel so live handles (rlm, bash, skills) exist again.
   pub bootstrap_code: Option<String>,
-  /// File receiving the kernel process's stderr, rotated once at each spawn.
   pub stderr_log_path: Option<std::path::PathBuf>,
-  /// Where the kernel runs: a local child process (the default) or under
-  /// a wrapper (a container, a VM, a remote host).
   pub transport: crate::kernel::transport::KernelTransport,
-  /// The credential names a local kernel keeps in its environment.
   pub kept_credentials: KeptCredentials,
 }
 
-/// Shutdown options: whether to flush a final namespace snapshot and drain
-/// in-flight host requests before tearing the kernel down.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct KernelShutdownOptions {
   pub snapshot: bool,
   pub drain_host_requests: bool,
 }
 
-/// Parse an [`ATTACHMENT_DISPLAY_MIME`] payload. Malformed payloads are
-/// tolerantly ignored (`None`); a well-formed payload exceeding
-/// [`MAX_ATTACHMENT_DATA_CHARS`] is reported as [`AttachmentParse::Oversized`]
-/// so the caller can fail the cell loudly rather than silently dropping the image.
 pub fn parse_attachment_display(
   payload: &Value,
 ) -> Option<Result<KernelAttachment, AttachmentOversized>> {
@@ -619,11 +469,9 @@ pub fn parse_attachment_display(
   }))
 }
 
-/// Marker for an attachment exceeding the size ceiling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttachmentOversized;
 
-/// Parse an [`AGENT_MESSAGE_DISPLAY_MIME`] payload, tolerating malformed input.
 pub fn parse_sent_agent_message(payload: &Value) -> Option<KernelSentAgentMessage> {
   let obj = payload.as_object()?;
   let target = obj.get("target")?.as_object()?;
@@ -689,7 +537,6 @@ mod tests {
           },
       })
     );
-    // The queued receipt without a role or session name omits both.
     let queued = KernelSentAgentMessage {
       id: "agentmsg_2".to_string(),
       message: "Ping.".to_string(),

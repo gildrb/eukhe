@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tx_open_appends_fresh
-#
-# PROOF: the Open appends Blk{n, Active, 0} to the blocks; induction on the
-# blocks: each pairs with itself, and the last new one is active and empty.
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/events.bend as ScreenEvents

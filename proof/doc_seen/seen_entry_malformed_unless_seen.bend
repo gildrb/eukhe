@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW seen_entry_malformed_unless_seen
-#
-# PROOF: the seen runs' decoder reads only spelled runs that fit, the rest
-# after them untouched (exact.bend); when it reads none the entry answers
-# the seen runs' error, which the premise excludes.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../bend/ffi_doc_seen.bend as Fds

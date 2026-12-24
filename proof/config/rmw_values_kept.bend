@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW rmw_values_kept
-# A set replaces values in place (an entry of j is never one of k) or
-# puts its entry last (of key k, not j); a delete drops only entries of
-# k. Inductions on the document.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
@@ -21,7 +16,6 @@ def pvk.rep.step(bj: Bool, bk: Bool, v: Nat, w: Nat, r1: List<&2, Nat>, r2: List
     case False{}:
       ih
 
-# a replace of key k keeps the values of every other key j
 def pvk.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Config.cf_vals(Cf.replace(d, k, v), j) == Config.cf_vals(d, j) : List<&2, Nat>}:
   match d:
     case Nil{}:
@@ -31,7 +25,6 @@ def pvk.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_eq(k, 
         case Cf.Entry{+i, w}:
           pvk.rep.step(Nat.is_eq(i, j), Nat.is_eq(i, k), v, w, Config.cf_vals(Cf.replace(t, k, v), j), Config.cf_vals(t, j), pvk.rep(t, k, v, j, h), LA.pcf.not_both.go(Nat.is_eq(i, k), i, j, k, {==}, h))
 
-# an entry of key k put last keeps the values of every other key j
 def pvk.app(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Config.cf_vals(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}]), j) == Config.cf_vals(d, j) : List<&2, Nat>}:
   match d:
     case Nil{}:
@@ -59,7 +52,6 @@ def pvk.del.step(bk: Bool, +i: Nat, w: Nat, r1: List<&2, Cf.Entry>, r2: List<&2,
       %ih : {Config.cf_vals.put(Nat.is_eq(i, j), w, Config.cf_vals(r1, j)) == Config.cf_vals.put(Nat.is_eq(i, j), w, _) : List<&2, Nat>}
       {==}
 
-# a delete of key k keeps the values of every other key j
 def pvk.del(d: List<&2, Cf.Entry>, +k: Nat, +j: Nat, +h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Config.cf_vals(Cf.del(d, k), j) == Config.cf_vals(d, j) : List<&2, Nat>}:
   match d:
     case Nil{}:

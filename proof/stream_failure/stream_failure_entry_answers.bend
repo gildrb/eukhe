@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW stream_failure_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (stream_failure_entry_reads), so the entry answers the code's decision,
-# encoded as the laws spell it (sfa.*).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

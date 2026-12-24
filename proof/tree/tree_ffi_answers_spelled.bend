@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_answers_spelled
-#
-# PROOF: the laws' spelling of an ask is the entry's (ts.ask), which reads
-# back whole (tf.ask_rt); the step then answers the core's pair, its answer
-# spelled (ts.step_ans).
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

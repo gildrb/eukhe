@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW wfw_left_over_spelled
-#
-# PROOF: the spelled request reads back whole (sp.ffi), whose end check
-# sees the char left and answers the error form.
-
 import Base
 import ../../laws/workflow/model.bend as Workflow
 import ./wfw_answers_spelled/spell.bend as SP

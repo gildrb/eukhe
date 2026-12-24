@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW agent_tree_run_last
-#
-# PROOF: induction on evs, the tree generalized: with no event before e,
-# run takes one step (after and landed agree on every step); with h first,
-# both sides start from the tree h left.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

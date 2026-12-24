@@ -26,26 +26,17 @@ use crate::session::discovery::{
 };
 use crate::session::manager::read_session_header;
 
-/// The durable storage's commit log; a directory without it is no session.
 const MAIN_FILE: &str = "main.jsonl";
 const LEGACY_EXTENSION: &str = "jsonl";
-/// Storages read at once while listing.
 const LISTING_CONCURRENCY: usize = 8;
 
-/// One listed session: a durable storage dir, or a legacy file not imported
-/// yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionLocation {
-  /// `<sessions_dir>/<id>/`.
   Durable(PathBuf),
-  /// `<sessions_dir>/<id>.jsonl`.
   Legacy(PathBuf),
 }
 
 impl SessionLocation {
-  /// The location a session path names: a directory or a non-`.jsonl`
-  /// path is a durable storage (an existing one or one to create), a
-  /// `.jsonl` file a legacy session.
   #[must_use]
   pub fn from_path(path: PathBuf) -> Self {
     let legacy = path
@@ -58,7 +49,6 @@ impl SessionLocation {
     }
   }
 
-  /// The durable directory or legacy file.
   #[must_use]
   pub fn path(&self) -> &Path {
     match self {
@@ -66,9 +56,6 @@ impl SessionLocation {
     }
   }
 
-  /// The storage directory this location opens as: the durable directory,
-  /// or the legacy file's `<stem>/` sibling (where `open_session` imports
-  /// it).
   #[must_use]
   pub fn storage_dir(&self) -> PathBuf {
     match self {
@@ -78,7 +65,6 @@ impl SessionLocation {
   }
 }
 
-/// One saved session of a sessions directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionListing {
   pub id: String,
@@ -87,23 +73,13 @@ pub struct SessionListing {
   pub modified: SystemTime,
 }
 
-/// Where a selector resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedListing {
-  /// The selector was path-like and is used as-is.
   Path(SessionLocation),
-  /// A saved session whose cwd matches the current one.
   Local(SessionListing),
-  /// A saved session belonging to a different project.
   Global(SessionListing),
 }
 
-/// Every session of `sessions_dir`, newest first (then by id): durable
-/// storages and the legacy files whose storage directory does not exist.
-/// Sessions without a readable cwd are skipped, as the legacy scan skips
-/// header-less files. The rule (which entry is a session, under which id,
-/// and the order) runs as compiled Bend (`bend/listing.bend`,
-/// [`rule::scan`], [`rule::rows`]); this reads the facts it needs.
 pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionListing> {
   let Ok(mut entries) = tokio::fs::read_dir(sessions_dir).await else {
     return Vec::new();
@@ -152,8 +128,6 @@ pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionList
       times: times.clone(),
     })
     .collect();
-  // A row is a listed candidate at its place (laws/listing.bend,
-  // `rows_are_entries`): its entry and its cwd are there.
   rule::rows(&obs)
     .into_iter()
     .filter_map(|row| {
@@ -174,9 +148,6 @@ pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionList
     .collect()
 }
 
-/// What the listing reads of a session candidate: its cwd (`None`: it does
-/// not read) and the modification times of its files (a storage: every
-/// file in it; a legacy file: the file). Nothing of an entry the scan skips.
 async fn candidate_facts(
   path: PathBuf,
   pick: Pick,
@@ -195,7 +166,6 @@ async fn candidate_facts(
   }
 }
 
-/// The newest session of `sessions_dir` whose cwd is `cwd`.
 pub async fn most_recent_session_for_cwd(
   sessions_dir: &Path,
   cwd: &Path,
@@ -207,14 +177,7 @@ pub async fn most_recent_session_for_cwd(
     .find(|listing| session_cwd_matches(&listing.cwd, cwd))
 }
 
-/// Resolve a `--resume` selector: a path-like selector names a location
-/// as-is ([`SessionLocation::from_path`]); otherwise exact, then partial id
-/// matches, each local (same cwd) first, then global.
-///
 /// # Errors
-///
-/// [`SessionSelectorError::Ambiguous`] when a match tier holds several
-/// sessions, [`SessionSelectorError::NotFound`] when none matches.
 pub async fn resolve_session(
   selector: &str,
   cwd: &Path,
@@ -239,9 +202,6 @@ pub async fn resolve_session(
   })
 }
 
-/// The session's cwd: the main conversation's `pi.agent` cwd of a durable
-/// storage (also of a legacy file already imported), else the legacy
-/// header's cwd. `None` when it cannot be read.
 pub async fn read_session_cwd(location: &SessionLocation, cx: &Context) -> Option<String> {
   match location {
     SessionLocation::Durable(dir) => read_durable_cwd(dir, cx).await,
@@ -269,7 +229,6 @@ async fn read_legacy_cwd(file: PathBuf) -> Option<String> {
     .map(|header| header.cwd)
 }
 
-/// The modification times of the files of `dir`.
 async fn file_times(dir: &Path) -> Vec<SystemTime> {
   let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
     return Vec::new();
@@ -287,18 +246,13 @@ async fn file_times(dir: &Path) -> Vec<SystemTime> {
   times
 }
 
-/// The main conversation of a session, as [`read_main_transcript`] reads
-/// it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MainTranscript {
   pub main: ConversationId,
-  /// The main conversation's `pi.agent` (default when absent).
   pub agent: AgentState,
-  /// The main conversation's fork-aware history, oldest first.
   pub entries: Vec<EntryRecord>,
 }
 
-/// Why [`read_main_transcript`] failed.
 #[derive(Debug, thiserror::Error)]
 pub enum DiscoveryError {
   #[error("no durable session storage at {}", path.display())]
@@ -311,17 +265,9 @@ pub enum DiscoveryError {
   Session(#[from] SessionError),
 }
 
-/// Entries read per storage scan.
 const ENTRY_PAGE_SIZE: usize = 256;
 
-/// The main conversation, its agent, and its history, read through a view
-/// that never writes (the session may be open in another process). A legacy
-/// location reads its imported storage.
-///
 /// # Errors
-///
-/// The location has no durable storage (a legacy file not imported yet),
-/// or reading the storage fails.
 pub async fn read_main_transcript(
   location: &SessionLocation,
   cx: &Context,
@@ -355,15 +301,7 @@ pub async fn read_main_transcript(
   read
 }
 
-/// One document of a session's storage, decoded, read through a view that
-/// never writes (the session may be open in another process). A legacy
-/// location reads its imported storage. `None` when the document is
-/// absent.
-///
 /// # Errors
-///
-/// The location has no durable storage (a legacy file not imported yet),
-/// or reading or decoding the document fails.
 pub async fn read_session_document<D: DocToken>(
   location: &SessionLocation,
   token: &D,
@@ -398,7 +336,6 @@ async fn read_durable_cwd(dir: &Path, cx: &Context) -> Option<String> {
   }
 }
 
-/// A read-only Session over the storage in `dir`, and the storage.
 async fn open_view(
   dir: &Path,
   cx: &Context,
@@ -421,8 +358,6 @@ async fn close_view(session: &Session, dir: &Path, cx: &Context) {
   }
 }
 
-/// A session document decoded into `D::Value`, read through the session; an
-/// absent document reads as `None`.
 async fn snapshot_doc<D: DocToken>(
   session: &Session,
   token: &D,
@@ -437,8 +372,6 @@ async fn snapshot_doc<D: DocToken>(
   }
 }
 
-/// The main conversation (`eukhe.session.main`, else the root) and its
-/// `pi.agent`.
 async fn main_agent(
   session: &Session,
   cx: &Context,

@@ -26,27 +26,15 @@ use crate::utils::text::{
 use crate::utils::transcript::{resolve_transcript, resolve_transcript_tools, TranscriptTools};
 use crate::utils::wire_type::{parse_tag, wire_type};
 
-/// TS `ConvertCompletionsMessagesOptions`.
 #[derive(Debug, Clone, Default)]
 pub struct ConvertCompletionsMessagesOptions<'a> {
-  /// Tool name → grammar input property of tools sent as `OpenAI` custom tools.
   pub grammar_tool_input_properties: Option<&'a IndexMap<String, String>>,
-  /// eukhe addition: the Anthropic-format `cache_control` mark of this
-  /// request. When set, user and assistant text blocks carrying a
-  /// `cache_breakpoint` get it as an explicit prompt-cache breakpoint; an
-  /// assistant message with a marked block sends its text as text parts.
   pub cache_control: Option<&'a JsonValue>,
-  /// eukhe addition: [`crate::types::StreamOptions::system_cache_breakpoint`].
-  /// With `cache_control` set, a split leading prompt goes as two text
-  /// parts, its shared prefix and the session's tail, each marked
-  /// separately.
   pub system_cache_breakpoint: Option<&'a str>,
 }
 
-/// Both directions use the same fields, in streamed delta priority order.
 pub(super) const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_text"];
 
-/// Some hosts sign `reasoning` as `reasoning_content` and expect that name on replay.
 pub(super) fn reasoning_signature<'a>(model: &Model, field: &'a str) -> &'a str {
   if field == "reasoning"
     && model_facts::flag(Quirks::of(model).reasoning_content_signature(), false)
@@ -65,7 +53,6 @@ fn has_valid_common_reasoning_detail_fields(candidate: &JsonObject) -> bool {
     && matches!(candidate.get("index"), None | Some(JsonValue::Number(_)))
 }
 
-/// TS `isOpenAIReasoningDetail`.
 pub(crate) fn is_openai_reasoning_detail(detail: &JsonValue) -> bool {
   let Some(detail) = detail.as_object() else {
     return false;
@@ -106,9 +93,6 @@ fn parse_legacy_encrypted_reasoning_detail(signature: Option<&str>) -> Option<Js
   valid.then_some(parsed)
 }
 
-/// Assign `key` from `source` the way TS assigns a possibly-`undefined`
-/// property: an absent source value leaves the key `undefined`, which
-/// `JSON.stringify` omits, so it is removed.
 fn assign_from(target: &mut JsonObject, source: &JsonObject, key: &str) {
   match source.get(key) {
     Some(value) => {
@@ -142,9 +126,6 @@ fn append_text_field(target: &mut JsonObject, source: &JsonObject, key: &str) {
   }
 }
 
-/// TS `appendOpenAIReasoningDetail`: consecutive text/summary deltas merge
-/// into one logical entry; encrypted entries stay discrete. `detail` must
-/// satisfy [`is_openai_reasoning_detail`].
 pub(crate) fn append_openai_reasoning_detail(details: &mut Vec<JsonValue>, detail: &JsonValue) {
   let Some(source) = detail.as_object() else {
     return;
@@ -173,7 +154,6 @@ pub(crate) fn append_openai_reasoning_detail(details: &mut Vec<JsonValue>, detai
   details.push(detail.clone());
 }
 
-/// A reasoning detail object's `type`.
 fn object_type(object: &JsonObject) -> Option<ReasoningDetailType> {
   object
     .get("type")
@@ -181,9 +161,7 @@ fn object_type(object: &JsonObject) -> Option<ReasoningDetailType> {
     .and_then(parse_tag)
 }
 
-/// TS `normalizeToolCallId` inside `convertMessages`.
 fn normalize_tool_call_id(model: &Model, id: &str) -> String {
-  // JS `replace(/[^a-zA-Z0-9_-]/g, "_")` works on UTF-16 code units.
   fn sanitize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -208,13 +186,11 @@ fn normalize_tool_call_id(model: &Model, id: &str) -> String {
       return combined_id;
     }
     let hash: String = short_hash(id).chars().take(8).collect();
-    // Sanitized ids are ASCII; the prefix comes from the call alone.
     combined_id.truncate(call_len.min(40 - hash.len() - 1));
     combined_id.push('_');
     combined_id.push_str(&hash);
     return combined_id;
   }
-  // The host's longest tool-call id (rulebook `tool_call_id_limit`).
   if let Some(limit) = Quirks::of(model)
     .tool_call_id_limit()
     .and_then(|limit| usize::try_from(limit).ok())
@@ -240,19 +216,13 @@ fn text_part(text: &TextContent, cache_control: Option<&JsonValue>) -> JsonValue
   part
 }
 
-/// The same strict budget covers top-level and mid-conversation tools.
 pub(super) struct ConvertedTranscript {
   pub messages: Vec<JsonValue>,
   pub request_tools: Vec<Tool>,
   pub strict_plan: StrictPlan,
 }
 
-/// TS `convertMessages`.
-///
 /// # Errors
-///
-/// Fails when a grammar tool call cannot be replayed (non-string input) or
-/// a tool added mid-conversation has an invalid constrained-sampling config.
 pub(crate) fn convert_messages(
   model: &Model,
   context: &TranscriptContext,
@@ -264,7 +234,6 @@ pub(crate) fn convert_messages(
   Ok(convert_transcript(model, &normalized_context, compat, options)?.messages)
 }
 
-/// The stream has already resolved system updates before setting up grammar tools.
 #[allow(clippy::too_many_lines)] // One ordered pass over transcript roles.
 pub(super) fn convert_transcript(
   model: &Model,
@@ -298,7 +267,6 @@ pub(super) fn convert_transcript(
   let mut previous: Option<&Message> = None;
   let mut image_blocks = Vec::new();
   for (i, msg) in transformed_messages.iter().enumerate() {
-    // Some providers don't allow user messages directly after tool results.
     if compat.requires_assistant_after_tool_result
       && matches!(previous, Some(Message::ToolResult(_)))
       && matches!(msg, Message::User(_))
@@ -319,8 +287,6 @@ pub(super) fn convert_transcript(
               "tools": convert_tools(added_tools, compat, &strict_plan)?,
           }));
         }
-        // eukhe addition: with cache marks, a split leading prompt
-        // sends its shared prefix as a text part of its own.
         let (text, tail) = if i == 0 {
           split_system_prompt(
             Some(system),
@@ -393,7 +359,6 @@ pub(super) fn convert_transcript(
 
         image_blocks.extend(images.map(|image| image_url(&image.mime_type, &image.data)));
 
-        // Batch a run's images after the last result, before the next role.
         if !image_blocks.is_empty()
           && !matches!(
             transformed_messages.get(i + 1),
@@ -425,8 +390,6 @@ pub(super) fn convert_transcript(
   })
 }
 
-/// The assistant branch of `convertMessages`; `None` when the message has no
-/// content and no tool calls and is skipped.
 // One branch of the TS loop, kept in TS statement order.
 #[allow(clippy::too_many_lines)]
 fn convert_assistant(
@@ -447,7 +410,6 @@ fn convert_assistant(
         }
       }
       AssistantContentBlock::Thinking(block) => {
-        // An empty thinking block can still carry signed replay data.
         signed_details = signed_details
           .or_else(|| parse_openai_reasoning_details(block.thinking_signature.as_deref()));
         if !js_trim(&block.thinking).is_empty() {
@@ -470,7 +432,6 @@ fn convert_assistant(
     (!legacy.is_empty()).then_some(legacy)
   });
 
-  // A replayed answer stays a string unless thinking or a cache mark needs parts.
   let marked =
     options.cache_control.is_some() && texts.iter().any(|text| text.cache_breakpoint.is_some());
   let content = if thinking_as_text || marked {
@@ -499,7 +460,6 @@ fn convert_assistant(
   assistant_msg.insert("role".into(), json!("assistant"));
   assistant_msg.insert("content".into(), content);
 
-  // Structured replay data replaces the raw reasoning field.
   if let Some(field) = thinking
     .first()
     .filter(|_| !thinking_as_text && preserved_reasoning_details.is_none())
@@ -555,14 +515,7 @@ fn convert_assistant(
   Ok(Some(JsonValue::Object(assistant_msg)))
 }
 
-/// The strict schema plan of one request: its top-level tools and, when
-/// the transcript anchors additions, every tool a later system message
-/// adds.
-///
 /// # Errors
-///
-/// Fails on strict-mode constrained-sampling configs the provider cannot
-/// take.
 pub(crate) fn request_strict_plan(
   messages: &[Message],
   transcript_tools: &TranscriptTools,
@@ -587,11 +540,7 @@ pub(crate) fn request_strict_plan(
   )
 }
 
-/// TS `convertTools`.
-///
 /// # Errors
-///
-/// Fails on invalid grammar or strict-mode constrained-sampling configs.
 pub(crate) fn convert_tools(
   tools: &[Tool],
   compat: &ResolvedCompat,
@@ -623,7 +572,6 @@ pub(crate) fn convert_tools(
     .collect()
 }
 
-/// The function object shared by Chat Completions and Mistral.
 pub(in crate::api) fn function_tool(
   tool: &Tool,
   strict_plan: &StrictPlan,
@@ -634,7 +582,6 @@ pub(in crate::api) fn function_tool(
   function.insert("name".to_owned(), tool.name.clone().into());
   function.insert("description".to_owned(), tool.description.clone().into());
   function.insert("parameters".to_owned(), parameters);
-  // Some hosts reject the field even when false.
   if include_strict {
     function.insert("strict".to_owned(), strict.into());
   }

@@ -4,9 +4,6 @@ use crate::style::Style;
 use crate::width::{line_width, str_width};
 use crate::{Line, Span};
 
-/// A parsed pipe table: header cells, data rows (normalized to the header
-/// width like marked's `splitCells(row, header.length)`), and the raw
-/// source lines (the too-narrow fallback re-renders them as wrapped text).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Table {
   pub header: Vec<String>,
@@ -14,10 +11,6 @@ pub(crate) struct Table {
   pub raw: Vec<String>,
 }
 
-/// Split one table row into cells on unescaped pipes (marked `splitCells`):
-/// leading/trailing pipes drop their empty edge cell, cells are trimmed,
-/// and `\|` unescapes to `|`. With `expected`, rows are truncated or padded
-/// to the header column count.
 fn split_cells(row: &str, expected: Option<usize>) -> Vec<String> {
   let mut escaped = false;
   let mut cells: Vec<String> = row
@@ -28,8 +21,6 @@ fn split_cells(row: &str, expected: Option<usize>) -> Vec<String> {
     })
     .map(|cell| cell.trim().replace("\\|", "|"))
     .collect();
-  // marked drops the first/last cell only when it trims to empty, i.e.
-  // a leading/trailing pipe.
   if cells.len() > 1 && cells[0].trim().is_empty() {
     cells.remove(0);
   }
@@ -42,11 +33,6 @@ fn split_cells(row: &str, expected: Option<usize>) -> Vec<String> {
   cells
 }
 
-/// The number of delimiter cells when the line is a table delimiter row:
-/// one or more `:?-+:?` cells separated by pipes (marked strips the row's
-/// leading/trailing pipe, then splits on `|`), and the row must carry a pipe
-/// or colon (marked's `tableDelimiter` test, which keeps plain `---` setext
-/// rules out of the table rule).
 fn delimiter_columns(line: &str) -> Option<usize> {
   let trimmed = line.trim();
   if !trimmed.contains(['|', ':']) {
@@ -63,17 +49,12 @@ fn delimiter_columns(line: &str) -> Option<usize> {
   valid.then_some(cells.len())
 }
 
-/// True when `header_line` followed by `next_line` starts a table (marked's
-/// `table` rule): a non-blank header row whose cell count equals the
-/// delimiter row's.
 pub(crate) fn is_table_start(header_line: &str, next_line: Option<&&str>) -> bool {
   next_line
     .and_then(|line| delimiter_columns(line))
     .is_some_and(|cols| split_cells(header_line, None).len() == cols)
 }
 
-/// True when a line ends a table body (marked stops rows at blank lines and
-/// at other block starts: fences, headings, hr, quotes, lists).
 fn ends_table(line: &str) -> bool {
   let trimmed = line.trim();
   if trimmed.is_empty() {
@@ -88,9 +69,6 @@ fn ends_table(line: &str) -> bool {
     || crate::markdown::list_marker(trimmed).is_some()
 }
 
-/// Parse a table block starting at `lines[*index]` (already known to be a
-/// table start): consumes the header, delimiter, and body rows, and
-/// advances `index` past them.
 pub(crate) fn parse_table_block(lines: &[&str], index: &mut usize) -> Table {
   let header = split_cells(lines[*index], None);
   let num_cols = header.len();
@@ -124,8 +102,6 @@ fn table_layout(
   }
   let max_unbroken_word_width = 30usize;
 
-  // Render each cell's inline content once; measure natural and
-  // minimum-word widths from it.
   let rows: Vec<Vec<Line>> = std::iter::once(header)
     .chain(rows.iter().map(Vec::as_slice))
     .map(|row| row.iter().map(|cell| render_inline(cell, style)).collect())
@@ -155,8 +131,6 @@ fn table_layout(
     }
   } else {
     let remaining = grow_columns(&mut column_widths, &natural, available_for_cells);
-    // Each fractional share loses less than one column, so the
-    // rounding remainder fits in one pass over eligible columns.
     for (width, _) in column_widths
       .iter_mut()
       .zip(natural)
@@ -173,9 +147,6 @@ fn table_layout(
   })
 }
 
-/// Both compression and expansion start with a fitting floor and a
-/// target wider than the available space. Allocate whole shares first;
-/// the two passes award rounding leftovers to different columns.
 fn grow_columns(widths: &mut [usize], target: &[usize], available: usize) -> usize {
   let extra = available - widths.iter().sum::<usize>();
   let potential: usize = target
@@ -192,11 +163,6 @@ fn grow_columns(widths: &mut [usize], target: &[usize], available: usize) -> usi
   remaining
 }
 
-/// Render the table (TS `renderTable`): compute per-column widths from the
-/// natural cell widths and the longest unbroken word (capped at 30), wrap
-/// cells that overflow their column, pad every cell to the column width,
-/// bold the header row, and draw the box borders. When the width is too
-/// small for a stable table, fall back to the raw markdown wrapped.
 pub(crate) fn render_table(
   header: &[String],
   rows: &[Vec<String>],
@@ -213,7 +179,6 @@ pub(crate) fn render_table(
     column_widths,
   }) = table_layout(header, rows, width, style)
   else {
-    // The narrow fallback preserves the raw markdown without styling.
     for raw_line in raw {
       wrap_spans(&[Span::raw(raw_line.clone())], width, Style::default(), out);
     }
@@ -256,23 +221,17 @@ pub(crate) fn render_table(
     }
     out.push(vec![Span::raw(border.clone())]);
   }
-  // Without a body, the header separator and bottom border both render.
   if header_only {
     out.push(vec![Span::raw(border)]);
   }
 }
 
-/// Wrap a cell's spans to its column width (TS `wrapCellText`, which
-/// delegates to the ANSI-aware wrapTextWithAnsi).
 fn wrap_cell(spans: &Line, width: usize) -> Vec<Line> {
   let mut wrapped: Vec<Line> = Vec::new();
   wrap_spans(spans, width.max(1), Style::default(), &mut wrapped);
   wrapped
 }
 
-/// The longest word width in rendered spans, capped (TS `getLongestWordWidth`:
-/// words split on whitespace across the whole cell text; escape sequences
-/// measure zero width).
 fn longest_word_width(spans: &Line, max_width: usize) -> usize {
   let text: String = spans.iter().map(|s| s.content.as_str()).collect();
   let mut longest = 0usize;
@@ -328,8 +287,6 @@ mod tests {
 
   #[test]
   fn header_row_matches_the_observed_ts_binary_output() {
-    // The TS binary draws the header exactly like the data rows: cell
-    // text in the body color, unstyled padding, no bold anywhere.
     let style = MarkdownStyle::default();
     let mut out = Vec::new();
     let header = vec!["a".to_string(), "b".to_string()];
@@ -344,7 +301,6 @@ mod tests {
         );
       }
     }
-    // Cell text carries the body color; borders and padding are plain.
     assert_eq!(out[1][0].style, Style::default());
     assert_eq!(out[1][1].style.fg, style.body.fg);
     assert_eq!(out[1][3].style.fg, style.body.fg);
@@ -367,7 +323,6 @@ mod tests {
 
   #[test]
   fn mixed_width_cells_measure_display_columns() {
-    // CJK cells measure two columns per glyph and pad to the column.
     let out = plain("| 列 | n |\n| --- | --- |\n| 数据 | 1 |", 40);
     assert_eq!(
       out,
@@ -406,8 +361,6 @@ mod tests {
 
   #[test]
   fn narrow_width_falls_back_to_raw_markdown() {
-    // The 7-column border overhead leaves less than one column per
-    // cell, so the block renders as the wrapped raw source instead.
     let raw = "| a | b |\n| --- | --- |\n| 1 | 2 |";
     let out = plain(raw, 6);
     let joined = out.join("\n");
@@ -431,11 +384,8 @@ mod tests {
   #[test]
   fn is_table_start_requires_matching_delimiter() {
     assert!(is_table_start("| a | b |", Some(&"| --- | --- |")));
-    // Column count mismatch: marked keeps the block a paragraph.
     assert!(!is_table_start("| a | b | c |", Some(&"| --- | --- |")));
-    // A setext-style dash row without pipes is a heading, not a table.
     assert!(!is_table_start("para", Some(&"---")));
-    // Blank line after: not a table.
     assert!(!is_table_start("| a | b |", None));
   }
 

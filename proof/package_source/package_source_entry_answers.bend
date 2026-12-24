@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW package_source_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (pse.req_rt), so the entry answers the model's answer, spelled by
-# encoders that are the spec spellers (pse.parsed, pse.gitans, pse.spec).
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/ffi_package_source.bend as FPs

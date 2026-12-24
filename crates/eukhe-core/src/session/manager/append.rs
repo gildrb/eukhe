@@ -4,7 +4,6 @@ use super::{
 };
 
 impl SessionManager {
-  /// Push one entry onto the chain as the new leaf; returns its id.
   pub(crate) fn append_entry(&mut self, entry: FileEntry) -> String {
     if let Some(window) = &mut self.window {
       window.record_append(&entry);
@@ -29,13 +28,11 @@ impl SessionManager {
     }
   }
 
-  /// Append a conversation message; returns the new entry id.
   pub fn append_message(&mut self, message: AgentMessage) -> String {
     let base = self.next_base();
     self.append_entry(FileEntry::Message { message, base })
   }
 
-  /// Append a thinking-level change; returns the new entry id.
   pub fn append_thinking_level_change(&mut self, thinking_level: &str) -> String {
     let base = self.next_base();
     self.append_entry(FileEntry::ThinkingLevelChange {
@@ -46,7 +43,6 @@ impl SessionManager {
     })
   }
 
-  /// Append a model change; returns the new entry id.
   pub fn append_model_change(&mut self, provider: &str, model_id: &str) -> String {
     let base = self.next_base();
     self.append_entry(FileEntry::ModelChange {
@@ -58,16 +54,11 @@ impl SessionManager {
     })
   }
 
-  /// `appendCompaction`: record the compaction. The full typed payload is
-  /// kept (TS keeps `details`, `fromHook`, `customInstructions`, and
-  /// `usage` on the row; later compactions and branch summarization read
-  /// them back).
   pub fn append_compaction(&mut self, payload: eukhe_types::session::CompactionEntry) -> String {
     let base = self.next_base();
     self.append_entry(FileEntry::Compaction { payload, base })
   }
 
-  /// Append a custom entry; returns the new entry id.
   pub fn append_custom_entry(
     &mut self,
     custom_type: &str,
@@ -84,7 +75,6 @@ impl SessionManager {
     })
   }
 
-  /// Append a custom message entry (compaction/refine notices, prompts).
   pub fn append_custom_message(
     &mut self,
     custom_type: &str,
@@ -105,13 +95,7 @@ impl SessionManager {
     })
   }
 
-  /// Fold child usage into the target assistant message and record the
-  /// attribution entry.
-  ///
   /// # Errors
-  ///
-  /// Returns an invalid-input error when the target assistant message
-  /// entry is missing.
   pub fn append_child_usage_attribution(
     &mut self,
     target_id: &str,
@@ -129,8 +113,6 @@ impl SessionManager {
       ..
     }) = target
     else {
-      // TS `appendChildUsageAttribution` throws the same text; the
-      // caller treats a failed append as recoverable bookkeeping.
       return Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
         format!("Assistant message entry {target_id} not found"),
@@ -150,8 +132,6 @@ impl SessionManager {
     Ok(id)
   }
 
-  /// Append a session-info row (the session name); returns the new entry
-  /// id.
   pub fn append_session_info(&mut self, name: &str) -> String {
     let base = self.next_base();
     self.append_entry(FileEntry::SessionInfo {
@@ -162,17 +142,11 @@ impl SessionManager {
     })
   }
 
-  /// Move the leaf (used by branch/branchWithSummary).
-  ///
   /// # Panics
-  ///
-  /// Asserts that the manager holds no windowed store: hydrate the full
-  /// session history first.
   pub(crate) fn set_leaf_id(&mut self, leaf_id: Option<&str>) {
     self.assert_full_history();
     self.leaf_id = leaf_id.map(str::to_string);
   }
-  /// Append a session-state row; returns the new entry id.
   pub fn append_session_state(&mut self, status: SessionStateStatus) -> String {
     let base = self.next_base();
     self.append_entry(FileEntry::SessionState {

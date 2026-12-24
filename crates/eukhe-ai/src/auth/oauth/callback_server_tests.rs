@@ -58,7 +58,6 @@ fn interaction(
   )
 }
 
-/// A manual prompt that stays open until its signal aborts.
 fn pending_prompt(
   on_prompt: Option<Arc<Mutex<Option<AbortSignal>>>>,
 ) -> impl Fn(AuthPrompt) -> futures::future::BoxFuture<'static, Result<String, Thrown>> + Send + Sync
@@ -139,7 +138,6 @@ async fn ignores_stray_requests_and_resolves_with_the_completed_code() {
   server.close();
 }
 
-/// `^http://<host>:\d+/callback$`.
 fn regex_like_redirect(uri: &str, host: &str) -> bool {
   uri
     .strip_prefix(&format!("http://{host}:"))
@@ -156,7 +154,6 @@ async fn uses_the_redirect_host_and_skips_the_state_check_when_none_is_expected(
   })
   .await;
   assert!(regex_like_redirect(&server.redirect_uri, "localhost"));
-  // `localhost` may resolve to ::1 first; the server listens on 127.0.0.1.
   let uri = server.redirect_uri.replace("localhost", "127.0.0.1");
   let response = native_get(&callback_url(&uri, &[("code", "no-state")])).await;
   assert_eq!(response.status, 200);
@@ -239,7 +236,6 @@ async fn completes_only_the_first_callback() {
   let finish_exchange = finish_rx.await.expect("exchange started");
   let second = native_get(&url).await;
   assert_eq!(second.status, 409);
-  // A claimed callback keeps completing even when the caller switches to manual input.
   server.cancel();
   finish_exchange.send("done".to_owned()).expect("send");
   let first: Page = first.await.expect("join");

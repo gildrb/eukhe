@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_note_ffi_exact
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
@@ -13,8 +11,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/wire.bend as LWire
 import ../../laws/retry_note.bend as RetryNote
 import ./base.bend as LARetryNote
-
-# PROOF of LAW retry_note_ffi_exact: what the decoder reads is spelled, and so is the input after it (rn.pr), and it fits the wire (rn.fr); a reply that is no error form has nothing after the request, so the input is the spelled request.
 
 def rn.ex(-s: String, d: Wr.Dec<FRn.Req>, pr: LARetryNote.rn.PR(s, d), fr: LARetryNote.rn.FR(d), ok: {LawsBase.wire_opens_err(FRn.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FRn.Req, q => {s == RetryNote.spell_req(q, "") : String} & {RetryNote.req_fits(q) == True{} : Bool}>:
   match d:

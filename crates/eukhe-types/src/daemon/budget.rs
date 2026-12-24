@@ -2,42 +2,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::budget::{BudgetAmounts, BudgetReport};
 
-/// The `get_budget`, `set_budget` and `add_budget` response data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetReply {
-  /// The session's budget; `null` for a session without one.
   pub budget: Option<BudgetReport>,
 }
 
-/// The `set_budget_limits` response data: the line the toggle answers
-/// with (`Limits on: ...`, `Limits off: ...`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetLimitsReply {
   pub text: String,
 }
 
-/// The `audit_budget` response data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetAuditReply {
   pub audit: BudgetAudit,
 }
 
-/// What an audit of a session's budget ledger found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetAudit {
-  /// How many records the ledger holds.
   pub records: u64,
-  /// The sum of every settled spend: settlements, recoveries, and the
-  /// spends of the children that ended.
   pub settled: BudgetAmounts,
-  /// What the ledger reports as spent.
   pub spent: BudgetAmounts,
-  /// Every record replays from the one before it and the settled spends
-  /// add up to the reported total.
   pub exact: bool,
-  /// The first record the compiled core does not reproduce from the
-  /// record before it; `null` when every record replays.
   pub first_mismatch: Option<u64>,
 }
 
@@ -58,9 +44,6 @@ mod tests {
     }
   }
 
-  /// A budget of 5 dollars, 200k tokens and 10 minutes with 1 dollar and
-  /// 1.5k tokens spent and 4 minutes left, as the ledger reports it to
-  /// the root agent and as the wire carries it.
   fn report() -> (BudgetReport, Value) {
     let report = BudgetReport {
       session_id: "s1".to_string(),
@@ -95,8 +78,6 @@ mod tests {
     (report, wire)
   }
 
-  /// Each budget command reads from its wire form as the typed command
-  /// and writes the same wire form back.
   #[test]
   fn the_budget_commands_round_trip_on_the_wire() {
     let session = || "s1".to_string();
@@ -171,7 +152,6 @@ mod tests {
       );
       assert_eq!(serde_json::to_value(&command).expect("serializes"), wire);
     }
-    // An amount the client leaves out is zero.
     assert_eq!(
       serde_json::from_value::<DaemonCommand>(json!({
           "type": "add_budget",
@@ -188,8 +168,6 @@ mod tests {
     );
   }
 
-  /// `budget_update` carries the whole report, or null for a session
-  /// without a budget.
   #[test]
   fn the_budget_update_event_round_trips_on_the_wire() {
     let (report, report_wire) = report();
@@ -214,8 +192,6 @@ mod tests {
     }
   }
 
-  /// The replies' wire forms: the report under `budget` (null without a
-  /// budget), the audit under `audit` with `firstMismatch` always there.
   #[test]
   fn the_budget_replies_round_trip_on_the_wire() {
     let (report, report_wire) = report();

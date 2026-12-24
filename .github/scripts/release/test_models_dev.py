@@ -178,7 +178,6 @@ class Mapping(unittest.TestCase):
     )
     self.assertEqual(models_dev.route_for(spec, "eu.m", row())["baseUrl"], "eu")
     self.assertEqual(models_dev.route_for(spec, "m", row())["baseUrl"], "us")
-    # A per-model SDK no route names has no transport: no entry.
     self.assertIsNone(
       models_dev.route_for(spec, "m", row(provider={"npm": "@ai-sdk/mistral"}))
     )

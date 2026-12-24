@@ -1,16 +1,9 @@
-# eukhe: lemmas of the aws_text proofs: R3 base64. The chunks are read as
-# one text (awq.chunks: one pass over each chunk, in order, is one pass over
-# their concatenation); the count of UTF-16 units modulo 4 and the phase
-# (body, one `=`, two, invalid) are the spec's length and validity
-# (awq.go); a valid text is base64 chars then "", "=" or "==" (awq.valid_*).
-
 import Base
 import ../../../bend/aws_text.bend as A
 import ../../../laws/aws_text.bend as AwsText
 import ../../model_name/base.bend as LA
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 
-# the count a state holds
 def awq.qn(q: A.Q) -> Nat:
   match q:
     case A.Q0{}:
@@ -22,7 +15,6 @@ def awq.qn(q: A.Q) -> Nat:
     case A.Q3{}:
       3n
 
-# what the rest t of the text must be, from the phase p
 def awq.ok(p: A.Ph, t: String) -> Bool:
   match p:
     case A.PB{}:
@@ -38,10 +30,6 @@ def awq.ok(p: A.Ph, t: String) -> Bool:
     case A.PX{}:
       False{}
 
-# Steps
-# -----
-
-# a char of w units moves the count as the spec's length does
 def awq.qstep(q: A.Q, w: Bool, -r: Nat) -> {AwsText.sp_mult4(Nat.add(awq.qn(A.q.add(q, w)), r)) == AwsText.sp_mult4(Nat.add(awq.qn(q), Nat.add(AwsText.sp_unit.at(w), r))) : Bool}:
   match q:
     case A.Q0{}:
@@ -100,7 +88,6 @@ def awq.p1(e: Bool, -t: String) -> {awq.ok(A.ph.pad(e, A.P2{}), t) == Bool.and(e
     case False{}:
       {==}
 
-# a char moves the phase as the spec reads the rest
 def awq.pstep(p: A.Ph, c: Char, +t: String) -> {awq.ok(A.ph.step(p, c), t) == awq.ok(p, SCon{c, t}) : Bool}:
   match p:
     case A.PB{}:
@@ -116,11 +103,6 @@ def awq.pstep(p: A.Ph, c: Char, +t: String) -> {awq.ok(A.ph.step(p, c), t) == aw
     case A.PX{}:
       {==}
 
-# The pass
-# --------
-
-# the verdict after t, from q and p, is the spec's verdict of the count and
-# the rest
 def awq.go(t: String, +q: A.Q, +p: A.Ph) -> {A.b64.verdict(A.b64.go(t, q, p)) == AwsText.sp_b64_fin(AwsText.sp_mult4(Nat.add(awq.qn(q), AwsText.sp_units(t))), awq.ok(p, t)) : Nat}:
   match t:
     case SNil{}:
@@ -152,7 +134,6 @@ def awq.go(t: String, +q: A.Q, +p: A.Ph) -> {A.b64.verdict(A.b64.go(t, q, p)) ==
           %Equal.sym(Bool, awq.ok(p2, rest), awq.ok(p, SCon{Chr{xc}, rest}), awq.pstep(p, Chr{xc}, rest)) : {AwsText.sp_b64_fin(AwsText.sp_mult4(Nat.add(awq.qn(q), Nat.add(AwsText.sp_unit.at(w), AwsText.sp_units(rest)))), _) == AwsText.sp_b64_fin(AwsText.sp_mult4(Nat.add(awq.qn(q), Nat.add(AwsText.sp_unit.at(w), AwsText.sp_units(rest)))), awq.ok(p, SCon{Chr{xc}, rest})) : Nat}
           {==}
 
-# one pass over a then b is one pass over a ++ b
 def awq.app(a: String, -b: String, st: A.St) -> {A.b64.go1(String.append(a, b), st) == A.b64.go1(b, A.b64.go1(a, st)) : A.St}:
   match a:
     case SNil{}:
@@ -164,7 +145,6 @@ def awq.app(a: String, -b: String, st: A.St) -> {A.b64.go1(String.append(a, b), 
         case A.St{+q, +p}:
           awq.app(a2, b, A.St{A.q.add(q, A.wide(c)), A.ph.step(p, c)})
 
-# the chunks, one after the other, are their concatenation
 def awq.chunks(cs: List<&2, String>, +st: A.St) -> {A.b64.chunks(cs, st) == A.b64.go1(AwsText.sp_cat(cs), st) : A.St}:
   match cs:
     case Nil{}:
@@ -175,13 +155,9 @@ def awq.chunks(cs: List<&2, String>, +st: A.St) -> {A.b64.chunks(cs, st) == A.b6
       +st2 = A.b64.go1(c, st)
       Equal.trans(A.St, A.b64.chunks(more, st2), A.b64.go1(AwsText.sp_cat(more), st2), A.b64.go1(String.append(c, AwsText.sp_cat(more)), st), awq.chunks(more, st2), Equal.sym(A.St, A.b64.go1(String.append(c, AwsText.sp_cat(more)), st), A.b64.go1(AwsText.sp_cat(more), A.b64.go1(c, st)), awq.app(c, AwsText.sp_cat(more), st)))
 
-# the code's verdict is the spec's verdict of the text the chunks make
 def awq.decides(+cs: List<&2, String>) -> {A.base64(cs) == AwsText.sp_base64(AwsText.sp_cat(cs)) : Nat}:
   %Equal.sym(A.St, A.b64.chunks(cs, A.St{A.Q0{}, A.PB{}}), A.b64.go1(AwsText.sp_cat(cs), A.St{A.Q0{}, A.PB{}}), awq.chunks(cs, A.St{A.Q0{}, A.PB{}})) : {A.b64.verdict(_) == AwsText.sp_base64(AwsText.sp_cat(cs)) : Nat}
   awq.go(AwsText.sp_cat(cs), A.Q0{}, A.PB{})
-
-# Valid texts
-# -----------
 
 def awq.or_and(g: Bool, v: Bool, -z: Bool, eg: {g == True{} : Bool}, ev: {v == True{} : Bool}) -> {Bool.or(Bool.and(g, v), z) == True{} : Bool}:
   match g:
@@ -202,7 +178,6 @@ def awq.pad_eq(+xc: U32, t: String, he: {AwsText.sp_pad(SCon{Chr{xc}, t}) == Tru
       +hh = he
       LA.mnb.and_l(U32.is_eq(xc, 61), AwsText.sp_eqc(y), LA.mnb.and_l(Bool.and(U32.is_eq(xc, 61), AwsText.sp_eqc(y)), String.is_empty(u), hh))
 
-# the padding alone is valid
 def awq.valid_pad(e: String, he: {AwsText.sp_pad(e) == True{} : Bool}) -> {AwsText.sp_valid(e) == True{} : Bool}:
   match e:
     case SNil{}:
@@ -216,7 +191,6 @@ def awq.valid_pad(e: String, he: {AwsText.sp_pad(e) == True{} : Bool}) -> {AwsTe
           %Equal.sym(U32, xc, 61, e61) : {AwsText.sp_valid(SCon{Chr{_}, t}) == True{} : Bool}
           h61
 
-# base64 chars, then the padding, are valid
 def awq.valid_app(b: String, +e: String, hb: {AwsText.sp_all_b64(b) == True{} : Bool}, he: {AwsText.sp_pad(e) == True{} : Bool}) -> {AwsText.sp_valid(String.append(b, e)) == True{} : Bool}:
   match b:
     case SNil{}:
@@ -251,7 +225,6 @@ def awq.vs(+x: Char, +rest: String, g: Bool, eg: {AwsText.sp_b64c(x) == g : Bool
     case False{}:
       awq.vs_pad(x, rest, AwsText.sp_pad(SCon{x, rest}), {==})
 
-# a valid text is base64 chars, then the padding
 def awq.valid_sp(t: String) -> awq.VP(t, AwsText.sp_valid(t)):
   match t:
     case SNil{}:
@@ -270,7 +243,6 @@ def awq.nat_absurd(-G: Type, -k: Nat, e: {1n+k == 0n : Nat}) -> G:
   %e : awq.BN(_, G)
   Unit{}
 
-# a verdict 0: the length is a multiple of 4 and the text is valid
 def awq.fin0(m: Bool, v: Bool, h: {AwsText.sp_b64_fin(m, v) == 0n : Nat}) -> {m == True{} : Bool} & {v == True{} : Bool}:
   match m:
     case True{}:

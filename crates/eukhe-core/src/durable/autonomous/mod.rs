@@ -29,15 +29,8 @@ use super::directors::{pending_work_hook, DirectorLimits};
 use super::HostDeps;
 use crate::durable::{HarnessCell, HostRequestRegistry};
 
-/// The extension's name.
 pub const AUTONOMOUS_EXTENSION: &str = "eukhe.autonomous";
 
-/// The autonomous extension of one session: the `pi.generation` hooks
-/// (with the Director stack's step, its limits from the `directors`
-/// settings, the final-answer judge, and the `PendingWork` fact of the
-/// run loop's stop Directors) and the `directors.push` host request
-/// registered in `deps.host_requests`. The `autoresearch.*` host requests
-/// register here too: their loop is the autonomous run.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   crate::autoresearch::register_host_requests(deps);
@@ -52,9 +45,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   )
 }
 
-/// [`extension`] over explicit services (the budget, the limits and the
-/// final-answer judge are the seams the tests script); `beside` registers
-/// after the run's hooks.
 pub(crate) fn autonomous_extension(
   harness: HarnessCell,
   budget: Arc<BudgetGate>,

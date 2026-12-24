@@ -4,7 +4,6 @@ fn parse(dimension: BudgetDimension, text: &str) -> Result<u64, String> {
   parse_amount(dimension, "--flag", text).map_err(|error| error.to_string())
 }
 
-/// Every unit of the typed syntax reads as its stored amount.
 #[test]
 fn each_unit_reads_as_its_stored_amount() {
   let cases = [
@@ -37,8 +36,6 @@ fn each_unit_reads_as_its_stored_amount() {
   assert_eq!(got, want);
 }
 
-/// A fraction below the stored unit rounds up: a budget never reads as
-/// less than what was typed, and never as zero.
 #[test]
 fn an_amount_below_the_stored_unit_rounds_up() {
   assert_eq!(
@@ -53,8 +50,6 @@ fn an_amount_below_the_stored_unit_rounds_up() {
   );
 }
 
-/// The largest amount of each dimension is accepted; one unit more, and
-/// any number of digits past it, is refused by name and value.
 #[test]
 fn each_dimension_holds_at_most_the_ledgers_maximum() {
   let nines = "9".repeat(60);
@@ -90,8 +85,6 @@ fn each_dimension_holds_at_most_the_ledgers_maximum() {
   );
 }
 
-/// Text that is not an amount of its dimension, and zero, are refused
-/// with the name and the value.
 #[test]
 fn bad_input_names_the_flag_and_the_value() {
   let cases = [
@@ -143,7 +136,6 @@ fn bad_input_names_the_flag_and_the_value() {
   );
 }
 
-/// `/budget set` and `/budget add` take any subset of the five keys.
 #[test]
 fn assignments_name_any_subset_of_the_dimensions() {
   let assignments = |text: &str| parse_assignments(text).map_err(|error| error.to_string());
@@ -179,7 +171,6 @@ fn assignments_name_any_subset_of_the_dimensions() {
   );
 }
 
-/// `/budget set` takes `unlimited` as a limit; `/budget add` does not.
 #[test]
 fn set_takes_unlimited_and_add_takes_amounts() {
   assert_eq!(

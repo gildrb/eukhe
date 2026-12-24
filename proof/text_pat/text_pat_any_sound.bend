@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW text_pat_any_sound
-#
-# PROOF: by induction on the patterns as the code tries them (LA.tpb.asd): a
-# True answer comes from the first pattern the code finds, which names a
-# found alternative (LA.tpb.hs); the premise says the answer is True.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../laws/base.bend as LawsBase

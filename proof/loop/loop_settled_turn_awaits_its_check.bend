@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_settled_turn_awaits_its_check
-#
-# PROOF: the settled turn is the loop's own (lb.turn_mine: Nat.is_eq(i, i)
-# is True), so the step computes to Lp.gate; the condition is split: with
-# none the premise is False == True (Unit), each condition computes to the
-# judging state of iteration i with the check asked.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tx_fin_finishes
-#
-# PROOF: block by block along the edit (induction on the blocks): a block of
-# id x becomes fin1 of it, which tx_finished.at accepts for each state; a
-# block of another id is kept.
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/events.bend as ScreenEvents

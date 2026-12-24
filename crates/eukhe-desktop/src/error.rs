@@ -12,10 +12,8 @@ use crate::menus::MenuError;
 use crate::text_range::{TextRangeError, TextSelection};
 use crate::types::{WindowFilter, WindowId, WindowSummary};
 
-/// A failure's human-readable detail: a literal, or text built at the edge.
 pub type Detail = Cow<'static, str>;
 
-/// Why an operation did not complete.
 #[derive(Clone, Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "outcome", content = "reason", rename_all = "snake_case")]
 pub enum Error {
@@ -25,15 +23,11 @@ pub enum Error {
   Unverified(#[from] Unverified),
 }
 
-/// What one step did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case")]
 pub enum Effect {
-  /// The step ran and its result was read back or is certain.
   Confirmed { done: Done },
-  /// Input was sent, but what it did could not be confirmed.
   Unverifiable { reason: Unverified },
-  /// Nothing was sent.
   Refused { reason: Refusal },
 }
 
@@ -46,19 +40,13 @@ impl From<Error> for Effect {
   }
 }
 
-/// What a confirmed step produced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Done {
   Delivered,
-  /// The selection `select_text` read back.
-  Selected {
-    selection: TextSelection,
-  },
+  Selected { selection: TextSelection },
 }
 
-/// Nothing was sent. Adjacently tagged: the inner errors carry their own
-/// `kind` tag, which would collide with this one in the same object.
 #[derive(Clone, Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum Refusal {
@@ -92,12 +80,8 @@ pub enum Refusal {
   Element(#[from] ElementError),
   #[error("accessibility request failed: {detail}; nothing was sent")]
   Ax { detail: Detail },
-  /// The app destroyed the element. The session turns it into
-  /// [`Refusal::StaleRef`] when the element came from a ref.
   #[error("the app destroyed the element; nothing was sent")]
   Vanished,
-  /// The element now reads with another role or label than its ref was
-  /// read with. The session turns it into [`Refusal::StaleRef`].
   #[error("the element now reads as {role}{}; nothing was sent", Quoted(.label.as_deref()))]
   ReadsAs { role: Role, label: Option<String> },
   #[error("capture failed: {detail}")]
@@ -114,7 +98,6 @@ pub enum Refusal {
   Timeout,
 }
 
-/// Input was sent; what it did is not confirmed.
 #[derive(Clone, Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Unverified {
@@ -128,7 +111,6 @@ pub enum Unverified {
   InputFailed { detail: Detail },
 }
 
-/// What stopped input that was already under way.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub enum Interruption {
@@ -144,7 +126,6 @@ pub enum Interruption {
 
 const READ_AGAIN: &str = "observe the window again before acting on it";
 
-/// The user used the app the session acts in, or is still active.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Intervention {
@@ -162,7 +143,6 @@ pub enum Intervention {
   DuringInput { app: String },
 }
 
-/// Why a ref no longer names the element it was read from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaleRef {
   pub reference: ElementRef,
@@ -172,15 +152,10 @@ pub struct StaleRef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", rename_all = "snake_case")]
 pub enum StaleCause {
-  /// The ref was missing from two observations of its window, or never
-  /// existed.
   Expired,
-  /// The app destroyed the element. `candidate` is the one element of the
-  /// window with the identity the ref was read with; equal fields do not
-  /// prove it is the same control.
-  Destroyed { candidate: Option<ElementRef> },
-  /// The element now reads with another role or label. `candidate` is the
-  /// one other element this read found with the original role and label.
+  Destroyed {
+    candidate: Option<ElementRef>,
+  },
   ReadsAs {
     role: Role,
     label: Option<String>,
@@ -231,7 +206,6 @@ impl fmt::Display for StaleRef {
   }
 }
 
-/// An optional label written as ` "label"`, escaped and bounded.
 pub(crate) struct Quoted<'a>(pub(crate) Option<&'a str>);
 
 impl fmt::Display for Quoted<'_> {
@@ -246,7 +220,6 @@ impl fmt::Display for Quoted<'_> {
   }
 }
 
-/// Who holds desktop input control, as its lock file records it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "holder", rename_all = "snake_case")]
 pub enum Holder {
@@ -263,8 +236,6 @@ impl fmt::Display for Holder {
   }
 }
 
-/// Why a window selector named no window. Adjacently tagged: `NotFound`
-/// holds a string, which an internal tag cannot sit beside.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum WindowError {
@@ -292,8 +263,6 @@ impl fmt::Display for Candidates<'_> {
   }
 }
 
-/// Why a ref's element cannot take the step. Adjacently tagged, like
-/// [`WindowError`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ElementError {
@@ -308,7 +277,6 @@ pub enum ElementError {
   },
 }
 
-/// An OS permission the app running eukhe needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
@@ -327,7 +295,6 @@ impl fmt::Display for Permission {
   }
 }
 
-/// A backend feature, as [`Refusal::Unsupported`] names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
@@ -343,7 +310,6 @@ pub enum Feature {
   Takeover,
   EscapeStop,
   UserInputWatch,
-  /// A Wayland session without an X server: the Linux backend drives X11.
   Wayland,
 }
 
@@ -367,13 +333,9 @@ impl fmt::Display for Feature {
   }
 }
 
-/// What a field read back after a write that did not hold exactly what was
-/// sent. Never quotes the written text, which may be a password.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Readback {
-  /// Characters written.
   pub sent: usize,
-  /// Characters the whole value should now have, when it is not `sent`.
   pub expected: Option<usize>,
   pub reads: FieldReads,
 }
@@ -384,14 +346,9 @@ pub enum FieldReads {
   Unreadable,
   SecureUnconfirmed,
   Empty,
-  Mask {
-    chars: usize,
-  },
+  Mask { chars: usize },
   SecureHidden,
-  /// What the field reads, the written text replaced by a placeholder.
-  Text {
-    text: String,
-  },
+  Text { text: String },
 }
 
 impl std::error::Error for Readback {}
@@ -490,8 +447,6 @@ mod tests {
   use super::*;
   use crate::types::WindowFilter;
 
-  /// A refusal that wraps a tagged error, or a string, reaches a tool's
-  /// details as JSON and reads back the same.
   #[test]
   fn refusals_round_trip_through_json() {
     let reference = "e3"

@@ -1,8 +1,3 @@
-# eukhe: lemmas of the aws_text proofs: R4 the region of an endpoint host
-# and R5 of an ARN. The run of region chars at the start of a text is taken
-# off whole (awr.split, awr.take_app, awr.drop_app); each stage of the code
-# answers Some only for the spelling the laws state (awr.EP, awr.ARP).
-
 import Base
 import ../../../bend/model_name.bend as M
 import ../../../bend/phrase.bend as P
@@ -11,10 +6,6 @@ import ../../../laws/aws_text.bend as AwsText
 import ../../model_name/base.bend as LA
 import ../base.bend as LB
 
-# The run of region chars
-# -----------------------
-
-# s opens with no region char
 def awr.nlc(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -69,7 +60,6 @@ def awr.split_at(+xc: U32, +t: String, b: Bool, eb: {A.is_lc(Chr{xc}) == b : Boo
     case False{}:
       ({==}, ({==}, LA.mnb.not_f(A.is_lc(Chr{xc}), eb)))
 
-# every text is its run of region chars, then a rest that opens with none
 def awr.split(s: String) -> awr.LT(s):
   match s:
     case SNil{}:
@@ -85,9 +75,6 @@ def awr.lcs_of(r: String, l: {AwsText.sp_lcs0(r) == True{} : Bool}, ne: {Bool.no
       LA.mnb.absurd_f({AwsText.sp_lcs(SNil{}) == True{} : Bool}, ne)
     case SCon{x, t}:
       l
-
-# R4: the endpoint, complete
-# --------------------------
 
 def awr.region_ep(r: String, c: Bool, +hr: {AwsText.sp_lcs(r) == True{} : Bool}) -> {A.ep.region(String.append(r, String.append(".amazonaws.com", AwsText.sp_cn(c)))) == Some{r} : Maybe<&2, String>}:
   match r:
@@ -107,9 +94,6 @@ def awr.region_ep(r: String, c: Bool, +hr: {AwsText.sp_lcs(r) == True{} : Bool})
           %Equal.sym(String, A.lc.take(s), SCon{x, t}, awr.take_app(SCon{x, t}, z, hr, {==})) : {A.found(Bool.and(Bool.not(String.is_empty(_)), P.pm.or(M.got_all(M.strip(".amazonaws.com", A.lc.drop(s))), u => M.got_all(M.strip(".amazonaws.com.cn", A.lc.drop(s))))), _) == Some{SCon{x, t}} : Maybe<&2, String>}
           %Equal.sym(String, A.lc.drop(s), z, awr.drop_app(SCon{x, t}, z, hr, {==})) : {A.found(Bool.and(Bool.not(String.is_empty(SCon{x, t})), P.pm.or(M.got_all(M.strip(".amazonaws.com", _)), u => M.got_all(M.strip(".amazonaws.com.cn", _)))), SCon{x, t}) == Some{SCon{x, t}} : Maybe<&2, String>}
           {==}
-
-# R4: the endpoint, sound
-# -----------------------
 
 def awr.RG(s: String, m: Maybe<&2, String>) -> Type:
   match m:
@@ -135,7 +119,6 @@ def awr.reg_at(+s: String, ne: Bool, ene: {Bool.not(String.is_empty(A.lc.take(s)
     case False{}:
       Unit{}
 
-# what ep.region answers is a run of region chars, then the suffix
 def awr.region_sp(+s: String) -> awr.RG(s, A.ep.region(s)):
   +d = A.lc.drop(s)
   awr.reg_at(s, Bool.not(String.is_empty(A.lc.take(s))), {==}, M.got_all(M.strip(".amazonaws.com", d)), LB.awb.all_sp(".amazonaws.com", d, M.strip(".amazonaws.com", d), LA.mnb.sp(".amazonaws.com", d)), M.got_all(M.strip(".amazonaws.com.cn", d)), LB.awb.all_sp(".amazonaws.com.cn", d, M.strip(".amazonaws.com.cn", d), LA.mnb.sp(".amazonaws.com.cn", d)), awr.split(s))
@@ -169,16 +152,12 @@ def awr.ep_dot(-host: String, +r1: String, pre: {host == String.append("bedrock-
     case Some{+s}:
       awr.ep_fin(host, False{}, s, Equal.trans(String, host, String.append("bedrock-runtime", r1), String.append("bedrock-runtime", String.append(".", s)), pre, Equal.cong(String, String, z => String.append("bedrock-runtime", z), r1, String.append(".", s), v1)), A.ep.region(s), awr.region_sp(s))
 
-# what endpoint answers is the region of a standard endpoint host
 def awr.ep_after(+host: String, m0: Maybe<&2, String>, v0: LA.mnb.SP("bedrock-runtime", host, m0)) -> awr.EP(host, A.ep.after(m0)):
   match m0:
     case None{}:
       Unit{}
     case Some{+r1}:
       awr.ep_dot(host, r1, v0, M.strip(".", r1), LA.mnb.sp(".", r1))
-
-# R5: the ARN, complete
-# ---------------------
 
 def awr.region_arn(r: String, +rest: String, +hr: {AwsText.sp_lcs(r) == True{} : Bool}) -> {A.arn.region(String.append(r, String.append(":", rest))) == Some{r} : Maybe<&2, String>}:
   match r:
@@ -203,9 +182,6 @@ def awr.part_arn(x: String, +r: String, +rest: String, +hx: {AwsText.sp_lcs(x) =
       %Equal.sym(Maybe<&2, String>, M.strip(":bedrock:", z), Some{String.append(r, String.append(":", rest))}, LA.mnb.strip_app(":bedrock:", String.append(r, String.append(":", rest)))) : {A.arn.part.at(False{}, u => A.arn.bedrock(_)) == Some{r} : Maybe<&2, String>}
       awr.region_arn(r, rest, hr)
 
-# R5: the ARN, sound
-# ------------------
-
 def awr.RA(s: String, m: Maybe<&2, String>) -> Type:
   match m:
     case None{}:
@@ -225,7 +201,6 @@ def awr.ra_at(+s: String, ne: Bool, ene: {Bool.not(String.is_empty(A.lc.take(s))
     case False{}:
       Unit{}
 
-# what arn.region answers is a run of region chars, then `:`
 def awr.ra_sp(+s: String) -> awr.RA(s, A.arn.region(s)):
   awr.ra_at(s, Bool.not(String.is_empty(A.lc.take(s))), {==}, M.strip(":", A.lc.drop(s)), LA.mnb.sp(":", A.lc.drop(s)), awr.split(s))
 
@@ -276,7 +251,6 @@ def awr.ar_colon(-id: String, +r1: String, pre: {id == String.append("arn:aws", 
     case Some{+s}:
       awr.ar_fin(id, None{}, {==}, s, Equal.trans(String, id, String.append("arn:aws", r1), String.append("arn:aws", String.append(":bedrock:", s)), pre, Equal.cong(String, String, z => String.append("arn:aws", z), r1, String.append(":bedrock:", s), v)), A.arn.region(s), awr.ra_sp(s))
 
-# what arn answers is the region of a Bedrock ARN
 def awr.ar_after(+id: String, m0: Maybe<&2, String>, v0: LA.mnb.SP("arn:aws", id, m0)) -> awr.ARP(id, A.arn.after(m0)):
   match m0:
     case None{}:

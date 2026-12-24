@@ -10,15 +10,10 @@ const SUMMARIZATION_PROMPT: &str = "The messages above are a conversation to sum
 
 const KERNEL_PERSIST_SUMMARY_NOTE: &str = "Note: the Python kernel keeps running after this summary — every Python variable, import, and helper you defined stays available. The cells that defined them won't appear above, so record in the summary any names worth remembering so you reuse them instead of redefining them.";
 
-/// The turn-prefix summarizer instruction (TS `TURN_PREFIX_SUMMARIZATION_PROMPT`):
-/// a split turn keeps its suffix, and this prompt summarizes the cut turn's
-/// prefix for the retained recent work.
 pub const TURN_PREFIX_SUMMARIZATION_PROMPT: &str = "This is the PREFIX of a turn that was too large to keep. The SUFFIX (recent work) is retained.\n\nSummarize the prefix to provide context for the retained suffix:\n\n## Original Request\n[What did the user ask for in this turn?]\n\n## Early Progress\n- [Key decisions and work done in the prefix]\n\n## Context for Suffix\n- [Information needed to understand the retained recent work]\n\nBe concise. Focus on what's needed to understand the kept suffix.";
 
 const UPDATE_SUMMARIZATION_PROMPT: &str = "The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.\n\nUpdate the existing structured summary with new information. RULES:\n- PRESERVE all existing information from the previous summary\n- ADD new progress, decisions, and context from the new messages\n- UPDATE the Progress section: move items from \"In Progress\" to \"Done\" when completed\n- UPDATE \"Next Steps\" based on what was accomplished\n- PRESERVE exact file paths, function names, and error messages\n- If something is no longer relevant, you may remove it\n\nUse this EXACT format:\n\n## Goal\n[Preserve existing goals, add new ones if the task expanded]\n\n## Constraints & Preferences\n- [Preserve existing, add new ones discovered]\n\n## Progress\n### Done\n- [x] [Include previously done items AND newly completed items]\n\n### In Progress\n- [ ] [Current work - update based on progress]\n\n### Blocked\n- [Current blockers - remove if resolved]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale] (preserve all previous, add new)\n\n## Next Steps\n1. [Update based on current state]\n\n## Critical Context\n- [Preserve important context, add new if needed]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages.";
 
-/// The instruction part of the summarization prompt (initial or update
-/// template, user instructions, kernel persistence note).
 #[must_use]
 pub fn build_summarization_prompt(
   custom_instructions: Option<&str>,
@@ -38,13 +33,6 @@ pub fn build_summarization_prompt(
   format!("{base}\n\n{KERNEL_PERSIST_SUMMARY_NOTE}")
 }
 
-/// Assemble the summarization messages for the conversation slice.
-/// `recent_state_anchor` (TS #2385) is the newest retained assistant text:
-/// it rides the request as a `<recent-state-anchor>` block after the
-/// previous summary, marking the retained tail — not the summarized
-/// conversation above — as the current state, so the update summary cannot
-/// lag behind the kept tail. The turn-prefix request never carries one
-/// (its slice is summarized away).
 #[must_use]
 pub fn build_summarization_request(
   messages: &[AgentMessage],
@@ -63,8 +51,6 @@ pub fn build_summarization_request(
   )
 }
 
-/// [`build_summarization_request`] over an already serialized
-/// conversation (one summary window).
 #[must_use]
 pub(crate) fn build_summarization_request_for_text(
   conversation_text: &str,
@@ -105,9 +91,6 @@ fn user_request(prompt_text: String) -> Vec<AgentMessage> {
   })]
 }
 
-/// The turn-prefix summarization request (TS `generateTurnPrefixSummary`):
-/// the serialized prefix conversation under the turn-prefix instruction —
-/// no custom instructions, no previous summary, no kernel note.
 #[must_use]
 pub fn build_turn_prefix_request(messages: &[AgentMessage]) -> Vec<AgentMessage> {
   let llm_messages = convert_to_llm(messages);
@@ -118,30 +101,18 @@ pub fn build_turn_prefix_request(messages: &[AgentMessage]) -> Vec<AgentMessage>
   user_request(prompt_text)
 }
 
-/// The history summary's completion budget (TS `generateSummary`:
-/// `Math.floor(0.8 * reserveTokens)`): multiply before dividing so
-/// sub-5 budgets round toward the true floor instead of collapsing to
-/// zero (`/ 5 * 4` truncates first and yields 0 for reserves 1–4, and
-/// 4 for 9 where the TS floor is 7).
 pub(crate) fn history_summary_completion_budget(reserve_tokens: u64) -> u64 {
   reserve_tokens.saturating_mul(4) / 5
 }
 
-/// The split-turn prefix summary's completion budget (TS
-/// `generateTurnPrefixSummary`: `Math.floor(0.5 * reserveTokens)`).
 pub(crate) fn turn_prefix_summary_completion_budget(reserve_tokens: u64) -> u64 {
   reserve_tokens / 2
 }
 
-/// The summarizer window of a model whose catalog entry carries no usable
-/// context window.
 const DEFAULT_SUMMARY_INPUT_WINDOW: u64 = 200_000;
 
-/// The floor of one summarization window, so a tiny model still makes
-/// progress.
 const MIN_SUMMARY_INPUT_TOKENS: u64 = 16_384;
 
-/// The most a summary may emit (the default summary reserve).
 const MAX_SUMMARY_TOKENS: u64 = 16_384;
 
 fn summary_input_window(context_window: u64) -> u64 {
@@ -152,16 +123,10 @@ fn summary_input_window(context_window: u64) -> u64 {
   }
 }
 
-/// The smallest summarization window worth planning for a model of
-/// `context_window` tokens; below it, overflow recovery gives up.
 pub(crate) fn min_summary_input_tokens(context_window: u64) -> u64 {
   MIN_SUMMARY_INPUT_TOKENS.min((summary_input_window(context_window) / 8).max(1_024))
 }
 
-/// The conversation input of ONE summarization call: the summarizer's
-/// window, discounted to 0.8 because the provider's tokenizer disagrees
-/// with the local count by a few percent, minus the summary it emits
-/// (`max_tokens`) and the previous summary and prompt it carries.
 pub(crate) fn summary_input_budget_tokens(context_window: u64, max_tokens: u64) -> u64 {
   let window = summary_input_window(context_window);
   (window.saturating_mul(4) / 5)
@@ -170,12 +135,6 @@ pub(crate) fn summary_input_budget_tokens(context_window: u64, max_tokens: u64) 
     .max(min_summary_input_tokens(context_window))
 }
 
-/// Clamp one serialized window of `tokens` counted tokens to
-/// `budget_tokens`: only a single message
-/// above the budget (an oversized paste) gets here, and the alternative is
-/// a summarizer rejection no retry can clear, which strands the session
-/// with a full window. Lengths count UTF-16 code units like the TS slice;
-/// the cut never splits a character.
 pub(crate) fn clamp_conversation_to_budget(
   mut text: String,
   budget_tokens: u64,
@@ -209,10 +168,6 @@ pub(crate) fn clamp_conversation_to_budget(
   text
 }
 
-/// Partition `messages` (already converted for the model) into windows
-/// whose serializations each fit `budget_tokens` under the summarizer
-/// model's `tokenizer`, splitting on message boundaries; a single message
-/// above the budget is a window of its own.
 pub(crate) fn plan_summary_windows(
   messages: Vec<AgentMessage>,
   tokenizer: &Tokenizer,
@@ -236,8 +191,6 @@ pub(crate) fn plan_summary_windows(
   windows
 }
 
-/// The tokens the summarizer request text occupies under the summarizer
-/// model's `tokenizer`: the request is user text only.
 pub(crate) fn summarizer_request_tokens(tokenizer: &Tokenizer, request: &[AgentMessage]) -> u64 {
   request
     .iter()
@@ -253,19 +206,6 @@ pub(crate) fn summarizer_request_tokens(tokenizer: &Tokenizer, request: &[AgentM
     .sum()
 }
 
-/// The context window the compaction's summary calls need (TS #2411's
-/// `estimateSummaryRequestTokens`), counted with the summarizer model's
-/// `tokenizer`: the exact request bodies through the same builders as the
-/// wire calls ([`build_summarization_request`],
-/// [`build_turn_prefix_request`]), the shared system prompt, and each
-/// call's completion budget — the largest slice wins, because routing must
-/// fit every request the compaction will issue. `history` and
-/// `turn_prefix` are the messages the run will summarize (the compaction
-/// run's slices). `recent_state_anchor` mirrors the anchor block the
-/// history wire request always carries when the kept tail has assistant
-/// text (TS follow-up 771611b14): a count without it would accept an
-/// auxiliary model whose window fits the smaller size while the real
-/// request goes over-limit.
 #[expect(
   clippy::too_many_arguments,
   reason = "the summary request's inputs, as the wire builders take them, and the counting model"
@@ -320,10 +260,6 @@ mod tests {
     })
   }
 
-  /// A window above its budget keeps the share of its characters the
-  /// budget allows (95% of the
-  /// proportional length, at least 1024), never splitting a character,
-  /// and says how many it dropped; one within its budget is unchanged.
   #[test]
   fn an_oversized_window_is_clamped_to_its_budget() {
     let text = "字".repeat(10_000);
@@ -355,10 +291,6 @@ mod tests {
     );
   }
 
-  /// Windows split on message boundaries under the budget, counted with
-  /// the summarizer's tokenizer; a message above it is a window of its
-  /// own. The input budget is 0.8 of the window less the summary's and
-  /// the carried summary's reserves, never below the floor.
   #[test]
   fn summary_windows_fit_their_budget() {
     let tokenizer = Tokenizer::unknown_model();
@@ -367,8 +299,6 @@ mod tests {
     };
     let small = || user(&" x".repeat(10));
     let large = user(&" y".repeat(1_000));
-    // Two small messages fill the budget exactly; the large one alone
-    // is past it.
     let budget = 2 * serialized_tokens(&small());
     assert!(serialized_tokens(&large) > budget);
     let windows = plan_summary_windows(
@@ -387,9 +317,6 @@ mod tests {
     assert_eq!(min_summary_input_tokens(4_000), 1_024);
   }
 
-  /// Summary routing sizes the request with the summarizer model's
-  /// tokenizer: the system prompt, the request body, and the completion
-  /// budget.
   #[test]
   fn summary_routing_counts_with_the_summarizer_tokenizer() {
     let tokenizer = Tokenizer::unknown_model();
@@ -418,10 +345,6 @@ mod tests {
     assert!(custom.contains("focus on tests"));
   }
 
-  /// The history request carries the recency anchor after the previous
-  /// summary (TS #2385), marking the retained tail — not the summarized
-  /// conversation above — as the current state; a missing anchor adds no
-  /// block, and the turn-prefix request has no anchor parameter at all.
   #[test]
   fn summarization_request_carries_the_recent_state_anchor() {
     let request = build_summarization_request(
@@ -442,7 +365,6 @@ mod tests {
     assert!(text.contains(
             "<recent-state-anchor>\nNewest assistant message that stays retained below the summary. The conversation to summarize is older than this anchor; the retained messages below are authoritative, so treat this anchor, not the conversation above, as the current state.\n\nthe newest kept-tail text\n</recent-state-anchor>\n\n"
         ));
-    // Without an anchor the request carries no anchor block.
     let request = build_summarization_request(
       std::slice::from_ref(&user("the conversation")),
       None,
@@ -456,9 +378,6 @@ mod tests {
     assert!(!prompt.content.text().contains("<recent-state-anchor>"));
   }
 
-  /// The turn-prefix request (TS `generateTurnPrefixSummary`): the
-  /// serialized prefix under the turn-prefix instruction — never the
-  /// checkpoint prompt, a previous summary, or the kernel note.
   #[test]
   fn turn_prefix_request_shape() {
     let messages = vec![user("big turn"), user("more of the turn")];
@@ -498,11 +417,6 @@ mod tests {
     }
   }
 
-  /// The window count covers the exact wire bodies the compaction will
-  /// issue (TS #2411's `estimateSummaryRequestTokens`): a split turn
-  /// counts BOTH the history request and the turn-prefix request (each
-  /// with the shared system prompt and its own completion budget), and
-  /// the no-history split arm counts only the prefix call.
   #[test]
   fn summary_window_count_covers_both_split_requests() {
     let tokenizer = Tokenizer::unknown_model();
@@ -530,8 +444,6 @@ mod tests {
     let prefix_only = count(&[], &turn_prefix, true, [None; 3], 10_000);
     assert_eq!(full, history_only.max(prefix_only));
     assert!(full > history_only);
-    // The previous summary, the recency anchor, and the custom
-    // instructions grow the history request, so they grow the count.
     let with_anchors = count(
       &history,
       &[],
@@ -552,15 +464,10 @@ mod tests {
       10_000,
     );
     assert!(with_anchor > history_only);
-    // The completion budgets draw on the reserve: a larger reserve
-    // grows the count.
     let bigger_reserve = count(&history, &[], false, [None; 3], 100_000);
     assert!(bigger_reserve > history_only);
   }
 
-  /// CJK text is counted, not guessed at 3.5 characters per token: a
-  /// history of 200,000 CJK characters, which that guess put at 57,143
-  /// tokens, is counted past a 128,000-token window.
   #[test]
   fn a_cjk_history_is_counted_past_the_window_its_estimate_fit() {
     let cjk: String = (0..200_000u32)

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_exit_ends_exited
-# The exit ends the live job with its code and counts; from then on the
-# job is ended (js.fed_ended, js.fed_ends_ended).
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

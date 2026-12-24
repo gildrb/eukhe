@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW output_frame
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/line.bend as ArL

@@ -13,23 +13,16 @@ use crate::types::{ServiceToken, StateListener};
 use super::consumer::{MemberSlot, ServiceFacade};
 use super::dispatch::{MethodFuture, RemoteServiceObject, ServiceMember};
 
-/// A TS `assertAccess(): void` guard: fails when a handle may not be used.
 pub type AccessGuard = Arc<dyn Fn() -> Result<(), ChordError> + Send + Sync>;
 
-/// What a slot is bound to.
 #[derive(Clone)]
 pub(crate) enum SlotTarget {
-  /// A typed process-local implementation.
   Local(Arc<dyn Any + Send + Sync>),
-  /// A process-local implementation described by members.
   Object(Arc<dyn RemoteServiceObject>),
-  /// A remote service facade.
   Facade(ServiceFacade),
-  /// Another guarded view (a keyed observation re-scoped by the host).
   View(ServiceView),
 }
 
-/// Host-owned mutable target with consumer-owned guarded views.
 pub(crate) struct ServiceSlot {
   service: ServiceToken,
   target: Mutex<Option<SlotTarget>>,
@@ -69,7 +62,6 @@ impl ServiceSlot {
   }
 }
 
-/// One consumer's guarded view of a slot.
 #[derive(Clone)]
 pub(crate) struct ServiceView {
   inner: Arc<ViewInner>,
@@ -90,7 +82,6 @@ impl ServiceView {
     let current = self.resolve()?;
     if let SlotTarget::Object(object) = &current {
       if self.inner.slot.service.local() && !is_method(object.as_ref(), name) {
-        // A local non-method member is returned as it is.
         return Ok(ServiceMemberHandle {
           kind: MemberKind::Object(Arc::new(ObjectMember {
             object: Arc::clone(object),
@@ -137,8 +128,6 @@ fn is_method(object: &dyn RemoteServiceObject, name: &str) -> bool {
   matches!(object_member(object, name), Some(ServiceMember::Method))
 }
 
-/// A consumer's handle to one service: a remote facade or a guarded view.
-/// Clones are the same handle.
 #[derive(Clone)]
 pub struct ServiceHandle {
   kind: HandleKind,
@@ -170,11 +159,7 @@ impl ServiceHandle {
     }
   }
 
-  /// The handle of member `name` (a TS property access).
-  ///
   /// # Errors
-  ///
-  /// The owner revoked access or the service is disconnected.
   pub fn member(&self, name: &str) -> Result<ServiceMemberHandle, ChordError> {
     match &self.kind {
       HandleKind::Facade(facade) => Ok(ServiceMemberHandle {
@@ -184,13 +169,7 @@ impl ServiceHandle {
     }
   }
 
-  /// Call method `name` (`handle.name(...args, context)`).
-  ///
   /// # Errors
-  ///
-  /// Synchronous TS throws: revoked access, a disconnected service, or a
-  /// member used as the wrong kind. Remote failures arrive through the
-  /// returned future.
   pub fn call(
     &self,
     name: &str,
@@ -200,21 +179,12 @@ impl ServiceHandle {
     self.member(name)?.call(args, context)
   }
 
-  /// The value of state member `name` (`handle.name.value`).
-  ///
   /// # Errors
-  ///
-  /// See [`ServiceMemberHandle::value`].
   pub fn state_value(&self, name: &str) -> Result<Option<JsonValue>, ChordError> {
     self.member(name)?.value()
   }
 
-  /// The current process-local implementation.
-  ///
   /// # Errors
-  ///
-  /// Revoked access, a disconnected service, or a remote or differently
-  /// typed implementation.
   pub fn get<T: Clone + 'static>(&self) -> Result<T, ChordError> {
     match &self.kind {
       HandleKind::Facade(facade) => Err(ChordError::type_error(format!(
@@ -225,7 +195,6 @@ impl ServiceHandle {
     }
   }
 
-  /// Whether both handles are the same handle (TS `toBe`).
   #[must_use]
   pub fn same(&self, other: &Self) -> bool {
     match (&self.kind, &other.kind) {
@@ -250,9 +219,6 @@ impl fmt::Debug for ServiceHandle {
   }
 }
 
-/// A handle to one service member: a method, a replicated state, or (for
-/// process-local implementations) a plain value. Clones are the same
-/// handle.
 #[derive(Clone)]
 pub struct ServiceMemberHandle {
   kind: MemberKind,
@@ -260,11 +226,8 @@ pub struct ServiceMemberHandle {
 
 #[derive(Clone)]
 enum MemberKind {
-  /// A remote facade member.
   Slot(Arc<MemberSlot>),
-  /// A member re-resolved through a guarded view on every operation.
   View(Arc<ViewMember>),
-  /// A member of a described local implementation.
   Object(Arc<ObjectMember>),
 }
 
@@ -279,14 +242,12 @@ struct ObjectMember {
   name: Arc<str>,
 }
 
-/// A member resolved for one operation.
 enum Resolved {
   Slot(Arc<MemberSlot>),
   Object(Arc<dyn RemoteServiceObject>, Arc<str>),
 }
 
 impl ViewMember {
-  /// Re-resolve the member through the slot (TS `ValueView` resolver).
   fn resolve(&self) -> Result<Resolved, ChordError> {
     match self.slot.resolve(&self.assert_access)? {
       SlotTarget::Facade(facade) => Ok(Resolved::Slot(facade.member(&self.name))),
@@ -311,13 +272,7 @@ impl ServiceMemberHandle {
     }
   }
 
-  /// Call the method with its business arguments and trailing context.
-  ///
   /// # Errors
-  ///
-  /// Synchronous TS throws: revoked access, a disconnected service, or a
-  /// member that is not a method. Remote failures arrive through the
-  /// returned future.
   pub fn call(&self, args: Vec<JsonValue>, context: &Context) -> Result<MethodFuture, ChordError> {
     match self.resolve()? {
       Resolved::Slot(slot) => slot.call(args, context),
@@ -331,12 +286,7 @@ impl ServiceMemberHandle {
     }
   }
 
-  /// The replicated state's value; `None` until hydration.
-  ///
   /// # Errors
-  ///
-  /// Revoked access, a disconnected service, or a member that is not a
-  /// state.
   pub fn value(&self) -> Result<Option<JsonValue>, ChordError> {
     match self.resolve()? {
       Resolved::Slot(slot) => slot.value(),
@@ -351,13 +301,7 @@ impl ServiceMemberHandle {
     }
   }
 
-  /// Subscribe to the replicated state (see
-  /// [`ReplicatedState::subscribe`](crate::ReplicatedState::subscribe)).
-  ///
   /// # Errors
-  ///
-  /// Revoked access, a disconnected service, or a member that is not a
-  /// state.
   pub fn subscribe(&self, listener: StateListener) -> Result<Disposer, ChordError> {
     match self.resolve()? {
       Resolved::Slot(slot) => slot.subscribe(listener),
@@ -370,7 +314,6 @@ impl ServiceMemberHandle {
     }
   }
 
-  /// Whether both handles are the same handle (TS `toBe`).
   #[must_use]
   pub fn same(&self, other: &Self) -> bool {
     match (&self.kind, &other.kind) {

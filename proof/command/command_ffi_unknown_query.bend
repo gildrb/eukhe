@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_ffi_unknown_query
-#
-# PROOF of LAW command_ffi_unknown_query: after a table that reads back
-# (cfr_table_rt), the question tag 3 + n reads as itself when it fits
-# and as Bad when too long (ws_nat_read); both ways the question is Bad,
-# so the request is malformed.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../bend/ffi_command.bend as FCmd
@@ -17,7 +10,6 @@ import ./base/entry.bend as LACommandEntry
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ./command_ffi_round_trip.bend as PCommandFfiRoundTrip
-
 
 def cuq_bad(b: Bool, -n: Nat, -rest: String) -> {FCmd.get_query.go(LAWireSpell.ws_nat_answer(b, 3n+n, rest)) == Wr.Bad{} : Wr.Dec<FCmd.Query>}:
   match b:

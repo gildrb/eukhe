@@ -11,12 +11,8 @@ use nix::fcntl::{fcntl, FcntlArg::F_SETFL, OFlag};
 use nix::pty::{openpty, Winsize};
 use serde_json::{json, Value};
 
-/// The parent hands the child the launcher to run through this env var;
-/// unset, the child test passes trivially.
 const CHILD_ENV: &str = "EUKHE_INSTALL_PTY_CHILD";
 
-/// The child test's body: claims the pty as its controlling terminal, then
-/// becomes the install's launcher (`exec`), as a user's shell runs it.
 pub fn run_child() {
   let Ok(launcher) = std::env::var(CHILD_ENV) else {
     return;
@@ -26,9 +22,6 @@ pub fn run_child() {
   panic!("exec the launcher: {error}");
 }
 
-/// The test binary in child mode (`child_test`, the binary's test that
-/// calls [`run_child`]) running `launcher`, with a cleared environment:
-/// the caller adds the rest.
 pub fn child_command(child_test: &str, launcher: &Path) -> Command {
   let mut command = Command::new(std::env::current_exe().expect("test binary"));
   command
@@ -38,7 +31,6 @@ pub fn child_command(child_test: &str, launcher: &Path) -> Command {
   command
 }
 
-/// The launcher install.sh writes: it execs the payload beside it.
 pub fn launcher_script(payload: &Path) -> String {
   format!(
         "#!/bin/sh\n# eukhe launcher written by install.sh; the payload sits beside itself\nexec \"{}/eukhe\" \"$@\"\n",
@@ -46,7 +38,6 @@ pub fn launcher_script(payload: &Path) -> String {
     )
 }
 
-/// The payload the launcher at `launcher` execs.
 pub fn launched_payload(launcher: &Path) -> PathBuf {
   let script = std::fs::read_to_string(launcher).expect("launcher");
   let line = script
@@ -56,7 +47,6 @@ pub fn launched_payload(launcher: &Path) -> PathBuf {
   PathBuf::from(line.trim_end_matches("/eukhe\" \"$@\""))
 }
 
-/// The hello of the daemon serving `socket`.
 pub fn hello(socket: &Path) -> Value {
   let stream =
     eukhe_types::platform::transport::connect_std(socket).expect("connect the daemon socket");
@@ -67,7 +57,6 @@ pub fn hello(socket: &Path) -> Value {
   serde_json::from_str(line.trim()).expect("hello JSON")
 }
 
-/// The supervisor pid a daemon's hello names.
 pub fn supervisor_pid(hello: &Value) -> u32 {
   hello["supervisorPid"]
     .as_u64()
@@ -75,8 +64,6 @@ pub fn supervisor_pid(hello: &Value) -> u32 {
     .unwrap_or_else(|| panic!("a supervisor pid in the hello: {hello}"))
 }
 
-/// One daemon command over its own connection, answered by the response
-/// with `id`.
 pub fn daemon_request(socket: &Path, id: &str, command: &Value) -> Value {
   let mut writer =
     eukhe_types::platform::transport::connect_std(socket).expect("connect the daemon socket");
@@ -98,7 +85,6 @@ pub fn daemon_request(socket: &Path, id: &str, command: &Value) -> Value {
     .unwrap_or_else(|| panic!("the daemon closed without answering {id}"))
 }
 
-/// Whether `pid` exited within `budget`.
 pub fn exits_within(pid: u32, budget: Duration) -> bool {
   let deadline = Instant::now() + budget;
   loop {
@@ -115,8 +101,6 @@ pub fn exits_within(pid: u32, budget: Duration) -> bool {
   }
 }
 
-/// The protocol shutdown of the daemon serving `socket`; waits (bounded)
-/// for the supervisor its hello names to exit.
 pub fn graceful_shutdown(socket: &Path) {
   let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
     return;
@@ -146,15 +130,12 @@ pub fn graceful_shutdown(socket: &Path) {
   exits_within(u32::try_from(pid).unwrap_or(0), Duration::from_secs(10));
 }
 
-/// A terminal client: the child on a pty, read as a terminal reads it.
 pub struct Client {
   pub child: Child,
   pub pty: PtyReader,
 }
 
 impl Client {
-  /// Spawn `command` on a fresh pty of `cols` columns, its stdio the
-  /// pty's slave.
   pub fn spawn(mut command: Command, cols: u16) -> Client {
     let pty = openpty(
       Some(&Winsize {
@@ -180,7 +161,6 @@ impl Client {
     }
   }
 
-  /// Type `text` and Enter once the echo shows.
   pub fn submit(&mut self, text: &str) {
     self.pty.write(text.as_bytes());
     self.pty.wait_for(text, "the typed text");
@@ -191,7 +171,6 @@ impl Client {
 impl Drop for Client {
   fn drop(&mut self) {
     let _ = self.child.kill();
-    // Keep reading the pty while the child exits, as a terminal does.
     while matches!(self.child.try_wait(), Ok(None)) {
       self.pty.drain();
       std::thread::sleep(Duration::from_millis(10));
@@ -199,7 +178,6 @@ impl Drop for Client {
   }
 }
 
-/// Non-blocking reader over the pty master.
 pub struct PtyReader {
   file: std::fs::File,
   output: Vec<u8>,
@@ -240,7 +218,6 @@ impl PtyReader {
     }
   }
 
-  /// The byte offset of the stream so far: a later wait reads past it.
   pub fn mark(&mut self) -> usize {
     self.drain();
     self.output.len()
@@ -250,8 +227,6 @@ impl PtyReader {
     self.wait_for_after(0, needle, what);
   }
 
-  /// Drain until `needle` shows in the escape-stripped stream after
-  /// byte `from`.
   pub fn wait_for_after(&mut self, from: usize, needle: &str, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -270,7 +245,6 @@ impl PtyReader {
   }
 }
 
-/// The stream without CSI and OSC sequences.
 pub fn strip_escapes(bytes: &[u8]) -> String {
   let text = String::from_utf8_lossy(bytes);
   let mut out = String::with_capacity(text.len());

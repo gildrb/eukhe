@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW ai_data_complete
-#
-# PROOF: the chunks are one pass over the text they make (aitr.chunks);
-# that text is the data URL, which runs to the data state with its mime's
-# length (aitr.data_run).
-
 import Base
 import ../../bend/ai_text.bend as T
 import ../../laws/ai_text.bend as AiText

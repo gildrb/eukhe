@@ -1,27 +1,15 @@
 use crate::{Line, Span};
 
-/// The branch gutter: a dim branch (`BRANCH`) on the first content row
-/// hanging off the event's header row.
 pub(crate) const BRANCH_GUTTER: &str = crate::glyphs::BRANCH;
 
-/// The continuation indent: three plain spaces (the gutter's width) on
-/// every row after the first (TS `OUTPUT_INDENT`).
 pub(crate) const BRANCH_CONTINUATION: &str = "   ";
 
-/// The full continuation prefix: the one-column chat margin plus the
-/// three-column gutter depth -- four plain spaces a continuation row (or a
-/// full-width diff block) starts its content at.
 pub(crate) const BRANCH_INDENT: &str = "    ";
 
-/// The content width under the branch: the full width minus the one-column
-/// chat margin and the three-column gutter.
 pub(crate) fn branch_content_width(width: usize) -> usize {
   width.saturating_sub(4).max(1)
 }
 
-/// Prefix already-wrapped rows with the branch grammar: the first row
-/// that carries content gets the dim gutter, every other row the
-/// continuation indent, both after the one-column chat margin.
 pub(crate) fn branch_rows(lines: Vec<Line>, theme: &crate::theme::Theme) -> Vec<Line> {
   let dim = theme.fg_style(crate::theme::ThemeColor::Dim);
   let mut first_content = true;
@@ -44,9 +32,6 @@ pub(crate) fn branch_rows(lines: Vec<Line>, theme: &crate::theme::Theme) -> Vec<
     .collect()
 }
 
-/// Split a line on embedded newlines, keeping each piece's span styles (a
-/// newline inside a span ends the current row; the next piece starts a new
-/// one).
 pub(crate) fn split_line_on_newlines(line: &Line) -> Vec<Line> {
   let mut rows: Vec<Line> = Vec::new();
   let mut current: Line = Vec::new();
@@ -63,11 +48,6 @@ pub(crate) fn split_line_on_newlines(line: &Line) -> Vec<Line> {
   rows
 }
 
-/// One branch-indented block over pre-styled spans: empty content renders
-/// nothing; otherwise each newline-joined source line wraps at the branch
-/// content width (styles preserved through the wrap), the first rendered
-/// content row carries the dim gutter, the rest the continuation indent,
-/// and every row truncates to the full width.
 pub(crate) fn branch_block(line: &Line, theme: &crate::theme::Theme, width: usize) -> Vec<Line> {
   let flat: String = line.iter().map(|span| span.content.as_str()).collect();
   if flat.trim().is_empty() {
@@ -84,10 +64,6 @@ pub(crate) fn branch_block(line: &Line, theme: &crate::theme::Theme, width: usiz
     .collect()
 }
 
-/// Markdown under the branch: `text` renders at the branch content width,
-/// the rows take the branch grammar (gutter on the first non-blank row),
-/// and every row clips to the full width (TS #2779
-/// `guttered(width, Markdown.render)`).
 pub(crate) fn branch_markdown(
   text: &str,
   style: &crate::markdown::MarkdownStyle,
@@ -166,9 +142,6 @@ mod tests {
     assert_eq!(branch_block(&Vec::new(), &theme(), 40).len(), 0);
   }
 
-  /// Every painted [`branch_markdown`] row clips to the width (the
-  /// clip-before-overflow regression; a branch prefix alone can outgrow a
-  /// tiny viewport).
   #[test]
   fn markdown_block_clips() {
     let theme = theme();

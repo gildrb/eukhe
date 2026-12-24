@@ -166,7 +166,6 @@ impl Run {
 }
 
 fn run(stt_enabled: bool, reply: Reply, steps: Vec<HeadlessStep>) -> Run {
-  // The ambient TMUX variable adds a startup notice; scrub it.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -237,7 +236,6 @@ fn the_toggle_key_records_until_its_next_press_and_types_the_transcript() {
 
 #[test]
 fn the_push_to_talk_key_records_while_it_is_held() {
-  // One press and no auto-repeat: the hold ends at the release window.
   let run = run(
     true,
     Reply::Transcript,

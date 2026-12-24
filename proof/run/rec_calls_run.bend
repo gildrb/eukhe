@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rec_calls_run
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/model.bend as Run

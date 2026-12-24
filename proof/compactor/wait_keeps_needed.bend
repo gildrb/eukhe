@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wait_keeps_needed
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/bits.bend as OBits
@@ -12,7 +10,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/optchat.bend as LOptchat
 import ./base.bend as LA
 
-# a waiting turn stops no call it needs
 def pc.implies_or(c: Bool, d: Bool, -y: Bool, e: {OBits.Bool.implies(c, y) == True{} : Bool}) -> {OBits.Bool.implies(c, Bool.or(d, y)) == True{} : Bool}:
   match c d:
     case False{} z:

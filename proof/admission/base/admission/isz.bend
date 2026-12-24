@@ -1,11 +1,8 @@
-# eukhe: lemmas the proofs of area admission share: admission/isz
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../logic.bend as LALogic
 import ../../../../laws/admission.bend as Admission
 
-# a grant to an interactive waiter: one waits
 def ad.pick_ia(r: Bool, wi: Nat, hi: Nat, wb: Nat, e: {Ad.pick.go(r, wi, hi, wb) == Some{Ad.Ia{}} : Maybe<&2, Ad.Cls>}) -> {Ad.isz(wi) == False{} : Bool}:
   match r wi hi wb:
     case False{} _ _ _:
@@ -19,8 +16,6 @@ def ad.pick_ia(r: Bool, wi: Nat, hi: Nat, wb: Nat, e: {Ad.pick.go(r, wi, hi, wb)
     case True{} 0n 0n 1n+d:
       LALogic.ad.m_ia({Ad.isz(0n) == False{} : Bool}, Some{Ad.Bg{}}, e, Unit{})
 
-# a grant to a background waiter: no interactive request holds or waits,
-# and one background request waits
 def ad.pick_bg(r: Bool, wi: Nat, hi: Nat, wb: Nat, e: {Ad.pick.go(r, wi, hi, wb) == Some{Ad.Bg{}} : Maybe<&2, Ad.Cls>}) -> {wi == 0n : Nat} & ({hi == 0n : Nat} & {Ad.isz(wb) == False{} : Bool}):
   match r wi hi wb:
     case False{} _ _ _:
@@ -63,7 +58,6 @@ def aw.wait0(h: Ad.Tk, -r: List<&2, Ad.Tk>, e: {Admission.adm_waits_ia(Some{h}) 
     case Ad.Tk{Ad.Bg{}, s}:
       LALogic.ad.absurd({Ad.isz(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, Ad.Tk{Ad.Bg{}, s} <> r)) == False{} : Bool}, e)
 
-# an interactive waiter is counted
 def aw.wait_cnt(t: List<&2, Ad.Tk>, w: Nat, e: {Admission.adm_waits_ia(Ad.get(t, w)) == True{} : Bool}) -> {Ad.isz(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, t)) == False{} : Bool}:
   match t w:
     case Nil{} _:

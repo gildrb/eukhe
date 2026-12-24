@@ -1,4 +1,3 @@
-/// The schedule a heartbeat set without one runs on.
 pub const DEFAULT_HEARTBEAT_SCHEDULE: &str = "every 5m";
 
 const ONE_SECOND_MS: u64 = 1000;
@@ -7,7 +6,6 @@ const ONE_MINUTE_MS: u64 = 60 * ONE_SECOND_MS;
 const USAGE: &str = "Usage: /heartbeat [--every <interval>] [--steer|--follow-up] <instruction>";
 const INVALID_DELIVERY: &str = "Heartbeat delivery mode must be \"steer\" or \"follow_up\"";
 
-/// Parsed `/heartbeat` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedHeartbeatCommand {
   Status,
@@ -17,14 +15,10 @@ pub enum ParsedHeartbeatCommand {
   Set {
     schedule: String,
     instruction: String,
-    /// The wire delivery mode (`steer` / `follow_up`); `None` leaves
-    /// the daemon's default.
     delivery_mode: Option<&'static str>,
   },
 }
 
-/// The milliseconds one duration unit spans; seconds only where
-/// `allow_seconds` (recurring intervals, not one-shot delays).
 #[must_use]
 pub fn unit_multiplier(unit: &str, allow_seconds: bool) -> Option<u64> {
   let unit = unit.trim();
@@ -44,7 +38,6 @@ pub fn unit_multiplier(unit: &str, allow_seconds: bool) -> Option<u64> {
   None
 }
 
-/// `<digits> <unit?>` with the unit optionally attached (`10m`, `10 m`).
 #[must_use]
 pub fn split_amount_unit(rest: &str) -> Option<(u64, &str)> {
   let rest = rest.trim();
@@ -62,8 +55,6 @@ fn is_interval(text: &str) -> bool {
   split_amount_unit(text).is_some_and(|(_, unit)| unit_multiplier(unit, true).is_some())
 }
 
-/// TS `normalizeHeartbeatSchedule`: no schedule is the default one, and a
-/// bare duration (`10m`) is the interval `every 10m`.
 #[must_use]
 pub fn normalize_heartbeat_schedule(input: Option<&str>) -> String {
   let text = input.map(str::trim).filter(|text| !text.is_empty());
@@ -77,13 +68,7 @@ pub fn normalize_heartbeat_schedule(input: Option<&str>) -> String {
   }
 }
 
-/// Parse a `/heartbeat ...` command body.
-///
 /// # Errors
-///
-/// Returns an error when the command body is malformed: an unknown delivery
-/// mode is given, an `--every` option is used without an interval value, or
-/// the command ends with no instruction to set.
 pub fn parse_heartbeat_command(input: &str) -> anyhow::Result<ParsedHeartbeatCommand> {
   let text = input
     .strip_prefix("/heartbeat")
@@ -133,7 +118,6 @@ fn consume_delivery_option(text: &str) -> anyhow::Result<(Option<&'static str>, 
   }
   let mut trailing_delivery_mode = None;
   while let Some((mode, remaining)) = consume_trailing_delivery_flag(rest)? {
-    // Consume all trailing flags but keep the rightmost (textually latest).
     trailing_delivery_mode = trailing_delivery_mode.or(Some(mode));
     rest = remaining.trim();
   }
@@ -216,7 +200,6 @@ fn consume_every_option(text: &str) -> anyhow::Result<Option<(String, &str)>> {
     if suffix.is_empty() {
       anyhow::bail!(USAGE);
     }
-    // No separator: "--everyfoo" is not an every option.
     return Ok(None);
   };
   let (interval, remainder) = if let Some(quote @ ('"' | '\'')) = value.chars().next() {
@@ -244,7 +227,6 @@ fn consume_leading_every_schedule(text: &str) -> Option<(String, &str)> {
       }
       let consumed = (prefix.len() + first_token.len()).min(text.len());
       let remainder = text[consumed..].trim();
-      // Strip a standalone "--" separator, never a flag.
       let remainder = remainder
         .strip_prefix("--")
         .filter(|after| after.is_empty() || after.starts_with(char::is_whitespace))
@@ -260,7 +242,6 @@ fn consume_leading_every_schedule(text: &str) -> Option<(String, &str)> {
 mod tests {
   use super::*;
 
-  /// The `Set` a valid instruction parses to, as (schedule, instruction, delivery mode).
   fn parsed_set(input: &str) -> (String, String, Option<&'static str>) {
     match parse_heartbeat_command(input).unwrap() {
       ParsedHeartbeatCommand::Set {
@@ -300,12 +281,10 @@ mod tests {
 
   #[test]
   fn heartbeat_command_parses_the_schedule_forms() {
-    // Bare instruction uses the default schedule.
     assert_eq!(
       parsed_set("/heartbeat check the build"),
       set("every 5m", "check the build", None)
     );
-    // --every with bare and quoted values.
     assert_eq!(
       parsed_set("/heartbeat --every 10m keep going"),
       set("every 10m", "keep going", None)
@@ -314,7 +293,6 @@ mod tests {
       parsed_set("/heartbeat --every=\"15 m\" watch things"),
       set("every 15 m", "watch things", None)
     );
-    // Leading schedule form, as the command hint advertises it.
     assert_eq!(
       parsed_set("/heartbeat every 2h sweep logs"),
       set("every 2h", "sweep logs", None)
@@ -331,7 +309,6 @@ mod tests {
 
   #[test]
   fn heartbeat_command_parses_the_delivery_flags() {
-    // Leading, trailing, and --deliver forms.
     for (input, mode) in [
       ("/heartbeat --steer --every 5m ping", "steer"),
       ("/heartbeat --every 5m ping --follow-up", "follow_up"),
@@ -351,7 +328,6 @@ mod tests {
 
   #[test]
   fn heartbeat_command_rejects_like_the_ts_command() {
-    // Missing instruction and a bad delivery mode are the TS errors.
     for (input, error) in [
       ("/heartbeat --every 10m", USAGE),
       ("/heartbeat every 1m", USAGE),

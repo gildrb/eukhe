@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW quirks_open_reads
-#
-# PROOF: each list the open's decoder reads is the spelling of that list,
-# within the wire (Wire.wire_list_exact, WireFfi.wrb.nats_fit); the flat
-# list a rulebook is read from is the spelling of that rulebook (qor.rules:
-# four Nats per rule, a layer tag below 3); a reply other than the error
-# form comes only from a rulebook read whole, nothing left.
-
 import Base
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If
@@ -17,10 +9,6 @@ import ../wire/base/spell.bend as LAWireSpell
 import ../wire_ffi/base.bend as WRB
 import ./base/verdicts.bend as QV
 
-# The rules, read back
-# --------------------
-
-# the layer a tag reads as is spelled by that tag
 def qor.lay(l: Nat, -L: If.Lay, e: {FQ.lay(l) == Some{L} : Maybe<&2, If.Lay>}) -> {l == Quirks.qs_lay(L) : Nat}:
   match l:
     case 0n:
@@ -35,7 +23,6 @@ def qor.lay(l: Nat, -L: If.Lay, e: {FQ.lay(l) == Some{L} : Maybe<&2, If.Lay>}) -
     case 3n+p:
       QV.qv.none_some(If.Lay, {3n+p == Quirks.qs_lay(L) : Nat}, L, e)
 
-# the rules m read from xs are spelled by xs
 def qor.RL(xs: List<&2, Nat>, m: Maybe<&2, List<&2, If.Rule>>) -> Type:
   match m:
     case None{}:
@@ -43,7 +30,6 @@ def qor.RL(xs: List<&2, Nat>, m: Maybe<&2, List<&2, If.Rule>>) -> Type:
     case Some{rs}:
       {xs == Quirks.qs_flat(rs) : List<&2, Nat>}
 
-# a rule's four Nats, then the rest, spell that rule, then the rest's rules
 def qor.step(+l: Nat, +t: Nat, +d: Nat, +v: Nat, +rest: List<&2, Nat>, -L: If.Lay, -rs: List<&2, If.Rule>, el: {l == Quirks.qs_lay(L) : Nat}, ih: {rest == Quirks.qs_flat(rs) : List<&2, Nat>}) -> {l <> t <> d <> v <> rest == Quirks.qs_lay(L) <> t <> d <> v <> Quirks.qs_flat(rs) : List<&2, Nat>}:
   %ih : {l <> t <> d <> v <> rest == Quirks.qs_lay(L) <> t <> d <> v <> _ : List<&2, Nat>}
   %el : {l <> t <> d <> v <> rest == _ <> t <> d <> v <> rest : List<&2, Nat>}
@@ -79,13 +65,9 @@ def qor.rules(xs: List<&2, Nat>) -> qor.RL(xs, FQ.rules(xs)):
                 case v <> +rest:
                   qor.cons(l, t, d, v, rest, FQ.lay(l), {==}, FQ.rules(rest), qor.rules(rest))
 
-# The open, read back
-# -------------------
-
 def qor.G(s: String) -> Type:
   &known: List<&2, Nat> -> &rs: List<&2, If.Rule> -> {s == Quirks.spell_open(known, rs) : String} & {Quirks.open_fits(known, rs) == True{} : Bool}
 
-# the rulebook rs read from xs, spelled
 def qor.fin(-s: String, +known: List<&2, Nat>, -s1: String, +xs: List<&2, Nat>, +rs: List<&2, If.Rule>,
   ek: {s == Wr.put_list(~Nat, ~Wr.put_nat, known, s1) : String},
   fk: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, known)), LawsBase.wire_nats_fit(known)) == True{} : Bool},

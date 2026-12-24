@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_error_wins
-#
-# PROOF: the query holds the pieces code=c, error=e, error_description=d (LQ.qa.kv); an error value wins and takes its description.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

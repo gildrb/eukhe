@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_good_turn_forgives
-#
-# PROOF: the event is the loop's own (lb.turn_mine: Nat.is_eq(i, i) is True),
-# so the step is the gate with 0 failed turns; lb.gate_fails: the gate keeps
-# that count, with a condition (Judge) or without (either arm of the advance).
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_exit_none_is_strength
-#
-# PROOF: by cases on whether every check holds; with no outcome, certified is
-# bend/strength.bend's (LA.am.exit_none).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_deadline_wins
-# By induction on the signals before the deadline: an event or a cancel
-# among them contradicts the premise; a tick counts the deadline down;
-# the tick that passes it ends the wait as expired, and an ended wait
-# reports nothing more (LA.pw.over). A deadline of 0 has passed at once.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws

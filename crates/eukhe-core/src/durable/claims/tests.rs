@@ -36,7 +36,6 @@ fn four_writers() -> Result<()> {
       };
       io::stderr().write_all(&[u8::from(won)])?;
     }
-    // Keep both leases live until the process is killed, without Drop.
     io::stdin().read_exact(&mut [0])?;
     return Ok(());
   }

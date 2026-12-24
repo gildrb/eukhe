@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW package_source_npm_spec_first_at
-#
-# PROOF: the spec after its first char splits at its first `@`, the one
-# after t (pna.cut: t holds none); the version after it is not empty.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga
@@ -13,7 +8,6 @@ import ./base.bend as LA
 def pna.at_f(+c: Char, t: String, +e: {PackageSource.ps_no_at(SCon{c, t}) == True{} : Bool}) -> {Char.is_eq(c, '@') == False{} : Bool}:
   LA.psb.not_t(Char.is_eq(c, '@'), LStg.stg.and_l(Bool.not(Char.is_eq(c, '@')), PackageSource.ps_no_at(t), e))
 
-# t without `@`, then `@` and r: cut at that `@`
 def pna.cut(t: String, +r: String, +e: {PackageSource.ps_no_at(t) == True{} : Bool}) -> {Ps.cut(String.append(t, SCon{'@', r}), '@') == Some{Ps.Cut{t, r}} : Maybe<&2, Ps.Cut>}:
   match t:
     case SNil{}:
@@ -24,7 +18,6 @@ def pna.cut(t: String, +r: String, +e: {PackageSource.ps_no_at(t) == True{} : Bo
       %Equal.sym(Maybe<&2, Ps.Cut>, Ps.cut(rest, '@'), Some{Ps.Cut{u, r}}, pna.cut(u, r, LStg.stg.and_r(Bool.not(Char.is_eq(c, '@')), PackageSource.ps_no_at(u), e))) : {Ps.cut.at(False{}, c, rest, _) == Some{Ps.Cut{SCon{c, u}, r}} : Maybe<&2, Ps.Cut>}
       {==}
 
-# t without `@`: no cut
 def pna.none(t: String, +e: {PackageSource.ps_no_at(t) == True{} : Bool}) -> {Ps.cut(t, '@') == None{} : Maybe<&2, Ps.Cut>}:
   match t:
     case SNil{}:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW optchat_step_is_model
-# Each spelled request answers and moves as the model does
-# (LAF.oe.answers), by induction on the requests (sm.run).
-
 import Base
 import ../../bend/ffi_optchat.bend as FOc
 import ../../bend/optchat/state.bend as OState

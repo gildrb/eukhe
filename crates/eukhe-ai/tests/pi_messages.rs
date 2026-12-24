@@ -16,7 +16,6 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// One request the server received.
 #[derive(Debug, Clone)]
 struct RecordedRequest {
   url: String,
@@ -24,7 +23,6 @@ struct RecordedRequest {
   body: Option<JsonValue>,
 }
 
-/// TS `ResponderOptions`.
 #[derive(Default, Clone)]
 struct ResponderOptions {
   status: Option<u16>,
@@ -46,7 +44,6 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     .position(|window| window == needle)
 }
 
-/// TS `startServer`: a one-connection-at-a-time HTTP/1.1 server.
 async fn start_server(options: ResponderOptions) -> (String, Arc<Mutex<Vec<RecordedRequest>>>) {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let address = listener.local_addr().expect("address");
@@ -335,9 +332,6 @@ async fn forwards_parsed_wire_events_in_order_before_converting_them() {
   );
 }
 
-/// TS passes `debug: true` through `streamSimple`'s untyped options; Rust
-/// `SimpleStreamOptions` has no extra keys, so this goes through `stream`
-/// with `extra.debug`.
 #[tokio::test]
 async fn appends_debug_1_and_reports_response_headers_via_on_response() {
   let (base_url, requests) = start_server(ResponderOptions {

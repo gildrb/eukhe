@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW child_other_token_is_progress
-# The tokens differ (the premise), so the poll is news: the full clock.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child

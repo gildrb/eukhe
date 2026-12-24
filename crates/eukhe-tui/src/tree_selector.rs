@@ -8,63 +8,46 @@ use crate::width::{line_width, truncate_line};
 use crate::Line;
 use serde_json::Value;
 
-/// What the caller must run after a key press.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeSelectorAction {
-  /// Nothing emitted; the view re-renders from the component state.
   None,
-  /// Navigate to the entry (the daemon `navigate_tree` call), with the
-  /// summarize choice resolved.
   Navigate {
     target_id: String,
     summarize: bool,
     custom_instructions: Option<String>,
   },
-  /// The selector closed (Escape on the list).
   Cancel,
-  /// A label was saved: persist it (`set_session_entry_label`).
   LabelChange {
     entry_id: String,
     label: Option<String>,
   },
 }
 
-/// The interactive modes inside the selector pane.
 enum Mode {
-  /// The tree list.
   Tree,
-  /// The label input for one entry (TS `LabelInput`): the search
-  /// input holds the draft, so its full edit grammar (Backspace,
-  /// Delete, the word/line kills) owns the non-intercepted keys.
   LabelInput {
     entry_id: String,
     input: SearchInput,
   },
-  /// "Summarize branch?" (the TS three-option selector).
-  Summarize { target_id: String, selected: usize },
-  /// Custom summarization instructions (the TS inline editor).
+  Summarize {
+    target_id: String,
+    selected: usize,
+  },
   CustomPrompt {
     target_id: String,
     input: SearchInput,
   },
 }
 
-/// The summarize options, in order.
 const SUMMARIZE_OPTIONS: [&str; 3] = ["No summary", "Summarize", "Summarize with custom prompt"];
 
-/// The `/tree` selector.
 pub struct TreeSelector {
   list: TreeList,
   mode: Mode,
-  /// The `branchSummary.skipPrompt` setting: selecting a row navigates
-  /// directly with no summary instead of asking.
   skip_summarize_prompt: bool,
 }
 
 impl TreeSelector {
-  /// Build the selector over the `get_session_tree` response data.
-  /// `skip_summarize_prompt` mirrors the `branchSummary.skipPrompt` setting
-  /// (the choice pass is skipped, defaulting to no summary).
   pub fn new(
     data: &Value,
     terminal_rows: u16,
@@ -92,16 +75,11 @@ impl TreeSelector {
     })
   }
 
-  /// The current leaf id (the caller needs it for the "already at this
-  /// point" no-op check).
   #[must_use]
   pub fn current_leaf_id(&self) -> Option<&str> {
     self.list.current_leaf_id()
   }
 
-  /// The question the selector waits on an answer to: the summarize
-  /// choice or its custom instructions; `None` while the user browses
-  /// or edits a label.
   #[must_use]
   pub fn question(&self) -> Option<&'static str> {
     match &self.mode {
@@ -111,22 +89,16 @@ impl TreeSelector {
     }
   }
 
-  /// Re-open helper (TS re-shows the selector with the same selection
-  /// after a cancelled branch summary): move the cursor to `entry_id`.
   pub fn set_initial_selection(&mut self, entry_id: &str) {
     self.list.move_selection_to(Some(entry_id));
   }
 
-  /// Apply a saved label locally (TS `updateNodeLabel`).
   pub fn update_label(&mut self, entry_id: &str, label: Option<&str>) {
     self
       .list
       .update_node_label(entry_id, label.map(str::to_string), "");
   }
 
-  /// One bracketed paste (TS routes the raw data to the open input):
-  /// the label and custom-prompt inputs take it, the tree search
-  /// appends it, and the summarize choice list consumes it.
   pub fn paste(&mut self, text: &str) {
     match &mut self.mode {
       Mode::Tree => self.list.paste(text),
@@ -135,13 +107,11 @@ impl TreeSelector {
     }
   }
 
-  /// Handle one key id; the emitted action carries the caller's work.
   pub fn handle_key(&mut self, kb: &KeybindingsManager, id: &str) -> TreeSelectorAction {
     match &mut self.mode {
       Mode::Tree => match self.list.handle_key(kb, id) {
         TreeListAction::Select(target_id) => {
           if self.skip_summarize_prompt {
-            // The skip-prompt setting: navigate with no summary.
             TreeSelectorAction::Navigate {
               target_id,
               summarize: false,
@@ -179,7 +149,6 @@ impl TreeSelector {
           self.mode = Mode::Tree;
           TreeSelectorAction::None
         } else {
-          // TS `LabelInput.handleInput`: every other key id goes whole to the input.
           input.handle_key(id, kb);
           TreeSelectorAction::None
         }
@@ -208,7 +177,6 @@ impl TreeSelector {
           *selected = wrapped_index(*selected, step, SUMMARIZE_OPTIONS.len());
           TreeSelectorAction::None
         } else if kb.matches(id, "tui.select.cancel") {
-          // Escape re-opens the tree with the same selection.
           self.mode = Mode::Tree;
           TreeSelectorAction::None
         } else {
@@ -226,7 +194,6 @@ impl TreeSelector {
             custom_instructions: (!instructions.is_empty()).then_some(instructions),
           }
         } else if kb.matches(id, "tui.select.cancel") {
-          // A cancelled editor loops back to the choice (TS).
           let target_id = target_id.clone();
           self.mode = Mode::Summarize {
             target_id,
@@ -234,8 +201,6 @@ impl TreeSelector {
           };
           TreeSelectorAction::None
         } else {
-          // TS's custom-prompt editor (`ExtensionEditorComponent`) takes
-          // every other key id whole.
           input.handle_key(id, kb);
           TreeSelectorAction::None
         }
@@ -243,8 +208,6 @@ impl TreeSelector {
     }
   }
 
-  /// The full pane (TS `TreeSelectorComponent.render`): spacers, borders,
-  /// title, hints, search line, the tree, and any active input.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let border =
@@ -252,8 +215,6 @@ impl TreeSelector {
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Vec::new());
     lines.push(border());
-    // TS `new Text("  Session Tree", 1, 0)`: the text plus its margin
-    // indent render as three leading spaces.
     lines.push(vec![crate::Span::raw("   Session Tree")]);
     let first = |id: &str| kb.first_label(id);
     let bound = |ids: &[&str]| {
@@ -285,8 +246,6 @@ impl TreeSelector {
     if let Some(time) = first("app.tree.toggleLabelTimestamp") {
       parts.push(format!("{time}: label time"));
     }
-    // `TruncatedText` cuts the colored string and appends a plain
-    // `...` after the color reset.
     let hints_line = vec![theme.fg_span(ThemeColor::Muted, parts.join(" "))];
     if line_width(&hints_line) > width {
       let mut hints = truncate_line(&hints_line, width.saturating_sub(3), "");
@@ -295,8 +254,6 @@ impl TreeSelector {
     } else {
       lines.push(truncate_line(&hints_line, width, ""));
     }
-    // TS `SearchLine`: the two-space indent sits outside the muted
-    // escape.
     let query = self.list.search_query();
     let search: Line = if query.is_empty() {
       vec![
@@ -362,14 +319,6 @@ fn input_pane(
   ]
 }
 
-/// The key pair every inner pane's bottom hint renders (the TS selector
-/// component's `keyHint` pair): each segment carries
-/// its binding's first effective key -- `tui.select.cancel` defaults to
-/// two keys, and the one-line hint shows the primary, the crate's
-/// `key_hint` grammar -- and a user override that empties a binding
-/// drops its segment, so the hint never advertises a default key the
-/// pane no longer takes. The action words name what the keys do on that
-/// pane.
 fn input_pane_hint(kb: &KeybindingsManager, confirm_action: &str, cancel_action: &str) -> String {
   let segments = [
     crate::menu_panel::key_hint(kb, &["tui.select.confirm"], confirm_action),
@@ -382,8 +331,6 @@ fn input_pane_hint(kb: &KeybindingsManager, confirm_action: &str, cancel_action:
   format!("  {segments}")
 }
 
-/// The input panes' field row (TS `LabelInput.render`): the two-space
-/// indent, then `Input.render` at the remaining width with its caret.
 fn input_row(theme: &Theme, width: usize, input: &SearchInput) -> Line {
   let mut row = vec![crate::Span::raw("  ")];
   row.extend(crate::menu_panel::input_render(
@@ -396,8 +343,6 @@ fn input_row(theme: &Theme, width: usize, input: &SearchInput) -> Line {
   truncate_line(&row, width, "")
 }
 
-/// Render the summarize choice list (the three TS options; row one is
-/// "No summary").
 fn render_choice(
   theme: &Theme,
   width: usize,
@@ -434,9 +379,6 @@ mod tests {
   use crate::theme::{ColorMode, Theme};
   use serde_json::{json, Value};
 
-  /// A selector over one visible user-message node (the default tree
-  /// filter hides settings-class entries, so the pane's fixtures ride
-  /// the same `wire_chain` user-message shape as the deep-tree tests).
   fn selector() -> TreeSelector {
     TreeSelector::new(&wire_chain(1), 40, false, FilterMode::Default)
       .expect("a selector over one node")
@@ -455,11 +397,6 @@ mod tests {
       .join("\n")
   }
 
-  /// The tree hint's label, filter, cycle, and time keys render from
-  /// the effective bindings (TS composes them from `keyText`): the
-  /// defaults match TS's stock string byte for byte, and a user
-  /// override moves the hint with the handler instead of leaving the
-  /// stale default behind.
   #[test]
   fn tree_hint_renders_the_effective_bindings() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);
@@ -487,13 +424,9 @@ mod tests {
     assert!(!text.contains("Shift+L: label"), "{text}");
   }
 
-  /// An override that empties a tree binding drops its key, and a
-  /// part whose every binding is empty drops its whole segment -- the
-  /// hint never shows a blank slot or an unlabelled action.
   #[test]
   fn tree_hint_drops_unbound_keys_and_segments() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);
-    // One emptied filter drops its key from the key run.
     let mut cfg = crate::keybindings::KeybindingsConfig::new();
     cfg.insert("app.tree.filter.noTools".to_string(), Vec::new());
     let kb = KeybindingsManager::with_user_bindings(&cfg);
@@ -503,7 +436,6 @@ mod tests {
       "the emptied filter leaves no blank slot: {text}"
     );
     assert!(!text.contains("//"), "no empty key slot: {text}");
-    // Both cycle keys emptied drops the cycle suffix.
     let mut cfg = crate::keybindings::KeybindingsConfig::new();
     for id in [
       "app.tree.filter.cycleForward",
@@ -518,8 +450,6 @@ mod tests {
       "the cycle suffix drops with its keys: {text}"
     );
     assert!(!text.contains("cycle"), "{text}");
-    // Every filter plus the label key emptied drops the whole
-    // filter and label segments; the time part stays.
     let mut cfg = crate::keybindings::KeybindingsConfig::new();
     for id in [
       "app.tree.filter.default",
@@ -538,12 +468,6 @@ mod tests {
     assert!(text.contains("Shift+T: label time"), "{text}");
   }
 
-  /// The summarize pane's select/back pair and the input panes'
-  /// save/cancel pair render from the effective bindings: each
-  /// segment carries its binding's FIRST key (tui.select.cancel
-  /// defaults to escape and ctrl+c; the one-line hint names the
-  /// primary), and an override that empties a binding drops its
-  /// segment instead of advertising the default key.
   #[test]
   fn inner_pane_hints_render_the_effective_bindings() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);
@@ -559,8 +483,6 @@ mod tests {
     sel.handle_key(&kb, "ctrl+m");
     let text = frame_text(&sel.render(&theme, 120, &kb));
     assert!(text.contains("  Ctrl+M select  Esc back"), "{text}");
-    // An emptied cancel binding drops the back segment: the hint
-    // keeps the confirm segment alone, never the default Esc.
     let mut cfg = crate::keybindings::KeybindingsConfig::new();
     cfg.insert("tui.select.cancel".to_string(), Vec::new());
     let kb = KeybindingsManager::with_user_bindings(&cfg);
@@ -571,9 +493,6 @@ mod tests {
     assert!(!text.contains("Esc back"), "{text}");
   }
 
-  /// Every non-intercepted key reaches the label input: the typed
-  /// space lands, ctrl+w deletes the trailing word, ctrl+u clears the
-  /// draft.
   #[test]
   fn label_input_edits_through_the_full_key_grammar() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);
@@ -601,7 +520,6 @@ mod tests {
       },
       "ctrl+u clears the label"
     );
-    // The save hands a typed draft out (TS `onSubmit`).
     sel.handle_key(&kb, "shift+l");
     sel.handle_key(&kb, "x");
     let action = sel.handle_key(&kb, "enter");
@@ -614,15 +532,11 @@ mod tests {
     );
   }
 
-  /// TS's custom-prompt editor (the `ExtensionEditorComponent`) hands
-  /// every non-intercepted key to the full editor grammar.
   #[test]
   fn custom_prompt_edits_through_the_full_key_grammar() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);
     let kb = KeybindingsManager::new();
     let mut sel = selector();
-    // Enter opens the summarize choice; its third option opens the
-    // custom-prompt editor.
     sel.handle_key(&kb, "enter");
     sel.handle_key(&kb, "down");
     sel.handle_key(&kb, "down");
@@ -638,7 +552,6 @@ mod tests {
       text.contains("sum "),
       "ctrl+w deletes the trailing word: {text}"
     );
-    // Enter submits the trimmed instructions (TS `onSubmit`).
     let action = sel.handle_key(&kb, "enter");
     assert_eq!(
       action,
@@ -671,13 +584,9 @@ mod tests {
     );
   }
 
-  /// A paste lands in the active input (TS routes the raw data to the
-  /// open `Input`): the label editor takes it, the tree search appends
-  /// it, and the summarize choice list consumes it.
   #[test]
   fn a_paste_reaches_the_open_input() {
     let kb = KeybindingsManager::new();
-    // The label input.
     let mut sel = selector();
     sel.handle_key(&kb, "shift+l");
     sel.paste("renamed");
@@ -687,11 +596,8 @@ mod tests {
     };
     assert_eq!(value, "renamed");
     sel.handle_key(&kb, "escape");
-    // The tree search appends it.
     sel.paste("chain");
     assert_eq!(sel.list.search_query(), "chain");
-    // The summarize choice list consumes it (a fresh selector, the
-    // search-filtered list above has no confirm target).
     let mut sel = selector();
     sel.handle_key(&kb, "enter");
     assert!(matches!(sel.mode, Mode::Summarize { .. }));
@@ -699,8 +605,6 @@ mod tests {
     assert_eq!(sel.list.search_query(), "");
   }
 
-  /// The label pane draws its caret at the cursor (TS `Input.render`'s
-  /// reversed cell): two lefts after "abc" put it on the "b".
   #[test]
   fn label_input_draws_the_caret_at_the_cursor() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);
@@ -726,8 +630,6 @@ mod tests {
     assert_eq!((before.as_str(), row[at].content.as_str()), ("  a", "b"));
   }
 
-  /// The `get_session_tree` wire payload of a linear chain of user
-  /// messages `n0..n{depth-1}`, leaf at the far end.
   fn wire_chain(depth: usize) -> Value {
     let mut flat_nodes = Vec::with_capacity(depth);
     let mut parent: Option<String> = None;
@@ -754,8 +656,6 @@ mod tests {
     })
   }
 
-  /// One cycle-only or cycle-plus-clean-roots payload, with `leaf` as
-  /// the reported leaf.
   fn wire_parents(leaf: &str) -> Value {
     json!({
         "flatNodes": [
@@ -802,8 +702,6 @@ mod tests {
 
   #[test]
   fn empty_wire_tree_returns_none() {
-    // Empty data never opens the pane: the caller shows its
-    // "No entries in session" note instead.
     let empty = json!({ "flatNodes": [], "leafId": null });
     assert!(
       TreeSelector::new(&empty, 40, false, FilterMode::Default).is_none(),
@@ -848,8 +746,6 @@ mod tests {
 
   #[test]
   fn zero_terminal_rows_and_zero_width_render() {
-    // A zero-size terminal geometry must render, not panic: the pane
-    // clamps its border and truncates every row to the budget.
     let data = wire_chain(2);
     let selector = TreeSelector::new(&data, 0, false, FilterMode::Default)
       .expect("selector opens at zero terminal rows");

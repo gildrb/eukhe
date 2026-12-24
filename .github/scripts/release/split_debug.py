@@ -43,8 +43,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-# Same platform alias map the assembler uses, so the decoder file name
-# matches the release naming convention exactly.
 from assemble_artifacts import TARGET_ALIASES, debug_sections
 
 
@@ -107,13 +105,9 @@ def main() -> int:
   decoder = args.out / decoder_name
   with tempfile.TemporaryDirectory(prefix="split-debug-") as tmp:
     keep = Path(tmp) / "keep-debug"
-    # only-keep-debug keeps section headers and every DWARF section and
-    # drops the loaded contents — the decoder file, symbolization-wise
-    # equivalent to the original for addr2line/llvm-symbolizer.
     run(["objcopy", "--only-keep-debug", str(binary), str(keep)])
     if not keep.is_file() or keep.stat().st_size == 0:
       fail("objcopy --only-keep-debug produced no decoder file")
-    # gzip -n: no timestamp, deterministic asset bytes
     with (
       keep.open("rb") as src,
       gzip.GzipFile(filename="", mode="wb", fileobj=decoder.open("wb"), mtime=0) as gz,
@@ -121,10 +115,6 @@ def main() -> int:
       shutil.copyfileobj(src, gz)
 
   stripped_tmp = shipped.with_suffix(shipped.suffix + ".stripped")
-  # --strip-debug drops the .debug_* DWARF sections but leaves the
-  # binutils-emitted .debug_gdb_scripts auto-load marker (34 bytes); it
-  # is removed explicitly so the shipped image carries NO .debug_*
-  # section at all (--remove-section is a no-op when absent).
   run(
     [
       "objcopy",

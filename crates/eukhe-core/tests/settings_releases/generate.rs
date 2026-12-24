@@ -4,8 +4,6 @@ use eukhe_core::settings::cvar::{registry, CvarType, Decl};
 use eukhe_core::settings::SettingsManager;
 use serde_json::{json, Map, Value};
 
-/// The candidate values of a setting of type `ty` (`id` picks the
-/// structured samples of the JSON settings).
 fn candidates(id: &str, ty: CvarType) -> Vec<Value> {
   match ty {
     CvarType::Bool => vec![json!(true), json!(false)],
@@ -19,8 +17,6 @@ fn candidates(id: &str, ty: CvarType) -> Vec<Value> {
   }
 }
 
-/// Structured samples first, then the scalar shapes a JSON setting may
-/// take (a number, a fraction, an off word, a flag, a text, a map).
 fn json_candidates(id: &str) -> Vec<Value> {
   let structured = match id {
     "mcpServers" => vec![
@@ -62,7 +58,6 @@ fn json_candidates(id: &str) -> Vec<Value> {
     .collect()
 }
 
-/// `document` with `value` at the dotted `id`.
 fn set(document: &mut Map<String, Value>, id: &str, value: Value) {
   let mut path: Vec<&str> = id.split('.').collect();
   let Some(last) = path.pop() else { return };
@@ -80,8 +75,6 @@ fn set(document: &mut Map<String, Value>, id: &str, value: Value) {
   at.insert(last.to_string(), value);
 }
 
-/// The settings errors of `document` loaded as the global settings, and
-/// the loaded manager.
 pub fn load(dir: &Path, document: &Map<String, Value>) -> (Vec<String>, SettingsManager) {
   let agent = dir.join("agent");
   let cwd = dir.join("project");
@@ -101,7 +94,6 @@ pub fn load(dir: &Path, document: &Map<String, Value>) -> (Vec<String>, Settings
   (errors, manager)
 }
 
-/// The values a release loads cleanly for `decl`, each alone.
 fn accepted(dir: &Path, decl: &Decl) -> Vec<Value> {
   candidates(decl.id, decl.ty)
     .into_iter()
@@ -113,7 +105,6 @@ fn accepted(dir: &Path, decl: &Decl) -> Vec<Value> {
     .collect()
 }
 
-/// One generated document and the value each setting it sets takes.
 fn case(dir: &Path, document: Map<String, Value>, ids: &[&str]) -> Value {
   let (errors, manager) = load(dir, &document);
   assert!(
@@ -128,10 +119,6 @@ fn case(dir: &Path, document: Map<String, Value>, ids: &[&str]) -> Value {
   json!({ "settings": Value::Object(document), "effective": Value::Object(effective) })
 }
 
-/// The documents of the running build's settings schema: document `k`
-/// sets each setting to its `k`-th accepted value (cycling), and a value
-/// that loads cleanly alone but not beside the others gets a document of
-/// its own.
 #[must_use]
 pub fn documents() -> Vec<Value> {
   let dir = tempfile::tempdir().expect("tempdir");

@@ -29,7 +29,6 @@ fn context() -> ClassifierContext {
   .expect("context")
 }
 
-/// Model output from <https://developers.cloudflare.com/ai/models/typesafe/jev/>.
 fn jev_output() -> JsonValue {
   json!({
       "model": "jev-1.13.0",
@@ -46,7 +45,6 @@ fn jev_output() -> JsonValue {
   })
 }
 
-/// REST envelope observed from the live /ai/run endpoint.
 fn rest_response(state: &str, result: &JsonValue) -> JsonValue {
   json!({
       "result": { "state": state, "result": result, "gatewayMetadata": { "keySource": "Unified" } },
@@ -56,8 +54,6 @@ fn rest_response(state: &str, result: &JsonValue) -> JsonValue {
   })
 }
 
-/// Cloudflare-hosted output observed from a live /ai/run call; the envelope
-/// carries the output directly, without a run record.
 fn clef_output() -> JsonValue {
   json!({
       "model": "clef",

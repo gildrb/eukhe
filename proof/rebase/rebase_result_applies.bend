@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW rebase_result_applies
-#
-# PROOF: the rule is the spec's (rr.refines), so it is enough that
-# every answer of the spec is good (ap.Good): a head that is the base
-# (rb.same_eq) takes valid edits that replay themselves (rb.pairs_refl);
-# else each landed edit sits at the head's one copy of its window, so the
-# head holds the window's lines there (rb.cp.one) and, past the context
-# before the edit (rb.st.app, rb.drop_drop), the edit's own lines
-# (rb.st.take): the landed edit replaces the base lines the edit replaced
-# (ap.land_ok, carried through the contexts and the edits: ap.go, ap.all),
-# and the crossing check leaves only edits sorted and apart (ap.crossed).
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec
@@ -17,7 +5,6 @@ import ../../laws/rebase.bend as Rebase
 import ./base.bend as LR
 import ./base/refines.bend as LRR
 
-# what a landing of e says
 def ap.LG(+b: List<&2, Nat>, +h: List<&2, Nat>, +e: R.Edit, l: R.Land) -> Type:
   match l:
     case R.Lands{+f}:
@@ -25,7 +12,6 @@ def ap.LG(+b: List<&2, Nat>, +h: List<&2, Nat>, +e: R.Edit, l: R.Land) -> Type:
     case R.Fails{w}:
       Unit
 
-# what the landings of es say
 def ap.Pairs(+b: List<&2, Nat>, +h: List<&2, Nat>, es: List<&2, R.Edit>, o: R.Outcome) -> Type:
   match o:
     case R.Rebased{fs}:
@@ -33,7 +19,6 @@ def ap.Pairs(+b: List<&2, Nat>, +h: List<&2, Nat>, es: List<&2, R.Edit>, o: R.Ou
     case R.Conflict{w}:
       Unit
 
-# what an answer says
 def ap.Good(+b: List<&2, Nat>, +h: List<&2, Nat>, es: List<&2, R.Edit>, o: R.Outcome) -> Type:
   match o:
     case R.Rebased{fs}:
@@ -41,8 +26,6 @@ def ap.Good(+b: List<&2, Nat>, +h: List<&2, Nat>, es: List<&2, R.Edit>, o: R.Out
     case R.Conflict{w}:
       Unit
 
-# the edit landed at the head's one copy of its window replaces the base
-# lines it replaced
 def ap.land_ok(+lc: List<&2, Nat>, +rg: List<&2, Nat>, +rc: List<&2, Nat>, +h: List<&2, Nat>, +j: Nat, +ls: List<&2, Nat>, -b: List<&2, Nat>, -s: Nat, -t: Nat,
   ech: {RbSpec.copies(h, List.append(&2, Nat, lc, List.append(&2, Nat, rg, rc))) == [j] : List<&2, Nat>},
   erg: {rg == RbSpec.region(b, R.Edit{s, t, ls}) : List<&2, Nat>})
@@ -81,7 +64,6 @@ def ap.one(q: Bool, cb: List<&2, Nat>, +la: Bool, +ha: Bool, +wl: Nat, +bl: Nat,
     case False{}:
       Unit{}
 
-# one context's verdict says what a landing says
 def ap.step(ch: List<&2, Nat>, cb: List<&2, Nat>, +la: Bool, +ha: Bool, +wl: Nat, +hl: Nat, +bl: Nat, +lc: List<&2, Nat>, +rg: List<&2, Nat>, +rc: List<&2, Nat>, +b: List<&2, Nat>, +h: List<&2, Nat>, +s: Nat, +t: Nat, +ls: List<&2, Nat>, +i: Nat, -next: Unit -> R.Land,
   ech: {RbSpec.copies(h, List.append(&2, Nat, lc, List.append(&2, Nat, rg, rc))) == ch : List<&2, Nat>},
   erg: {rg == RbSpec.region(b, R.Edit{s, t, ls}) : List<&2, Nat>},
@@ -148,7 +130,6 @@ def ap.crossed(+b: List<&2, Nat>, +h: List<&2, Nat>, -es: List<&2, R.Edit>, o: R
     case R.Conflict{w}:
       Unit{}
 
-# every answer of the spec is good
 def ap.of(+b: List<&2, Nat>, +h: List<&2, Nat>, +es: List<&2, R.Edit>, c: Maybe<&2, Nat>, ec: {RbSpec.bad(es, List.length(&2, Nat, b)) == c : Maybe<&2, Nat>}, q: Bool, eq: {RbSpec.same(b, h) == q : Bool}) -> ap.Good(b, h, es, RbSpec.rebase.of(c, q, b, h, es)):
   match c:
     case Some{i}:

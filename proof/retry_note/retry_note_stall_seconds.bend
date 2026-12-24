@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_note_stall_seconds
-# s * 1000 + rem ms with rem below 1000 is s whole seconds
-# (LARetryNote.rn.div1000: divmod's loop counted out); then both texts
-# compute to note.rs's fixed words around the seconds.
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote

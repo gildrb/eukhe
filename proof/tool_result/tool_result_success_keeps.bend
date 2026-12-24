@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_result_success_keeps
-#
-# PROOF: the blocks sent are the spec's (tool_result_spec); the spec sends
-# each block of a successful result as it is (tsk.go, by induction).
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../spec/harness/tool_result.bend as S

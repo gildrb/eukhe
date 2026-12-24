@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_fit_probe_up
-#
-# PROOF: the code's budget test is R8's (LFit.rpf.fits); within it the low bound rises to len and the search asks R8's middle (LFit.rpf.mid).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk

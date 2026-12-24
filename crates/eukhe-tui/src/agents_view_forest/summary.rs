@@ -65,8 +65,6 @@ pub fn session_title(summary: &Value) -> String {
   )
 }
 
-/// The stable row identity of one summary (TS `getAgentsViewSummaryIdentity`):
-/// the roster-qualified child id for subagents, else file, active, session.
 #[must_use]
 pub fn summary_identity(summary: &Value) -> String {
   let get = |field| get_str(summary, field);
@@ -85,7 +83,6 @@ pub fn summary_identity(summary: &Value) -> String {
   format!("session:{}", get("sessionId").unwrap_or_default())
 }
 
-/// The selection key of one summary (TS `getAgentsViewSelectionKey`).
 #[must_use]
 pub fn selection_key(summary: &Value) -> SelectionKey {
   let get = |field| get_str(summary, field).map(str::to_string);

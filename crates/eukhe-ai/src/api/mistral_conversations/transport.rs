@@ -17,13 +17,10 @@ use crate::utils::sleep::timer_duration;
 use crate::utils::text::join_with;
 use crate::utils::utf8_stream::FrameReader;
 
-/// Default request timeout (TS `options?.timeoutMs ?? 60_000`).
 const DEFAULT_TIMEOUT_MS: f64 = 60_000.0;
 
-/// The process-wide client behind the default `fetch` (TS `globalThis.fetch`).
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
-/// TS `globalThis.fetch` for a prepared request.
 fn default_fetch(
   request: reqwest::Request,
 ) -> BoxFuture<'static, Result<reqwest::Response, Thrown>> {
@@ -35,8 +32,6 @@ fn default_fetch(
   })
 }
 
-/// TS `requestMistralStream`: sends the request and returns the SSE event
-/// reader. Fails with [`MistralFailure::Http`] on a non-2xx response.
 pub(super) async fn request_mistral_stream(
   model: &Model,
   wire_payload: &JsonValue,
@@ -113,8 +108,6 @@ pub(super) async fn request_mistral_stream(
   })
 }
 
-/// `new URL("v1/chat/completions", baseUrl)` with the base path forced to
-/// end in exactly one `/`.
 fn chat_completions_url(base_url: &str) -> Result<reqwest::Url, MistralFailure> {
   let invalid = || MistralFailure::Thrown(type_error("Invalid URL"));
   let mut base = reqwest::Url::parse(base_url).map_err(|_| invalid())?;
@@ -133,8 +126,6 @@ fn header_name(name: &str) -> Result<HeaderName, MistralFailure> {
 
 fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<(), MistralFailure> {
   let header = header_name(name)?;
-  // `Headers.set` normalizes the value by stripping leading and trailing
-  // HTTP whitespace.
   let trimmed = value.trim_matches([' ', '\t', '\n', '\r']);
   let value = HeaderValue::from_str(trimmed).map_err(|_| {
     MistralFailure::Thrown(type_error(format!(
@@ -145,7 +136,6 @@ fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<(), Mi
   Ok(())
 }
 
-/// TS `buildMistralHeaders`.
 fn build_mistral_headers(
   model: &Model,
   api_key: &str,
@@ -176,7 +166,6 @@ fn build_mistral_headers(
   Ok(headers)
 }
 
-/// TS `applyMistralHeaderOverrides`.
 fn apply_header_overrides(
   headers: &mut HeaderMap,
   overrides: Option<&ProviderHeaders>,
@@ -192,26 +181,21 @@ fn apply_header_overrides(
   Ok(())
 }
 
-/// TS `hasMistralHeaderOverride`.
 fn has_header_override(overrides: Option<&ProviderHeaders>, target: &str) -> bool {
   overrides.is_some_and(|overrides| overrides.keys().any(|name| name.to_lowercase() == target))
 }
 
-/// TS `readMistralEvents`: complete frames precede any further read or abort check.
 pub(super) struct MistralEventReader {
   frames: FrameReader<reqwest::Response>,
 }
 
 impl MistralEventReader {
-  /// The next parsed event, `None` at `[DONE]` or the end of the body.
   pub(super) async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
-    // The core bounds its input from the start of the frame, not the chunk.
     while let Some(raw) = self
       .frames
       .next(|frame, _| ai_text::event_boundary(frame), read_chunk)
       .await?
     {
-      // TS `parseMistralEvent` uses the compiled core's CR, LF and CRLF lines.
       let lines = ai_text::lines(raw);
       let data = join_with(
         "\n",

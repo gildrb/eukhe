@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW run_round_capped_at_max
-#
-# PROOF: how a round ends is the rule over the rounds Rust counted (LA.rk.round_rule); rounds <= count + 1, so count + 1 < rounds is false.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../laws/run/model.bend as Run
 import ./base.bend as LA
 
-# a <= b, so b < a is false
 def cap.le_not_lt(+a: Nat, +b: Nat, e: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_lt(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:

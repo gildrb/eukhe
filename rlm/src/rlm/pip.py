@@ -38,18 +38,13 @@ UV_ENV = "EUKHE_KERNEL_UV"
 LOCK_ENV = "EUKHE_KERNEL_LOCK"
 PROJECT_LOCK_ENV = "EUKHE_KERNEL_PROJECT_LOCK"
 PROJECT_PACKAGES_ENV = "EUKHE_KERNEL_PROJECT_PACKAGES"
-# The command that adds a package to the project lock.
 LOCK_COMMAND = "eukhe kernel lock"
 
-# A ``%pip`` line, at any indentation: the rest of the line is pip's argv.
 _MAGIC_LINE = re.compile(r"^(?P<indent>[ \t]*)%pip(?:[ \t]+(?P<args>.*?))?[ \t]*$")
-# ``name[extras]<specifier>`` of a ``%pip install`` argument.
 _REQUIREMENT = re.compile(
   r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?(?P<spec>.*)$"
 )
 _CLAUSE = re.compile(r"^(?P<op>===|==|!=|~=|<=|>=|<|>)\s*(?P<version>[^\s,;]+)$")
-# `pip install` options that change nothing here: the lock decides the
-# version and the kernel env is the only target.
 _IGNORED_INSTALL_OPTIONS = frozenset(
   {
     "-q",
@@ -62,8 +57,6 @@ _IGNORED_INSTALL_OPTIONS = frozenset(
     "--break-system-packages",
   }
 )
-# Import names that differ from their distribution's name (after
-# normalization) among the packages of Eukhe's lock.
 _DISTRIBUTION_OF_IMPORT = {
   "attr": "attrs",
   "bs4": "beautifulsoup4",
@@ -72,8 +65,6 @@ _DISTRIBUTION_OF_IMPORT = {
   "PIL": "pillow",
   "yaml": "pyyaml",
 }
-# uv settings a user's environment may carry into the install; every other
-# `UV_*` variable is dropped so it cannot change what is installed.
 _UV_ENV_KEPT = frozenset({"UV_CACHE_DIR", "UV_NATIVE_TLS", "UV_HTTP_TIMEOUT"})
 
 
@@ -131,9 +122,6 @@ class Locks:
   ) -> None:
     self.uv = uv
     self.files = [lock] + ([project_lock] if project_lock and project_packages else [])
-    # Where the project lock's packages go: beside the kernel env, at
-    # the end of sys.path, so a project's packages never change the
-    # env other projects share and Eukhe's locked versions win.
     self.project_packages = project_packages
     self._stamp: tuple[tuple[str, float], ...] | None = None
     self._pins: dict[str, list[str]] = {}
@@ -209,7 +197,6 @@ def _clause_allows(op: str, wanted: str, locked: str) -> bool:
     return padded_have > padded_want
   if op == "<":
     return padded_have < padded_want
-  # `~=X.Y.Z`: at least it, within X.Y.
   return padded_have >= padded_want and have[: len(want) - 1] == want[:-1]
 
 
@@ -346,7 +333,6 @@ def distribution_of(module: str) -> str | None:
   return name if name in found.pins() else None
 
 
-# The file of `importlib.import_module` when importlib is not frozen.
 _IMPORT_MODULE_FILE = os.path.join("importlib", "__init__.py")
 
 
@@ -361,7 +347,6 @@ def _imported_by_own_code() -> bool:
   here = __file__
   while frame is not None:
     filename = frame.f_code.co_filename
-    # Skip this finder, the import machinery and `importlib.import_module`.
     machinery = (
       filename.startswith("<frozen importlib._bootstrap")
       or filename == "<frozen importlib>"

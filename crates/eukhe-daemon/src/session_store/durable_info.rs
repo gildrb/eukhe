@@ -17,37 +17,25 @@ use super::info::{
 use crate::session_usage::SessionUsageSummary;
 use crate::worker::durable_host::meta::{Lineage, SessionMeta, SESSION_META_DOC};
 
-/// The durable storage's commit log; a directory without it is no session.
 const MAIN_FILE: &str = "main.jsonl";
 
-/// Whether `dir` holds a durable session storage.
 #[must_use]
 pub(crate) fn is_durable_storage(dir: &Path) -> bool {
   dir.join(MAIN_FILE).is_file()
 }
 
-/// The durable storage a session path names: the directory itself, or the
-/// imported `<stem>/` sibling of a legacy `<stem>.jsonl` path. `None` when
-/// no storage exists there (a legacy file not imported yet, or nothing).
 #[must_use]
 pub(crate) fn durable_storage_of(path: &Path) -> Option<PathBuf> {
   let dir = SessionLocation::from_path(path.to_path_buf()).storage_dir();
   is_durable_storage(&dir).then_some(dir)
 }
 
-/// The session path a parent link should name: the durable storage an
-/// imported legacy `<stem>.jsonl` became, else the path as given (a live
-/// storage dir, or a legacy file not imported yet). Children written before
-/// the import keep the parent's `.jsonl` in their headers and ledger edges;
-/// the parent's own row is its storage dir.
 #[must_use]
 pub(crate) fn storage_session_path(path: &str) -> String {
   durable_storage_of(Path::new(path))
     .map_or_else(|| path.to_owned(), |dir| dir.to_string_lossy().into_owned())
 }
 
-/// The newest mtime among the files of a storage directory (its recency:
-/// the commit log and the sidecars a commit writes).
 #[must_use]
 pub(crate) fn storage_modified(dir: &Path) -> Option<SystemTime> {
   std::fs::read_dir(dir)
@@ -59,9 +47,6 @@ pub(crate) fn storage_modified(dir: &Path) -> Option<SystemTime> {
     .max()
 }
 
-/// Run one storage operation to completion on a helper thread with its own
-/// current-thread runtime (legal from plain threads, blocking-pool threads,
-/// and async tasks alike). Errs when the runtime cannot start.
 pub(crate) fn block_on_storage<T: Send>(
   operation: impl Future<Output = T> + Send,
 ) -> std::io::Result<T> {
@@ -78,7 +63,6 @@ pub(crate) fn block_on_storage<T: Send>(
   .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-/// [`read_durable_session_info`] from sync code.
 #[must_use]
 pub(crate) fn read_durable_session_info_blocking(dir: &Path) -> Option<SessionInfo> {
   block_on_storage(read_durable_session_info(dir, &BACKGROUND_CONTEXT))
@@ -89,7 +73,6 @@ pub(crate) fn read_durable_session_info_blocking(dir: &Path) -> Option<SessionIn
     .flatten()
 }
 
-/// Absence means the document defaults; a read failure rejects the row.
 async fn storage_metadata(location: &SessionLocation, cx: &Context) -> Option<SessionMeta> {
   match read_session_document(location, &SESSION_META_DOC, (), cx).await {
     Ok(meta) => Some(meta.unwrap_or_default()),
@@ -103,10 +86,6 @@ async fn storage_metadata(location: &SessionLocation, cx: &Context) -> Option<Se
   }
 }
 
-/// The RLM lineage the durable storage in `dir` recorded
-/// (`eukhe.daemon.session`): the parent link (as [`storage_session_path`]
-/// names it), the depth and the worker flag. `None` when the storage
-/// records no parent (a root) or cannot be read.
 pub(crate) async fn read_durable_lineage(dir: &Path, cx: &Context) -> Option<Lineage> {
   let location = SessionLocation::Durable(dir.to_path_buf());
   let meta = storage_metadata(&location, cx).await?;
@@ -117,11 +96,9 @@ pub(crate) async fn read_durable_lineage(dir: &Path, cx: &Context) -> Option<Lin
   })
 }
 
-/// One cached row: the commit-log generation it was read at.
 struct CachedInfo {
   generation: SessionInfoGeneration,
   info: SessionInfo,
-  /// Insertion ordinal: the bound evicts the oldest row.
   ordinal: u64,
 }
 
@@ -164,7 +141,6 @@ impl DurableInfoCache {
   }
 }
 
-/// The per-storage rows, keyed by storage directory.
 static DURABLE_INFO_CACHE: LazyLock<Mutex<DurableInfoCache>> =
   LazyLock::new(|| Mutex::new(DurableInfoCache::default()));
 
@@ -174,11 +150,6 @@ fn durable_info_cache() -> std::sync::MutexGuard<'static, DurableInfoCache> {
     .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The list metadata of the durable storage in `dir`: the main
-/// conversation's cwd, model, thinking level, and messages, the session
-/// name, and the archived state (`archived` after a `kill`, else
-/// `active`). `None` when `dir` holds no readable storage. A durable
-/// storage records no RLM role, so the row is depth 0 without a parent.
 pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Option<SessionInfo> {
   let generation =
     SessionInfoGeneration::from_metadata(&tokio::fs::metadata(dir.join(MAIN_FILE)).await.ok()?);
@@ -264,8 +235,6 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
   Some(info)
 }
 
-/// The listing fold over the main conversation's model messages (the
-/// legacy fold's `message` arm).
 #[derive(Default)]
 struct TranscriptFold {
   message_count: usize,
@@ -332,8 +301,6 @@ impl TranscriptFold {
     }
   }
 
-  /// TS `sessionUsageSummaryFrom` over the assistant usage: `None` when
-  /// the session recorded no billable work.
   fn usage(&self) -> Option<SessionUsageSummary> {
     (self.input_tokens > 0 || self.output_tokens > 0 || self.cost != 0.0).then_some(
       SessionUsageSummary {

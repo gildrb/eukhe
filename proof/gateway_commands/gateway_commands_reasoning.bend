@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_reasoning
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); none or one argument is kept (case by case).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

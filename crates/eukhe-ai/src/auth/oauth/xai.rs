@@ -18,17 +18,11 @@ use crate::utils::provider_env::get_provider_env_value;
 
 const XAI_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 const XAI_SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
-/// The xAI OAuth origin: the device authorization at
-/// [`XAI_DEVICE_CODE_PATH`], the tokens at [`XAI_TOKEN_PATH`].
 const XAI_AUTH_URL: &str = "https://auth.x.ai";
 const XAI_DEVICE_CODE_PATH: &str = "/oauth2/device/code";
 const XAI_TOKEN_PATH: &str = "/oauth2/token";
-/// eukhe addition: `EUKHE_XAI_AUTH_URL` points the device authorization,
-/// the token polling and the refresh at a local stub (end-to-end tests);
-/// unset or empty means [`XAI_AUTH_URL`].
 const XAI_AUTH_URL_ENV: &str = "EUKHE_XAI_AUTH_URL";
 
-/// Refresh slightly before the reported expiry to avoid using a token that dies mid-request.
 const REFRESH_SKEW_MS: f64 = 5.0 * 60.0 * 1000.0;
 const DEFAULT_TOKEN_LIFETIME_SECONDS: f64 = 3600.0;
 
@@ -71,8 +65,6 @@ fn positive_number(body: &Map<String, Value>, field: &str) -> Result<f64, Thrown
     .ok_or_else(|| js_error(format!("Invalid xAI OAuth response field: {field}")))
 }
 
-/// The verification URI is opened in the user's browser; force it to be an
-/// https URL so a malicious response cannot make `open` launch something else.
 fn validate_verification_uri(raw: &str) -> Result<String, Thrown> {
   let untrusted = || js_error("Untrusted verification URI in xAI OAuth response");
   let url = url::Url::parse(raw).map_err(|_| untrusted())?;
@@ -130,8 +122,6 @@ fn request_failure(action: &str, response: &OAuthHttpResponse) -> Thrown {
 }
 
 fn parse_device_code(body: &Map<String, Value>) -> Result<XaiDeviceCode, Thrown> {
-  // RFC 8628 allows interval 0 (no minimum wait); fall back to the poller's
-  // default instead of failing on non-positive or malformed values.
   let interval_seconds = body
     .get("interval")
     .and_then(Value::as_f64)
@@ -155,7 +145,6 @@ fn credentials_from_token_response(
   previous_refresh_token: Option<&str>,
 ) -> Result<OAuthCredential, Thrown> {
   let access = required_string(body, "access_token")?;
-  // xAI may omit refresh_token on refresh when the token is not rotated.
   let refresh = match previous_refresh_token {
     Some(previous) if !body.contains_key("refresh_token") && !previous.is_empty() => {
       previous.to_owned()
@@ -311,7 +300,6 @@ impl OAuthAuth for XaiOAuth {
   }
 }
 
-/// The xAI (Grok/X subscription) OAuth flow (`xaiOAuth`).
 #[must_use]
 pub fn xai_oauth() -> Arc<dyn OAuthAuth> {
   shared(XaiOAuth)

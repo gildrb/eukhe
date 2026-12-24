@@ -9,23 +9,18 @@ use objc2_core_foundation::{
   CGSize, Type, CFURL,
 };
 
-/// A retained `AXUIElement`; equal by `CFEqual`, hashed by `CFHash`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AxHandle(CFRetained<AXUIElement>);
 
-/// An AX call's failure code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AxCode {
   Failure,
   IllegalArgument,
-  /// The element is gone.
   InvalidElement,
-  /// The app did not answer in time.
   CannotComplete,
   AttributeUnsupported,
   ActionUnsupported,
   NotImplemented,
-  /// Accessibility is not granted to this process.
   ApiDisabled,
   NoValue,
   Other(i32),
@@ -49,44 +44,29 @@ impl AxCode {
   }
 }
 
-/// An attribute value, decoded at the boundary.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Value {
   Text(String),
   Bool(bool),
   Int(i64),
-  /// A float number and whether it was stored in 32 bits.
   Float(f64, Width),
   Element(AxHandle),
   Elements(Vec<AxHandle>),
-  Point {
-    x: f64,
-    y: f64,
-  },
-  Size {
-    width: f64,
-    height: f64,
-  },
-  Range {
-    location: i64,
-    length: i64,
-  },
+  Point { x: f64, y: f64 },
+  Size { width: f64, height: f64 },
+  Range { location: i64, length: i64 },
   Url(String),
-  /// A value of a type no caller reads.
   Other,
 }
 
-/// The storage width of a float number, which decides how it prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Width {
   Single,
   Double,
 }
 
-/// One attribute read: its value, `None` when it has none.
 pub(crate) type Read = Result<Option<Value>, AxCode>;
 
-/// Attribute names sent in one batched read, built once per backend.
 pub(crate) struct Names(CFRetained<CFArray<CFString>>);
 
 impl Names {
@@ -99,24 +79,20 @@ impl Names {
   }
 }
 
-/// Whether this process may use accessibility (no prompt).
 pub(crate) fn trusted() -> bool {
   // SAFETY: a non-prompting TCC query without arguments.
   unsafe { AXIsProcessTrusted() }
 }
 
-/// `_AXUIElementGetWindow`: the window server id of a window element.
 pub(crate) type WindowIdFn = unsafe extern "C" fn(*const AXUIElement, *mut u32) -> i32;
 
 impl AxHandle {
-  /// The application element of process `pid`.
   pub(crate) fn application(pid: i32) -> Self {
     // SAFETY: creating an application element has no preconditions; a
     // dead pid yields an element whose reads fail.
     Self(unsafe { AXUIElement::new_application(pid) })
   }
 
-  /// The process owning the element.
   pub(crate) fn pid(&self) -> Result<i32, AxCode> {
     let mut pid = 0;
     // SAFETY: `pid` is writable for the synchronous call.
@@ -124,7 +100,6 @@ impl AxHandle {
     Ok(pid)
   }
 
-  /// Bounds every later request to this element's app to `seconds`.
   pub(crate) fn set_timeout(&self, seconds: f32) {
     // SAFETY: the retained element outlives the call. A refused timeout
     // keeps the system default, which only waits longer.
@@ -143,8 +118,6 @@ impl AxHandle {
     }
   }
 
-  /// `names`' values in one round trip; one entry per name, in order. A
-  /// batch that fails as a whole gives each name its error.
   pub(crate) fn read_many(&self, names: &Names) -> Vec<Read> {
     let count = names.0.len();
     let mut out: *const CFArray = ptr::null();
@@ -173,7 +146,6 @@ impl AxHandle {
       .collect()
   }
 
-  /// How many values an array attribute holds, without copying them.
   pub(crate) fn count(&self, attribute: &'static str) -> Result<u32, AxCode> {
     let name = CFString::from_static_str(attribute);
     let mut count: CFIndex = 0;
@@ -229,7 +201,6 @@ impl AxHandle {
     AxCode::check(unsafe { self.0.set_attribute_value(&name, value) })
   }
 
-  /// The actions the element performs, as the app names them.
   pub(crate) fn actions(&self) -> Result<Vec<String>, AxCode> {
     let mut out: *const CFArray = ptr::null();
     // SAFETY: `out` is writable and receives a +1 CFArray on success.
@@ -248,7 +219,6 @@ impl AxHandle {
     AxCode::check(unsafe { self.0.perform_action(&name) })
   }
 
-  /// The window server id of this window element.
   pub(crate) fn window_id(&self, get: WindowIdFn) -> Option<u32> {
     let mut id = 0u32;
     let element: *const AXUIElement = &raw const *self.0;
@@ -258,14 +228,11 @@ impl AxHandle {
   }
 }
 
-/// Takes a +1 CF object a copy call stored, `None` for null.
 fn retained<T: Type>(pointer: *const T) -> Option<CFRetained<T>> {
   // SAFETY: AX copy calls return their output at +1.
   NonNull::new(pointer.cast_mut()).map(|pointer| unsafe { CFRetained::from_raw(pointer) })
 }
 
-/// One entry of a batched read: `CFNull` for no value, an `AXValue` of type
-/// `AXError` for the attribute's error.
 fn batch_entry(value: &CFType) -> Read {
   if let Some(ax) = value.downcast_ref::<AXValue>() {
     // SAFETY: reading a live AXValue's type has no preconditions.

@@ -8,21 +8,15 @@ use serde_json::json;
 
 use crate::json_out::Format;
 
-/// One provider's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
   Quota(PlanQuota),
-  /// An API key: metered per request, no plan quota.
   ApiKey,
-  /// A login whose provider reports no plan quota.
   NoQuota,
-  /// The login's token could not be had (an expired login whose refresh
-  /// failed).
   NoToken(String),
   Failed(QuotaError),
 }
 
-/// Run the `usage` command; returns the process exit code.
 pub fn run_usage_command(args: &[String]) -> i32 {
   let output = match args {
     [] => Format::Text,
@@ -59,7 +53,6 @@ pub fn run_usage_command(args: &[String]) -> i32 {
   })
 }
 
-/// Read one provider's plan quota with its stored login.
 fn answer(auth: &mut AuthStorage, runtime: &tokio::runtime::Runtime, provider: &str) -> Answer {
   let resolved = auth.get_api_key_with_source_token(provider, false);
   let Some(access) = resolved.api_key else {
@@ -104,7 +97,6 @@ fn answer(auth: &mut AuthStorage, runtime: &tokio::runtime::Runtime, provider: &
   }
 }
 
-/// A permille share as a percentage: `37%`, `81.5%`.
 fn percent(permille: u32) -> String {
   match permille % 10 {
     0 => format!("{}%", permille / 10),
@@ -112,16 +104,12 @@ fn percent(permille: u32) -> String {
   }
 }
 
-/// An instant broken down in the local time zone; `None` when the zone
-/// cannot convert it.
 type LocalClock<'a> = eukhe_daemon::limits_text::LocalClock<'a>;
 
-/// The local time zone of this process.
 fn local_clock(epoch_ms: u64) -> Option<LocalTime> {
   eukhe_daemon::limits_text::local_clock(epoch_ms)
 }
 
-/// A wait as `2h 15m`, or `2d 3h` from a day up.
 fn wait(ms: u64) -> String {
   const DAY_MS: u64 = 86_400_000;
   if ms < DAY_MS {
@@ -133,8 +121,6 @@ fn wait(ms: u64) -> String {
   }
 }
 
-/// When a window resets, in local time: `19:35` today, `Sat 14:00` within
-/// the week, `2026-08-01 14:00` later.
 fn reset_text(at_ms: u64, now_ms: u64, clock: LocalClock<'_>) -> String {
   let wait_text = at_ms
     .checked_sub(now_ms)

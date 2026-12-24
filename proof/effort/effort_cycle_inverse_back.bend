@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW effort_cycle_inverse_back
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
@@ -12,7 +10,6 @@ def pe.app_snoc(xs: List<&2, Ef.Lv>, +a: Ef.Lv, +ys: List<&2, Ef.Lv>) -> {List.a
     case +x <> +r:
       Equal.cong(List<&2, Ef.Lv>, List<&2, Ef.Lv>, zs => x <> zs, List.append(&2, Ef.Lv, List.append(&2, Ef.Lv, r, [a]), ys), List.append(&2, Ef.Lv, r, a <> ys), pe.app_snoc(r, a, ys))
 
-# x <> r without its last level
 def pe.init(r: List<&2, Ef.Lv>, x: Ef.Lv) -> List<&2, Ef.Lv>:
   match r:
     case Nil{}:
@@ -27,7 +24,6 @@ def pe.init_last(r: List<&2, Ef.Lv>, +x: Ef.Lv) -> {x <> r == List.append(&2, Ef
     case +y <> +s:
       Equal.cong(List<&2, Ef.Lv>, List<&2, Ef.Lv>, zs => x <> zs, y <> s, List.append(&2, Ef.Lv, pe.init(s, y), [Ef.last(s, y)]), pe.init_last(s, y))
 
-# forward undoes backward on an ascending pre ++ [l] ++ post
 def pe.fb(pre: List<&2, Ef.Lv>, +l: Ef.Lv, +post: List<&2, Ef.Lv>, +h: {Ef.asc(List.append(&2, Ef.Lv, pre, l <> post)) == True{} : Bool}) -> {LA.pe.tl(List.append(&2, Ef.Lv, pre, l <> post), LA.pe.tl(List.append(&2, Ef.Lv, pre, l <> post), l, Ef.Backward{}), Ef.Forward{}) == l : Ef.Lv}:
   match pre:
     case Nil{}:

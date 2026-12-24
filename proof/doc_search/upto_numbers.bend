@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW upto_numbers
-#
-# PROOF: the numbers from i, t of them, are t long and hold j + i at
-# index j < t (by induction on t and j); from 0, j + 0 is j.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

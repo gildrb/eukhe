@@ -39,7 +39,6 @@ async fn uses_stdin_command_transport_for_legacy_wsl_bash_paths() {
   let mut path = std::ffi::OsString::from(&root);
   path.push(":");
   path.push(&original_path);
-  // Edition 2021; this binary runs no other test.
   std::env::set_var("PATH", &path);
 
   let wsl_env = NativeExecutionEnv::new(NativeExecutionEnvOptions {

@@ -9,10 +9,6 @@ use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 use crate::types::{Model, ModelCompat, OpenAIResponsesCompat};
 
-/// The API route of `opencode-go` (`deepseek-v4-flash` exactly, to
-/// `openai-responses`; gateway-verified 2026-08-08): `DeepSeek` V4 Flash
-/// rides the gateway's
-/// Responses endpoint, whatever API its catalog entry names.
 fn responses_route(model: &Model) -> Option<Model> {
   if model.id.as_ref() != "deepseek-v4-flash" {
     return None;
@@ -26,7 +22,6 @@ fn responses_route(model: &Model) -> Option<Model> {
   Some(routed)
 }
 
-/// TS `opencodeGoProvider()`.
 #[must_use]
 pub fn opencode_go_provider() -> Provider {
   build_provider(CreateProviderOptions {

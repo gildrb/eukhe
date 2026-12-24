@@ -1,24 +1,19 @@
 use super::{cased_word_end, cls, newline, non_word_end, run_end};
 use crate::utok::utf::Unit;
 
-/// Class A: `[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]`.
 #[inline]
 fn in_a(c: char) -> bool {
   cls::in_upper_set(c) && !cls::is_han(c)
 }
 
-/// Class B: `[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]`.
 #[inline]
 fn in_b(c: char) -> bool {
   cls::in_lower_set(c) && !cls::is_han(c)
 }
 
-/// END unit offset of the piece starting at `pos` (`pos < end <= len`).
-/// The alternates cover every Unicode scalar, so a piece always exists.
 pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
   let (c0, l0) = U::decode(units, pos);
 
-  // 1: [\p{Han}]+
   if cls::is_han(c0) {
     return run_end(units, pos + l0, cls::is_han);
   }
@@ -34,8 +29,6 @@ pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
 mod tests {
   use super::*;
 
-  /// Split with the scanner over `U` units; pieces come back as decoded
-  /// strings for cross-flavor comparison.
   fn scan_pieces<U: Unit>(units: &[U]) -> Vec<String> {
     let mut out = Vec::new();
     let mut pos = 0;
@@ -58,9 +51,6 @@ mod tests {
     out
   }
 
-  /// The fancy-regex oracle, compiled once: in an unoptimized test build
-  /// compiling the pattern costs far more than splitting one string, and
-  /// the random-text test checks 2000 strings.
   static ORACLE: std::sync::LazyLock<crate::utok::pretoken::Splitter> =
     std::sync::LazyLock::new(|| {
       crate::utok::pretoken::Splitter::new(&[crate::utok::tables::KIMI_K2_PATTERN])
@@ -107,11 +97,11 @@ mod tests {
       "'",
       "''",
       "'s",
-      "x'S y'RE z'Ll w'ſ q'ſt",   // case-folded contractions incl. U+017F
-      "can't CAN'T Can'T can'tt", // contraction then trailing letters
-      "HELLO Hello hELLO ǅungla ǄUNGLA", // titlecase Lt
-      "a\u{301}\u{301}ABC \u{301}abc \u{301}\u{301}", // marks as P/A/B
-      "〇々中文 一二三456 ７８９", // Han Nl/Lm, fullwidth digits
+      "x'S y'RE z'Ll w'ſ q'ſt",
+      "can't CAN'T Can'T can'tt",
+      "HELLO Hello hELLO ǅungla ǄUNGLA",
+      "a\u{301}\u{301}ABC \u{301}abc \u{301}\u{301}",
+      "〇々中文 一二三456 ７８９",
       "中文English中文 中文english ENGLISH中文",
       "!HELLO !hello ¡Hola! ¿qué?",
       " !! !?\r\n\n x",
@@ -119,8 +109,8 @@ mod tests {
       "\r \n \r\n\r\n\t",
       "a  b   c    ",
       " 12 345 6789 12345",
-      "👍🏽x 👨‍👩‍👧‍👦 𝕏≈∑ 𠀀𠀁a𠀂",      // astral: emoji, math letters, Ext-B Han
-      "ᵃᵇᶜ modifier ʰʷ letters", // Lm in both A and B
+      "👍🏽x 👨‍👩‍👧‍👦 𝕏≈∑ 𠀀𠀁a𠀂",
+      "ᵃᵇᶜ modifier ʰʷ letters",
       "ǰŠŽ æÆœŒ ß ẞ",
     ] {
       check(text);

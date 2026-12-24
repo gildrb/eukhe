@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_shipped_status_distinct
-
 import Base
 import ../../bend/theme/bundled.bend as TBundled
 import ../../laws/theme.bend as Theme

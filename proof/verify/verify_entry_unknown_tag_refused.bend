@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_entry_unknown_tag_refused
-#
-# PROOF: the tag reads back from its spelling (LE.ve.nat); a tag of 8 or
-# more is no request, so the entry answers its error form.
-
 import Base
 import ../../bend/ffi_verify.bend as FV
 import ../../bend/wire.bend as Wr

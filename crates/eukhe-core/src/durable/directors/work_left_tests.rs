@@ -36,8 +36,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// The judge's replies, served in order (none left: no verdict), and the
-/// answers it was asked to read.
 struct ScriptedJudge {
   replies: Mutex<VecDeque<JudgeReply>>,
   asked: Mutex<Vec<String>>,
@@ -75,7 +73,6 @@ fn verdict(text: &str) -> JudgeReply {
   JudgeReply::Text(text.to_owned())
 }
 
-/// A `write` tool: a tool with an effect (it is not a read tool).
 fn write_extension() -> Arc<Extension> {
   let schema: TSchema = Type::object(Vec::<(String, TSchema)>::new());
   let tool = define_tool(ToolRegistration::new(
@@ -107,12 +104,6 @@ fn write_call() -> FauxResponseStep {
   .into()
 }
 
-/// The autonomous extension's setup with the work-left Director's hook in an
-/// extension installed after it, judged by `replies`, and the `write` tool.
-/// Once a test puts an answer in `rerun`, a hook after the Director's
-/// reruns the work-left step of each final answer the Director let stand,
-/// in the same generation, with that answer, and keeps what it returned in
-/// `reruns`.
 struct WorkLeftSetup {
   setup: Setup,
   judge: Arc<ScriptedJudge>,
@@ -185,7 +176,6 @@ fn work_left_setup_with_host(replies: Vec<JudgeReply>, host: SessionHost) -> Wor
   }
 }
 
-/// The texts of the Director's display rows.
 fn notices(entries: &[eukhe_durable::types::EntryRecord]) -> Vec<String> {
   entries
     .iter()
@@ -202,10 +192,6 @@ fn notices(entries: &[eukhe_durable::types::EntryRecord]) -> Vec<String> {
     .collect()
 }
 
-/// Regression: a run that acted and answered "Should I continue with step
-/// 2?" stopped until the user came back. The judge reads work left, so the
-/// run goes on to a second turn with one harness continuation (never a
-/// user message), and that turn's answer, read as done, ends it.
 #[tokio::test]
 async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![
@@ -248,7 +234,6 @@ async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
             0,
         )
     );
-  // The last decision is recorded with the stack: the done answer stood.
   let state = director_state(&harness, root.id(), cx())
     .await
     .expect("read");
@@ -259,10 +244,6 @@ async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
   harness.close(cx()).await.expect("close");
 }
 
-/// A host that ends with its runs stands at the final answer instead of
-/// starting an implicit continuation. The headless exit judge still reads
-/// the answer and reports work left; this hook never consumes another model
-/// response or appends a Director input.
 #[tokio::test]
 async fn a_host_that_ends_with_runs_never_continues_implicitly() {
   let WorkLeftSetup { setup, judge, .. } =
@@ -288,8 +269,6 @@ async fn a_host_that_ends_with_runs_never_continues_implicitly() {
   harness.close(cx()).await.expect("close");
 }
 
-/// An answer the judge reads as done stands, and so does one it gives no
-/// verdict on: an unjudged answer never continues.
 #[tokio::test]
 async fn a_done_or_unjudged_answer_stands() {
   for reply in [
@@ -322,10 +301,6 @@ async fn a_done_or_unjudged_answer_stands() {
   }
 }
 
-/// The owner's final answer of 2026-11-23, trimmed: the rest needs the
-/// user's login, it names what it declined on purpose and why (copying
-/// another tool's login, a test dictation that would paste into the
-/// focused app), its assumptions, and a next step for the user.
 const NEEDS_THE_USERS_LOGIN: &str = "Hex is ready for the new rewrite, but it still can't run it. OpenCode has no model it can use, and connecting one needs your login, which I can't do. One command fixes it:
 
 ```
@@ -341,15 +316,6 @@ opencode auth login
 
 Next: run `opencode auth login`, connect a provider, then dictate one long message and check what Hex pastes.";
 
-/// Regression (the owner's live run of 2026-11-23): the Director read the
-/// answer above as work left, listed its sentences (among them "I didn't
-/// make a test dictation by playing speech into the mic.") and continued,
-/// and the agent then played speech into the mic. An answer that leaves
-/// only the user's steps (their login, what the agent declined with a
-/// reason, assumptions, a next step for the user) is finished: the judge
-/// (its recorded reply) reads PASS and the answer stands, with nothing
-/// left and no continuation. So does an answer whose one open item needs
-/// the user's login.
 #[tokio::test]
 async fn an_answer_that_leaves_only_the_users_steps_stands() {
   for left_to_the_user in [
@@ -389,9 +355,6 @@ async fn an_answer_that_leaves_only_the_users_steps_stands() {
     }
 }
 
-/// A failing test the agent could fix is work left: the judge (its
-/// recorded reply) lists it in its own short words, and the run goes on
-/// with exactly those items, told to do only them.
 #[tokio::test]
 async fn a_failing_test_the_agent_can_fix_is_still_work_left() {
   let items = [
@@ -436,8 +399,6 @@ async fn a_failing_test_the_agent_can_fix_is_still_work_left() {
   harness.close(cx()).await.expect("close");
 }
 
-/// A run that only answered (no tool call with an effect since the user's
-/// message) is never judged: its question stands for the user.
 #[tokio::test]
 async fn a_run_that_did_not_act_is_never_judged() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![verdict("FAIL\n- everything")]);
@@ -506,8 +467,6 @@ async fn a_signal_greeting_does_not_resume_work_from_an_earlier_turn() {
   harness.close(cx()).await.expect("close");
 }
 
-/// User input queued while the answer streams owns the boundary: the
-/// answer is not judged and the queued message runs next.
 #[tokio::test]
 async fn queued_user_input_holds_the_answer() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![verdict("FAIL\n- step 2")]);
@@ -560,9 +519,6 @@ async fn queued_user_input_holds_the_answer() {
   harness.close(cx()).await.expect("close");
 }
 
-/// The progress check ends the chain: after `directors.stallSteps`
-/// continuations in a row with no new tool result the run yields and its
-/// final answer stands, unjudged.
 #[tokio::test]
 async fn the_chain_ends_after_stall_steps_continuations_without_new_work() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![
@@ -610,11 +566,6 @@ async fn the_chain_ends_after_stall_steps_continuations_without_new_work() {
   harness.close(cx()).await.expect("close");
 }
 
-/// The run's report tells what the run last found left: an answer read as
-/// leaving work continues the run, and the next one, with the Director
-/// loop out of steps, stands unread and keeps the items. The next run
-/// clears them as it starts. A Director state written before the run's
-/// report kept them still decodes and tells nothing.
 #[tokio::test]
 async fn the_report_keeps_what_the_run_last_found_left_until_the_next_run() {
   let WorkLeftSetup { setup, judge, .. } =
@@ -686,10 +637,6 @@ async fn the_report_keeps_what_the_run_last_found_left_until_the_next_run() {
   harness.close(cx()).await.expect("close");
 }
 
-/// A rerun of a generation (a crash between the decision's commit and the
-/// run's next step) repeats the decision recorded in `eukhe.directors`:
-/// the judge is not asked again, whatever the answer now reads. The rerun
-/// runs the step again in the generation the decision was recorded for.
 #[tokio::test]
 async fn a_rerun_repeats_the_recorded_decision() {
   let WorkLeftSetup {
@@ -723,9 +670,6 @@ async fn a_rerun_repeats_the_recorded_decision() {
   harness.close(cx()).await.expect("close");
 }
 
-/// A call acts unless it only read: the read tools never act, a `bash`
-/// call acts once a step has an effect other than reading (or its steps
-/// are not recorded), every other tool acts.
 #[test]
 fn a_call_acts_unless_it_only_read() {
   let result = |tool: &str, details: Option<serde_json::Value>| ToolResultMessage {

@@ -7,9 +7,6 @@ use crate::types::ProviderEnv;
 const CLOUDFLARE_ACCOUNT_ID: &str = "CLOUDFLARE_ACCOUNT_ID";
 const CLOUDFLARE_GATEWAY_ID: &str = "CLOUDFLARE_GATEWAY_ID";
 
-/// Replaces `{CLOUDFLARE_ACCOUNT_ID}` / `{CLOUDFLARE_GATEWAY_ID}` in the
-/// model's base URL with values from `env`; placeholders without a value
-/// stay. Returns the model unchanged without `env`.
 #[must_use]
 pub fn resolve_cloudflare_model<M: CatalogModel>(model: &M, env: Option<&ProviderEnv>) -> M {
   let account = format!("{{{CLOUDFLARE_ACCOUNT_ID}}}");
@@ -28,8 +25,6 @@ pub fn resolve_cloudflare_model<M: CatalogModel>(model: &M, env: Option<&Provide
   resolved
 }
 
-/// Wrap an API implementation so Cloudflare account/gateway endpoint
-/// placeholders materialize from the resolved provider env before dispatch.
 #[must_use]
 pub fn cloudflare_streams(streams: ProviderStreams) -> ProviderStreams {
   let simple = streams.stream_simple.clone();
@@ -48,7 +43,6 @@ pub fn cloudflare_streams(streams: ProviderStreams) -> ProviderStreams {
   }
 }
 
-/// Classifier counterpart of [`cloudflare_streams`].
 #[must_use]
 pub fn cloudflare_classifier(classifier: ProviderClassifier) -> ProviderClassifier {
   let classify = classifier.classify;

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW call_settles_with_job
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
@@ -28,11 +26,9 @@ def pj.end_of(m: Maybe<&2, Jb.Wait>) -> Jb.End:
         case Jb.Detached{}:
           Jb.Killed{}
 
-# an answer that settled is a settle
 def pj.settled(-m: Maybe<&2, Jb.Wait>, -x: Jb.End, s: {m == Some{Jb.Settled{x}} : Maybe<&2, Jb.Wait>}) -> {pj.is_settled(m) == True{} : Bool}:
   Equal.cong(Maybe<&2, Jb.Wait>, Bool, w => pj.is_settled(w), m, Some{Jb.Settled{x}}, s)
 
-# an answer that settled carries its end
 def pj.end_eq(-m: Maybe<&2, Jb.Wait>, -x: Jb.End, s: {m == Some{Jb.Settled{x}} : Maybe<&2, Jb.Wait>}) -> {pj.end_of(m) == x : Jb.End}:
   Equal.cong(Maybe<&2, Jb.Wait>, Jb.End, w => pj.end_of(w), m, Some{Jb.Settled{x}}, s)
 

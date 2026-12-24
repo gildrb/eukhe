@@ -52,8 +52,6 @@ fn acp_daemon_attached_forwards_cli_session_options() {
   drop(client);
 }
 
-/// Spawn with compaction settings written into the worker's agent dir
-/// (`<home>/.eukhe`: the worker inherits the child's HOME).
 fn spawn_with_compaction_settings(
   args: &[&str],
   script: &serde_json::Value,
@@ -82,9 +80,6 @@ fn spawn_with_compaction_settings(
   AcpChild::wrap(child, Some(home), socket)
 }
 
-/// The compaction metas among a turn's updates (the ACP `compaction_end`
-/// mapping; a ran compaction carries `tokensBefore`/`summary`, every
-/// skipped, failed, or cancelled run the empty payload).
 fn compaction_metas(updates: &[Value]) -> Vec<Value> {
   updates
     .iter()
@@ -95,19 +90,6 @@ fn compaction_metas(updates: &[Value]) -> Vec<Value> {
     .collect()
 }
 
-/// The threshold arm on the ACP turn path (pi-durable's pre-request
-/// check): a prompt whose context crosses the reserve headroom compacts
-/// before its request and publishes the `compaction` meta with the
-/// summarizer's text.
-///
-/// Two turns over a 500-token combined ceiling (the f14 battery shape:
-/// the window minus the faux harness model's `4_096` per-request output
-/// budget and the reserve). Turn one crosses it with only its own prompt
-/// in context: pi-durable finds nothing before the prompt to summarize and
-/// runs no compaction (no meta, no skip row). Turn two's request crosses
-/// it again: the compaction summarizes
-/// turn one before turn two's answer, so the summary is the second
-/// scripted response.
 #[test]
 fn acp_threshold_auto_compaction_publishes_the_compaction_meta() {
   let script = json!({
@@ -135,8 +117,6 @@ fn acp_threshold_auto_compaction_publishes_the_compaction_meta() {
     .unwrap()
     .to_string();
 
-  // Turn one crosses the headroom with nothing before it to summarize:
-  // no compaction runs, and the turn answers.
   let prompt = client.request(
     "session/prompt",
     &json!({
@@ -155,8 +135,6 @@ fn acp_threshold_auto_compaction_publishes_the_compaction_meta() {
     .collect();
   assert_eq!(answer, "turn one reply");
 
-  // Turn two's boundary: the compaction summarizes turn one and
-  // publishes its result.
   let prompt = client.request(
     "session/prompt",
     &json!({
@@ -178,11 +156,6 @@ fn acp_threshold_auto_compaction_publishes_the_compaction_meta() {
   assert!(ran["tokensBefore"].as_u64().unwrap() > 0);
 }
 
-/// A settled turn's response implies the next prompt is admissible: the
-/// turn releases the session's single-prompt slot before its reply
-/// leaves, so a client that prompts again the instant it reads the
-/// response is admitted. Twenty back-to-back prompts keep every
-/// settle-to-next-admission window covered.
 #[test]
 fn acp_settled_prompt_immediately_admits_the_next_prompt() {
   let script = json!({
@@ -217,10 +190,6 @@ fn acp_settled_prompt_immediately_admits_the_next_prompt() {
   }
 }
 
-/// The overflow arm on the ACP turn path: a provider context-overflow
-/// error runs one compact-and-retry at the boundary and the retried turn
-/// settles the prompt with `end_turn` instead of the error (TS
-/// `_checkCompaction` Case 1, binary level).
 #[test]
 fn acp_overflow_recovery_compacts_and_retries_the_turn() {
   let script = json!({
@@ -248,7 +217,6 @@ fn acp_overflow_recovery_compacts_and_retries_the_turn() {
     .unwrap()
     .to_string();
 
-  // The seed turn: nothing fires (context far below the headroom).
   let prompt = client.request(
     "session/prompt",
     &json!({
@@ -282,16 +250,10 @@ fn acp_overflow_recovery_compacts_and_retries_the_turn() {
   assert!(metas[0]["tokensBefore"].as_u64().unwrap() > 0);
 }
 
-/// The kernel cell of the spawn turn (the worker's
-/// `rlm_quiescence_barrier_e2e` lane): spawn one RLM child through the
-/// product `rlm.spawn` surface and record its child id.
 fn spawn_cell() -> &'static str {
   "handle = await rlm.spawn(\"run the lane task\", name=\"kid\")\nprint(handle.rlm_child_id)"
 }
 
-/// The parent faux script whose turns run the spawn cell; the third
-/// response answers the settled child's terminal-notice turn (the no-reply
-/// notice the watcher queues on the parent).
 fn spawn_parent_script(spawn_cell: &str) -> Value {
   json!({
       "engine": "faux",
@@ -305,11 +267,6 @@ fn spawn_parent_script(spawn_cell: &str) -> Value {
   })
 }
 
-/// One scripted-children lane: a daemon-attached resident session whose
-/// parent turns spawn a held scripted child (resident because the RLM spawn
-/// ledger needs the parent's session file — a `--no-session` parent cannot
-/// spawn children). The parent's active session id is read at setup, before
-/// the spawn: once a child runs, `live_sessions` lists both workers.
 fn spawn_lane(args: &[&str], child_hold_ms: u64) -> (AcpChild, String, String) {
   let parent = spawn_parent_script(spawn_cell());
   let child_script = json!({ "responses": [ { "text": "kid done", "delayMs": child_hold_ms } ] });
@@ -325,10 +282,6 @@ fn spawn_lane(args: &[&str], child_hold_ms: u64) -> (AcpChild, String, String) {
   (client, session_id, active_session_id)
 }
 
-/// The ACP settle waits for RLM quiescence (TS #1612): the completion
-/// update reports the live outstanding-subagent count, the terminal update
-/// reports zero, and the settled child's terminal-notice turn ("notice
-/// seen") drains inside the barrier, between the two.
 #[test]
 fn acp_prompt_settles_after_rlm_quiescence() {
   let (mut client, session_id, _) = spawn_lane(&["--mode", "acp"], 5_000);
@@ -336,8 +289,6 @@ fn acp_prompt_settles_after_rlm_quiescence() {
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "spawn the kid" }] }),
   );
-  // Readiness is the completion update itself: the parent turn settled,
-  // the held child turn is still in flight.
   let completion = client.wait_frame(TIMEOUT, |frame| {
     let meta = update_meta(frame);
     meta["phase"] == "event" && !meta["quiescence"].is_null()
@@ -347,8 +298,6 @@ fn acp_prompt_settles_after_rlm_quiescence() {
     1,
     "the completion reports the live child: {completion}"
   );
-  // The settled child's terminal-notice turn drains inside the barrier:
-  // its streamed answer lands between the completion and the terminal.
   let mut notice_seen = false;
   let terminal = client.wait_frame(TIMEOUT, |frame| {
     let meta = update_meta(frame);
@@ -384,11 +333,6 @@ fn acp_prompt_settles_after_rlm_quiescence() {
   );
 }
 
-/// A cancel during the settle cancels the outstanding subagents (TS
-/// `cancelOutstandingRlmChildren` inside `stopSessionWork`): the prompt
-/// answers cancelled once the stop sequence cancelled the held child, and
-/// the roster reports the child cancelled. Close goes through the same
-/// stop sequence, so it is not retested here.
 #[test]
 fn acp_cancel_during_settle_cancels_the_subagents() {
   let (mut client, session_id, active_session_id) = spawn_lane(&["--mode", "acp"], 120_000);
@@ -397,8 +341,6 @@ fn acp_cancel_during_settle_cancels_the_subagents() {
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "spawn the kid" }] }),
   );
-  // Readiness is the completion update with the held child outstanding:
-  // the settle is provably waiting on it.
   client.wait_frame(TIMEOUT, |frame| {
     let meta = update_meta(frame);
     meta["phase"] == "event" && meta["quiescence"]["outstandingSubagents"] == 1
@@ -410,7 +352,6 @@ fn acp_cancel_during_settle_cancels_the_subagents() {
     json!({ "stopReason": "cancelled" }),
     "the cancel settles the prompt: {prompt_response}"
   );
-  // The roster shows the child the stop sequence cancelled.
   let roster = daemon_request(
     &socket,
     "children",
@@ -427,10 +368,6 @@ fn acp_cancel_during_settle_cancels_the_subagents() {
   );
 }
 
-/// EOF during the settle exits without waiting for the outstanding
-/// subagents (TS aborts the controller and exits): the process is gone
-/// while the resident session's held child still runs — EOF does not
-/// cancel a resident session's children.
 #[test]
 fn acp_eof_during_settle_exits_and_leaves_resident_subagents() {
   let (mut client, session_id, active_session_id) = spawn_lane(&["--mode", "acp"], 120_000);
@@ -445,7 +382,6 @@ fn acp_eof_during_settle_exits_and_leaves_resident_subagents() {
   });
   client.close_stdin();
   assert!(client.child.wait().expect("the ACP child exits").success());
-  // The resident session survives with the held child still running.
   let roster = daemon_request(
     &socket,
     "children",
@@ -462,10 +398,6 @@ fn acp_eof_during_settle_exits_and_leaves_resident_subagents() {
   );
 }
 
-/// A heartbeat change on the bound session broadcasts
-/// `heartbeats_changed` to every client; the ACP link publishes the
-/// change at origin turn 0 (connection-scoped like TS, never the active
-/// prompt turn).
 #[test]
 fn acp_heartbeat_change_publishes_turn_zero_meta() {
   let mut client = AcpChild::spawn(
@@ -493,9 +425,6 @@ fn acp_heartbeat_change_publishes_turn_zero_meta() {
   assert_eq!(update_meta(&change)["phase"], "event", "{change}");
 }
 
-/// A bash run another client started on the bound session (the daemon's
-/// `execute_bash`) surfaces as one synthetic tool call keyed by run id:
-/// the started run, the streamed chunk, and the settled status.
 #[test]
 fn acp_user_bash_maps_to_a_synthetic_tool_call() {
   let mut client = AcpChild::spawn(

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW flight_found_out_of_turn
-# The desk finds caller k after pre (FR.fr.find); split on its place and
-# the found: where the found does not answer the place's act, the place's
-# step and the found's differ (F.At.tag, F.Fd.tag) and the desk answers
-# out of turn with the desk kept; every other pair contradicts the
-# premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
@@ -13,7 +6,6 @@ import ../../laws/auth_flight/safety.bend as SS
 import ./base/entry.bend as LAE
 import ./base/frame.bend as FR
 
-# the claim, after the found's caller is found
 def pfo.G(+a: F.At, +fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post: List<&2, F.Cl>, +n: Nat) -> Type:
   {F.found.fit(Nat.is_eq(F.At.tag(a), F.Fd.tag(fd)), fd, k, p, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post), n) == F.DRes{F.Desk{List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post), n}, F.Off{}} : F.DRes}
 

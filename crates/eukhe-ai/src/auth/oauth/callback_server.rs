@@ -15,32 +15,19 @@ use crate::utils::diagnostics::Thrown;
 use crate::utils::oauth_page::{oauth_error_html, oauth_success_html};
 use crate::utils::provider_env::get_provider_env_value;
 
-/// The loopback host a browser sign-in binds and puts in `redirect_uri`:
-/// `PI_OAUTH_CALLBACK_HOST` when set, `127.0.0.1` otherwise. Read per
-/// sign-in, so a process that sets the variable observes it.
 pub(super) fn callback_host() -> String {
   get_provider_env_value("PI_OAUTH_CALLBACK_HOST", None).unwrap_or_else(|| "127.0.0.1".to_owned())
 }
 
-/// Finishes the sign-in with the received code.
 pub type CompleteFn<T> = Arc<dyn Fn(String) -> BoxFuture<'static, Result<T, Thrown>> + Send + Sync>;
 
-/// Options of [`start_oauth_callback_server`].
 pub struct OAuthCallbackServerOptions<T> {
-  /// Provider name used on the browser page, for example `OpenAI`.
   pub provider_name: String,
-  /// Address to listen on.
   pub host: String,
-  /// Port to listen on; `0` picks a free port.
   pub port: u16,
   pub path: String,
-  /// Host in `redirect_uri` when it differs from `host`, for example `localhost`.
   pub redirect_host: Option<String>,
-  /// Expected `state` parameter. `None` when the provider does not send one.
   pub state: Option<String>,
-  /// Finishes the sign-in with the received code before the browser page is
-  /// sent, so the page can show exchange failures. Pass a function returning
-  /// the code to exchange it later.
   pub complete: CompleteFn<T>,
   pub signal: Option<AbortSignal>,
   pub timeout_ms: Option<u64>,
@@ -60,17 +47,11 @@ struct Shared<T> {
   complete: CompleteFn<T>,
   flags: Mutex<Flags>,
   result: watch::Sender<Option<WaitResult<T>>>,
-  /// Stops the abort listener and the timeout timer.
   settled_token: CancellationToken,
-  /// Stops accepting connections (node `server.close()`); requests already
-  /// being handled finish.
   shutdown: CancellationToken,
   listener: ClosableListener,
 }
 
-/// A listener that [`ClosableListener::close`] closes at once, so the port
-/// is free when `close()` returns (node closes the listening handle
-/// synchronously).
 pub(crate) struct ClosableListener {
   inner: Mutex<Option<TcpListener>>,
 }
@@ -82,7 +63,6 @@ impl ClosableListener {
     }
   }
 
-  /// Accept one connection; `None` once closed.
   pub(crate) async fn accept(&self) -> Option<std::io::Result<TcpStream>> {
     std::future::poll_fn(|cx| {
       let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,7 +77,6 @@ impl ClosableListener {
     .await
   }
 
-  /// Close the listening socket.
   pub(crate) fn close(&self) {
     self
       .inner
@@ -125,7 +104,6 @@ impl<T> Shared<T> {
   }
 }
 
-/// A running callback server. Clones share the server.
 pub struct OAuthCallbackServer<T> {
   pub redirect_uri: String,
   shared: Arc<Shared<T>>,
@@ -150,13 +128,7 @@ impl<T> fmt::Debug for OAuthCallbackServer<T> {
 }
 
 impl<T: Clone + Send + Sync + 'static> OAuthCallbackServer<T> {
-  /// Resolves with the result of `complete`, or `None` after `cancel()`.
-  /// Fails when the provider redirects with an error, `complete` fails, the
-  /// signal aborts, or the timeout elapses.
-  ///
   /// # Errors
-  ///
-  /// See above.
   pub async fn wait(&self) -> Result<Option<T>, Thrown> {
     let mut receiver = self.shared.result.subscribe();
     loop {
@@ -169,7 +141,6 @@ impl<T: Clone + Send + Sync + 'static> OAuthCallbackServer<T> {
     }
   }
 
-  /// Stop waiting for the browser unless a callback is already being completed.
   pub fn cancel(&self) {
     let claimed = self.shared.flags().claimed;
     if !claimed {
@@ -177,7 +148,6 @@ impl<T: Clone + Send + Sync + 'static> OAuthCallbackServer<T> {
     }
   }
 
-  /// Fail the wait (if still pending) and stop the server.
   pub fn close(&self) {
     self
       .shared
@@ -187,12 +157,7 @@ impl<T: Clone + Send + Sync + 'static> OAuthCallbackServer<T> {
   }
 }
 
-/// Start the loopback server.
-///
 /// # Errors
-///
-/// `Login cancelled` when the signal already aborted; the bind error (an
-/// [`std::io::Error`], e.g. `AddrInUse`) when the port is taken.
 pub async fn start_oauth_callback_server<T: Clone + Send + Sync + 'static>(
   options: OAuthCallbackServerOptions<T>,
 ) -> Result<OAuthCallbackServer<T>, Thrown> {
@@ -268,12 +233,9 @@ async fn accept_loop<T: Send + Sync + 'static>(shared: Arc<Shared<T>>) {
         accepted = shared.listener.accept() => match accepted {
             None => return,
             Some(Ok(stream)) => {
-                // Like node's `server.close()`, closing only stops accepting:
-                // requests on accepted connections still complete.
                 tokio::spawn(handle_connection(stream, Arc::clone(&shared)));
             }
             Some(Err(error)) => {
-                // The node server's "error" event.
                 shared.finish(Err(Arc::new(error)));
             }
         },
@@ -281,13 +243,11 @@ async fn accept_loop<T: Send + Sync + 'static>(shared: Arc<Shared<T>>) {
   }
 }
 
-/// A parsed request line.
 pub(crate) struct HttpRequestHead {
   pub(crate) method: String,
   pub(crate) target: String,
 }
 
-/// Read one HTTP/1.1 request head; `None` when the peer closed first.
 pub(crate) async fn read_request_head(stream: &mut TcpStream) -> Option<HttpRequestHead> {
   let mut buffer = Vec::new();
   let mut chunk = [0_u8; 4096];
@@ -309,7 +269,6 @@ pub(crate) async fn read_request_head(stream: &mut TcpStream) -> Option<HttpRequ
   })
 }
 
-/// Write an HTML response and close the connection.
 pub(crate) async fn send_html(
   stream: &mut TcpStream,
   status: u16,
@@ -329,7 +288,6 @@ pub(crate) async fn send_html(
     "content-length: {}\r\nconnection: close\r\n\r\n{html}",
     html.len()
   );
-  // The browser may already have gone away; there is nobody to report to.
   if stream.write_all(response.as_bytes()).await.is_ok() {
     let _ = stream.shutdown().await;
   }
@@ -348,7 +306,6 @@ async fn send_page(stream: &mut TcpStream, status: u16, html: &str) {
   .await;
 }
 
-/// `searchParams.get(name)`.
 pub(crate) fn query_param(url: &url::Url, name: &str) -> Option<String> {
   url
     .query_pairs()
@@ -450,14 +407,12 @@ async fn handle_connection<T: Send + Sync + 'static>(
   }
 }
 
-/// Outcome of [`wait_for_callback_or_manual_input`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallbackOrManual<T> {
   Callback { value: T },
   Manual { input: String },
 }
 
-/// Aborts the manual prompt when dropped (the TS `finally`).
 struct AbortOnDrop(AbortController);
 
 impl Drop for AbortOnDrop {
@@ -466,13 +421,7 @@ impl Drop for AbortOnDrop {
   }
 }
 
-/// Wait for the browser callback, or for the user to paste the code or
-/// redirect URL when the browser cannot reach the loopback server (for
-/// example over SSH). Without a callback server only the manual prompt is used.
-///
 /// # Errors
-///
-/// The callback wait's failure, or the manual prompt's failure.
 pub async fn wait_for_callback_or_manual_input<T: Clone + Send + Sync + 'static>(
   interaction: &ProviderAuthInteraction,
   callback: Option<&OAuthCallbackServer<T>>,
@@ -501,8 +450,6 @@ pub async fn wait_for_callback_or_manual_input<T: Clone + Send + Sync + 'static>
         None
       }
     };
-    // The prompt settled the sign-in either way; the browser callback is
-    // no longer waited on (cancel is a no-op once it settled).
     if let Some(callback) = &manual_callback {
       callback.cancel();
     }

@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW job_no_silent_loss
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
 import ./base.bend as LA
 
-# the bytes kept plus dropped grow by every byte written before the end
 def pj.loss(es: List<&2, Jb.JEv>, +cap: Maybe<&2, Nat>, +k: Nat, +d: Nat) -> {Nat.add(Nat.add(k, d), Jb.produced(es)) == Nat.add(Jb.J.kept(Jb.go(es, cap, Jb.Live{k, d})), Jb.J.dropped(Jb.go(es, cap, Jb.Live{k, d}))) : Nat}:
   match es:
     case Nil{}:

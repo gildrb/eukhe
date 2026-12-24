@@ -10,9 +10,7 @@ use ort::value::{DynValue, Tensor, TensorElementType, ValueType};
 use crate::runtime::{load_tokenizer, LazyModel, Runtime};
 use crate::tokenizer::Tokenizer;
 
-/// The model graph, relative to the model directory.
 const MODEL_FILE: &str = "onnx/model_q4.onnx";
-/// The `ChatML` turn end; it ends the assistant turn like the eos id.
 const CHAT_ML_TURN_END: &str = "<|im_end|>";
 
 pub(crate) struct TextEngine {
@@ -46,16 +44,12 @@ impl Engine for TextEngine {
   }
 }
 
-/// The prompt of a chat request: the chat template with the generation
-/// prompt and the prefill (the model card's `chat_template.jinja`, minus
-/// tools and thinking).
 fn render(template: ChatTemplate, request: &ChatRequest) -> String {
   match template {
     ChatTemplate::ChatMl => {
       let mut prompt = String::from("<|startoftext|>");
       for (index, message) in request.messages.iter().enumerate() {
         let role = match message.role {
-          // The template drops an empty leading system prompt.
           ChatRole::System if index == 0 && message.content.is_empty() => continue,
           ChatRole::System => "system",
           ChatRole::User => "user",
@@ -75,46 +69,31 @@ fn render(template: ChatTemplate, request: &ChatRequest) -> String {
   }
 }
 
-/// An integer input's element type.
 #[derive(Debug, Clone, Copy)]
 enum IntKind {
   I64,
   I32,
 }
 
-/// What one graph input is fed with.
 #[derive(Debug)]
 enum Feed {
-  /// The new tokens, `[1, new]`.
   InputIds(IntKind),
-  /// Ones over the past and new tokens, `[1, past + new]`.
   AttentionMask(IntKind),
-  /// The positions of the new tokens, `[1, new]`.
   PositionIds(IntKind),
-  /// The number of cached tokens (scalar or `[1]`).
   PastLength { kind: IntKind, rank: usize },
-  /// How many final positions get logits (scalar or `[1]`): one, the
-  /// next token's (LFM2.5-350M's export has this input).
   LogitsToKeep { kind: IntKind, rank: usize },
-  /// A cache entry: zeros of this shape first, then the paired
-  /// `present…` output of the previous step.
   State(Vec<i64>),
 }
 
-/// What becomes of one graph output.
 #[derive(Debug, Clone, Copy)]
 enum Sink {
   Logits,
-  /// The next value of the state input at this index of the state list.
   State(usize),
   Unused,
 }
 
-/// How a decoder graph is fed and read, from its input and output names.
 struct Graph {
-  /// The graph inputs in session order.
   inputs: Vec<(String, Feed)>,
-  /// The graph outputs by name.
   outputs: Vec<(String, Sink)>,
 }
 
@@ -149,8 +128,6 @@ impl Graph {
           rank: dtype.tensor_shape().map_or(0, |shape| shape.len()),
         },
         _ => {
-          // `past_key_values.N.key` ↔ `present.N.key`,
-          // `past_conv.N` ↔ `present_conv.N`.
           let present = match name.strip_prefix("past_key_values.") {
             Some(rest) => format!("present.{rest}"),
             None => match name.strip_prefix("past_") {
@@ -167,8 +144,6 @@ impl Graph {
               "{MODEL_FILE}: cache input `{name}` is {dtype}, not a float32 tensor"
             )));
           };
-          // Batch 1; every other dynamic dimension is the (empty)
-          // past sequence.
           let initial = shape
             .iter()
             .enumerate()
@@ -220,7 +195,6 @@ impl Graph {
   }
 }
 
-/// A loaded text model.
 struct Model {
   session: Session,
   tokenizer: Tokenizer,
@@ -276,7 +250,6 @@ impl Model {
     })
   }
 
-  /// Greedy decoding of `prompt` (which ends with the request's prefill).
   fn generate(&mut self, prompt: &str, request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
     let inference = |message: String| WorkerFailure::Inference { message };
     let mut new: Vec<u32> = self
@@ -337,9 +310,6 @@ impl Model {
     }
   }
 
-  /// One forward pass over `new` tokens after `past` cached ones: the
-  /// greedy next token. Takes the cache from `states` and puts the
-  /// updated cache back.
   fn step(
     &mut self,
     new: &[u32],
@@ -424,28 +394,22 @@ impl Model {
   }
 }
 
-/// Why a graph input could not be fed.
 #[derive(Debug, thiserror::Error)]
 enum FeedError {
-  /// A value does not fit the input's 32-bit integer type.
   #[error("{source}")]
   Narrow {
     #[source]
     source: std::num::TryFromIntError,
   },
-  /// ONNX Runtime refused the tensor.
   #[error("{source}")]
   Tensor {
     #[source]
     source: ort::Error,
   },
-  /// The cache has no value left for a state input.
   #[error("no cache value")]
   NoCache,
 }
 
-/// An integer tensor of `kind` (the values fit: token ids, positions and
-/// lengths of a prompt).
 fn int_tensor(
   kind: IntKind,
   shape: Vec<usize>,
@@ -504,9 +468,6 @@ mod tests {
         );
   }
 
-  /// Needs `EUKHE_TINY_TEST_MODELS` (a directory with `lfm2.5-230m/` and,
-  /// optionally, `lfm2.5-350m/`, whose graph has a `num_logits_to_keep`
-  /// input) and `ORT_DYLIB_PATH`; skipped otherwise.
   #[test]
   fn lfm2_writes_a_title() {
     let Some(models) = std::env::var_os("EUKHE_TINY_TEST_MODELS") else {

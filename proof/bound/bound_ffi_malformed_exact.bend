@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_ffi_malformed_exact: a list of no call's shape reads as no call; input left over or no list refuses too
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
@@ -63,7 +61,6 @@ def mr.slice(t: List<&2, Nat>, e: {Bound.bd_cap_body_ok(t) == False{} : Bool}) -
             case +tl <> +rest:
               mr.slice4(b, l, tl, rest, e)
 
-# a list of no call's shape is no call
 def mr.req(xs: List<&2, Nat>, e: {Bound.bd_call_ok(xs) == False{} : Bool}) -> {None{} == FBd.req(xs) : Maybe<&2, FBd.Req>}:
   match xs:
     case Nil{}:

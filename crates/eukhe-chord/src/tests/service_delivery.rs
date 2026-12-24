@@ -91,7 +91,6 @@ fn sequence_of(update: &ServiceProviderUpdate) -> Option<u64> {
   }
 }
 
-/// `toMatchObject({ type: "reset", snapshot: { instances: [{ members: [{ sequence, ops }] }] } })`.
 fn assert_single_reset(update: &ServiceProviderUpdate, sequence: i64) {
   let value = update.to_json();
   assert_eq!(value["type"], json(j!("reset")));
@@ -579,7 +578,6 @@ async fn keyed_resets_retain_live_generations_and_reconcile_closed_and_reused_ke
   )?;
   namespace.ready(&bg()).await?;
   assert_eq!(observed.len(), 3);
-  // Provider snapshots are sorted by key.
   let stable = observed.get()[1].clone();
   let old = observed.get()[2].clone();
   let replacement = replicated_state(value_of(500))?;

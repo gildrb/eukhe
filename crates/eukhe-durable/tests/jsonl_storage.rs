@@ -52,8 +52,6 @@ struct Failure {
   mode: Mode,
 }
 
-/// Parks one call before it does its work: `reached` fires when the call
-/// arrives, and the call proceeds once `release` fires.
 struct Hold {
   operation: Operation,
   call: usize,
@@ -61,7 +59,6 @@ struct Hold {
   release: oneshot::Receiver<()>,
 }
 
-/// The test side of a [`Hold`].
 struct HoldHandle {
   reached: oneshot::Receiver<()>,
   release: oneshot::Sender<()>,
@@ -80,7 +77,6 @@ struct Observations {
   remove_calls: usize,
 }
 
-/// A native environment that records file mutations and injects one failure.
 struct InstrumentedEnv {
   inner: NativeExecutionEnv,
   observations: Mutex<Observations>,
@@ -94,7 +90,6 @@ fn injected(message: &str, path: &str) -> FileError {
   FileError::new(FileErrorCode::Unknown, message, Some(path.to_owned()))
 }
 
-/// Half the bytes of `content`, at least one.
 fn partial(content: &[u8]) -> &[u8] {
   &content[..std::cmp::max(1, content.len() / 2)]
 }
@@ -124,7 +119,6 @@ impl InstrumentedEnv {
     *self.observations() = Observations::default();
   }
 
-  /// Park call `call` of `operation` until the handle releases it.
   fn hold(&self, operation: Operation, call: usize) -> HoldHandle {
     let (reached_sender, reached) = oneshot::channel();
     let (release, release_receiver) = oneshot::channel();
@@ -143,8 +137,6 @@ impl InstrumentedEnv {
     self.observations().operations.clone()
   }
 
-  /// Count one call, record it, wait while it is held, and return the
-  /// failure mode when this call fails.
   async fn observe(&self, operation: Operation, label: String) -> Option<Mode> {
     let (mode, hold) = {
       let mut observations = self.observations();
@@ -469,7 +461,6 @@ fn native(directory: &str) -> NativeExecutionEnv {
   })
 }
 
-/// A fresh directory, removed on drop.
 struct TempDirectory {
   _dir: tempfile::TempDir,
   path: String,
@@ -867,7 +858,6 @@ async fn keeps_the_replayed_and_later_commits_until_the_history_is_taken() {
     (
       vec![
         history(created, vec![root]),
-        // Recovery drops the sidecar state before the terminal record.
         history(pending, Vec::new()),
         history(ended, vec![task_write(terminal_task_json(task_id))]),
         history(later, vec![next]),
@@ -909,10 +899,6 @@ async fn removes_a_complete_plus_torn_unconfirmed_multi_record_sidecar_append() 
   );
 }
 
-/// The TS case commits an entry whose data is a `bigint`, which
-/// `JSON.stringify` rejects. Rust records hold only JSON values, so the
-/// closest observable preparation failure is a batch `MemoryStorage` rejects
-/// (the same entry ID written twice).
 #[tokio::test]
 async fn serializes_the_complete_candidate_before_io_and_leaves_preparation_failures_usable() {
   let directory = temp_directory();
@@ -1023,10 +1009,6 @@ failure_cases! {
     poisons_after_after_failure_at_flush_2_and_never_writes_a_marker => failure(Operation::Flush, 2, Mode::After),
 }
 
-/// An fsync storage flushes `main.jsonl` right after every marker append,
-/// before it acknowledges the commit; that flush also authorizes the
-/// reclamation that follows it. A commit that creates a sidecar flushes the
-/// directory before its marker, and a reclaim rename flushes it afterwards.
 #[tokio::test]
 async fn orders_publication_flushes_exactly_and_flushes_main_before_acknowledging() {
   for fsync in [false, true] {
@@ -1120,8 +1102,6 @@ async fn orders_publication_flushes_exactly_and_flushes_main_before_acknowledgin
   }
 }
 
-/// The directory entry of a new sidecar is durable before a marker confirms
-/// it: a failed directory flush poisons the commit before its marker.
 #[tokio::test]
 async fn poisons_after_a_directory_flush_failure_and_never_writes_a_marker() {
   let directory = temp_directory();
@@ -1151,10 +1131,6 @@ async fn poisons_after_a_directory_flush_failure_and_never_writes_a_marker() {
   assert_eq!(current_value(&reopened, id).await, None);
 }
 
-/// A reclaim rename flushes the directory, so the next commit appending to
-/// the replaced sidecar needs no directory flush; when that flush failed the
-/// replaced entry is not yet durable, and the next commit appending to it
-/// flushes the directory before its marker.
 #[tokio::test]
 async fn flushes_the_directory_before_confirming_a_replaced_sidecar_left_unflushed() {
   let directory = temp_directory();
@@ -1221,9 +1197,6 @@ async fn flushes_the_directory_before_confirming_a_replaced_sidecar_left_unflush
   );
 }
 
-/// A commit future dropped after it appended a sidecar record poisons the
-/// storage: a later commit would reuse the sequence and ordinals of that
-/// record and leave the sidecar out of order.
 #[tokio::test]
 async fn poisons_when_a_commit_is_dropped_after_appending_a_sidecar() {
   let directory = temp_directory();
@@ -1231,7 +1204,6 @@ async fn poisons_when_a_commit_is_dropped_after_appending_a_sidecar() {
   let storage = open_instrumented(&directory.path, &env, false).await;
   create_root(&storage).await;
   let task_id = mint_task(&storage).await;
-  // Append 1 is the task sidecar, append 2 the marker.
   let HoldHandle { reached, release } = env.hold(Operation::Append, 2);
   let writes = vec![write(task_write(pending_task_json(task_id, "dropped")))];
   match futures::future::select(storage.commit(&writes, cx()), reached).await {
@@ -1283,8 +1255,6 @@ async fn poisons_when_a_commit_is_dropped_after_appending_a_sidecar() {
   );
 }
 
-/// Commits issued concurrently through the `Storage` trait publish one after
-/// another, each at its own sequence.
 #[tokio::test]
 async fn serializes_concurrent_commits_into_distinct_sequences() {
   let directory = temp_directory();
@@ -1410,9 +1380,6 @@ failure_cases! {
     recovers_document_retirement_reclamation_across_remove_after => Mode::After,
 }
 
-/// A main flush that fails after the marker append poisons the storage and
-/// leaves the commit unacknowledged; the appended marker authorizes no
-/// reclamation until an open flushes it.
 async fn poisons_after_main_flush_failure_and_defers_reclamation(mode: Mode) {
   let directory = temp_directory();
   let env = InstrumentedEnv::new(&directory.path);
@@ -1454,8 +1421,6 @@ async fn poisons_after_main_flush_failure_and_defers_reclamation(mode: Mode) {
     current_value(&deferred, id).await,
     Some(json!({ "count": 2 }))
   );
-  // An fsync open first makes the storage directory's own entry durable
-  // (a flush of its parent), then the replay flushes the marker it found.
   let parent = std::path::Path::new(&directory.path)
     .parent()
     .and_then(|parent| parent.file_name())

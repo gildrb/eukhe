@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW attack_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

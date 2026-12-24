@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW flag_monotone
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../laws/autoresearch/model.bend as Autoresearch

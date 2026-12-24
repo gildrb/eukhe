@@ -6,9 +6,6 @@ use eukhe_ai::types::ProviderStreamOptions;
 use eukhe_types::pi_ai::{CacheRetention, Model};
 use serde_json::{json, Value};
 
-// --- Anthropic-compatible session affinity and tool compat ---
-
-/// TS `FIREWORKS_ANTHROPIC_COMPAT`.
 fn fireworks_anthropic_compat() -> Value {
   json!({
       "allowEmptySignature": true,
@@ -67,7 +64,6 @@ fn create_open_router_model() -> Model {
   serde_json::from_value(create_open_router_model_json()).expect("model")
 }
 
-/// TS `createContext()` with the `lookup` tool.
 fn create_context() -> Value {
   json!({
       "messages": [{ "role": "user", "content": "Use the tool", "timestamp": 1 }],
@@ -83,7 +79,6 @@ fn create_context() -> Value {
   })
 }
 
-/// TS `captureAnthropicRequest`.
 async fn capture_anthropic_request(
   model: &Model,
   context_json: &Value,
@@ -105,7 +100,6 @@ async fn capture_anthropic_request(
     .expect("Anthropic request was not captured")
 }
 
-/// TS `getTools`.
 fn get_tools(body: &Value) -> &Vec<Value> {
   body["tools"]
     .as_array()
@@ -154,7 +148,6 @@ async fn omits_x_session_affinity_header_when_cache_retention_is_none() {
   assert_eq!(request.header("x-session-affinity"), None);
 }
 
-// Regression test for https://github.com/earendil-works/pi/issues/9102
 #[tokio::test]
 async fn sends_only_x_session_id_for_openrouter_models() {
   let request = capture_anthropic_request(

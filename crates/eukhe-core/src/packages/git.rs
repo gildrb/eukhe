@@ -7,13 +7,7 @@ use super::process::{run_command, run_command_capture};
 use super::source::{GitSource, SourceScope};
 use super::NETWORK_TIMEOUT_MS;
 
-/// Where git packages install for a scope.
-///
 /// # Errors
-///
-/// Fails when the joined host/path does not stay strictly below the scope's
-/// install root (parse-time validation should make that unreachable; this
-/// guards every install, update, and removal that acts on the path).
 pub fn git_install_path(
   source: &GitSource,
   scope: SourceScope,
@@ -43,7 +37,6 @@ pub fn git_install_path(
   Ok(path)
 }
 
-/// Git install root (used for the `.gitignore` write); `None` for temporary.
 pub fn git_install_root(scope: SourceScope, cwd: &Path, agent_dir: &Path) -> Option<PathBuf> {
   match scope {
     SourceScope::Temporary => None,
@@ -52,7 +45,6 @@ pub fn git_install_root(scope: SourceScope, cwd: &Path, agent_dir: &Path) -> Opt
   }
 }
 
-/// Clone the package repo and install its npm dependencies when present.
 pub fn install_git(
   source: &GitSource,
   scope: SourceScope,
@@ -71,8 +63,6 @@ pub fn install_git(
     std::fs::create_dir_all(parent)?;
   }
 
-  // `--` keeps the URL and target positional; the parser already rejects
-  // option-like clone URLs and refs.
   run_command(
     "git",
     &[
@@ -84,8 +74,6 @@ pub fn install_git(
     None,
   )?;
   if let Some(git_ref) = source.r#ref.as_deref() {
-    // A trailing `--` makes git read the ref as a branch/commit, never a
-    // pathspec; branch names still DWIM to their `origin/` tracking ref.
     run_command("git", &["checkout", git_ref, "--"], Some(&target_dir))?;
   }
   install_dependencies(&target_dir, npm_command)
@@ -103,8 +91,6 @@ fn install_dependencies(target_dir: &Path, npm_command: Option<&[String]>) -> Re
   Ok(())
 }
 
-/// The upstream target a git package updates against: the tracking branch
-/// when one exists, otherwise the remote HEAD after refreshing it.
 struct GitUpdateTarget {
   git_ref: &'static str,
   refspec: String,
@@ -133,7 +119,6 @@ fn get_local_git_update_target(installed_path: &Path) -> GitUpdateTarget {
     };
   }
 
-  // No usable upstream branch: re-detect the remote HEAD and fetch it.
   let _ = run_command(
     "git",
     &["remote", "set-head", "origin", "-a"],
@@ -160,8 +145,6 @@ fn get_local_git_update_target(installed_path: &Path) -> GitUpdateTarget {
   }
 }
 
-/// Update an installed git package: fetch the upstream target, hard-reset to
-/// it when moved, prune untracked files, and reinstall dependencies.
 pub fn update_git(
   source: &GitSource,
   scope: SourceScope,
@@ -206,14 +189,11 @@ pub fn update_git(
     &["reset", "--hard", target.git_ref],
     Some(&target_dir),
   )?;
-  // Package checkouts must be pristine after an update.
   run_command("git", &["clean", "-fdx"], Some(&target_dir))?;
 
   install_dependencies(&target_dir, npm_command)
 }
 
-/// Remove an installed git package and prune now-empty parent directories up
-/// to the install root.
 pub fn remove_git(
   source: &GitSource,
   scope: SourceScope,

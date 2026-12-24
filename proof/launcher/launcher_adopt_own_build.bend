@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW launcher_adopt_own_build
-#
-# Nat.is_eq(n, n) is True (induction on n), so adoption picks Adopt.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

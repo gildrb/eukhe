@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW scan_start_bad_mark
-#
-# PROOF: a bad order field refuses whatever is asked: computes.
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc

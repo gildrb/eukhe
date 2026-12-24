@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_named_word_menu_any
-#
-# PROOF of LAW command_named_word_menu_any: the named entry's path is
-# declared (nm_named_decl), so it has a first entry e1, which its
-# canonical last name names (nm_canon_hit); both lines walk onto that path
-# (with e and with e1) before the text (nm_menu_line), and a menu never
-# reads the entry of the path it walks from (nm_menu_after_any).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

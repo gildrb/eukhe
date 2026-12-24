@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_tok_get_one: the key test decides the pick
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

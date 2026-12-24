@@ -1,11 +1,3 @@
-# eukhe: lemmas of the entry proofs of area rebase (bend/ffi_rebase.bend):
-# a spelled request reads back (fe.req_rt) and its flat edits read back
-# (fe.unflat, from fe.split and the length bound fe.len_flat); the reply is
-# the rule's answer within the bound, spelled (fe.reply; the entry's work
-# bound, taken unit by unit, is the laws' product bound: fe.within); an answer that opens with 'E' is the
-# one error form (fe.refuse); a decoded request was spelled (fx.*: the
-# list decoders' exactness, fe.split_exact, fe.unflat_exact).
-
 import Base
 import ../../../bend/rebase.bend as R
 import ../../../bend/ffi_rebase.bend as FR
@@ -19,9 +11,6 @@ import ../../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../../glob/base/entry.bend as LGlobEntry
 import ../base.bend as LR
 import ../../rlm_query/base/nat.bend as LRq
-
-# Flat edits
-# ----------
 
 def fe.flat(es: List<&2, R.Edit>) -> {FR.flat(es) == Rebase.rb_flat(es) : List<&2, Nat>}:
   match es:
@@ -52,7 +41,6 @@ def fe.le_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, 
     case 1n+p 1n+q 1n+r:
       fe.le_trans(p, q, r, ab, bc)
 
-# a list after ls is no shorter than it
 def fe.len_app(ls: List<&2, Nat>, +y: List<&2, Nat>) -> {Nat.is_le(List.length(&2, Nat, y), List.length(&2, Nat, List.append(&2, Nat, ls, y))) == True{} : Bool}:
   match ls:
     case Nil{}:
@@ -60,7 +48,6 @@ def fe.len_app(ls: List<&2, Nat>, +y: List<&2, Nat>) -> {Nat.is_le(List.length(&
     case Con{x, +t}:
       fe.le_succ_r(List.length(&2, Nat, y), List.length(&2, Nat, List.append(&2, Nat, t, y)), fe.len_app(t, y))
 
-# the flat edits are at least as many numbers as edits
 def fe.len_flat(es: List<&2, R.Edit>) -> {Nat.is_le(List.length(&2, R.Edit, es), List.length(&2, Nat, Rebase.rb_flat(es))) == True{} : Bool}:
   match es:
     case Nil{}:
@@ -71,7 +58,6 @@ def fe.len_flat(es: List<&2, R.Edit>) -> {Nat.is_le(List.length(&2, R.Edit, es),
           +ab = fe.le_trans(List.length(&2, R.Edit, rest), List.length(&2, Nat, Rebase.rb_flat(rest)), List.length(&2, Nat, List.append(&2, Nat, ls, Rebase.rb_flat(rest))), fe.len_flat(rest), fe.len_app(ls, Rebase.rb_flat(rest)))
           fe.le_succ_r(List.length(&2, R.Edit, rest), 1n+List.length(&2, Nat, List.append(&2, Nat, ls, Rebase.rb_flat(rest))), fe.le_succ_r(List.length(&2, R.Edit, rest), List.length(&2, Nat, List.append(&2, Nat, ls, Rebase.rb_flat(rest))), ab))
 
-# the first |ls| ids of ls ++ y are ls
 def fe.split(ls: List<&2, Nat>, +y: List<&2, Nat>) -> {FR.split(List.length(&2, Nat, ls), List.append(&2, Nat, ls, y)) == Some{FR.Cut{ls, y}} : Maybe<&2, FR.Cut>}:
   match ls:
     case Nil{}:
@@ -80,7 +66,6 @@ def fe.split(ls: List<&2, Nat>, +y: List<&2, Nat>) -> {FR.split(List.length(&2, 
       %Equal.sym(Maybe<&2, FR.Cut>, FR.split(List.length(&2, Nat, t), List.append(&2, Nat, t, y)), Some{FR.Cut{t, y}}, fe.split(t, y)) : {FR.split.cons(x, _) == Some{FR.Cut{x <> t, y}} : Maybe<&2, FR.Cut>}
       {==}
 
-# the flat edits read back with fuel for as many edits
 def fe.unflat(es: List<&2, R.Edit>, f: Nat, le: {Nat.is_le(List.length(&2, R.Edit, es), f) == True{} : Bool}) -> {FR.unflat(f, Rebase.rb_flat(es)) == Some{es} : Maybe<&2, List<&2, R.Edit>>}:
   match es:
     case Nil{}:
@@ -100,10 +85,6 @@ def fe.unflat(es: List<&2, R.Edit>, f: Nat, le: {Nat.is_le(List.length(&2, R.Edi
               %Equal.sym(Maybe<&2, List<&2, R.Edit>>, FR.unflat(p, Rebase.rb_flat(rest)), Some{rest}, fe.unflat(rest, p, le)) : {FR.unflat.cons(R.Edit{s, t, ls}, _) == Some{R.Edit{s, t, ls} <> rest} : Maybe<&2, List<&2, R.Edit>>}
               {==}
 
-# Requests and replies
-# --------------------
-
-# a request that fits reads back whole
 def fe.req_rt(+b: List<&2, Nat>, +h: List<&2, Nat>, +es: List<&2, R.Edit>, +rest: String, fit: {Rebase.rb_fit(b, h, es) == True{} : Bool}) -> {FR.get_req(Rebase.rb_w_req(b, h, es, rest)) == Wr.Got{FR.Req{b, h, Rebase.rb_flat(es)}, rest} : Wr.Dec<FR.Req>}:
   +fx = Rebase.rb_flat(es)
   +fit0 = fit
@@ -131,7 +112,6 @@ def fe.why(w: R.Why) -> {FR.put_why(w, "") == Rebase.rb_w_why(w) : String}:
     case R.TooLarge{}:
       {==}
 
-# an outcome is spelled as the laws spell it
 def fe.out(o: R.Outcome) -> {FR.put_outcome(o) == Rebase.rb_w_reply(o) : String}:
   match o:
     case R.Rebased{+fs}:
@@ -155,7 +135,6 @@ def fe.within_at(c: Bool, +n: Nat, +m: Nat, +p: Nat, ec: {Nat.is_le(n, m) == c :
     case False{}:
       LRq.rq.le_past(n, m, Nat.mul(p, n), ec)
 
-# the entry's work bound, taken unit by unit, is the product's
 def fe.within(a: Nat, +n: Nat, +m: Nat) -> {Nat.is_le(Nat.mul(a, n), m) == FR.within(a, n, m) : Bool}:
   match a:
     case 0n:
@@ -163,7 +142,6 @@ def fe.within(a: Nat, +n: Nat, +m: Nat) -> {Nat.is_le(Nat.mul(a, n), m) == FR.wi
     case 1n++p:
       fe.within_at(Nat.is_le(n, m), n, m, p, {==}, fe.within(p, n, Nat.sub(m, n)))
 
-# the answer to spelled edits is the rule's within the bound, spelled
 def fe.reply(+b: List<&2, Nat>, +h: List<&2, Nat>, +es: List<&2, R.Edit>) -> {FR.answer(FR.Req{b, h, Rebase.rb_flat(es)}) == Rebase.rb_w_reply(Rebase.rb_answer(b, h, es)) : String}:
   +fx = Rebase.rb_flat(es)
   +la = List.length(&2, R.Edit, es)
@@ -171,9 +149,6 @@ def fe.reply(+b: List<&2, Nat>, +h: List<&2, Nat>, +es: List<&2, R.Edit>) -> {FR
   %Equal.sym(Maybe<&2, List<&2, R.Edit>>, FR.unflat(List.length(&2, Nat, fx), fx), Some{es}, fe.unflat(es, List.length(&2, Nat, fx), fe.len_flat(es))) : {FR.answer.of(_, b, h) == Rebase.rb_w_reply(Rebase.rb_answer(b, h, es)) : String}
   %fe.within(la, ln, Rebase.rb_work_max()) : {FR.put_outcome(FR.bounded.at(_, b, h, es)) == Rebase.rb_w_reply(Rebase.rb_answer(b, h, es)) : String}
   fe.bound(Nat.is_le(Nat.mul(la, ln), Rebase.rb_work_max()), b, h, es)
-
-# Errors
-# ------
 
 def fe.out_ok(o: R.Outcome) -> {LawsBase.wire_opens_err(FR.put_outcome(o)) == False{} : Bool}:
   match o:
@@ -189,7 +164,6 @@ def fe.of_refuse(m: Maybe<&2, List<&2, R.Edit>>, +b: List<&2, Nat>, +h: List<&2,
     case Some{+es}:
       LR.rb.absurd({FR.put_outcome(FR.bounded(b, h, es)) == Wr.err("rebase: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FR.put_outcome(FR.bounded(b, h, es))), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FR.put_outcome(FR.bounded(b, h, es))), True{}, bad), fe.out_ok(FR.bounded(b, h, es))))
 
-# an answer that opens with 'E' is the one error form
 def fe.refuse(x: Wr.Dec<FR.Req>, bad: {LawsBase.wire_opens_err(FR.ffi.got(x)) == True{} : Bool}) -> {FR.ffi.got(x) == Wr.err("rebase: malformed request") : String}:
   match x:
     case Wr.Got{q, rest}:
@@ -203,9 +177,6 @@ def fe.refuse(x: Wr.Dec<FR.Req>, bad: {LawsBase.wire_opens_err(FR.ffi.got(x)) ==
     case Wr.Bad{}:
       {==}
 
-# Decoded requests were spelled
-# -----------------------------
-
 def fe.MB(m: Maybe<&2, List<&2, R.Edit>>, G: Type) -> Type:
   match m:
     case None{}:
@@ -213,7 +184,6 @@ def fe.MB(m: Maybe<&2, List<&2, R.Edit>>, G: Type) -> Type:
     case Some{x}:
       G
 
-# None is not Some
 def fe.none_some(-A: Type, -x: List<&2, R.Edit>, e: {None{} == Some{x} : Maybe<&2, List<&2, R.Edit>>}) -> A:
   %e : fe.MB(_, A)
   Unit{}
@@ -278,7 +248,6 @@ def fe.se.cons(+x: Nat, -p: Nat, -t: List<&2, Nat>, m: Maybe<&2, FR.Cut>, em: {F
           +er = Equal.cong(Maybe<&2, FR.Cut>, List<&2, Nat>, fe.cut_r, Some{FR.Cut{x <> l2, r2}}, Some{FR.Cut{ls, rest}}, e0)
           fe.se.fin(x, p, t, l2, r2, ls, rest, el, er, ih(l2, r2, em))
 
-# a split read ls then rest from what it was given
 def fe.split_exact(n: Nat, xs: List<&2, Nat>, +ls: List<&2, Nat>, +rest: List<&2, Nat>, e: {FR.split(n, xs) == Some{FR.Cut{ls, rest}} : Maybe<&2, FR.Cut>}) -> {xs == List.append(&2, Nat, ls, rest) : List<&2, Nat>} & {n == List.length(&2, Nat, ls) : Nat}:
   match n xs:
     case 0n Nil{}:
@@ -324,7 +293,6 @@ def fe.ue.at(+s: Nat, +t: Nat, +n: Nat, +r3: List<&2, Nat>, +p: Nat, m: Maybe<&2
         case FR.Cut{+ls, +rest}:
           fe.ue.cons(s, t, n, r3, ls, rest, p, FR.unflat(p, rest), {==}, es, e, fe.split_exact(n, r3, ls, rest, em), ih)
 
-# flat edits read back were spelled from them
 def fe.unflat_exact(f: Nat, xs: List<&2, Nat>, +es: List<&2, R.Edit>, e: {FR.unflat(f, xs) == Some{es} : Maybe<&2, List<&2, R.Edit>>}) -> {xs == Rebase.rb_flat(es) : List<&2, Nat>}:
   match f xs:
     case 0n Nil{}:
@@ -400,7 +368,6 @@ def fx.head(-s: String, +b: List<&2, Nat>, +s1: String,
     case Wr.Bad{}:
       LR.rb.absurd(fx.T(s), ok)
 
-# an answered input is a spelled request that fits
 def fx.base(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == d : Wr.Dec<List<&2, Nat>>}, ok: {LawsBase.wire_opens_err(FR.ffi.got(FR.get_req.base(d))) == False{} : Bool}) -> fx.T(s):
   match d:
     case Wr.Got{+b, +s1}:

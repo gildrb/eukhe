@@ -35,10 +35,6 @@ async fn jsonl_owned(directory: PathBuf, fsync: bool) -> Arc<dyn Storage> {
 
 type Opener = Arc<dyn Fn() -> BoxFuture<'static, Arc<dyn Storage>> + Send + Sync>;
 
-/// Delegates to a backend that is closed and reopened after every commit, so
-/// every read after a commit observes recovered state. Minted IDs are not
-/// persisted until committed, so it keeps minting past IDs it already handed
-/// out.
 struct ReopeningStorage {
   open: Opener,
   current: Mutex<Arc<dyn Storage>>,

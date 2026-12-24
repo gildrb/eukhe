@@ -9,7 +9,7 @@
   try {
     theme = localStorage.getItem('theme');
   } catch {
-    // Storage blocked: follow the OS.
+  // Storage blocked: follow the OS.
   }
   const forced = theme === 'dark' || theme === 'light' ? theme : null;
   root.style.colorScheme = forced || 'light dark';

@@ -30,7 +30,6 @@ pub use tiers::{service_tiers, supports_service_tier};
 #[cfg(test)]
 mod tests;
 
-/// The layer of a rule. A higher layer wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layer {
@@ -40,7 +39,6 @@ pub enum Layer {
 }
 
 impl Layer {
-  /// The layer's name and its representation in the compiled core.
   const fn definition(self) -> (&'static str, compiled::Layer) {
     match self {
       Self::Family => ("family", compiled::Layer::Family),
@@ -56,164 +54,57 @@ impl fmt::Display for Layer {
   }
 }
 
-/// A setting a rule can give. Each directive takes one [`ValueKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Directive {
-  /// openai-completions: the host accepts the `store` field.
   Store,
-  /// openai-completions: the host accepts the `developer` role.
   DeveloperRole,
-  /// openai-completions: model id prefixes that accept the `developer`
-  /// role on this host even when `developer_role` is false.
   DeveloperRolePrefixes,
-  /// openai-completions: the host accepts `reasoning_effort`.
   ReasoningEffort,
-  /// openai-completions: the field that carries the output cap.
   MaxTokensField,
-  /// openai-completions: assistant messages need `reasoning_content`.
   ReasoningContentOnAssistant,
-  /// openai-completions: the reasoning request format.
   ThinkingFormat,
-  /// openai-completions: model id prefixes that take Anthropic-style
-  /// `cache_control` marks on this host.
   AnthropicCacheControlPrefixes,
-  /// The host takes session-affinity headers.
   SessionAffinityHeaders,
-  /// The session-affinity header format.
   SessionAffinityFormat,
-  /// The host accepts long (1h) prompt-cache retention.
   LongCacheRetention,
-  /// The host accepts strict JSON-schema tools.
   StrictTools,
-  /// The most tools one request may send with strict schemas.
   StrictCap,
-  /// Google: the model enforces required parameters in the `VALIDATED`
-  /// function-calling mode (Gemini 3 and later).
   GoogleValidatedTools,
-  /// openai-completions: the model renders the Qwen chat template.
   QwenChatTemplate,
-  /// The model takes adaptive thinking (`thinking.type: adaptive` with an
-  /// effort), on Bedrock and on Anthropic Messages. An explicit
-  /// `compat.forceAdaptiveThinking` of the model wins over it.
   AdaptiveThinking,
-  /// Bedrock: the adaptive model takes `thinking.block_binding`.
   ThinkingBlockBinding,
-  /// Anthropic Messages: adaptive thinking takes `thinking.display`
-  /// (Claude 4.7 and later; Claude 4.6 and other adaptive models reject
-  /// it). No rule: it does not. Budget thinking always takes it.
   ThinkingDisplay,
-  /// Anthropic Messages: budget thinking (`thinking.type: enabled`) also
-  /// carries the level as `output_config.effort` (Claude Opus 4.5, GLM
-  /// 5.2 and later). No rule: it does not.
   BudgetEffort,
-  /// Anthropic Messages: thinking off is `thinking.type: between_tools`,
-  /// the model's lowest setting (Claude Sonnet 5.5 rejects `disabled`).
-  /// No rule: it is not.
   BetweenToolsThinking,
-  /// Anthropic Messages and Bedrock: thinking off is an explicit
-  /// `thinking.type: disabled` even on an adaptive model (Claude Haiku
-  /// 5.5; the `opencode-go` host turns it off, so Haiku 5.5 there takes
-  /// the adaptive form). No rule: an adaptive model's thinking off omits
-  /// `thinking` and pins the lowest effort.
   DisabledThinking,
-  /// Bedrock: the model takes `cachePoint` blocks (prompt caching).
   PromptCaching,
-  /// `OpenAI` Responses: the model takes the explicit prompt-cache controls
-  /// (`prompt_cache_breakpoint: {"mode": "explicit"}` on `input_text`
-  /// items and `reasoning.context: "all_turns"`).
   ExplicitCacheBreakpoints,
-  /// Google: the model takes the discrete `thinkingLevel` control (true)
-  /// or the token `thinkingBudget` control (false).
   GoogleThinkingLevel,
-  /// Google: the thinking budget of each level. `minimal` is the smallest
-  /// budget the model accepts and `high` the largest.
   ThinkingBudgets,
-  /// The host supports a native forced tool choice.
   ToolChoiceNative,
-  /// Forcing a tool choice costs no prompt-cache invalidation.
   ToolChoiceFree,
-  /// openai-completions: the server streams prompt-processing progress
-  /// (`prompt_progress` chunks) when the request sets `return_progress`
-  /// (llama.cpp `llama-server`). A server feature, not a wire setting: a
-  /// host of scope `capabilities` may set it, and a capability lookup
-  /// reads it.
   PromptProgress,
-  /// The thinking ladder of a model: the levels
-  /// it offers and their wire values, as a `thinkingLevelMap` (a level
-  /// with a string is offered with that wire value, a `null` level is
-  /// absent, a missing level keeps the default rule). A model's explicit
-  /// `thinkingLevelMap` wins over it (`models::thinking_level_map`).
   ThinkingLadder,
-  /// Google: `functionCall` and `functionResponse` parts carry the
-  /// tool-call `id`, and tool-call ids are sanitized (Gemini 3 and later,
-  /// Claude and gpt-oss behind a Google API). No rule: no ids.
   GoogleToolCallIds,
-  /// Google: a tool result's images go inside `functionResponse.parts`
-  /// (false: a separate user image turn, Gemini before 3). No rule:
-  /// inside.
   GoogleMultimodalFunctionResponse,
-  /// Bedrock: the request shape of the model's reasoning fields
-  /// (`claude`, `gpt`: a nested `reasoning.effort`); no rule:
-  /// Anthropic's thinking block (budget thinking).
   BedrockReasoning,
-  /// openai-completions: the longest tool-call id the host accepts, in
-  /// UTF-16 units (a longer id is cut to it). No rule: no limit.
   ToolCallIdLimit,
-  /// `OpenAI` Responses (and its Azure and Codex dialects): the host keeps
-  /// compound `call|item` tool-call ids. No rule: ids are normalized.
   CompoundToolCallIds,
-  /// `OpenAI` Responses: the host takes the `service_tier` field. No
-  /// rule: it does.
   ServiceTierField,
-  /// `OpenAI` Responses: a reasoning model with no effort set gets the
-  /// explicit off (`reasoning.effort: none`). No rule: it does.
   ReasoningOffField,
-  /// `OpenAI` Responses: a reasoning model's request asks for the
-  /// encrypted reasoning (`include: ["reasoning.encrypted_content"]`)
-  /// whatever the caller's settings. No rule: it does not.
   EncryptedReasoning,
-  /// openai-completions: the host streams and replays reasoning under the
-  /// `reasoning` field but signs it `reasoning_content`. No rule: the
-  /// field is its own signature.
   ReasoningContentSignature,
-  /// The provider ends a model's output at the context window itself (the
-  /// Claude API's `model_context_window_exceeded` stop, Claude 4.5 and
-  /// later) instead of refusing a prompt plus output cap past the window,
-  /// so the output cap is never shrunk to fit the window. No rule: it
-  /// does not.
   StopsOutputAtWindow,
-  /// `OpenAI` Responses: the host accepts `reasoning.summary` (`api.x.ai`
-  /// rejects it). No rule: it
-  /// does.
   ReasoningSummary,
-  /// `OpenAI` Responses (and its Azure and Codex dialects): thinking off
-  /// sends `reasoning.effort: "none"` (the `none-effort` disable mode, the
-  /// GPT-5.6 generation on `OpenAI`). No rule: off sends the lowest effort
-  /// the model offers (`lowest-effort`).
   ReasoningOffNone,
-  /// A request without a caller's cap carries the model's max as its
-  /// output cap. `false`: the host leaves that default out, so each of
-  /// its upstreams applies its own max; a caller's cap is still sent. No
-  /// rule: it does.
   DefaultOutputCap,
-  /// Model id prefixes that carry the default output cap on this host
-  /// even when `default_output_cap` is false (Kimi derives its rate
-  /// limits from the cap).
   DefaultOutputCapPrefixes,
-  /// `OpenAI`-family wire APIs: the host takes an output cap up to the
-  /// model's max. `false`: at most 64000. No rule: a local backend does,
-  /// any other host does not.
   ClampOutputToModelMax,
-  /// Model id prefixes whose output cap goes up to the model's max on
-  /// this host even when `clamp_output_to_model_max` is false.
   ClampOutputToModelMaxPrefixes,
-  /// The endpoint dialect that serves a provider capability
-  /// ([`Capability`]), or `false`: the host or model does not have it.
   Endpoint(Capability),
 }
 
 impl Directive {
-  /// Every directive, in declaration order.
   pub const ALL: &'static [Self] = &[
     Self::Store,
     Self::DeveloperRole,
@@ -270,13 +161,11 @@ impl Directive {
     Self::Endpoint(Capability::Compact),
   ];
 
-  /// The name rules use.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     self.definition().0
   }
 
-  /// The type of the directive's value.
   #[must_use]
   pub const fn kind(self) -> ValueKind {
     self.definition().1
@@ -335,8 +224,6 @@ impl Directive {
     }
   }
 
-  /// The directive's id in the compiled core: its index in [`Self::ALL`]
-  /// (the core's known directives are `0 .. ALL.len()`).
   fn id(self) -> u64 {
     Self::ALL
       .iter()
@@ -345,13 +232,11 @@ impl Directive {
       .unwrap_or(u64::MAX)
   }
 
-  /// The directive named `name`.
   #[must_use]
   pub fn parse(name: &str) -> Option<Self> {
     Self::named(name).map(|(_, directive)| directive)
   }
 
-  /// Keep the core id found while resolving the directive's name.
   fn named(name: &str) -> Option<(usize, Self)> {
     Self::ALL
       .iter()
@@ -360,8 +245,6 @@ impl Directive {
       .find(|(_, directive)| directive.as_str() == name)
   }
 
-  /// The capability this directive gives the endpoint of; `None` for a
-  /// wire directive.
   #[must_use]
   pub const fn capability(self) -> Option<Capability> {
     let Self::Endpoint(capability) = self else {
@@ -371,36 +254,21 @@ impl Directive {
   }
 }
 
-/// The type of a directive's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueKind {
-  /// A JSON boolean.
   Bool,
-  /// A JSON non-negative integer.
   Count,
-  /// A JSON array of strings.
   Prefixes,
-  /// A `MaxTokensField` wire string.
   MaxTokensField,
-  /// A `ThinkingFormat` wire string.
   ThinkingFormat,
-  /// A `SessionAffinityFormat` wire string.
   SessionAffinityFormat,
-  /// A `thinkingLevelMap`: an object from level names to a wire string
-  /// or `null`.
   ThinkingLadder,
-  /// A `thinkingBudgets` object with all four levels set, each level at
-  /// least the one before it (`minimal` ≤ `low` ≤ `medium` ≤ `high`).
   ThinkingBudgets,
-  /// A Bedrock reasoning shape: `claude` or `gpt`.
   BedrockReasoning,
-  /// A [`Dialect`] wire string that implements the capability, or `false`.
   Endpoint(Capability),
 }
 
 impl ValueKind {
-  /// Parse a wire-string directive: the JSON value must be a string the
-  /// directive's enum accepts.
   fn parse_wire<T>(
     raw: &JsonValue,
     parse: fn(&str) -> Option<T>,
@@ -409,7 +277,6 @@ impl ValueKind {
     parse(raw.as_str()?).map(wrap)
   }
 
-  /// `raw` as a value of this kind.
   #[must_use]
   pub fn parse(self, raw: &JsonValue) -> Option<Value> {
     match self {
@@ -452,28 +319,20 @@ impl ValueKind {
   }
 }
 
-/// A directive's value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
   Bool(bool),
   Count(u32),
-  /// A Bedrock reasoning shape ([`Directive::BedrockReasoning`]).
   BedrockReasoning(model_facts::Shape),
   Prefixes(Vec<String>),
   MaxTokensField(MaxTokensField),
   ThinkingFormat(ThinkingFormat),
   SessionAffinityFormat(SessionAffinityFormat),
-  /// A thinking ladder ([`Directive::ThinkingLadder`]).
   ThinkingLadder(ThinkingLevelMap),
-  /// Thinking budgets ([`Directive::ThinkingBudgets`]).
   ThinkingBudgets(LevelBudgets),
-  /// The dialect of a capability endpoint; `None`: unsupported.
   Endpoint(Option<Dialect>),
 }
 
-/// The token budgets of the four budget levels (`xhigh` and `max` take
-/// `high`). A rule's budgets are ordered: each level is at least the one
-/// before it, so `minimal` is the smallest budget and `high` the largest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LevelBudgets {
@@ -483,16 +342,12 @@ pub struct LevelBudgets {
   pub high: u64,
 }
 
-/// The answer of a lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer<'a> {
-  /// The value of the highest rule that applies.
   Known(&'a Value),
-  /// No rule applies.
   Unknown,
 }
 
-/// One rule before compilation: one directive of one rulebook entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawRule {
   pub layer: Layer,
@@ -501,7 +356,6 @@ pub struct RawRule {
   pub value: JsonValue,
 }
 
-/// Why a rulebook does not compile.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum QuirksError {
   #[error("the {layer} rule for `{target}` sets the unknown directive `{directive}`")]
@@ -560,29 +414,20 @@ pub enum QuirksError {
   FamilyOverlap(#[from] FamilyOverlap),
 }
 
-/// What a host lookup is for ([`Rulebook::query`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lookup {
-  /// The wire settings of a request: hosts of scope `capabilities` do not
-  /// apply.
   Wire,
-  /// The capability endpoints of a provider: every host applies.
   Capabilities,
 }
 
-/// Which lookups a host serves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum HostScope {
-  /// Wire and capability lookups.
   #[default]
   All,
-  /// Capability lookups only: the host never changes a request's wire
-  /// settings, and its rules may set only capability directives.
   Capabilities,
 }
 
-/// Two families that match one model ([`Rulebook::query`]).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("model `{model}` matches two families: `{first}` and `{second}`")]
 pub struct FamilyOverlap {
@@ -591,20 +436,13 @@ pub struct FamilyOverlap {
   pub second: String,
 }
 
-/// Compiled rules: the compiled core keeps them (`bend/ffi_quirks.bend`)
-/// and answers each lookup; Rust keeps the ids it gave the targets and the
-/// values.
 #[derive(Debug)]
 pub struct Rules {
   book: Mutex<compiled::Book>,
-  /// Per layer, the id of each target (from 1: 0 is no target).
   targets: [HashMap<String, u64>; 3],
-  /// The value of each value id.
   values: Vec<Value>,
 }
 
-/// The value id of `value` in `values`, added when it is new: equal values
-/// share an id, so the core sees two rules of one value as one value.
 fn value_id(values: &mut Vec<Value>, value: Value) -> u64 {
   let index = values
     .iter()
@@ -616,29 +454,16 @@ fn value_id(values: &mut Vec<Value>, value: Value) -> u64 {
   u64::try_from(index).unwrap_or(u64::MAX)
 }
 
-/// The value a parse pass built, or the errors that failed it: `Ok(value)`
-/// when `errors` is empty, `Err(errors)` otherwise. A pass builds what it
-/// can and reports what failed; this is the one place that turns the pair
-/// into a `Result`.
 fn ok_or_errors<T>(value: Option<T>, errors: Vec<QuirksError>) -> Result<T, Vec<QuirksError>> {
   value.filter(|_| errors.is_empty()).ok_or(errors)
 }
 
-/// Compile `rules` in the compiled core: every directive known, every value
-/// of its directive's type (parsed here), and no two rules of one layer,
-/// target and directive with different values. The result does not depend
-/// on the order of `rules`.
-///
 /// # Errors
-///
-/// Every rule that breaks one of those, in rule order: a clash names the
-/// rule and the first later rule it clashes with.
 pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
   let mut targets: [HashMap<String, u64>; 3] = Default::default();
   let mut unknown: HashMap<&str, u64> = HashMap::new();
   let mut values = Vec::new();
   let mut facts = Vec::with_capacity(rules.len());
-  // The index in `rules` of each rule of `facts`.
   let mut sources = Vec::with_capacity(rules.len());
   let mut errors: Vec<(usize, QuirksError)> = Vec::new();
   let known_count = Directive::ALL.len() as u64;
@@ -660,7 +485,6 @@ pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
       };
       (id as u64, value_id(&mut values, value))
     } else {
-      // A name past the known directives: the core rejects it.
       let next = known_count + unknown.len() as u64;
       (*unknown.entry(&rule.directive).or_insert(next), 0)
     };
@@ -722,9 +546,6 @@ pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
 }
 
 impl Rules {
-  /// The value of `directive` for `query`, as the compiled core looks it
-  /// up: the rule of the highest layer whose target the query names;
-  /// [`Answer::Unknown`] when none does.
   #[must_use]
   pub fn lookup(&self, query: &Query<'_>, directive: Directive) -> Answer<'_> {
     let id = |layer: Layer, target: Option<&str>| {
@@ -761,7 +582,6 @@ impl Rules {
   }
 }
 
-/// The target a query names at each layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Query<'a> {
   pub family: Option<&'a str>,
@@ -769,10 +589,6 @@ pub struct Query<'a> {
   pub host: Option<&'a str>,
 }
 
-/// The fields of a model that a rulebook query reads: the id and name
-/// (the family), the wire API, the provider and the base URL (the host).
-/// Both model types give one ([`Model`] and the registry's
-/// `eukhe_types::ai::Model`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelKey<'a> {
   pub id: &'a str,
@@ -806,12 +622,6 @@ impl<'a> From<&'a eukhe_types::ai::Model> for ModelKey<'a> {
   }
 }
 
-/// The thinking defaults (the ladder 0). The
-/// ladders are the levels a model offers where its ladder gives no entry,
-/// in the wire API's own form: `reasoning` serves a reasoning model,
-/// `plain` a model without reasoning (whose ladder has no effect).
-/// `budgets` are the token budgets of the levels where neither the user's
-/// `thinkingBudgets` nor a rule of the model gives one.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThinkingDefaults {
@@ -821,19 +631,13 @@ pub struct ThinkingDefaults {
   pub budgets: LevelBudgets,
 }
 
-/// What a family's rules are matched against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum MatchOn {
-  /// The lowercased model id.
   Id,
-  /// The lowercased model id and name, each also with separator runs
-  /// replaced by `-` ([`match_candidates_of`]).
   Names,
 }
 
-/// A family's revision condition: the revision that the model id names
-/// after `prefix` ([`revision::of`]; none is 0) is in `range`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RevisionEntry {
@@ -846,17 +650,11 @@ struct RevisionEntry {
 struct FamilyEntry {
   id: String,
   on: MatchOn,
-  /// The rules of which one must hold ([`name_rules`]).
   #[serde(rename = "match")]
   rules: Vec<name_rules::NameRuleEntry>,
   revision: Option<RevisionEntry>,
-  /// The rules that exclude a model `match` takes (on the same
-  /// candidates), so two families stay disjoint.
   #[serde(default)]
   except: Vec<name_rules::NameRuleEntry>,
-  /// Families whose models are outside this one: a model one of them
-  /// matches (by its own rules, exceptions and revision) is not of this
-  /// family. A family named here is outside no family.
   #[serde(default)]
   outside: Vec<String>,
 }
@@ -905,14 +703,9 @@ struct RulebookEntry {
 struct Family {
   id: String,
   on: MatchOn,
-  /// One of them must hold.
   rules: Vec<NameRule>,
-  /// None of them may hold.
   except: Vec<NameRule>,
-  /// The revision prefix (lowercase) and the range the revision is in.
   revision: Option<(String, revision::Range)>,
-  /// The indexes (in the sorted families) of the families whose models
-  /// are outside this one.
   outside: Vec<usize>,
 }
 
@@ -922,19 +715,12 @@ impl RevisionEntry {
   }
 }
 
-/// A rulebook: the families, the hosts, the compiled rules, the service
-/// tiers, the default thinking ladders, the prices that a catalog row
-/// does not carry and the default model of each provider.
 #[derive(Debug)]
 pub struct Rulebook {
-  /// Sorted by id, so a [`QuirksError::FamilyOverlap`] names its two
-  /// families in id order.
   families: Vec<Family>,
   by_api: HashMap<String, String>,
   by_provider: HashMap<String, String>,
-  /// URL fragment (lowercase) and host id.
   by_url: Vec<(String, String)>,
-  /// The hosts of scope `capabilities`.
   capability_hosts: HashSet<String>,
   rules: Rules,
   service_tiers: Vec<tiers::TierEntry>,
@@ -944,16 +730,11 @@ pub struct Rulebook {
   provider_defaults: provider_defaults::ProviderDefaults,
 }
 
-/// [`match_candidates_of`] of one `(id, name)` key (the tests' form).
 #[cfg(test)]
 pub(crate) fn match_candidates(model_id: &str, model_name: &str) -> Vec<String> {
   match_candidates_of(&[(model_id, model_name)]).swap_remove(0)
 }
 
-/// TS `getModelMatchCandidates` of each `(id, name)` key, in order, with
-/// one core call for all of them: the lowercased id (and name), each also
-/// with every run of separators (a Unicode `White_Space` char, `_`, `.`,
-/// `:`) replaced by one `-` (the compiled core's [`model_name::dash`]).
 fn match_candidates_of(keys: &[(&str, &str)]) -> Vec<Vec<String>> {
   let lower: Vec<Vec<String>> = keys
     .iter()
@@ -977,7 +758,6 @@ fn match_candidates_of(keys: &[(&str, &str)]) -> Vec<Vec<String>> {
     .collect()
 }
 
-/// Insert `key → host` into `map`; a key that names two hosts is an error.
 fn claim(
   map: &mut HashMap<String, String>,
   key: String,
@@ -995,11 +775,6 @@ fn claim(
   }
 }
 
-/// The shipped rulebook, parsed and compiled. The check of its families
-/// against the compiled catalog runs in its test
-/// (`quirks::tests::the_shipped_rulebook_compiles`), not here: the catalog
-/// is compiled in, so the check's answer is fixed at build time, and asking
-/// the core about every catalog model cost each process start ~0.7 s.
 static SHIPPED: LazyLock<Rulebook> = LazyLock::new(|| {
   Rulebook::from_json(include_str!("rulebook.json")).unwrap_or_else(|errors| {
     let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
@@ -1010,39 +785,17 @@ static SHIPPED: LazyLock<Rulebook> = LazyLock::new(|| {
   })
 });
 
-/// The model ids whose family overlap [`Quirks::of`] has reported.
 static REPORTED_OVERLAPS: LazyLock<Mutex<HashSet<String>>> =
   LazyLock::new(|| Mutex::new(HashSet::new()));
 
 impl Rulebook {
-  /// The rulebook shipped in the binary (`quirks/rulebook.json`).
-  ///
   /// # Panics
-  ///
-  /// When the shipped rulebook does not compile; its test
-  /// (`quirks::tests::the_shipped_rulebook_compiles`) keeps that, and two
-  /// of its families matching one model of the compiled catalog, from
-  /// shipping.
   #[must_use]
   pub fn shipped() -> &'static Self {
     &SHIPPED
   }
 
-  /// Parse and compile a rulebook: `families` (`id`, `on`: `id` or
-  /// `names`, `match` and `except`: name rules, `revision`, `outside`:
-  /// family ids), `hosts` (`id`, `apis`, `providers`, `urls`, `scope`:
-  /// `all` (default) or `capabilities`), and `rules` (`layer`, `target`,
-  /// `set`: directive → value). Unknown fields are errors.
-  ///
   /// # Errors
-  ///
-  /// When the text is not a rulebook, a name rule is not one, a
-  /// revision range does not parse, two definitions share an id, two
-  /// hosts share an API or a provider, a family or host rule or a
-  /// service tier entry or an `outside` targets an undefined id, an
-  /// `outside` family is itself outside others, a host of scope
-  /// `capabilities` gets a wire directive, or the rules do not
-  /// [`compile`].
   #[allow(clippy::too_many_lines)] // one parse-and-check pass; each check is a short loop
   pub fn from_json(text: &str) -> Result<Self, Vec<QuirksError>> {
     let entry: RulebookEntry =
@@ -1225,11 +978,7 @@ impl Rulebook {
     )
   }
 
-  /// The targets `model` names for `lookup` (see the module docs).
-  ///
   /// # Errors
-  ///
-  /// [`FamilyOverlap`] when two families match `model`.
   pub fn query<'a>(&'a self, model: &'a Model, lookup: Lookup) -> Result<Query<'a>, FamilyOverlap> {
     self
       .family(&model.id, &model.name)
@@ -1249,18 +998,11 @@ impl Rulebook {
     }
   }
 
-  /// The one family that matches the model with id `id` and name `name`
-  /// (see the module docs); `None` when no family does.
-  ///
   /// # Errors
-  ///
-  /// [`FamilyOverlap`] when two families match the model.
   pub fn family(&self, id: &str, name: &str) -> Result<Option<&str>, FamilyOverlap> {
     self.families(&[(id, name)]).swap_remove(0)
   }
 
-  /// [`Rulebook::family`] of each `(id, name)` key, in order, with one
-  /// core call for all of them.
   fn families(&self, keys: &[(&str, &str)]) -> Vec<Result<Option<&str>, FamilyOverlap>> {
     let candidates = match_candidates_of(keys);
     let sets: Vec<&[NameRule]> = self
@@ -1268,8 +1010,6 @@ impl Rulebook {
       .iter()
       .flat_map(|family| [family.rules.as_slice(), family.except.as_slice()])
       .collect();
-    // Per key, per group (the id, then the candidates), per family: its
-    // rules, then its exceptions.
     let groups: Vec<&[String]> = candidates
       .iter()
       .flat_map(|names| [&names[..1], names.as_slice()])
@@ -1282,8 +1022,6 @@ impl Rulebook {
       .map(|(key, (id, _))| {
         let on_id = &verdicts[2 * key * width..(2 * key + 1) * width];
         let on_names = &verdicts[(2 * key + 1) * width..(2 * key + 2) * width];
-        // Whether each family's own rules, exceptions and revision
-        // take the model, before `outside` is read.
         let own: Vec<bool> = self
           .families
           .iter()
@@ -1321,8 +1059,6 @@ impl Rulebook {
       .collect()
   }
 
-  /// The host `model` names for `lookup` (see the module docs): a host
-  /// that does not serve `lookup` is skipped as if it named nothing.
   fn host(&self, model: ModelKey<'_>, lookup: Lookup) -> Option<&str> {
     let serves = |host: &&String| match lookup {
       Lookup::Capabilities => true,
@@ -1344,12 +1080,7 @@ impl Rulebook {
       .map(String::as_str)
   }
 
-  /// Check that no two families match one of `models`.
-  ///
   /// # Errors
-  ///
-  /// A [`QuirksError::FamilyOverlap`] for each model two families match,
-  /// in model order.
   pub fn check_catalog<'m>(
     &self,
     models: impl IntoIterator<Item = &'m Model>,
@@ -1366,22 +1097,17 @@ impl Rulebook {
     ok_or_errors(Some(()), errors)
   }
 
-  /// As [`Rules::lookup`].
   #[must_use]
   pub fn lookup(&self, query: &Query<'_>, directive: Directive) -> Answer<'_> {
     self.rules.lookup(query, directive)
   }
 
-  /// The default thinking ladders ([`ThinkingDefaults`]).
   #[must_use]
   pub const fn thinking_defaults(&self) -> &ThinkingDefaults {
     &self.thinking_defaults
   }
 }
 
-/// The shipped rulebook's family of the model with id `id` and name
-/// `name`. A model that two families match names no family: the overlap is
-/// logged as an error, once per model id.
 fn shipped_family(id: &str, name: &str) -> Option<&'static str> {
   Rulebook::shipped()
     .family(id, name)
@@ -1397,24 +1123,17 @@ fn shipped_family(id: &str, name: &str) -> Option<&'static str> {
     })
 }
 
-/// The shipped rulebook's answers for one model. Each getter is `None`
-/// when no rule applies: the caller applies its own default.
 #[derive(Debug, Clone, Copy)]
 pub struct Quirks<'a> {
   query: Query<'a>,
 }
 
 impl<'a> Quirks<'a> {
-  /// The shipped rulebook's wire query for `model`
-  /// ([`Quirks::for_lookup`] with [`Lookup::Wire`]).
   #[must_use]
   pub fn of(model: impl Into<ModelKey<'a>>) -> Self {
     Self::for_lookup(model, Lookup::Wire)
   }
 
-  /// The shipped rulebook's query for `model` and `lookup`. A model that
-  /// two families match names no family: the overlap is logged as an
-  /// error, once per model id.
   #[must_use]
   pub fn for_lookup(model: impl Into<ModelKey<'a>>, lookup: Lookup) -> Self {
     let model = model.into();
@@ -1424,7 +1143,6 @@ impl<'a> Quirks<'a> {
     }
   }
 
-  /// The targets this model names.
   #[must_use]
   pub const fn query(&self) -> Query<'a> {
     self.query
@@ -1448,31 +1166,26 @@ impl<'a> Quirks<'a> {
     Some(prefixes)
   }
 
-  /// [`Directive::Store`].
   #[must_use]
   pub fn store(&self) -> Option<bool> {
     self.flag(Directive::Store)
   }
 
-  /// [`Directive::DeveloperRole`].
   #[must_use]
   pub fn developer_role(&self) -> Option<bool> {
     self.flag(Directive::DeveloperRole)
   }
 
-  /// [`Directive::DeveloperRolePrefixes`].
   #[must_use]
   pub fn developer_role_prefixes(&self) -> Option<&'static [String]> {
     self.prefixes(Directive::DeveloperRolePrefixes)
   }
 
-  /// [`Directive::ReasoningEffort`].
   #[must_use]
   pub fn reasoning_effort(&self) -> Option<bool> {
     self.flag(Directive::ReasoningEffort)
   }
 
-  /// [`Directive::MaxTokensField`].
   #[must_use]
   pub fn max_tokens_field(&self) -> Option<MaxTokensField> {
     let Answer::Known(Value::MaxTokensField(field)) = self.answer(Directive::MaxTokensField) else {
@@ -1481,13 +1194,11 @@ impl<'a> Quirks<'a> {
     Some(*field)
   }
 
-  /// [`Directive::ReasoningContentOnAssistant`].
   #[must_use]
   pub fn reasoning_content_on_assistant(&self) -> Option<bool> {
     self.flag(Directive::ReasoningContentOnAssistant)
   }
 
-  /// [`Directive::ThinkingFormat`].
   #[must_use]
   pub fn thinking_format(&self) -> Option<ThinkingFormat> {
     let Answer::Known(Value::ThinkingFormat(format)) = self.answer(Directive::ThinkingFormat)
@@ -1497,19 +1208,16 @@ impl<'a> Quirks<'a> {
     Some(*format)
   }
 
-  /// [`Directive::AnthropicCacheControlPrefixes`].
   #[must_use]
   pub fn anthropic_cache_control_prefixes(&self) -> Option<&'static [String]> {
     self.prefixes(Directive::AnthropicCacheControlPrefixes)
   }
 
-  /// [`Directive::SessionAffinityHeaders`].
   #[must_use]
   pub fn session_affinity_headers(&self) -> Option<bool> {
     self.flag(Directive::SessionAffinityHeaders)
   }
 
-  /// [`Directive::SessionAffinityFormat`].
   #[must_use]
   pub fn session_affinity_format(&self) -> Option<SessionAffinityFormat> {
     let Answer::Known(Value::SessionAffinityFormat(format)) =
@@ -1520,25 +1228,21 @@ impl<'a> Quirks<'a> {
     Some(*format)
   }
 
-  /// [`Directive::LongCacheRetention`].
   #[must_use]
   pub fn long_cache_retention(&self) -> Option<bool> {
     self.flag(Directive::LongCacheRetention)
   }
 
-  /// [`Directive::StrictTools`].
   #[must_use]
   pub fn strict_tools(&self) -> Option<bool> {
     self.flag(Directive::StrictTools)
   }
 
-  /// [`Directive::StrictCap`].
   #[must_use]
   pub fn strict_cap(&self) -> Option<u32> {
     self.count(Directive::StrictCap)
   }
 
-  /// [`Directive::ToolCallIdLimit`].
   #[must_use]
   pub fn tool_call_id_limit(&self) -> Option<u32> {
     self.count(Directive::ToolCallIdLimit)
@@ -1551,10 +1255,6 @@ impl<'a> Quirks<'a> {
     Some(*count)
   }
 
-  /// [`Directive::Endpoint`]: the dialect that serves `capability`;
-  /// `None` when no rule gives one or a rule says `false`. Ask it of a
-  /// [`Lookup::Capabilities`] query: a wire query skips the hosts of
-  /// scope `capabilities`.
   #[must_use]
   pub fn endpoint(&self, capability: Capability) -> Option<Dialect> {
     let Answer::Known(Value::Endpoint(dialect)) = self.answer(Directive::Endpoint(capability))
@@ -1564,103 +1264,86 @@ impl<'a> Quirks<'a> {
     *dialect
   }
 
-  /// [`Directive::GoogleValidatedTools`].
   #[must_use]
   pub fn google_validated_tools(&self) -> Option<bool> {
     self.flag(Directive::GoogleValidatedTools)
   }
 
-  /// [`Directive::QwenChatTemplate`].
   #[must_use]
   pub fn qwen_chat_template(&self) -> Option<bool> {
     self.flag(Directive::QwenChatTemplate)
   }
 
-  /// [`Directive::AdaptiveThinking`].
   #[must_use]
   pub fn adaptive_thinking(&self) -> Option<bool> {
     self.flag(Directive::AdaptiveThinking)
   }
 
-  /// [`Directive::StopsOutputAtWindow`].
   #[must_use]
   pub fn stops_output_at_window(&self) -> Option<bool> {
     self.flag(Directive::StopsOutputAtWindow)
   }
 
-  /// [`Directive::DefaultOutputCap`].
   #[must_use]
   pub fn default_output_cap(&self) -> Option<bool> {
     self.flag(Directive::DefaultOutputCap)
   }
 
-  /// [`Directive::DefaultOutputCapPrefixes`].
   #[must_use]
   pub fn default_output_cap_prefixes(&self) -> Option<&'static [String]> {
     self.prefixes(Directive::DefaultOutputCapPrefixes)
   }
 
-  /// [`Directive::ClampOutputToModelMax`].
   #[must_use]
   pub fn clamp_output_to_model_max(&self) -> Option<bool> {
     self.flag(Directive::ClampOutputToModelMax)
   }
 
-  /// [`Directive::ClampOutputToModelMaxPrefixes`].
   #[must_use]
   pub fn clamp_output_to_model_max_prefixes(&self) -> Option<&'static [String]> {
     self.prefixes(Directive::ClampOutputToModelMaxPrefixes)
   }
 
-  /// [`Directive::ThinkingBlockBinding`].
   #[must_use]
   pub fn thinking_block_binding(&self) -> Option<bool> {
     self.flag(Directive::ThinkingBlockBinding)
   }
 
-  /// [`Directive::ThinkingDisplay`].
   #[must_use]
   pub fn thinking_display(&self) -> Option<bool> {
     self.flag(Directive::ThinkingDisplay)
   }
 
-  /// [`Directive::BudgetEffort`].
   #[must_use]
   pub fn budget_effort(&self) -> Option<bool> {
     self.flag(Directive::BudgetEffort)
   }
 
-  /// [`Directive::BetweenToolsThinking`].
   #[must_use]
   pub fn between_tools_thinking(&self) -> Option<bool> {
     self.flag(Directive::BetweenToolsThinking)
   }
 
-  /// [`Directive::DisabledThinking`].
   #[must_use]
   pub fn disabled_thinking(&self) -> Option<bool> {
     self.flag(Directive::DisabledThinking)
   }
 
-  /// [`Directive::PromptCaching`].
   #[must_use]
   pub fn prompt_caching(&self) -> Option<bool> {
     self.flag(Directive::PromptCaching)
   }
 
-  /// [`Directive::ExplicitCacheBreakpoints`].
   #[must_use]
   pub fn explicit_cache_breakpoints(&self) -> Option<bool> {
     self.flag(Directive::ExplicitCacheBreakpoints)
   }
 
-  /// [`Directive::GoogleThinkingLevel`].
   #[must_use]
   pub fn google_thinking_level(&self) -> Option<bool> {
     self.flag(Directive::GoogleThinkingLevel)
   }
 
-  /// [`Directive::ThinkingBudgets`].
   #[must_use]
   pub fn thinking_budgets(&self) -> Option<&'static LevelBudgets> {
     let Answer::Known(Value::ThinkingBudgets(budgets)) = self.answer(Directive::ThinkingBudgets)
@@ -1670,26 +1353,21 @@ impl<'a> Quirks<'a> {
     Some(budgets)
   }
 
-  /// [`Directive::ToolChoiceNative`].
   #[must_use]
   pub fn tool_choice_native(&self) -> Option<bool> {
     self.flag(Directive::ToolChoiceNative)
   }
 
-  /// [`Directive::ToolChoiceFree`].
   #[must_use]
   pub fn tool_choice_free(&self) -> Option<bool> {
     self.flag(Directive::ToolChoiceFree)
   }
 
-  /// [`Directive::PromptProgress`]. Ask it of a [`Lookup::Capabilities`]
-  /// query: the llama.cpp host has scope `capabilities`.
   #[must_use]
   pub fn prompt_progress(&self) -> Option<bool> {
     self.flag(Directive::PromptProgress)
   }
 
-  /// [`Directive::ThinkingLadder`].
   #[must_use]
   pub fn thinking_ladder(&self) -> Option<&'static ThinkingLevelMap> {
     let Answer::Known(Value::ThinkingLadder(ladder)) = self.answer(Directive::ThinkingLadder)
@@ -1699,19 +1377,16 @@ impl<'a> Quirks<'a> {
     Some(ladder)
   }
 
-  /// [`Directive::GoogleToolCallIds`].
   #[must_use]
   pub fn google_tool_call_ids(&self) -> Option<bool> {
     self.flag(Directive::GoogleToolCallIds)
   }
 
-  /// [`Directive::GoogleMultimodalFunctionResponse`].
   #[must_use]
   pub fn google_multimodal_function_response(&self) -> Option<bool> {
     self.flag(Directive::GoogleMultimodalFunctionResponse)
   }
 
-  /// [`Directive::BedrockReasoning`].
   #[must_use]
   pub fn bedrock_reasoning(&self) -> Option<model_facts::Shape> {
     let Answer::Known(Value::BedrockReasoning(shape)) = self.answer(Directive::BedrockReasoning)
@@ -1721,43 +1396,36 @@ impl<'a> Quirks<'a> {
     Some(*shape)
   }
 
-  /// [`Directive::CompoundToolCallIds`].
   #[must_use]
   pub fn compound_tool_call_ids(&self) -> Option<bool> {
     self.flag(Directive::CompoundToolCallIds)
   }
 
-  /// [`Directive::ServiceTierField`].
   #[must_use]
   pub fn service_tier_field(&self) -> Option<bool> {
     self.flag(Directive::ServiceTierField)
   }
 
-  /// [`Directive::ReasoningOffField`].
   #[must_use]
   pub fn reasoning_off_field(&self) -> Option<bool> {
     self.flag(Directive::ReasoningOffField)
   }
 
-  /// [`Directive::EncryptedReasoning`].
   #[must_use]
   pub fn encrypted_reasoning(&self) -> Option<bool> {
     self.flag(Directive::EncryptedReasoning)
   }
 
-  /// [`Directive::ReasoningSummary`].
   #[must_use]
   pub fn reasoning_summary(&self) -> Option<bool> {
     self.flag(Directive::ReasoningSummary)
   }
 
-  /// [`Directive::ReasoningOffNone`].
   #[must_use]
   pub fn reasoning_off_none(&self) -> Option<bool> {
     self.flag(Directive::ReasoningOffNone)
   }
 
-  /// [`Directive::ReasoningContentSignature`].
   #[must_use]
   pub fn reasoning_content_signature(&self) -> Option<bool> {
     self.flag(Directive::ReasoningContentSignature)

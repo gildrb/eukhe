@@ -1,4 +1,3 @@
-/// Declare a TS string-literal union. Each variant maps to its wire string.
 macro_rules! string_enum {
     (
         $(#[$meta:meta])*
@@ -16,10 +15,8 @@ macro_rules! string_enum {
         }
 
         impl $name {
-            /// Every member, in declaration order.
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
-            /// The wire string.
             #[must_use]
             pub const fn as_str(self) -> &'static str {
                 match self {
@@ -27,7 +24,6 @@ macro_rules! string_enum {
                 }
             }
 
-            /// The member whose wire string is `value`.
             #[must_use]
             pub fn parse(value: &str) -> Option<Self> {
                 match value {
@@ -47,10 +43,6 @@ macro_rules! string_enum {
 
 pub(crate) use string_enum;
 
-/// Declare a TS string union with an open end (`Known | (string & {})`):
-/// named variants plus an `Other(String)` that keeps any other wire value
-/// as written, so unknown values round-trip. Gives `as_str`, `parse`,
-/// `Display`, and string `Serialize`/`Deserialize`.
 macro_rules! open_string_enum {
     (
         $(#[$meta:meta])*
@@ -62,17 +54,12 @@ macro_rules! open_string_enum {
         #[derive(Debug, Clone, PartialEq, Eq, Hash)]
         $vis enum $name {
             $($(#[$variant_meta])* $variant,)+
-            /// Any other wire value, kept as written.
             Other(String),
         }
 
         impl $name {
-            /// Every named member, in declaration order (an unknown wire
-            /// value is not a member: it stays in
-            /// [`Self::Other`](enum@Self::Other)).
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
-            /// The wire string.
             #[must_use]
             pub fn as_str(&self) -> &str {
                 match self {
@@ -81,8 +68,6 @@ macro_rules! open_string_enum {
                 }
             }
 
-            /// The member named by a wire string; unknown strings land in
-            /// [`Self::Other`](enum@Self::Other).
             #[must_use]
             pub fn parse(value: &str) -> Self {
                 Self::from_word(value)

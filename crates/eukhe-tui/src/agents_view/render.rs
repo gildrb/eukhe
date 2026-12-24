@@ -30,8 +30,6 @@ impl AgentsViewMode {
     width: usize,
     height: usize,
   ) -> (Vec<Line>, Option<(usize, usize)>) {
-    // The frame height feeds the page step (TS reads
-    // `ui.terminal.rows` live at key time instead).
     self.last_height = height;
     let mut lines: Vec<Line> = Vec::new();
     let (running, idle, inactive) = (
@@ -56,8 +54,6 @@ impl AgentsViewMode {
     };
     lines.extend(crate::chrome::render_splash(&chrome, theme, width));
     lines.extend(self.render_incident_notice(width));
-    // The scoped view's back label (`< back - <title> > subagents`),
-    // dim, over the full width under the splash.
     if let Some(scope) = self.scope_root.as_ref().and(self.options.scope.as_ref()) {
       let title = scope
         .session_name
@@ -174,8 +170,6 @@ impl AgentsViewMode {
     }
     let cap = budget.saturating_sub(3).max(1);
     if content.len() > cap {
-      // One row of room carries the marker alone: a truncated
-      // refusal never renders without the indication.
       content.truncate(cap - 1);
       content.extend(crate::width::wrap_text(
         &format!(
@@ -258,8 +252,6 @@ impl AgentsViewMode {
           display.push(DisplayItem::Spacer);
         }
         display.push(DisplayItem::Heading(section, count));
-        // A root owns every row up to the next root, regardless
-        // of a nested session's own activity section.
         let trees = self.rows.chunk_by(|_, next| next.depth != 0);
         display.extend(
           trees
@@ -353,8 +345,6 @@ impl AgentsViewMode {
       theme.fg(ThemeColor::Dim, text)
     };
     if row.kind == RowKind::SubagentSummary {
-      // TS: `formatTableCell(`${indent}${marker} ${title}`, width)`;
-      // a live tree's `N not running` line draws its guide instead.
       let marker = if row.expanded {
         glyphs::EXPANDED
       } else {
@@ -374,7 +364,6 @@ impl AgentsViewMode {
       } else {
         vec![crate::Span::raw(truncate_text(&text, width))]
       };
-      // The summary always pads to full width before selection paint.
       let line = pad_line(line, width);
       return finish_session_row(theme, line, selected, width);
     }
@@ -465,8 +454,6 @@ impl AgentsViewMode {
 
   pub(super) fn render_hints(&self, width: usize, status_override: Option<&str>) -> Line {
     let theme = &self.theme;
-    // Every slot's effective binding label (TS `keyText`), hoisted so
-    // the mode branches and the bar slots share one definition.
     let first = |id: &str| self.keybindings.first_label(id);
     let muted_hint = |hint: String| truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
     let confirmation = |binding: &str, action: &str| {
@@ -491,8 +478,6 @@ impl AgentsViewMode {
     if let Some(status) = self.status.as_ref() {
       return vec![theme.fg(status.tone().color(), truncate_text(status.text(), width))];
     }
-    // The notice fallback (the degenerate pane's first refusal
-    // line) is the error family it always was.
     if let Some(status) = status_override {
       return vec![theme.fg(ThemeColor::Error, truncate_text(status, width))];
     }
@@ -567,11 +552,7 @@ impl AgentsViewMode {
       .map(|(top, bottom)| format!("{top}/{bottom}"));
     add(edges, "first/last");
     add(pair("tui.select.confirm", "app.agents.open"), right_action);
-    // The rename, stop-or-delete, program, and parent hints only show with an
-    // empty search, and only when the selected row has a target for them.
     if self.query.is_empty() {
-      // The multi-key slots render every configured key (dispatch
-      // takes the whole set).
       let all = |id: &str| Some(self.keybindings.key_text(id)).filter(|keys| !keys.is_empty());
       add(
         all("app.agents.rename").filter(|_| self.rename_target().is_some()),
@@ -673,7 +654,6 @@ impl Renderer {
             }
             crossterm::event::Event::Paste(text) => ui_tx.send(UiInput::Paste(text)).is_ok(),
             crossterm::event::Event::Resize(..) => ui_tx.send(UiInput::Resize).is_ok(),
-            // Wheel reports arrive only in fullscreen.
             crossterm::event::Event::Mouse(mouse) => {
               match crate::screen_mode::wheel_scroll(mouse) {
                 Some(direction) => ui_tx.send(UiInput::Wheel(direction)).is_ok(),

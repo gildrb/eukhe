@@ -1,7 +1,3 @@
-# eukhe: `first` over a list of shapes, shape by shape (laws/shape/search.bend
-# R8): a shape that fits no text alone is skipped with the index counted
-# on, and the first that fits answers its own fit at its index.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
@@ -15,7 +11,6 @@ def sfe.MIf(m: Maybe<&2, S.Found>, G: Type) -> Type:
     case Some{x}:
       G
 
-# None is no Some
 def sfe.none_some(-G: Type, -y: S.Found, e: {None{} == Some{y} : Maybe<&2, S.Found>}) -> G:
   %e : sfe.MIf(_, G)
   Unit{}
@@ -66,7 +61,6 @@ def sfe.found_f(m: Maybe<&2, S.Found>, d: S.Fit) -> S.Fit:
         case S.Found{i, f}:
           f
 
-# a shape's search that answers no fit alone answers none
 def sfe.unfit(x: Maybe<&2, S.Hit>, e: {ShapeSearch.sp_unfit(S.first.hit(x, 0n, k => None{})) == True{} : Bool}) -> {x == None{} : Maybe<&2, S.Hit>}:
   match x:
     case None{}:
@@ -76,7 +70,6 @@ def sfe.unfit(x: Maybe<&2, S.Hit>, e: {ShapeSearch.sp_unfit(S.first.hit(x, 0n, k
         case S.Hit{r, p}:
           Logic.absurd({Some{S.Hit{r, p}} == None{} : Maybe<&2, S.Hit>}, e)
 
-# a shape that fits alone with f answers f at any index
 def sfe.hit(x: Maybe<&2, S.Hit>, +i: Nat, -more: Unit -> Maybe<&2, S.Found>, +f: S.Fit, e: {S.first.hit(x, 0n, k => None{}) == Some{S.Found{0n, f}} : Maybe<&2, S.Found>}) -> {S.first.hit(x, i, more) == Some{S.Found{i, f}} : Maybe<&2, S.Found>}:
   match x:
     case None{}:
@@ -87,8 +80,6 @@ def sfe.hit(x: Maybe<&2, S.Hit>, +i: Nat, -more: Unit -> Maybe<&2, S.Found>, +f:
           +ef = Equal.cong(Maybe<&2, S.Found>, S.Fit, m => sfe.found_f(m, f), Some{S.Found{0n, S.fit(p, r)}}, Some{S.Found{0n, f}}, e)
           Equal.cong(S.Fit, Maybe<&2, S.Found>, z => Some{S.Found{i, z}}, S.fit(p, r), f, ef)
 
-# the shapes pre fit nowhere alone, sh fits with f: first from index i
-# answers f at i plus the count of pre
 def sfe.go(pre: List<&2, S.Shape>, +sh: S.Shape, +post: List<&2, S.Shape>, +text: String, +i: Nat, +f: S.Fit, +none: {ShapeSearch.sp_none_fit(pre, text) == True{} : Bool}, fit: {S.first([sh], text) == Some{S.Found{0n, f}} : Maybe<&2, S.Found>}) -> {S.first.go(List.append(&2, S.Shape, pre, sh <> post), text, String.length(text), i) == Some{S.Found{Nat.add(List.length(&2, S.Shape, pre), i), f}} : Maybe<&2, S.Found>}:
   match pre:
     case Nil{}:
@@ -101,7 +92,6 @@ def sfe.go(pre: List<&2, S.Shape>, +sh: S.Shape, +post: List<&2, S.Shape>, +text
       %sfe.add_succ(L, i) : {S.first.go(List.append(&2, S.Shape, more, sh <> post), text, n, 1n+i) == Some{S.Found{_, f}} : Maybe<&2, S.Found>}
       sfe.go(more, sh, post, text, 1n+i, f, sfe.and_r(ShapeSearch.sp_unfit(S.first([x], text)), ShapeSearch.sp_none_fit(more, text), none), fit)
 
-# no shape fits alone: first answers none from every index
 def sfe.none(shs: List<&2, S.Shape>, +text: String, +i: Nat, +none: {ShapeSearch.sp_none_fit(shs, text) == True{} : Bool}) -> {S.first.go(shs, text, String.length(text), i) == None{} : Maybe<&2, S.Found>}:
   match shs:
     case Nil{}:

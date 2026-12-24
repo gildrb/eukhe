@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_wait_entry_unknown_tag
-# An encoded tag past 1 reads back as itself, or Bad when too long
-# (LAWireSpell.ws_nat_read); either way the entry answers its error form
-# and keeps the wait.
-
 import Base
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/wire.bend as Wr

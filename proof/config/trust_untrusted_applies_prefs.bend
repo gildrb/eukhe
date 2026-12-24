@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW trust_untrusted_applies_prefs
-# The key's rule makes it a preference: an untrusted project admits it.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

@@ -1,12 +1,3 @@
-# eukhe: lemmas of the entry proofs of area agent_tree
-# (bend/ffi_agent_tree.bend): the request decoder answers Got{q, rest} only
-# for an input that is the spelling of q before rest, every number and
-# count within the wire (atx.req). Per decoder, a predicate on its answer
-# (what it says about its input), carried stage by stage on the wire's
-# exactness laws wire_nat_exact, wire_nat_decoded_fits, wire_bool_exact and
-# wire_list_reads_items; the node reader by induction on its fuel
-# (atx.go), whatever the fuel.
-
 import Base
 import ../../../bend/agent_crown.bend as C
 import ../../../bend/agent_tree.bend as T
@@ -21,14 +12,9 @@ import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/wire_list_reads_items.bend as PWireListReadsItems
 import ./entry.bend as ATE
 
-# s is P(a), and a is b: s is P(b)
 def atx.ext(P: String -> String, -s: String, -a: String, -b: String, pre: {s == P(a) : String}, e: {a == b : String}) -> {s == P(b) : String}:
   Equal.trans(String, s, P(a), P(b), pre, Equal.cong(String, String, P, a, b, e))
 
-# Numbers, Bools
-# --------------
-
-# what a Nat reader's answer says about its input s
 def atx.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{n, r}:
@@ -63,9 +49,6 @@ def atx.bool.at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
 
 def atx.bool(+s: String) -> atx.BP(s, Wr.get_bool(s)):
   atx.bool.at(s, Wr.get_bool(s), {==})
-
-# Tags: Maybe Nat, Dir, Lim, Status
-# ---------------------------------
 
 def atx.MP(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -207,10 +190,6 @@ def atx.status_tag(-s: String, d: Wr.Dec<Nat>, np: atx.NP(s, d)) -> atx.SP(s, FA
 def atx.status(+s: String) -> atx.SP(s, FAt.get_status(s)):
   atx.status_tag(s, Wr.get_nat(s), atx.nat(s))
 
-# Lists: Bools, patches, paths
-# ----------------------------
-
-# what the item reader's answer says about its input s (k items)
 def atx.BIP(s: String, k: Nat, d: Wr.Dec<List<&2, Bool>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -222,7 +201,6 @@ def atx.bool_at(+s: String, -d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<
   %ed : atx.BP(s, _)
   atx.bool(s)
 
-# an item before items read
 def atx.bool_cons(-s: String, +c: Bool, +r1: String, -k: Nat, d: Wr.Dec<List<&2, Bool>>, ih: atx.BIP(r1, k, d), cp: atx.BP(s, Wr.Got{c, r1})) -> atx.BIP(s, 1n+k, LawsBase.wire_items.cons(Bool, c, d)):
   match d:
     case Wr.Got{+xs, +r}:
@@ -231,7 +209,6 @@ def atx.bool_cons(-s: String, +c: Bool, +r1: String, -k: Nat, d: Wr.Dec<List<&2,
     case Wr.Bad{}:
       Unit{}
 
-# mm + 1 items, the first read from s as cur
 def atx.bool_items(mm: Nat, cur: Wr.Dec<Bool>, +s: String, er: {Wr.get_bool(s) == cur : Wr.Dec<Bool>}) -> atx.BIP(s, 1n+mm, LawsBase.wire_items.then(Bool, cur, r => LawsBase.wire_items(~Bool, ~Wr.get_bool, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -250,7 +227,6 @@ def atx.bool_items_of(k: Nat, +s: String) -> atx.BIP(s, k, LawsBase.wire_items(~
     case 1n+mm:
       atx.bool_items(mm, Wr.get_bool(s), s, {==})
 
-# what the Bool list reader's answer says about its input s
 def atx.LB(s: String, d: Wr.Dec<List<&2, Bool>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -423,10 +399,6 @@ def atx.path(+s: String) -> atx.LP(s, FAt.get_path(s)):
   %Equal.sym(Wr.Dec<List<&2, T.Dir>>, Wr.get_list(~T.Dir, ~FAt.get_dir, s), LawsBase.wire_read_list(~T.Dir, ~FAt.get_dir, s), Wire.wire_list_reads_items(~T.Dir, ~FAt.get_dir, s)) : atx.LP(s, _)
   atx.dir_count(s, Wr.get_nat(s), {==})
 
-# Info
-# ----
-# field by field (a stage calls the next)
-
 def atx.IP(s: String, d: Wr.Dec<T.Info>) -> Type:
   match d:
     case Wr.Got{i, r}:
@@ -484,10 +456,6 @@ def atx.info_status(-s: String, d: Wr.Dec<T.Status>, sp: atx.SP(s, d)) -> atx.IP
 def atx.info(+s: String) -> atx.IP(s, FAt.get_info(s)):
   atx.info_status(s, FAt.get_status(s), atx.status(s))
 
-# Node
-# ----
-
-# a node's head before r
 def atx.w_head(h: FAt.Head, r: String) -> String:
   match h:
     case FAt.HLeaf{i}:
@@ -555,7 +523,6 @@ def atx.head_tag(-s: String, d: Wr.Dec<Nat>, np: atx.NP(s, d)) -> atx.HP(s, FAt.
 def atx.head(+s: String) -> atx.HP(s, FAt.get_head(s)):
   atx.head_tag(s, Wr.get_nat(s), atx.nat(s))
 
-# what the node reader's answer says about its input s
 def atx.NdP(s: String, d: Wr.Dec<T.Node>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -563,8 +530,6 @@ def atx.NdP(s: String, d: Wr.Dec<T.Node>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# past a split's head and its left child l: what the left child's answer
-# says about the input s
 def atx.RP(s: String, i: T.Info, own: List<&2, Bool>, l: Wr.Dec<T.Node>) -> Type:
   match l:
     case Wr.Got{n, r}:
@@ -572,7 +537,6 @@ def atx.RP(s: String, i: T.Info, own: List<&2, Bool>, l: Wr.Dec<T.Node>) -> Type
     case Wr.Bad{}:
       Unit
 
-# what the node reader at m says about its input s
 def atx.AtP(s: String, m: FAt.At) -> Type:
   match m:
     case FAt.AtHead{d}:
@@ -596,7 +560,6 @@ def atx.join(-s: String, +i: T.Info, +own: List<&2, Bool>, +l: T.Node, +r0: Stri
     case Wr.Bad{}:
       Unit{}
 
-# the node reader accepts only spelled nodes that fit, whatever its fuel
 def atx.go(f: Nat, -s: String, m: FAt.At, mp: atx.AtP(s, m)) -> atx.NdP(s, FAt.get_node.go(f, m)):
   match f:
     case 0n:
@@ -630,9 +593,6 @@ def atx.go(f: Nat, -s: String, m: FAt.At, mp: atx.AtP(s, m)) -> atx.NdP(s, FAt.g
 
 def atx.node(+s: String) -> atx.NdP(s, FAt.get_node(s)):
   atx.go(String.length(s), s, FAt.AtHead{FAt.get_head(s)}, atx.head(s))
-
-# Bounds, view
-# ------------
 
 def atx.BdP(s: String, d: Wr.Dec<T.Bounds>) -> Type:
   match d:
@@ -699,9 +659,6 @@ def atx.view_message(-s: String, d: Wr.Dec<Bool>, bp: atx.BP(s, d)) -> atx.VP(s,
 
 def atx.view(+s: String) -> atx.VP(s, FAt.get_view(s)):
   atx.view_message(s, Wr.get_bool(s), atx.bool(s))
-
-# Event
-# -----
 
 def atx.EP(s: String, d: Wr.Dec<T.Ev>) -> Type:
   match d:
@@ -865,9 +822,6 @@ def atx.ev_tag(-s: String, d: Wr.Dec<Nat>, np: atx.NP(s, d)) -> atx.EP(s, FAt.ge
 
 def atx.ev(+s: String) -> atx.EP(s, FAt.get_ev(s)):
   atx.ev_tag(s, Wr.get_nat(s), atx.nat(s))
-
-# Help leaves, crown, crown event
-# -------------------------------
 
 def atx.HlP(s: String, d: Wr.Dec<C.Help>) -> Type:
   match d:
@@ -1107,10 +1061,6 @@ def atx.cev_tag(-s: String, d: Wr.Dec<Nat>, np: atx.NP(s, d)) -> atx.CvP(s, FAt.
 def atx.cev(+s: String) -> atx.CvP(s, FAt.get_cev(s)):
   atx.cev_tag(s, Wr.get_nat(s), atx.nat(s))
 
-# The request
-# -----------
-
-# what the request reader's answer says about its input s
 def atx.QP(s: String, d: Wr.Dec<FAt.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -1217,6 +1167,5 @@ def atx.req_tag(-s: String, d: Wr.Dec<Nat>, np: atx.NP(s, d)) -> atx.QP(s, FAt.g
     case Wr.Bad{}:
       Unit{}
 
-# the request reader accepts only spelled requests that fit
 def atx.req(+s: String) -> atx.QP(s, FAt.get_req(s)):
   atx.req_tag(s, Wr.get_nat(s), atx.nat(s))

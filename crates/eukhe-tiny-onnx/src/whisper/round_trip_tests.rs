@@ -57,8 +57,6 @@ fn kokoro_speech_transcribes_back() {
   assert_eq!(transcript.language, "en");
 }
 
-/// The dev copy's layout made the installed one: misaki's lexicons at the
-/// model directory root (the dev copy keeps them under `misaki/`).
 fn installed_kokoro(source: &Path, temp: &Path) -> PathBuf {
   let installed = temp.join("kokoro");
   std::fs::create_dir(&installed).expect("kokoro dir");

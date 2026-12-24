@@ -2,9 +2,6 @@ use std::os::unix::fs::symlink;
 
 use super::*;
 
-/// A tree of one home (agent dir, ssh keys, a child workspace) and one
-/// workspace with links into the home, a dangling link, a loop and
-/// project config dirs.
 struct Tree {
   _dir: tempfile::TempDir,
   top: PathBuf,
@@ -49,8 +46,6 @@ impl Tree {
 fn real_paths_follow_links_on_the_existing_part() {
   let tree = Tree::new();
   let real = |path: &str| real_path(&tree.at(path));
-  // One `..` more than `ws/src` lies below the root, wherever the temp
-  // dir is.
   let past_root = format!("ws/src{}", "/..".repeat(tree.top.components().count() + 2));
   assert_eq!(
     [
@@ -74,8 +69,6 @@ fn real_paths_follow_links_on_the_existing_part() {
   );
 }
 
-/// A strict ancestor of a secret (the home over `.ssh`) is one; the
-/// secret itself, a path inside it and an unrelated path are not.
 #[test]
 fn a_strict_ancestor_of_a_secret_is_one() {
   let tree = Tree::new();

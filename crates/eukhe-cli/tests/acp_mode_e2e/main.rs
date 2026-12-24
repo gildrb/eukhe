@@ -21,30 +21,17 @@ use eukhe::eukhe_command;
 #[path = "../support/durable_store.rs"]
 mod durable_store;
 
-/// The child plus the tempdir it runs in: the tempdir must outlive the
-/// child process (its cwd), so it is held on the struct.
 struct AcpChild {
   child: Child,
-  /// `None` once [`AcpChild::close_stdin`] sent EOF.
   stdin: Option<std::process::ChildStdin>,
   lines: Receiver<String>,
   next_id: u64,
-  /// Held (never read) so the child's cwd directory outlives the process:
-  /// dropping the tempdir deletes it and the child's `current_dir` fails.
-  /// `None` for a second child sharing another child's home.
   _home: Option<tempfile::TempDir>,
   spawn_stderr: Option<std::process::ChildStderr>,
-  /// The sandboxed supervisor socket the child spawned: the drop shuts
-  /// the supervisor down with it (a killed child must not leak the
-  /// supervisor into later test binaries).
   socket: std::path::PathBuf,
 }
 
 impl AcpChild {
-  /// Wire one spawned process into the reader thread and the handle:
-  /// the tempdir is held on the struct so the child's cwd directory
-  /// outlives the process, and the supervisor socket is the one the
-  /// drop shuts down.
   fn wrap(
     mut child: std::process::Child,
     home: Option<tempfile::TempDir>,
@@ -78,11 +65,6 @@ impl AcpChild {
     }
   }
 
-  /// The daemon-attached transport: the child spawns its own sandboxed
-  /// supervisor on `<home>/daemon.sock` and hosts the scripted worker
-  /// through the `EUKHE_FAUX_SCRIPT` create-config seam;
-  /// the drop shuts the supervisor down. The socket sits on the struct
-  /// for tests that speak raw daemon commands alongside the ACP frames.
   fn spawn(args: &[&str], script: &serde_json::Value) -> AcpChild {
     let home = tempfile::TempDir::new().unwrap();
     let socket = home.path().join("daemon.sock");
@@ -93,9 +75,6 @@ impl AcpChild {
     Self::wrap(child, Some(home), socket)
   }
 
-  /// The daemon-attached lane whose `rlm.spawn` children are scripted:
-  /// `<home>/child-script.json` rides the `EUKHE_FAUX_CHILD_SCRIPT`
-  /// create-config seam (the worker already consumes the key).
   fn spawn_with_child_script(
     args: &[&str],
     script: &serde_json::Value,
@@ -121,7 +100,6 @@ impl AcpChild {
     stdin.flush().unwrap();
   }
 
-  /// Send EOF: the client disconnects.
   fn close_stdin(&mut self) {
     self.stdin = None;
   }
@@ -137,8 +115,6 @@ impl AcpChild {
     self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
   }
 
-  /// Read frames until the request `id` answers; returns the answer with
-  /// the notifications seen before it, in order.
   fn wait_response(&self, id: u64, timeout: Duration) -> (Value, Vec<Value>) {
     let deadline = Instant::now() + timeout;
     let mut notifications = Vec::new();
@@ -168,8 +144,6 @@ impl AcpChild {
     }
   }
 
-  /// Read frames until one matches — the predicate readiness signal,
-  /// never a timer. The frames before it are dropped.
   fn wait_frame(&self, timeout: Duration, mut frame_matches: impl FnMut(&Value) -> bool) -> Value {
     let deadline = Instant::now() + timeout;
     loop {
@@ -189,9 +163,6 @@ impl AcpChild {
     }
   }
 
-  /// Read frames until one `sessionUpdate` of `kind` arrives — the
-  /// observed-event readiness signal, never a timer. The frames
-  /// before it are dropped.
   fn wait_update(&self, kind: &str, timeout: Duration) {
     self.wait_frame(timeout, |frame| {
       frame["params"]["update"]["sessionUpdate"] == kind
@@ -199,11 +170,6 @@ impl AcpChild {
   }
 }
 
-/// The daemon-attached child's command on `home` and `socket`: the
-/// supervisor-lost exit (TS `exitIfSupervisorOrphanedForTooLong`) runs on
-/// a short window (the env flows child -> supervisor -> worker) instead
-/// of the 5-minute default, and the worker script is
-/// `<home>/worker-script.json`.
 fn daemon_attached_command(
   home: &std::path::Path,
   socket: &std::path::Path,
@@ -227,7 +193,6 @@ fn daemon_attached_command(
   command
 }
 
-/// The sandbox's single worker descriptor.
 fn worker_descriptor(home: &std::path::Path) -> Value {
   std::fs::read_dir(home.join(".eukhe/daemon-workers"))
     .expect("descriptor instances")
@@ -270,10 +235,6 @@ fn initialize_params() -> Value {
 
 const TIMEOUT: Duration = Duration::from_mins(1);
 
-/// Assert a settled turn's stop reason, printing the whole response
-/// envelope on mismatch: an `internal_error`'s failure text (the
-/// `eukhe turn failed: <failure>` message) is otherwise lost — the
-/// `stopReason: null` arms of `assert_eq!` show only the null.
 fn assert_end_turn(response: &Value) {
   assert_eq!(
     response["result"]["stopReason"], "end_turn",
@@ -281,7 +242,6 @@ fn assert_end_turn(response: &Value) {
   );
 }
 
-/// `initialize` + `session/new` on a daemon-attached child; the ACP session id.
 fn initialize_and_new_session(client: &mut AcpChild) -> String {
   let init = client.request("initialize", &initialize_params());
   let _ = client.wait_response(init, TIMEOUT);
@@ -310,7 +270,6 @@ fn assert_prompt_ends_turn(client: &mut AcpChild, session_id: &str, text: &str) 
   updates
 }
 
-/// The supervisor's live sessions (`list`).
 fn live_sessions(socket: &std::path::Path) -> Vec<Value> {
   let list = daemon_request(
     socket,
@@ -323,8 +282,6 @@ fn live_sessions(socket: &std::path::Path) -> Vec<Value> {
     .clone()
 }
 
-/// Stop the sandboxed supervisor a test spawned (the shared-daemon
-/// product behavior leaves it running; a test owns its sandbox).
 fn shutdown_sandboxed_daemon(socket: &std::path::Path) {
   use std::io::Write as _;
   let Ok(mut stream) = eukhe_types::platform::transport::connect_blocking(
@@ -339,11 +296,9 @@ fn shutdown_sandboxed_daemon(socket: &std::path::Path) {
         );
   let _ = stream.write_all(frame.as_bytes());
   let _ = stream.flush();
-  // The supervisor exits after the shutdown response.
   std::thread::sleep(Duration::from_millis(300));
 }
 
-/// One raw daemon command on a fresh connection (the hello frame is skipped by the id match).
 fn daemon_request(socket: &std::path::Path, id: &str, command: &Value) -> Value {
   use std::io::{BufRead as _, BufReader, Write as _};
   let mut writer = eukhe_types::platform::transport::connect_blocking(
@@ -365,16 +320,10 @@ fn daemon_request(socket: &std::path::Path, id: &str, command: &Value) -> Value 
     .unwrap_or_else(|| panic!("the daemon closed without answering {id}"))
 }
 
-/// The namespaced eukhe payload of one `session/update` or
-/// `_eukhe/session_info` frame.
 fn update_meta(frame: &Value) -> &Value {
   &frame["params"]["update"]["_meta"]["com.eukhe"]
 }
 
-/// Read the frames a started session publishes right after its answer:
-/// the commands a prompt may start with (`available_commands_update`),
-/// then the context window in use (`usage_update`). Nothing else comes
-/// between the answer and them.
 fn wait_session_start(client: &AcpChild) {
   let mut seen = Vec::new();
   client.wait_frame(TIMEOUT, |frame| {
@@ -392,13 +341,10 @@ fn wait_session_start(client: &AcpChild) {
   );
 }
 
-/// Whether `frame` is the `_eukhe/run_report` notification.
 fn is_run_report(frame: &Value) -> bool {
   frame["method"] == "_eukhe/run_report"
 }
 
-/// The turn's `_eukhe/run_report` params: the last notification before its
-/// `session/prompt` response, and the only one in `frames`.
 fn turn_run_report<'a>(frames: &'a [Value], session_id: &str) -> &'a Value {
   let reports: Vec<&Value> = frames.iter().filter(|frame| is_run_report(frame)).collect();
   assert_eq!(reports.len(), 1, "one run report per turn: {frames:?}");

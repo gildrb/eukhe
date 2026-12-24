@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of laws/optchat/queries.bend share: the
-# model's node sets, work queue and compaction view are the spec's
-# (spec/memory/optchat.bend)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/optchat/bits.bend as OBits
@@ -15,10 +11,6 @@ import ../../../spec/memory/optchat.bend as S
 import ../push_agrees_always/logic.bend as LLLogic
 import ../push_agrees_always/optchat.bend as LLOptchat
 import ./step.bend as LA
-
-# Logic and Nat
-# -------------
-
 
 def oq.sub0(r: Nat) -> {Nat.sub(r, 0n) == r : Nat}:
   match r:
@@ -34,7 +26,6 @@ def oq.ge_zero(x: Nat) -> {Nat.is_ge(x, 0n) == True{} : Bool}:
     case 1n+p:
       {==}
 
-# at least j, and more, is at least j
 def oq.ge_add(u: Nat, j: Nat, +x: Nat, e: {Nat.is_ge(u, j) == True{} : Bool}) -> {Nat.is_ge(Nat.add(u, x), j) == True{} : Bool}:
   match u j:
     case 0n 0n:
@@ -46,16 +37,12 @@ def oq.ge_add(u: Nat, j: Nat, +x: Nat, e: {Nat.is_ge(u, j) == True{} : Bool}) ->
     case 1n+p 1n+q:
       oq.ge_add(p, q, x, e)
 
-# x·2^l: the push proof's doubling is the spec's
 def oq.sh(l: Nat, +x: Nat) -> {LLLogic.pa.sh(l, x) == S.sh(l, x) : Nat}:
   match l:
     case 0n:
       {==}
     case 1n+p:
       Equal.cong(Nat, Nat, y => Nat.double(y), LLLogic.pa.sh(p, x), S.sh(p, x), oq.sh(p, x))
-
-# Nodes
-# -----
 
 def oq.eq(a: ONode.Node, b: ONode.Node) -> {ONode.Node.eq(a, b) == S.same(a, b) : Bool}:
   match a b:
@@ -72,10 +59,6 @@ def oq.has(xs: List<&2, ONode.Node>, +x: ONode.Node) -> {ONode.Nodes.has(xs, x) 
       %Equal.sym(Bool, ONode.Nodes.has(t, x), S.member(t, x), oq.has(t, x)) : {Bool.or(S.same(h, x), _) == S.member(h <> t, x) : Bool}
       {==}
 
-# The work queue
-# --------------
-
-# with at least jobs unbuilt lines seen, no line of the view starts
 def oq.lines_nil(v: List<&2, ONode.Node>, +info: OInfo.Info, +busy: List<&2, ONode.Node>, +jobs: Nat, +u: Nat, +e: {Nat.is_ge(u, jobs) == True{} : Bool}) -> {S.queue.lines(info, busy, jobs, v, u) == Nil{} : List<&2, ONode.Node>}:
   match v:
     case Nil{}:
@@ -113,7 +96,6 @@ def oq.view_at(g: Bool, b: Bool, f: Bool, +h: ONode.Node, +t: List<&2, ONode.Nod
     case False{} False{} False{}:
       inb
 
-# the view's lines that start: the spec's, within the room
 def oq.view(v: List<&2, ONode.Node>, room: Nat, +info: OInfo.Info, +busy: List<&2, ONode.Node>, +jobs: Nat, +u: Nat) -> {OQueue.cand.view(v, info, busy, jobs, u, room) == S.take(room, S.queue.lines(info, busy, jobs, v, u)) : List<&2, ONode.Node>}:
   match v room:
     case Nil{} 0n:
@@ -137,7 +119,6 @@ def oq.ready_at(f: Bool, +h: ONode.Node, +t: List<&2, ONode.Node>, +r: Nat, +bus
     case False{}:
       i0
 
-# the ready merges that start: the spec's, within the room
 def oq.ready(rs: List<&2, ONode.Node>, room: Nat, +busy: List<&2, ONode.Node>) -> {OQueue.cand.ready(rs, busy, room) == S.take(room, S.queue.ready(busy, rs)) : List<&2, ONode.Node>}:
   match rs room:
     case Nil{} 0n:
@@ -150,8 +131,6 @@ def oq.ready(rs: List<&2, ONode.Node>, room: Nat, +busy: List<&2, ONode.Node>) -
       %oq.has(busy, h) : {OQueue.cand.ready(h <> t, busy, 1n+r) == S.take(1n+r, S.keep(Bool.not(_), h, S.queue.ready(busy, t))) : List<&2, ONode.Node>}
       oq.ready_at(Bool.not(ONode.Nodes.has(busy, h)), h, t, r, busy, oq.ready(t, Nat.sub(r, 0n), busy), oq.ready(t, 1n+r, busy))
 
-# the first n of xs, then the first of ys that are left: the first n of
-# both
 def oq.take_app(n: Nat, xs: List<&2, ONode.Node>, +ys: List<&2, ONode.Node>) -> {List.append(&2, ONode.Node, S.take(n, xs), S.take(Nat.sub(n, List.length(&2, ONode.Node, S.take(n, xs))), ys)) == S.take(n, List.append(&2, ONode.Node, xs, ys)) : List<&2, ONode.Node>}:
   match n:
     case 0n:
@@ -163,10 +142,6 @@ def oq.take_app(n: Nat, xs: List<&2, ONode.Node>, +ys: List<&2, ONode.Node>) -> 
         case +x <> +t:
           Equal.cong(List<&2, ONode.Node>, List<&2, ONode.Node>, z => x <> z, List.append(&2, ONode.Node, S.take(k, t), S.take(Nat.sub(k, List.length(&2, ONode.Node, S.take(k, t))), ys)), S.take(k, List.append(&2, ONode.Node, t, ys)), oq.take_app(k, t, ys))
 
-# A compaction's view
-# -------------------
-
-# a line's end, in bits, is worth the spec's (i+1)·2^l
 def oq.val_end(+l: Nat, +i: List<&2, Bool>) -> {OBits.Bits.val(OBits.Bits.shl(l, OBits.Bits.inc(i))) == S.sh(l, 1n+OBits.Bits.val(i)) : Nat}:
   %Equal.sym(Nat, OBits.Bits.val(OBits.Bits.shl(l, OBits.Bits.inc(i))), LLLogic.pa.sh(l, OBits.Bits.val(OBits.Bits.inc(i))), LLOptchat.pa.val_shl(l, OBits.Bits.inc(i))) : {_ == S.sh(l, 1n+OBits.Bits.val(i)) : Nat}
   %Equal.sym(Nat, OBits.Bits.val(OBits.Bits.inc(i)), 1n+OBits.Bits.val(i), LLOptchat.pa.val_inc(i)) : {LLLogic.pa.sh(l, _) == S.sh(l, 1n+OBits.Bits.val(i)) : Nat}
@@ -186,14 +161,10 @@ def oq.bound(n: ONode.Node) -> {OBits.Bits.val(OCtx.ctx.bound(n)) == S.ctx_bound
         case 1n+p:
           oq.val_end(1n+p, i)
 
-# a line ends by the bound, in bits, as in numbers
 def oq.le(+h: ONode.Node, +bd: List<&2, Bool>) -> {OBits.Bits.le(OCtx.Node.end_bits(h), bd) == Nat.is_le(S.line_end(h), OBits.Bits.val(bd)) : Bool}:
   %Equal.sym(Cmp, OBits.Bits.cmp(OCtx.Node.end_bits(h), bd), Nat.cmp(OBits.Bits.val(OCtx.Node.end_bits(h)), OBits.Bits.val(bd)), LA.pa.cmp_val(OCtx.Node.end_bits(h), bd)) : {Cmp.is_le(_) == Nat.is_le(S.line_end(h), OBits.Bits.val(bd)) : Bool}
   %Equal.sym(Nat, OBits.Bits.val(OCtx.Node.end_bits(h)), S.line_end(h), oq.end(h)) : {Cmp.is_le(Nat.cmp(_, OBits.Bits.val(bd))) == Nat.is_le(S.line_end(h), OBits.Bits.val(bd)) : Bool}
   {==}
-
-# The built nodes' sizes
-# ----------------------
 
 def oq.tg_tip(j: List<&2, Bool>) -> {OInfo.Trie.get(j, OInfo.Tip{}) == None{} : Maybe<&2, Nat>}:
   match j:
@@ -211,7 +182,6 @@ def oq.lg_nil(q: Nat, j: List<&2, Bool>) -> {OInfo.Lvls.get(q, Nil{}, j) == None
     case 1n+p:
       {==}
 
-# a trie, read after a set
 def oq.tr(i: List<&2, Bool>, t: OInfo.Trie, j: List<&2, Bool>, +z: Nat) -> {OInfo.Trie.get(j, OInfo.Trie.set(i, t, z)) == S.info_pick(S.bits_same(i, j), z, OInfo.Trie.get(j, t)) : Maybe<&2, Nat>}:
   match i t:
     case Nil{} OInfo.Tip{}:
@@ -265,7 +235,6 @@ def oq.tr(i: List<&2, Bool>, t: OInfo.Trie, j: List<&2, Bool>, +z: Nat) -> {OInf
         case True{} <> q:
           oq.tr(r, hi, q, z)
 
-# the levels, read after a set
 def oq.lv(l: Nat, ts: List<&2, OInfo.Trie>, k: Nat, +i: List<&2, Bool>, +j: List<&2, Bool>, +z: Nat) -> {OInfo.Lvls.get(k, OInfo.Lvls.set(l, ts, i, z), j) == S.info_pick(Bool.and(Nat.is_eq(l, k), S.bits_same(i, j)), z, OInfo.Lvls.get(k, ts, j)) : Maybe<&2, Nat>}:
   match l:
     case 0n:

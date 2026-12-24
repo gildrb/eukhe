@@ -1,20 +1,14 @@
 use crate::error::{FieldReads, Readback};
 
-/// Whether a field hides its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldKind {
   Plain,
   Secure,
 }
 
-/// What stands in for the written text where a read-back repeats it.
 const WRITTEN: &str = "<the written text>";
-/// Characters of a read-back a refusal quotes.
 const SHOWN: usize = 200;
 
-/// Exact equality or a same-length mask is the verdict: a reformatted value
-/// was not shown to hold what was sent. `sent` was written so the field
-/// should read `expected`; `actual` is what it reads, `None` when unread.
 pub(crate) fn text_readback(
   sent: &str,
   expected: &str,
@@ -47,7 +41,6 @@ pub(crate) fn text_readback(
   })
 }
 
-/// `text` cut to [`SHOWN`] characters, the last an ellipsis when cut.
 fn cut(text: &str) -> String {
   if text.chars().nth(SHOWN).is_none() {
     return text.to_owned();
@@ -57,7 +50,6 @@ fn cut(text: &str) -> String {
   shown
 }
 
-/// Whether `actual` is one repeated mask character.
 fn masked(actual: &str) -> bool {
   let mut chars = actual.chars();
   chars.next().is_some_and(|first| {
@@ -65,8 +57,6 @@ fn masked(actual: &str) -> bool {
   })
 }
 
-/// Whether `actual` masks `value`: one mask character per character or
-/// UTF-16 unit.
 fn masks(actual: &str, value: &str) -> bool {
   let shown = actual.chars().count();
   masked(actual) && (shown == value.chars().count() || shown == value.encode_utf16().count())

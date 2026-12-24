@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_watched_token
-#
-# PROOF: the request tag 2 and phase tag 0 read back; the clock's
-# token tag reads back and is unknown (LA.unknown_token_tag), so the clock and the phase
-# are Bad and the abort answers the phase error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

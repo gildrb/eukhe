@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW model_name_entry_malformed_unless_request
-#
-# PROOF: the Bad arm answers exactly the malformed error, which contradicts
-# the premise; a request read is the spelling of a request that fits, then
-# its rest (mnx.rp_all).
-
 import Base
 import ../../bend/ffi_model_name.bend as FM
 import ../../bend/wire.bend as Wr

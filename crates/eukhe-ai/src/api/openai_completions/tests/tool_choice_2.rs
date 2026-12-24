@@ -33,7 +33,6 @@ fn content_json(content: &[crate::types::AssistantContentBlock]) -> Vec<JsonValu
     .collect()
 }
 
-/// `toolCall` has no TS scratch fields (`streamIndex`, `partialArgs`).
 fn assert_no_scratch_fields(tool_call: &JsonValue) {
   assert!(tool_call.get("streamIndex").is_none(), "{tool_call}");
   assert!(tool_call.get("partialArgs").is_none(), "{tool_call}");
@@ -397,8 +396,6 @@ async fn keeps_developer_messages_for_openai_reasoning_model_instructions() {
 
 #[test]
 fn stores_openrouter_kimi_k2_6_reasoning_replay_compat_in_built_in_metadata() {
-  // `:free` variant delisted from the OpenRouter API; the generator override
-  // matches any `moonshotai/kimi-k2.6*` variant that is listed.
   let compat = compat_json(&catalog_model("openrouter", "moonshotai/kimi-k2.6"));
   assert_eq!(compat["supportsDeveloperRole"], json!(false));
   assert_eq!(
@@ -488,8 +485,6 @@ async fn replays_xiaomi_mimo_assistant_tool_calls_with_empty_reasoning_content_w
     replayed_assistant,
     &json!({ "role": "assistant", "reasoning_content": "" }),
   );
-  // MiMo on the Xiaomi hosts takes the thinking object alone (no
-  // `reasoning_effort`).
   assert_eq!(params["thinking"], json!({ "type": "enabled" }));
   assert!(params.get("reasoning_effort").is_none());
 }
@@ -541,7 +536,6 @@ async fn keeps_non_opencode_go_reasoning_deltas_on_the_original_reasoning_field(
 #[test]
 fn replays_opencode_go_reasoning_thinking_blocks_as_reasoning_content() {
   let model = completions_model("opencode-go", "kimi-k3", &json!({}));
-  // TS spreads `model.compat` (absent here) under an explicit full record.
   let compat = ResolvedCompat {
     supports_store: false,
     supports_developer_role: false,
@@ -604,11 +598,6 @@ fn replays_opencode_go_reasoning_thinking_blocks_as_reasoning_content() {
   assert!(messages[0].get("reasoning").is_none());
 }
 
-/// The `OpenCode` hosts speak the openai dialect (the thinking object is
-/// for Moonshot-native Kimi, Z.AI, Zhipu and Xiaomi `MiMo` only), so Kimi
-/// K2.6 there sends no
-/// thinking object; thinking off is its lowest offered effort, and a
-/// request that names no level without turning reasoning off sends none.
 #[tokio::test]
 async fn sends_the_lowest_effort_for_opencode_kimi_k2_6_when_thinking_is_off() {
   let model = catalog_model("opencode", "kimi-k2.6");
@@ -661,7 +650,6 @@ async fn keeps_disabled_thinking_for_moonshot_kimi_k2_6_when_thinking_is_off() {
   assert!(params.get("reasoning_effort").is_none());
 }
 
-/// `{ apiKey: "test", maxTokens: 123 }` simple options.
 fn max_tokens_options() -> SimpleStreamOptions {
   let mut options = simple_options();
   options.stream.max_tokens = Some(123);
@@ -679,8 +667,6 @@ async fn assert_sends_max_tokens(model: &crate::types::Model) {
   );
 }
 
-/// The `OpenCode` hosts take `max_completion_tokens` (only the Go gateway's
-/// `DeepSeek` V4 Flash/Pro lanes take `max_tokens`).
 #[tokio::test]
 async fn sends_max_completion_tokens_for_opencode_completions_models() {
   for model in [
@@ -744,8 +730,6 @@ async fn sends_max_tokens_for_z_ai_completions_models() {
   }
 }
 
-/// The catalog model uses `openai-responses`; TS `streamSimple` (compat.ts)
-/// routes it there, so this case goes through the top-level router.
 #[tokio::test]
 async fn omits_reasoning_effort_for_opencode_grok_build() {
   let model = catalog_model("opencode", "grok-build-0.1");
@@ -826,7 +810,6 @@ async fn preserves_prompt_tokens_details_cache_read_write_fields_from_chunk_usag
   )
   .await;
 
-  // cached_tokens is documented as cache reads; cache_write_tokens is separate.
   assert_eq!(response.usage.input, 20);
   assert_eq!(response.usage.cache_read, 50);
   assert_eq!(response.usage.cache_write, 30);
@@ -854,7 +837,6 @@ async fn preserves_prompt_tokens_details_cache_read_write_fields_from_choice_usa
   )
   .await;
 
-  // cached_tokens is documented as cache reads; cache_write_tokens is separate.
   assert_eq!(response.usage.input, 20);
   assert_eq!(response.usage.cache_read, 50);
   assert_eq!(response.usage.cache_write, 30);

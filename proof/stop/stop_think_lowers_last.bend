@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_lowers_last
-#
-# PROOF: a row at the cap is not under it; both tests are rewritten; the ladder computes.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ./base.bend as LA

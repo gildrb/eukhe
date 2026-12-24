@@ -249,8 +249,6 @@ fn failed_output_shows_by_default_and_the_edit_diff_at_every_level() {
     ],
     "{overview}"
   );
-  // The edit's diff renders whole at every level: the change is never
-  // behind the tool output's expansion.
   let diff = [
     "   ok edit  src/hello.rs - +1 -1",
     "       1   fn greet() {",

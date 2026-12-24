@@ -1,21 +1,8 @@
-# eukhe: lemmas shared by the proofs of area phrase. Each search law is
-# first proven without its premise, for the search's own answer b: when b
-# is True the claim holds, when False there is nothing to show (phb.CP,
-# phb.SP, phb.OSP). The induction follows the search itself (the text
-# first, then the items), and each step names the answers of its
-# sub-searches as parameters of a helper, which splits on them. The start
-# edge: the search carries a flag "a phrase may start here"; phb.may_at is
-# that flag after a text, and phb.start shows it is the spec's start edge.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/phrase.bend as P
 import ../../laws/phrase.bend as Phrase
 
-# Logic
-# -----
-
-# a lazy `or` whose rest is True is True
 def phb.or_rest(y: Bool, f: Unit -> Bool, e: {f(Unit{}) == True{} : Bool}) -> {P.pm.or(y, f) == True{} : Bool}:
   match y:
     case True{}:
@@ -23,7 +10,6 @@ def phb.or_rest(y: Bool, f: Unit -> Bool, e: {f(Unit{}) == True{} : Bool}) -> {P
     case False{}:
       e
 
-# a Bool `or` whose right side is True is True
 def phb.or_r(y: Bool) -> {Bool.or(y, True{}) == True{} : Bool}:
   match y:
     case True{}:
@@ -38,16 +24,12 @@ def phb.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
     case False{}:
       Logic.absurd({False{} == True{} : Bool}, ea)
 
-# a lazy `or` is the Bool `or`
 def phb.or_lazy(a: Bool, b: Bool) -> {P.pm.or(a, u => b) == Bool.or(a, b) : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
       {==}
-
-# Chars
-# -----
 
 def phb.none(cs: List<&2, Char>, +v: U32) -> {P.none_of(cs, Chr{v}) == Phrase.sp_none(cs, v) : Bool}:
   match cs:
@@ -59,7 +41,6 @@ def phb.none(cs: List<&2, Char>, +v: U32) -> {P.none_of(cs, Chr{v}) == Phrase.sp
           %Equal.sym(Bool, P.none_of(t, Chr{v}), Phrase.sp_none(t, v), phb.none(t, v)) : {Bool.and(Bool.not(Char.is_eq(Chr{w}, Chr{v})), _) == Phrase.sp_none(Chr{w} <> t, v) : Bool}
           {==}
 
-# the code's class test is the spec's
 def phb.cls(k: P.Cls, x: Char) -> {P.is1(k, x) == Phrase.sp_cls(k, x) : Bool}:
   match k:
     case P.CIn{lo, hi}:
@@ -71,21 +52,17 @@ def phb.cls(k: P.Cls, x: Char) -> {P.is1(k, x) == Phrase.sp_cls(k, x) : Bool}:
         case Chr{v}:
           phb.none(cs, v)
 
-# a char of the class passes the code's test
 def phb.cls_t(+k: P.Cls, +x: Char, e: {Phrase.sp_cls(k, x) == True{} : Bool}) -> {P.is1(k, x) == True{} : Bool}:
   Equal.trans(Bool, P.is1(k, x), Phrase.sp_cls(k, x), True{}, phb.cls(k, x), e)
 
-# the spec's class test agrees with a True answer of the code's
 def phb.cls_s(+k: P.Cls, +x: Char, e: {P.is1(k, x) == True{} : Bool}) -> {Phrase.sp_cls(k, x) == True{} : Bool}:
   Equal.trans(Bool, Phrase.sp_cls(k, x), P.is1(k, x), True{}, Equal.sym(Bool, P.is1(k, x), Phrase.sp_cls(k, x), phb.cls(k, x)), e)
 
-# the code's word test is the spec's
 def phb.word(x: Char) -> {P.is_word(x) == Phrase.sp_word(x) : Bool}:
   match x:
     case Chr{v}:
       {==}
 
-# the code's end edge is the spec's
 def phb.end(e: P.Edge, s: String) -> {P.end_ok(e, s) == Phrase.sp_end_ok(e, s) : Bool}:
   match e:
     case P.EFree{}:
@@ -105,9 +82,6 @@ def phb.end_t(+e: P.Edge, +s: String, h: {Phrase.sp_end_ok(e, s) == True{} : Boo
 def phb.end_s(+e: P.Edge, +s: String, h: {P.end_ok(e, s) == True{} : Bool}) -> {Phrase.sp_end_ok(e, s) == True{} : Bool}:
   Equal.trans(Bool, Phrase.sp_end_ok(e, s), P.end_ok(e, s), True{}, Equal.sym(Bool, P.end_ok(e, s), Phrase.sp_end_ok(e, s), phb.end(e, s)), h)
 
-# Prefix test, complete
-# ---------------------
-
 def phb.CP(u: String, its: List<&2, P.It>, rest: String, end: P.Edge, b: Bool) -> Type:
   match b:
     case True{}:
@@ -115,7 +89,6 @@ def phb.CP(u: String, its: List<&2, P.It>, rest: String, end: P.Edge, b: Bool) -
     case False{}:
       Unit
 
-# no items: a text the end edge holds for passes
 def phb.nil(s: String, +end: P.Edge, he: {Phrase.sp_end_ok(end, s) == True{} : Bool}) -> {P.pm(s, Nil{}, end) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -123,7 +96,6 @@ def phb.nil(s: String, +end: P.Edge, he: {Phrase.sp_end_ok(end, s) == True{} : B
     case SCon{+x, +t}:
       phb.end_t(end, SCon{x, t}, he)
 
-# an optional item the text skips: a text that passes the rest passes
 def phb.opt_skip(s: String, c: P.Cls, k: List<&2, P.It>, +end: P.Edge, e: {P.pm(s, k, end) == True{} : Bool}) -> {P.pm(s, P.Opt{c} <> k, end) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -132,7 +104,6 @@ def phb.opt_skip(s: String, c: P.Cls, k: List<&2, P.It>, +end: P.Edge, e: {P.pm(
       %Equal.sym(Bool, P.pm(SCon{x, t}, k, end), True{}, e) : {P.pm.or(_, u => P.pm.and(P.is1(c, x), v => P.pm(t, k, end))) == True{} : Bool}
       {==}
 
-# a star the empty text skips: a text that passes the rest passes
 def phb.star_skip(s: String, c: P.Cls, k: List<&2, P.It>, +end: P.Edge, e: {P.pm(s, k, end) == True{} : Bool}) -> {P.pm(s, P.Star{c} <> k, end) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -199,7 +170,6 @@ def phb.cp_star(+x: Char, +t: String, +rest: String, +c: P.Cls, +k: List<&2, P.I
         case False{}:
           Unit{}
 
-# whatever the spec answers for u, the code's prefix test agrees when True
 def phb.cp(u: String, its: List<&2, P.It>, +rest: String, +end: P.Edge, +he: {Phrase.sp_end_ok(end, rest) == True{} : Bool}) -> phb.CP(u, its, rest, end, Phrase.sp_lang(u, its)):
   match u:
     case SNil{}:
@@ -227,9 +197,6 @@ def phb.cp(u: String, its: List<&2, P.It>, +rest: String, +end: P.Edge, +he: {Ph
             case P.Star{+c}:
               phb.cp_star(x, t, rest, c, k, end, Phrase.sp_lang(SCon{x, t}, k), phb.cp(SCon{x, t}, k, rest, end, he), Phrase.sp_cls(c, x), {==}, Phrase.sp_lang(t, P.Star{c} <> k), phb.cp(t, P.Star{c} <> k, rest, end, he))
 
-# Prefix test, sound
-# ------------------
-
 def phb.SP(s: String, its: List<&2, P.It>, end: P.Edge, b: Bool) -> Type:
   match b:
     case True{}:
@@ -237,8 +204,6 @@ def phb.SP(s: String, its: List<&2, P.It>, end: P.Edge, b: Bool) -> Type:
     case False{}:
       Unit
 
-# a part that matches the rest of the items matches with an optional item
-# before
 def phb.lang_opt(u: String, +c: P.Cls, +k: List<&2, P.It>, e: {Phrase.sp_lang(u, k) == True{} : Bool}) -> {Phrase.sp_lang(u, P.Opt{c} <> k) == True{} : Bool}:
   match u:
     case SNil{}:
@@ -247,7 +212,6 @@ def phb.lang_opt(u: String, +c: P.Cls, +k: List<&2, P.It>, e: {Phrase.sp_lang(u,
       %Equal.sym(Bool, Phrase.sp_lang(SCon{y, w}, k), True{}, e) : {Bool.or(_, Bool.and(Phrase.sp_cls(c, y), Phrase.sp_lang(w, k))) == True{} : Bool}
       {==}
 
-# a part that matches the rest of the items matches with a star before
 def phb.lang_star(u: String, +c: P.Cls, +k: List<&2, P.It>, e: {Phrase.sp_lang(u, k) == True{} : Bool}) -> {Phrase.sp_lang(u, P.Star{c} <> k) == True{} : Bool}:
   match u:
     case SNil{}:
@@ -256,7 +220,6 @@ def phb.lang_star(u: String, +c: P.Cls, +k: List<&2, P.It>, e: {Phrase.sp_lang(u
       %Equal.sym(Bool, Phrase.sp_lang(SCon{y, w}, k), True{}, e) : {Bool.or(_, Bool.and(Phrase.sp_cls(c, y), Phrase.sp_lang(w, P.Star{c} <> k))) == True{} : Bool}
       {==}
 
-# the empty text with no items: the end edge holds for the empty rest
 def phb.sp_end_nil(end: P.Edge) -> phb.SP(SNil{}, Nil{}, end, P.end_ok(end, SNil{})):
   match end:
     case P.EFree{}:
@@ -282,7 +245,6 @@ def phb.sp_star_skip(-s: String, +c: P.Cls, +k: List<&2, P.It>, -end: P.Edge, b:
     case False{}:
       Unit{}
 
-# on the empty text, a True prefix test has its part
 def phb.sp_nil(its: List<&2, P.It>, +end: P.Edge) -> phb.SP(SNil{}, its, end, P.pm(SNil{}, its, end)):
   match its:
     case Nil{}:
@@ -296,7 +258,6 @@ def phb.sp_nil(its: List<&2, P.It>, +end: P.Edge) -> phb.SP(SNil{}, its, end, P.
         case P.Star{+c}:
           phb.sp_star_skip(SNil{}, c, k, end, P.pm(SNil{}, k, end), phb.sp_nil(k, end))
 
-# no items: the part is empty, the rest is the text
 def phb.sp_end(+s: String, +end: P.Edge, b: Bool, eb: {P.end_ok(end, s) == b : Bool}) -> phb.SP(s, Nil{}, end, b):
   match b:
     case True{}:
@@ -357,7 +318,6 @@ def phb.sp_star(+x: Char, -t: String, +c: P.Cls, +k: List<&2, P.It>, -end: P.Edg
         case False{}:
           Unit{}
 
-# whatever the code's prefix test answers for s, a True answer has a part
 def phb.sp(s: String, +its: List<&2, P.It>, +end: P.Edge) -> phb.SP(s, its, end, P.pm(s, its, end)):
   match s:
     case SNil{}:
@@ -375,10 +335,6 @@ def phb.sp(s: String, +its: List<&2, P.It>, +end: P.Edge) -> phb.SP(s, its, end,
             case P.Star{+c}:
               phb.sp_star(x, t, c, k, end, P.pm(SCon{x, t}, k, end), phb.sp(SCon{x, t}, k, end), P.is1(c, x), {==}, P.pm(t, P.Star{c} <> k, end), phb.sp(t, P.Star{c} <> k, end))
 
-# The start edge
-# --------------
-
-# the search's flag after the text a, from the flag m before it
 def phb.may_at(a: String, +st: P.Edge, m: Bool) -> Bool:
   match a:
     case SNil{}:
@@ -400,8 +356,6 @@ def phb.text_false(a: String) -> {phb.may_at(a, P.EText{}, False{}) == False{} :
     case SCon{x, t}:
       phb.text_false(t)
 
-# after x then t, the flag of a whole word is whether the last char is no
-# word char
 def phb.word_at(t: String, +x: Char) -> {phb.may_at(t, P.EWord{}, Bool.not(P.is_word(x))) == Phrase.sp_last_free(SCon{x, t}) : Bool}:
   match t:
     case SNil{}:
@@ -409,7 +363,6 @@ def phb.word_at(t: String, +x: Char) -> {phb.may_at(t, P.EWord{}, Bool.not(P.is_
     case SCon{+y, w}:
       phb.word_at(w, y)
 
-# the flag after a text a, from the start, is the spec's start edge
 def phb.start(st: P.Edge, a: String) -> {phb.may_at(a, st, True{}) == Phrase.sp_start_ok(st, a) : Bool}:
   match st:
     case P.EFree{}:
@@ -427,10 +380,6 @@ def phb.start(st: P.Edge, a: String) -> {phb.may_at(a, st, True{}) == Phrase.sp_
         case SCon{x, t}:
           phb.text_false(t)
 
-# Search, complete
-# ----------------
-
-# a text that passes the prefix test, where the flag is True, is found
 def phb.here(m: Bool, s: String, +st: P.Edge, +its: List<&2, P.It>, +end: P.Edge, hm: {m == True{} : Bool}, e: {P.pm(s, its, end) == True{} : Bool}) -> {P.occ(s, st, its, end, m) == True{} : Bool}:
   match m:
     case True{}:
@@ -443,17 +392,12 @@ def phb.here(m: Bool, s: String, +st: P.Edge, +its: List<&2, P.It>, +end: P.Edge
     case False{}:
       Logic.absurd({P.occ(s, st, its, end, False{}) == True{} : Bool}, hm)
 
-# a text that passes the prefix test after any text a, where the flag after
-# a is True, is found
 def phb.oc(a: String, +s: String, +st: P.Edge, +its: List<&2, P.It>, +end: P.Edge, m: Bool, hm: {phb.may_at(a, st, m) == True{} : Bool}, e: {P.pm(s, its, end) == True{} : Bool}) -> {P.occ(String.append(a, s), st, its, end, m) == True{} : Bool}:
   match a:
     case SNil{}:
       phb.here(m, s, st, its, end, hm, e)
     case SCon{+y, +w}:
       phb.or_rest(P.pm.and(m, u => P.pm(SCon{y, String.append(w, s)}, its, end)), v => P.occ(String.append(w, s), st, its, end, P.step(st, y)), phb.oc(w, s, st, its, end, P.step(st, y), hm, e))
-
-# Search, sound
-# -------------
 
 def phb.OSP(s: String, st: P.Edge, its: List<&2, P.It>, end: P.Edge, m: Bool, b: Bool) -> Type:
   match b:
@@ -494,8 +438,6 @@ def phb.os_con(+x: Char, -t: String, +st: P.Edge, -its: List<&2, P.It>, -end: P.
     case False{}:
       phb.os_next(x, t, st, its, end, False{}, b2, ih)
 
-# whatever the code's search answers for s from the flag m, a True answer
-# has its parts
 def phb.os(s: String, +st: P.Edge, +its: List<&2, P.It>, +end: P.Edge, m: Bool) -> phb.OSP(s, st, its, end, m, P.occ(s, st, its, end, m)):
   match s:
     case SNil{}:
@@ -503,7 +445,6 @@ def phb.os(s: String, +st: P.Edge, +its: List<&2, P.It>, +end: P.Edge, m: Bool) 
     case SCon{+x, +t}:
       phb.os_con(x, t, st, its, end, m, P.pm(SCon{x, t}, its, end), phb.sp(SCon{x, t}, its, end), P.occ(t, st, its, end, P.step(st, x)), phb.os(t, st, its, end, P.step(st, x)))
 
-# the law's form of a found phrase
 def phb.SSP(s: String, st: P.Edge, its: List<&2, P.It>, en: P.Edge, b: Bool) -> Type:
   match b:
     case True{}:
@@ -519,16 +460,6 @@ def phb.os_fin(-s: String, +st: P.Edge, -its: List<&2, P.It>, -en: P.Edge, b: Bo
     case False{}:
       Unit{}
 
-# A list of phrases
-# -----------------
-
-# the code's lazy search of a list is the spec's
-# The one-pass search
-# -------------------
-
-# whether one of the phrases is found from the place s on, each one's
-# start flag the one-pass search's (first: s is the text; w: the char
-# before s is a word char)
 def phb.occs(+s: String, phs: List<&2, P.Ph>, +first: Bool, +w: Bool) -> Bool:
   match phs:
     case Nil{}:
@@ -538,7 +469,6 @@ def phb.occs(+s: String, phs: List<&2, P.Ph>, +first: Bool, +w: Bool) -> Bool:
         case P.Ph{+st, its, end}:
           Bool.or(P.occ(s, st, its, end, P.may(st, first, w)), phb.occs(s, more, first, w))
 
-# whether one of the phrases starts at the place where the text is x then t
 def phb.heres(phs: List<&2, P.Ph>, +x: Char, +t: String, +first: Bool, +w: Bool) -> Bool:
   match phs:
     case Nil{}:
@@ -622,7 +552,6 @@ def phb.at_end(phs: List<&2, P.Ph>, h: Bool, +first: Bool, +w: Bool) -> {P.here.
               %Equal.sym(Bool, P.pm.if(m, SNil{}, its, end), P.pm.and(m, u => P.pm(SNil{}, its, end)), phb.end_if(m, its, end)) : {Bool.or(_, phb.occs(SNil{}, more, first, w)) == Bool.or(False{}, phb.occs(SNil{}, P.Ph{st, its, end} <> more, first, w)) : Bool}
               {==}
 
-# the start flag after the char x is the search's step
 def phb.step_may(st: P.Edge, +x: Char) -> {P.step(st, x) == P.may(st, False{}, P.is_word(x)) : Bool}:
   match st:
     case P.EFree{}:
@@ -654,7 +583,6 @@ def phb.and_lazy(a: Bool, b: Bool) -> {P.pm.and(a, u => b) == Bool.and(a, b) : B
     case False{}:
       {==}
 
-# a place of the text x then t: the phrases that start there, or later
 def phb.split(phs: List<&2, P.Ph>, +x: Char, +t: String, +first: Bool, +w: Bool) -> {phb.occs(SCon{x, t}, phs, first, w) == Bool.or(phb.heres(phs, x, t, first, w), phb.occs(t, phs, False{}, P.is_word(x))) : Bool}:
   match phs:
     case Nil{}:
@@ -711,6 +639,5 @@ def phb.occs_any(+s: String, phs: List<&2, P.Ph>) -> {phb.occs(s, phs, True{}, F
           %Equal.sym(Bool, P.may(st, True{}, False{}), True{}, phb.start_may(st, False{})) : {Bool.or(P.occ(s, st, its, end, _), phb.occs(s, more, True{}, False{})) == Phrase.sp_any(s, P.Ph{st, its, end} <> more) : Bool}
           Equal.cong(Bool, Bool, z => Bool.or(P.found(s, P.Ph{st, its, end}), z), phb.occs(s, more, True{}, False{}), Phrase.sp_any(s, more), phb.occs_any(s, more))
 
-# the code's one-pass search of a list is the spec's
 def phb.any(+s: String, +phs: List<&2, P.Ph>) -> {P.any(s, phs) == Phrase.sp_any(s, phs) : Bool}:
   Equal.trans(Bool, P.any.go(s, phs, True{}, False{}, False{}), phb.occs(s, phs, True{}, False{}), Phrase.sp_any(s, phs), phb.any_go(s, phs, True{}, False{}, False{}), phb.occs_any(s, phs))

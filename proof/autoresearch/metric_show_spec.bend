@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW metric_show_spec
-#
-# PROOF: the printer's digit chars are the grammar's (ms.ds), its split of
-# the digits is the spec's take and drop (ms.split), its count and zeros
-# are the spec's (ms.len, ms.zeros), so each branch of the printer spells
-# what the spec's text spells (ms.mag, ms.scaled), with the same sign
-# (ms.sign).
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../spec/autoresearch/metric_line.bend as SL

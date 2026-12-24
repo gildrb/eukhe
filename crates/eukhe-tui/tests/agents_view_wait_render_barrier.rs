@@ -112,8 +112,6 @@ impl MockSupervisor {
               return;
             }
           }
-          // The never-answered catalog: the request was heard,
-          // the needle never lands.
           CatalogAnswer::Never => {}
         },
         "roster_unsubscribe" => {
@@ -245,8 +243,6 @@ async fn the_barrier_deadline_pops_the_hold_and_the_plan_proceeds() {
         needle: "carried one".to_string(),
         timeout_ms: 500,
       },
-      // The settle window paints the pop's status note before the
-      // Enter opens the row.
       AgentsStep::WaitSettle { timeout_ms: 300 },
       AgentsStep::Key("enter".to_string()),
     ],
@@ -283,8 +279,6 @@ async fn the_barrier_deadline_pops_the_hold_and_the_plan_proceeds() {
     "the plan proceeded past the popped hold: the Enter opened the roster's default row"
   );
 
-  // The join never rides the quiet cap (the teardown's fire-and-forget
-  // unsubscribe runs on this yield and ends the mock).
   tokio::time::sleep(Duration::from_millis(250)).await;
   let _ = server.join();
 }

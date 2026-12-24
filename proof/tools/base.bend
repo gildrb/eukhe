@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tools share
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
@@ -31,9 +29,6 @@ def pl.ids_refl(r: List<&2, Nat>) -> {Tl.ids.eq(r, r) == True{} : Bool}:
       %tools.pl.eq_refl(y) : {Bool.and(_, Tl.ids.eq(yr, yr)) == True{} : Bool}
       pl.ids_refl(yr)
 
-# 2. The schema
-# -------------
-
 def pl.add_has(b: Bool, +ps: List<&2, Nat>, e: {Tl.elem(ps, Tl.intent()) == b : Bool}) -> {Tl.elem(Tl.add_intent(b, ps), Tl.intent()) == True{} : Bool}:
   match b:
     case True{}:
@@ -41,27 +36,12 @@ def pl.add_has(b: Bool, +ps: List<&2, Nat>, e: {Tl.elem(ps, Tl.intent()) == b : 
     case False{}:
       {==}
 
-# 3. A path
-# ---------
-
 def pl.len(xs: List<&2, Nat>) -> Nat:
   match xs:
     case Nil{}:
       0n
     case y <> rest:
       1n+pl.len(rest)
-
-# ---- shell ----
-
-# proof_shell: the G2 laws (shell classification) of
-# the step model in bend/tools.bend part 4. An effect of a part is in the
-# join of the parts (`ps.elem_app_l`, `ps.elem_app_r`, by induction on the
-# parts before it). A step has the secret effect exactly when one of its
-# parts names a secret path (`ps.secret_iff`).
-
-# Logic
-# -----
-
 
 def shell.ps.or_tr(a: Bool, +b: Bool, hb: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -82,10 +62,6 @@ def shell.ps.eq_of_is_eq(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) 
       %shell.ps.eq_of_is_eq(ap, bp, h) : {1n+ap == 1n+_ : Nat}
       {==}
 
-# A step made of parts
-# --------------------
-
-# an element of ys is an element of xs ++ ys
 def ps.elem_app_r(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Tl.elem(ys, c) == True{} : Bool}) -> {Tl.elem(List.append(&2, Nat, xs, ys), c) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -93,7 +69,6 @@ def ps.elem_app_r(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Tl.elem(ys
     case +x <> +xr:
       shell.ps.or_tr(Nat.is_eq(x, c), Tl.elem(List.append(&2, Nat, xr, ys), c), ps.elem_app_r(xr, ys, c, h))
 
-# the head test b of an element of xs: either b, or c is in the rest
 def ps.app_head(b: Bool, +xr: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Bool.or(b, Tl.elem(xr, c)) == True{} : Bool}, ih: {Tl.elem(xr, c) == True{} : Bool} -> {Tl.elem(List.append(&2, Nat, xr, ys), c) == True{} : Bool}) -> {Bool.or(b, Tl.elem(List.append(&2, Nat, xr, ys), c)) == True{} : Bool}:
   match b:
     case True{}:
@@ -101,7 +76,6 @@ def ps.app_head(b: Bool, +xr: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Bo
     case False{}:
       ih(h)
 
-# an element of xs is an element of xs ++ ys
 def ps.elem_app_l(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Tl.elem(xs, c) == True{} : Bool}) -> {Tl.elem(List.append(&2, Nat, xs, ys), c) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -116,9 +90,6 @@ def ps.step_holds_every_part(+pre: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, +
     case q <> pr:
       ps.elem_app_r(q, Tl.join(List.append(&2, List<&2, Nat>, pr, p <> post)), c, ps.step_holds_every_part(pr, p, post, c, has))
 
-# The secret effect
-# -----------------
-
 def shell.ps.or_assoc(b: Bool, +p: Bool, +q: Bool) -> {Bool.or(b, Bool.or(p, q)) == Bool.or(Bool.or(b, p), q) : Bool}:
   match b:
     case True{}:
@@ -126,7 +97,6 @@ def shell.ps.or_assoc(b: Bool, +p: Bool, +q: Bool) -> {Bool.or(b, Bool.or(p, q))
     case False{}:
       {==}
 
-# c is in xs ++ ys exactly when it is in xs or in ys
 def ps.elem_app(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat) -> {Tl.elem(List.append(&2, Nat, xs, ys), c) == Bool.or(Tl.elem(xs, c), Tl.elem(ys, c)) : Bool}:
   match xs:
     case Nil{}:
@@ -135,8 +105,6 @@ def ps.elem_app(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat) -> {Tl.elem(List
       %Equal.sym(Bool, Tl.elem(List.append(&2, Nat, xr, ys), c), Bool.or(Tl.elem(xr, c), Tl.elem(ys, c)), ps.elem_app(xr, ys, c)) : {Bool.or(Nat.is_eq(x, c), _) == Bool.or(Bool.or(Nat.is_eq(x, c), Tl.elem(xr, c)), Tl.elem(ys, c)) : Bool}
       shell.ps.or_assoc(Nat.is_eq(x, c), Tl.elem(xr, c), Tl.elem(ys, c))
 
-# the head c of the codes, with test b = Nat.is_eq(c, 6n): a dropped 6
-# leaves the rest, a kept code is not 6
 def ps.plain_head(b: Bool, +c: Nat, +acc: List<&2, Nat>, e: {Nat.is_eq(c, 6n) == b : Bool}, ih: {Tl.elem(acc, 6n) == False{} : Bool}) -> {Tl.elem(Tl.plain.add(b, c, acc), 6n) == False{} : Bool}:
   match b:
     case True{}:
@@ -145,7 +113,6 @@ def ps.plain_head(b: Bool, +c: Nat, +acc: List<&2, Nat>, e: {Nat.is_eq(c, 6n) ==
       %Equal.sym(Bool, Nat.is_eq(c, 6n), False{}, e) : {Bool.or(_, Tl.elem(acc, 6n)) == False{} : Bool}
       ih
 
-# the plain codes hold no secret
 def ps.plain_no_secret(cs: List<&2, Nat>) -> {Tl.elem(Tl.plain(cs), 6n) == False{} : Bool}:
   match cs:
     case Nil{}:
@@ -153,8 +120,6 @@ def ps.plain_no_secret(cs: List<&2, Nat>) -> {Tl.elem(Tl.plain(cs), 6n) == False
     case +c <> +rest:
       ps.plain_head(Nat.is_eq(c, 6n), c, Tl.plain(rest), {==}, ps.plain_no_secret(rest))
 
-# a part has the secret effect exactly when it names a secret path (its
-# secret field s)
 def ps.part_secret(o: List<&2, Nat>, s: Bool) -> {Tl.elem(Tl.part.effs(Tl.Part{o, s}), 6n) == s : Bool}:
   match s:
     case True{}:
@@ -162,8 +127,6 @@ def ps.part_secret(o: List<&2, Nat>, s: Bool) -> {Tl.elem(Tl.part.effs(Tl.Part{o
     case False{}:
       ps.plain_no_secret(o)
 
-# a step has the secret effect exactly when one of its parts names a
-# secret path
 def ps.secret_iff(xs: List<&2, Tl.Part>) -> {Tl.elem(Tl.join(Tl.parts.effs(xs)), 6n) == Tools.tools_some_secret(xs) : Bool}:
   match xs:
     case Nil{}:

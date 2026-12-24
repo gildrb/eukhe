@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW privacy_entry_scrub
-#
-# PROOF: the event reads back: its tag (wire_nat_round_trip), its classes
-# (wire_nats_spells, wire_list_round_trip; every tag fits, pen.vals_tags_fit),
-# its values (wire_strs_round_trip), zipped back into the values
-# (pen.zip_vals); the entry's reply to them is the laws' (pen.reply).
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../bend/ffi_privacy.bend as FP

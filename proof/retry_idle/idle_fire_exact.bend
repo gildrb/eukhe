@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW idle_fire_exact
-# The stepper Rust opens with a deadline above 0 is the model's fresh
-# deadline (fe.opened). Fed events with no stall answered, it holds the
-# deadline, the latest life the events reported and the holds they left
-# (fe.inv: a fire that answered no stall slept and kept the state). A fire
-# from there answers the model's decision, which is the answer fire_ok
-# calls right (LA.ri.fire_ok).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
@@ -15,13 +7,11 @@ import ../../laws/retry_idle.bend as RetryIdle
 import ../../laws/base.bend as LawsBase
 import ./base.bend as LA
 
-# the stepper Rust opens with a deadline above 0
 def fe.opened(+d: Nat, fits: {LawsBase.wire_fits(d) == True{} : Bool}, positive: {Nat.is_gt(d, 0n) == True{} : Bool}) -> {Fi.Live{R.IdleSt{d, 0n, 0n, False{}}} == RetryIdle.ri_opened(d) : Fi.St}:
   %Equal.sym(Fi.St & String, Fi.open(RetryIdle.spell_open(False{}, False{}, 1n, False{}, d)), Fi.open.end(True{}, Fi.Open{False{}, False{}, 1n, False{}, d}), LA.ri.open_spelled(False{}, False{}, 1n, False{}, d, fits)) : {Fi.Live{R.IdleSt{d, 0n, 0n, False{}}} == RetryIdle.ri_state(_) : Fi.St}
   %Equal.sym(Bool, Nat.is_gt(d, 0n), True{}, positive) : {Fi.Live{R.IdleSt{d, 0n, 0n, False{}}} == RetryIdle.ri_state(Fi.reply(R.idle.fired(d, 0n, 0n, R.idle.wake.sel(_, Nat.sub(d, 0n))))) : Fi.St}
   {==}
 
-# a fire that answered no stall slept, and kept the state
 def fe.slept(w: R.Wake, +d: Nat, +l: Nat, +h: Nat, q: {Bool.not(String.eq(RetryIdle.ri_reply(Fi.reply(R.idle.fired(d, l, h, w))), "1,0,")) == True{} : Bool}) -> {Fi.Live{R.IdleSt{d, l, h, False{}}} == RetryIdle.ri_state(Fi.reply(R.idle.fired(d, l, h, w))) : Fi.St}:
   match w:
     case R.WakeStall{}:
@@ -29,16 +19,12 @@ def fe.slept(w: R.Wake, +d: Nat, +l: Nat, +h: Nat, q: {Bool.not(String.eq(RetryI
     case R.WakeSleep{us}:
       {==}
 
-# the quiet premise, read after the model's step: its reply was no stall
 def fe.qa(+s: R.IdleSt, +e: R.IdleEv, -rest: List<&2, R.IdleEv>, fits: {RetryIdle.ev_fits(e) == True{} : Bool}, quiet: {RetryIdle.ri_quiet(e <> rest, Fi.Live{s}) == True{} : Bool}) -> {Bool.not(String.eq(RetryIdle.ri_reply(Fi.reply(R.idle.step(s, e))), "1,0,")) == True{} : Bool}:
   Equal.trans(Bool, Bool.not(String.eq(RetryIdle.ri_reply(Fi.reply(R.idle.step(s, e))), "1,0,")), Bool.not(String.eq(RetryIdle.ri_reply(Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e))), "1,0,")), True{}, Equal.cong(Fi.St & String, Bool, x => Bool.not(String.eq(RetryIdle.ri_reply(x), "1,0,")), Fi.reply(R.idle.step(s, e)), Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)), Equal.sym(Fi.St & String, Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)), Fi.reply(R.idle.step(s, e)), LA.ri.ev(s, e, fits))), LA.ri.and_l(Bool.not(String.eq(RetryIdle.ri_reply(Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e))), "1,0,")), RetryIdle.ri_quiet(rest, RetryIdle.ri_state(Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)))), quiet))
 
-# the quiet premise, read after the model's step: the rest is quiet
 def fe.qb(+s: R.IdleSt, +e: R.IdleEv, +rest: List<&2, R.IdleEv>, fits: {RetryIdle.ev_fits(e) == True{} : Bool}, quiet: {RetryIdle.ri_quiet(e <> rest, Fi.Live{s}) == True{} : Bool}) -> {RetryIdle.ri_quiet(rest, RetryIdle.ri_state(Fi.reply(R.idle.step(s, e)))) == True{} : Bool}:
   Equal.trans(Bool, RetryIdle.ri_quiet(rest, RetryIdle.ri_state(Fi.reply(R.idle.step(s, e)))), RetryIdle.ri_quiet(rest, RetryIdle.ri_state(Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)))), True{}, Equal.cong(Fi.St & String, Bool, x => RetryIdle.ri_quiet(rest, RetryIdle.ri_state(x)), Fi.reply(R.idle.step(s, e)), Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)), Equal.sym(Fi.St & String, Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)), Fi.reply(R.idle.step(s, e)), LA.ri.ev(s, e, fits))), LA.ri.and_r(Bool.not(String.eq(RetryIdle.ri_reply(Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e))), "1,0,")), RetryIdle.ri_quiet(rest, RetryIdle.ri_state(Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)))), quiet))
 
-# fed quiet events, the stepper holds the latest life and the holds they
-# report
 def fe.inv(pre: List<&2, R.IdleEv>, +d: Nat, +l: Nat, +h: Nat, +fits: {RetryIdle.evs_fit(pre) == True{} : Bool}, +quiet: {RetryIdle.ri_quiet(pre, Fi.Live{R.IdleSt{d, l, h, False{}}}) == True{} : Bool}) -> {Fi.Live{R.IdleSt{d, RetryIdle.ri_latest(pre, l), RetryIdle.ri_holds(pre, h), False{}}} == RetryIdle.ri_feed(pre, Fi.Live{R.IdleSt{d, l, h, False{}}}) : Fi.St}:
   match pre:
     case Nil{}:
@@ -68,7 +54,6 @@ def fe.inv(pre: List<&2, R.IdleEv>, +d: Nat, +l: Nat, +h: Nat, +fits: {RetryIdle
           %kept : {Fi.Live{R.IdleSt{d, RetryIdle.ri_latest(rest, l), RetryIdle.ri_holds(rest, h), False{}}} == RetryIdle.ri_feed(rest, _) : Fi.St}
           fe.inv(rest, d, l, h, LA.ri.and_r(RetryIdle.ev_fits(R.IdleFire{now}), RetryIdle.evs_fit(rest), fits), q2)
 
-# the reply to a fire: the timer's decision, spelled
 def fe.last(+d: Nat, +l: Nat, +h: Nat, w: R.Wake) -> {RetryIdle.ri_reply(Fi.reply(R.idle.fired(d, l, h, w))) == RetryIdle.spell_reply(Some{w}) : String}:
   match w:
     case R.WakeStall{}:

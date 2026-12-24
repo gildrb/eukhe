@@ -18,8 +18,6 @@ use crate::durable::bounded_output::BoundedOutput;
 use crate::durable::tool_contract;
 use crate::durable::HostDeps;
 
-/// The text the model gets of `done`, bounded by `output`; the rows of a
-/// read or grep that survive the bound become seen, and only those.
 pub(super) async fn bounded(
   documents: &eukhe_docs::Documents,
   done: &Done,
@@ -36,11 +34,6 @@ pub(super) async fn bounded(
   (text, diagnostic)
 }
 
-/// The registration of `function`. `edit` runs sequentially with the kernel
-/// cell that may also edit and never replays blindly: its probe looks at
-/// the files a call interrupted by a crash was writing, so the call is
-/// adopted, run again, or reported interrupted as they show
-/// ([`probe::probe`]). The others only read and replay safely.
 pub(super) fn document_tool(
   function: Function,
   host: &Arc<DocumentsHost>,
@@ -78,8 +71,6 @@ pub(super) fn document_tool(
   define_tool(registration)
 }
 
-/// Relative paths resolve against the session's working directory (the
-/// agent's cwd, else the session's).
 async fn execute(
   function: Function,
   host: Arc<DocumentsHost>,
@@ -147,16 +138,9 @@ async fn execute(
   }
 }
 
-/// The longest side, in pixels, of an image `read` attaches as it is on
-/// disk (Anthropic's recommended size, omp's read limit).
 const READ_IMAGE_MAX_SIDE: u64 = 1568;
-/// The largest image file `read` attaches as it is on disk (omp's).
 const READ_IMAGE_MAX_BYTES: u64 = 500 * 1024;
 
-/// Why `read` does not attach `image` for `model`, or `None` when it does:
-/// the model sees images, and the image is within both read limits and the
-/// model's own image resize limits (`inputLimits.images.resize`). A larger
-/// image is for `attach_image`, which resizes it.
 fn image_refusal(image: &ReadImage<'_>, model: Option<&Model>) -> Option<String> {
   let Some(model) = model.filter(|model| model.input.contains(&Modality::Image)) else {
     return Some("Not attached: this model cannot see images.".to_string());
@@ -172,8 +156,6 @@ fn image_refusal(image: &ReadImage<'_>, model: Option<&Model>) -> Option<String>
   let max_height = resize
     .and_then(|resize| resize.max_height)
     .map_or(READ_IMAGE_MAX_SIDE, |max| max.min(READ_IMAGE_MAX_SIDE));
-  // The model's byte limit is on the base64 payload: 4 characters per 3
-  // bytes.
   let max_bytes = resize
     .and_then(|resize| resize.max_bytes)
     .map_or(READ_IMAGE_MAX_BYTES, |max| {
@@ -237,9 +219,6 @@ mod tests {
     }
   }
 
-  /// `read` attaches a PNG or JPEG to a vision model within 1568 pixels a
-  /// side and 500 KB, lowered by the model's own resize limits; anything
-  /// else names `attach_image`, and a model without vision gets none.
   #[test]
   fn read_attaches_images_within_the_read_and_model_limits() {
     fn image(width: u32, height: u32, bytes: &[u8]) -> ReadImage<'_> {
@@ -259,7 +238,6 @@ mod tests {
       Some(ModelImageResizeOptions {
         max_width: Some(1000),
         max_height: Some(2000),
-        // The base64 length of 200 KB.
         max_bytes: Some(273_068),
         jpeg_quality: Some(80),
       }),

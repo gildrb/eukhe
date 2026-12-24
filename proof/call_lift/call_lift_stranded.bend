@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_stranded
-#
-# PROOF: the lookup finds the family (cll.fam_found); the call is not at its current rev (the premise), no step leaves its rev (cll.step_none), and a walk with no step is none at every fuel (cll.walk_none), so the lift answers stranded.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

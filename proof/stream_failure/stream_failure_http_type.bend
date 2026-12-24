@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_http_type
-#
-# PROOF: the HTTP cause carries the body type, else the code, else the class name (LA.sfh.or2).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW wait_go_exact
-# By induction on the signals: an ended wait walks to nothing; an open one
-# ends at its first event, cancel or passing tick, then walks ended.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws

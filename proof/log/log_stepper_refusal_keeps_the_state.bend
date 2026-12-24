@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_stepper_refusal_keeps_the_state
-#
-# A step that reads a commit answers a plan, never the error form
-# (pe.reply_ok); every refused step answers the state it was given.
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr

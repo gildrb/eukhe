@@ -3,8 +3,6 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// An element's role, normalized across platforms. `Other` keeps a role the
-/// vocabulary does not name, lowercased, as the platform spelled it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
   Window,
@@ -44,7 +42,6 @@ pub enum Role {
   Other(String),
 }
 
-/// Printed names, as `ax` lines show them and `find` matches them.
 const NAMED: &[(&str, Role)] = &[
   ("window", Role::Window),
   ("webarea", Role::WebArea),
@@ -83,7 +80,6 @@ const NAMED: &[(&str, Role)] = &[
 ];
 
 impl Role {
-  /// The role a printed or platform name stands for, ignoring ASCII case.
   #[must_use]
   pub fn from_name(name: &str) -> Self {
     NAMED
@@ -95,7 +91,6 @@ impl Role {
       )
   }
 
-  /// The printed name.
   #[must_use]
   pub fn name(&self) -> &str {
     match self {
@@ -107,13 +102,11 @@ impl Role {
     }
   }
 
-  /// A macOS `AX*` role.
   #[must_use]
   pub fn from_macos(native: &str) -> Self {
     Self::from_name(native.strip_prefix("AX").unwrap_or(native))
   }
 
-  /// An AT-SPI role name; `lines` tells a text area from a field.
   #[must_use]
   pub fn from_atspi(native: &str, lines: TextLines) -> Self {
     const ALIASES: &[(&str, Role)] = &[
@@ -143,7 +136,6 @@ impl Role {
       )
   }
 
-  /// Controls whose own action is a press.
   pub(crate) fn pressable(&self) -> bool {
     matches!(
       self,
@@ -160,7 +152,6 @@ impl Role {
     )
   }
 
-  /// Roles a line keeps even without a name or action.
   pub(crate) fn interactable(&self) -> bool {
     matches!(
       self,
@@ -181,8 +172,6 @@ impl Role {
     )
   }
 
-  /// Containers that keep their own line around a single survivor: the
-  /// role tells where the child sits.
   pub(crate) fn structural(&self) -> bool {
     matches!(
       self,
@@ -200,13 +189,11 @@ impl Role {
     )
   }
 
-  /// Text inputs whose confirm and cancel actions go unlisted.
   pub(crate) fn text_input(&self) -> bool {
     matches!(self, Self::TextField | Self::TextArea | Self::ComboBox)
   }
 }
 
-/// Whether an AT-SPI text element holds one line or many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextLines {
   Single,

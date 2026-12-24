@@ -20,11 +20,6 @@ use eukhe_core::kernel::shared::{
 mod executable_script;
 use executable_script::write_executable_script;
 
-/// Speaks protocol v3: ready, then per request the oversized unterminated
-/// line (the corruption under test), a multi-MiB blank line followed by a
-/// plain stdout frame (the linear-scan test), a host request (oversized,
-/// of an unserved type, or served) whose reply it echoes as stdout, or a
-/// plain done frame.
 const FAKE_RUNTIME: &str = r#"#!/usr/bin/env python3
 import json
 import sys
@@ -65,7 +60,6 @@ fn fake_runtime_path() -> std::path::PathBuf {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let path = dir.path().join("fake-kernel");
   write_executable_script(&path, FAKE_RUNTIME, 0o755);
-  // Leak the temp dir: the script must exist until the spawned child exits.
   std::mem::forget(dir);
   path
 }
@@ -92,7 +86,6 @@ fn manager(python: std::path::PathBuf) -> ReplKernelManager {
   })
 }
 
-/// The host reply the fake runtime echoed for one host-request cell.
 async fn host_reply(manager: &ReplKernelManager, code: &str) -> serde_json::Value {
   let result = manager
     .execute(code, ExecuteOptions::default())
@@ -137,7 +130,6 @@ async fn host_requests_get_one_reply_each_and_only_served_ones_run() {
       }),
     ]
   );
-  // The session kept working: no repair, the same child serves on.
   let follow = manager
     .execute("42", ExecuteOptions::default())
     .await
@@ -178,8 +170,6 @@ async fn oversized_unterminated_protocol_line_poisons_and_repairs() {
 
 #[tokio::test]
 async fn normal_protocol_lines_still_stream_through_the_bounded_reader() {
-  // Multiple frames in one 64 Ki chunk plus a trailing partial line must
-  // all dispatch: the chunked reader only poisons past the ceiling.
   let manager = manager(fake_runtime_path());
   manager
     .start(KernelStartOptions::default())
@@ -192,7 +182,6 @@ async fn normal_protocol_lines_still_stream_through_the_bounded_reader() {
       .expect("execute must not fail");
     assert_eq!(result.status, ExecuteStatus::Ok);
   }
-  // Give the teardown its full grace window (the fake lives until EOF).
   let _ = tokio::time::timeout(
     Duration::from_secs(10),
     manager.shutdown(KernelShutdownOptions::default()),
@@ -227,7 +216,6 @@ async fn multi_mib_blank_protocol_line_is_read_in_linear_time() {
     .is_ok());
 }
 
-/// The user + system CPU this test process (every thread) has used.
 fn process_cpu_time() -> Duration {
   use nix::sys::resource::{getrusage, UsageWho};
   let usage = getrusage(UsageWho::RUSAGE_SELF).expect("getrusage(RUSAGE_SELF)");

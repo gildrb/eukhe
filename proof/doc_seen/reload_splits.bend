@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW reload_splits
-#
-# PROOF: by induction on the first records; a record is kept or dropped by
-# its own version only.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

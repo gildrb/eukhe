@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW core_facts_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (fd.req of core_facts_reads_only_requests); when it reads
-# none the entry answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_facts.bend as FFx
 import ../../bend/wire.bend as Wr

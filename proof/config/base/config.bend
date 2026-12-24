@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area config share
-
 import Base
 import ../../../bend/config.bend as Cf
 import ../../../laws/config.bend as Config
@@ -8,35 +6,6 @@ import ../../base/nat.bend as LNat
 import ../../base/logic/nat.bend as LLogicNat
 import ../../../spec/settings/config_rules.bend as CR
 
-# ---- config ----
-
-# proof_config: lemmas for LAWS.bend section config over bend/config.bend (and
-# bend/default_model.bend, proved in PROOF.bend section default_model).
-#
-# Writes. A broken read writes nothing by definition. A set gives every
-# entry of its key the new value in its place, or puts a new entry last;
-# a delete drops the entries of its key. Neither changes the first entry
-# of another key (`pcf.del_keeps`, `pcf.set_miss`, inductions on the
-# document).
-#
-# Leaves. Each leaf adds its path to the applied list when it is good,
-# and to the reported list when it is not; the proofs follow the skill
-# loading proofs of PROOF.bend section progress_report, whose logic lemmas
-# they reuse.
-#
-# Trust and entries. An untrusted project adds only its preferences; a
-# key no preference names is looked up past them in the global document
-# (an induction on the items). A merged map puts the project entries
-# first, so a name the project has is found there, and another name is
-# found in the global map (an induction on the project entries).
-#
-# A recursive proof takes the value it inspects as a parameter (Bend
-# matches only parameters), with an equation that names it.
-
-# Writes
-# ------
-
-# a false pick is the later value
 def pcf.pick_false(b: Bool, v: Nat, +later: Maybe<&2, Nat>, h: {b == False{} : Bool}) -> {Cf.pick(b, v, later) == later : Maybe<&2, Nat>}:
   match b:
     case True{}:
@@ -44,10 +13,6 @@ def pcf.pick_false(b: Bool, v: Nat, +later: Maybe<&2, Nat>, h: {b == False{} : B
     case False{}:
       {==}
 
-# Sets
-# ----
-
-# Some v when b, else none
 def pcf.some_if(b: Bool, v: Nat) -> Maybe<&2, Nat>:
   match b:
     case True{}:
@@ -55,7 +20,6 @@ def pcf.some_if(b: Bool, v: Nat) -> Maybe<&2, Nat>:
     case False{}:
       None{}
 
-# m, or Some v when m is none
 def pcf.or_some(m: Maybe<&2, Nat>, v: Nat) -> Maybe<&2, Nat>:
   match m:
     case None{}:
@@ -63,7 +27,6 @@ def pcf.or_some(m: Maybe<&2, Nat>, v: Nat) -> Maybe<&2, Nat>:
     case Some{x}:
       Some{x}
 
-# none when b, else m
 def pcf.none_unless(b: Bool, m: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match b:
     case True{}:
@@ -78,7 +41,6 @@ def pcf.rep_hit.step(b: Bool, w: Nat, +v: Nat, later: Maybe<&2, Nat>, h: Bool, i
     case False{}:
       ih
 
-# a replace of key k: the first entry of k holds v when d has k
 def pcf.rep_hit(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.lookup(Cf.replace(d, k, v), k) == pcf.some_if(Cf.has_key(d, k), v) : Maybe<&2, Nat>}:
   match d:
     case Nil{}:
@@ -95,7 +57,6 @@ def pcf.app_hit.step(b: Bool, w: Nat, v: Nat, l1: Maybe<&2, Nat>, l2: Maybe<&2, 
     case False{}:
       ih
 
-# an entry of key k put last: the first entry of k is d's, else the new one
 def pcf.app_hit(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.lookup(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}]), k) == pcf.or_some(Cf.lookup(d, k), v) : Maybe<&2, Nat>}:
   match d:
     case Nil{}:
@@ -113,7 +74,6 @@ def pcf.miss.step(b: Bool, w: Nat, l: Maybe<&2, Nat>, h: Bool, ih: {pcf.none_unl
     case False{}:
       ih
 
-# a document without key k has no entry of k
 def pcf.miss(d: List<&2, Cf.Entry>, +k: Nat) -> {pcf.none_unless(Cf.has_key(d, k), Cf.lookup(d, k)) == None{} : Maybe<&2, Nat>}:
   match d:
     case Nil{}:
@@ -141,7 +101,6 @@ def pcf.set_hit.go(b: Bool, +d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, eb: {Cf.ha
       %Equal.sym(Maybe<&2, Nat>, Cf.lookup(d, k), None{}, pcf.unless_false(Cf.has_key(d, k), Cf.lookup(d, k), eb, pcf.miss(d, k))) : {pcf.or_some(_, v) == Some{v} : Maybe<&2, Nat>}
       {==}
 
-# a set of key k to v: the first entry of k holds v
 def pcf.set_hit(+d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.lookup(Cf.set(d, k, v), k) == Some{v} : Maybe<&2, Nat>}:
   pcf.set_hit.go(Cf.has_key(d, k), d, k, v, {==})
 
@@ -164,7 +123,6 @@ def pcf.rep_miss.step(b1: Bool, b2: Bool, w: Nat, v: Nat, l1: Maybe<&2, Nat>, l2
     case False{}:
       ih
 
-# a replace of key k keeps the first entry of every other key j
 def pcf.rep_miss(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Cf.lookup(Cf.replace(d, k, v), j) == Cf.lookup(d, j) : Maybe<&2, Nat>}:
   match d:
     case Nil{}:
@@ -174,7 +132,6 @@ def pcf.rep_miss(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_e
         case Cf.Entry{+i, w}:
           pcf.rep_miss.step(Nat.is_eq(i, j), Nat.is_eq(i, k), w, v, Cf.lookup(Cf.replace(rest, k, v), j), Cf.lookup(rest, j), pcf.rep_miss(rest, k, v, j, h), pcf.not_both.go(Nat.is_eq(i, k), i, j, k, {==}, h))
 
-# an entry of key k put last keeps the first entry of every other key j
 def pcf.app_miss(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Cf.lookup(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}]), j) == Cf.lookup(d, j) : Maybe<&2, Nat>}:
   match d:
     case Nil{}:
@@ -192,12 +149,8 @@ def pcf.set_miss.go(b: Bool, +d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, 
     case False{}:
       pcf.app_miss(d, k, v, j, h)
 
-# a set of key k keeps the first entry of every other key j
 def pcf.set_miss(+d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +j: Nat, +h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Cf.lookup(Cf.set(d, k, v), j) == Cf.lookup(d, j) : Maybe<&2, Nat>}:
   pcf.set_miss.go(Cf.has_key(d, k), d, k, v, j, h)
-
-# Entries
-# -------
 
 def pcf.mf.pick(b: Bool, fs: List<&2, Cf.Entry>, x: Maybe<&2, List<&2, Cf.Entry>>, y: Maybe<&2, List<&2, Cf.Entry>>, ih: {x == y : Maybe<&2, List<&2, Cf.Entry>>}) -> {Cf.find.pick(b, fs, x) == Config.cf_find.pick(b, fs, y) : Maybe<&2, List<&2, Cf.Entry>>}:
   match b:
@@ -206,7 +159,6 @@ def pcf.mf.pick(b: Bool, fs: List<&2, Cf.Entry>, x: Maybe<&2, List<&2, Cf.Entry>
     case False{}:
       ih
 
-# the model's find is the laws' restatement
 def pcf.mf.find(es: List<&2, Cf.Named>, +n: Nat) -> {Cf.find(es, n) == Config.cf_find(es, n) : Maybe<&2, List<&2, Cf.Entry>>}:
   match es:
     case Nil{}:
@@ -223,7 +175,6 @@ def pcf.mf.first(b: Bool, fs: List<&2, Cf.Entry>, x: Maybe<&2, List<&2, Cf.Entry
     case False{}:
       ih
 
-# a name in the merged map: the project's entry, else the global one
 def pcf.mf.merged(+g: List<&2, Cf.Named>, p: List<&2, Cf.Named>, +n: Nat) -> {Cf.find(Cf.merge(g, p), n) == Config.cf_or(Config.cf_find(p, n), Config.cf_find(g, n)) : Maybe<&2, List<&2, Cf.Entry>>}:
   match p:
     case Nil{}:
@@ -248,7 +199,6 @@ def pcf.cl.join.go(xs: List<&2, String>, +x: String) -> {Cf.join(x <> xs) == Con
       %pcf.cl.join.go(ys, y) : {String.append(x, SCon{'.', Cf.join(y <> ys)}) == String.append(x, SCon{'.', _}) : String}
       {==}
 
-# the model joins a path as the laws do
 def pcf.cl.join(p: List<&2, String>) -> {Cf.join(p) == Config.cf_join(p) : String}:
   match p:
     case Nil{}:
@@ -276,7 +226,6 @@ def pcf.cl.prefix(a: List<&2, String>, b: List<&2, String>) -> {Cf.prefix(a, b) 
           %pcf.cl.prefix(xs, ys) : {Bool.and(String.eq(x, y), Cf.prefix(xs, ys)) == Bool.and(String.eq(x, y), _) : Bool}
           {==}
 
-# the first rule whose path is a prefix, over any table
 def pcf.cl.go(rs: List<&2, Cf.Rule>, +p: List<&2, String>) -> {Cf.classify.go(rs, p) == Config.cf_hit(rs, p) : Cf.Hit}:
   match rs:
     case Nil{}:
@@ -291,12 +240,10 @@ def pcf.cl.go(rs: List<&2, Cf.Rule>, +p: List<&2, String>) -> {Cf.classify.go(rs
 def pcf.cl.rules() -> {Cf.rules() == Config.cf_rules() : List<&2, Cf.Rule>}:
   {==}
 
-# the model classifies a path as the laws do
 def pcf.classify(+p: List<&2, String>) -> {Cf.classify(p) == Config.cf_hit(Config.cf_rules(), p) : Cf.Hit}:
   %pcf.cl.rules() : {Cf.classify.go(Cf.rules(), p) == Config.cf_hit(_, p) : Cf.Hit}
   pcf.cl.go(Cf.rules(), p)
 
-# the model's verdict on a scope is the laws'
 def pcf.applies(t: Cf.Trust, s: Cf.Scope) -> {Cf.applies(t, s) == Config.cf_applies(t, s) : Bool}:
   match t:
     case Cf.Trusted{}:
@@ -322,7 +269,6 @@ def pcf.applies(t: Cf.Trust, s: Cf.Scope) -> {Cf.applies(t, s) == Config.cf_appl
         case Cf.GlobalOnly{}:
           {==}
 
-# d has key k when its keys hold k
 def pcf.wx.has(d: List<&2, Cf.Entry>, +k: Nat) -> {Cf.has_key(d, k) == Config.cf_mem(Config.cf_keys(d), k) : Bool}:
   match d:
     case Nil{}:
@@ -340,7 +286,6 @@ def pcf.wx.pv(b: Bool, v: Nat, w: Nat) -> {Cf.pick_v(b, v, w) == Config.cf_put_v
     case False{}:
       {==}
 
-# the model's replace is the laws'
 def pcf.wx.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.replace(d, k, v) == Config.cf_replace(d, k, v) : List<&2, Cf.Entry>}:
   match d:
     case Nil{}:
@@ -359,7 +304,6 @@ def pcf.wx.set(b: Bool, +d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.set.go(
     case False{}:
       {==}
 
-# a set is the laws' edit of a Set
 def pcf.set_spec(+d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.set(d, k, v) == Config.cf_edited(d, Cf.Set{k, v}) : List<&2, Cf.Entry>}:
   %pcf.wx.has(d, k) : {Cf.set.go(Cf.has_key(d, k), d, k, v) == Config.cf_set_in(_, d, k, v) : List<&2, Cf.Entry>}
   pcf.wx.set(Cf.has_key(d, k), d, k, v)

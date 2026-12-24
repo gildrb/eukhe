@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_in_only_at
-#
-# PROOF: by induction on the list: the act is its head (at position 0) or
-# an act of its tail (pgt.only_at); mem holds only of an act (pgt.mem_in).
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

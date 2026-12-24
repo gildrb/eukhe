@@ -88,8 +88,6 @@ struct MockSupervisor {
 impl MockSupervisor {
   fn serve(mut self) -> Vec<Value> {
     let mut cycles = Vec::new();
-    // Armed by `set_thinking_level` when the session pins the
-    // failed-read fallback: every later state read refuses.
     let mut state_reads_fail = false;
     let (stream, _) = self.listener.accept().expect("accept");
     let write_stream = stream.try_clone().expect("clone mock socket");
@@ -478,8 +476,6 @@ fn effort_picker_lists_the_offered_levels_with_the_effective_one_marked() {
     .rev()
     .find(|frame| frame.contains("Thinking Level"))
     .expect("the picker rendered");
-  // Each level row reads `[x] <level>` or `[ ] <level>` (the status
-  // line at `low` carries no checkbox).
   let rows: Vec<(bool, String)> = picker
     .lines()
     .filter_map(|row| {
@@ -520,7 +516,6 @@ fn shift_tab_on_an_off_only_ladder_changes_nothing() {
     .iter()
     .find(|frame| frame.contains("Current model offers no other thinking level"))
     .expect("the note rendered");
-  // The path segment follows the tier directly: no thinking label.
   assert!(noted.contains("[M] gpt-4o-mini auto - [T] /tmp"), "{noted}");
 }
 

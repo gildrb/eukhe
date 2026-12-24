@@ -39,7 +39,6 @@ static_regexp!(
   "u"
 );
 
-/// `Idna.IsHostname`: RFC 1123 hostnames, allowing valid Punycode labels.
 pub(crate) fn is_hostname(value: &str) -> bool {
   utf16_len(value) <= 253
     && value.split('.').all(|label| {
@@ -48,8 +47,6 @@ pub(crate) fn is_hostname(value: &str) -> bool {
     })
 }
 
-/// `Idna.IsIdnHostname`: internationalized hostnames after the UTS #46-style
-/// mappings `TypeBox` applies.
 pub(crate) fn is_idn_hostname(value: &str) -> bool {
   if value.contains(' ') {
     return false;
@@ -103,8 +100,6 @@ fn is_ascii_label(value: &str) -> bool {
     && RE_ASCII_LDH.test(value)
 }
 
-/// `value.toLowerCase().startsWith('xn--')`. Only `X`/`x` and `N`/`n` lower
-/// to `x`/`n`, so a match implies the first four bytes are ASCII.
 fn ace_body(value: &str) -> Option<&str> {
   let (prefix, body) = value.split_at_checked(4)?;
   prefix.eq_ignore_ascii_case("xn--").then_some(body)
@@ -121,8 +116,6 @@ fn puny_label(body: &str) -> Option<Label> {
     return None;
   }
   let decoded = decode(&body.to_lowercase()).filter(|decoded| !decoded.is_ascii())?;
-  // A decoded RTL label triggers the domain rule, but the original
-  // A-label always starts with the letter `x` when that rule checks it.
   Some(match unicode_label(&decoded)? {
     Label::RightToLeft => Label::RightToLeft,
     Label::Letter | Label::Nonletter => Label::Letter,
@@ -145,18 +138,12 @@ fn unicode_label(value: &str) -> Option<Label> {
     if test_char(&RE_RFC5892_DISALLOWED, current) || !test_char(&RE_PERMITTED_CATEGORY, current) {
       return None;
     }
-    // `!prev` / `!next`: absent or U+0000.
     let next = chars.peek().copied().filter(|c| *c != '\0');
     let allowed = match current {
-      // MIDDLE DOT (Catalan)
       '\u{00B7}' => previous == Some('l') && next == Some('l'),
-      // Greek KERAIA
       '\u{0375}' => next.is_some_and(|c| test_char(&RE_SCRIPT_GREEK, c)),
-      // Hebrew GERESH / GERSHAYIM
       '\u{05F3}' | '\u{05F4}' => previous.is_some_and(|c| test_char(&RE_SCRIPT_HEBREW, c)),
-      // ZWNJ: RFC 5892 Appendix A.1
       '\u{200C}' => previous.is_some_and(|c| !c.is_ascii() || test_char(&RE_VIRAMA, c)),
-      // ZWJ: RFC 5892 Appendix A.2
       '\u{200D}' => previous.is_some_and(|c| test_char(&RE_VIRAMA, c)),
       _ => true,
     };
@@ -184,8 +171,6 @@ fn unicode_label(value: &str) -> Option<Label> {
   valid.then_some(label)
 }
 
-/// Only Bidi distinctions used by the label rules. Nonspacing marks and
-/// other neutral characters are allowed in either direction.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bidi {
   Left,
@@ -224,7 +209,6 @@ const PUNYCODE_DAMP: usize = 700;
 const PUNYCODE_INITIAL_BIAS: usize = 72;
 const PUNYCODE_INITIAL_N: usize = 128;
 
-/// The Punycode threshold for digit position `position`.
 fn threshold(position: usize, bias: usize) -> usize {
   position
     .saturating_sub(bias)
@@ -243,8 +227,6 @@ fn adapt(delta: usize, num_points: usize, first_time: bool) -> usize {
   scaled + (PUNYCODE_BASE - PUNYCODE_TMIN + 1) * delta / (delta + PUNYCODE_SKEW)
 }
 
-/// `TypeBox`'s Punycode `Decode`. A decode error or a lone surrogate
-/// (which no later label check permits) makes the label invalid.
 fn decode(value: &str) -> Option<String> {
   let (basic, encoded) = value.rsplit_once('-').unwrap_or(("", value));
   if !basic.is_ascii() {
@@ -285,7 +267,6 @@ fn decode(value: &str) -> Option<String> {
   Some(output.into_iter().collect())
 }
 
-/// Every emitted digit is one byte. Only the A-label length is observed.
 fn punycode_len(input: &str) -> usize {
   let basic_length = input.chars().filter(char::is_ascii).count();
   let mut encoded_length = basic_length + usize::from(basic_length > 0);

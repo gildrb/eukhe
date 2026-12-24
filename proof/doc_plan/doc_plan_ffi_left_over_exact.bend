@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_ffi_left_over_exact
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
@@ -16,8 +14,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_ffi_left_over_exact: the left-over error comes only from a question the decoder read with input after it; what it read is spelled and fits (dp.pr). A malformed request answers another text, and a whole question an answer, never an error form (dp.answer_not_err).
 
 def dp.lo_end(-s: String, +q: FDp.Req, r: String, pr: {s == DocPlan.spell_req(q, r) : String} & {DocPlan.req_fits(q) == True{} : Bool}, e: {FDp.ffi.done(q, Wr.end(r)) == Wr.err("doc_plan: input left after the request") : String}) -> Sigma<&1, &1, DocPlan.LeftOver, w => {s == DocPlan.spell_left_over(w) : String} & {DocPlan.req_fits(DocPlan.left_req(w)) == True{} : Bool}>:
   match r:

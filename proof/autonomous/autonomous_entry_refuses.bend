@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW autonomous_entry_refuses
-#
-# PROOF: the entry answers either a step, which opens with its tag (a
-# Nat, never 'E': wire_nat_not_err), or the one error form; so an answer
-# that opens with 'E' is that error form.
-
 import Base
 import ../../bend/autonomous.bend as Au
 import ../../bend/ffi_autonomous.bend as FAu

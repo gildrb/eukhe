@@ -5,7 +5,6 @@ use eukhe_ai::api::simple_options::maps_forced_tool_choice;
 use eukhe_ai::types::{SimpleStreamOptions, ThinkingLevel, ToolChoice};
 use serde_json::{json, Value};
 
-/// The `tool_choice` of a `streamSimple` payload; `null` when absent.
 async fn tool_choice(
   model_overrides: Value,
   reasoning: Option<ThinkingLevel>,
@@ -63,8 +62,6 @@ async fn manual_thinking_omits_a_forced_choice_and_adaptive_thinking_keeps_it() 
   );
 }
 
-/// `maps_forced_tool_choice` (what the harness escalates to) says a
-/// request sends a forced choice exactly when its wire carries one.
 #[tokio::test]
 async fn the_forced_choice_predicate_matches_the_wire() {
   let cases = [

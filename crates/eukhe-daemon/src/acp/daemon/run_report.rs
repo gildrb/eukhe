@@ -9,17 +9,13 @@ use super::extensions::{effect_ledgers, reply, ExtensionError};
 use super::{jsonrpc, DaemonLink};
 use crate::acp::wire_events::check_text;
 
-/// The notification method.
 pub(super) const METHOD: &str = "_eukhe/run_report";
 
-/// The effect ledgers' ids before a turn: an entry the turn's end shows and
-/// these lack is the turn's.
 pub(super) struct EffectsBefore {
   ran: HashSet<String>,
   unknown: HashSet<String>,
 }
 
-/// The ledgers' ids now; `None` when they do not read.
 pub(super) async fn effects_before(link: &DaemonLink, session: &str) -> Option<EffectsBefore> {
   let (ran, unknown) = effect_ledgers(link, session).await.ok()?;
   Some(EffectsBefore {
@@ -32,20 +28,15 @@ pub(super) async fn effects_before(link: &DaemonLink, session: &str) -> Option<E
   })
 }
 
-/// What the report tells of one turn.
 pub(super) struct Turn<'a> {
   pub(super) acp_session_id: &'a str,
   pub(super) daemon_session_id: &'a str,
   pub(super) turn_id: u64,
-  /// The turn's `session/prompt` reply frame.
   pub(super) reply: &'a Value,
-  /// The text of the turn's last assistant message.
   pub(super) answer: Option<String>,
   pub(super) before: Option<EffectsBefore>,
 }
 
-/// The parts of a report that did not read (the daemon went away, a
-/// command failed): named in `unreadable`, never filled with a guess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
   Acceptance,
@@ -63,7 +54,6 @@ impl Part {
   }
 }
 
-/// The report's notification frame.
 pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
   let mut unreadable: Vec<Part> = Vec::new();
   let acceptance = reply::<AcceptanceState>(
@@ -117,7 +107,6 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
   jsonrpc::notification(METHOD, &params)
 }
 
-/// The turn's stop reason, or why it failed, from its reply frame.
 fn turn_end(reply: &Value) -> (Value, Option<String>) {
   match (reply.get("result"), reply.get("error")) {
     (Some(result), _) => (
@@ -138,7 +127,6 @@ fn turn_end(reply: &Value) -> (Value, Option<String>) {
   }
 }
 
-/// The ledger entries the turn added.
 fn new_effects(
   before: &EffectsBefore,
   ran: Vec<RanEffect>,
@@ -156,7 +144,6 @@ fn new_effects(
   )
 }
 
-/// One check's row: what it asks and its last verdict.
 fn check_row(check: &AcceptanceCheck) -> Value {
   let kind = serde_json::to_value(&check.spec)
     .ok()
@@ -170,7 +157,6 @@ fn check_row(check: &AcceptanceCheck) -> Value {
   })
 }
 
-/// What the session's last run found left (`get_state`'s `left`).
 async fn work_left(
   link: &DaemonLink,
   session: &str,

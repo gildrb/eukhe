@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW arg_repair_coerce_typed
-#
-# PROOF: every reading of the model is of its kind's type (ct.val: the
-# kind's readings one by one, ct.int through the integer stages); the kind
-# a declared `type` names is that name (ct.kind); so the reading names the
-# declared type (ct.typed).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair.bend as ArgRepair
 import ./base.bend as AB
 
-# a reading of the kind k is of its type
 def ct.ok_to(k: Ar.Ty, t: Ar.To) -> Bool:
   match k:
     case Ar.KString{}:
@@ -120,7 +112,6 @@ def ct.ok(k: Ar.Ty, r: Maybe<&2, Ar.To>) -> Bool:
     case Some{t}:
       ct.ok_to(k, t)
 
-# the kind k is the one the name t names
 def ct.kind_ok(+t: String, k: Ar.Ty) -> Bool:
   match k:
     case Ar.KString{}:
@@ -305,12 +296,8 @@ def ct.kind_of(+t: String, s: Bool, b: Bool, i: Bool, n: Bool, o: Bool, a: Bool,
                         case False{}:
                           {==}
 
-# the kind a declared type names is that name
 def ct.kind(+t: String) -> {ct.kind_ok(t, Ar.kind(t)) == True{} : Bool}:
   ct.kind_of(t, String.eq(t, "string"), String.eq(t, "boolean"), String.eq(t, "integer"), String.eq(t, "number"), String.eq(t, "object"), String.eq(t, "array"), {==}, {==}, {==}, {==}, {==}, {==})
-
-# Readings
-# --------
 
 def ct.word_of(t: Bool, f: Bool) -> {ct.ok(Ar.KBoolean{}, Ar.word.of(t, f)) == True{} : Bool}:
   match t:
@@ -459,7 +446,6 @@ def ct.text(k: Ar.Ty, -x: String) -> {ct.ok(k, Ar.as_text(k, x)) == True{} : Boo
     case Ar.KOther{}:
       {==}
 
-# every reading of the kind k is of its type
 def ct.val(+k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val) -> {ct.ok(k, Ar.coerce.val(k, it, v)) == True{} : Bool}:
   match v:
     case Ar.VNull{}:

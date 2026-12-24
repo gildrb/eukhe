@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW deferred_pays_once
-# A live job's step settles, polls or cancels: by cases on the reply, the
-# deadline test and the repoll test.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred

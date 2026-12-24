@@ -1,5 +1,3 @@
-# eukhe: the laws of area cron
-
 import Base
 import ../bend/cron.bend as Cr
 import ../bend/cron_store.bend as CS
@@ -9,42 +7,14 @@ import ../bend/wire.bend as Wr
 import ./base.bend as LawsBase
 import ./cron_store.bend as CronStore
 
-# ---- cron ----
-
-# LAWS (D2): the cron store shared by processes. Each law is an open claim
-# about the model in bend/cron.bend; PROOF.bend proves them (as
-# Cron.<law>) with the lemmas of proof/cron/.
-
-# (D2) Cron
-# ---------
-# The cron jobs file `cron-jobs.json` (bend/cron.bend),
-# shared by any number of processes. Every input is free: any events of
-# any processes in any order (make a job, claim the due jobs, recover
-# claims, finish a run good, failed or skipped, unwind a pass, die), any
-# user actions (cancel, resume), any time, any records this build cannot
-# read, a corrupt file at any point.
-
-# LAW cron_fires_once: after any events, each job is run by at most one process, and that
-# run holds the claim on record; no occurrence of a job starts twice (the
-# occurrences that started fall strictly, the newest first); a one-shot
-# starts at most once at a time: a recovery that clears its claim withdraws
-# its start, and its next fire is the same fire under its original request
-# id (cron_once_refires)
 law cron_fires_once:
   for +evs: List<&2, Cr.Ev>
   Cr.FiresAll(Cr.S.recs(Cr.run(evs)))
 
-# LAW cron_once_finished_after_end: after any events, a finished one-shot has no run: it is finished
-# only after its run ended
 law cron_once_finished_after_end:
   for +evs: List<&2, Cr.Ev>
   Cr.EndsAll(Cr.S.recs(Cr.run(evs)))
 
-# LAW cron_never_drops: from any file (records read or not, corrupt or not), a step that
-# is not the file's corruption keeps every record: each job record this
-# build cannot read with the same bytes, each job, each claim record this
-# build cannot read, the corrupt file (in place or moved aside, never
-# written over), each file moved aside
 law cron_never_drops:
   for +s: Cr.S
   for +e: Cr.Ev
@@ -52,9 +22,6 @@ law cron_never_drops:
   for +i: Nat
   {Cr.Ev.is_corrupt(e) == False{} : Bool} -> Cr.Keeps(t, i, s, Cr.step(s, e))
 
-# LAW cron_claim_owned: from any state, a step of process p removes the claim of process o
-# on job i only when o is p or o is dead; no other step (but the file's
-# corruption) removes a claim
 law cron_claim_owned:
   for +s: Cr.S
   for +e: Cr.Ev
@@ -63,11 +30,6 @@ law cron_claim_owned:
   for +o: Nat
   {Cr.Ev.is_corrupt(e) == False{} : Bool} -> {Cr.claim_of(i, Cr.S.recs(s)) == Some{Cr.Claim{x, o}} : Maybe<&2, Cr.Claim>} -> Or({Cr.claim_of(i, Cr.S.recs(Cr.step(s, e))) == Some{Cr.Claim{x, o}} : Maybe<&2, Cr.Claim>}, Or({Cr.Ev.by(e) == Some{o} : Maybe<&2, Nat>}, {Cr.has(o, Cr.S.dead(s)) == True{} : Bool}))
 
-# LAW cron_backoff_bounded: after any events, a job counted at most CAP failed runs in a row,
-# and an active job fewer: so the CAP-th failure in a row stops it; a
-# stopped (paused) job stays stopped through every step that is not a user
-# action; the pause after the k-th failure is never shorter than after the
-# (k-1)-th, and a failure never moves the next run before its pause ends
 law cron_backoff_bounded:
   for +evs: List<&2, Cr.Ev>
   for +s: Cr.S
@@ -78,33 +40,8 @@ law cron_backoff_bounded:
   for +nx: Maybe<&2, Nat>
   (Cr.StopsAll(Cr.S.recs(Cr.run(evs))) & (({Cr.Ev.is_user(e) == False{} : Bool} -> Cr.StaysPaused(i, s, Cr.step(s, e))) & ({Nat.is_le(Cr.delay(k), Cr.delay(1n+k)) == True{} : Bool} & {Nat.is_le(Nat.add(c, Cr.delay(k)), Cr.later(nx, Nat.add(c, Cr.delay(k)))) == True{} : Bool})))
 
-# (D2.2) The per-job decisions, and the entry Rust calls
-# ------------------------------------------------------
-# crates/eukhe-core/src/cron/store/ (jobs.rs `cancel`, the resumes,
-# pauses, stops, deletes, edits and new jobs of jobs.rs, heartbeat.rs and
-# rlm_heartbeat.rs, state.rs on a corrupt file, cron/mod.rs `is_due_job`)
-# gathers one job's facts and calls the entry bend/ffi_cron.bend, which
-# runs bend/cron_store.bend on the store's clock (ms); its passes over a
-# whole file (state.rs, jobs.rs `record_dispatch_result`) call
-# bend/ffi_cron_file.bend (laws/cron_file/), which runs these same
-# decisions per record. The spec (laws/cron_store.bend) states each
-# decision on a clock of any unit u; the laws here hold the entry, and so
-# the code it runs, to it (cron_entry_answers, cron_entry_malformed_exact);
-# the spellers and the reader are the entry's wire grammar written with the
-# wire primitives alone (laws/wire.bend proves their round trips); they
-# never call the entry's codec. The `cron_*_refines` laws (here and in
-# laws/cron_user.bend) tie each decision, on every clock unit (the
-# store's: a minute is 60000 ms), to the model's step of bend/cron.bend
-# that the laws above speak of.
-
-# Terms
-# -----
-
-# the store's clock unit: a minute in ms
 def minute_spec() -> Nat:
   60000n
-
-# Spellers: the request
 
 def spell_status(st: Cr.Status, rest: String) -> String:
   match st:
@@ -154,7 +91,6 @@ def spell_how(h: CS.Halt, rest: String) -> String:
     case CS.HDelete{}:
       Wr.put_nat(2n, rest)
 
-# the request Rust writes for a
 def spell_ask(a: CS.Ask) -> String:
   match a:
     case CS.AskTake{f, c, d, n}:
@@ -192,7 +128,6 @@ def fact_fits(f: CS.Fact) -> Bool:
     case CS.Fact{st, p, nx, k}:
       Bool.and(plan_fits(p), Bool.and(LawsBase.core_mfits(nx), LawsBase.wire_fits(k)))
 
-# every number of a fits the wire
 def ask_fits(a: CS.Ask) -> Bool:
   match a:
     case CS.AskTake{f, c, d, n}:
@@ -215,8 +150,6 @@ def ask_fits(a: CS.Ask) -> Bool:
       LawsBase.wire_fits(n)
     case CS.AskOpen{b}:
       True{}
-
-# Spellers: the reply
 
 def spell_next(n: CS.Next, rest: String) -> String:
   match n:
@@ -282,7 +215,6 @@ def spell_made(x: CS.Made, rest: String) -> String:
     case CS.Made{st, n, k}:
       spell_status(st, Wr.put_nat(n, Wr.put_nat(k, rest)))
 
-# the reply to a: the decision of the spec, on the store's clock
 def spell_answer(a: CS.Ask) -> String:
   match a:
     case CS.AskTake{f, c, d, n}:
@@ -305,8 +237,6 @@ def spell_answer(a: CS.Ask) -> String:
       spell_made(CronStore.make_spec(n), "")
     case CS.AskOpen{b}:
       Wr.put_bool(CronStore.open_spec(b), "")
-
-# Reader: the requests the entry accepts, read with the wire primitives
 
 def read_status.tag(t: Nat, s: String) -> Wr.Dec<Cr.Status>:
   match t:
@@ -634,16 +564,8 @@ def read_ask.whole(r: Wr.Dec<CS.Ask>) -> Maybe<&2, CS.Ask>:
     case Wr.Bad{}:
       None{}
 
-# the request s is, when s is exactly one request
 def read_ask(s: String) -> Maybe<&2, CS.Ask>:
   read_ask.whole(read_ask.go(Wr.get_nat(s)))
-
-# The model's job as the store keeps it
-# -------------------------------------
-# A model job (bend/cron.bend, minutes) on a clock of unit u: its facts
-# as Rust gathers them, and its view: status, next run, failures in a row
-# and claim on record (times in units u). An answer's view is what the
-# job becomes when Rust applies the answer.
 
 def scale_opt(m: Maybe<&2, Nat>, +u: Nat) -> Maybe<&2, Nat>:
   match m:
@@ -661,7 +583,6 @@ def scale_claim(cl: Maybe<&2, Cr.Claim>, +u: Nat) -> Maybe<&2, Cr.Claim>:
         case Cr.Claim{o, w}:
           Some{Cr.Claim{Nat.mul(o, u), w}}
 
-# the occurrence of a claim on record (none: no claim)
 def occ_of(cl: Maybe<&2, Cr.Claim>) -> Maybe<&2, Nat>:
   match cl:
     case None{}:
@@ -678,7 +599,6 @@ def plan_of(s: Cr.Sched, +u: Nat) -> CS.Plan:
     case Cr.Every{k}:
       CS.PEvery{Nat.mul(1n+k, u)}
 
-# the facts Rust reads of a model job
 def fact_of(j: Cr.Job, +u: Nat) -> CS.Fact:
   match j:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -696,14 +616,11 @@ def claimed_of(j: Cr.Job) -> Bool:
 def View() -> Type:
   Cr.Status & (CS.Next & (Nat & Maybe<&2, Cr.Claim>))
 
-# the view of a model job
 def view(j: Cr.Job, +u: Nat) -> View():
   match j:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
       (st, (CronStore.next_of_spec(scale_opt(nx, u)), (k, scale_claim(cl, u))))
 
-# the claim a claim pass puts on record: the occurrence it starts (the
-# next run it was due at) and the process p that runs it
 def claim_new(m: Maybe<&2, Nat>, +p: Nat) -> Maybe<&2, Cr.Claim>:
   match m:
     case None{}:
@@ -711,7 +628,6 @@ def claim_new(m: Maybe<&2, Nat>, +p: Nat) -> Maybe<&2, Cr.Claim>:
     case Some{n}:
       Some{Cr.Claim{n, p}}
 
-# a claim pass of p, applied
 def took_view(t: CS.Took, j: Cr.Job, +p: Nat, +u: Nat) -> View():
   match t:
     case CS.Keep{}:
@@ -732,8 +648,6 @@ def claim_after(cleared: Bool, cl: Maybe<&2, Cr.Claim>) -> Maybe<&2, Cr.Claim>:
     case False{}:
       cl
 
-# whose the claim of o is to p, with the runs rs of the job and the dead
-# processes
 def who_of.pick(own: Bool, +p: Nat, +o: Nat, rs: List<&2, Nat>, dead: List<&2, Nat>) -> CS.Who:
   match own:
     case True{}:
@@ -741,7 +655,6 @@ def who_of.pick(own: Bool, +p: Nat, +o: Nat, rs: List<&2, Nat>, dead: List<&2, N
     case False{}:
       CS.Theirs{Cr.has(o, dead)}
 
-# whether a recovery of p clears the job's claim, by the verdict on it
 def cleared_of(+p: Nat, +dead: List<&2, Nat>, j: Cr.Job) -> Bool:
   match j:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -753,9 +666,6 @@ def cleared_of(+p: Nat, +dead: List<&2, Nat>, j: Cr.Job) -> Bool:
             case Cr.Claim{oc, +o}:
               CronStore.clear_spec(who_of.pick(Nat.is_eq(o, p), p, o, rs, dead))
 
-# a recovery, applied: the claim goes when its verdict clears it; a job
-# fired again is active, due at its claim record's occurrence (Rust writes
-# the cleared record's `scheduledFor`)
 def back_view(b: CS.Back, cleared: Bool, j: Cr.Job, +u: Nat) -> View():
   match b:
     case CS.Kept{}:
@@ -789,7 +699,6 @@ def failed_of(o: Cr.Out) -> Bool:
     case Cr.Skip{}:
       False{}
 
-# a finish step, applied: its claim goes either way
 def fin_view(x: CS.Fin, j: Cr.Job, +u: Nat) -> View():
   match x:
     case CS.Untouched{}:
@@ -801,7 +710,6 @@ def fin_view(x: CS.Fin, j: Cr.Job, +u: Nat) -> View():
     case CS.Skipped{st2, n, k2}:
       (st2, (n, (k2, None{})))
 
-# a cancel, applied
 def cut_view(x: CS.Cut, j: Cr.Job, +u: Nat) -> View():
   match x:
     case CS.Same{}:
@@ -811,7 +719,6 @@ def cut_view(x: CS.Cut, j: Cr.Job, +u: Nat) -> View():
         case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
           (st2, (CronStore.next_of_spec(m), (k, scale_claim(cl, u))))
 
-# a resume, applied
 def again_view(x: CS.Again, j: Cr.Job, +u: Nat) -> View():
   match x:
     case CS.Resumed{st2, n, k2}:
@@ -828,22 +735,16 @@ def runs_of(j: Cr.Job) -> List<&2, Nat>:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
       rs
 
-# Laws
-# ----
-
-# LAW cron_entry_answers: on every request Rust writes whose numbers fit the wire, the entry answers the spec's decision on the store's clock (a minute is 60000 ms): a claim pass, a claim's verdict, a recovery, a finish step, a cancel or a resume
 law cron_entry_answers:
   for +a: CS.Ask
   for fits: {ask_fits(a) == True{} : Bool}
   {FC.ffi(spell_ask(a)) == spell_answer(a) : String}
 
-# LAW cron_entry_malformed_exact: every input that is not exactly one request (input left over after it included) gets exactly the error form 'E ', then "cron: malformed request"
 law cron_entry_malformed_exact:
   for +s: String
   for no: {read_ask(s) == None{} : Maybe<&2, CS.Ask>}
   {FC.ffi(s) == SCon{'E', SCon{' ', "cron: malformed request"}} : String}
 
-# LAW cron_entry_example: anchor: the strings Rust sends, with small times (the proven kernel unfolds numbers one by one, so no anchor here runs the failure pause, a count of minutes times 60000 ms: cron_file_finish_exact states it for every unit, cron_entry_answers at the entry's minute): a due unclaimed interval job is claimed, an eighth failure stops the job, an own claim no longer run is cleared, a recovered one-shot is fired again, a skip rolls the interval, a cancelled job stays, a one-shot does not resume, a rule's resume asks for its next match; a request with input left over is refused
 law cron_entry_example:
   {FC.ffi("0,0,1,6,1,10,0,F10,10,") == "2,1,16," : String} &
   {FC.ffi("3,0,1,6,1,10,7,TT50,") == "1,1,0,8," : String} &
@@ -856,12 +757,10 @@ law cron_entry_example:
   {read_ask("0,0,1,6,1,10,0,F10,10,x") == None{} : Maybe<&2, CS.Ask>} &
   {FC.ffi("0,0,1,6,1,10,0,F10,10,x") == "E cron: malformed request" : String}
 
-# LAW cron_entry_fits_example: anchor: a request whose numbers fit the wire exists, so cron_entry_answers speaks of something
 law cron_entry_fits_example:
   exs a: CS.Ask
   {ask_fits(a) == True{} : Bool}
 
-# LAW cron_take_refines: on a clock of any unit u, a claim pass of p, applied to a model job (its facts as Rust reads them, due by and at the clock), is the model's claim step of p (Cr.take): the same status, next run, failures in a row and claim on record
 law cron_take_refines:
   for +v: Nat
   for +p: Nat
@@ -869,7 +768,6 @@ law cron_take_refines:
   for +j: Cr.Job
   {took_view(CronStore.take_spec(fact_of(j, 1n+v), claimed_of(j), Nat.mul(c, 1n+v), Nat.mul(c, 1n+v)), j, p, 1n+v) == view(Cr.take(p, c, j), 1n+v) : View()}
 
-# LAW cron_recover_refines: on a clock of any unit u, a recovery of a live process p (the verdict on the job's claim from whose it is, whether p still runs it and whether its owner is dead), applied to a model job, is the model's recovery step of p (Cr.recover)
 law cron_recover_refines:
   for +v: Nat
   for +p: Nat
@@ -878,7 +776,6 @@ law cron_recover_refines:
   for alive: {Cr.has(p, dead) == False{} : Bool}
   {back_view(CronStore.recover_spec(fact_of(j, 1n+v), cleared_of(p, dead, j)), cleared_of(p, dead, j), j, 1n+v) == view(Cr.recover(p, dead, j), 1n+v) : View()}
 
-# LAW cron_finish_refines: on a clock of any unit u, the finish step of p's run of a model job whose claim p holds (a good run: ran, not failed; a failure: ran and failed; a skip: neither), applied, is the model's finish step (Cr.finish)
 law cron_finish_refines:
   for +v: Nat
   for +p: Nat
@@ -890,29 +787,17 @@ law cron_finish_refines:
   for own: {Cr.Job.claim(j) == Some{Cr.Claim{x, p}} : Maybe<&2, Cr.Claim>}
   {fin_view(CronStore.finish_spec(1n+v, fact_of(j, 1n+v), ran_of(o), failed_of(o), Nat.mul(c, 1n+v)), j, 1n+v) == view(Cr.finish(p, c, o, j), 1n+v) : View()}
 
-# LAW cron_cancel_refines: on a clock of any unit u, a cancel applied to a model job is the model's cancel (Cr.cancel)
 law cron_cancel_refines:
   for +v: Nat
   for +j: Cr.Job
   {cut_view(CronStore.cancel_spec(fact_of(j, 1n+v)), j, 1n+v) == view(Cr.cancel(j), 1n+v) : View()}
 
-# LAW cron_resume_refines: on a clock of any unit u, a resume at the clock applied to a model job is the model's resume (Cr.resume)
 law cron_resume_refines:
   for +v: Nat
   for +c: Nat
   for +j: Cr.Job
   {again_view(CronStore.resume_spec(fact_of(j, 1n+v), Nat.mul(c, 1n+v)), j, 1n+v) == view(Cr.resume(c, j), 1n+v) : View()}
 
-# (D2.3) One heartbeat per session
-# --------------------------------
-# The store's actions on its records (bend/cron_beats.bend): a new
-# heartbeat (heartbeat.rs `create_heartbeat`), a new job of another source,
-# every per-job decision on any record, a rebind of a live session to a
-# session file (jobs.rs `rebind_session_jobs`, after every session
-# replacement), a corrupt file. The `/heartbeat` job is one per session
-# (`heartbeat_get` reads one): it fires the session's heartbeat prompt.
-
-# a status that still fires or may resume: active or paused
 def live_spec(st: Cr.Status) -> Bool:
   match st:
     case Cr.Active{}:
@@ -929,13 +814,11 @@ def live_fact_spec(f: CS.Fact) -> Bool:
     case CS.Fact{st, p, nx, k}:
       live_spec(st)
 
-# a live heartbeat of session s: its `/heartbeat` job, active or paused
 def beat_spec(+s: Nat, r: CB.Row) -> Bool:
   match r:
     case CB.Row{s2, fl, hb, f}:
       Bool.and(Nat.is_eq(s2, s), Bool.and(hb, live_fact_spec(f)))
 
-# no live heartbeat of session s in rs
 def no_beat_spec(+s: Nat, rs: List<&2, CB.Row>) -> Bool:
   match rs:
     case Nil{}:
@@ -943,7 +826,6 @@ def no_beat_spec(+s: Nat, rs: List<&2, CB.Row>) -> Bool:
     case r <> t:
       Bool.and(Bool.not(beat_spec(s, r)), no_beat_spec(s, t))
 
-# at most one live heartbeat of session s in rs: none after a live one
 def one_beat_spec(+s: Nat, rs: List<&2, CB.Row>) -> Bool:
   match rs:
     case Nil{}:
@@ -951,7 +833,6 @@ def one_beat_spec(+s: Nat, rs: List<&2, CB.Row>) -> Bool:
     case r <> +t:
       Bool.and(Bool.or(Bool.not(beat_spec(s, r)), no_beat_spec(s, t)), one_beat_spec(s, t))
 
-# LAW cron_heartbeat_unique: after any store actions (new heartbeats, new jobs of other sources, any per-job decision on any record, rebinds of live sessions to session files, a corrupt file), every session has at most one active-or-paused `/heartbeat` job
 law cron_heartbeat_unique:
   for +s: Nat
   for +acts: List<&2, CB.Act>

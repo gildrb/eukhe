@@ -16,14 +16,10 @@ use crate::utils::diagnostics::Thrown;
 use crate::utils::model_operations::{classifier_error_result, image_error_result};
 use crate::utils::models_error::{ModelsError, ModelsErrorCode};
 
-/// Fetches a dynamic model overlay of every type: TS
-/// `CreateProviderOptions.fetchModels`.
 pub type FetchModelsFn = Arc<
   dyn Fn(RefreshModelsContext) -> BoxFuture<'static, Result<Vec<AnyModel>, Thrown>> + Send + Sync,
 >;
 
-/// Chat implementation of a provider: one for all chat models, or a map
-/// keyed by `model.api` for mixed-API providers.
 #[derive(Debug, Clone)]
 pub enum ProviderApi {
   Single(ProviderStreams),
@@ -31,7 +27,6 @@ pub enum ProviderApi {
 }
 
 impl ProviderApi {
-  /// Whether it implements at least one chat model.
   fn has_streams(&self) -> bool {
     match self {
       Self::Single(_) => true,
@@ -39,7 +34,6 @@ impl ProviderApi {
     }
   }
 
-  /// Every chat implementation it holds, one per model.
   fn streams(&self) -> Vec<ProviderStreams> {
     match self {
       Self::Single(streams) => vec![streams.clone()],
@@ -48,35 +42,22 @@ impl ProviderApi {
   }
 }
 
-/// Input of [`create_provider`]: TS `CreateProviderOptions`.
 #[derive(Clone, Default)]
 pub struct CreateProviderOptions {
   pub id: String,
-  /// Display name. Default: `id`.
   pub name: Option<String>,
   pub base_url: Option<String>,
   pub headers: Option<ProviderHeaders>,
-  /// Every provider has auth semantics, even ambient/keyless ones.
   pub auth: ProviderAuth,
-  /// Static baseline models of every type (empty for purely dynamic
-  /// providers), shared by every provider built from it.
   pub models: Arc<[AnyModel]>,
-  /// Fetch a dynamic model overlay of every type. `create_provider`
-  /// restores and publishes it transactionally.
   pub fetch_models: Option<FetchModelsFn>,
-  /// Credential-specific chat model availability.
   pub filter_models: Option<FilterModelsFn>,
-  /// Credential-specific availability across every model type.
   pub filter_all_models: Option<FilterAllModelsFn>,
-  /// Chat implementation. Optional when `images` or `classifiers` is given.
   pub api: Option<ProviderApi>,
-  /// Image-generation implementations keyed by `model.api`.
   pub images: Option<IndexMap<String, ProviderImages>>,
-  /// Classifier implementations keyed by `model.api`.
   pub classifiers: Option<IndexMap<String, ProviderClassifier>>,
 }
 
-/// A provider without any concrete implementation.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Provider {id}: at least one of \"api\", \"images\", or \"classifiers\" is required.")]
 pub struct CreateProviderError {
@@ -87,15 +68,7 @@ fn models_error(code: ModelsErrorCode, message: String) -> Thrown {
   Arc::new(ModelsError::new(code, message))
 }
 
-/// Builds a provider from parts. A single `api` streams all chat models; an
-/// `api` map dispatches on `model.api`, and a model whose api has no entry
-/// produces a stream error. One-shot operation maps dispatch on `model.api`
-/// the same way.
-///
 /// # Errors
-///
-/// [`CreateProviderError`] when `api`, `images`, and `classifiers` provide
-/// no implementation at all (empty maps count as none).
 pub fn create_provider(input: CreateProviderOptions) -> Result<Provider, CreateProviderError> {
   let has_streams = input.api.as_ref().is_some_and(ProviderApi::has_streams);
   let has_images = input
@@ -112,8 +85,6 @@ pub fn create_provider(input: CreateProviderOptions) -> Result<Provider, CreateP
   Ok(build_provider(input))
 }
 
-/// Shared catalog state: the static baseline with the dynamic overlay
-/// merged in once per refresh, so every read shares one list.
 struct Catalog {
   baseline: Arc<[AnyModel]>,
   current: Mutex<Arc<[AnyModel]>>,
@@ -124,7 +95,6 @@ impl Catalog {
     Arc::clone(&self.current.lock().unwrap_or_else(PoisonError::into_inner))
   }
 
-  /// The baseline overlaid by `dynamic` (same type and id replaces).
   fn set_dynamic(&self, dynamic: Vec<AnyModel>) {
     let merged: Arc<[AnyModel]> = if dynamic.is_empty() {
       Arc::clone(&self.baseline)
@@ -145,7 +115,6 @@ impl Catalog {
   }
 }
 
-/// The chat streams for `model`, if the provider has an implementation.
 fn api_for(api: Option<&ProviderApi>, model: &Model) -> Option<ProviderStreams> {
   match api? {
     ProviderApi::Single(streams) => Some(streams.clone()),
@@ -167,7 +136,6 @@ fn missing_api_stream(
   lazy_stream(model, async move { Err(error) })
 }
 
-/// A publication that installs `models` as the catalog's dynamic overlay.
 fn dynamic_publication(
   catalog: &Arc<Catalog>,
   persist: ModelsPersistence,
@@ -210,7 +178,6 @@ fn refresh_with_fetch(
       if context.signal.aborted() {
         return Ok(());
       }
-      // Typed models always have a known type (TS `hasKnownModelType`).
       let entry = ModelsStoreEntry {
         models: fetched.clone(),
         checked_at: Some(super::date_now()),
@@ -223,8 +190,6 @@ fn refresh_with_fetch(
   })
 }
 
-/// [`create_provider`] without the implementation check, for built-in
-/// factories whose parts are static.
 #[allow(clippy::too_many_lines)] // One provider object literal, as in TS.
 pub(crate) fn build_provider(input: CreateProviderOptions) -> Provider {
   let CreateProviderOptions {

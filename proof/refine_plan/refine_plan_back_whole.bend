@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW refine_plan_back_whole
-#
-# PROOF: one more row puts its rollback edits first (rpk.each, from the
-# code's forward fold and reverse), so the rows pre, then t, roll back as
-# the spec's walk over t (rpk.fold); the texts are R5's with
-# String.append(id, "") == id (rpk.str_nil).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan
@@ -59,7 +52,6 @@ def rpk.pick(w: Rp.Was, +i: Nat) -> {Rp.back.pick(w, i) == RefinePlanPlan.rs_pic
                 case False{}:
                   {==}
 
-# a row's rollback edits (none or one) read back to front are themselves
 def rpk.small(w: Rp.Was, +i: Nat) -> {List.reverse.go(&2, Rp.Pick, RefinePlanPlan.rs_pick(w, i), []) == RefinePlanPlan.rs_pick(w, i) : List<&2, Rp.Pick>}:
   match w:
     case Rp.Was{applied, before, after}:
@@ -81,7 +73,6 @@ def rpk.small(w: Rp.Was, +i: Nat) -> {List.reverse.go(&2, Rp.Pick, RefinePlanPla
                 case False{}:
                   {==}
 
-# one more row: its edits after the earlier rows', its index their count
 def rpk.fwd(xs: List<&2, Rp.Was>, +w: Rp.Was, +k: Nat) -> {Rp.back.fwd(List.append(&2, Rp.Was, xs, [w]), k) == List.append(&2, Rp.Pick, Rp.back.fwd(xs, k), Rp.back.pick(w, Nat.add(k, List.length(&2, Rp.Was, xs)))) : List<&2, Rp.Pick>}:
   match xs:
     case Nil{}:
@@ -119,9 +110,6 @@ def rpk.each(+id: String, +xs: List<&2, Rp.Was>, +w: Rp.Was) -> {RefinePlanPlan.
   %Equal.sym(List<&2, Rp.Pick>, List.reverse.go(&2, Rp.Pick, RefinePlanPlan.rs_pick(w, List.length(&2, Rp.Was, xs)), []), RefinePlanPlan.rs_pick(w, List.length(&2, Rp.Was, xs)), rpk.small(w, List.length(&2, Rp.Was, xs))) : {List.append(&2, Rp.Pick, _, List.reverse.go(&2, Rp.Pick, F, [])) == List.append(&2, Rp.Pick, RefinePlanPlan.rs_pick(w, List.length(&2, Rp.Was, xs)), List.reverse.go(&2, Rp.Pick, F, [])) : List<&2, Rp.Pick>}
   {==}
 
-# Rollback edits, row by row
-# --------------------------
-
 def rpk.len_snoc(xs: List<&2, Rp.Was>, -w: Rp.Was) -> {List.length(&2, Rp.Was, List.append(&2, Rp.Was, xs, [w])) == 1n+List.length(&2, Rp.Was, xs) : Nat}:
   match xs:
     case Nil{}:
@@ -149,8 +137,6 @@ def rpk.step(+id: String, +pre: List<&2, Rp.Was>, +w: Rp.Was, +r: List<&2, Rp.Wa
   %Equal.sym(List<&2, Rp.Pick>, RefinePlanPlan.rs_picks(Rp.back(id, List.append(&2, Rp.Was, pre, [w]))), List.append(&2, Rp.Pick, RefinePlanPlan.rs_pick(w, List.length(&2, Rp.Was, pre)), RefinePlanPlan.rs_picks(Rp.back(id, pre))), rpk.each(id, pre, w)) : {RefinePlanPlan.rs_back.go(r, 1n+List.length(&2, Rp.Was, pre), _) == C : List<&2, Rp.Pick>}
   {==}
 
-# the rollback edits of the rows pre, then t: the spec's walk over t from
-# those of pre
 def rpk.fold(t: List<&2, Rp.Was>, +id: String, +pre: List<&2, Rp.Was>) -> {RefinePlanPlan.rs_picks(Rp.back(id, List.append(&2, Rp.Was, pre, t))) == RefinePlanPlan.rs_back.go(t, List.length(&2, Rp.Was, pre), RefinePlanPlan.rs_picks(Rp.back(id, pre))) : List<&2, Rp.Pick>}:
   match t:
     case Nil{}:

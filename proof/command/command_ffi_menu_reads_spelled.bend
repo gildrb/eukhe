@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_ffi_menu_reads_spelled
-#
-# PROOF of LAW command_ffi_menu_reads_spelled: the spelled menu reply is
-# the entry's own encoding (lists of strings and of Nats are spelled as
-# the entry writes them: LACommandEntry.ce_strs, Wire.wire_nats_spells),
-# so the round trip reads it back (command_ffi_menu_round_trip).
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

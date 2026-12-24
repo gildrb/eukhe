@@ -6,32 +6,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::storage::{atomic_write_with, AtomicWriteOptions};
 
-/// The connections file version.
 const FILE_VERSION: u8 = 1;
-/// One connection's verified state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpConnectionRecord {
-  /// Auth key suffix (`mcp:<connectionId>`) and the kernel dispatch id.
   pub connection_id: String,
-  /// Catalog service id; deliberately distinct from the connectionId
-  /// (`acme-2` aliases keep their parent's service id).
   pub service_id: String,
-  /// Endpoint the record's verification ran against (the pin).
   pub endpoint: String,
   pub label: String,
   pub status: McpConnectionStatus,
   pub created_at: u64,
   pub updated_at: u64,
-  /// Epoch ms of the last successful handshake + tools/list.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub verified_at: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tool_count: Option<usize>,
-  /// Fixed, safe failure category (never URLs or server-controlled text).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_error: Option<String>,
-  /// Opaque one-time ownership nonce for a pending login attempt.
   #[serde(rename = "attemptId", default, skip_serializing_if = "Option::is_none")]
   pub attempt_id: Option<String>,
 }
@@ -44,7 +35,6 @@ pub enum McpConnectionStatus {
   Error,
 }
 
-/// The connections file: `{ "version": 1, "connections": { id: record } }`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConnectionsFile {
@@ -53,30 +43,19 @@ struct ConnectionsFile {
   connections: HashMap<String, McpConnectionRecord>,
 }
 
-/// Durable connection-record store. One instance per process is fine: every
-/// mutating op re-reads the latest on-disk state under the lockfile and
-/// applies only this call's change, so the interactive client and the daemon
-/// worker can both mutate the file.
 #[derive(Debug)]
 pub struct McpConnectionStore {
   path: PathBuf,
   records: HashMap<String, McpConnectionRecord>,
-  /// Why the last load could not use the file. The store then serves no
-  /// records and refuses every write until the file is good again.
   load_error: Option<String>,
 }
 
-/// The result of one read of the connections file.
 enum DiskRead {
-  /// The file does not exist.
   Missing,
-  /// The file holds a good document of the current version.
   Parsed(HashMap<String, McpConnectionRecord>),
-  /// The file exists but this build cannot use it. Nothing may write it.
   Broken(String),
 }
 
-/// A structurally valid record (matching the TS `sanitizeRecord` checks).
 fn record_valid(record: &McpConnectionRecord) -> bool {
   !record.connection_id.is_empty()
     && !record.service_id.is_empty()
@@ -87,9 +66,6 @@ fn record_valid(record: &McpConnectionRecord) -> bool {
 }
 
 impl McpConnectionStore {
-  /// Open the store at `<agent-dir>/mcp-connections.json` and load the
-  /// latest records from disk. A missing file is an empty store. A file
-  /// that cannot be used sets [`Self::load_error`].
   pub fn open(path: impl Into<PathBuf>) -> Self {
     let mut store = Self {
       path: path.into(),
@@ -100,7 +76,6 @@ impl McpConnectionStore {
     store
   }
 
-  /// In-memory store (tests, embedded hosts).
   pub fn in_memory() -> Self {
     Self {
       path: PathBuf::new(),
@@ -109,9 +84,6 @@ impl McpConnectionStore {
     }
   }
 
-  /// Re-read the latest on-disk state (another process may have written).
-  /// A file that cannot be used clears the records and sets
-  /// [`Self::load_error`].
   pub fn load(&mut self) {
     if self.path.as_os_str().is_empty() {
       return;
@@ -132,32 +104,24 @@ impl McpConnectionStore {
     }
   }
 
-  /// Why the last read of the file could not use it, if it could not.
-  /// The records are empty then.
   pub fn load_error(&self) -> Option<&str> {
     self.load_error.as_deref()
   }
 
-  /// All records, sorted by connectionId (deterministic order).
   pub fn records(&self) -> Vec<McpConnectionRecord> {
     let mut records: Vec<McpConnectionRecord> = self.records.values().cloned().collect();
     records.sort_by(|a, b| a.connection_id.cmp(&b.connection_id));
     records
   }
 
-  /// The records keyed by connectionId.
   pub(crate) fn by_id(&self) -> &HashMap<String, McpConnectionRecord> {
     &self.records
   }
 
-  /// One record by connectionId.
   pub fn get(&self, connection_id: &str) -> Option<&McpConnectionRecord> {
     self.records.get(connection_id)
   }
 
-  /// Insert or update one record (locked read-modify-write: the on-disk
-  /// state wins for every OTHER id first). Install paths and tests that
-  /// build records by hand.
   #[cfg(test)]
   pub fn upsert(&mut self, record: &McpConnectionRecord) -> Result<(), anyhow::Error> {
     self.with_disk_state(|_| {
@@ -168,17 +132,10 @@ impl McpConnectionStore {
     })
   }
 
-  /// Remove one record entirely (disconnect keeps nothing behind).
   pub fn remove(&mut self, connection_id: &str) -> Result<(), anyhow::Error> {
     self.with_disk_state(|_| Some(config::Edit::Delete(connection_id.to_string())))
   }
 
-  /// Apply one verification outcome under the shared guard: a stale probe
-  /// (the credential changed) never marks a newer grant or a logged-out
-  /// connection verified — the result is discarded and the caller is
-  /// told. A fresh install (no record yet) commits only when the probe's
-  /// credential is still the stored one; a vanished record (removed
-  /// mid-probe) commits nothing.
   pub fn apply_verify_result(
     &mut self,
     record: &McpConnectionRecord,
@@ -197,11 +154,6 @@ impl McpConnectionStore {
     Ok(committed)
   }
 
-  /// Locked read-modify-write: reload the disk state, let `change` pick
-  /// its edit from it, let the compiled core decide what to write
-  /// ([`config::rmw`]), write it back atomically. An in-memory store
-  /// keeps the core's answer as its records. A file that cannot be used
-  /// is an error, and nothing is written.
   fn with_disk_state(
     &mut self,
     change: impl FnOnce(
@@ -259,10 +211,6 @@ impl McpConnectionStore {
   }
 }
 
-/// Read the file's records. Only a file that does not exist is
-/// [`DiskRead::Missing`]. A file that cannot be read, is not JSON, has the
-/// wrong shape, has a version other than [`FILE_VERSION`], or holds a
-/// record that is not valid is [`DiskRead::Broken`].
 fn read_records(path: &Path) -> DiskRead {
   let content = match std::fs::read_to_string(path) {
     Ok(content) => content,
@@ -295,7 +243,6 @@ fn read_records(path: &Path) -> DiskRead {
   DiskRead::Parsed(file.connections)
 }
 
-/// Write the file atomically (temp + rename, mode 0600).
 fn write_records(
   path: &Path,
   records: &HashMap<String, McpConnectionRecord>,
@@ -313,7 +260,6 @@ fn write_records(
   Ok(())
 }
 
-/// A fresh pending record for one connection (verification fills the rest).
 pub fn new_pending_record(
   connection_id: &str,
   service_id: &str,
@@ -340,10 +286,6 @@ pub fn new_pending_record(
 mod tests {
   use super::*;
 
-  /// Per-call-site served-path oracle: the registry write goes through the
-  /// real `write_records` writer and takes exactly one fsync branch (the
-  /// registry holds connection state that is not refetchable), landing
-  /// the exact serialized document bytes.
   #[test]
   fn registry_write_takes_exactly_one_fsync() {
     let dir = tempfile::tempdir().unwrap();
@@ -394,8 +336,6 @@ mod tests {
     }
   }
 
-  /// A file of another version (a newer build wrote it) is refused: the
-  /// read-only open reports it, and `remove` fails and writes nothing.
   #[test]
   fn another_version_is_refused_and_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
@@ -421,8 +361,6 @@ mod tests {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
   }
 
-  /// A file that is not JSON is refused: `upsert` fails and writes
-  /// nothing.
   #[test]
   fn a_corrupt_file_is_refused_and_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
@@ -436,7 +374,6 @@ mod tests {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
   }
 
-  /// A good file: `remove` changes only its own record.
   #[test]
   fn remove_keeps_every_other_record() {
     let dir = tempfile::tempdir().unwrap();

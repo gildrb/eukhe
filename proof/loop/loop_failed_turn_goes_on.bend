@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW loop_failed_turn_goes_on
-#
-# PROOF: each step is rewritten to the advance past the failure cap with
-# 1 + f failed turns (lb.errored_fresh: the failed turn of a loop with no
-# condition counts one more, and f < 2 makes Lp.tired(1 + f) False, by
-# lb.fresh_next); with a deadline its test is replaced by False, from
-# now < dl (lb.lt_not_le, in lb.errored_time). Funded, not spent and not
-# late, the halt is None and the advance computes to the next turn, one
-# iteration fewer, the same deadline.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW package_source_entry_refuses
-#
-# PROOF: every answer opens with a Nat or a Bool, never 'E' (pse.reply_ok); so an answer that opens with 'E' is the one error form.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/ffi_package_source.bend as FPs

@@ -1,6 +1,3 @@
-# eukhe: lemmas on the UTF-8 form of a code (bend/glob/items.bend utf8):
-# per length branch, its length and the rest kept after it
-
 import Base
 import ../../../bend/glob/items.bend as GItems
 import ../../../laws/glob.bend as Glob
@@ -46,7 +43,6 @@ def u8r.b(+x: U32, +rest: List<&2, U32>, a: Bool) -> {GItems.utf8.b(x, rest, a) 
       {==}
     case False{}:
       u8r.c(x, rest, U32.is_lt(x, 2048))
-# the UTF-8 form of x, then the rest
 def u8r.rest(+x: U32, +rest: List<&2, U32>) -> {GItems.utf8(x, rest) == List.append(&2, U32, GItems.utf8(x, Nil{}), rest) : List<&2, U32>}:
   u8r.b(x, rest, U32.is_lt(x, 128))
 

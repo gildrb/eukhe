@@ -1,19 +1,9 @@
-# eukhe: the proof of LAW rows_lines_are_read_rows
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_rows.bend as DocRows
 import ../base/doc_lines/proj.bend as LProj
 
-# Logic
-# -----
-
-# Lengths: the lines a read counts
-# --------------------------------
-
-# the items after x (x is past the first item), without the last one when
-# it is 0
 def rlr.cut.go(m: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
   match m:
     case Nil{}:
@@ -25,7 +15,6 @@ def rlr.cut.go(m: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
     case y <> more:
       x <> rlr.cut.go(more, y)
 
-# a list without its last item when it has two or more and the last is 0
 def rlr.cut(ns: List<&2, Nat>) -> List<&2, Nat>:
   match ns:
     case Nil{}:
@@ -37,7 +26,6 @@ def rlr.cut(ns: List<&2, Nat>) -> List<&2, Nat>:
         case y <> more:
           x <> rlr.cut.go(more, y)
 
-# a successor taken out of both branches
 def rlr.if_succ(b: Bool, a: Nat, c: Nat) -> {1n+DocRows.rows.If(Nat, b, a, c) == DocRows.rows.If(Nat, b, 1n+a, 1n+c) : Nat}:
   match b:
     case True{}:
@@ -45,11 +33,9 @@ def rlr.if_succ(b: Bool, a: Nat, c: Nat) -> {1n+DocRows.rows.If(Nat, b, a, c) ==
     case False{}:
       {==}
 
-# the count of x <> more, less the line before x
 def rlr.cnt(x: Dl.Line, +more: List<&2, Dl.Line>) -> Nat:
   DocRows.rows.If(Nat, DocRows.rows.LastEmpty(x <> more), List.length(&2, Dl.Line, more), 1n+List.length(&2, Dl.Line, more))
 
-# the count of l <> y <> more is one line more than the count of y <> more
 def rlr.count(l: Dl.Line, y: Dl.Line, more: List<&2, Dl.Line>) -> {1n+rlr.cnt(y, more) == DocRows.rows.Count(l <> y <> more) : Nat}:
   match more:
     case Nil{}:
@@ -57,7 +43,6 @@ def rlr.count(l: Dl.Line, y: Dl.Line, more: List<&2, Dl.Line>) -> {1n+rlr.cnt(y,
     case +z <> +more2:
       rlr.if_succ(DocRows.rows.LastEmpty(z <> more2), 1n+List.length(&2, Dl.Line, more2), 1n+1n+List.length(&2, Dl.Line, more2))
 
-# the lines counted from a line past the first
 def rlr.take_go(more: List<&2, Dl.Line>, n: Nat, en: Maybe<&2, Dl.End>) -> {DocRows.rows.Lens(List.take(&2, Dl.Line, Dl.Line{n, en} <> more, rlr.cnt(Dl.Line{n, en}, more))) == rlr.cut.go(DocRows.rows.Lens(more), n) : List<&2, Nat>}:
   match more:
     case Nil{}:
@@ -73,7 +58,6 @@ def rlr.take_go(more: List<&2, Dl.Line>, n: Nat, en: Maybe<&2, Dl.End>) -> {DocR
           %rlr.take_go(m2, n2, en2) : {n <> DocRows.rows.Lens(List.take(&2, Dl.Line, Dl.Line{n2, en2} <> m2, rlr.cnt(Dl.Line{n2, en2}, m2))) == n <> _ : List<&2, Nat>}
           {==}
 
-# the lengths of the lines a read counts
 def rlr.take_count(ls: List<&2, Dl.Line>) -> {DocRows.rows.Lens(List.take(&2, Dl.Line, ls, DocRows.rows.Count(ls))) == rlr.cut(DocRows.rows.Lens(ls)) : List<&2, Nat>}:
   match ls:
     case Nil{}:
@@ -91,10 +75,6 @@ def rlr.take_count(ls: List<&2, Dl.Line>) -> {DocRows.rows.Lens(List.take(&2, Dl
                   %rlr.take_go(more, n2, en2) : {n <> DocRows.rows.Lens(List.take(&2, Dl.Line, Dl.Line{n2, en2} <> more, rlr.cnt(Dl.Line{n2, en2}, more))) == n <> _ : List<&2, Nat>}
                   {==}
 
-# Lengths: the rows of read
-# -------------------------
-
-# the last item (x is past the first item) is 0
 def rlr.lastz.go(m: List<&2, Nat>, x: Nat) -> Bool:
   match m:
     case Nil{}:
@@ -106,7 +86,6 @@ def rlr.lastz.go(m: List<&2, Nat>, x: Nat) -> Bool:
     case y <> more:
       rlr.lastz.go(more, y)
 
-# two items or more, and the last is 0
 def rlr.cond(ns: List<&2, Nat>) -> Bool:
   match ns:
     case Nil{}:
@@ -118,7 +97,6 @@ def rlr.cond(ns: List<&2, Nat>) -> Bool:
         case y <> more:
           rlr.lastz.go(more, y)
 
-# the items from x on (x is past the first item), but the last
 def rlr.init.go(m: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
   match m:
     case Nil{}:
@@ -126,7 +104,6 @@ def rlr.init.go(m: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
     case y <> more:
       x <> rlr.init.go(more, y)
 
-# every item but the last
 def rlr.init(ns: List<&2, Nat>) -> List<&2, Nat>:
   match ns:
     case Nil{}:
@@ -134,7 +111,6 @@ def rlr.init(ns: List<&2, Nat>) -> List<&2, Nat>:
     case x <> m:
       rlr.init.go(m, x)
 
-# every item but the last when e holds
 def rlr.fin(e: Bool, ns: List<&2, Nat>) -> List<&2, Nat>:
   match e:
     case True{}:
@@ -142,7 +118,6 @@ def rlr.fin(e: Bool, ns: List<&2, Nat>) -> List<&2, Nat>:
     case False{}:
       ns
 
-# the last item dropped or not, past a first item
 def rlr.fin_cons(e: Bool, x: Nat, y: Nat, rest: List<&2, Nat>) -> {x <> rlr.fin(e, y <> rest) == rlr.fin(e, x <> y <> rest) : List<&2, Nat>}:
   match e:
     case True{}:
@@ -150,7 +125,6 @@ def rlr.fin_cons(e: Bool, x: Nat, y: Nat, rest: List<&2, Nat>) -> {x <> rlr.fin(
     case False{}:
       {==}
 
-# cutting from a later item is fin by lastz
 def rlr.cut_go(more: List<&2, Nat>, +y: Nat, +x: Nat) -> {x <> rlr.cut.go(more, y) == rlr.fin(rlr.lastz.go(more, y), x <> y <> more) : List<&2, Nat>}:
   match more:
     case Nil{}:
@@ -164,7 +138,6 @@ def rlr.cut_go(more: List<&2, Nat>, +y: Nat, +x: Nat) -> {x <> rlr.cut.go(more, 
       %rlr.cut_go(m2, z, y) : {x <> y <> rlr.cut.go(m2, z) == x <> _ : List<&2, Nat>}
       {==}
 
-# cutting is dropping the last item exactly when cond holds
 def rlr.cut_fin(ns: List<&2, Nat>) -> {rlr.cut(ns) == rlr.fin(rlr.cond(ns), ns) : List<&2, Nat>}:
   match ns:
     case Nil{}:
@@ -176,7 +149,6 @@ def rlr.cut_fin(ns: List<&2, Nat>) -> {rlr.cut(ns) == rlr.fin(rlr.cond(ns), ns) 
         case +y <> +more:
           rlr.cut_go(more, y, x)
 
-# the lengths of init are init of the lengths
 def rlr.init_lens(m: List<&2, List<&2, Dl.B>>, +p: List<&2, Dl.B>) -> {rlr.init.go(DocRows.rows.LensB(m), List.length(&2, Dl.B, p)) == DocRows.rows.LensB(Dl.init.go(m, p)) : List<&2, Nat>}:
   match m:
     case Nil{}:
@@ -185,7 +157,6 @@ def rlr.init_lens(m: List<&2, List<&2, Dl.B>>, +p: List<&2, Dl.B>) -> {rlr.init.
       %rlr.init_lens(more, q) : {List.length(&2, Dl.B, p) <> rlr.init.go(DocRows.rows.LensB(more), List.length(&2, Dl.B, q)) == List.length(&2, Dl.B, p) <> _ : List<&2, Nat>}
       {==}
 
-# the lengths of fin are fin of the lengths
 def rlr.fin_lens(e: Bool, ps: List<&2, List<&2, Dl.B>>) -> {rlr.fin(e, DocRows.rows.LensB(ps)) == DocRows.rows.LensB(Dl.fin(e, ps)) : List<&2, Nat>}:
   match e:
     case True{}:
@@ -197,7 +168,6 @@ def rlr.fin_lens(e: Bool, ps: List<&2, List<&2, Dl.B>>) -> {rlr.fin(e, DocRows.r
     case False{}:
       {==}
 
-# the pieces are not a single empty piece
 def rlr.ok(ps: List<&2, List<&2, Dl.B>>) -> Bool:
   match ps:
     case Nil{}:
@@ -213,7 +183,6 @@ def rlr.ok(ps: List<&2, List<&2, Dl.B>>) -> Bool:
         case c <> cs:
           True{}
 
-# a byte put on the pieces leaves one piece at least
 def rlr.pushN_ne(+b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.pushN(b, ps)) == False{} : Bool}:
   match ps:
     case Nil{}:
@@ -221,7 +190,6 @@ def rlr.pushN_ne(+b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {List.is_empty(&2, L
     case q <> m:
       {==}
 
-# a body splits into one piece at least
 def rlr.split_ne(bs: List<&2, Dl.B>) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.splitN(bs)) == False{} : Bool}:
   match bs:
     case Nil{}:
@@ -235,7 +203,6 @@ def rlr.split_ne(bs: List<&2, Dl.B>) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.sp
         case Dl.N{}:
           {==}
 
-# a byte put on the first piece makes it not empty
 def rlr.ok_push(b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {rlr.ok(Dl.pushN(b, ps)) == True{} : Bool}:
   match ps:
     case Nil{}:
@@ -247,7 +214,6 @@ def rlr.ok_push(b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {rlr.ok(Dl.pushN(b, ps
         case q2 <> m2:
           {==}
 
-# an empty piece before one piece or more is not a single empty piece
 def rlr.ok_nil(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {rlr.ok(Nil{} <> ps) == True{} : Bool}:
   match ps:
     case Nil{}:
@@ -255,7 +221,6 @@ def rlr.ok_nil(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B
     case q <> m:
       {==}
 
-# a body that is not empty does not split into one empty piece
 def rlr.ok_split(+more: List<&2, Dl.B>, c: Dl.B) -> {rlr.ok(Dl.splitN(c <> more)) == True{} : Bool}:
   match c:
     case Dl.A{}:
@@ -265,7 +230,6 @@ def rlr.ok_split(+more: List<&2, Dl.B>, c: Dl.B) -> {rlr.ok(Dl.splitN(c <> more)
     case Dl.N{}:
       rlr.ok_nil(Dl.splitN(more), rlr.split_ne(more))
 
-# a byte put before a body that is not empty keeps cond
 def rlr.cond_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {rlr.ok(ps) == True{} : Bool}) -> {rlr.cond(DocRows.rows.LensB(ps)) == rlr.cond(DocRows.rows.LensB(Dl.step(y, ps))) : Bool}:
   match y:
     case Dl.A{}:
@@ -307,7 +271,6 @@ def rlr.cond_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {rlr.ok(ps) == True{
                 case q <> r:
                   {==}
 
-# y <> t ends with `\n` exactly when cond holds of its pieces' lengths
 def rlr.ends_go(t: List<&2, Dl.B>, +y: Dl.B) -> {rlr.cond(DocRows.rows.LensB(Dl.splitN(y <> t))) == Dl.endsN.go(t, y) : Bool}:
   match t:
     case Nil{}:
@@ -323,7 +286,6 @@ def rlr.ends_go(t: List<&2, Dl.B>, +y: Dl.B) -> {rlr.cond(DocRows.rows.LensB(Dl.
       %rlr.cond_step(y, Dl.splitN(c <> more), rlr.ok_split(more, c)) : {_ == rlr.cond(DocRows.rows.LensB(Dl.splitN(c <> more))) : Bool}
       {==}
 
-# a text ends with `\n` exactly when cond holds of its pieces' lengths
 def rlr.ends(ys: List<&2, Dl.B>) -> {rlr.cond(DocRows.rows.LensB(Dl.splitN(ys))) == Dl.endsN(ys) : Bool}:
   match ys:
     case Nil{}:

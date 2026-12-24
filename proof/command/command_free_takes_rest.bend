@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_free_takes_rest
-#
-# PROOF of LAW command_free_takes_rest: the words of the line are q, w
-# and more (every word is spaceless); the walk over q lands on q with its
-# entry (B.cb_walk_root); w names no child of q by its lowercase name nor
-# by an alias, so the search finds none and, q taking text, the walk
-# stands at Rest{q, [w]} (B.cb_line_miss); argument text takes every
-# later word as it is (B.cb_walk_rest), and finishing runs q with the
-# words joined by single spaces, which is their rendering (B.cb_join).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

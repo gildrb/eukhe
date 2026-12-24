@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_option
-#
-# PROOF: by the flag (and its prefix): the one option word's flag, name,
-# index and value compute through its text up to the `=` (LAA.saa.opts);
-# the value v is read as R8 says for that flag (sop.v: LAA.saa.ungroup,
-# then the cases of its tests), or is missing when empty.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga
@@ -71,7 +64,6 @@ def sop.keep(b: Bool, d: String) -> {Sa.auto.on(Sa.read.then(Sa.opt.keep(b, d), 
     case False{}:
       {==}
 
-# R8's reading of a non-empty value for the flag k
 def sop.v(k: Nat, +v: String) -> {Sa.auto.on(Sa.read.then(Sa.opt.value(k, SlashArgs.sa_flag_name(k), v), sop.none())) == SlashArgs.sa_option(k, v) : Sa.Auto}:
   match k:
     case 0n:
@@ -98,7 +90,6 @@ def sop.v(k: Nat, +v: String) -> {Sa.auto.on(Sa.read.then(Sa.opt.value(k, SlashA
       %LAA.saa.ungroup(v) : {Sa.auto.on(Sa.read.then(Sa.opt.value(7n+u, "subagent-keep-alive-ms", v), sop.none())) == SlashArgs.sa_option.keep(Sa.keep_ok(_), _) : Sa.Auto}
       sop.keep(Sa.keep_ok(Sa.ungroup(v)), Sa.ungroup(v))
 
-# the one option's value, by v: missing when empty, else R8's reading
 def sop.took(v: String, +raw: String, k: Nat) -> {Sa.auto.on(Sa.step.took(String.is_empty(v), False{}, raw, k, SlashArgs.sa_flag_name(k), v, sop.none(), sop.none())) == SlashArgs.sa_option_or_missing(k, raw, v) : Sa.Auto}:
   match v:
     case SNil{}:
@@ -113,7 +104,6 @@ def sop.k7(v: String, +raw: String, u: Nat) -> {SlashArgs.sa_option_or_missing(7
     case SCon{c, t}:
       {==}
 
-# the law at one prefix and flag (their text computes)
 def sop.case(+s: String, +w: String, +p: Bool, +k: Nat, +v: String, ws: {Sa.words(s) == [w, String.append(SlashArgs.sa_prefix(p), String.append(SlashArgs.sa_flag_name(k), SCon{'=', v}))] : List<&2, String>}, on: {SlashArgs.sa_on(String.to_lower(w)) == True{} : Bool}, eb: {String.starts_with(String.append(SlashArgs.sa_prefix(p), String.append(SlashArgs.sa_flag_name(k), SCon{'=', v})), "--") == True{} : Bool}, ec: {Sa.auto.on(Sa.step(True{}, String.append(SlashArgs.sa_prefix(p), String.append(SlashArgs.sa_flag_name(k), SCon{'=', v})), Nil{}, Sa.options(Nil{}), LA.sab.snd(Sa.reads(Nil{})))) == Sa.auto.on(Sa.step.took(String.is_empty(v), False{}, String.append(SlashArgs.sa_prefix(p), SlashArgs.sa_flag_name(k)), k, SlashArgs.sa_flag_name(k), v, sop.none(), sop.none())) : Sa.Auto}) -> {Sa.auto(s) == SlashArgs.sa_option_or_missing(k, String.append(SlashArgs.sa_prefix(p), SlashArgs.sa_flag_name(k)), v) : Sa.Auto}:
   +x = String.append(SlashArgs.sa_prefix(p), String.append(SlashArgs.sa_flag_name(k), SCon{'=', v}))
   +raw = String.append(SlashArgs.sa_prefix(p), SlashArgs.sa_flag_name(k))

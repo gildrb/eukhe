@@ -7,27 +7,18 @@ use crate::skills::{format_skills_for_prompt, Skill};
 
 use super::layers;
 
-/// The bundled skill the refinement trigger guidance keys on.
 pub const REFINE_SKILL_NAME: &str = "refine";
 
-/// Whether a prompt segment belongs to the cache-stable prefix or the
-/// session-specific tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentKind {
-  /// Cacheable static prefix content (layer files, or a user replacement).
   Static,
-  /// Session-specific tail content; must never leak into [`SegmentKind::Static`].
   Dynamic,
 }
 
-/// One named slice of the assembled prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptSegment {
-  /// Stable segment name (`core`, `usage`, `packages`, `environment`, ...).
   pub name: &'static str,
   pub kind: SegmentKind,
-  /// Provenance: the layer file, or what generated the segment. A user
-  /// prompt names its flag or its file path.
   pub source: Cow<'static, str>,
   pub text: String,
 }
@@ -60,14 +51,9 @@ impl PromptSegment {
   }
 }
 
-/// The origin of system prompt text that the user gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptOrigin {
-  /// Text in this flag (`--system-prompt` or `--append-system-prompt`).
   Flag(&'static str),
-  /// Text from this file. The file is the argument of
-  /// `--system-prompt-file` or `--append-system-prompt-file`, or a
-  /// discovered `SYSTEM.md` or `APPEND_SYSTEM.md`.
   File(PathBuf),
 }
 
@@ -80,17 +66,12 @@ impl std::fmt::Display for PromptOrigin {
   }
 }
 
-/// System prompt text that the user gave, with its origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourcedPrompt {
   pub origin: PromptOrigin,
   pub text: String,
 }
 
-/// The assembled prompt plus its per-layer breakdown. `cached_prefix_len` is
-/// the byte length of the static prefix: `assembled[..cached_prefix_len]` is
-/// byte-identical across every session that shares the same custom-prompt
-/// and model-selection inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemPromptBreakdown {
   pub segments: Vec<PromptSegment>,
@@ -98,75 +79,40 @@ pub struct SystemPromptBreakdown {
   pub cached_prefix_len: usize,
 }
 
-/// Inputs for one session's prompt. Static inputs (`custom_prompt`,
-/// `model_prompt_extras`, `memory`) select the cached prefix; everything
-/// else feeds the dynamic tail.
 #[derive(Debug, Default)]
 pub struct BuildSystemPromptOptions<'a> {
-  /// Replaces the layered static prefix with user text. The dynamic tail
-  /// still applies. The `custom` segment names its origin.
   pub custom_prompt: Option<SourcedPrompt>,
-  /// The per-model additions resolved for the session's model
-  /// (`model_prompts::load_model_prompts`); the last cached segment.
   pub model_prompt_extras: Option<&'a str>,
-  /// Whether the resolved model accepts image input, when known.
   pub vision_capable: Option<bool>,
-  /// Active tools. Tool schemas carry tool descriptions outside the prompt.
   pub selected_tools: Option<Vec<&'a str>>,
-  /// Additional guideline bullets appended to the dynamic tail.
   pub prompt_guidelines: Option<Vec<String>>,
-  /// Texts appended to the end of the prompt, in order. The
-  /// `appended-prompt` segment names their origins.
   pub append_system_prompt: Vec<SourcedPrompt>,
-  /// Working directory.
   pub cwd: String,
-  /// Pre-loaded context files (path, content).
   pub context_files: Vec<(String, String)>,
-  /// Pre-loaded skills.
   pub skills: Vec<Skill>,
-  /// Whether to include the subagent surface in this session.
   pub allow_recursion: Option<bool>,
-  /// Fixed recursive-agent depth for this session.
   pub rlm_depth: Option<u32>,
-  /// Human-readable parent name or id for child communication doctrine.
   pub rlm_parent_agent: Option<&'a str>,
-  /// The session's place in the agent tree: the prompt states its scope
-  /// and whether it may split, so each node splits by the split rule of
-  /// its own prompt, never by text its parent relays.
   pub tree: Option<&'a TreePlace>,
-  /// Whether the session has no RLM child runtime (no daemon to spawn through).
   pub daemonless: bool,
-  /// Enabled user-configured generic MCP servers.
   pub generic_mcp_servers: Vec<String>,
-  /// The session's side of the chat memory: adds its static layer (how
-  /// to read and navigate the view) and keeps volatile dates out of the
-  /// prompt. A static input like `model_prompt_extras`, never derived
-  /// from the depth.
   pub memory: Option<crate::memory::MemoryRole>,
-  /// The session's part in the `main-worker` shape: main's and the
-  /// worker's memory layers carry their doctrine.
   pub shape_role: ShapeRole,
 }
 
-/// A session's part in the `main-worker` shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShapeRole {
-  /// Not part of it: a `single` session, or any other child.
   #[default]
   Alone,
-  /// Main: talks with the user and routes each message by tool.
   Main,
-  /// Main's worker: does the work.
   Worker,
 }
 
-/// Build the system prompt (assembled text only).
 #[must_use]
 pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
   system_prompt_breakdown(options).assembled
 }
 
-/// Build the system prompt with its per-layer breakdown.
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
   let mut segments: Vec<PromptSegment> = Vec::new();
   let harness_memory = if let Some(role) = options.memory {
@@ -186,8 +132,6 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
   } else {
     crate::refinement::HarnessMemory::Harness
   };
-  // The static prefix: the user's replacement prompt, or the layered
-  // files rendered for the session's memory.
   if let Some(custom) = replacement_prompt(options.custom_prompt.as_ref()) {
     segments.push(PromptSegment::static_segment(
       "custom",
@@ -317,17 +261,12 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
   }
 }
 
-/// The name of the segment the closing `<critical>` block forms.
 pub const CLOSING_SEGMENT: &str = layers::CRITICAL.name;
 
 fn replacement_prompt(custom: Option<&SourcedPrompt>) -> Option<&SourcedPrompt> {
   custom.filter(|prompt| !prompt.text.is_empty())
 }
 
-/// The `<critical>` block (`layers/critical.md`) that closes the
-/// install-stable part of the prompt, absent when the user's prompt
-/// replaces the layered defaults. Only the project's instructions and the
-/// environment follow it.
 #[must_use]
 pub fn closing_block(custom_prompt: Option<&SourcedPrompt>) -> Option<&'static str> {
   replacement_prompt(custom_prompt)
@@ -335,8 +274,6 @@ pub fn closing_block(custom_prompt: Option<&SourcedPrompt>) -> Option<&'static s
     .then(|| layers::CRITICAL_LAYER.trim())
 }
 
-/// The kernel's packages, within the prompt budget (`budget_tests`): the
-/// import names of Eukhe's lock and the command that locks any other.
 fn packages_section() -> String {
   let [rest @ .., (_, last)] = crate::kernel::LOCKED_PACKAGES;
   let rest: Vec<&str> = rest.iter().map(|(_, import)| *import).collect();
@@ -361,8 +298,6 @@ fn context_files_section(context_files: &[(String, String)]) -> String {
 
 fn environment_section(options: &BuildSystemPromptOptions, has_python: bool) -> String {
   let cwd = options.cwd.replace('\\', "/");
-  // A chat-memory session keeps volatile content out of the cached prompt
-  // (the date changes daily); `date(id)` gives the time of any message.
   let mut lines = Vec::new();
   if options.memory.is_none() {
     lines.push(format!("Current date: {}", today()));
@@ -428,10 +363,7 @@ fn session_role_section(options: &BuildSystemPromptOptions, has_python: bool) ->
   lines.join("\n")
 }
 
-/// The session's node of the agent tree and its write scope.
 fn tree_line(place: &TreePlace) -> String {
-  // A split child and a workflow's node work in their own copy, a git
-  // repository whose one commit is the copy at their start.
   let (node, copy) = match place.role {
     TreeRole::Help => {
       return "Agent tree: you are a read-only help agent: never write files. Use `workflow` to delegate further read-only work; keep every delegated write scope empty. A read-only help agent has no shell (no network, no tests); an agent that needs a shell must be given a small write scope, such as a report file.".to_string()
@@ -454,7 +386,6 @@ fn tree_line(place: &TreePlace) -> String {
 }
 
 pub(crate) fn today() -> String {
-  // UTC date in YYYY-MM-DD form; the prompt is date context only.
   let days = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(0, |duration| duration.as_secs() / 86_400);
@@ -539,7 +470,6 @@ mod tests {
   fn default_prompt_is_layered_with_static_prefix_first() {
     let breakdown = system_prompt_breakdown(&base_options());
     let prompt = &breakdown.assembled;
-    // Static layers lead, in order.
     assert!(prompt.starts_with("# eukhe harness"));
     assert_eq!(breakdown.segments[0].kind, SegmentKind::Static);
     assert_eq!(breakdown.segments[0].name, "core");
@@ -553,12 +483,10 @@ mod tests {
       ["core", "usage", "opinionated", "packages"],
       "core/usage/opinionated layers, then the dynamic tail"
     );
-    // The cached prefix is exactly the static segments.
     assert_eq!(
       &prompt[..breakdown.cached_prefix_len],
       layers::static_prefix(crate::refinement::HarnessMemory::Harness)
     );
-    // Dynamic values live strictly after the prefix.
     let tail = &prompt[breakdown.cached_prefix_len..];
     assert!(tail.contains("Working directory: /w"));
     assert!(tail.contains("<skills>\n"));
@@ -566,11 +494,6 @@ mod tests {
     assert!(tail.contains("Python packages: importing requests, httpx,"));
   }
 
-  /// A chat-memory session's prompt (`OptChat` §3.3, §5): the memory layer
-  /// first, then the harness layers rendered for chat memory, then the
-  /// install-stable tail closed by the `<critical>` block, and the user's
-  /// instructions files and the environment last; no date, so every call
-  /// of the session sends the same bytes.
   #[test]
   fn chat_memory_prompt_leads_with_memory_and_ends_with_the_project() {
     let mut options = base_options();
@@ -630,13 +553,11 @@ mod tests {
     other.context_files = vec![("AGENTS.md".to_string(), "Rule one.".to_string())];
     let left = system_prompt_breakdown(&base_options());
     let right = system_prompt_breakdown(&other);
-    // Different sessions share one byte-identical cacheable prefix.
     assert_eq!(
       left.assembled[..left.cached_prefix_len],
       right.assembled[..right.cached_prefix_len]
     );
     assert_eq!(left.cached_prefix_len, right.cached_prefix_len);
-    // And the tails differ in the session-specific values.
     assert!(
       right.assembled[right.cached_prefix_len..].contains("Enabled generic MCP servers: `slack`")
     );
@@ -660,14 +581,11 @@ mod tests {
     assert!(prompt.contains("## AGENTS.md\n\nRule one."));
     assert!(prompt.contains("Working directory: /w"));
     assert!(prompt.contains("Current date: "));
-    // The layered defaults are gone, the closing block with them.
     assert!(!prompt.contains("# eukhe harness"));
     assert!(!prompt.contains("Tier-2 guidance."));
     assert!(!prompt.contains("<critical>"));
   }
 
-  /// The user prompt segments name their origin: the file path, or the
-  /// flag that held the text.
   #[test]
   fn user_prompt_segments_name_their_origin() {
     let mut options = base_options();
@@ -764,8 +682,6 @@ mod tests {
     assert!(tail.contains(notice));
   }
 
-  /// Every tree node's own prompt states its scope and delegation rules;
-  /// a session that cannot spawn states none.
   #[test]
   fn a_tree_node_is_told_its_scope_and_whether_it_may_split() {
     let place = |role, scope: &[&str], path: &str| TreePlace {
@@ -823,9 +739,6 @@ mod tests {
       .contains("Agent tree: "));
   }
 
-  /// The persistence rules close the install-stable part of a layered
-  /// prompt: after the user's appended prompt, before the project's
-  /// instructions and the environment.
   #[test]
   fn the_critical_block_closes_the_install_stable_part() {
     let mut options = base_options();

@@ -50,8 +50,6 @@ fn push_bytes(buffer: &mut OutputBuffer, bytes: &[u8]) {
     .expect("push without skip");
 }
 
-/// JS strings may hold lone surrogates; `Buffer.from(string, "utf8")` encodes
-/// each as U+FFFD, which is what a lossy UTF-16 decode yields in Rust.
 fn js_string(units: &[u16]) -> String {
   String::from_utf16_lossy(units)
 }
@@ -68,8 +66,6 @@ fn buffer_tail(content: &str, max_bytes: usize) -> &str {
   &content[start..]
 }
 
-/// A single line longer than the byte limit is cut like Buffer's tail slice
-/// on a character boundary.
 fn assert_matches_buffer_tail(input: &str, max_byte_values: Option<&[usize]>) {
   let total_bytes = input.len();
   let all: Vec<usize> = (0..total_bytes + 5).collect();
@@ -123,8 +119,6 @@ fn kept(text: &str, dropped_bytes: usize, dropped_lines: usize) -> (String, usiz
   (text.to_owned(), dropped_bytes, dropped_lines)
 }
 
-// tool output bounds
-
 #[test]
 fn removes_control_characters_but_keeps_tabs_newlines_and_other_text() {
   assert_eq!(
@@ -135,7 +129,6 @@ fn removes_control_characters_but_keeps_tabs_newlines_and_other_text() {
 
 #[test]
 fn cuts_a_single_line_longer_than_the_byte_limit_on_a_character_boundary() {
-  // "é" is two bytes; five bytes hold two whole characters.
   assert_eq!(bound("ééé\n", &head(10, 5)), kept("éé", 3, 0));
   assert_eq!(bound("x\néééé", &tail(10, 5)), kept("éé", 6, 1));
 }
@@ -199,11 +192,9 @@ fn cuts_tails_exactly_like_buffer_across_deterministic_fuzz_cases() {
   for _ in 0..1_000 {
     let mut units = Vec::new();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    // reason: JS Math.floor of a value in [0, 80)
     let length = (random() * 80.0).floor() as usize;
     for _ in 0..length {
       #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-      // reason: JS Math.floor of an index in range
       let index = (random() * 15.0).floor() as usize;
       units.extend_from_slice(alphabet[index]);
     }
@@ -211,8 +202,6 @@ fn cuts_tails_exactly_like_buffer_across_deterministic_fuzz_cases() {
     assert_matches_buffer_tail(&input, Some(&sampled_byte_limits(&input)));
   }
 }
-
-// OutputBuffer
 
 #[test]
 fn keeps_exact_totals_across_chunks_and_decodes_utf8_split_across_byte_chunks() {
@@ -240,7 +229,6 @@ fn drops_a_byte_order_mark_only_at_the_start_of_the_output() {
   push_bytes(&mut buffer, &bom[..1]);
   push_bytes(&mut buffer, &[0xbb, 0xbf, 0x61]);
   push_text(&mut buffer, "b");
-  // A U+FEFF after a string chunk is text.
   push_bytes(&mut buffer, &[0xef, 0xbb, 0xbf, 0x63]);
   buffer.end().expect("within the bounder's count");
   assert_eq!(buffer.snapshot().text, "ab\u{feff}c");
@@ -310,12 +298,6 @@ fn stores_only_the_tail_window_after_each_snapshot() {
   }
 }
 
-// Progress
-
-/// `vi.advanceTimersByTimeAsync`: move paused time and let woken tasks run.
-/// Sleeping (with auto-advance) rather than `tokio::time::advance` lands on
-/// the timer wheel's millisecond ticks, so deadlines the code under test
-/// rounded up to a tick fire at the same step they would in vitest.
 async fn advance(ms: u64) {
   tokio::time::sleep(Duration::from_millis(ms)).await;
   for _ in 0..16 {
@@ -356,7 +338,6 @@ async fn commits_the_first_change_at_once_then_waits_at_least_100_ms_and_the_wri
   progress.mark();
   advance(0).await;
   assert_eq!(commits(&log), [0]);
-  // 50 KiB buys 500 ms; changes meanwhile coalesce into one commit.
   size.store(10, Ordering::SeqCst);
   progress.mark();
   progress.mark();
@@ -364,7 +345,6 @@ async fn commits_the_first_change_at_once_then_waits_at_least_100_ms_and_the_wri
   assert_eq!(commits(&log), [0]);
   advance(1).await;
   assert_eq!(commits(&log), [0, 500]);
-  // A small commit still waits the minimum 100 ms.
   progress.mark();
   advance(99).await;
   assert_eq!(commits(&log), [0, 500]);
@@ -463,9 +443,6 @@ async fn stops_waits_for_the_commit_in_flight_and_hands_back_waiters_no_commit_c
   second.await.expect("second waiter resolved");
 }
 
-// OutputBuffer skipped output
-
-/// Deterministic PRNG (mulberry32) so failures reproduce from the printed seed.
 fn random(seed: u32) -> impl FnMut() -> f64 {
   let mut state = seed;
   move || {
@@ -477,13 +454,12 @@ fn random(seed: u32) -> impl FnMut() -> f64 {
   }
 }
 
-/// JS `Math.floor(next() * n)` for an index below `n`.
 fn pick(next: &mut (impl FnMut() -> f64 + ?Sized), n: usize) -> usize {
   #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
-  )] // reason: JS number arithmetic on small counts
+  )]
   let index = (next() * n as f64).floor() as usize;
   index
 }
@@ -509,7 +485,6 @@ fn measure(text: &str) -> ShellOutputSkip {
   }
 }
 
-/// Whether `text` proves that everything before it is outside the tail window.
 fn exceeds_window(text: &str, limits: &OutputLimits) -> bool {
   let ShellOutputSkip {
     bytes, newlines, ..
@@ -517,7 +492,6 @@ fn exceeds_window(text: &str, limits: &OutputLimits) -> bool {
   bytes > limits.max_bytes as u64 || newlines > limits.max_lines as u64
 }
 
-/// Code-point boundaries of `text`, so a cut never splits a character.
 fn boundaries(text: &str) -> Vec<usize> {
   let mut result = vec![0];
   result.extend(text.char_indices().map(|(offset, c)| offset + c.len_utf8()));
@@ -534,11 +508,6 @@ fn random_tail_limits(next: &mut impl FnMut() -> f64) -> OutputLimits {
   }
 }
 
-/// Feed random output to one buffer in full and to another through a
-/// reference skipper that follows the contract of `ShellOutputInfo.skipped`:
-/// it holds undelivered text, and when it flushes, it may replace a prefix of
-/// it by counts if the rest exceeds the window. Snapshots must agree whenever
-/// both buffers have seen the same output.
 fn check_seed(seed: u32) {
   let mut next = random(seed);
   let limits = random_tail_limits(&mut next);
@@ -570,7 +539,6 @@ fn check_seed(seed: u32) {
       push_text(skipping, pending);
     }
     pending.clear();
-    // Progress snapshots happen between deliveries and compact stored chunks.
     if next() < 0.5 {
       skipping.snapshot();
     }
@@ -626,8 +594,6 @@ fn counts_skipped_bytes_lines_and_the_final_newline_exactly() {
   let limits = tail(2, 1000);
   let mut full = OutputBuffer::new(Truncation::On(limits));
   let mut skipping = OutputBuffer::new(Truncation::On(limits));
-  // The skipped text ends without a newline, so its last line continues in
-  // the delivered text.
   let omitted = "one\ntwo\nthr";
   let kept = "ee\nfour\nfive\nsix";
   push_text(&mut full, &format!("{omitted}{kept}"));
@@ -652,9 +618,6 @@ fn refuses_skips_for_head_retention() {
   assert!(error.to_string().contains("tail retention"));
 }
 
-/// The bounder counts the whole output in the compiled core, which stops
-/// the process past 2^48 - 1: output past `NAT_MAX` bytes is refused
-/// before the core is asked, and the buffer keeps what it held.
 #[test]
 fn refuses_output_past_what_the_bounder_counts() {
   let mut buffer = OutputBuffer::new(Truncation::On(tail(2, 10)));

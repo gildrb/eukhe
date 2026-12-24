@@ -11,8 +11,6 @@ mod response_headers;
 mod support;
 mod thinking_payload;
 
-/// TS `hasBedrockCredentials()` (`bedrock-utils.ts`): any AWS credential
-/// source configured in the environment.
 #[must_use]
 pub fn has_bedrock_credentials() -> bool {
   let set = |name: &str| std::env::var(name).is_ok_and(|value| !value.is_empty());

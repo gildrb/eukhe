@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_look_exact: the text's bytes, window and margin are the spec's; the rest computes
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

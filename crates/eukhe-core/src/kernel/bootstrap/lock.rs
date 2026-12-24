@@ -6,10 +6,7 @@ use anyhow::{bail, Context};
 
 use super::toolchain;
 
-/// The hash-locked requirements file, in `rlm/` (Eukhe's lock)
-/// and in a project's `.eukhe/` (the project's).
 pub(crate) const LOCK_FILE: &str = "requirements-kernel.txt";
-/// The project-local configuration directory.
 const PROJECT_DIR: &str = ".eukhe";
 const PROJECT_LOCK_HEADER: &str = "\
 # This project's kernel package lock, written by `eukhe kernel lock <package>`.
@@ -17,13 +14,11 @@ const PROJECT_LOCK_HEADER: &str = "\
 # hashes, the first time a cell imports them. Commit this file.
 ";
 
-/// The project lock of the project at `cwd` (it may not exist).
 #[must_use]
 pub fn project_lock_path(cwd: &Path) -> PathBuf {
   cwd.join(PROJECT_DIR).join(LOCK_FILE)
 }
 
-/// The canonical distribution name (PEP 503).
 fn normalize(name: &str) -> String {
   let mut normalized = String::with_capacity(name.len());
   let mut separator = false;
@@ -41,8 +36,6 @@ fn normalize(name: &str) -> String {
   normalized
 }
 
-/// One pinned requirement of a lock: its text as the lock has it (the pin
-/// line and its hash lines; comments dropped).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pinned {
   pub(crate) name: String,
@@ -50,7 +43,6 @@ pub(crate) struct Pinned {
   text: String,
 }
 
-/// The pinned requirements of a hashed requirements file, in file order.
 pub(crate) fn parse_lock(text: &str) -> Vec<Pinned> {
   let mut pins: Vec<Pinned> = Vec::new();
   let mut open = false;
@@ -85,17 +77,12 @@ pub(crate) fn parse_lock(text: &str) -> Vec<Pinned> {
   pins
 }
 
-/// What `eukhe kernel lock` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectLockChange {
-  /// The project lock file.
   pub lock: PathBuf,
-  /// `name version` of each package the lock gained, sorted.
   pub added: Vec<String>,
 }
 
-/// The project lock's new text: its pins and `resolved`'s that Eukhe's lock
-/// does not hold, by name; and the `name version` of each one added.
 fn merge_project_lock(runtime: &str, project: &str, resolved: &str) -> (String, Vec<String>) {
   let in_runtime: Vec<String> = parse_lock(runtime)
     .into_iter()
@@ -103,7 +90,6 @@ fn merge_project_lock(runtime: &str, project: &str, resolved: &str) -> (String, 
     .collect();
   let mut pins: BTreeMap<(String, String), Pinned> = BTreeMap::new();
   let key = |pin: &Pinned| {
-    // A name pinned per platform keeps one requirement per marker.
     let marker = pin.text.lines().next().unwrap_or_default().to_owned();
     (pin.name.clone(), marker)
   };
@@ -131,18 +117,7 @@ fn merge_project_lock(runtime: &str, project: &str, resolved: &str) -> (String, 
   (text, added)
 }
 
-/// `eukhe kernel lock <requirement>...` in the project at `cwd`: resolve
-/// the requirements for the pinned Python (every platform), with Eukhe's
-/// lock and the project's lock as constraints, and add the new packages'
-/// exact versions and hashes to the project lock. Fetches the kernel
-/// toolchain first when it is absent; `report` gets its stages.
-///
 /// # Errors
-///
-/// Returns an error when the runtime or the toolchain is unavailable, when
-/// uv cannot resolve the requirements (no network, a requirement that
-/// conflicts with a locked version, a package without a wheel), or when
-/// the project lock cannot be written.
 pub async fn lock_project_packages(
   cwd: &Path,
   requirements: &[String],
@@ -242,8 +217,6 @@ mod tests {
     );
   }
 
-  /// A project lock gains the packages Eukhe's lock does not hold and
-  /// keeps its own; a package of Eukhe's lock is never copied into it.
   #[test]
   fn a_project_lock_gains_only_what_eukhes_lock_lacks() {
     let runtime = format!("numpy==2.5.4 \\\n    --hash=sha256:{A}\n");
@@ -264,8 +237,6 @@ mod tests {
     assert_eq!((again, added), (text, Vec::new()));
   }
 
-  /// Every package the prompt offers is in Eukhe's lock, and the lock
-  /// pins every requirement to one exact version with a sha256.
   #[test]
   fn eukhes_lock_holds_every_offered_package_with_hashes() {
     let lock = std::fs::read_to_string(

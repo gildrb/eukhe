@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW wait_any_entry_premises_witness
-#
-# PROOF: closed computation.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

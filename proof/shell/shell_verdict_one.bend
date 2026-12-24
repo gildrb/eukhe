@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW shell_verdict_one
-#
-# PROOF: by cases on the own-write flag; both sides compute.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

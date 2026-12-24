@@ -1,16 +1,8 @@
-# optchat: due keys and the merge sort: candidate pairs most due first, older on ties
-
 import Base
 import ./bits.bend as OBits
 import ./node.bend as ONode
 import ./ancestors.bend as OAncestors
 
-# Keys. The pair from h = (l, i) is due (u - e)/2^l, with u = T + 1 and
-# e = (i+2)·2^l its end: the whole number q = (u >> l) - i - 2 plus the
-# fraction (u mod 2^l)/2^l, kept as f = (u mod 2^l)·2^(H - l) for the
-# highest level H. Every number here is at most u.
-
-# the value of bits (2x as x + x: native)
 def fitx.val(bs: List<&2, Bool>) -> Nat:
   match bs:
     case Nil{}:
@@ -19,7 +11,6 @@ def fitx.val(bs: List<&2, Bool>) -> Nat:
       +v = fitx.val(t)
       OBits.bit(h, Nat.add(v, v))
 
-# x·2^k
 def fitx.shl(k: Nat, x: Nat) -> Nat:
   match k:
     case 0n:
@@ -94,13 +85,11 @@ def fitx.tie(c: Cmp, +fa: Nat, +fb: Nat, +sa: Nat, +sb: Nat) -> Bool:
     case EQ{}:
       fitx.tie2(Nat.cmp(fa, fb), sa, sb)
 
-# a before b: more due, or as due and older
 def fitx.before(+a: Due, +b: Due) -> Bool:
   match a b:
     case Due{+qa, +fa, +sa, pa} Due{+qb, +fb, +sb, pb}:
       fitx.tie(Nat.cmp(qa, qb), fa, fb, sa, sb)
 
-# merge sort (the binary counter of the skill's sort example)
 type KTree is Data:
   KTip{}
   KLeaf{n: Due}

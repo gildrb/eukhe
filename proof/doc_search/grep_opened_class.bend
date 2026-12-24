@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW grep_opened_class
-#
-# PROOF: with no match left the class computes; with one left, a file of
-# no match is NoMatch and its cut test (min(p, rem) < 0) is False; a file
-# of matches is classed by its page test, and min(p, rem) < h exactly
-# when min(h, min(p, rem)) < h (keeping all h is no cut).
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
@@ -17,7 +10,6 @@ def oc.lt_zero(m: Nat) -> {Nat.is_lt(m, 0n) == False{} : Bool}:
     case 1n+q:
       {==}
 
-# keeping min(h, m) of h cuts exactly when m < h
 def oc.lt_min(h: Nat, m: Nat) -> {Nat.is_lt(m, h) == Nat.is_lt(Nat.min(h, m), h) : Bool}:
   match h m:
     case 0n 0n:

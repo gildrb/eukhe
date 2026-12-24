@@ -1,8 +1,3 @@
-// Assistant prose: markdown-to-jsx renders straight to elements (no HTML
-// strings, raw HTML stays text, URLs pass its sanitizer). Each element
-// gets its style through `overrides`; code blocks get a header with the
-// language and Copy.
-
 import * as stylex from "@stylexjs/stylex";
 import { Markdown, RuleType, type MarkdownToJSX } from "markdown-to-jsx/react";
 import { createElement, memo } from "react";
@@ -23,7 +18,6 @@ function Link({ href, children }: { href?: string; children?: preact.ComponentCh
   );
 }
 
-/** Images from the web are not loaded (the CSP permits the app's own files only): their link shows. */
 function Picture({ src, alt }: { src?: string; alt?: string }) {
   return src ? <Link href={src}>{alt || src}</Link> : <span>{alt}</span>;
 }
@@ -54,7 +48,6 @@ const options = (streaming: boolean): MarkdownToJSX.Options => ({
   forceBlock: true,
   disableParsingRawHTML: true,
   optimizeForStreaming: streaming,
-  // Its own element literals are React's; Preact builds every element instead (and so no wrapper).
   createElement: createElement as MarkdownToJSX.Options["createElement"],
   wrapper: null,
   overrides: {
@@ -86,10 +79,8 @@ const options = (streaming: boolean): MarkdownToJSX.Options => ({
   },
 });
 
-// Built on first use: the styles they name are defined at the end of this module.
 const built: Partial<Record<"settled" | "streaming", MarkdownToJSX.Options>> = {};
 
-/** Rendered markdown; `streaming` hides half-written constructs at the end. */
 export const Prose = memo(function Prose({
   text,
   streaming = false,

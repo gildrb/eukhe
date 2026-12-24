@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW pace_reveal_formula
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
 import ../base/logic/logic.bend as LLogicLogic
 
-# The share's guard: when k >= b the quotient b / (1 + k) is 0
 def ps.div_small(n: Nat, m: Nat, -r: Nat, h: {Nat.is_lt(m, n) == False{} : Bool}) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, 0n, r)) == 0n : Nat}:
   match n m:
     case 0n _:

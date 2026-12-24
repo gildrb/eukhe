@@ -3,8 +3,6 @@ use crate::Entry;
 
 pub use eukhe_types::agent_tree::{Crown, Dir, Help, Info, Lim, Node, Patch, Scope, Status};
 
-/// The configured bounds: depth, node count, and the time a child's
-/// deadline keeps before its parent's (for the parent to integrate).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
   pub max_depth: u64,
@@ -12,7 +10,6 @@ pub struct Bounds {
   pub margin: u64,
 }
 
-/// An event, addressed by the path from the root to its node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
   Split {
@@ -47,7 +44,6 @@ pub enum Event {
   },
 }
 
-/// Why the core refused an event: its first failing check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
   NoNode,
@@ -62,7 +58,6 @@ pub enum Refusal {
 }
 
 impl Refusal {
-  /// The text a refused tool call shows.
   #[must_use]
   pub fn text(self) -> &'static str {
     match self {
@@ -81,18 +76,13 @@ impl Refusal {
   }
 }
 
-/// What a node sees when it picks its next action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
-  /// A user message waits.
   pub message: bool,
-  /// Children's results arrived and not yet integrated.
   pub arrived: u64,
-  /// Work is left in the node's own scope.
   pub own_work: bool,
 }
 
-/// A node's next action, first that applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
   ReadMessage,
@@ -101,40 +91,27 @@ pub enum Action {
   Wait,
 }
 
-/// An event of the crown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrownEvent {
-  /// An event of the tree of writers.
   Tree(Event),
-  /// The running node at `at` asks a help leaf with limit `amount`.
   Help { at: Vec<Dir>, amount: u64 },
-  /// Help leaf `index` spends `amount`.
   HelpSpend { index: usize, amount: u64 },
-  /// Help leaf `index` settles: finished or failed.
   HelpEnd { index: usize, outcome: HelpOutcome },
 }
 
-/// How a help leaf settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelpOutcome {
   Finished,
   Failed,
 }
 
-/// A child's patch integrated into its parent's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlay {
-  /// The parent's patch with the child's writes inside its scope.
   pub patch: Patch,
-  /// The units the child wrote outside its scope (never applied).
   pub conflicts: Scope,
 }
 
-/// The decision on `event`: the new crown, or the refusal (the crown stays).
-///
 /// # Errors
-///
-/// The refusal: why the event cannot happen on this crown.
 pub fn step(bounds: Bounds, crown: &Crown, event: &CrownEvent) -> Result<Crown, Refusal> {
   let mut request = Writer::new();
   request
@@ -152,7 +129,6 @@ pub fn step(bounds: Bounds, crown: &Crown, event: &CrownEvent) -> Result<Crown, 
   })
 }
 
-/// The child's patch `child` integrated into `cur` by the child's `scope`.
 #[must_use]
 pub fn overlay(cur: &[Option<u64>], child: &[Option<u64>], scope: &[bool]) -> Overlay {
   let mut request = Writer::new();
@@ -168,7 +144,6 @@ pub fn overlay(cur: &[Option<u64>], child: &[Option<u64>], scope: &[bool]) -> Ov
   })
 }
 
-/// The node's next action.
 #[must_use]
 pub fn next(view: View) -> Action {
   let mut request = Writer::new();
@@ -190,8 +165,6 @@ pub fn next(view: View) -> Action {
   })
 }
 
-/// What the node at `at` may still spend or give (help leaves' charges
-/// counted); `None` when no node is there.
 #[must_use]
 pub fn free(crown: &Crown, at: &[Dir]) -> Option<Lim> {
   let mut request = Writer::new();
@@ -200,9 +173,6 @@ pub fn free(crown: &Crown, at: &[Dir]) -> Option<Lim> {
   put_path(&mut request, at);
   Entry::AgentTree.evaluate(&mut request, |reader| reader.optional(get_lim))
 }
-
-// Encoders: numbers past the wire's largest Nat saturate (a limit, a
-// spend or a time that large is out of reach either way).
 
 fn put_lim(w: &mut Writer, lim: Lim) {
   match lim {
@@ -351,8 +321,6 @@ fn put_crown_event(w: &mut Writer, event: &CrownEvent) {
   }
 }
 
-// Decoders
-
 fn get_lim(r: &mut Reader<'_>) -> Result<Lim, WireError> {
   Ok(match r.tag_of(2, "a limit")? {
     0 => Lim::Unlimited,
@@ -464,9 +432,6 @@ mod tests {
     })
   }
 
-  /// A root over three units splits: own keeps unit 0, the halves of
-  /// (100 - 10) go to the children, deadlines keep the margin; the crown
-  /// round-trips through the core whole.
   #[test]
   fn a_split_gives_each_child_half_the_room() {
     let root = Crown::root(vec![true; 3], Lim::Value(100), Lim::Value(1_000_000));
@@ -504,9 +469,6 @@ mod tests {
     );
   }
 
-  /// The core names the first failing check: overlapping halves, a
-  /// split below a split, an event at a missing node, a split past the
-  /// budget.
   #[test]
   fn refused_events_name_their_check() {
     let root = Crown::root(vec![true; 2], Lim::Value(5), Lim::Unlimited);
@@ -560,8 +522,6 @@ mod tests {
     );
   }
 
-  /// Unspent limit returns: once the left child settles having spent 3
-  /// of its 5, the parent's free counts 3, not 5.
   #[test]
   fn a_settled_child_returns_its_unspent_limit() {
     let root = Crown::root(vec![true; 2], Lim::Value(10), Lim::Unlimited);
@@ -602,7 +562,6 @@ mod tests {
     );
   }
 
-  /// Cancel reaches every descendant and every help leaf below it.
   #[test]
   fn cancel_reaches_every_descendant_and_help_leaf() {
     let root = Crown::root(vec![true; 3], Lim::Unlimited, Lim::Unlimited);
@@ -640,8 +599,6 @@ mod tests {
     );
   }
 
-  /// A help leaf takes its limit from the node's free, and its unspent
-  /// part returns when it settles.
   #[test]
   fn a_help_leaf_draws_from_free() {
     let root = Crown::root(vec![true], Lim::Value(10), Lim::Unlimited);
@@ -683,8 +640,6 @@ mod tests {
     );
   }
 
-  /// Integration takes the child's writes inside its scope and reports
-  /// the ones outside.
   #[test]
   fn overlay_keeps_in_scope_writes_and_reports_the_rest() {
     assert_eq!(
@@ -700,7 +655,6 @@ mod tests {
     );
   }
 
-  /// A user message comes first; a node waits only with nothing to do.
   #[test]
   fn next_action_order() {
     let view = |message, arrived, own_work| View {

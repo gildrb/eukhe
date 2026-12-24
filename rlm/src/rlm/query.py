@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from typing import Any
 
-#: The keys a ``query_batch`` call may carry.
 _CALL_KEYS = frozenset({"prompt", "context", "model", "thinking", "max_bytes"})
 
 

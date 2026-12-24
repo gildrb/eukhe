@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fsmode_ffi_answers
-# The request's numbers and path read back (the wire's round trips,
-# LWire.pw6.nat and Wire.wire_str_round_trip); the decisions are the laws'
-# on every input (LAFs.fs.dir_reply, LAFs.fs.cwd_named); the rest are
-# closed strings that compute.
-
 import Base
 import ../../bend/ffi_fsmode.bend as FFs
 import ../../bend/fsmode.bend as Fs

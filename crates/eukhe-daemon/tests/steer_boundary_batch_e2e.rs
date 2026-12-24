@@ -27,11 +27,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// The faux provider script: the long turn's first model response calls a
-/// kernel cell that sleeps (the tool-call boundary the steers queue
-/// behind), and the scripted replies behind it name every delivery —
-/// the batch reply for the co-delivered prefix, the drip replies for the
-/// pre-fix one-per-boundary shape.
 fn faux_script(dir: &Path) -> PathBuf {
   let path = dir.join("faux-script.json");
   std::fs::write(
@@ -82,8 +77,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, script: &Path) -> Daemon {
 mod event_client;
 type Client = event_client::Client<60, 120>;
 
-/// The delivered user rows (text) and the delivery `agent_starts` after the
-/// long turn's `agent_end`: the batch evidence.
 #[test]
 fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -116,14 +109,11 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
   );
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // The long turn starts: its first model response runs the sleep cell.
   let started = client.send(
     "p1",
     &json!({ "type": "prompt", "activeSessionId": session_id, "message": "run the sleeps" }),
   );
   assert_eq!(started["success"], true, "prompt failed: {started}");
-  // Park the steers strictly mid-tool: the cell writes its start marker,
-  // then sleeps — every steer lands while the tool call runs.
   let marker = cwd.join("sleep-one-started");
   let deadline = Instant::now() + Duration::from_mins(3);
   while Instant::now() < deadline {
@@ -148,7 +138,6 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
     );
     assert_eq!(steered["success"], true, "{id} failed: {steered}");
   }
-  // The follow-up parks behind the steering lane (never merges in).
   let follow = client.send(
     "f1",
     &json!({ "type": "follow_up", "activeSessionId": session_id, "message": "follow up last" }),
@@ -244,7 +233,6 @@ fn event_types(events: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// The (role, text) of one `message_end` row.
 fn row_of(event: &Value) -> Option<(String, String)> {
   if event.get("type").and_then(Value::as_str) != Some("message_end") {
     return None;
@@ -263,21 +251,16 @@ fn row_of(event: &Value) -> Option<(String, String)> {
   Some((role.to_string(), text))
 }
 
-/// The (role, text) of every `message_end` row, in wire order — the
-/// delivered-message trace (user rows and assistant replies).
 fn event_rows(events: &[Value]) -> Vec<(String, String)> {
   events.iter().filter_map(row_of).collect()
 }
 
-/// The event index of the `message_end` row with this role and text.
 fn row_index(events: &[Value], role: &str, text: &str) -> Option<usize> {
   events.iter().position(|event| {
     row_of(event).is_some_and(|(row_role, row_text)| row_role == role && row_text == text)
   })
 }
 
-/// The flat text of every delivered user/assistant row, in wire order —
-/// the delivery trace (tool results stay out of the positional asserts).
 fn event_texts(events: &[Value]) -> Vec<String> {
   event_rows(events)
     .into_iter()

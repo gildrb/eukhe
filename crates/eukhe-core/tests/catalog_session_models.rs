@@ -10,9 +10,6 @@ use eukhe_core::settings::{Settings, SettingsManager};
 
 const SNAPSHOT: &str = include_str!("../../eukhe-models/tests/fixtures/catalog.v1.json");
 
-/// Every model `eukhe model list` lists in `agent` with a stored key for
-/// every provider, with the pinned catalog snapshot (the eukhe-models
-/// parity fixture) as the install's bundled catalog in `package`.
 fn listed_models(package: &std::path::Path, agent: &std::path::Path) -> Vec<(String, String)> {
   std::fs::write(package.join("models.bundled.json"), SNAPSHOT).expect("write the bundled catalog");
   std::env::set_var("EUKHE_PACKAGE_DIR", package);
@@ -108,7 +105,6 @@ async fn every_listed_model_resolves_in_a_session() {
     unresolved.join("\n")
   );
 
-  // Exercise the session boundary for every bundled id.
   let settings = SettingsManager::in_memory(&Settings::default());
   for (provider, id) in bundled {
     let request = ModelRequest {
@@ -135,11 +131,6 @@ async fn every_listed_model_resolves_in_a_session() {
   }
 }
 
-/// A requested model resolves exactly in a session or is not found: ids
-/// the catalog lacks never run as another model of the provider (an id
-/// that other ids extend) or under the provider's template, and
-/// Cloudflare's dotted Claude ids, which the catalog no longer lists, run
-/// as the dashed models their aliases name.
 #[tokio::test]
 async fn requested_models_resolve_exactly_or_are_not_found() {
   let package = tempfile::tempdir().expect("package dir");

@@ -1,4 +1,3 @@
-//! Read-only context parity and cold/warm latency probe. Use copies of private sessions.
 use std::path::Path;
 use std::time::Instant;
 

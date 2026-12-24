@@ -89,7 +89,6 @@ async fn call(storage: &dyn Storage, method: &str, args: &JsonValue) -> Result<S
   }
 }
 
-/// Commit the traced history, checking every minted ID and sequence.
 async fn replay_history(storage: &dyn Storage) {
   for step in trace()["history"].as_array().unwrap() {
     match step["op"].as_str().unwrap() {
@@ -112,7 +111,6 @@ async fn replay_history(storage: &dyn Storage) {
   }
 }
 
-/// Run the traced read plan; every result must equal the TS text exactly.
 async fn replay_reads(storage: &dyn Storage) {
   let mut mismatches = Vec::new();
   for step in trace()["reads"].as_array().unwrap() {
@@ -171,7 +169,6 @@ async fn reads_ts_written_jsonl_identically() {
   copy_dir(&fixtures().join("jsonl"), &directory);
   let storage = open_jsonl(&directory).await;
   replay_reads(&*storage).await;
-  // The minted-but-uncommitted ID 17 is not persisted.
   assert_eq!(storage.mint_id().await.unwrap(), 17);
   storage.close(cx()).await.unwrap();
 }
@@ -198,7 +195,6 @@ async fn writes_jsonl_files_byte_identical_to_ts() {
   let storage = open_jsonl(&directory).await;
   replay_history(&*storage).await;
   storage.close(cx()).await.unwrap();
-  // The TS fixture was reopened (recovery may reclaim) and closed once more.
   open_jsonl(&directory).await.close(cx()).await.unwrap();
   let expected = files(&fixtures().join("jsonl"));
   let actual = files(&directory);

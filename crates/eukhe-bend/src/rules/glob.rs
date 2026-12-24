@@ -3,27 +3,18 @@ use std::fmt;
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 
-/// The builder options a caller sets (globset's `GlobBuilder`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GlobOptions {
-  /// `*` and `?` never match `/` (globset `literal_separator`).
   pub literal_separator: bool,
-  /// ASCII letters match either case (globset `case_insensitive`).
   pub case_insensitive: bool,
 }
 
-/// Why globset refuses a pattern (globset `ErrorKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobErrorKind {
-  /// A `[` with no `]`.
   UnclosedClass,
-  /// A class range whose end is below its start.
   InvalidRange(char, char),
-  /// A `}` outside any group.
   UnopenedAlternates,
-  /// A `{` with no `}`.
   UnclosedAlternates,
-  /// A `\` at the end of the pattern.
   DanglingEscape,
 }
 
@@ -43,12 +34,9 @@ impl fmt::Display for GlobErrorKind {
   }
 }
 
-/// A pattern globset refuses, written as globset writes its error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobError {
-  /// The refused pattern.
   pub glob: String,
-  /// Why it is refused.
   pub kind: GlobErrorKind,
 }
 
@@ -65,11 +53,7 @@ fn read_char(reader: &mut Reader<'_>) -> Result<char, WireError> {
   char::from_u32(code).ok_or(WireError::malformed("a char code"))
 }
 
-/// Whether globset accepts `pattern`, else its error.
-///
 /// # Errors
-///
-/// A pattern past the wire's string bound, or a compiled-core failure.
 pub fn check(pattern: &str) -> Result<Result<(), GlobError>, Error> {
   Entry::Glob.query(Writer::new().tag(0).str(pattern), |reader| {
     Ok(if reader.maybe()? {
@@ -82,7 +66,6 @@ pub fn check(pattern: &str) -> Result<Result<(), GlobError>, Error> {
         }
         2 => GlobErrorKind::UnopenedAlternates,
         3 => GlobErrorKind::UnclosedAlternates,
-        // `tag_of` answers a tag below 5: this is 4.
         _ => GlobErrorKind::DanglingEscape,
       };
       Err(GlobError {
@@ -95,12 +78,7 @@ pub fn check(pattern: &str) -> Result<Result<(), GlobError>, Error> {
   })
 }
 
-/// For each group of texts, whether one of `patterns` matches one of its
-/// texts whole. A pattern globset refuses matches nothing.
-///
 /// # Errors
-///
-/// A pattern or text past the wire's bounds, or a compiled-core failure.
 pub fn match_groups<P: AsRef<str>, T: AsRef<str>>(
   options: GlobOptions,
   patterns: &[P],
@@ -114,13 +92,7 @@ pub fn match_groups<P: AsRef<str>, T: AsRef<str>>(
   group_answers(writer, groups)
 }
 
-/// For each rule (a list of patterns), whether one of its patterns
-/// matches one of `texts` whole. A pattern globset refuses matches
-/// nothing.
-///
 /// # Errors
-///
-/// A pattern or text past the wire's bounds, or a compiled-core failure.
 pub fn match_rules<P: AsRef<str>, T: AsRef<str>>(
   options: GlobOptions,
   rules: &[Vec<P>],
@@ -134,8 +106,6 @@ pub fn match_rules<P: AsRef<str>, T: AsRef<str>>(
   group_answers(writer, rules)
 }
 
-/// The group query (tag 1: `sizes` group the texts) and the rules query
-/// (tag 3: `sizes` group the patterns): the same fields on the wire.
 fn list_header(tag: u32, options: GlobOptions) -> Writer {
   let mut writer = Writer::new();
   writer
@@ -163,42 +133,26 @@ fn read_answers(reader: &mut Reader<'_>) -> Result<Vec<bool>, WireError> {
   reader.list(Reader::bool)
 }
 
-/// One gitignore-style rule, in the order its ignore file gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IgnoreRule {
-  /// A glob (literal separators) that globset accepts: matched against
-  /// the whole path (`anchored`) or any of its `/`-suffixes; a match
-  /// keeps the path when `negated`; applied to directories only when
-  /// `dir_only`.
   Glob {
     pattern: String,
     anchored: bool,
     negated: bool,
     dir_only: bool,
   },
-  /// Every path that starts with `prefix` is ignored.
-  Everything { prefix: String },
+  Everything {
+    prefix: String,
+  },
 }
 
-/// An entry of [`ignored`]: a root-relative path, and whether it is a
-/// directory. The wire marks a directory with a trailing `/`, so one
-/// trailing `/` of the path is dropped, and a file's path must not end in
-/// `/` once it is dropped (a walk's relative paths never do).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IgnoreEntry<'a> {
   pub path: &'a str,
   pub is_dir: bool,
 }
 
-/// For each entry, whether the ignore `rules` ignore it: the last rule
-/// that decides it decides (a directory-only rule skips a file; a glob
-/// rule decides when it matches: ignored unless negated; a prefix rule
-/// decides, ignored, when the path starts with its prefix); no rule
-/// deciding: not ignored.
-///
 /// # Errors
-///
-/// A rule or path past the wire's bounds, or a compiled-core failure.
 pub fn ignored(rules: &[IgnoreRule], entries: &[IgnoreEntry<'_>]) -> Result<Vec<bool>, Error> {
   let mut writer = Writer::new();
   writer.tag(4).count(rules.len());
@@ -231,11 +185,7 @@ pub fn ignored(rules: &[IgnoreRule], entries: &[IgnoreEntry<'_>]) -> Result<Vec<
   Entry::Glob.query(&mut writer, read_answers)
 }
 
-/// Whether one of `patterns` matches one of `texts` whole.
-///
 /// # Errors
-///
-/// A pattern or text past the wire's bounds, or a compiled-core failure.
 pub fn matches_any<P: AsRef<str>, T: AsRef<str>>(
   options: GlobOptions,
   patterns: &[P],
@@ -244,18 +194,7 @@ pub fn matches_any<P: AsRef<str>, T: AsRef<str>>(
   Ok(match_groups(options, patterns, &[texts])?.contains(&true))
 }
 
-/// Whether the daemon model allowlist `patterns` allows the model
-/// `selector` (`provider/model-id`). The caller lowercases both (Rust
-/// `to_lowercase`); the core decides: a pattern is trimmed, a blank one
-/// never matches; one with `*`, `?` or `[` is a glob (globset defaults:
-/// `*` crosses `/`; a refused glob matches nothing) of the whole selector
-/// or its bare id (the text after its first `/`); any other must equal
-/// one of them. An empty list allows nothing.
-///
 /// # Errors
-///
-/// A pattern or selector past the wire's bounds, or a compiled-core
-/// failure.
 pub fn model_allowed<P: AsRef<str>>(selector: &str, patterns: &[P]) -> Result<bool, Error> {
   let mut writer = Writer::new();
   writer.tag(2).str(selector).count(patterns.len());
@@ -274,9 +213,6 @@ mod tests {
     case_insensitive: false,
   };
 
-  /// The answers come from the compiled core: `*` stays in one segment
-  /// with literal separators, `**/` spans them, a class takes one byte,
-  /// case folds only when asked, and a refused pattern matches nothing.
   #[test]
   fn the_core_matches_globs() {
     let groups = vec![
@@ -296,7 +232,6 @@ mod tests {
     assert!(matches_any(folded, &["*.md"], &["README.MD"]).expect("the core answers"));
   }
 
-  /// Refused patterns carry globset's error kind and text.
   #[test]
   fn the_core_refuses_patterns_as_globset() {
     let errors = ["a[", "[z-a]", "a}", "{a", "a\\", "a/**/*.rs"]
@@ -318,8 +253,6 @@ mod tests {
     );
   }
 
-  /// The allowlist: exact selector or bare id, case as sent, globs whose
-  /// `*` crosses `/`, blank and refused patterns never match.
   #[test]
   fn the_core_decides_the_model_allowlist() {
     let selector = "openrouter/openai/gpt-5.4";
@@ -336,8 +269,6 @@ mod tests {
     assert_eq!(verdicts, [true, false, true, true, false, false, false]);
   }
 
-  /// Rules answer per rule; ignore rules: the last deciding rule wins,
-  /// a directory-only rule skips files, a negated rule keeps a path.
   #[test]
   fn the_core_decides_rules_and_ignore_rules() {
     let folded = GlobOptions {

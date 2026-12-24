@@ -1,8 +1,3 @@
-# eukhe: the segment's metrics (bend/autoresearch/stats.bend vals,
-# top_scale, dlen; state.bend first, last) for the proof of LAW
-# confidence_exact: they are the law's, well formed, at one scale, and the
-# baseline and the best are among them
-
 import Base
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/state.bend as ArS
@@ -25,7 +20,6 @@ def ac.vals_at_eq(ok: Bool, m: Maybe<&2, ArD.Dec>, +r: List<&2, ArD.Dec>) -> {Ar
     case False{}:
       {==}
 
-# the code's metrics are the law's
 def ac.vals_eq(rs: List<&2, ArS.Row>, +seg: Nat) -> {ArT.vals(rs, seg) == Autoresearch.ar_vals(rs, seg) : List<&2, ArD.Dec>}:
   match rs:
     case Nil{}:
@@ -53,9 +47,6 @@ def ac.top_eq(vs: List<&2, ArD.Dec>) -> {ArT.top_scale(vs) == SS.top(vs) : Nat}:
           %ac.top_eq(t) : {Nat.max(s, ArT.top_scale(t)) == Nat.max(s, _) : Nat}
           {==}
 
-# Good metrics
-# ------------
-
 def ac.max_l(a: Nat, b: Nat) -> {Nat.is_le(a, Nat.max(a, b)) == True{} : Bool}:
   match a b:
     case 0n b:
@@ -74,7 +65,6 @@ def ac.max_r(a: Nat, b: Nat) -> {Nat.is_le(b, Nat.max(a, b)) == True{} : Bool}:
     case 1n++p 1n++q:
       ac.max_r(p, q)
 
-# the magnitude of d's integer at scale sc
 def ac.zm(d: ArD.Dec, +sc: Nat) -> Nat:
   match d:
     case ArD.Dec{n, ds, s}:
@@ -101,7 +91,6 @@ def ac.allwf(vs: List<&2, ArD.Dec>) -> Bool:
     case v <> t:
       Bool.and(SD.Wf(v), ac.allwf(t))
 
-# well formed, below the top scale, magnitudes below their sum: good
 def ac.mk_good(+K: Nat, +sc: Nat, vs: List<&2, ArD.Dec>, +hw: {ac.allwf(vs) == True{} : Bool}, +hs: {Nat.is_le(SS.top(vs), sc) == True{} : Bool}, +hk: {Nat.is_le(ac.ksum(vs, sc), K) == True{} : Bool}) -> {CO.ac.allgood(K, sc, vs) == True{} : Bool}:
   match vs:
     case Nil{}:
@@ -131,16 +120,12 @@ def ac.mwf_at(ok: Bool, m: Maybe<&2, ArD.Dec>, +r: List<&2, ArD.Dec>, +hm: {Auto
     case False{}:
       hr
 
-# well-formed rows give well-formed metrics
 def ac.vals_wf(rs: List<&2, ArS.Row>, +seg: Nat, +h: {Autoresearch.ar_rows_wf(rs) == True{} : Bool}) -> {ac.allwf(Autoresearch.ar_vals(rs, seg)) == True{} : Bool}:
   match rs:
     case Nil{}:
       {==}
     case ArS.Row{i, +sg, +st, +m, ms, ps, fn, +fl, desc} <> +t:
       ac.mwf_at(Bool.and(Nat.is_eq(sg, seg), Bool.and(ArS.has(st), Bool.not(fl))), m, Autoresearch.ar_vals(t, seg), CN.ac.and_l(Autoresearch.ar_mwf(m), Autoresearch.ar_rows_wf(t), h), ac.vals_wf(t, seg, CN.ac.and_r(Autoresearch.ar_mwf(m), Autoresearch.ar_rows_wf(t), h)))
-
-# Baseline and best
-# -----------------
 
 def ac.mgood(+K: Nat, +sc: Nat, m: Maybe<&2, ArD.Dec>) -> Bool:
   match m:
@@ -160,7 +145,6 @@ def ac.ag_tail(ok: Bool, m: Maybe<&2, ArD.Dec>, +r: List<&2, ArD.Dec>, +K: Nat, 
     case False{}:
       h
 
-# a kept metric of the segment is good
 def ac.kept_good(e: Bool, st: Maybe<&2, ArS.Status>, fl: Bool, m: Maybe<&2, ArD.Dec>, +r: List<&2, ArD.Dec>, +K: Nat, +sc: Nat, +h: {CO.ac.allgood(K, sc, Autoresearch.ar_vals.at(Bool.and(e, Bool.and(ArS.has(st), Bool.not(fl))), m, r)) == True{} : Bool}) -> {ac.mgood(K, sc, ArS.kept.of(Bool.and(e, Bool.and(ArS.kept.st(st), Bool.not(fl))), m)) == True{} : Bool}:
   match e:
     case False{}:
@@ -202,7 +186,6 @@ def ac.last_at(+k: Maybe<&2, ArD.Dec>, f: Maybe<&2, ArD.Dec>, +K: Nat, +sc: Nat,
     case Some{x}:
       hf
 
-# the baseline is one of the metrics: good
 def ac.first_good(rs: List<&2, ArS.Row>, +seg: Nat, +K: Nat, +sc: Nat, +h: {CO.ac.allgood(K, sc, Autoresearch.ar_vals(rs, seg)) == True{} : Bool}) -> {ac.mgood(K, sc, ArS.first(rs, seg)) == True{} : Bool}:
   match rs:
     case Nil{}:
@@ -212,7 +195,6 @@ def ac.first_good(rs: List<&2, ArS.Row>, +seg: Nat, +K: Nat, +sc: Nat, +h: {CO.a
       +V = Autoresearch.ar_vals(t, seg)
       ac.first_at(ArS.kept(ArS.Row{i, sg, st, m, ms, ps, fn, fl, desc}, seg), ArS.first(t, seg), K, sc, ac.kept_good(e, st, fl, m, V, K, sc, h), ac.first_good(t, seg, K, sc, ac.ag_tail(Bool.and(e, Bool.and(ArS.has(st), Bool.not(fl))), m, V, K, sc, h)))
 
-# the best is one of the metrics: good
 def ac.last_good(rs: List<&2, ArS.Row>, +seg: Nat, +K: Nat, +sc: Nat, +h: {CO.ac.allgood(K, sc, Autoresearch.ar_vals(rs, seg)) == True{} : Bool}) -> {ac.mgood(K, sc, ArS.last(rs, seg)) == True{} : Bool}:
   match rs:
     case Nil{}:

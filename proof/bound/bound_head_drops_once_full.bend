@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_head_drops_once_full: a head's answer to a text reads only the counts so far (full), never what it stored; the texts so far add their bytes and newlines to the counts
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
@@ -14,7 +12,6 @@ def hd.act(f: Bool, +c: Bd.Cap, +bb: Nat, +nl: Nat, o: Bool, +sd: Nat, +n: Nat) 
     case False{}:
       {==}
 
-# the next text after rest, from the state after one text (stored or dropped)
 def hd.step(f: Bool, rest: List<&2, Bound.BdText>, +b: Nat, +l: Nat, +bb: Nat, +nl: Nat, o1: Bool, +sd: Nat, +n1: Nat, +n: Nat, +k: Nat, +o: Bool, ih_drop: {Bound.bd_snd.act(Bd.out(Bound.bd_drive(rest, Bd.St{Bd.Cap{b, l, False{}}, bb, nl, o1, sd}), n, k, o)) == Bound.bd_head_act(Bool.or(Nat.is_lt(b, Nat.add(bb, Bound.bd_sum_n(rest))), Nat.is_le(l, Nat.add(nl, Bound.bd_sum_k(rest))))) : Bd.Act}, ih_store: {Bound.bd_snd.act(Bd.out(Bound.bd_drive(rest, Bd.St{Bd.Cap{b, l, False{}}, bb, nl, o1, Nat.add(sd, n1)}), n, k, o)) == Bound.bd_head_act(Bool.or(Nat.is_lt(b, Nat.add(bb, Bound.bd_sum_n(rest))), Nat.is_le(l, Nat.add(nl, Bound.bd_sum_k(rest))))) : Bd.Act}) -> {Bound.bd_snd.act(Bd.out(Bound.bd_drive(rest, Bound.bd_fst.act(Bd.out.head(f, Bd.Cap{b, l, False{}}, bb, nl, o1, sd, n1))), n, k, o)) == Bound.bd_head_act(Bool.or(Nat.is_lt(b, Nat.add(bb, Bound.bd_sum_n(rest))), Nat.is_le(l, Nat.add(nl, Bound.bd_sum_k(rest))))) : Bd.Act}:
   match f:
     case True{}:
@@ -22,7 +19,6 @@ def hd.step(f: Bool, rest: List<&2, Bound.BdText>, +b: Nat, +l: Nat, +bb: Nat, +
     case False{}:
       ih_store
 
-# from any head state, the answer to the next text after es
 def hd.go(es: List<&2, Bound.BdText>, +b: Nat, +l: Nat, +bb: Nat, +nl: Nat, op: Bool, +sd: Nat, +n: Nat, +k: Nat, +o: Bool) -> {Bound.bd_snd.act(Bd.out(Bound.bd_drive(es, Bd.St{Bd.Cap{b, l, False{}}, bb, nl, op, sd}), n, k, o)) == Bound.bd_head_act(Bool.or(Nat.is_lt(b, Nat.add(bb, Bound.bd_sum_n(es))), Nat.is_le(l, Nat.add(nl, Bound.bd_sum_k(es))))) : Bd.Act}:
   match es:
     case Nil{}:

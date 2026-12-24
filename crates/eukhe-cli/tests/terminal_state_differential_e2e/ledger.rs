@@ -9,16 +9,8 @@
 
 use std::collections::BTreeMap;
 
-/// DEC private modes whose VT default is ON: the deviation is the `l`
-/// write (25 = the cursor visible by default, 7 = autowrap on by
-/// default). The differential is against the DEFAULT, so a mode left at
-/// its default is clean however many times it flipped.
 const DEFAULT_ON_MODES: [u32; 2] = [7, 25];
 
-/// One DEC private mode's tally: how often the stream wrote it, and
-/// whether it stands DEVIATING from its default at the end of the
-/// scanned range (that is the leak: an `h`-armed mode never reset, or a
-/// default-on mode never restored).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ModeTally {
   sets: usize,
@@ -26,50 +18,26 @@ pub(crate) struct ModeTally {
   armed: bool,
 }
 
-/// The terminal-state ledger: the mock terminal's answer to "what did
-/// the child change?". Fed a complete byte range (the whole stream, or
-/// the range up to a mark for a mid-run snapshot), it models every
-/// mode-affecting write so [`ModeLedger::assert_delta_empty`] can state
-/// the differential: nothing the child armed is still armed.
 #[derive(Debug, Default)]
 pub(crate) struct ModeLedger {
-  /// Every DEC private mode (`ESC[?NNNh`/`l`) the stream wrote.
   pub(crate) dec_modes: BTreeMap<u32, ModeTally>,
-  /// The kitty keyboard protocol's flags stack (a push deepens it, a
-  /// pop shallows it; the process must hand back depth zero).
   kitty_depth: usize,
   pub(crate) kitty_pushes: usize,
   kitty_pops: usize,
-  /// The last kitty stack write was a push (a re-arm after the final
-  /// pop — the exact leak shape the exit release guards).
   kitty_re_armed: bool,
-  /// Absolute kitty sets (`ESC[=Nu`): the flags value left behind.
   pub(crate) kitty_sets: Vec<u32>,
-  /// modifyOtherKeys (`ESC[>4;Nm`): the value left behind (zero is the
-  /// reset; a nonzero value arms xterm encoding a shell would leak).
   modify_other_keys: u32,
-  /// Other `ESC[>Nm` modify-form writes (cursor keys and friends): the
-  /// product owns none, so any appearance is recorded as a finding.
   modify_forms: BTreeMap<String, u32>,
-  /// The live SGR attribute state (fg/bg/colors/weight): must be empty
-  /// at the end of the range.
   sgr_active: Vec<String>,
-  /// The stream's last SGR write was a reset (the "SGR ends at reset"
-  /// contract of the exit tail).
   sgr_ended_reset: bool,
-  /// OSC 8 hyperlink opens minus closes (a dangling open wraps the
-  /// shell's own output in the link).
   hyperlink_depth: usize,
-  /// One-shot, state-free writes the ledger counts for the report.
   osc_52_writes: usize,
   osc_133_markers: usize,
   osc_1337_images: usize,
-  /// Writes the product does not own: each is a finding.
   findings: Vec<String>,
 }
 
 impl ModeLedger {
-  /// Scan a complete byte range (the child's output up to a mark).
   pub(crate) fn scan(&mut self, bytes: &[u8]) {
     let mut at = 0;
     while at < bytes.len() {
@@ -116,9 +84,6 @@ impl ModeLedger {
     }
   }
 
-  /// One CSI sequence: `ESC[`, an optional private prefix
-  /// (`? < = > !`), parameters, intermediates, then the final byte.
-  /// Returns the bytes consumed.
   pub(crate) fn scan_csi(&mut self, bytes: &[u8]) -> usize {
     let mut at = 2;
     let prefix = bytes
@@ -132,8 +97,6 @@ impl ModeLedger {
     while at < bytes.len() && matches!(bytes[at], b'0'..=b'9' | b';' | b':') {
       at += 1;
     }
-    // Intermediates (0x20-0x2F) ride between the parameters and the
-    // final byte — DECSCUSR (`ESC[2 SP q`) is the shape that uses one.
     while at < bytes.len() && (0x20..=0x2f).contains(&bytes[at]) {
       at += 1;
     }
@@ -200,10 +163,7 @@ impl ModeLedger {
           self.kitty_sets.push(value);
           self.kitty_re_armed = value != 0;
         }
-        Some(b'?') => {
-          // The capability query (`ESC[?u`): a question, not a
-          // mode write.
-        }
+        Some(b'?') => {}
         other => {
           self
             .findings
@@ -224,15 +184,10 @@ impl ModeLedger {
           String::from_utf8_lossy(params)
         ));
       }
-      _ => {
-        // Cursor positioning, clears, and device queries (`ESC[c`
-        // DA1, `ESC[6n` DSR): no mode state to leak.
-      }
+      _ => {}
     }
   }
 
-  /// `ESC[>4;Nm`: modifyOtherKeys. The product only ever resets it (0);
-  /// any other value left behind changes the shell's own key encodings.
   pub(crate) fn classify_modify_other_keys(&mut self, params: &[u8]) {
     let text = String::from_utf8_lossy(params).to_string();
     let mut parts = text.split(';');
@@ -246,12 +201,6 @@ impl ModeLedger {
     }
   }
 
-  /// A plain SGR write: maintain the live attribute set. The
-  /// extended-color forms consume their own sub-parameters — a
-  /// `38;5;N` or `38;2;R;G;B` walk is ONE attribute, not a sequence of
-  /// standalone codes (a `0` channel inside an RGB triple is a color
-  /// component, never a reset; the `5`/`2` selectors are never blink or
-  /// dim), so the param cursor advances past what each form owns.
   pub(crate) fn classify_sgr(&mut self, params: &[u8]) {
     let text = String::from_utf8_lossy(params);
     let parts: Vec<Option<u16>> = text
@@ -329,8 +278,6 @@ impl ModeLedger {
     self.sgr_ended_reset = self.sgr_active.is_empty();
   }
 
-  /// One OSC sequence (`ESC]` to BEL or ST): the hyperlink state and
-  /// the one-shot writes. Returns the bytes consumed.
   pub(crate) fn scan_osc(&mut self, bytes: &[u8]) -> usize {
     let mut at = 2;
     while at < bytes.len() {
@@ -344,8 +291,6 @@ impl ModeLedger {
           return at + 2;
         }
         0x1b => {
-          // A raw ESC inside an OSC (no ST): the sequence was
-          // cut short — treat the OSC as unterminated content.
           self.classify_osc(&bytes[2..at]);
           return at;
         }
@@ -359,7 +304,6 @@ impl ModeLedger {
   pub(crate) fn classify_osc(&mut self, payload: &[u8]) {
     let text = String::from_utf8_lossy(payload);
     if text.starts_with("8;") {
-      // `ESC]8;id;URL ST` opens (a URL present), `ESC]8;; ST` closes.
       let url = text.split(';').nth(2).unwrap_or_default();
       if url.trim().is_empty() {
         if self.hyperlink_depth > 0 {
@@ -386,8 +330,6 @@ impl ModeLedger {
     }
   }
 
-  /// A DCS sequence (kitty graphics, `ESC_G ... ESC\`): image payload,
-  /// no mode state. Returns the bytes consumed.
   pub(crate) fn skip_dcs(bytes: &[u8]) -> usize {
     let mut at = 2;
     while at < bytes.len() {
@@ -399,10 +341,6 @@ impl ModeLedger {
     bytes.len()
   }
 
-  /// The differential's findings: every armed mode disarmed, the
-  /// kitty stack popped, modifyOtherKeys reset, SGR empty, hyperlinks
-  /// closed, no forbidden writes. The unit tests drive this directly
-  /// with synthetic streams — the net's proof it catches a leak.
   pub(crate) fn leaks(&self) -> Vec<String> {
     let mut leaks: Vec<String> = Vec::new();
     for (number, tally) in &self.dec_modes {
@@ -470,8 +408,6 @@ impl ModeLedger {
     leaks
   }
 
-  /// The differential itself (the route assertions): the findings
-  /// must be empty. `context` names the route in the failure message.
   pub(crate) fn assert_delta_empty(&self, context: &str) {
     let leaks = self.leaks();
     assert!(
@@ -488,8 +424,6 @@ fn push_unique(attrs: &mut Vec<String>, name: &str) {
   }
 }
 
-/// The `;`-separated mode numbers of a DEC private mode write
-/// (`ESC[?2004h`, `ESC[?2026;7h`).
 fn split_mode_params(params: &[u8]) -> Vec<u32> {
   String::from_utf8_lossy(params)
     .split(';')
@@ -505,7 +439,6 @@ fn first_param(params: &[u8]) -> Option<u32> {
     .and_then(|part| part.trim().parse().ok())
 }
 
-/// Scan a synthetic stream and return the findings.
 fn findings_of(stream: &[u8]) -> Vec<String> {
   let mut ledger = ModeLedger::default();
   ledger.scan(stream);
@@ -514,13 +447,11 @@ fn findings_of(stream: &[u8]) -> Vec<String> {
 
 #[test]
 fn the_ledger_passes_the_balanced_restore() {
-  // The exact write set of a whole mount/exit session: every mode
-  // armed, every mode restored, the kitty push popped, the SGR reset.
   let stream = concat!(
-    "\x1b[?2004h\x1b[>4;0m\x1b[?u\x1b[c\x1b[>7u", // mount + probe
-    "\x1b[?25l\x1b[?2026h\x1b[?7l\x1b[2K\x1b[38;5;1mrow\x1b[0m\x1b[?7h\x1b[?2026l", // one frame
-    "\x1b[<u\x1b[>4;0m\x1b[?2004l",               // drain
-    "\r\n\x1b[?25h\x1b[?2026l\x1b[0m\x1b[?25h",   // release + the tail
+    "\x1b[?2004h\x1b[>4;0m\x1b[?u\x1b[c\x1b[>7u",
+    "\x1b[?25l\x1b[?2026h\x1b[?7l\x1b[2K\x1b[38;5;1mrow\x1b[0m\x1b[?7h\x1b[?2026l",
+    "\x1b[<u\x1b[>4;0m\x1b[?2004l",
+    "\r\n\x1b[?25h\x1b[?2026l\x1b[0m\x1b[?25h",
   );
   assert!(
     findings_of(stream.as_bytes()).is_empty(),
@@ -530,8 +461,6 @@ fn the_ledger_passes_the_balanced_restore() {
 
 #[test]
 fn the_ledger_catches_an_unknown_leaked_mode() {
-  // Focus reporting (?1004): a mode the product never writes — the
-  // net must catch it anyway the day a future surface arms it.
   let findings = findings_of(b"\x1b[?1004h");
   assert!(
     findings.iter().any(|f| f.contains("?1004")),
@@ -541,14 +470,11 @@ fn the_ledger_catches_an_unknown_leaked_mode() {
 
 #[test]
 fn the_ledger_catches_a_default_on_mode_left_off() {
-  // Cursor visibility: the default is ON (`?25h`); a session that
-  // hides (`?25l`) and never shows again leaves it deviating.
   let findings = findings_of(b"\x1b[?25l");
   assert!(
     findings.iter().any(|f| f.contains("?25")),
     "the hidden cursor went unnoticed: {findings:?}"
   );
-  // The balanced pair is clean.
   assert!(
     findings_of(b"\x1b[?25l\x1b[?25h").is_empty(),
     "the shown-back cursor leaked"
@@ -557,8 +483,6 @@ fn the_ledger_catches_a_default_on_mode_left_off() {
 
 #[test]
 fn the_ledger_catches_a_kitty_re_arm_after_the_pop() {
-  // A push after the final pop: the exact "answer lands around the
-  // exit" leak shape the exit release guards.
   let stream = b"\x1b[>7u\x1b[<u\x1b[>7u";
   let findings = findings_of(stream);
   assert!(
@@ -569,8 +493,6 @@ fn the_ledger_catches_a_kitty_re_arm_after_the_pop() {
 
 #[test]
 fn the_ledger_catches_a_dangling_sgr() {
-  // A styled write with no reset: the shell's own output would paint
-  // in the dangling color.
   let findings = findings_of(b"\x1b[38;5;1mred");
   assert!(
     findings.iter().any(|f| f.contains("SGR")),
@@ -580,7 +502,6 @@ fn the_ledger_catches_a_dangling_sgr() {
 
 #[test]
 fn the_ledger_catches_a_dangling_hyperlink() {
-  // An OSC 8 open with no close: the shell's output becomes the link.
   let findings = findings_of(b"\x1b]8;;https://example.com\x1b\\link");
   assert!(
     findings.iter().any(|f| f.contains("hyperlink")),
@@ -590,8 +511,6 @@ fn the_ledger_catches_a_dangling_hyperlink() {
 
 #[test]
 fn the_ledger_catches_forbidden_writes() {
-  // Keypad mode, a cursor shape, and a title set: writes the product
-  // owns no restore for.
   let findings = findings_of(b"\x1b=\x1b[2 q\x1b]0;title\x07");
   assert!(
     findings.iter().any(|f| f.contains("DECKPAM")),
@@ -609,7 +528,6 @@ fn the_ledger_catches_forbidden_writes() {
 
 #[test]
 fn the_ledger_catches_an_absolute_kitty_set_left_on() {
-  // `ESC[=Nu` (an absolute set, not a stack push) left nonzero.
   let findings = findings_of(b"\x1b[=5u");
   assert!(
     findings.iter().any(|f| f.contains("absolutely")),
@@ -617,14 +535,8 @@ fn the_ledger_catches_an_absolute_kitty_set_left_on() {
   );
 }
 
-/// The extended-color forms are one attribute, not a code walk: an
-/// `38;5;N` does not arm phantom blink (5) or bold (1), and a zero
-/// channel inside `38;2;R;G;B` is a color component, never a reset
-/// (the stream below ENDS with the color still active - the dangling
-/// fg must be caught).
 #[test]
 fn the_ledger_reads_extended_color_forms_as_one_attribute() {
-  // The balanced pair: the extended color sets fg, the 39 clears it.
   assert_eq!(
     findings_of(b"\x1b[38;5;13mrow\x1b[39m"),
     [] as [std::string::String; 0]
@@ -633,7 +545,6 @@ fn the_ledger_reads_extended_color_forms_as_one_attribute() {
     findings_of(b"\x1b[38;2;0;0;0mrow\x1b[39m"),
     [] as [std::string::String; 0]
   );
-  // The dangling extended color: the ledger must see fg active.
   let findings = findings_of(b"\x1b[38;5;13mrow");
   assert!(
     findings.iter().any(|f| f.contains("SGR")),
@@ -648,7 +559,6 @@ fn the_ledger_reads_extended_color_forms_as_one_attribute() {
 
 #[test]
 fn the_ledger_catches_modify_other_keys_left_armed() {
-  // modifyOtherKeys mode 2 (xterm encoding) left armed.
   let findings = findings_of(b"\x1b[>4;2m");
   assert!(
     findings.iter().any(|f| f.contains("modifyOtherKeys")),

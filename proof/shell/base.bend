@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area shell share
-
 import Base
 import ../../bend/ffi_shell.bend as FSh
 import ../../bend/tools.bend as Tl
@@ -8,9 +6,6 @@ import ../../bend/wire_flat.bend as Fl
 import ../../laws/shell.bend as Shell
 import ../../laws/wire.bend as Wire
 import ../base/wire.bend as LWire
-
-# The entry answers as the laws spell the model's decision
-# --------------------------------------------------------
 
 def sh.verdict_put(v: Tl.Verdict) -> {Wr.put_nat(Shell.spell_verdict(v), "") == FSh.put_verdict(v, "") : String}:
   match v:
@@ -24,9 +19,6 @@ def sh.reply(q: FSh.Req) -> {FSh.answer(q) == Shell.spell_answer(q) : String}:
     case FSh.QVerdict{+ps}:
       %sh.verdict_put(Tl.verdict(ps)) : {Wr.put_list(~Nat, ~Wr.put_nat, Tl.pieces.effs(ps), _) == Shell.spell_answer(FSh.QVerdict{ps}) : String}
       {==}
-
-# The reader reads back what Rust writes
-# --------------------------------------
 
 def sh.pieces_cons(+p: Tl.Piece, +t: List<&2, Tl.Piece>, e: {FSh.pieces.of(Shell.spell_pieces(t)) == Some{t} : Maybe<&2, List<&2, Tl.Piece>>}) -> {FSh.pieces.of(Shell.spell_pieces(p <> t)) == Some{p <> t} : Maybe<&2, List<&2, Tl.Piece>>}:
   match p:
@@ -64,9 +56,6 @@ def sh.rt(q: FSh.Req, +rest: String, fits: {Shell.req_fits(q) == True{} : Bool})
   match q:
     case FSh.QVerdict{ps}:
       sh.rt_verdict(ps, rest, fits)
-
-# Lists and Bools
-# ---------------
 
 def sh.app_nil(-A: Data, xs: List<&2, A>) -> {List.append(&2, A, xs, Nil{}) == xs : List<&2, A>}:
   match xs:

@@ -10,7 +10,6 @@ use crate::durable::compaction::utils::{
 };
 use crate::durable::messages::{convert_to_llm, BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX};
 
-/// Details stored on a branch summary entry.
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchSummaryDetails {
@@ -18,7 +17,6 @@ pub struct BranchSummaryDetails {
   pub modified_files: Vec<String>,
 }
 
-/// The result of generating a branch summary.
 #[derive(Debug, Default, Clone)]
 pub struct BranchSummaryResult {
   pub summary: Option<String>,
@@ -27,15 +25,9 @@ pub struct BranchSummaryResult {
   pub aborted: bool,
   pub error: Option<String>,
   pub usage: Option<eukhe_types::ai::Usage>,
-  /// The model that served the summary call (TS #2411's routed
-  /// auxiliary model, or the session model when no auxiliary is
-  /// configured): the caller persists it on the entry so the per-model
-  /// cost fold bills the spend on the model that billed it, not the
-  /// branch's `model_change` timeline.
   pub model: Option<(String, String)>,
 }
 
-/// Prepared summarization inputs.
 #[derive(Debug, Default)]
 pub struct BranchPreparation {
   pub messages: Vec<AgentMessage>,
@@ -43,7 +35,6 @@ pub struct BranchPreparation {
   pub total_tokens: u64,
 }
 
-/// Entry-path info between two tree positions.
 #[derive(Debug, Default)]
 pub struct CollectEntriesResult {
   pub entries: Vec<FileEntry>,
@@ -63,8 +54,6 @@ fn parent_path(entries: &[FileEntry], leaf_id: &str) -> Vec<String> {
   path
 }
 
-/// Entries to summarize when navigating old-leaf -> target: the old path back
-/// to (excluding) the common ancestor with the target path.
 pub fn collect_entries_for_branch_summary(
   entries: &[FileEntry],
   old_leaf_id: Option<&str>,
@@ -103,12 +92,9 @@ pub fn collect_entries_for_branch_summary(
   }
 }
 
-/// The message an entry contributes to summarizer input (compaction entries
-/// become their summary message; bookkeeping entries contribute nothing).
 fn get_message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
   match entry {
     FileEntry::Message { message, .. } => match message {
-      // Tool results stay attached to their assistant tool call.
       AgentMessage::ToolResult(_) => None,
       _ => Some(message.clone()),
     },
@@ -142,9 +128,6 @@ fn get_message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
   }
 }
 
-/// Prepare entries under a token budget, each message counted with the
-/// summarizer model's `tokenizer`: newest-to-oldest until the budget is
-/// hit. File ops are collected from ALL entries (cumulative tracking).
 #[must_use]
 pub fn prepare_branch_entries(
   tokenizer: &Tokenizer,
@@ -152,7 +135,6 @@ pub fn prepare_branch_entries(
   token_budget: u64,
 ) -> BranchPreparation {
   let mut file_ops = FileOperations::default();
-  // Cumulative tracking from prior branch summaries (never hooked ones).
   for entry in entries {
     if let FileEntry::BranchSummary { payload, .. } = entry {
       if payload.from_hook != Some(true) {
@@ -174,7 +156,6 @@ pub fn prepare_branch_entries(
     extract_file_ops_from_message(&message, &mut file_ops);
     let tokens = tokenizer.count_message(&MessageParts::from_agent(&message));
     if token_budget > 0 && total_tokens + tokens > token_budget {
-      // Compaction/branch summaries squeeze in under 90% budget.
       let boundary = matches!(
         entry,
         FileEntry::Compaction { .. } | FileEntry::BranchSummary { .. }
@@ -199,8 +180,6 @@ const BRANCH_SUMMARY_PREAMBLE: &str = "The user explored a different conversatio
 
 const BRANCH_SUMMARY_PROMPT: &str = "Create a structured summary of this conversation branch for context when returning later.\n\nUse this EXACT format:\n\n## Goal\n[What was the user trying to accomplish in this branch?]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Work that was started but not finished]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [What should happen next to continue this work]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages.";
 
-/// Build the branch-summary request messages for the model whose
-/// `tokenizer` counts the slice.
 #[must_use]
 pub fn build_branch_summary_request(
   tokenizer: &Tokenizer,
@@ -233,7 +212,6 @@ pub fn build_branch_summary_request(
   (messages, preparation)
 }
 
-/// Assemble the final summary text from a model response.
 #[must_use]
 pub fn finalize_branch_summary(
   response_text: &str,
@@ -253,26 +231,10 @@ pub fn finalize_branch_summary(
   }
 }
 
-/// The TS default reserve budget (`reserveTokens`).
 pub const DEFAULT_BRANCH_RESERVE_TOKENS: u64 = 16_384;
 
-/// The summarizer call cap (TS `maxTokens: 2048`).
 pub(crate) const BRANCH_SUMMARY_MAX_TOKENS: u64 = 2048;
 
-/// The context window the branch-summary request needs (TS #2411's
-/// `estimateBranchSummaryRequestTokens`), counted with the `tokenizer` of
-/// the model asked about, using the same entry-slicing budget and prompt
-/// builder as the wire call, so the count cannot drift from the request.
-/// `context_window` is the window of the model the session would run the
-/// summary on (the fallback): a resolved auxiliary model must hold two
-/// things — the request body (the summary call builds: the system prompt,
-/// the serialized branch inside its `<conversation>` wrapper, and the
-/// completion budget) and the reserve the branch call subtracts from its
-/// window — the larger of the two decides whether the model fits. A
-/// branch that slices to nothing issues no wire request, but a window at
-/// or below the reserve would slice with a non-positive budget that
-/// [`prepare_branch_entries`] treats as unlimited, so the empty-slice
-/// shape still requires a window above the reserve.
 #[must_use]
 pub fn branch_summary_request_tokens(
   tokenizer: &Tokenizer,
@@ -282,8 +244,6 @@ pub fn branch_summary_request_tokens(
   custom_instructions: Option<&str>,
   replace_instructions: bool,
 ) -> u64 {
-  // Mirrors the summary call: the same budget decides which
-  // entries fit.
   let window = if context_window > 0 {
     context_window
   } else {
@@ -306,7 +266,6 @@ pub fn branch_summary_request_tokens(
     .max(prompt_tokens.saturating_add(reserve_tokens))
 }
 
-/// The presentation message users see for a branch summary.
 #[must_use]
 pub fn branch_summary_presentation(summary: &str) -> String {
   format!("{BRANCH_SUMMARY_PREFIX}{summary}{BRANCH_SUMMARY_SUFFIX}")
@@ -339,8 +298,6 @@ mod tests {
 
   #[test]
   fn collects_old_branch_to_common_ancestor() {
-    // root -> u1 -> a1 -> u2 (old leaf)
-    //        \\-> u3 (target, sibling of a1's subtree? no: sibling of u1's children)
     let entries = vec![
       entry("u1", None, user("start")),
       entry("a1", Some("u1"), user("assistant turn")),
@@ -349,7 +306,6 @@ mod tests {
     ];
     let result = collect_entries_for_branch_summary(&entries, Some("u2"), "u3");
     assert_eq!(result.common_ancestor_id.as_deref(), Some("u1"));
-    // u2 and a1 are collected (target ancestor excluded).
     assert_eq!(result.entries.len(), 2);
     assert_eq!(result.entries[0].id(), Some("a1"));
     assert_eq!(result.entries[1].id(), Some("u2"));
@@ -397,7 +353,6 @@ mod tests {
     let summary = result.summary.unwrap();
     assert!(summary.contains("The user explored a different conversation branch"));
     assert!(summary.contains("## Goal"));
-    // Presentation wraps in the branch envelope.
     assert!(branch_summary_presentation("s").contains("[branch-summary]"));
   }
 
@@ -430,8 +385,6 @@ mod tests {
     }
   }
 
-  /// The window count mirrors the summary call's slicing and prompt
-  /// exactly (TS #2411's `estimateBranchSummaryRequestTokens`).
   #[test]
   fn branch_window_count_shapes() {
     let tokenizer = Tokenizer::unknown_model();
@@ -465,8 +418,6 @@ mod tests {
       false,
     );
     assert!(big_reserve > small_reserve);
-    // A window that slices entries away (60,000 tokens each) shrinks
-    // the request the model must hold, so the count shrinks with it.
     let wide = vec![
       entry("e0", None, user(&" the".repeat(60_000))),
       entry("e1", Some("e0"), user(&" the".repeat(60_000))),

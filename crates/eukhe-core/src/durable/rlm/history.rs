@@ -18,11 +18,8 @@ use super::host::{optional, serve};
 use super::{background, RlmRuntime};
 use crate::memory::Memory;
 
-/// The refusal of `chat.*` in a session without chat memory.
 const NO_CHAT_MEMORY: &str = "this session has no chat memory: read its history with history.entries(), history.entry(id) and history.compactions()";
-/// The refusal of `history.*` in a chat-memory session.
 const CHAT_MEMORY_ONLY: &str = "this session's memory is the chat: read it with chat.view(), chat.zoom(id, n) and chat.message(id)";
-/// The largest page of `history.entries`.
 const MAX_PAGE: u64 = 512;
 
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
@@ -67,7 +64,6 @@ fn whole_number(data: &Value, name: &str, request: &str) -> anyhow::Result<Optio
   })
 }
 
-/// The calling cell's conversation in the open Harness.
 async fn conversation(
   runtime: &RlmRuntime,
   call: &HostCall,
@@ -80,9 +76,6 @@ async fn conversation(
   runtime.conversation(id, &cx).await
 }
 
-/// `history.entries {after?, limit, kind?}`: up to `limit` entries after
-/// `after`, oldest first, those of `kind` only when given; `next` names the
-/// last entry read when more may follow.
 async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
   const REQUEST: &str = "history.entries";
   let after = whole_number(&call.data, "after", REQUEST)?;
@@ -123,7 +116,6 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
   Ok(json!({ "entries": projected, "next": next }))
 }
 
-/// `history.entry {id}`: one entry of the calling cell's conversation.
 async fn entry(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
   let id = call
     .data
@@ -149,7 +141,6 @@ async fn entry(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
   Ok(json!({ "entry": project(found, kind_name(&found.kind))? }))
 }
 
-/// The kind a durable entry kind reads as in the kernel.
 fn kind_name(kind: &str) -> &str {
   [
     (USER_ENTRY.kind(), "user"),
@@ -185,9 +176,6 @@ fn blocks_text(blocks: &[UserContentBlock], out: &mut Vec<String>) {
   }
 }
 
-/// One entry as the kernel's `HistoryEntry` reads it: its kind, what it
-/// said, its tool calls or tool result, and where a compaction or reset
-/// kept the context from.
 fn project(entry: &EntryRecord, kind: &str) -> anyhow::Result<Value> {
   let mut texts = Vec::new();
   let mut tool_calls = Vec::new();
@@ -243,7 +231,6 @@ fn project(entry: &EntryRecord, kind: &str) -> anyhow::Result<Value> {
   Ok(Value::Object(fields))
 }
 
-/// `id+n|text` as a kernel line.
 fn line(text: &str) -> anyhow::Result<Value> {
   let parsed = text.split_once('|').and_then(|(name, text)| {
     let (id, count) = name.split_once('+')?;
@@ -263,7 +250,6 @@ fn lines(text: &str) -> anyhow::Result<Vec<Value>> {
     .collect()
 }
 
-/// `chat.view`: the view the model sees, one line per part.
 async fn view(memory: &Memory) -> anyhow::Result<Value> {
   let rendered = memory.render().await?;
   let body = rendered
@@ -274,8 +260,6 @@ async fn view(memory: &Memory) -> anyhow::Result<Value> {
   Ok(json!({ "lines": lines(body)?, "messages": rendered.messages }))
 }
 
-/// `chat.zoom {id, n}`: message `id` whole for `n = 1`, else the two lines
-/// line `id+n` was built from.
 async fn zoom(memory: &Memory, data: &Value) -> anyhow::Result<Value> {
   const REQUEST: &str = "chat.zoom";
   let (Some(id), Some(count)) = (

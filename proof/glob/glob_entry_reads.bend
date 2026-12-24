@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_entry_reads
-#
-# PROOF: the request's tag, then each field by its wire round trip (every count and length fits by the premise), so each decoder stage hands the next exactly the rest after its field.
-
 import Base
 import ../../bend/ffi_glob.bend as FG
 import ../../bend/wire.bend as Wr

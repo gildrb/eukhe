@@ -240,10 +240,6 @@ impl SessionUi {
     self.client = client;
     let durable = self.session_id.clone();
     if durable.is_empty() {
-      // A failed reattach must not leave the half-installed client
-      // (its supervisor connection and reader task) running for the
-      // process's lifetime: close it, and the reconnect driver
-      // installs a fresh one on its next attempt.
       self.client.close();
       anyhow::bail!("the session's durable id is unknown; cannot reattach");
     }
@@ -255,27 +251,15 @@ impl SessionUi {
     match attach {
       Ok(Ok(())) => {}
       Ok(Err(error)) => {
-        // A failed reattach must not leave the half-installed
-        // client (its supervisor connection and reader task)
-        // running: dispose it outright (the writer drops, the
-        // socket shuts down, the reader EOFs), and the reconnect
-        // driver installs a fresh one on its next attempt.
         self.client.close();
         return Err(error.context(format!("reattaching session {durable} after the restart")));
       }
       Err(_) => {
-        // A wedged attach outlived the budget (a queued attach can
-        // legitimately wait out a slow restore): same
-        // disposal, but the expiry is a RETRY outcome -- the
-        // driver's next attempt owns the recovery, never a fatal
-        // exit.
         self.client.close();
         return Ok(ReattachOutcome::AttachBudgetExceeded);
       }
     }
     self.rebuild_view(view, &RebuildKind::Resync);
-    // TS #2458 `formatDaemonReconnectBanner`: the recovered window
-    // reports the restart version-honestly, build identity included.
     let (text, status_kind) = crate::daemon_reconnect::reconnect_banner(
       eukhe_client::daemon_build::Build::THIS,
       self.client.daemon_build(),
@@ -313,8 +297,6 @@ impl SessionUi {
         self.rebuild_view(view, &RebuildKind::Resync);
         self.note_as("Daemon reconnected", crate::chat::StatusKind::Info, view);
         self.reconnection_failed = None;
-        // TS refreshes the heartbeat catalog on the
-        // `connection_status: "connected"` event.
         self.spawn_heartbeat_refresh();
         self.dirty = true;
         Ok(())
@@ -330,7 +312,6 @@ impl SessionUi {
     dock_fold: DockFold,
   ) -> Result<()> {
     let previous = self.active_session_id.clone();
-    // A direct link is bound to one session: drop it when switching.
     if self
       .client
       .direct_session_id()
@@ -378,8 +359,6 @@ impl SessionUi {
         if !direct_attached {
           return Err(error);
         }
-        // The direct attach failed: one supervisor-routed retry
-        // (TS `DaemonAgentConnection.attach` fallback).
         self.client.drop_direct();
         self
           .client
@@ -466,8 +445,6 @@ impl SessionUi {
         self.heartbeat_catalog.clear();
         self.spawn_heartbeat_refresh();
       }
-      // The held dock keeps its data: an already-up surface's dock
-      // must not flicker away while the background refresh runs.
       DockFold::Held => {}
     }
     self.spawn_command_catalog_refresh();
@@ -481,8 +458,6 @@ impl SessionUi {
         self.clear_dock_snapshot();
         self.spawn_bash_activity_refresh();
       }
-      // The held dock keeps its registry for the same reason it
-      // keeps the heartbeat catalog above.
       DockFold::Held => self.spawn_bash_activity_refresh(),
     }
     self.spawn_factory_refresh();
@@ -593,7 +568,6 @@ impl SessionUi {
         self.factory_graph = serde_json::json!({"runs": []});
       }
       view.info_panel = None;
-      // The `/memory` tree is the previous session's memory.
       view.memory_tree = None;
       self.speed_stats = None;
       view.chrome.speed_text = None;
@@ -604,10 +578,7 @@ impl SessionUi {
       RebuildKind::Rebind => crate::view::TranscriptBreak::Session,
       RebuildKind::Resync => crate::view::TranscriptBreak::Resync,
     });
-    // The rebuilt transcript invalidates the tracked status row.
     self.last_status_index = None;
-    // The rebuild drops the previous run's pending-tool map (TS
-    // `resetPendingToolState` at the rebuild boundary).
     self.pending_tools.clear();
     self.aborted_tools.clear();
     if let Some(items) = self.pending_snapshot.take() {
@@ -623,8 +594,6 @@ impl SessionUi {
     for row in &self.carried_rows {
       view.push_entry(row.clone());
     }
-    // A rebuild keeps `/effects ran|not-run` completing the entries a
-    // person may still correct.
     self.sync_effect_completions(view);
     for entry in &view.chat {
       if let ChatEntry::Tool(card) = entry {
@@ -672,8 +641,6 @@ impl SessionUi {
               {
                 card.set_complete(None, false, None, None);
               }
-              // TS flushes inside the active-component branch:
-              // a side run (no mounted card) never flushes.
               if !resync.snap_streaming {
                 Self::flush_pending_bash(view);
               }
@@ -708,8 +675,6 @@ impl SessionUi {
       picker.apply_catalog(self.heartbeat_catalog.clone(), None);
     }
     view.splash_suppressed = !view.chat.is_empty();
-    // The kernel-unavailable notification follows the splash decision:
-    // it is no transcript content, so a new session keeps its header.
     if let Some(notice) = self.kernel_notice.take() {
       view.push_entry(ChatEntry::Status {
         text: format!("Warning: {notice}"),

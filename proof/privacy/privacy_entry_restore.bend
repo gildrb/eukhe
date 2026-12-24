@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW privacy_entry_restore
-#
-# PROOF: the event reads back: its tag (wire_nat_round_trip), its classes
-# and its indexes (wire_nats_spells, wire_list_round_trip; every tag fits,
-# pen.refs_tags_fit, pen.refs_idx_fit), zipped back into the tokens
-# (pen.zip_refs); the entry spells the values found as the laws do
-# (pen.found).
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../bend/ffi_privacy.bend as FP

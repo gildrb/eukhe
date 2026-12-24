@@ -1,6 +1,3 @@
-//! Presence validation uses the wire's existing entry-data schemas, but never
-//! copies text, image, tool-output or summary payloads just to count a row.
-
 use eukhe_chord::json::JsonValue;
 use eukhe_durable::entries::CompactionData;
 
@@ -15,8 +12,6 @@ pub(crate) fn entry_has_wire_message(entry: &EntryRecord) -> bool {
   let first = entry_model_message(entry);
   match entry.kind.as_str() {
     kind if kind == USER_ENTRY.kind() || kind == TOOL_RESULT_ENTRY.kind() => first.is_some(),
-    // Every typed pi-ai assistant field has a wire representation; pending
-    // and deferred are normalized to stop by assistant_wire_message.
     kind if kind == ASSISTANT_ENTRY.kind() => first.and_then(Message::as_assistant).is_some(),
     kind if kind == COMPACTION_ENTRY.kind() => {
       valid_data::<CompactionData>(entry, &["reason", "summary"])
@@ -47,8 +42,6 @@ pub(crate) fn entry_has_wire_message(entry: &EntryRecord) -> bool {
   }
 }
 
-// Keep the original decoder's required/optional and malformed-field rules.
-// Details and unknown fields accept arbitrary JSON and need no projection.
 fn valid_data<T: DeserializeOwned>(entry: &EntryRecord, fields: &[&str]) -> bool {
   let Some(JsonValue::Object(data)) = &entry.data else {
     return false;
@@ -69,8 +62,6 @@ fn valid_data<T: DeserializeOwned>(entry: &EntryRecord, fields: &[&str]) -> bool
   serde_json::from_value::<T>(Value::Object(projected)).is_ok()
 }
 
-// Empty strings retain string acceptance without copying the payload. Null
-// remains distinct for optional fields; any other shape still fails String.
 fn string_shape(value: &JsonValue) -> Value {
   match value {
     JsonValue::String(_) => Value::String(String::new()),

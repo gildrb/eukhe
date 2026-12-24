@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_ffi_malformed_unless_request
-#
-# PROOF: whatever the entry's decoder reads is a spelled request that fits,
-# then its rest (LR.cvr.xreq); when it reads none the entry answers the
-# malformed error, which the premise excludes.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

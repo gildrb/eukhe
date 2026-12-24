@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW admission_interactive_free_slot
-#
-# PROOF: the newest ticket is the one the admit appends (pat.lasted),
-# whose status is the model's admit.ia.st(free, full); free is the
-# model's test on its counts (no interactive waiter, room for the
-# interactive slots held), which are the laws' (pac.queued, pac.held,
-# pac.room), so the premises make it true (pif.free) and the ticket
-# holds its slot (pif.go).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

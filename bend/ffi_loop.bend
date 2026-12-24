@@ -1,49 +1,3 @@
-# ffi_loop: the entry of the compiled Bend core for `/loop`
-# (bend/loop.bend): every decision of a loop (start, stop, abort, a new
-# prompt, a settled turn, the evidence of the condition, a worker
-# restart), the verdict of one piece of evidence, and the condition the
-# text after `--until`/`--while` gives. A plain call: Rust
-# (crates/eukhe-bend/src/rules/loop_mode.rs) keeps the state in the
-# session's durable storage, as the text this entry wrote, and sends it
-# back with each event.
-#
-# Wire (crates/eukhe-bend/WIRE.md):
-#   Cond    = tag 0 NoCond | 1 Until (cmd: String) | 2 While (cmd: String)
-#             | 3 Stated (until: Bool, text: String)
-#   Evid    = tag 0 Exited (code: Nat) | 1 NoStatus | 2 TimedOut
-#             | 3 SpawnFailed | 4 Cancelled | 5 Ruled (met: Bool) | 6 Unruled
-#   End     = tag 0 Satisfied | 1 CheckBroke | 2 OutOfTurns | 3 OutOfTime
-#             | 4 TurnsFailed | 5 OutOfBudget | 6 Stopped
-#   Phase   = tag 0 Off | 1 Armed | 2 Turn | 3 Judging | 4 Paused
-#             | 5 Ended (why: End)
-#   Limit   = tag 0 NoLimit | 1 Count (n: Nat) | 2 Span (ms: Nat)
-#   Out     = tag 0 Ran | 1 Errored
-#   Last    = tag 0 NoCheck | 1 Check (at: Nat, ev: Evid)
-#   St      = a record (phase: Phase, iter: Nat, left: Maybe<Nat>,
-#             deadline: Maybe<Nat>, cond: Cond, body: String, fails: Nat,
-#             last: Last)
-#   Ev      = tag 0 Enter (limit: Limit, cond: Cond,
-#             prompt: Maybe<String>, now: Nat) | 1 Stop | 2 Abort
-#             | 3 Prompt (text: String)
-#             | 4 Settled (iter: Nat, out: Out, blocked: Bool, now: Nat,
-#               funded: Bool)
-#             | 5 Judged (iter: Nat, ev: Evid, blocked: Bool, now: Nat,
-#               funded: Bool)
-#             | 6 Restart
-#   request = tag 0 Step (st: St, ev: Ev) | 1 Verdict (until: Bool, ev: Evid)
-#             | 2 Said (until: Bool, ev: Evid)
-#             | 3 Classify (until: Bool, word: String, raw: String,
-#               quoted: Bool, found: Bool)
-#   reply   Step: the new St, then Act = tag 0 Rest
-#             | 1 Submit (iter: Nat, text: String) | 2 Adopt (iter: Nat)
-#             | 3 Judge (iter: Nat) | 4 Resume (iter: Nat, text: String)
-#             | 5 Report (why: End) | 6 Defer
-#           Verdict, Said: tag 0 Confirmed | 1 Refuted | 2 Broken
-#             | 3 Unjudged
-#           Classify: the Cond
-# A malformed request, or one with input left over, answers the error
-# form. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./loop.bend as M
@@ -53,9 +7,6 @@ type Req is Data:
   Verdict{until: Bool, ev: M.Evid}
   Said{until: Bool, ev: M.Evid}
   Classify{until: Bool, word: String, raw: String, quoted: Bool, found: Bool}
-
-# Maybe<Nat>, Maybe<String>
-# -------------------------
 
 def put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -115,9 +66,6 @@ def get_mstr.go(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
 
 def get_mstr(s: String) -> W.Dec<Maybe<&2, String>>:
   get_mstr.go(W.get_nat(s))
-
-# The condition
-# -------------
 
 def put_cond(c: M.Cond, rest: String) -> String:
   match c:
@@ -181,9 +129,6 @@ def get_cond.go(d: W.Dec<Nat>) -> W.Dec<M.Cond>:
 def get_cond(s: String) -> W.Dec<M.Cond>:
   get_cond.go(W.get_nat(s))
 
-# The evidence
-# ------------
-
 def put_evid(e: M.Evid, rest: String) -> String:
   match e:
     case M.Exited{code}:
@@ -243,9 +188,6 @@ def get_evid.go(d: W.Dec<Nat>) -> W.Dec<M.Evid>:
 
 def get_evid(s: String) -> W.Dec<M.Evid>:
   get_evid.go(W.get_nat(s))
-
-# The end and the phase
-# ---------------------
 
 def put_end(w: M.End, rest: String) -> String:
   match w:
@@ -342,9 +284,6 @@ def get_phase.go(d: W.Dec<Nat>) -> W.Dec<M.Phase>:
 def get_phase(s: String) -> W.Dec<M.Phase>:
   get_phase.go(W.get_nat(s))
 
-# The last evidence
-# -----------------
-
 def put_last(x: M.Last, rest: String) -> String:
   match x:
     case M.NoCheck{}:
@@ -384,9 +323,6 @@ def get_last.go(d: W.Dec<Nat>) -> W.Dec<M.Last>:
 
 def get_last(s: String) -> W.Dec<M.Last>:
   get_last.go(W.get_nat(s))
-
-# The state
-# ---------
 
 def put_st(x: M.St, rest: String) -> String:
   match x:
@@ -452,9 +388,6 @@ def get_st.phase(r: W.Dec<M.Phase>) -> W.Dec<M.St>:
 def get_st(s: String) -> W.Dec<M.St>:
   get_st.phase(get_phase(s))
 
-# Limits and outcomes
-# -------------------
-
 def get_limit.count(d: W.Dec<Nat>) -> W.Dec<M.Limit>:
   match d:
     case W.Got{n, s}:
@@ -508,9 +441,6 @@ def get_out.go(d: W.Dec<Nat>) -> W.Dec<M.Out>:
 
 def get_out(s: String) -> W.Dec<M.Out>:
   get_out.go(W.get_nat(s))
-
-# Events
-# ------
 
 def get_ev.enter.now(lim: M.Limit, c: M.Cond, pr: Maybe<&2, String>, d: W.Dec<Nat>) -> W.Dec<M.Ev>:
   match d:
@@ -646,9 +576,6 @@ def get_ev.go(d: W.Dec<Nat>) -> W.Dec<M.Ev>:
 def get_ev(s: String) -> W.Dec<M.Ev>:
   get_ev.go(W.get_nat(s))
 
-# The request
-# -----------
-
 def get_req.ev(x: M.St, d: W.Dec<M.Ev>) -> W.Dec<Req>:
   match d:
     case W.Got{e, s}:
@@ -749,9 +676,6 @@ def get_req.go(d: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_act(a: M.Act, rest: String) -> String:
   match a:
     case M.Rest{}:
@@ -779,9 +703,6 @@ def put_verdict(v: M.Verdict, rest: String) -> String:
       W.put_nat(2n, rest)
     case M.Unjudged{}:
       W.put_nat(3n, rest)
-
-# The entry
-# ---------
 
 def ffi.stepped(r: M.St & M.Act) -> String:
   (x, a) = r
@@ -812,6 +733,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("loop: malformed request")
 
-# a loop step, a verdict or a classification in, the model's answer out
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

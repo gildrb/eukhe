@@ -44,21 +44,12 @@ _DEFAULT_HARNESS_DIR_NAME = "harness"
 _KINDS: tuple[HarnessKind, ...] = ("prompt", "memory", "skill", "subagent", "factory")
 _state_cache: dict[tuple[Path, HarnessScope], "HarnessState"] = {}
 _LOCK_STALE_AFTER = 10.0
-# How long a writer waits for a lock whose holder is not known to be alive
-# (no owner file yet, or an owner that died); a live holder is waited for
-# until its lock goes stale.
 _LOCK_WAIT = 1.0
 _LOCK_RETRY_INTERVAL = 0.02
 _PROCESS_TOKEN = uuid4().hex
 
-#: The refusal for a memory or prompt-note write in a chat-memory session.
-#: Byte-identical to the host's ``CHAT_MEMORY_MESSAGE`` (eukhe-core
-#: ``refinement``).
 CHAT_MEMORY_MESSAGE = "eukhe's memory is the chat: say it in your reply"
-#: The kinds a chat-memory session's harness does not hold.
 _CHAT_MEMORY_EXCLUDED_KINDS: frozenset[str] = frozenset({"prompt", "memory"})
-#: The named memory and prompt-note methods ``rlm.harness`` does not expose
-#: in a chat-memory session.
 CHAT_MEMORY_ABSENT_METHODS: frozenset[str] = frozenset(
   {
     "create_memory",
@@ -153,14 +144,10 @@ def _harness_query_terms(query: str) -> list[str]:
   seen: set[str] = set()
   for run in _harness_query_runs(query.lower()):
     if _CJK_TERM_CHARS.search(run):
-      # Bigrams keep whitespace-free CJK findable without single
-      # characters matching too loosely.
       candidates = [run[i : i + 2] for i in range(len(run) - 1)] or [run]
     elif run.isascii():
       candidates = [run] if len(run) >= 3 else []
     else:
-      # Other scripts space out words: lone characters match too
-      # broadly, so two characters is the floor.
       candidates = [run] if len(run) >= 2 else []
     for term in candidates:
       if term not in seen:
@@ -190,9 +177,6 @@ def _resolve_global_flag(
 
 
 def _strip_scope_prefix(id: str | None, global_: bool) -> tuple[str | None, bool]:
-  # overview() displays entries as [local:id]/[global:id]; accept those ids
-  # verbatim. A global: prefix routes to the global store unless the caller
-  # already forced a scope via global_.
   if isinstance(id, str):
     scope, sep, rest = id.partition(":")
     if sep and rest and scope in ("local", "global"):
@@ -201,8 +185,6 @@ def _strip_scope_prefix(id: str | None, global_: bool) -> tuple[str | None, bool
 
 
 def _env_dir(name: str) -> str | None:
-  # Set-but-empty env values must behave as unset; a bare "" would skip the
-  # session-dir fallback and land local writes in the global agent-dir default.
   value = (os.environ.get(name) or "").strip()
   return value or None
 
@@ -265,8 +247,6 @@ _REFINEMENT_FIELDS = {field.name for field in fields(RefinementEvent)}
 def _validate_python_skill_reference(
   reference: dict[str, Any] | None, entry_name: str = ""
 ) -> dict[str, Any]:
-  # Rejections name the entry so the caller can repair the right skill; the
-  # suffix keeps the historical message text greppable.
   prefix = f"skill entry {entry_name!r} rejected: " if entry_name else ""
 
   def reject(message: str) -> None:
@@ -415,8 +395,6 @@ def _validate_entry_shape(
   _require_text(kind, entry_name, "source", source)
   if kind == "skill":
     if reference is None:
-      # A new skill without a Python reference is invalid; an update that
-      # omits it preserves the existing reference instead.
       if existing is None:
         raise ValueError(
           f"skill entry {entry_name!r} rejected: skill entries require a Python reference"
@@ -424,16 +402,6 @@ def _validate_entry_shape(
     else:
       _validate_python_skill_reference(reference, entry_name)
   if kind == "factory":
-    # Every factory writer funnels through here, so the opt-in gate and
-    # the spec dry run cover them all: create_factory validates, and the
-    # generic create/update path (a refinement edit) gets the same
-    # treatment. The gate comes first: while `factory.enabled` is off
-    # (the default) every factory write refuses with the one disabled
-    # message, before any spec work. A
-    # NEW factory requires its spec (an arguments-less factory would
-    # store an unusable entry that run() later rejects); an update that
-    # omits arguments (None) preserves the stored spec and skips
-    # validation, exactly like update_skill treats reference.
     from .factory import require_factory_enabled
 
     require_factory_enabled()
@@ -488,8 +456,6 @@ class HarnessState:
     scope: HarnessScope = "local",
     local_write_error: str | None = None,
   ):
-    # in_memory mode never resolves or touches a path. It is the safe fallback when
-    # path resolution itself fails, so constructing it cannot re-raise that error.
     if in_memory:
       self.file_path: Path | None = None
     else:
@@ -499,16 +465,12 @@ class HarnessState:
         else _state_file(global_=(scope == "global"))
       )
     self.scope: HarnessScope = scope
-    # When set, local mutations raise instead of vanishing into a volatile
-    # store; reads and global_=True delegation keep working.
     self._local_write_error = local_write_error
     self.entries: dict[HarnessKind, dict[str, HarnessEntry]] = {
       kind: {} for kind in _KINDS
     }
     self.refinements: list[RefinementEvent] = []
     self._global_target_state_dir: Path | None = None
-    # mtime of the file as of the last load/save, used to detect out-of-process
-    # writes (e.g. the host `/refine` command) and avoid clobbering them.
     self._loaded_mtime: int | None = None
     self._held_lock: tuple[Path, str] | None = None
     self.load()
@@ -580,8 +542,6 @@ class HarnessState:
     owner = f"{os.getpid()} {_PROCESS_TOKEN}.{uuid4().hex}"
     owner_path = lock_path / "owner"
     started = time.monotonic()
-    # The lock directory instance last seen, and since when: a lock that
-    # keeps changing hands is progress, not a stuck holder.
     seen: tuple[int, int] | None = None
     seen_since = started
     while True:
@@ -616,10 +576,6 @@ class HarnessState:
             with contextlib.suppress(FileNotFoundError):
               lock_path.rmdir()
             continue
-        # Writers queue behind a live holder (another kernel saving)
-        # and behind a lock that keeps changing hands; only one lock
-        # instance held without a live owner for the short wait, or
-        # no turn for the stale bound, fails the write.
         if now - started >= _LOCK_STALE_AFTER or (
           now - seen_since >= _LOCK_WAIT and not self._owner_live(owner_path)
         ):
@@ -653,11 +609,7 @@ class HarnessState:
       with self.file_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
     except (OSError, ValueError):
-      # A corrupt or unreadable state file must not crash the kernel or block
-      # refinement. Treat it as empty; the next save() rewrites it cleanly.
       data = {}
-    # json.load returns non-dict types for valid JSON like `null`, `[]`, or a bare
-    # string; coerce those to an empty object before attribute access.
     if not isinstance(data, dict):
       data = {}
 
@@ -742,7 +694,6 @@ class HarnessState:
 
   def save(self) -> "HarnessState":
     if self.file_path is None:
-      # in_memory fallback: nothing to persist.
       return self
     if self._held_lock is None:
       raise RuntimeError("harness state lock not acquired")
@@ -755,7 +706,6 @@ class HarnessState:
       },
       "refinements": [asdict(event) for event in self.refinements],
     }
-    # Atomic replace on the real file: aliases survive, readers never see a torn file.
     target_path = Path(os.path.realpath(self.file_path))
     temp_path = target_path.with_name(
       f"{target_path.name}.{os.getpid()}.{uuid4().hex}.tmp"
@@ -766,7 +716,6 @@ class HarnessState:
       existing_mode = None
     mode = existing_mode if existing_mode is not None else 0o600
     try:
-      # Create no looser than the destination; retain the umask for new files.
       descriptor = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
       with os.fdopen(descriptor, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
@@ -848,12 +797,6 @@ class HarnessState:
     metadata: dict[str, Any] | None = None,
     source: str = "agent",
   ) -> HarnessEntry:
-    # Caller is responsible for syncing from disk first. create()/update() sync
-    # once and then call this directly so their existence check and the write are
-    # not separated by a second reload (which could turn create-or-fail into a
-    # silent update).
-    # The name guard runs before the id slug and the dict lookup (see
-    # _require_name); the caller synced from disk already.
     records = self._kind_entries(kind)
     _require_name(kind, id, title)
     entry_id = id or _slug(title, kind)
@@ -873,18 +816,11 @@ class HarnessState:
     if existing:
       existing.title = title
       existing.content = content
-      # Preserve path/reference/arguments/metadata when the caller omits them
-      # (None) so updating only an entry's title or content does not reset its
-      # grouping path or wipe a skill's reference/argument contract. An explicit
-      # value (including {}) still overwrites.
       if path is not None:
         existing.path = path
       if reference is not None:
         existing.reference = dict(reference)
       if arguments is not None:
-        # Factory specs are deep-copied: the nested dag/machine object
-        # is caller-owned, and a later mutation must never change the
-        # stored (validated) spec without a write-time dry run.
         existing.arguments = (
           copy.deepcopy(arguments) if kind == "factory" else dict(arguments)
         )
@@ -1184,9 +1120,6 @@ class HarnessState:
     global_: bool = False,
     **kwargs: Any,
   ) -> HarnessEntry:
-    # Only validate a reference when one is supplied; omitting it preserves the
-    # existing reference (see _upsert) rather than forcing every title/content-only
-    # update to re-send the full Python reference.
     validated_reference = (
       _validate_python_skill_reference(reference, _describe_entry(id, title))
       if reference is not None
@@ -1268,15 +1201,9 @@ class HarnessState:
     global_: bool = False,
     **kwargs: Any,
   ) -> HarnessEntry:
-    # The opt-in gate precedes the dry run, so a disabled factory
-    # refuses with the one disabled message whatever the spec looks like.
     from .factory import require_factory_enabled, validate_factory_spec
 
     require_factory_enabled()
-    # Write-time dry run: an invalid spec (either form) never reaches the
-    # store. The spec is deep-copied before storing: mutating the caller's
-    # dict after creation must not change the live entry (a later update
-    # that omits both forms would preserve the mutated, unvalidated spec).
     spec, key = _factory_spec_argument(dag, machine)
     errors = validate_factory_spec(spec)
     if errors:
@@ -1306,15 +1233,9 @@ class HarnessState:
     global_: bool = False,
     **kwargs: Any,
   ) -> HarnessEntry:
-    # The opt-in gate precedes the spec and existence checks, so a
-    # disabled factory refuses with the one disabled message whatever the
-    # update carries.
     from .factory import require_factory_enabled, validate_factory_spec
 
     require_factory_enabled()
-    # Only validate a spec when one is supplied; omitting both preserves the
-    # stored arguments (see _upsert) rather than forcing every title/content
-    # update to re-send the full spec, exactly like update_skill treats reference.
     if dag is not None or machine is not None:
       spec, key = _factory_spec_argument(dag, machine)
       errors = validate_factory_spec(spec)
@@ -1486,9 +1407,6 @@ class HarnessState:
       self.list(kind, **kwargs) if kind is not None else self.list(None, **kwargs)
     )
 
-    # Document frequency per term over the ranked corpus: a term in
-    # every entry weighs log(2), a term in one entry of N weighs
-    # log(1 + N), so rare distinctive terms outrank ubiquitous ones.
     matches: dict[str, int] = {term: 0 for term in terms}
     for entry in entries:
       title = entry.title.lower()
@@ -1552,11 +1470,6 @@ def get_harness_state(
   state = _state_cache.get(cache_key)
   if state is None:
     state = HarnessState(file_path, scope=scope)
-    # Recorded at construction only: an instance created from env defaults must
-    # keep targeting RLM_GLOBAL_HARNESS_STATE_DIR even when a later explicit
-    # state_dir call aliases the same local file. An explicit dir that merely
-    # aliases the env resolution must not sandbox later global_=True writes
-    # either, so pin only when the explicit dir actually diverges.
     if state_dir is not None:
       try:
         env_file: Path | None = _state_file(global_=global_)

@@ -4,18 +4,13 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;
 use crate::Line;
 
-/// One answer to the pending question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmAction {
-  /// Enter on an option: its label.
   Select(String),
-  /// Escape or ctrl+c: the question was declined.
   Cancel,
-  /// Navigation only.
   None,
 }
 
-/// A pending confirm. Owns the editor dock while open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmPanel {
   title: String,
@@ -25,7 +20,6 @@ pub struct ConfirmPanel {
 }
 
 impl ConfirmPanel {
-  /// The Yes/No confirm of a pending question (`title`, `message`).
   pub fn yes_no(title: &str, message: &str) -> Self {
     ConfirmPanel {
       title: title.to_string(),
@@ -40,15 +34,11 @@ impl ConfirmPanel {
     }
   }
 
-  /// The question the panel asks: its message's first line, else its
-  /// title.
   #[must_use]
   pub fn question(&self) -> &str {
     self.message.first().unwrap_or(&self.title)
   }
 
-  /// One key id (TS `handleInput`: up/down move, confirm selects, escape
-  /// and ctrl+c cancel).
   pub fn handle_key(&mut self, kb: &KeybindingsManager, id: &str) -> ConfirmAction {
     let matches = kb.matcher(id);
     if id == "ctrl+c" {
@@ -71,7 +61,6 @@ impl ConfirmPanel {
     ConfirmAction::None
   }
 
-  /// The pane's rendered rows.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
@@ -97,9 +86,6 @@ impl ConfirmPanel {
   }
 }
 
-/// The pane's key hint: the shared hint-row grammar, this surface's
-/// vocabulary (an unbound action is omitted, never advertised with a
-/// default key).
 fn hint(kb: &KeybindingsManager) -> String {
   [
     key_hint(kb, &["tui.select.up", "tui.select.down"], "navigate"),
@@ -165,7 +151,6 @@ mod tests {
       .any(|row| row.contains("continue in current cwd")));
     assert!(text.iter().any(|row| row.contains("> Yes")));
     assert!(text.iter().any(|row| row.contains("  No")));
-    // The shared hint-row grammar (the pickers' vocabulary shape).
     assert!(text
       .iter()
       .any(|row| row.contains("up/down navigate - Enter select - Esc close")));

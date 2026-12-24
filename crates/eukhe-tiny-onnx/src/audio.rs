@@ -4,24 +4,20 @@ use std::path::{Path, PathBuf};
 use eukhe_tiny::Audio;
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 
-/// A WAV file that could not be read or written.
 #[derive(Debug, thiserror::Error)]
 pub enum AudioFileError {
-  /// The file is missing, unreadable, or not a WAV file.
   #[error("{}: {source}", path.display())]
   Read {
     path: PathBuf,
     #[source]
     source: hound::Error,
   },
-  /// The WAV's sample encoding is not one this reads.
   #[error("{}: unsupported WAV encoding ({bits}-bit {format})", path.display())]
   Unsupported {
     path: PathBuf,
     bits: u16,
     format: &'static str,
   },
-  /// The file could not be written.
   #[error("{}: {source}", path.display())]
   Write {
     path: PathBuf,
@@ -30,13 +26,7 @@ pub enum AudioFileError {
   },
 }
 
-/// Reads a WAV file (8/16/24/32-bit integer PCM or 32-bit float) as mono
-/// samples: the channels are averaged.
-///
 /// # Errors
-///
-/// [`AudioFileError::Read`] when the file is not a readable WAV,
-/// [`AudioFileError::Unsupported`] for other sample encodings.
 pub fn read_wav(path: &Path) -> Result<Audio, AudioFileError> {
   let read = |source| AudioFileError::Read {
     path: path.to_path_buf(),
@@ -84,12 +74,7 @@ pub fn read_wav(path: &Path) -> Result<Audio, AudioFileError> {
   })
 }
 
-/// Writes mono samples as a 16-bit PCM WAV file; samples outside
-/// `-1.0..=1.0` are clipped.
-///
 /// # Errors
-///
-/// [`AudioFileError::Write`] when the file cannot be written.
 pub fn write_wav(path: &Path, audio: &Audio) -> Result<(), AudioFileError> {
   let write = |source| AudioFileError::Write {
     path: path.to_path_buf(),
@@ -113,13 +98,10 @@ pub fn write_wav(path: &Path, audio: &Audio) -> Result<(), AudioFileError> {
   writer.finalize().map_err(write)
 }
 
-/// The scale of `bits`-bit integer samples to `-1.0..1.0`.
 fn int_scale(bits: u16) -> f64 {
   1.0 / f64::from(1_u32 << (bits - 1))
 }
 
-/// Interleaved frames of `channels` (0 read as 1) averaged to mono; a
-/// trailing partial frame drops.
 fn mono(interleaved: Vec<f32>, channels: u16) -> Vec<f32> {
   match channels {
     0 | 1 => interleaved,
@@ -133,7 +115,6 @@ fn mono(interleaved: Vec<f32>, channels: u16) -> Vec<f32> {
   }
 }
 
-/// The clip at `rate` samples a second, linearly interpolated.
 #[cfg(test)]
 pub(crate) fn resample(audio: &Audio, rate: u32) -> Audio {
   Audio {

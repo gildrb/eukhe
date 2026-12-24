@@ -56,8 +56,6 @@ impl MockSupervisor {
         Err(_) => return,
       }
     };
-    // macOS accept(2) hands the connection the listener's O_NONBLOCK
-    // (Linux does not); the serve below reads blocking.
     stream
       .set_nonblocking(false)
       .expect("blocking mock connection");
@@ -151,8 +149,6 @@ fn run_plan(
   steps: Vec<HeadlessStep>,
   shell_running: bool,
 ) -> eukhe_tui::interactive::InteractiveOutcome {
-  // The ambient TMUX variable adds a startup notice to the transcript;
-  // scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -216,7 +212,6 @@ fn prompt_down_reaches_every_empty_group() {
       needle: "No running or paused heartbeats".to_string(),
       timeout_ms: 5_000,
     },
-    // The panel's exit lands back on its own dock item.
     HeadlessStep::Key(escape()),
     HeadlessStep::Key(right()),
     HeadlessStep::Key(enter()),

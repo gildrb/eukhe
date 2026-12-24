@@ -1,4 +1,3 @@
-# eukhe: the proof of LAW wait_entry_calm
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt

@@ -8,21 +8,16 @@ use reqwest::header::HeaderMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// One scripted HTTP response.
 #[derive(Clone)]
 pub struct MockResponse {
   pub status: u16,
   pub reason: &'static str,
-  /// Response headers, written in order.
   pub headers: Vec<(String, String)>,
-  /// Body pieces, each flushed separately.
   pub chunks: Vec<Vec<u8>>,
-  /// Keep the connection open after the chunks (a body that never ends).
   pub hang: bool,
 }
 
 impl MockResponse {
-  /// `new Response(body, { headers: { "content-type": "text/event-stream", ...headers } })`.
   pub fn sse(body: String, headers: &[(&str, &str)]) -> Self {
     let mut all = vec![("content-type".to_owned(), "text/event-stream".to_owned())];
     all.extend(
@@ -40,7 +35,6 @@ impl MockResponse {
   }
 }
 
-/// TS `createSseResponse(events, headers)`.
 pub fn create_sse_response(events: &[JsonValue], headers: &[(&str, &str)]) -> MockResponse {
   let body = format!(
     "{}\r\n\r\ndata: [DONE]\r\n\r\n",
@@ -53,7 +47,6 @@ pub fn create_sse_response(events: &[JsonValue], headers: &[(&str, &str)]) -> Mo
   MockResponse::sse(body, headers)
 }
 
-/// TS `createTerminalEvent(finishReason)`.
 pub fn create_terminal_event(finish_reason: &str) -> JsonValue {
   serde_json::json!({
       "id": "mistral-response-id",
@@ -63,7 +56,6 @@ pub fn create_terminal_event(finish_reason: &str) -> JsonValue {
   })
 }
 
-/// What the `fetch` saw.
 #[derive(Debug, Clone)]
 pub struct CapturedRequest {
   pub url: String,
@@ -85,7 +77,6 @@ async fn serve(listener: TcpListener, response: MockResponse) {
   let Ok((mut socket, _)) = listener.accept().await else {
     return;
   };
-  // Read the request head and its content-length body.
   let mut buffer = Vec::new();
   let mut chunk = [0u8; 4096];
   let head_end = loop {
@@ -131,13 +122,10 @@ async fn serve(listener: TcpListener, response: MockResponse) {
     let _ = socket.flush().await;
   }
   if response.hang {
-    // Hold the connection until the client goes away.
     let _ = socket.read(&mut chunk).await;
   }
 }
 
-/// A `fetch` that records the request and answers with `response` from a
-/// local server (the request goes to the server under the same path).
 pub async fn mock_fetch(response: MockResponse) -> (FetchFunction, Captured) {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let address = listener.local_addr().expect("address");
@@ -173,7 +161,6 @@ pub async fn mock_fetch(response: MockResponse) -> (FetchFunction, Captured) {
   (fetch, capture)
 }
 
-/// An `onPayload` that records the payload and returns `replace(payload)`.
 pub fn capture_payload(
   replace: impl Fn(&JsonValue) -> Option<JsonValue> + Send + Sync + 'static,
 ) -> (OnPayload<Model>, Arc<Mutex<Option<JsonValue>>>) {

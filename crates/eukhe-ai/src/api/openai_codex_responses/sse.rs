@@ -25,21 +25,14 @@ use super::CodexOptions;
 
 const DEFAULT_MAX_RETRIES: u32 = 0;
 const BASE_DELAY_MS: f64 = 1000.0;
-// The Codex backend accepts zstd-compressed request bodies on the SSE responses
-// endpoint (the same endpoint the official Codex client compresses against).
 const REQUEST_COMPRESSION_ZSTD_LEVEL: i32 = 3;
 
-/// TS `compressRequestBodyZstd`: the zstd-compressed body, or `None` when
-/// compression fails (the caller then sends the uncompressed JSON).
 pub(crate) fn compress_request_body_zstd(body_json: &str) -> Option<Vec<u8>> {
   zstd::bulk::compress(body_json.as_bytes(), REQUEST_COMPRESSION_ZSTD_LEVEL).ok()
 }
 
 static DEFAULT_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
-/// The platform `fetch` with the provider environment's proxy: one request
-/// on a pooled client, or on a proxied client when `env` configures a proxy
-/// for `url` (the process proxy environment is honored by reqwest itself).
 async fn default_fetch(
   request: reqwest::Request,
   env: Option<ProviderEnv>,
@@ -64,8 +57,6 @@ async fn default_fetch(
     .map_err(|error| fetch_error(&error))
 }
 
-/// A failed `fetch` as the runtime reports it (eukhe stream-failure
-/// connection profile).
 fn fetch_error(error: &reqwest::Error) -> Thrown {
   use std::error::Error as _;
   let mut cause = error.to_string();
@@ -88,7 +79,6 @@ fn fetch_error(error: &reqwest::Error) -> Thrown {
   }))
 }
 
-/// TS `sleep(ms, signal)`: rejects with `Request was aborted`.
 async fn sleep(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Thrown> {
   if signal.is_some_and(AbortSignal::aborted) {
     return Err(aborted_error());
@@ -99,7 +89,6 @@ async fn sleep(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Thrown> {
   }
 }
 
-/// One SSE request (TS: the fetch-with-retry block of `stream`).
 pub(crate) struct SseRequest<'a> {
   pub headers: HeaderMap,
   pub body_json: &'a str,
@@ -111,7 +100,6 @@ enum Attempt {
   Retry,
 }
 
-/// The SSE transport: send with retries, then process the event stream.
 pub(crate) async fn process_sse(
   request: SseRequest<'_>,
   output: &mut AssistantMessage,
@@ -166,7 +154,6 @@ pub(crate) async fn process_sse(
         } else {
           error
         };
-        // Network errors are retryable.
         if attempt < max_retries
           && !error.is::<RetryDelayExceededError>()
           && !error.to_string().contains("usage limit")
@@ -177,7 +164,6 @@ pub(crate) async fn process_sse(
         }
       }
     }
-    // Both HTTP and network retry paths require attempt < max_retries.
     attempt += 1;
   };
   stream.emit_start(output);
@@ -193,7 +179,6 @@ pub(crate) async fn process_sse(
     .await
 }
 
-/// The `try` block of one retry-loop iteration.
 #[allow(clippy::too_many_arguments)] // Mirrors the TS closure scope of the loop body.
 async fn send_attempt(
   url: &str,
@@ -272,8 +257,6 @@ async fn send_attempt(
     return Ok(Attempt::Retry);
   }
 
-  // Parse error for friendly message on final attempt or non-retryable error.
-  // `statusText` is empty: the HTTP/2 Codex backend sends no reason phrase.
   let info = parse_error_response(&error_text, status, "");
   Err(thrown(CodexHttpError {
     message: info.friendly_message.unwrap_or(info.message),

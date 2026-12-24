@@ -4,24 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 
-/// One session-event client line, serialized once (trailing newline
-/// included) and shared by every subscriber the publish reaches.
 pub(crate) type EventLine = Arc<Vec<u8>>;
 
-/// Frame `json` as one client line: the worker's own bytes ride through
-/// unparsed.
 pub(crate) fn event_line(mut json: Vec<u8>) -> EventLine {
   json.push(b'\n');
   Arc::new(json)
 }
 
-/// One connection's subscription state: the session list (the routing
-/// index's per-connection view) and the bounded queue its targeted frames
-/// ride. Every dispatch path that mutated the old `attached` vec takes
-/// this handle; the methods keep the registry and the session list
-/// consistent in one direction (the list may briefly lead the registry on
-/// attach and lag it on detach, so disconnect cleanup — which walks the
-/// list — always covers the registry).
 pub(crate) struct ClientSubscriptions {
   connection_id: String,
   sessions: Mutex<Vec<String>>,
@@ -37,18 +26,10 @@ impl ClientSubscriptions {
     })
   }
 
-  /// The attached-session list (pause bookkeeping, detach-on-disconnect
-  /// routing): the registry may lag this list momentarily, never lead it.
   pub(crate) fn session_ids(&self) -> Vec<String> {
     self.sessions.lock().unwrap().clone()
   }
 
-  /// Run one route on this connection's behalf. A watch route ends with
-  /// its requester: when the connection closes (the connection loop
-  /// drops this queue's receiver), the route future is dropped and the
-  /// answer is `None` — its reply slot leaves the worker's pending map
-  /// and the worker drops the parked wait. Every other class runs to its
-  /// own end (`Some`).
   pub(crate) async fn unless_requester_gone<F: Future>(
     &self,
     route: F,
@@ -72,10 +53,6 @@ impl ClientSubscriptions {
       .any(|id| id == active_session_id)
   }
 
-  /// Attach: the session list first (the routing superset), then the
-  /// registry — the registry insertion is the delivery boundary, the
-  /// same point TS flips `attachedActiveSessionIds` before writing
-  /// `session_attached`.
   pub(crate) fn attach(&self, registry: &SessionSubscribers, active_session_id: &str) {
     {
       let mut sessions = self.sessions.lock().unwrap();
@@ -86,8 +63,6 @@ impl ClientSubscriptions {
     registry.register(active_session_id, &self.connection_id, self.queue.clone());
   }
 
-  /// Detach: the registry first (delivery stops at the detach instant),
-  /// then the session list.
   pub(crate) fn detach(&self, registry: &SessionSubscribers, active_session_id: &str) {
     registry.unregister(active_session_id, &self.connection_id);
     self
@@ -97,22 +72,14 @@ impl ClientSubscriptions {
       .retain(|id| id != active_session_id);
   }
 
-  /// Add this connection to a second registry for `active_session_id`
-  /// (the editors'), leaving the session list as it is: the session list
-  /// of the connection's attach covers it, so a disconnect's
-  /// [`Self::detach_all`] on that registry clears it.
   pub(crate) fn subscribe(&self, registry: &SessionSubscribers, active_session_id: &str) {
     registry.register(active_session_id, &self.connection_id, self.queue.clone());
   }
 
-  /// Take this connection out of a second registry for
-  /// `active_session_id`.
   pub(crate) fn unsubscribe(&self, registry: &SessionSubscribers, active_session_id: &str) {
     registry.unregister(active_session_id, &self.connection_id);
   }
 
-  /// The stale-id rebind of a second registry: a subscription under
-  /// `selector` moves to `current` in one step.
   pub(crate) fn rebind_subscription(
     &self,
     registry: &SessionSubscribers,
@@ -124,11 +91,6 @@ impl ClientSubscriptions {
     }
   }
 
-  /// The stale-id rebind seam: the connection keeps exactly its prior
-  /// attached-ness under the current id. The registry's id move is atomic
-  /// (one lock spans the unregister and the register, so no publish sees
-  /// both or neither), then the session list follows. Returns whether it
-  /// was attached (the caller's binding-notice gate).
   pub(crate) fn rebind(
     &self,
     registry: &SessionSubscribers,
@@ -147,9 +109,6 @@ impl ClientSubscriptions {
     was_attached
   }
 
-  /// Disconnect: every list entry's registry subscription goes (the
-  /// list is the superset, so a momentary attach-in-flight cannot leak),
-  /// then the caller routes the worker-side detaches as before.
   pub(crate) fn detach_all(&self, registry: &SessionSubscribers) {
     for active_session_id in self.sessions.lock().unwrap().clone() {
       registry.unregister(&active_session_id, &self.connection_id);
@@ -157,21 +116,17 @@ impl ClientSubscriptions {
   }
 }
 
-/// One subscriber's queue, with the one-line-per-stall-cycle loss flag.
 struct Subscriber {
   queue: mpsc::Sender<EventLine>,
   logged_full: bool,
 }
 
-/// The delivery outcome the publisher must surface: connections whose
-/// queue dropped the frame this publish (a stall-cycle transition).
 #[derive(Default)]
 pub(crate) struct PublishOutcome {
   pub(crate) delivered: usize,
   pub(crate) lagged: Vec<String>,
 }
 
-/// The send-time routing index: session id -> connection id -> queue.
 pub(crate) struct SessionSubscribers {
   sessions: Mutex<HashMap<String, HashMap<String, Subscriber>>>,
 }
@@ -207,7 +162,6 @@ impl SessionSubscribers {
     }
   }
 
-  /// Whether `connection_id` is subscribed to `active_session_id`.
   fn contains(&self, active_session_id: &str, connection_id: &str) -> bool {
     self
       .sessions
@@ -217,9 +171,6 @@ impl SessionSubscribers {
       .is_some_and(|subscribers| subscribers.contains_key(connection_id))
   }
 
-  /// Move one connection's subscription between session ids atomically
-  /// (the rebind seam): a publisher never observes the connection under
-  /// both ids or neither.
   fn move_subscription(
     &self,
     from: &str,
@@ -243,11 +194,6 @@ impl SessionSubscribers {
     );
   }
 
-  /// The send-time delivery pass: enqueue to every attached connection
-  /// under the registry lock. A full queue drops the frame and the
-  /// stall-cycle transition is returned for the daemon log; a closed
-  /// queue prunes its entry (the receiver left; its cleanup either ran
-  /// or lost the race, and the prune is the backstop).
   pub(crate) fn publish(&self, active_session_id: &str, line: &EventLine) -> PublishOutcome {
     let mut outcome = PublishOutcome::default();
     let mut sessions = self.sessions.lock().unwrap();
@@ -311,8 +257,6 @@ mod tests {
     let outcome = registry.publish("session-1", &frame("hello"));
     assert_eq!(outcome.delivered, 1);
     assert_eq!(outcome.lagged.len(), 0);
-    // An unattached connection's queue stays empty: the frame never
-    // even reaches it (the send-time routing set is the attached set).
     assert_eq!(drained(&mut second_rx).len(), 0);
     assert_eq!(drained(&mut first_rx).len(), 1);
     second.attach(&registry, "session-1");
@@ -320,7 +264,6 @@ mod tests {
     assert_eq!(outcome.delivered, 2);
     assert_eq!(drained(&mut first_rx).len(), 1);
     assert_eq!(drained(&mut second_rx).len(), 1);
-    // A session nobody attached never registers an entry.
     registry.publish("session-2", &frame("nobody"));
     assert_eq!(drained(&mut first_rx).len(), 0);
   }
@@ -351,9 +294,7 @@ mod tests {
     assert_eq!(outcome.delivered, 1);
     assert!(client.contains("current"));
     assert!(!client.contains("stale"));
-    // The binding notice rides the new id's subscription.
     assert_eq!(drained(&mut rx).len(), 1);
-    // A rebind of a connection that was never attached stays one.
     assert!(!client.rebind(&registry, "other", "fresh"));
   }
 
@@ -363,20 +304,16 @@ mod tests {
     let (tx, mut rx) = queue(2);
     let client = ClientSubscriptions::new("slow".into(), tx);
     client.attach(&registry, "session-1");
-    // Fill the queue; every further publish drops, but the stall
-    // cycle reports once (the log cadence the ring's Lagged had).
     let mut lagged_lines = 0;
     for index in 0..5 {
       let outcome = registry.publish("session-1", &frame(&format!("f{index}")));
       lagged_lines += outcome.lagged.len();
     }
     assert_eq!(lagged_lines, 1);
-    // The frames that fit arrive in publish order.
     let frames = drained(&mut rx);
     assert_eq!(frames.len(), 2);
     assert_eq!(frames[0]["type"], "f0");
     assert_eq!(frames[1]["type"], "f1");
-    // A drained queue resets the cycle: the next stall reports again.
     let outcome = registry.publish("session-1", &frame("f5"));
     assert_eq!(outcome.delivered, 1);
     let outcome = registry.publish("session-1", &frame("f6"));
@@ -394,8 +331,6 @@ mod tests {
     drop(rx);
     let outcome = registry.publish("session-1", &frame("after-close"));
     assert_eq!(outcome.delivered, 0);
-    // The prune freed the session entry: the list stays consistent for
-    // disconnect cleanup.
     client.detach_all(&registry);
     let outcome = registry.publish("session-1", &frame("after-prune"));
     assert_eq!(outcome.delivered, 0);

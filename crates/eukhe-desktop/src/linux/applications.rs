@@ -11,7 +11,6 @@ use crate::control::intervention::StartTime;
 use crate::error::{Error, Feature, Refusal};
 use crate::types::Pid;
 
-/// Why a desktop entry cannot be listed or launched.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum EntryError {
   #[error("cannot read {path}: {cause}")]
@@ -44,14 +43,12 @@ impl From<EntryError> for Error {
   }
 }
 
-/// Whether an entry runs in a terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Launch {
   Direct,
   Terminal,
 }
 
-/// One parsed `[Desktop Entry]`.
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
   id: String,
@@ -81,8 +78,6 @@ fn data_roots() -> Vec<PathBuf> {
     .collect()
 }
 
-/// `.desktop` files below `directory`; directory symlinks are not followed,
-/// since they can form cycles.
 fn desktop_files(directory: &Path) -> Vec<PathBuf> {
   let Ok(entries) = fs::read_dir(directory) else {
     return Vec::new();
@@ -115,7 +110,6 @@ fn desktop_id(root: &Path, path: &Path) -> String {
     .replace('/', "-")
 }
 
-/// Locale suffixes `Name[...]` is looked up under, most specific first.
 fn locale_names() -> Vec<String> {
   let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
     .into_iter()
@@ -145,7 +139,6 @@ fn locale_names() -> Vec<String> {
   names
 }
 
-/// The desktop-entry string escapes: `\s`, `\n`, `\t`, `\r`, `\\`.
 fn unescape(value: &str) -> Result<String, EntryError> {
   let mut output = String::with_capacity(value.len());
   let mut chars = value.chars();
@@ -166,7 +159,6 @@ fn unescape(value: &str) -> Result<String, EntryError> {
   Ok(output)
 }
 
-/// A desktop-entry boolean, absent meaning false.
 fn flag(values: &HashMap<&str, &str>, key: &str) -> Result<bool, EntryError> {
   match values.get(key).copied() {
     None | Some("false") => Ok(false),
@@ -177,7 +169,6 @@ fn flag(values: &HashMap<&str, &str>, key: &str) -> Result<bool, EntryError> {
   }
 }
 
-/// The `[Desktop Entry]` group's keys.
 fn entry_values(text: &str) -> Result<HashMap<&str, &str>, EntryError> {
   let mut values = HashMap::new();
   let mut in_entry = false;
@@ -280,7 +271,6 @@ fn resolve_executable(executable: &str, working_directory: Option<&Path>) -> Opt
   fs::canonicalize(executable_path(executable, working_directory)?).ok()
 }
 
-/// An executable named absolutely or found on `PATH`.
 fn executable_path(executable: &str, working_directory: Option<&Path>) -> Option<PathBuf> {
   if executable.is_empty() || executable.contains('\0') {
     return None;
@@ -308,8 +298,6 @@ fn executable_path(executable: &str, working_directory: Option<&Path>) -> Option
   })
 }
 
-/// Splits an `Exec` value into argv per the Desktop Entry specification's
-/// two escaping layers: no shell, no expansion. File and URL codes drop.
 fn exec_argv(
   raw: &str,
   name: &str,
@@ -372,8 +360,6 @@ fn exec_argv(
   Ok(argv)
 }
 
-/// The words of an unescaped `Exec` value: double quotes group, and
-/// shell-reserved characters must be quoted.
 fn exec_words(value: &str) -> Result<Vec<String>, EntryError> {
   let mut words = Vec::new();
   let mut word = String::new();
@@ -455,7 +441,6 @@ impl Entry {
   }
 }
 
-/// Every readable process by executable, lowest pid first.
 fn processes() -> HashMap<PathBuf, Vec<Pid>> {
   let mut processes: HashMap<PathBuf, Vec<Pid>> = HashMap::new();
   let Ok(entries) = fs::read_dir("/proc") else {
@@ -490,7 +475,6 @@ pub(crate) fn list_applications() -> Result<Vec<Application>, Error> {
   for root in data_roots() {
     for path in desktop_files(&root) {
       let id = desktop_id(&root, &path);
-      // A hidden entry is a tombstone: it hides lower roots' entry.
       if !seen.insert(id.clone()) {
         continue;
       }
@@ -522,12 +506,10 @@ pub(crate) fn application_at(path: &Path) -> Result<Application, Error> {
   }
 }
 
-/// `NoDisplay` entries are handlers and helpers, not apps a user opens.
 pub(crate) fn app_kind(app: &Application) -> AppKind {
   read_entry(&app.path, app.id.clone()).map_or(AppKind::Regular, |entry| entry.kind)
 }
 
-/// A startup id with timestamp zero: the X11 hint not to take focus.
 fn background_startup_id() -> String {
   let nonce = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -536,8 +518,6 @@ fn background_startup_id() -> String {
   format!("eukhe-{}-{nonce}_TIME0", std::process::id())
 }
 
-/// The configured terminal helper running `program` and `arguments`,
-/// never a guessed emulator.
 fn terminal_command(
   entry: &Entry,
   program: &str,
@@ -562,8 +542,6 @@ fn terminal_command(
   Err(EntryError::NoTerminal)
 }
 
-/// Launches `app` unless it runs; with `Activate`, brings its window
-/// forward and reports it.
 pub(crate) fn open_application(app: &Application, activation: Activation) -> Result<Opened, Error> {
   let entry = read_entry(&app.path, app.id.clone())?;
   let running = entry.running(&processes());
@@ -587,7 +565,6 @@ pub(crate) fn open_application(app: &Application, activation: Activation) -> Res
   })
 }
 
-/// Spawns the entry's command detached, returning the spawned pid.
 fn launch(
   entry: &Entry,
   executable: Option<&Path>,
@@ -623,7 +600,6 @@ fn launch(
     cause: error.to_string(),
   })?;
   let pid = Pid(child.id());
-  // Reaps the launcher, which may exit at once, without blocking.
   std::thread::spawn(move || child.wait());
   Ok(pid)
 }
@@ -632,15 +608,12 @@ pub(crate) fn open_document(_: &str, _: &Document<'_>, _: Activation) -> Result<
   Err(Error::unsupported(Feature::Documents))
 }
 
-/// When `pid` started, in clock ticks since boot (`/proc/<pid>/stat` field 22).
 pub(crate) fn process_started(pid: Pid) -> Option<StartTime> {
   let stat = fs::read_to_string(format!("/proc/{}/stat", pid.0)).ok()?;
   start_time(&stat)
 }
 
 fn start_time(stat: &str) -> Option<StartTime> {
-  // The command name may hold spaces and parentheses: fields follow the
-  // last `)`, starting at field 3.
   let (_, fields) = stat.rsplit_once(')')?;
   fields
     .split_ascii_whitespace()

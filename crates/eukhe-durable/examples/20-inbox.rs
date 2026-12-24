@@ -1,6 +1,3 @@
-//! The inbox: what happens to submissions while a conversation is busy.
-//! Run:
-//!   cargo run -p eukhe-durable --example 20-inbox
 use std::io::Write;
 use std::sync::Arc;
 
@@ -52,11 +49,7 @@ fn status_name(status: SubmissionStatus) -> &'static str {
   }
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// Harness failures.
 #[expect(
   clippy::too_many_lines,
   reason = "one example, step by step in the TS file's order"
@@ -68,12 +61,10 @@ pub async fn run(
 ) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
 
-  // The first answer waits until we let it go, so the conversation stays busy while we submit more.
   let (release, held) = tokio::sync::watch::channel(false);
   let slow = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
     let mut held = held.clone();
     async move {
-      // A dropped sender also releases the answer.
       let _ = held.wait_for(|released| *released).await;
       Ok(faux_assistant_message(
         "Answer to the first question.",
@@ -94,7 +85,6 @@ pub async fn run(
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(faux.provider.clone());
 
-  // Settings apply to every conversation: place every queued follow-up at once instead of one per run.
   let mut options = HarnessOptions::new(models, Arc::new(create_registry()));
   options.settings = Some(Arc::new(LiveSettings::new(HarnessSettings {
     follow_up_mode: Some(QueueMode::All),
@@ -119,8 +109,6 @@ pub async fn run(
 
   let first = root.submit(input("First question", None), context).await?;
 
-  // While busy, input queues as a follow-up (the default) or a steer; a display-only write (only `kind` and
-  // `data`) changes nothing the model sees, so it lands and settles at once.
   let follow_up = root.submit(input("A follow-up", None), context).await?;
   let steer = root
     .submit(input("A steer", Some(WhenBusy::Steer)), context)
@@ -137,14 +125,12 @@ pub async fn run(
     )
     .await?;
   let withdrawn = root.submit(input("Never mind", None), context).await?;
-  // whenBusy: "reject" refuses instead of queueing.
   if let Err(error) = root
     .submit(input("Now or never", Some(WhenBusy::Reject)), context)
     .await
   {
     writeln!(out, "rejected: {error}")?;
   }
-  // A queued submission can be withdrawn until a boundary places it.
   writeln!(
     out,
     "withdraw: {}",
@@ -170,7 +156,6 @@ pub async fn run(
     .collect();
   writeln!(out, "inbox: {}", serde_json::to_string(&items)?)?;
 
-  // The first answer ends the run at a final boundary: the steer and the follow-up start the next run together.
   release.send_replace(true);
   for (name, submission) in [
     ("first", &first),

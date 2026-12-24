@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_answer_failed_line
-#
-# PROOF: a well formed text with a word is not blank for the code (gab.spell_full); its code words are its words (gab.spelled), joined as Base's join does (gab.join).
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../laws/gateway_answer.bend as GatewayAnswer

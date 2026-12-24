@@ -15,7 +15,6 @@ use crate::durable::autonomous::read_doc;
 use crate::durable::rlm::optional;
 use crate::durable::{v1_doc, Checkpoint};
 
-/// How a child accounts for one item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -24,14 +23,9 @@ use crate::durable::{v1_doc, Checkpoint};
 )]
 pub enum ItemMark {
   Done,
-  /// Not done, and why.
-  Left {
-    reason: String,
-  },
+  Left { reason: String },
 }
 
-/// A child's account of its items, by item id; a later account of an item
-/// replaces the earlier one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemAccount {
@@ -42,12 +36,7 @@ pub struct ItemAccount {
 pub(crate) static ITEMS_DOC: ConversationDoc<ItemAccount> =
   v1_doc("eukhe.rlm.items", LatestFork::Initial, Checkpoint::Default);
 
-/// The account `conversation_id` keeps of its items; `None` when it gave
-/// none.
-///
 /// # Errors
-///
-/// Read failures, or a document that does not decode.
 pub async fn items_account(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -56,8 +45,6 @@ pub async fn items_account(
   read_doc(reader, &ITEMS_DOC, conversation_id, cx).await
 }
 
-/// Merge `marks` into the account of `conversation_id` inside a commit;
-/// answers how many items the account holds after it.
 pub(crate) async fn tx_account(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -70,13 +57,7 @@ pub(crate) async fn tx_account(
   Ok(account.items.len())
 }
 
-/// The marks of an `rlm.items` request: `done`, a list of item ids, and
-/// `left`, each id with why; either may be absent. An empty id or reason,
-/// or an id both done and left, is refused.
-///
 /// # Errors
-///
-/// A malformed `done` or `left`, an empty id or reason, an id in both.
 pub(crate) fn marks(data: &Value) -> anyhow::Result<Vec<(String, ItemMark)>> {
   let id = |id: &str| {
     Some(id.trim())
@@ -117,7 +98,6 @@ pub(crate) fn marks(data: &Value) -> anyhow::Result<Vec<(String, ItemMark)>> {
   Ok(done.into_iter().chain(left).collect())
 }
 
-/// Why an item is left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -125,13 +105,10 @@ pub(crate) fn marks(data: &Value) -> anyhow::Result<Vec<(String, ItemMark)>> {
   rename_all_fields = "camelCase"
 )]
 pub(crate) enum LeftWhy {
-  /// The child left it, with this reason.
   Left { reason: String },
-  /// The child never accounted for it.
   Unaccounted,
 }
 
-/// One item a child handed back not done.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LeftItem {
@@ -139,8 +116,6 @@ pub(crate) struct LeftItem {
   pub(crate) why: LeftWhy,
 }
 
-/// A child that handed back with items left: how many its parent named,
-/// and each one left, in its parent's order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Stopped {
@@ -148,17 +123,13 @@ pub(crate) struct Stopped {
   pub(crate) left: Vec<LeftItem>,
 }
 
-/// The hand-back of a child's work list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HandBack {
-  /// Every item is done (also: no items).
   Finished,
   Stopped(Stopped),
 }
 
 impl HandBack {
-  /// The hand-back of the `items` its parent named, by the child's
-  /// `account` (`None`: it gave none, so no item is done).
   pub(crate) fn of(items: &[String], account: Option<&ItemAccount>) -> Self {
     let mark = |id: &String| account.and_then(|account| account.items.get(id));
     let done: Vec<bool> = items
@@ -188,8 +159,6 @@ impl HandBack {
 }
 
 impl Stopped {
-  /// `stopped: <left> of <items> items left: <id> (<why>), ...`: the
-  /// one-line form of the roster and `rlm.collect`.
   pub(crate) fn summary(&self) -> String {
     let left: Vec<String> = self.left.iter().map(LeftItem::line).collect();
     format!(
@@ -200,7 +169,6 @@ impl Stopped {
     )
   }
 
-  /// The notice's body: the summary's count, then one item per line.
   pub(crate) fn text(&self) -> String {
     let lines: Vec<String> = self
       .left
@@ -225,8 +193,6 @@ impl LeftItem {
   }
 }
 
-/// The task text a child given `items` receives: `prompt`, then its items
-/// and how it accounts for them.
 pub(crate) fn task_text(prompt: &str, items: &[String]) -> String {
   if items.is_empty() {
     return prompt.to_owned();
@@ -245,9 +211,6 @@ mod tests {
     items.iter().map(|id| (*id).to_owned()).collect()
   }
 
-  /// A child that did 4 of 11 items, left 2 with a reason and never
-  /// accounted for 5, hands back stopped with all 7, in its parent's
-  /// order; its account of an item it was not given changes nothing.
   #[test]
   fn open_items_hand_back_stopped_in_order() {
     let items = ids(&[
@@ -294,8 +257,6 @@ mod tests {
         );
   }
 
-  /// No account leaves every item; a full account of done items, and no
-  /// items at all, finish.
   #[test]
   fn only_a_full_account_finishes() {
     let items = ids(&["a", "b"]);

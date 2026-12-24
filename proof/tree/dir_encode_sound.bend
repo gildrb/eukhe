@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dir_encode_sound
-
 import Base
 import ../../laws/tree.bend as Tree
 import ./base/director.bend as LADirector

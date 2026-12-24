@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_named_word_then_child
-#
-# PROOF of LAW command_named_word_then_child: the canonical path is q and
-# its last name y (nm_path), which names the first entry e1 of the path
-# (nm_named_decl, nm_canon_hit); both lines walk onto the path (with e,
-# with e1) before x (nm_walk_then), and from either entry x steps onto
-# its child e2 (nm_step_of), so the rest walks alike.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

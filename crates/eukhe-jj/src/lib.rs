@@ -1,12 +1,3 @@
-//! jj-lib workspaces ("worktrees") for one repository: each agent works in
-//! its own checkout of one shared repo. The working copy is snapshotted into
-//! its commit when asked (no commit step), merges keep conflicts in the tree
-//! instead of failing, and undo restores the previous operation and every
-//! workspace's files in one step.
-//!
-//! The repository state lives in a `.jj` directory at the workspace root,
-//! managed by `jj-lib`; the `jj` program is not required.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,79 +23,50 @@ use jj_lib::settings::UserSettings;
 use jj_lib::working_copy::SnapshotOptions;
 use jj_lib::workspace::{WorkingCopyFreshness, Workspace};
 
-/// A registered workspace, as [`list`] reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceEntry {
-  /// The workspace name (`default` is the repository's first checkout).
   pub name: String,
-  /// Where its working copy lives; `None` when no path is recorded.
   pub path: Option<PathBuf>,
-  /// The first 12 hex digits of its working-copy commit.
   pub commit: String,
-  /// Whether the command ran in this workspace.
   pub current: bool,
 }
 
-/// What [`add`] created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Added {
-  /// The new workspace's name.
   pub name: String,
-  /// The directory its files were checked out into.
   pub path: PathBuf,
 }
 
-/// What [`status`] found in a workspace after snapshotting its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-  /// The workspace whose state was read.
   pub workspace: String,
-  /// Paths the working copy changed since its parent state, sorted.
   pub changes: Vec<PathBuf>,
-  /// Paths whose content is a conflict, sorted.
   pub conflicts: Vec<PathBuf>,
 }
 
-/// What [`merge`] did: the source workspace's state merged into the current
-/// workspace's working-copy commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merged {
-  /// The workspace the merge went into.
   pub target: String,
-  /// The workspace whose changes were merged.
   pub source: String,
-  /// Paths the merge changed in the target, sorted.
   pub changes: Vec<PathBuf>,
-  /// Paths that conflict; their files hold conflict markers, sorted.
   pub conflicts: Vec<PathBuf>,
 }
 
-/// What [`undo`] restored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Undone {
-  /// The undone operation (12 hex digits).
   pub undone: String,
-  /// The operation it restored (12 hex digits).
   pub restored: String,
-  /// Workspaces whose working copies were updated, sorted.
   pub workspaces: Vec<String>,
-  /// Workspaces with unsnapshotted local edits left in place, sorted.
   pub kept: Vec<String>,
-  /// Workspaces the undo forgot whose checkouts were deleted, sorted.
   pub removed: Vec<String>,
 }
 
-/// What [`remove`] forgot and deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removed {
-  /// The forgotten workspace's name.
   pub name: String,
-  /// The directory that was deleted, when one was recorded and present.
   pub path: Option<PathBuf>,
 }
 
-/// jj's defaults without the machine's config files: one repository state on
-/// every machine.
 fn settings() -> anyhow::Result<UserSettings> {
   Ok(UserSettings::from_config_and_home_dir(
     StackedConfig::with_defaults(),
@@ -112,16 +74,12 @@ fn settings() -> anyhow::Result<UserSettings> {
   )?)
 }
 
-/// Which files a snapshot takes in: the ones `.gitignore` does not ignore,
-/// or every file (importing a plain directory).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tracking {
   Ignored,
   All,
 }
 
-/// Track every non-ignored file (jj's snapshot rules), with no size cap;
-/// [`Tracking::All`] tracks ignored and large files too.
 fn snapshot_options(tracking: Tracking) -> SnapshotOptions<'static> {
   let force: &'static dyn Matcher = match tracking {
     Tracking::Ignored => &NothingMatcher,
@@ -136,8 +94,6 @@ fn snapshot_options(tracking: Tracking) -> SnapshotOptions<'static> {
   }
 }
 
-/// The nearest ancestor of `start` holding a `.jj` directory: its workspace
-/// root.
 fn workspace_root_of(start: &Path) -> Option<PathBuf> {
   start
     .ancestors()
@@ -145,8 +101,6 @@ fn workspace_root_of(start: &Path) -> Option<PathBuf> {
     .map(Path::to_path_buf)
 }
 
-/// The directory a new jj repo roots at: the git worktree containing `cwd`,
-/// else `cwd` itself.
 fn repo_root_for_init(cwd: &Path) -> PathBuf {
   cwd
     .ancestors()
@@ -154,8 +108,6 @@ fn repo_root_for_init(cwd: &Path) -> PathBuf {
     .map_or_else(|| cwd.to_path_buf(), Path::to_path_buf)
 }
 
-/// The git exclude file of the git repository rooted at `root`: `.git/info/
-/// exclude`, or the git dir a linked worktree's `.git` file names.
 fn git_exclude_file(root: &Path) -> Option<PathBuf> {
   let git = root.join(".git");
   let dir = match std::fs::symlink_metadata(&git) {
@@ -175,8 +127,6 @@ fn git_exclude_file(root: &Path) -> Option<PathBuf> {
   Some(common_dir(&dir).join("info").join("exclude"))
 }
 
-/// The git directory whose `info/exclude` git reads: `dir`, or the common
-/// repository a linked worktree's `commondir` file names.
 fn common_dir(dir: &Path) -> PathBuf {
   let Ok(text) = std::fs::read_to_string(dir.join("commondir")) else {
     return dir.to_path_buf();
@@ -189,8 +139,6 @@ fn common_dir(dir: &Path) -> PathBuf {
   }
 }
 
-/// Keep `git status` quiet about a colocated repo's `.jj` directory: add the
-/// `.jj/` line to the git exclude file once.
 fn exclude_jj_from_git(root: &Path) -> std::io::Result<()> {
   let Some(file) = git_exclude_file(root) else {
     return Ok(());
@@ -217,8 +165,6 @@ fn exclude_jj_from_git(root: &Path) -> std::io::Result<()> {
   std::fs::write(&file, next)
 }
 
-/// The `jj` workspace rooted at `root`, with the repo at its current
-/// operation head.
 async fn open(
   root: &Path,
   settings: &UserSettings,
@@ -233,10 +179,6 @@ async fn open(
   Ok((workspace, repo))
 }
 
-/// Exclusive lock on one repository for its mutating commands: held from
-/// reading the repository head to committing the operation, so concurrent
-/// commands from several processes serialize instead of overwriting each
-/// other's view updates. The OS releases the lock if the process dies.
 struct RepoLock {
   _file: std::fs::File,
 }
@@ -258,15 +200,11 @@ impl RepoLock {
   }
 }
 
-/// The shared repo directory of the workspace rooted at `root`.
 fn repo_dir_at(root: &Path) -> anyhow::Result<PathBuf> {
   checkout_repo_dir(root)
     .with_context(|| format!("{} has no readable jj repository", root.display()))
 }
 
-/// Lock the repository rooted at `root` and open its current workspace and
-/// head fresh under the lock: every mutating command starts here so it never
-/// acts on a stale head.
 async fn open_locked(
   root: &Path,
   settings: &UserSettings,
@@ -277,9 +215,6 @@ async fn open_locked(
   Ok((workspace, repo, lock))
 }
 
-/// Whether a `.jj` directory at `root` is still being initialized (its store
-/// or working-copy type marker is not written yet): another process may own
-/// it, so retry opening instead of reporting a corrupt repository.
 fn looks_initializing(root: &Path) -> bool {
   let jj = root.join(".jj");
   !jj.join("repo/store/type").is_file()
@@ -287,11 +222,6 @@ fn looks_initializing(root: &Path) -> bool {
     || !jj.join("working_copy").is_dir()
 }
 
-/// Open the workspace at or above `cwd`; initialize a jj repo at its root
-/// when there is none (colocated with git when the root is a git worktree).
-/// Concurrent first commands on one repository race to initialize it: the
-/// winner creates `.jj` atomically and the others retry opening until its
-/// store is complete.
 async fn open_or_init(
   cwd: &Path,
   settings: &UserSettings,
@@ -330,7 +260,6 @@ async fn open_or_init(
         return Ok((workspace, repo));
       }
       Err(error) if Instant::now() < deadline && root.join(".jj").exists() => {
-        // Another process created `.jj` first; wait for its init to finish.
         tracing::debug!(
           %error,
           root = %root.display(),
@@ -345,12 +274,10 @@ async fn open_or_init(
   }
 }
 
-/// The workspace's own name, owned so the workspace can be borrowed mutably.
 fn name_of(workspace: &Workspace) -> WorkspaceNameBuf {
   WorkspaceNameBuf::from(workspace.workspace_name().as_str())
 }
 
-/// A checked workspace name: non-empty, with no whitespace or path separator.
 fn checked_name(name: &str) -> anyhow::Result<String> {
   if name.is_empty()
     || name == "."
@@ -366,13 +293,10 @@ fn checked_name(name: &str) -> anyhow::Result<String> {
   Ok(name.to_owned())
 }
 
-/// The first 12 hex digits of an operation or commit id.
 fn short(hex: &str) -> String {
   hex.chars().take(12).collect()
 }
 
-/// The default checkout of workspace `name`: `<repo>-<name>` beside the
-/// repository root.
 fn default_destination(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
   let repo = root
     .file_name()
@@ -384,7 +308,6 @@ fn default_destination(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
   Ok(parent.join(format!("{repo}-{name}")))
 }
 
-/// Create `dest` when absent; it must otherwise be an empty directory.
 fn prepare_destination(dest: &Path) -> anyhow::Result<()> {
   match std::fs::read_dir(dest) {
     Ok(mut entries) => {
@@ -401,7 +324,6 @@ fn prepare_destination(dest: &Path) -> anyhow::Result<()> {
   }
 }
 
-/// `path` with its parent resolved when `path` itself does not exist yet.
 fn resolved_path(path: &Path) -> PathBuf {
   match std::fs::canonicalize(path) {
     Ok(resolved) => resolved,
@@ -413,13 +335,11 @@ fn resolved_path(path: &Path) -> PathBuf {
   }
 }
 
-/// The shared repository directory (`.jj/repo`) of a workspace, absolute.
 fn shared_repo_dir(workspace: &Workspace) -> anyhow::Result<PathBuf> {
   std::fs::canonicalize(workspace.repo_path())
     .with_context(|| format!("resolving {}", workspace.repo_path().display()))
 }
 
-/// Write the `.jj/repo` pointer of a new checkout at `jj_dir` to `repo_dir`.
 fn write_checkout_repo_file(jj_dir: &Path, repo_dir: &Path) -> anyhow::Result<()> {
   let jj_abs = std::fs::canonicalize(jj_dir)?;
   let repo_abs =
@@ -436,8 +356,6 @@ fn write_checkout_repo_file(jj_dir: &Path, repo_dir: &Path) -> anyhow::Result<()
   Ok(())
 }
 
-/// Create `.jj` in a fresh checkout at `dest`, pointing at the shared repo
-/// directory `repo_dir`, and return the new `.jj` path.
 fn create_checkout_metadata(dest: &Path, repo_dir: &Path) -> anyhow::Result<PathBuf> {
   let jj_dir = dest.join(".jj");
   std::fs::create_dir(&jj_dir).with_context(|| format!("creating {}", jj_dir.display()))?;
@@ -448,8 +366,6 @@ fn create_checkout_metadata(dest: &Path, repo_dir: &Path) -> anyhow::Result<Path
   Ok(jj_dir)
 }
 
-/// Initialize the working-copy state in `jj_dir` and check `commit` out into
-/// `path`, which must already hold `.jj` from [`create_checkout_metadata`].
 async fn seed_checkout(
   repo: &Arc<ReadonlyRepo>,
   settings: &UserSettings,
@@ -487,7 +403,6 @@ async fn seed_checkout(
   Ok(workspace)
 }
 
-/// The shared repo directory a checkout's `.jj/repo` points at.
 fn checkout_repo_dir(checkout: &Path) -> Option<PathBuf> {
   let repo_path = checkout.join(".jj").join("repo");
   let dir = if repo_path.is_dir() {
@@ -500,14 +415,10 @@ fn checkout_repo_dir(checkout: &Path) -> Option<PathBuf> {
   std::fs::canonicalize(dir).ok()
 }
 
-/// Whether `checkout` is a jj workspace of the repository at `repo_dir`.
 fn is_checkout_of(checkout: &Path, repo_dir: &Path) -> bool {
   checkout_repo_dir(checkout).is_some_and(|found| found == repo_dir)
 }
 
-/// Remove everything inside `dest` that `add` may have created when it fails:
-/// the whole directory when `add` created it, otherwise only its entries
-/// (the destination was empty before).
 fn clean_failed_destination(dest: &Path, created: bool) {
   if created {
     let _ = std::fs::remove_dir_all(dest);
@@ -525,8 +436,6 @@ fn clean_failed_destination(dest: &Path, created: bool) {
   }
 }
 
-/// Refuse a destination that is a recorded workspace root or lies inside
-/// one: two workspaces never share or nest a checkout.
 fn reject_workspace_overlap(repo: &Arc<ReadonlyRepo>, destination: &Path) -> anyhow::Result<()> {
   let dest = resolved_path(destination);
   let store = repo.loader().workspace_store();
@@ -547,10 +456,6 @@ fn reject_workspace_overlap(repo: &Arc<ReadonlyRepo>, destination: &Path) -> any
   Ok(())
 }
 
-/// Snapshot the working copy of `workspace` into its `@` commit, as jj does
-/// before each command: changes appear with no commit step. A stale working
-/// copy is first checked out at its commit. Returns the repo after the
-/// snapshot operation, or the same repo when nothing changed.
 async fn snapshot(
   workspace: &mut Workspace,
   repo: &Arc<ReadonlyRepo>,
@@ -574,8 +479,6 @@ async fn snapshot(
         continue;
       }
       WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation => {
-        // Another operation moved this workspace's commit: keep the working
-        // copy's edits on top of that commit instead of discarding them.
         let (tree, _stats) = locked
           .locked_wc()
           .snapshot(&snapshot_options(tracking))
@@ -632,7 +535,6 @@ async fn snapshot(
   }
 }
 
-/// Paths whose tree differs between `before` and `after`, sorted.
 async fn changed_paths(before: &MergedTree, after: &MergedTree) -> anyhow::Result<Vec<PathBuf>> {
   let mut paths = Vec::new();
   let mut entries = before.diff(after, &EverythingMatcher);
@@ -644,7 +546,6 @@ async fn changed_paths(before: &MergedTree, after: &MergedTree) -> anyhow::Resul
   Ok(paths)
 }
 
-/// Paths whose content is a conflict in `tree`, sorted.
 async fn conflicted_paths(tree: &MergedTree) -> anyhow::Result<Vec<PathBuf>> {
   if !tree.has_conflict() {
     return Ok(Vec::new());
@@ -659,7 +560,6 @@ async fn conflicted_paths(tree: &MergedTree) -> anyhow::Result<Vec<PathBuf>> {
   Ok(paths)
 }
 
-/// The tree of `commit`'s first parent, else the empty root tree.
 async fn parent_tree(repo: &Arc<ReadonlyRepo>, commit: &Commit) -> anyhow::Result<MergedTree> {
   match commit.parent_ids().first() {
     Some(id) => Ok(repo.store().get_commit_async(id).await?.tree()),
@@ -667,8 +567,6 @@ async fn parent_tree(repo: &Arc<ReadonlyRepo>, commit: &Commit) -> anyhow::Resul
   }
 }
 
-/// The view of `restored`, keeping the Git refs and heads of `current`
-/// (jj's undo rule).
 fn view_restoring(restored: &View, current: &View) -> View {
   View {
     head_ids: restored.head_ids.clone(),
@@ -681,9 +579,6 @@ fn view_restoring(restored: &View, current: &View) -> View {
   }
 }
 
-/// Create the checkout of workspace `name` at `path` from `commit` when the
-/// directory is absent or empty; a non-empty directory is left alone and
-/// returns `false`.
 async fn materialize_checkout(
   repo: &Arc<ReadonlyRepo>,
   settings: &UserSettings,
@@ -712,11 +607,6 @@ async fn materialize_checkout(
   Ok(true)
 }
 
-/// Check out every workspace named in the repo's view at its commit, so each
-/// clean working copy matches the operation after an undo. A workspace with
-/// unsnapshotted local edits keeps its files (listed in the kept set); a
-/// missing checkout whose path is free is recreated from its commit. Returns
-/// the updated and kept workspace names, sorted.
 async fn check_out_all(
   repo: &Arc<ReadonlyRepo>,
   settings: &UserSettings,
@@ -781,13 +671,7 @@ async fn check_out_all(
   Ok((updated, kept))
 }
 
-/// Initialize a private jj repository with an internal Git backend whose
-/// default workspace is the checkout at `root`. Like `jj git init --git-repo=`,
-/// `root` must not hold a jj repository yet; files already in `root` are
-/// imported by [`track_all`].
-///
 /// # Errors
-/// `root` already holds `.jj`, or jj fails to initialize the repository.
 pub async fn init(root: &Path) -> anyhow::Result<()> {
   if root.join(".jj").exists() {
     bail!("{} already holds a jj repository", root.display());
@@ -804,14 +688,7 @@ pub async fn init(root: &Path) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Snapshot the workspace at or above `cwd` into its working-copy commit
-/// tracking every file, ignored and large ones too: imports a plain
-/// directory that [`init`] made a repository into the first commit. The
-/// ordinary snapshot of [`add`], [`status`] and [`merge`] keeps ignoring
-/// `.gitignore`d files.
-///
 /// # Errors
-/// `cwd` is not inside a jj workspace, or a jj step fails.
 pub async fn track_all(cwd: &Path) -> anyhow::Result<()> {
   let settings = settings()?;
   let root = workspace_root_of(cwd)
@@ -822,15 +699,7 @@ pub async fn track_all(cwd: &Path) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Create a workspace at `destination` (default: `<repo>-<name>` beside the
-/// repository root) whose files start from the current workspace's state,
-/// uncommitted edits included. Initializes a jj repo at the workspace root
-/// when there is none. One operation covers the snapshot and the new
-/// workspace, so a single [`undo`] forgets it again.
-///
 /// # Errors
-/// The name is invalid or taken, the destination is a non-empty directory, or
-/// a jj step fails.
 pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::Result<Added> {
   let name = checked_name(name)?;
   let settings = settings()?;
@@ -868,9 +737,6 @@ pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::
     created_jj = true;
     let mut tx = repo.start_transaction();
     tx.set_workspace_name(&current);
-    // Empty-diff working-copy commits on top of the base state in both
-    // workspaces: status measures changes against the base, never listing the
-    // initial files as changes, and the caller's state stays its parent.
     tx.repo_mut().check_out(current.clone(), &base).await?;
     let wc_commit = tx.repo_mut().check_out(key.clone(), &base).await?;
     tx.repo_mut().rebase_descendants().await?;
@@ -903,8 +769,6 @@ pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::
   Ok(Added { name, path: dest })
 }
 
-/// Best-effort rollback of a workspace added to the view whose checkout could
-/// not be initialized.
 async fn forget_workspace(
   repo: &Arc<ReadonlyRepo>,
   current: &WorkspaceName,
@@ -919,10 +783,7 @@ async fn forget_workspace(
   Ok(())
 }
 
-/// Every workspace of the repo at or above `cwd`, by name.
-///
 /// # Errors
-/// `cwd` is not inside a jj workspace, or a jj step fails.
 pub async fn list(cwd: &Path) -> anyhow::Result<Vec<WorkspaceEntry>> {
   let settings = settings()?;
   let root = workspace_root_of(cwd)
@@ -942,11 +803,7 @@ pub async fn list(cwd: &Path) -> anyhow::Result<Vec<WorkspaceEntry>> {
   Ok(entries)
 }
 
-/// Snapshot the workspace at or above `cwd` and report the paths its files
-/// changed since the previous state, plus the paths in conflict.
-///
 /// # Errors
-/// `cwd` is not inside a jj workspace, or a jj step fails.
 pub async fn status(cwd: &Path) -> anyhow::Result<Status> {
   let settings = settings()?;
   let root = workspace_root_of(cwd)
@@ -968,13 +825,7 @@ pub async fn status(cwd: &Path) -> anyhow::Result<Status> {
   })
 }
 
-/// Merge the `source` workspace's state into the current workspace's
-/// working-copy commit without blocking: conflicting paths keep both sides
-/// and hold conflict markers in the files.
-///
 /// # Errors
-/// `source` is the current workspace, no workspace has that name, its
-/// directory is missing, or a jj step fails.
 pub async fn merge(cwd: &Path, source: &str) -> anyhow::Result<Merged> {
   let source = checked_name(source)?;
   let settings = settings()?;
@@ -1056,17 +907,7 @@ pub async fn merge(cwd: &Path, source: &str) -> anyhow::Result<Merged> {
   })
 }
 
-/// Undo the repo's last operation and check out every workspace at the
-/// restored state (one operation: the undo itself). Workspaces with
-/// unsnapshotted local edits keep their files and are reported in `kept`;
-/// workspaces the undo forgets (an `add`) have their clean checkouts removed;
-/// checkouts the undo restores (a `remove`) are created again from their
-/// commit.
-///
 /// # Errors
-/// `cwd` is not inside a jj workspace, there is no earlier operation, the
-/// last operation merges operations, the undo would remove the current
-/// workspace, a forgotten workspace has changes, or a jj step fails.
 pub async fn undo(cwd: &Path) -> anyhow::Result<Undone> {
   let settings = settings()?;
   let root = workspace_root_of(cwd)
@@ -1167,12 +1008,7 @@ pub async fn undo(cwd: &Path) -> anyhow::Result<Undone> {
   })
 }
 
-/// Forget workspace `name` and delete its directory. The default workspace
-/// and the workspace the command runs in are never removed.
-///
 /// # Errors
-/// The name is invalid or unknown, it names the default or current workspace,
-/// or a jj step or the directory removal fails.
 pub async fn remove(cwd: &Path, name: &str) -> anyhow::Result<Removed> {
   let name = checked_name(name)?;
   if name == WorkspaceName::DEFAULT.as_str() {

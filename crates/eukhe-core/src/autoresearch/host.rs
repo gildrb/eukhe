@@ -20,8 +20,6 @@ use crate::durable::shell::CallSteps;
 use crate::durable::{HostCall, HostDeps};
 use crate::kernel::manager::local_env;
 
-/// The prompt of the autonomous run that continues the loop after each
-/// final answer (its identity: a run with another prompt is the user's).
 pub(crate) const CONTINUATION: &str = "Autoresearch mode is on: continue the experiment loop. \
 First call `await autoresearch.state()`: it holds the goal, the runs, the best result, a pending \
 run and your notes, and it says when the mode is off (then stop and report to the user). Log a \
@@ -29,10 +27,8 @@ pending run before you run again. Then make the next coherent experiment, run it
 Keep going until the iteration cap or the user stops you. Preserve correctness; never game the \
 benchmark.";
 
-/// The default timeout of one run.
 const DEFAULT_TIMEOUT: Duration = Duration::from_mins(10);
 
-/// The host requests.
 #[derive(Debug, Clone, Copy)]
 enum Request {
   Init,
@@ -43,9 +39,6 @@ enum Request {
   State,
 }
 
-/// The autoresearch host of a session: its stores under
-/// `<agent_dir>/autoresearch`, its cwd, and what a run of the `bash` tool
-/// needs (the session's environment and path policy).
 pub(crate) fn of(deps: &Arc<HostDeps>) -> Autoresearch {
   let weak = Arc::downgrade(deps);
   Autoresearch::new(
@@ -66,7 +59,6 @@ fn gate(deps: &Weak<HostDeps>) -> RunGate {
         &[],
       ),
     },
-    // The session closed: no environment, no workspace.
     None => RunGate {
       env: std::collections::HashMap::new(),
       paths: eukhe_types::path_policy::PathPolicy::new(Vec::new(), Vec::new(), Vec::new()),
@@ -74,7 +66,6 @@ fn gate(deps: &Weak<HostDeps>) -> RunGate {
   }
 }
 
-/// Register the `autoresearch.*` host requests of the session.
 pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
   for (name, request) in [
     ("autoresearch.init", Request::Init),
@@ -145,11 +136,6 @@ async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyho
   Ok(reply.value)
 }
 
-/// What a benchmark run does around each step, as a `bash` call does
-/// (spec I4, I12): an attached editor is asked before an irreversible
-/// step, which goes to the ledger once it ran. Its steps are named
-/// `<call>:autoresearch-<unique>:<step>` (`kernel` for `<call>` outside a
-/// tool call), so a cell's second run is recorded as its own.
 fn run_steps(deps: &Arc<HostDeps>, call: &HostCall, conversation: ConversationId) -> CallSteps {
   let tool_call = call.call.as_ref().map(|api| api.call_id().to_owned());
   let name = format!(
@@ -160,10 +146,6 @@ fn run_steps(deps: &Arc<HostDeps>, call: &HostCall, conversation: ConversationId
   CallSteps::new(Arc::clone(deps), conversation, name, tool_call)
 }
 
-/// Make the autoresearch continuation follow the Lab's mode after an
-/// operation: start it when the operation turned the mode on and no
-/// autonomous run is on; stop it when the mode is off and the run on is
-/// the autoresearch one.
 pub(crate) async fn follow_mode(
   deps: &Arc<HostDeps>,
   conversation: ConversationId,
@@ -184,14 +166,10 @@ pub(crate) async fn follow_mode(
   Ok(())
 }
 
-/// Whether `state` is the loop's autonomous run (on, with
-/// [`CONTINUATION`]) and not a user's own.
 pub(crate) fn ours(state: &AutonomousDocState) -> bool {
   state.enabled && state.continuation_prompt == CONTINUATION
 }
 
-/// The autonomous run of the loop: the Lab's iteration cap and mode end
-/// it; it carries no checks or limits of its own.
 fn continuation() -> AgentAutonomousConfig {
   AgentAutonomousConfig {
     enabled: Some(true),

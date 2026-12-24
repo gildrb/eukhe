@@ -8,19 +8,10 @@ use crate::backpressure::RouteAdmission;
 use crate::protocol::{local_reply, response_failure, response_success};
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
-/// Per-client-connection state the pause leases read (TS
-/// `DaemonSocketClient` bookkeeping): the connection identity the lease
-/// keys embed, the epoch a detach bumps (an in-flight acquire invalidates
-/// instead of recording), and the sessions the client is detaching.
 pub(crate) struct ClientConnectionState {
-  /// Connection-unique id (the TS `connectionIds` entry): one per socket,
-  /// distinct from the protocol client id the client may override.
   connection_id: String,
   pause_epoch: AtomicU64,
   detaching_sessions: std::sync::Mutex<HashSet<String>>,
-  /// The connection's prompt-admission registry (wave b9, TS
-  /// `promptAdmissions` per client): the `prompt`/`prompt_and_wait`
-  /// admissions and their cancellation states.
   pub(crate) prompt_admissions: crate::prompt_admission::PromptAdmissionTable,
 }
 
@@ -54,9 +45,6 @@ impl ClientConnectionState {
       .contains(active_session_id)
   }
 
-  /// The detach mark (TS `detachingInputPauseSessions.add`): a session in
-  /// the set answers every later acquire with the TS detaching error
-  /// until a reattach clears it.
   fn mark_detaching(&self, sessions: impl IntoIterator<Item = String>) {
     let mut detaching = self
       .detaching_sessions
@@ -67,8 +55,6 @@ impl ClientConnectionState {
     }
   }
 
-  /// The reattach clear (TS `detachingSessions?.delete`): a reattached
-  /// session may acquire pauses again.
   fn clear_detaching(&self, sessions: impl IntoIterator<Item = String>) {
     let mut detaching = self
       .detaching_sessions
@@ -86,29 +72,16 @@ impl Default for ClientConnectionState {
   }
 }
 
-/// One recorded lease (TS `SupervisorSessionInputPause`).
 #[derive(Debug, Clone)]
 pub(crate) struct SupervisorPauseEntry {
-  /// The connection that holds the lease (the TS `owner` client object).
   owner_connection_id: String,
   worker_id: String,
-  /// The resolved session the worker pauses (the lease's release
-  /// targets).
   active_session_id: String,
-  /// The selector the client originally sent (a release may address
-  /// either form).
   requested_active_session_id: String,
-  /// The client's raw lease key (the dedupe key).
   lease_key: String,
 }
 
 impl Supervisor {
-  /// `acquire_session_input_pause`: resolve the session, rewrite the
-  /// lease key, forward to the worker, and record the lease. The TS
-  /// outcome ladder: a detaching session answers the TS error, an
-  /// identical lease answers its existing pause id, a worker failure
-  /// passes through, and an epoch change during the round trip
-  /// invalidates the acquisition.
   pub(crate) async fn handle_acquire_session_input_pause(
     self: &Arc<Self>,
     connection: &Arc<ClientConnectionState>,
@@ -149,8 +122,6 @@ impl Supervisor {
     }
     let owner_connection = connection.connection_id().to_string();
     let owner_client = effective_client_id.to_string();
-    // The identical-lease dedupe (TS `existing`): the same connection,
-    // worker, session, and lease key answers the recorded pause id.
     {
       let pauses = self.input_pauses.leases.lock().await;
       for (pause_id, entry) in pauses.iter() {
@@ -225,12 +196,6 @@ impl Supervisor {
     local_reply(&response)
   }
 
-  /// `release_session_input_pause`: the TS outcome ladder - an unknown
-  /// pause id answers the plain success, a lease another connection
-  /// holds answers the ownership error, a lease for another session
-  /// answers the session error, and the owner's release forwards to the
-  /// worker and drops the lease. Concurrent releases coalesce on the
-  /// table lock (the wire outcome matches the TS `releaseTask` share).
   pub(crate) async fn handle_release_session_input_pause(
     self: &Arc<Self>,
     connection: &Arc<ClientConnectionState>,
@@ -269,8 +234,6 @@ impl Supervisor {
         &format!("Session input pause belongs to another session: {pause_id}"),
       );
     }
-    // A worker that left the registry takes its lease with it (the TS
-    // gone-worker cleanup deletes the entry).
     let Some(resident) = self.registry.get(&entry.worker_id).await else {
       pauses.remove(pause_id);
       drop(pauses);
@@ -305,10 +268,6 @@ impl Supervisor {
     local_reply(&response)
   }
 
-  /// The detach bookkeeping around a client `detach` (TS supervisor
-  /// detach arm): mark the detaching sessions, bump the connection epoch,
-  /// then (after the routed detach answered) release the client's leases
-  /// for those sessions.
   pub(crate) fn begin_detach_pause_bookkeeping(
     connection: &Arc<ClientConnectionState>,
     active_session_id: Option<&str>,
@@ -323,10 +282,6 @@ impl Supervisor {
     sessions
   }
 
-  /// Release the leases the detaching client holds for the marked
-  /// sessions (TS `releaseClientSessionInputPauses` with the session
-  /// filter); best-effort - a worker that cannot be reached keeps its
-  /// lease entry for the disconnect cleanup.
   pub(crate) async fn release_client_pauses_for_sessions(
     &self,
     connection: &Arc<ClientConnectionState>,
@@ -372,8 +327,6 @@ impl Supervisor {
     }
   }
 
-  /// The reattach clear (TS reattach arm): reattached sessions may
-  /// acquire pauses again.
   pub(crate) fn clear_detaching_after_reattach(
     connection: &Arc<ClientConnectionState>,
     sessions: &[String],
@@ -381,9 +334,6 @@ impl Supervisor {
     connection.clear_detaching(sessions.iter().cloned());
   }
 
-  /// The disconnect cleanup (TS socket `cleanup`): bump the epoch so
-  /// in-flight acquisitions invalidate, then release every lease the
-  /// connection held (all sessions - the connection is going away).
   pub(crate) async fn release_all_client_pauses(&self, connection: &Arc<ClientConnectionState>) {
     connection.bump_pause_epoch();
     self
@@ -408,7 +358,6 @@ impl Supervisor {
   }
 }
 
-/// The pause-lease table the supervisor owns (pause id -> lease).
 #[derive(Debug, Default)]
 pub(crate) struct SupervisorPauseTable {
   pub(crate) leases: tokio::sync::Mutex<HashMap<String, SupervisorPauseEntry>>,

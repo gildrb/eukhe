@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_report
-#
-# PROOF: the owing tag reads back; a report tag past 4 reads back and is
-# TBad, so the phase is Bad.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

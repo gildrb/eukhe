@@ -9,19 +9,14 @@ use tokio::sync::watch;
 use super::install::Installer;
 use super::{swap, Voice};
 
-/// The hidden argument that prints this build's version and identity as
-/// one JSON line, for the build that restarts into it.
 pub(crate) const BUILD_IDENTITY_FLAG: &str = "--build-identity";
 
-/// What [`BUILD_IDENTITY_FLAG`] prints.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Printed {
   version: String,
   identity: Identity,
 }
 
-/// Prints this build's version and identity (the answer to
-/// [`BUILD_IDENTITY_FLAG`]).
 pub(crate) fn print_build_identity() -> i32 {
   let printed = Printed {
     version: crate::config::version().to_string(),
@@ -36,15 +31,9 @@ pub(crate) fn print_build_identity() -> i32 {
   }
 }
 
-/// The `/restart` seam of one process: the install it may update, and the
-/// update its launch check staged there.
 pub(super) struct InstallRestarter {
-  /// The install of the release installer this user can write; `None`
-  /// for every other install.
   install: Option<Installer>,
-  /// The version staged in `install`, until `/restart` applies it.
   staged: watch::Sender<Option<String>>,
-  /// The staged notice was shown.
   notice_taken: AtomicBool,
 }
 
@@ -57,20 +46,15 @@ impl InstallRestarter {
     }
   }
 
-  /// The launch check staged `version`.
   pub(super) fn stage(&self, version: String) {
     self.staged.send_replace(Some(version));
   }
 
-  /// Points the install's launcher at the staged version, if one is
-  /// staged and still there, and prunes the payloads nothing runs.
   fn apply_staged(&self, install: &Installer) -> Result<(), String> {
     let Some(version) = self.staged.borrow().clone() else {
       return Ok(());
     };
     let Some(payload) = swap::placed_payload(install, &version) else {
-      // Something else removed it (an `eukhe update` meanwhile): the
-      // launcher names what the install runs now.
       tracing::warn!("the staged eukhe {version} is gone; restarting on the installed one");
       self.staged.send_replace(None);
       return Ok(());
@@ -110,7 +94,6 @@ impl Restarter for InstallRestarter {
   }
 }
 
-/// This executable, as it runs now.
 fn this_target() -> Result<Target, String> {
   let exe =
     std::env::current_exe().map_err(|error| format!("cannot find this executable: {error}"))?;
@@ -121,8 +104,6 @@ fn this_target() -> Result<Target, String> {
   })
 }
 
-/// The build `exe` runs, as it reports itself: its identity, or only its
-/// version when it predates [`BUILD_IDENTITY_FLAG`].
 fn target_of(exe: &Path) -> Result<Target, String> {
   let identified = Command::new(exe)
     .arg(BUILD_IDENTITY_FLAG)

@@ -82,12 +82,10 @@ async fn resumes_once_every_awaited_task_is_terminal_and_reads_their_outcomes_in
       TaskOutcomeStatus::Orphaned,
     ]
   );
-  // allSettled never marks siblings.
   assert_eq!(script.log_starting("abort:"), ["abort:aborted"]);
   harness.close(context()).await.unwrap();
 }
 
-/// TS `fails fast when a child ends ${ending}: …` for `ending`.
 async fn fails_fast(ending: Ending, ended: TaskOutcomeStatus) {
   let script = Script::new();
   let Opened { harness, root, .. } = open_memory_nodes(&script).await;
@@ -183,7 +181,6 @@ async fn fails_fast_on_a_held_failure_before_the_failing_child_drains() {
   let found = &script;
   until(|| async move { found.ids("parent").len() == 2 }).await;
   let ids = script.ids("parent");
-  // p1 holds `failed` while its grandchild's abort handler runs; p2 is already aborted.
   assert_eq!(
     outcome_of(&harness, ids[1]).await,
     TaskOutcomeStatus::Aborted
@@ -197,7 +194,6 @@ async fn fails_fast_on_a_held_failure_before_the_failing_child_drains() {
   assert_eq!(status(&harness, parent).await, TaskStatus::Waiting);
   script.open("abort.grandchild");
   until(|| async move { found.logged("resume:parent") }).await;
-  // Only the other tasks in `on` are marked: not the failed one, not the parent, not a child outside `on`.
   let outside = script.id("outside").await;
   assert_eq!(
     outcome_of(&harness, ids[0]).await,
@@ -213,7 +209,6 @@ async fn fails_fast_on_a_held_failure_before_the_failing_child_drains() {
   );
   assert!(!marked(&harness, parent).await);
   assert_eq!(status(&harness, outside).await, TaskStatus::Running);
-  // Finished, the parent holds for the child outside `on`.
   until_status(&harness, parent, TaskStatus::Completing).await;
   script.open("outside");
   assert_eq!(
@@ -257,7 +252,6 @@ async fn waits_with_all_settled_on_tasks_it_does_not_own_including_already_termi
   );
   let parent = script.start(&root, "parent").await;
   until_status(&harness, parent, TaskStatus::Waiting).await;
-  // A task it does not own is not its work: the parent may finish while it lives, but here it waits for it.
   script.open_with("live", Ending::Failed);
   assert_eq!(
     outcome_of(&harness, parent).await,
@@ -270,7 +264,6 @@ async fn waits_with_all_settled_on_tasks_it_does_not_own_including_already_termi
   harness.close(context()).await.unwrap();
 }
 
-/// Which tasks a case of the rejected waits waits on.
 #[derive(Clone, Copy)]
 enum On {
   Itself,
@@ -278,7 +271,6 @@ enum On {
   Foreign(TaskId),
 }
 
-/// `{ status: "faulted", error: { message } }`.
 fn fault(message: String) -> TaskOutcome {
   TaskOutcome::Faulted {
     error: TaskOutcomeError {
@@ -288,7 +280,6 @@ fn fault(message: String) -> TaskOutcome {
   }
 }
 
-/// `{ status: "completed", result: name }` of a default `test.node` end.
 fn completed(name: &str) -> TaskOutcome {
   TaskOutcome::Completed {
     result: JsonValue::from(name),
@@ -333,7 +324,6 @@ async fn rejects_waits_on_itself_its_owner_a_missing_task_and_fail_fast_on_a_tas
     };
     assert_eq!(settle(&harness, id).await, fault(message));
   }
-  // A child waiting on its owner could never resume.
   script.script(
     "child",
     Behavior::default().run(|script, runtime, cx| async move {
@@ -379,11 +369,8 @@ async fn rejects_waits_on_itself_its_owner_a_missing_task_and_fail_fast_on_a_tas
   harness.close(context()).await.unwrap();
 }
 
-/// What a behavior's wait commit returned: `Ok`, or the rejection's message.
 type Committed = Deferred<Result<(), String>>;
 
-/// Commit a wait on `on` with `allSettled`, record what the commit returned
-/// in `committed`, and return it.
 async fn commit_wait(
   runtime: &NodeRuntime,
   on: Vec<TaskId>,
@@ -400,8 +387,6 @@ async fn commit_wait(
   result
 }
 
-/// A behavior whose run, once the gate `name` opens, waits for the task in
-/// slot `target`, then commits a wait on it through [`commit_wait`].
 fn waits_on(name: &'static str, target: &'static str, committed: &Committed) -> Behavior {
   let committed = committed.clone();
   Behavior::default().run(move |script, runtime, cx| {
@@ -431,7 +416,6 @@ async fn rejects_a_wait_on_a_task_that_waits_on_the_waiter() {
   let message = format!("Task {b} cannot wait on {a}: {b} -> {a} -> {b} is a wait cycle");
   assert_eq!(b_waits.wait().await, Err(message.clone()));
   assert_eq!(settle(&harness, b).await, fault(message));
-  // `a` resumes once `b` settled.
   assert_eq!(settle(&harness, a).await, completed("a"));
   harness.close(context()).await.unwrap();
 }
@@ -442,8 +426,6 @@ async fn rejects_a_wait_that_closes_a_cycle_through_an_owner_holding_its_outcome
   let Opened { harness, root, .. } = open_memory_nodes(&script).await;
   let (child_waits, owner_ends, x_waits): (Committed, Committed, Committed) =
     (deferred(), deferred(), deferred());
-  // `owner` spawns a child that waits on `x`, then ends and holds
-  // `completing` while the child lives.
   let ended = owner_ends.clone();
   script.script(
     "owner",
@@ -488,13 +470,11 @@ async fn rejects_a_wait_that_closes_a_cycle_through_an_owner_holding_its_outcome
       outcome: completed("owner")
     }
   );
-  // `x` waiting on the owner would wait on itself: x -> owner -> child -> x.
   script.open("x");
   let message =
     format!("Task {x} cannot wait on {owner}: {x} -> {owner} -> {child} -> {x} is a wait cycle");
   assert_eq!(x_waits.wait().await, Err(message.clone()));
   assert_eq!(settle(&harness, x).await, fault(message));
-  // The child resumes once `x` settled, which frees its owner.
   assert_eq!(settle(&harness, child).await, completed("child"));
   assert_eq!(settle(&harness, owner).await, completed("owner"));
   harness.close(context()).await.unwrap();
@@ -505,8 +485,6 @@ async fn lets_a_background_task_wait_on_the_owner_of_its_conversation() {
   let script = Script::new();
   let Opened { harness, root, .. } = open_memory_nodes(&script).await;
   let watcher_waits: Committed = deferred();
-  // `owner` starts a background `watcher` in a conversation it owns, and
-  // ends once its gate opens; the watcher does not hold it.
   script.script(
     "owner",
     Behavior::default()

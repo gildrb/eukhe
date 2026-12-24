@@ -1,11 +1,5 @@
-# eukhe: lemmas the proofs of area arg_repair share: logic, and String.eq
-# is equality (copied from proof/autoresearch/base/step.bend, prefix ab.)
-
 import Base
 import ../base/logic/logic.bend as Logic
-
-# Logic
-# -----
 
 def ab.MB(m: Maybe<&2, String>, g: Type) -> Type:
   match m:
@@ -14,7 +8,6 @@ def ab.MB(m: Maybe<&2, String>, g: Type) -> Type:
     case Some{t}:
       Unit
 
-# a text is no nothing
 def ab.some_none(-A: Type, -t: String, e: {Some{t} == None{} : Maybe<&2, String>}) -> A:
   %e : ab.MB(_, A)
   Unit{}
@@ -41,7 +34,6 @@ def ab.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       Logic.absurd({b == True{} : Bool}, e)
 
-# a or b, with b raised to c
 def ab.or_mono(a: Bool, -b: Bool, -c: Bool, f: {b == True{} : Bool} -> {c == True{} : Bool}, e: {Bool.or(a, b) == True{} : Bool}) -> {Bool.or(a, c) == True{} : Bool}:
   match a:
     case True{}:
@@ -55,9 +47,6 @@ def ab.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == Tru
       {==}
     case False{}:
       e
-
-# Numbers
-# -------
 
 def ab.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -89,9 +78,6 @@ def ab.nat_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b 
     case 1n+p 1n+q:
       %ab.nat_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
-
-# Strings
-# -------
 
 def ab.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
   Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
@@ -165,7 +151,6 @@ def ab.str_cons(+x: U32, +y: U32, +t1: String, -t2: String, r: {t1 == t2 : Strin
   %ab.u32_eq(x, y)(q) : {SCon{Chr{x}, t1} == SCon{Chr{_}, t1} : String} & {EQ{} == EQ{} : Cmp}
   ({==}, {==})
 
-# two strings the order calls equal (from EQ so far) are equal
 def ab.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a, b, c)) == True{} : Bool}) -> {a == b : String} & {c == EQ{} : Cmp}:
   match a b:
     case SNil{} SNil{}:
@@ -201,7 +186,6 @@ def ab.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a
         case GT{}:
           Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
-# String.eq is equality
 def ab.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   ab.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, ab.str_sound(a, b, EQ{}, e))
 

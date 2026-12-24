@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW env_keeps_listed
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
 import ./base.bend as LA
 
-# a kept name that is no provider name passes
 def pce.kept(x: Bool, l: Bool, r: Bool, kl: {l == True{} : Bool}, kr: {r == False{} : Bool}) -> {Bool.or(x, Bool.and(l, Bool.not(r))) == True{} : Bool}:
   match x:
     case True{}:

@@ -5,10 +5,6 @@ use super::{
 use crate::harness::tests::support::context;
 use crate::types::{SubmissionStatus, TaskOutcome};
 
-/// After an idle compaction the next turn writes the baseline system entry
-/// under the new head. The continuation appends it first, so its messages
-/// are the next turn's request up to the turn's input, and its options are
-/// the turn's: the provider sees one prefix.
 #[tokio::test]
 async fn a_continuation_after_a_compaction_is_the_next_turns_prefix() {
   let chat = open(OpenOptions::default()).await;
@@ -53,7 +49,6 @@ async fn a_continuation_after_a_compaction_is_the_next_turns_prefix() {
       continuation.options.stream.cache_retention,
     )
   );
-  // The turn found the baseline the continuation wrote and wrote none.
   let kinds = kinds(&chat.root).await;
   let after_marker = kinds
     .iter()

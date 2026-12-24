@@ -55,14 +55,11 @@ fn checked_skill(
     .file_name()
     .map_or_default(|name| name.to_string_lossy());
   let text = |key: &str| frontmatter.get(key).and_then(serde_json::Value::as_str);
-  // The name (TS `frontmatter.name || parentDirName`), whether the skill
-  // loads and its messages are the compiled core's.
   let check = check_skill(text("name"), &parent, text("description"))
     .map_err(|error| format!("skill file not checked: {error}"))?;
   Ok((frontmatter, check))
 }
 
-/// Load a single skill file (SKILL.md or root .md).
 pub(crate) fn load_skill_from_file(
   file_path: &Path,
   source: &str,
@@ -117,8 +114,6 @@ pub(crate) fn load_skill_from_file(
   (Some(skill), diagnostics)
 }
 
-/// Where the discovery recursion keeps shared ignore rules: the builder
-/// holds every rule found so far, the matcher is its last good build.
 struct DiscoveryState {
   root: PathBuf,
   builder: GitignoreBuilder,
@@ -126,10 +121,6 @@ struct DiscoveryState {
 }
 
 impl DiscoveryState {
-  /// Add the rules of the ignore files in `dir`. A missing file adds
-  /// nothing. An unreadable file, a rule that is not a glob, and rules
-  /// that do not build into a matcher are reported in `diagnostics`; the
-  /// other rules still apply.
   fn add_ignore_rules(&mut self, dir: &Path, diagnostics: &mut Vec<ResourceDiagnostic>) {
     let mut prefix = relative_to(dir, &self.root);
     if !prefix.is_empty() {
@@ -198,10 +189,6 @@ pub struct LoadSkillsFromDirResult {
   pub diagnostics: Vec<ResourceDiagnostic>,
 }
 
-/// Discovery rules:
-/// - a directory containing SKILL.md is a skill root; no further recursion
-/// - otherwise direct .md children of the root count as skills
-/// - recurse into subdirectories looking for SKILL.md
 #[must_use]
 pub fn load_skills_from_dir(dir: &Path, source: &str) -> LoadSkillsFromDirResult {
   let state = DiscoveryState {
@@ -212,8 +199,6 @@ pub fn load_skills_from_dir(dir: &Path, source: &str) -> LoadSkillsFromDirResult
   load_skills_from_dir_internal(dir, source, true, state).0
 }
 
-/// The path of `path` under the discovery root, with `/` separators (the
-/// form the ignore rules match).
 fn relative_to(path: &Path, root: &Path) -> String {
   path
     .strip_prefix(root)
@@ -246,7 +231,6 @@ fn load_skills_from_dir_internal(
       return (result, state);
     }
   };
-  // Each entry: its name, its path, and its metadata (links followed).
   let mut children = Vec::new();
   for entry in entries {
     match entry {
@@ -265,8 +249,6 @@ fn load_skills_from_dir_internal(
       )),
     }
   }
-  // SKILL.md in this directory: stop after loading it. Even an ignored
-  // marker, a dangling link or a directory named SKILL.md stops descent.
   let marker = children.iter().find(|(name, ..)| name == "SKILL.md");
   let selected = marker.map_or(children.as_slice(), std::slice::from_ref);
   for (name, path, metadata) in selected {
@@ -292,8 +274,6 @@ fn load_skills_from_dir_internal(
       }
     };
     if is_dir {
-      // Recurse: children inherit this dir's ignore rules; sibling
-      // directories see rules children discovered too (TS shares one ig).
       let (sub, returned) = load_skills_from_dir_internal(path, source, false, state);
       state = returned;
       result.skills.extend(sub.skills);
@@ -316,10 +296,6 @@ mod tests {
   use super::super::frontmatter::parse_frontmatter;
   use super::*;
 
-  /// Every skill file or ignore rule that fails is a diagnostic with its
-  /// path and the error text. Before, the unreadable ignore file, the bad rule,
-  /// the invalid frontmatter, and the dangling link were dropped without
-  /// a word.
   #[cfg(unix)]
   #[test]
   fn reports_each_skill_file_and_ignore_rule_that_fails() {

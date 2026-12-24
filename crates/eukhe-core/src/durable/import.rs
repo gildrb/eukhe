@@ -24,28 +24,17 @@ use futures::FutureExt;
 use self::plan::{plan_import, ImportPlan, PlannedHead};
 use super::staging::{lock_staging, publish, staging_dir, PublishError, StagingKind};
 
-/// What [`import_legacy_session`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportReport {
-  /// The legacy header's session id.
   pub session_id: String,
-  /// The legacy header's cwd, now the root agent's `cwd`.
   pub cwd: String,
-  /// The latest `model_change` on the branch.
   pub model: Option<ModelRef>,
-  /// The latest `thinking_level_change` on the branch.
   pub thinking_level: Option<ModelThinkingLevel>,
-  /// The legacy entry id the imported branch ends at.
   pub leaf_id: Option<String>,
-  /// Durable entries appended to the root conversation.
   pub entries: usize,
-  /// Branch rows with no durable counterpart (labels, session info and
-  /// state, git state, service tiers, child-usage rows, unknown rows).
   pub skipped_rows: usize,
 }
 
-/// Why an import failed. Nothing is left at `storage_dir` then, unless only
-/// the final sync of its parent directory failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
   #[error("{action} {}: {source}", path.display())]
@@ -77,15 +66,7 @@ pub enum ImportError {
   Session(#[from] SessionError),
 }
 
-/// Import the active branch of the legacy session file `legacy` into a new
-/// durable JSONL storage at `storage_dir` (see the module docs).
-///
 /// # Errors
-///
-/// `storage_dir` exists; the legacy file cannot be read, has no header, or
-/// holds rows that do not convert; or writing the storage fails. On error
-/// nothing is left at `storage_dir`, unless only the final sync of its
-/// parent directory failed (the storage is complete then).
 pub async fn import_legacy_session(
   legacy: &Path,
   storage_dir: &Path,
@@ -145,7 +126,6 @@ pub async fn import_legacy_session(
     Err(error) => Err(error),
   };
   if let Err(error) = written {
-    // A failed final sync already moved the staging directory into place.
     super::staging::remove_failed_staging(&staging, "session import").await;
     return Err(error);
   }
@@ -160,11 +140,6 @@ fn io<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -
   }
 }
 
-/// The legacy file as text. A crash mid-append can leave an unterminated
-/// last line cut inside a multi-byte character; that torn tail is an
-/// uncommitted row (the parser skips it as malformed JSON anyway), so it
-/// is dropped instead of failing the whole import. Invalid UTF-8 inside a
-/// complete line is still an error.
 fn legacy_text(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
   let error = match std::str::from_utf8(bytes) {
     Ok(text) => return Ok(text),
@@ -192,8 +167,6 @@ fn report(plan: &ImportPlan) -> ImportReport {
   }
 }
 
-/// Create the storage in `directory`: the root conversation, its agent, and
-/// every planned entry in the creating commit.
 async fn write_storage(
   directory: &Path,
   plan: ImportPlan,
@@ -232,15 +205,12 @@ async fn write_storage(
       cx,
     )
     .await;
-  // Close even when the commit failed; the commit error wins.
   let closed = harness.close(&without_abort_signal(cx)).await;
   created?;
   closed?;
   Ok(())
 }
 
-/// The Harness options of the import: nothing runs, so no models and only
-/// the built-in tasks.
 fn harness_options() -> HarnessOptions {
   HarnessOptions::new(
     create_models(CreateModelsOptions::default()),
@@ -248,10 +218,6 @@ fn harness_options() -> HarnessOptions {
   )
 }
 
-/// Append every planned entry.
-/// Each imported assistant answer adds its usage to `pi.usage`, as the
-/// commit that recorded a live response does: the session's spend
-/// survives the import.
 async fn append_plan(
   tx: Tx,
   conversation_id: ConversationId,

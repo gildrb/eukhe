@@ -9,9 +9,6 @@ use super::oauth::{mcp_login, McpLoginUi, McpOAuthConfig};
 use super::oauth_http::OAuthHttp;
 use super::McpManager;
 
-/// One server's login execution: the resolved OAuth config plus the auth
-/// store to persist into. Detached from the manager on purpose — the flow
-/// awaits UI input, so no manager lock may be held across it.
 pub struct McpLoginContext {
   server: String,
   config: McpOAuthConfig,
@@ -19,13 +16,7 @@ pub struct McpLoginContext {
 }
 
 impl McpLoginContext {
-  /// Run the flow and persist the credential under `mcp:<server>`.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the OAuth login flow fails, when the auth
-  /// storage failed to load beforehand, or when saving the credential
-  /// fails.
   pub async fn run(self, ui: &dyn McpLoginUi, http: &dyn OAuthHttp) -> Result<AuthCredential> {
     let provider_id = super::catalog_views::mcp_credential_key(&self.server);
     let credential = mcp_login(http, &self.config, ui).await?;
@@ -38,8 +29,6 @@ impl McpLoginContext {
 }
 
 impl McpManager {
-  /// The server's OAuth config when the integration exists and uses
-  /// OAuth (builtin catalog entries and `--oauth` user servers).
   pub fn oauth_config(&self, server: &str) -> Option<McpOAuthConfig> {
     let integration = self.integrations().get(server)?;
     if !integration.uses_oauth {
@@ -55,14 +44,7 @@ impl McpManager {
     })
   }
 
-  /// The execution context for one login: resolve the config, detach the
-  /// auth store handle. Unknown and non-OAuth servers error with the TS
-  /// wording (the kernel surfaces it to the model).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the server is not a known MCP integration or
-  /// does not use OAuth.
   pub fn login_context(&self, server: &str) -> Result<McpLoginContext> {
     let Some(config) = self.oauth_config(server) else {
       return Err(anyhow!("Unknown MCP integration: {server}"));
@@ -75,9 +57,6 @@ impl McpManager {
   }
 }
 
-/// The OAuth refresh implementation for `mcp:<server>` credentials: the
-/// `AuthStorage` expiry path asks the stored endpoint for a fresh token,
-/// honoring every binding the login established.
 pub struct McpOAuth {
   http: Arc<dyn OAuthHttp>,
 }
@@ -96,15 +75,12 @@ impl McpOAuth {
     }
   }
 
-  /// A fixed transport (tests and embedded hosts).
   pub fn with_http(http: Arc<dyn OAuthHttp>) -> Self {
     McpOAuth { http }
   }
 }
 
 impl McpOAuth {
-  /// Refresh one provider's credential off the async runtime (the
-  /// `AuthStorage` seam is synchronous by contract).
   fn refresh_blocking(
     &self,
     provider_id: &str,
@@ -181,7 +157,6 @@ mod tests {
   use std::collections::HashMap;
   use std::sync::Mutex;
 
-  /// A scripted transport (url -> response); unknown urls fail.
   struct ScriptedHttp(HashMap<String, OAuthHttpResponse>);
 
   impl ScriptedHttp {
@@ -219,7 +194,6 @@ mod tests {
     }
   }
 
-  /// A UI that pastes the redirect URL derived from the authorization URL.
   struct PasteUi {
     auth_url: Arc<std::sync::Mutex<String>>,
   }
@@ -287,8 +261,6 @@ mod tests {
     }
   }
 
-  /// The fixture server's discovery/registration/token responses (a
-  /// plain origin-level authorization server).
   fn fixture_http() -> ScriptedHttp {
     ScriptedHttp::new(vec![
       ("https://fixture.example/mcp", 404, ""),
@@ -315,8 +287,6 @@ mod tests {
     ])
   }
 
-  /// The user's `/mcp login` of `server` (the CLI's `TerminalMcpAuth`
-  /// flow): the manager's login context, run against `ui` and `http`.
   async fn login(
     manager: &Arc<Mutex<McpManager>>,
     server: &str,
@@ -327,8 +297,6 @@ mod tests {
     context.run(ui, http).await
   }
 
-  /// `/mcp login` -> persisted endpoint-bound credentials -> `is_authed`
-  /// -> the server unlocks in the prompt gating.
   #[tokio::test]
   async fn a_login_persists_creds_and_unlocks_gating() {
     let _ports = super::super::oauth_callback::CALLBACK_PORT_LOCK
@@ -353,7 +321,6 @@ mod tests {
     .unwrap();
     assert!(!before.contains(&"fixture".to_string()));
 
-    // The UI paste surface, as the user's `/mcp login` runs it.
     let ui = PasteUi {
       auth_url: Arc::new(std::sync::Mutex::new(String::new())),
     };
@@ -361,8 +328,6 @@ mod tests {
       .await
       .unwrap();
 
-    // The credential persisted to auth.json (the kernel reads the same
-    // file), endpoint-bound like the TS shape.
     let auth: serde_json::Value =
       serde_json::from_str(&std::fs::read_to_string(agent.path().join("auth.json")).unwrap())
         .unwrap();
@@ -376,7 +341,6 @@ mod tests {
     assert!(credential.get("resource").is_none());
     assert!(credential["expires"].as_i64().unwrap() > 0);
 
-    // Gating flips: the server enables through the generic API.
     let gating_manager = Arc::clone(&manager);
     let after = tokio::task::spawn_blocking(move || {
       let manager = gating_manager.lock().unwrap();
@@ -396,8 +360,6 @@ mod tests {
     assert!(after.1.uses_oauth);
   }
 
-  /// The builtin linear integration: `/mcp login` removes its skill
-  /// override; notion stays disabled.
   #[tokio::test]
   async fn a_login_unlocks_builtin_skill_gating() {
     let _ports = super::super::oauth_callback::CALLBACK_PORT_LOCK
@@ -449,7 +411,6 @@ mod tests {
       auth_url: Arc::new(std::sync::Mutex::new(String::new())),
     };
     login(&manager, "linear", &ui, http.as_ref()).await.unwrap();
-    // Only notion stays gated.
     let gating_manager = Arc::clone(&manager);
     let after = tokio::task::spawn_blocking(move || {
       gating_manager
@@ -462,7 +423,6 @@ mod tests {
     assert_eq!(after, vec!["-notion/SKILL.md".to_string()]);
   }
 
-  /// Unknown servers and non-OAuth servers error with the TS wording.
   #[tokio::test]
   async fn a_login_rejects_unknown_servers() {
     let agent = tempfile::tempdir().unwrap();
@@ -478,9 +438,6 @@ mod tests {
     assert_eq!(error, "Unknown MCP integration: nope");
   }
 
-  /// Expired credentials refresh through the `AuthStorage` seam: the
-  /// stored endpoint answers a `refresh_token` grant, and the new
-  /// credential keeps every binding.
   #[tokio::test]
   async fn mcp_oauth_refreshes_expired_credentials() {
     let agent = tempfile::tempdir().unwrap();
@@ -493,7 +450,6 @@ mod tests {
         AuthCredential::Oauth {
           access: "stale".to_string(),
           refresh: Some("fixture-refresh".to_string()),
-          // Expired: resolution must refresh.
           expires: 1,
           account_id: None,
           endpoint: Some("https://fixture.example/mcp".to_string()),
@@ -509,20 +465,13 @@ mod tests {
     assert_eq!(api_key.as_deref(), Some("fixture-access"));
     let api_key = api_key.unwrap();
     assert_eq!(api_key, "fixture-access");
-    // The refreshed credential persists and keeps the prior refresh
-    // token (the fixture token response omits one).
     let stored = auth.get_all().get("mcp:fixture").cloned().unwrap();
     assert_eq!(stored["access"], "fixture-access");
     assert_eq!(stored["refresh"], "fixture-refresh");
     assert_eq!(stored["endpoint"], "https://fixture.example/mcp");
-    // A later resolution serves the fresh token without network.
     assert_eq!(auth.get_api_key("mcp:fixture").unwrap(), "fixture-access");
   }
 
-  /// A credential written by another process (the interactive client's
-  /// `/mcp login` shares only the file) is visible to the worker's
-  /// `mcp.refresh`: the handler re-reads the store instead of serving
-  /// the manager's pre-login snapshot.
   #[tokio::test]
   async fn refresh_sees_credentials_written_by_another_process() {
     let agent = tempfile::tempdir().unwrap();
@@ -540,8 +489,6 @@ mod tests {
     .to_string();
     assert_eq!(error, "Could not refresh credentials for fixture");
 
-    // The external write (a second store instance over the same
-    // file): a fresh, endpoint-bound credential.
     let mut external = AuthStorage::create(agent.path());
     external
       .set(
@@ -569,7 +516,6 @@ mod tests {
     .unwrap();
   }
 
-  /// mcp.refresh refuses ACP-admitted servers with the TS wording.
   #[tokio::test]
   async fn mcp_refresh_rejects_acp_servers() {
     let agent = tempfile::tempdir().unwrap();

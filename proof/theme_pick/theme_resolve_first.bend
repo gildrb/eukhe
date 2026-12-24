@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW theme_resolve_first
-
 import Base
 import ../../bend/theme/name.bend as TName
 import ../../laws/theme_pick.bend as ThemePick
 import ../theme/base.bend as LA
 
-# a scan whose candidates before c do not resolve n finds c
 def pt.find_first(+pre: List<&2, TName.Cand>, +nm: String, +id: U32, +post: List<&2, TName.Cand>, +n: String, +miss: {TName.hit(pre, n) == False{} : Bool}, same: {String.eq(nm, n) == True{} : Bool})
   -> {TName.find(List.append(&2, TName.Cand, pre, TName.Cand{nm, True{}, id} <> post), n) == TName.Res{id, False{}} : TName.Res}:
   match pre:

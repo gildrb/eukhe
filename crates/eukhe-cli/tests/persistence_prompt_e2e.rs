@@ -2,8 +2,6 @@
 mod eukhe;
 use eukhe::eukhe_command;
 
-/// Lines the prompt used to carry that tell the model to end its turn while
-/// a job, command, or run is still going.
 const STOP_ORDERS: &[&str] = &[
   "otherwise they end the turn",
   "await commands before ending the turn",

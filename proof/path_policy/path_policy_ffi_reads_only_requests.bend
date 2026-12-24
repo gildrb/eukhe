@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_reads_only_requests
-#
-# PROOF: what each list decoder reads is the spelling of a list that fits
-# (ro.nl: wire_list_exact, wire_nats_spells, the item loop's fits), each
-# Fl.unflat that reads paths reads the spec's flattening of them
-# (ro.unflat_inv), each rule read is the spec's spelling of it
-# (ro.rules_inv); the entry's stages carry the input spelled up to their
-# field (`pre`), so an answer that is no error comes from a request read
-# whole, nothing left, and is the spelled reply (LA.pp.reply_spec).
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp
@@ -23,14 +13,9 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_nats_spells.bend as PWireNatsSpells
 import ./base.bend as LA
 
-# s spelled up to a field a is s spelled up to its spelling b
 def ro.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# A list of Nats read
-# -------------------
-
-# the item loop (m + 1 items): its items fit, and there are m + 1
 def ro.LF(d: Wr.Dec<List<&2, Nat>>, m: Nat) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -57,7 +42,6 @@ def ro.lf_go(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur : W
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# a list read fits
 def ro.F(d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -88,7 +72,6 @@ def ro.f_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>})
     case Wr.Bad{}:
       Unit{}
 
-# what a list decoder reads is the spelling of a list that fits, then its rest
 def ro.NL(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -106,10 +89,6 @@ def ro.nl_at(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {Wr.get_list(~Nat, ~Wr.ge
 def ro.nl(+s: String) -> ro.NL(s, FPp.get_ns(s)):
   ro.nl_at(s, FPp.get_ns(s), {==}, ro.f_top(s, Wr.get_nat(s), {==}))
 
-# Paths and rules read
-# --------------------
-
-# what a fold of ns says: the lists of its state flatten to ns
 def ro.FI(ns: List<&2, Nat>, m: Maybe<&2, Fl.St>) -> Type:
   match m:
     case None{}:
@@ -143,7 +122,6 @@ def ro.fold_inv(ns: List<&2, Nat>) -> ro.FI(ns, Fl.fold(ns)):
     case n <> +rest:
       ro.fold_step(rest, Fl.fold(rest), ro.fold_inv(rest), n)
 
-# the paths Fl.unflat reads flatten to its input
 def ro.UI(ns: List<&2, Nat>, m: Maybe<&2, List<&2, List<&2, Nat>>>) -> Type:
   match m:
     case None{}:
@@ -161,7 +139,6 @@ def ro.unflat_fin(-ns: List<&2, Nat>, m: Maybe<&2, Fl.St>, h: ro.FI(ns, m)) -> r
 def ro.unflat_inv(+ns: List<&2, Nat>) -> ro.UI(ns, Fl.unflat(ns)):
   ro.unflat_fin(ns, Fl.fold(ns), ro.fold_inv(ns))
 
-# a rule read is the spec's spelling of it
 def ro.R1(xs: List<&2, Nat>, m: Maybe<&2, Pp.Rule>) -> Type:
   match m:
     case None{}:
@@ -199,7 +176,6 @@ def ro.rule_inv(xs: List<&2, Nat>) -> ro.R1(xs, FPp.rule.of(xs)):
                 case 1n+c:
                   Unit{}
 
-# rules read are the spec's spelling of them
 def ro.RO(xss: List<&2, List<&2, Nat>>, m: Maybe<&2, List<&2, Pp.Rule>>) -> Type:
   match m:
     case None{}:
@@ -231,7 +207,6 @@ def ro.rules_inv(xss: List<&2, List<&2, Nat>>) -> ro.RO(xss, FPp.rules.of(xss)):
     case +x <> +rest:
       ro.cons(x, rest, FPp.rule.of(x), ro.rule_inv(x), FPp.rules.of(rest), ro.rules_inv(rest))
 
-# the rules Rust's list reads flatten to its input
 def ro.RI(b: List<&2, Nat>, m: Maybe<&2, List<&2, Pp.Rule>>) -> Type:
   match m:
     case None{}:
@@ -253,21 +228,15 @@ def ro.rules_at(-b: List<&2, Nat>, m: Maybe<&2, List<&2, List<&2, Nat>>>, hu: ro
     case Some{+xss}:
       ro.rules_at2(b, xss, hu, FPp.rules.of(xss), ro.rules_inv(xss))
 
-# The entry's stages
-# ------------------
-
 def ro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FPp.Req, q => {(s, (PathPolicy.pp_req_fits(q), a)) == (PathPolicy.pp_spell_req(q, ""), (True{}, PathPolicy.pp_spell_answer(q))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def ro.top_eq(+s: String, +q: FPp.Req, +a: String, e: {s == PathPolicy.pp_spell_req(q, "") : String}, f: {PathPolicy.pp_req_fits(q) == True{} : Bool}, ea: {a == PathPolicy.pp_spell_answer(q) : String}) -> {(s, (PathPolicy.pp_req_fits(q), a)) == (PathPolicy.pp_spell_req(q, ""), (True{}, PathPolicy.pp_spell_answer(q))) : String & (Bool & String)}:
   %Equal.sym(String, s, PathPolicy.pp_spell_req(q, ""), e) : {(_, (PathPolicy.pp_req_fits(q), a)) == (PathPolicy.pp_spell_req(q, ""), (True{}, PathPolicy.pp_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(Bool, PathPolicy.pp_req_fits(q), True{}, f) : {(PathPolicy.pp_spell_req(q, ""), (_, a)) == (PathPolicy.pp_spell_req(q, ""), (True{}, PathPolicy.pp_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(String, a, PathPolicy.pp_spell_answer(q), ea) : {(PathPolicy.pp_spell_req(q, ""), (True{}, _)) == (PathPolicy.pp_spell_req(q, ""), (True{}, PathPolicy.pp_spell_answer(q))) : String & (Bool & String)}
   {==}
 
-# the last stage: nothing left answers the request, anything left is the
-# error form
 def ro.fin(+s: String, +ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, +l: Bool, s5: String, pre: {s == PathPolicy.pp_spell_req(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}, s5) : String}, f: {PathPolicy.pp_req_fits(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FPp.reply(Wr.end(s5), FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}})) == False{} : Bool}) -> ro.G(s, FPp.reply(Wr.end(s5), FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}})):
   match s5:
     case SNil{}:
@@ -275,26 +244,21 @@ def ro.fin(+s: String, +ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se
     case SCon{x, y}:
       LAWireSpell.ws_absurd(ro.G(s, Wr.err("path_policy: input left over")), ok)
 
-# the input spelled with the lists read is the spec's spelling of the paths
 def ro.pre(-s: String, -a: List<&2, Nat>, -b: List<&2, Nat>, -c: List<&2, Nat>, -at: List<&2, Nat>, -l: Bool, -s5: String, -ro: List<&2, List<&2, Nat>>, -ru: List<&2, Pp.Rule>, -se: List<&2, List<&2, Nat>>, pre: {s == LawsBase.wire_spell_nats(a, LawsBase.wire_spell_nats(b, LawsBase.wire_spell_nats(c, LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}, ua: {a == PathPolicy.pp_flat(ro) : List<&2, Nat>}, ub: {b == PathPolicy.pp_flat(PathPolicy.pp_rules(ru)) : List<&2, Nat>}, uc: {c == PathPolicy.pp_flat(se) : List<&2, Nat>}) -> {s == PathPolicy.pp_spell_req(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}, s5) : String}:
   %ua : {s == LawsBase.wire_spell_nats(_, LawsBase.wire_spell_nats(PathPolicy.pp_flat(PathPolicy.pp_rules(ru)), LawsBase.wire_spell_nats(PathPolicy.pp_flat(se), LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}
   %ub : {s == LawsBase.wire_spell_nats(a, LawsBase.wire_spell_nats(_, LawsBase.wire_spell_nats(PathPolicy.pp_flat(se), LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}
   %uc : {s == LawsBase.wire_spell_nats(a, LawsBase.wire_spell_nats(b, LawsBase.wire_spell_nats(_, LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}
   pre
 
-# and the lists' fits are the request's
 def ro.fits(-a: List<&2, Nat>, -b: List<&2, Nat>, -c: List<&2, Nat>, -at: List<&2, Nat>, -l: Bool, -ro: List<&2, List<&2, Nat>>, -ru: List<&2, Pp.Rule>, -se: List<&2, List<&2, Nat>>, fa: {PathPolicy.pp_nats_fit(a) == True{} : Bool}, fb: {PathPolicy.pp_nats_fit(b) == True{} : Bool}, fc: {PathPolicy.pp_nats_fit(c) == True{} : Bool}, fat: {PathPolicy.pp_nats_fit(at) == True{} : Bool}, ua: {a == PathPolicy.pp_flat(ro) : List<&2, Nat>}, ub: {b == PathPolicy.pp_flat(PathPolicy.pp_rules(ru)) : List<&2, Nat>}, uc: {c == PathPolicy.pp_flat(se) : List<&2, Nat>}) -> {PathPolicy.pp_req_fits(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}) == True{} : Bool}:
   %ua : {Bool.and(Bool.and(Bool.and(PathPolicy.pp_nats_fit(_), PathPolicy.pp_nats_fit(PathPolicy.pp_flat(PathPolicy.pp_rules(ru)))), PathPolicy.pp_nats_fit(PathPolicy.pp_flat(se))), PathPolicy.pp_nats_fit(at)) == True{} : Bool}
   %ub : {Bool.and(Bool.and(Bool.and(PathPolicy.pp_nats_fit(a), PathPolicy.pp_nats_fit(_)), PathPolicy.pp_nats_fit(PathPolicy.pp_flat(se))), PathPolicy.pp_nats_fit(at)) == True{} : Bool}
   %uc : {Bool.and(Bool.and(Bool.and(PathPolicy.pp_nats_fit(a), PathPolicy.pp_nats_fit(b)), PathPolicy.pp_nats_fit(_)), PathPolicy.pp_nats_fit(at)) == True{} : Bool}
   LAWireSpell.ws_and_tt(Bool.and(Bool.and(PathPolicy.pp_nats_fit(a), PathPolicy.pp_nats_fit(b)), PathPolicy.pp_nats_fit(c)), PathPolicy.pp_nats_fit(at), LAWireSpell.ws_and_tt(Bool.and(PathPolicy.pp_nats_fit(a), PathPolicy.pp_nats_fit(b)), PathPolicy.pp_nats_fit(c), LAWireSpell.ws_and_tt(PathPolicy.pp_nats_fit(a), PathPolicy.pp_nats_fit(b), fa, fb), fc), fat)
 
-# the read request spelled and fitting (each equation used twice), then
-# the last stage
 def ro.done(+s: String, -a: List<&2, Nat>, -b: List<&2, Nat>, -c: List<&2, Nat>, +at: List<&2, Nat>, +l: Bool, +s5: String, +ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, pre: {s == LawsBase.wire_spell_nats(a, LawsBase.wire_spell_nats(b, LawsBase.wire_spell_nats(c, LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}, fa: {PathPolicy.pp_nats_fit(a) == True{} : Bool}, fb: {PathPolicy.pp_nats_fit(b) == True{} : Bool}, fc: {PathPolicy.pp_nats_fit(c) == True{} : Bool}, fat: {PathPolicy.pp_nats_fit(at) == True{} : Bool}, +ua: {a == PathPolicy.pp_flat(ro) : List<&2, Nat>}, +ub: {b == PathPolicy.pp_flat(PathPolicy.pp_rules(ru)) : List<&2, Nat>}, +uc: {c == PathPolicy.pp_flat(se) : List<&2, Nat>}, ok: {LawsBase.wire_opens_err(FPp.reply(Wr.end(s5), FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}})) == False{} : Bool}) -> ro.G(s, FPp.reply(Wr.end(s5), FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}})):
   ro.fin(s, ro, ru, se, at, l, s5, ro.pre(s, a, b, c, at, l, s5, ro, ru, se, pre, ua, ub, uc), ro.fits(a, b, c, at, l, ro, ru, se, fa, fb, fc, fat, ua, ub, uc), ok)
 
-# the paths and rules: each list a path list (unflat), the rules rules
 def ro.build(+s: String, +a: List<&2, Nat>, +b: List<&2, Nat>, +c: List<&2, Nat>, +at: List<&2, Nat>, +l: Bool, +s5: String, pre: {s == LawsBase.wire_spell_nats(a, LawsBase.wire_spell_nats(b, LawsBase.wire_spell_nats(c, LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}, fa: {PathPolicy.pp_nats_fit(a) == True{} : Bool}, fb: {PathPolicy.pp_nats_fit(b) == True{} : Bool}, fc: {PathPolicy.pp_nats_fit(c) == True{} : Bool}, fat: {PathPolicy.pp_nats_fit(at) == True{} : Bool}, mro: Maybe<&2, List<&2, List<&2, Nat>>>, uro: ro.UI(a, mro), mru: Maybe<&2, List<&2, Pp.Rule>>, uru: ro.RI(b, mru), mse: Maybe<&2, List<&2, List<&2, Nat>>>, use: ro.UI(c, mse), ok: {LawsBase.wire_opens_err(FPp.answer(FPp.get_req.build(mro, mru, mse, at, l, s5))) == False{} : Bool}) -> ro.G(s, FPp.answer(FPp.get_req.build(mro, mru, mse, at, l, s5))):
   match mro:
     case None{}:

@@ -12,14 +12,11 @@ use super::stack::RefScope;
 
 type CheckResult = Result<bool, JsError>;
 
-/// Runs `check` on a keyword's value when the keyword is present; `true` when
-/// the keyword is present and its check fails.
 fn keyword_failed<T>(keyword: Option<T>, check: impl FnOnce(T) -> CheckResult) -> CheckResult {
   keyword.map_or(Ok(false), |keyword| check(keyword).map(|passed| !passed))
 }
 
 impl<'s> Engine<'_, 's> {
-  /// `CheckSchema(stack, context, schema, value)`.
   pub(crate) fn check_schema(
     &mut self,
     cx: &mut CheckContext,
@@ -58,8 +55,6 @@ impl<'s> Engine<'_, 's> {
     if type_mismatch(schema, value).is_some() {
       return Ok(false);
     }
-    // The value's own keywords: one dispatch on its type. A non-finite
-    // number carries none of the number keywords.
     let passed = match value {
       JsValue::Object(object) => self.check_object(cx, schema, value, object),
       JsValue::Array(items) => self.check_array(cx, schema, items),
@@ -120,7 +115,6 @@ impl<'s> Engine<'_, 's> {
     )?)
   }
 
-  /// Runs each schema in a fresh context; returns the passing contexts.
   pub(crate) fn check_each(
     &mut self,
     schemas: &'s [JsValue],
@@ -136,7 +130,6 @@ impl<'s> Engine<'_, 's> {
     Ok(passed)
   }
 
-  /// `CheckNot`; the compiled form never merges the inner context.
   pub(crate) fn check_not(
     &mut self,
     cx: &mut CheckContext,
@@ -151,11 +144,6 @@ impl<'s> Engine<'_, 's> {
     Ok(is_not)
   }
 
-  /// `CheckRef` / `CheckRecursiveRef` / `CheckDynamicRef`: what a resolved
-  /// target yields. A schema target runs in a fresh context merged on success
-  /// (`RefScope::Fresh`) or in the context at hand (`RefScope::Scoped`); the
-  /// remaining targets carry no keywords, so the compiled check passes them
-  /// while the interpreter rejects them.
   fn check_ref_target(
     &mut self,
     cx: &mut CheckContext,
@@ -198,7 +186,6 @@ impl<'s> Engine<'_, 's> {
     })? {
       return Ok(false);
     }
-    // All three dependency keywords share one rule; the first failure wins.
     for (_, dependency) in [
       keywords::dependencies(schema),
       keywords::dependent_required(schema),
@@ -226,8 +213,6 @@ impl<'s> Engine<'_, 's> {
       }
     }
     if let Some(properties) = keywords::properties(schema) {
-      // `InexactOptionalCheck` (`value[key] === undefined`) only holds for
-      // absent keys, which already pass, so it is omitted.
       for (key, property_schema) in properties.entries() {
         if let Some(property_value) = object.property(&key) {
           if !self.check_property(cx, &key, property_schema, &property_value)? {
@@ -343,7 +328,6 @@ impl<'s> Engine<'_, 's> {
     Ok(unique_items_pass(schema, items))
   }
 
-  /// One positional check: the item schema passes and the index is added.
   fn check_index(
     &mut self,
     cx: &mut CheckContext,
@@ -356,8 +340,6 @@ impl<'s> Engine<'_, 's> {
     cx.finish_child(result, |parent| parent.add_index(index))
   }
 
-  /// Runs [`Engine::check_index`] over `(index, (schema, item))` triples; the
-  /// first failure stops the run.
   fn check_indexed<'a, I>(&mut self, cx: &mut CheckContext, checks: I) -> CheckResult
   where
     I: Iterator<Item = (usize, (&'s JsValue, &'a JsValue))>,
@@ -390,7 +372,6 @@ impl<'s> Engine<'_, 's> {
     }
   }
 
-  /// `G.Counted(value, item => CheckSchema(contains, item) [&& AddIndex])`.
   pub(crate) fn count_contains(
     &mut self,
     cx: &mut CheckContext,
@@ -469,9 +450,6 @@ impl<'s> Engine<'_, 's> {
   }
 }
 
-/// The number keywords (`exclusiveMaximum`, `exclusiveMinimum`, `maximum`,
-/// `minimum`, `multipleOf`) for a finite number. The table lives with the
-/// `Errors` side that reports the same keywords in the same order.
 pub(crate) fn check_number(schema: &JsValue, number: f64) -> bool {
   super::errors::NUMBER_LIMITS
     .iter()

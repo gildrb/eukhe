@@ -26,22 +26,16 @@ pub use source::{
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-/// The TS `CONFIG_DIR_NAME` (project-local settings/packages root).
 pub use crate::settings::CONFIG_DIR_NAME;
 
-/// Network probe timeout for npm/git operations (10s).
 pub(crate) use npm::NETWORK_TIMEOUT_MS;
 
-/// True when `EUKHE_OFFLINE` disables all package network operations.
 pub(crate) fn is_offline_mode_enabled() -> bool {
   std::env::var("EUKHE_OFFLINE").is_ok_and(|value| {
     value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
   })
 }
 
-/// The package directory: `EUKHE_PACKAGE_DIR` wins (matching the TS
-/// `getPackageDir` override), then the directory of the executable (the
-/// packaged bun-binary layout).
 pub(crate) fn package_dir() -> PathBuf {
   if let Ok(env_dir) = std::env::var("EUKHE_PACKAGE_DIR") {
     if !env_dir.is_empty() {
@@ -54,14 +48,11 @@ pub(crate) fn package_dir() -> PathBuf {
     .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The bundled docs directory (TS `getDocsPath`): `<package dir>/docs`.
 #[must_use]
 pub fn docs_path() -> PathBuf {
   package_dir().join("docs")
 }
 
-/// The part after `~`. A bare tilde keeps the home's exact spelling,
-/// while `~/` appends an empty component.
 pub(crate) fn home_path(mut home: PathBuf, rest: &str) -> PathBuf {
   if !rest.is_empty() {
     home.push(rest.strip_prefix('/').unwrap_or(rest));
@@ -83,12 +74,6 @@ fn home_dir() -> PathBuf {
   eukhe_types::platform::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// The workspace root of the source checkout this binary was built from
-/// (`<root>/crates/eukhe-core`, baked in at compile time), shared by every
-/// package-dir resolution that falls back to the source-checkout layout.
-/// Only `Some` while the running executable lives inside that checkout
-/// (`target/…`): a shipped or copied binary never consults the build
-/// machine's path, which anyone could create on the user's machine.
 pub(crate) fn source_checkout_root() -> Option<&'static std::path::Path> {
   static ROOT: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -99,7 +84,6 @@ pub(crate) fn source_checkout_root() -> Option<&'static std::path::Path> {
   ROOT.as_deref()
 }
 
-/// `root` (canonical) when `exe` resolves to a path inside it.
 fn checkout_containing(root: &std::path::Path, exe: &std::path::Path) -> Option<PathBuf> {
   let root = std::fs::canonicalize(root).ok()?;
   std::fs::canonicalize(exe)
@@ -108,11 +92,6 @@ fn checkout_containing(root: &std::path::Path, exe: &std::path::Path) -> Option<
     .then_some(root)
 }
 
-/// The directory of built-in skills shipped with the package (TS
-/// `getBundledSkillsDir`): `skills/` next to the executable (the packaged
-/// layout), falling back to the workspace `skills/` for a binary running
-/// from inside its source checkout ([`source_checkout_root`]; TS keeps
-/// built-in skills at the package root next to `src/`).
 pub(crate) fn get_bundled_skills_dir() -> PathBuf {
   let packaged = package_dir().join("skills");
   if packaged.is_dir() {
@@ -127,13 +106,10 @@ pub(crate) fn get_bundled_skills_dir() -> PathBuf {
   packaged
 }
 
-/// Root every resolve-only temporary package install lives under.
 pub(crate) fn temporary_root() -> PathBuf {
   std::env::temp_dir().join("pi-extensions")
 }
 
-/// Stable temporary directory for resolve-only package installs (the hash
-/// keys on prefix+suffix so the same source always maps to one checkout).
 pub(crate) fn temporary_dir(prefix: &str, suffix: Option<&str>) -> PathBuf {
   use sha2::{Digest, Sha256};
 
@@ -152,8 +128,5 @@ pub(crate) fn temporary_dir(prefix: &str, suffix: Option<&str>) -> PathBuf {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-  /// Process-wide env reads and writes (HOME, `EUKHE_OFFLINE`) serialize
-  /// through one lock across the packages test modules: parallel test
-  /// threads in the same binary otherwise race the process env.
   pub(crate) static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 }

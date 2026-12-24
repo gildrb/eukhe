@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_entry_refuses
-#
-# PROOF: the entry answers a value that opens with a digit, T or F (ge.answer_ok), or the one error form; an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/ffi_glob.bend as FG
 import ../../bend/wire.bend as Wr

@@ -1,22 +1,14 @@
-# eukhe: the eager reader S.go reads exactly the spec's readings
-# (shall.all), by induction along S.go: each piece's own readings equal
-# the spec's (proof/shape/base/leaf.bend; the inner pieces by induction),
-# then the rest of the pieces and the rest of the places.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
 import ./leaf.bend as LL
 
-# two halves equal, their concatenations equal
 def shall.app(-X1: List<&2, S.St>, -X2: List<&2, S.St>, -Y1: List<&2, S.St>, -Y2: List<&2, S.St>, h1: {X1 == Y1 : List<&2, S.St>}, h2: {X2 == Y2 : List<&2, S.St>}) -> {List.append(&2, S.St, X1, X2) == List.append(&2, S.St, Y1, Y2) : List<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, X1, Y1, h1) : {List.append(&2, S.St, _, X2) == List.append(&2, S.St, Y1, Y2) : List<&2, S.St>}
   %Equal.sym(List<&2, S.St>, X2, Y2, h2) : {List.append(&2, S.St, Y1, _) == List.append(&2, S.St, Y1, Y2) : List<&2, S.St>}
   {==}
 
-# the rest of the pieces read from equal places with equal capture
-# numbers
 def shall.via(+g: Nat, +t: List<&2, S.Piece>, -Rc: List<&2, S.St>, -Rs: List<&2, S.St>, -bc: Nat, -bs: Nat, hR: {Rc == Rs : List<&2, S.St>}, hb: {bc == bs : Nat}, ih: {S.go(1n+g, t, Rs, bs) == Shape.sp_reads(1n+g, t, Rs, bs) : List<&2, S.St>}) -> {S.go(1n+g, t, Rc, bc) == Shape.sp_reads(1n+g, t, Rs, bs) : List<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, Rc, Rs, hR) : {S.go(1n+g, t, _, bc) == Shape.sp_reads(1n+g, t, Rs, bs) : List<&2, S.St>}
   %Equal.sym(Nat, bc, bs, hb) : {S.go(1n+g, t, Rs, _) == Shape.sp_reads(1n+g, t, Rs, bs) : List<&2, S.St>}
@@ -33,14 +25,12 @@ def shall.ncaps2(+base: Nat, +a: List<&2, S.Piece>, +b: List<&2, S.Piece>) -> {N
   %Equal.sym(Nat, S.ncaps(b), Shape.sp_ncaps(b), LL.shl.ncaps(b)) : {Nat.add(Nat.add(base, Shape.sp_ncaps(a)), _) == Nat.add(Nat.add(base, Shape.sp_ncaps(a)), Shape.sp_ncaps(b)) : Nat}
   {==}
 
-# Cap: the inner readings, captured
 def shall.cap(+g: Nat, +i: List<&2, S.Piece>, +s: S.St, +base: Nat, ih: {S.go(1n+g, i, [s], 1n+base) == Shape.sp_reads(1n+g, i, [s], 1n+base) : List<&2, S.St>}) -> {S.close(S.go(1n+g, i, [s], 1n+base), base, S.place(s), S.after(s)) == Shape.sp_cap(Shape.sp_reads(1n+g, i, [s], 1n+base), base, Shape.sp_pos(s), Shape.sp_text(s)) : List<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, S.go(1n+g, i, [s], 1n+base), Shape.sp_reads(1n+g, i, [s], 1n+base), ih) : {S.close(_, base, S.place(s), S.after(s)) == Shape.sp_cap(Shape.sp_reads(1n+g, i, [s], 1n+base), base, Shape.sp_pos(s), Shape.sp_text(s)) : List<&2, S.St>}
   %Equal.sym(Nat, S.place(s), Shape.sp_pos(s), LL.shl.place(s)) : {S.close(Shape.sp_reads(1n+g, i, [s], 1n+base), base, _, S.after(s)) == Shape.sp_cap(Shape.sp_reads(1n+g, i, [s], 1n+base), base, Shape.sp_pos(s), Shape.sp_text(s)) : List<&2, S.St>}
   %Equal.sym(String, S.after(s), Shape.sp_text(s), LL.shl.after(s)) : {S.close(Shape.sp_reads(1n+g, i, [s], 1n+base), base, Shape.sp_pos(s), _) == Shape.sp_cap(Shape.sp_reads(1n+g, i, [s], 1n+base), base, Shape.sp_pos(s), Shape.sp_text(s)) : List<&2, S.St>}
   LL.shl.close(Shape.sp_reads(1n+g, i, [s], 1n+base), base, Shape.sp_pos(s), Shape.sp_text(s))
 
-# Many: the rounds that read a char, then more rounds, then none
 def shall.many(+g: Nat, +i: List<&2, S.Piece>, +min: Nat, +s: S.St, +base: Nat, hi: {S.go(1n+g, i, [s], base) == Shape.sp_reads(1n+g, i, [s], base) : List<&2, S.St>}, hm: {S.go(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base) == Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base) : List<&2, S.St>}) -> {List.append(&2, S.St, S.go(g, [S.Many{i, S.pred(min)}], S.grew(S.remain(s), S.go(1n+g, i, [s], base)), base), S.m2l(S.zero(min, s))) == List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s)) : List<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, S.go(1n+g, i, [s], base), Shape.sp_reads(1n+g, i, [s], base), hi) : {List.append(&2, S.St, S.go(g, [S.Many{i, S.pred(min)}], S.grew(S.remain(s), _), base), S.m2l(S.zero(min, s))) == List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s)) : List<&2, S.St>}
   %Equal.sym(Nat, S.remain(s), Shape.sp_left(s), LL.shl.remain(s)) : {List.append(&2, S.St, S.go(g, [S.Many{i, S.pred(min)}], S.grew(_, Shape.sp_reads(1n+g, i, [s], base)), base), S.m2l(S.zero(min, s))) == List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s)) : List<&2, S.St>}
@@ -48,7 +38,6 @@ def shall.many(+g: Nat, +i: List<&2, S.Piece>, +min: Nat, +s: S.St, +base: Nat, 
   %Equal.sym(Nat, S.pred(min), Shape.sp_dec(min), LL.shl.pred(min)) : {List.append(&2, S.St, S.go(g, [S.Many{i, _}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), S.m2l(S.zero(min, s))) == List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s)) : List<&2, S.St>}
   shall.app(S.go(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), S.m2l(S.zero(min, s)), Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s), hm, LL.shl.zero(min, s))
 
-# Ahead: the place kept by whether the inner pieces have a reading
 def shall.ahead(+g: Nat, +i: List<&2, S.Piece>, +neg: Bool, +s: S.St, +base: Nat, hi: {S.go(1n+g, i, [s], base) == Shape.sp_reads(1n+g, i, [s], base) : List<&2, S.St>}) -> {S.ahead.if(neg, S.go(1n+g, i, [s], base), s) == Shape.sp_ahead(neg, Shape.sp_reads(1n+g, i, [s], base), s) : List<&2, S.St>}:
   %Equal.sym(List<&2, S.St>, S.go(1n+g, i, [s], base), Shape.sp_reads(1n+g, i, [s], base), hi) : {S.ahead.if(neg, _, s) == Shape.sp_ahead(neg, Shape.sp_reads(1n+g, i, [s], base), s) : List<&2, S.St>}
   LL.shl.ahead(neg, Shape.sp_reads(1n+g, i, [s], base), s)

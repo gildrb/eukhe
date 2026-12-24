@@ -9,10 +9,8 @@ use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_types::pi_ai::Model;
 use serde_json::{json, Value};
 
-/// Serializes process-env mutation within this binary.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Restores `FIREWORKS_API_KEY` on drop (the TS `afterEach`).
 struct RestoreEnv(Option<String>);
 
 impl Drop for RestoreEnv {
@@ -28,7 +26,6 @@ fn fireworks(id: &str) -> Model {
   get_builtin_model("fireworks", id).expect("fireworks model")
 }
 
-/// `model.compat?.<field>`; `None` for undefined.
 fn compat_field(model: &Model, field: &str) -> Option<Value> {
   serde_json::to_value(&model.compat)
     .expect("serialize compat")
@@ -40,7 +37,6 @@ fn value<T: serde::Serialize>(value: &T) -> Value {
   serde_json::to_value(value).expect("serialize")
 }
 
-/// Fireworks is a chat-completions provider (no Anthropic route).
 #[test]
 fn registers_non_glm_non_kimi_k3_models_via_the_openai_compatible_chat_api() {
   let model = fireworks("accounts/fireworks/models/deepseek-v4p1-flash");
@@ -66,8 +62,6 @@ fn aligns_glm_5_3_fast_with_glm_5_3s_openai_compatible_config() {
   );
 }
 
-/// The catalog half of the TS case; its `reasoning_effort` payload assertion
-/// is deferred to the `openai-completions` module.
 #[test]
 fn routes_kimi_k3_through_the_openai_compatible_api_with_native_effort_controls() {
   let base = fireworks("accounts/fireworks/models/kimi-k3");
@@ -104,8 +98,6 @@ fn routes_kimi_k3_through_the_openai_compatible_api_with_native_effort_controls(
   assert_json_eq(&fast.thinking_level_map, &thinking_level_map);
 }
 
-/// Regression for #9323: the native effort levels each model offers (now
-/// on the chat-completions route).
 fn offers_native_effort_levels_for(model_id: &str, levels: &Value) {
   let model = fireworks(model_id);
   assert_eq!(model.api.as_str(), "openai-completions");
@@ -136,7 +128,6 @@ fn offers_native_effort_levels_for_qwen3p8_2p4t_a95b() {
   );
 }
 
-// Regression for #9323: accepted aliases are not distinct native effort levels.
 fn exposes_distinct_native_effort_levels_for(model_id: &str) {
   assert_json_eq(
     &get_supported_thinking_levels(&fireworks(model_id)),
@@ -164,8 +155,6 @@ fn exposes_distinct_native_effort_levels_for_kimi_k3_fast() {
   exposes_distinct_native_effort_levels_for("accounts/fireworks/routers/kimi-k3-fast");
 }
 
-/// A model without a verified ladder offers the default levels and sends
-/// minimal as `"none"` (the provider's effort map).
 #[test]
 fn sends_minimal_as_none_for_models_without_a_ladder() {
   let model = fireworks("accounts/fireworks/models/nemotron-3-ultra-nvfp4");

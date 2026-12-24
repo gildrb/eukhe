@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_entry_open_refused
-# A deadline read whole answers a spelled list of ends (each of the three
-# shapes of a deadline computes), never an error form; nothing read, or a
-# rest that is not empty, opens the refused state with the malformed-open
-# error.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt

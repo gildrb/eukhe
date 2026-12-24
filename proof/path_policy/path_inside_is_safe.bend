@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW path_inside_is_safe
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./base.bend as LA
 
-# Inside exactly when no secret, nothing protects, and a root holds it
 def pp.pick_inside(sec: Bool, prot: Bool, ins: Bool) -> {Pp.Cls.inside(Pp.cls.pick(sec, prot, ins)) == Pp.inside_ok(sec, prot, ins) : Bool}:
   match sec:
     case True{}:

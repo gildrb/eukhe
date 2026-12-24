@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW budget_base_kept
-#
-# PROOF: any grant fits with the reserves above in every dimension; what it
-# left free is free less the amount, so a final answer within those
-# reserves fits it with no reserve (br.base_fits); the deadline stays,
-# so on time by it is on time; then it is granted as in
-# budget_grant_when_fits.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

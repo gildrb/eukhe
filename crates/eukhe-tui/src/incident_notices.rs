@@ -8,34 +8,18 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// Recent-log window, matching the `eukhe incident` default (TS
-/// `INCIDENT_NOTICE_WINDOW_MS`).
 pub const INCIDENT_NOTICE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Initial tail bound: incidents older than the tail bytes are simply not
-/// seen (TS `INCIDENT_NOTICE_TAIL_BYTES`).
 pub const INCIDENT_NOTICE_TAIL_BYTES: u64 = 512 * 1024;
 
-/// Retention cap for windowed entries: every entry keeps the full parsed
-/// log record (fields), and agent.jsonl is the sink for ALL structured
-/// logging with rotating generations, so a busy day would otherwise
-/// retain unbounded memory and make every poll re-sort and re-classify
-/// it all synchronously. Newest entries win; incidents older than the
-/// cap are simply not seen -- the same best-effort spirit as
-/// [`INCIDENT_NOTICE_TAIL_BYTES`] (TS
-/// `INCIDENT_NOTICE_MAX_WINDOW_ENTRIES`).
 pub const INCIDENT_NOTICE_MAX_WINDOW_ENTRIES: usize = 20_000;
 
-/// How often the agents view re-reads appended agent.jsonl bytes (TS
-/// `INCIDENT_NOTICE_POLL_INTERVAL_MS`).
 pub const INCIDENT_NOTICE_POLL_INTERVAL_MS: u64 = 30_000;
 
-/// The pointer to the full timeline (TS `INCIDENT_NOTICE_POINTER`).
 pub const INCIDENT_NOTICE_POINTER: &str = "-- run eukhe incident for the timeline";
 
 const NEWLINE_BYTE: u8 = 0x0a;
 
-/// The notice kinds worth surfacing (TS `IncidentNoticeKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IncidentNoticeKind {
   WorkerCrash,
@@ -44,7 +28,6 @@ pub enum IncidentNoticeKind {
 }
 
 impl IncidentNoticeKind {
-  /// The dismissal-key prefix (TS `${kind}|`).
   #[must_use]
   pub fn key_prefix(self) -> &'static str {
     match self {
@@ -55,59 +38,33 @@ impl IncidentNoticeKind {
   }
 }
 
-/// One collapsed incident notice (TS `IncidentNotice`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncidentNotice {
   pub kind: IncidentNoticeKind,
-  /// Dismissal key (`${kind}|${subject}`): incidents at or before the
-  /// horizon stay hidden.
   pub key: String,
   pub severity: IncidentSeverity,
   pub subject: String,
   pub time_ms: i64,
-  /// Sentence without the pointer suffix; the header renders the
-  /// visible line.
   pub text: String,
 }
 
-/// Per-run incident notice state, cached on the agents view's flow (TS
-/// `IncidentNoticeState` on `AgentsViewPersistentState`).
 #[derive(Debug, Clone, Default)]
 pub struct IncidentNoticeState {
-  /// Windowed log entries parsed so far, oldest first.
   pub entries: std::sync::Arc<[IncidentLogEntry]>,
-  /// Byte offset consumed in agent.jsonl; `None` before the first tail
-  /// read.
   pub log_offset: Option<u64>,
-  /// `dev:ino` of agent.jsonl at the last read; a change means rotation
-  /// or replacement.
   pub log_file_id: Option<String>,
-  /// Dismissal horizons by notice key: incidents at or before this
-  /// timeMs stay hidden.
   pub dismissed_horizons: HashMap<String, i64>,
-  /// The collapsed notice currently worth showing, if any.
   pub notice: Option<IncidentNotice>,
-  /// The latest log read failure; a missing log is normal absence.
   pub read_error: Option<String>,
 }
 
 impl IncidentNoticeState {
-  /// A fresh state (TS `createIncidentNoticeState`).
   #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 }
 
-/// Local time of an incident, for "worker x crashed at 14:32" (TS
-/// `formatIncidentNoticeTime`). A bare HH:MM only reads as today, so an
-/// incident from another calendar day gets the date prefixed (the
-/// tree-selector label-timestamp style): "9/14 23:10", or "26/9/14
-/// 23:10" across a year boundary.
-///
-/// The TS reads the wall clock in the local timezone; the Rust tree is
-/// UTC end-to-end (the daemon logs UTC and has no timezone layer), so
-/// the Rust notice reads UTC.
 #[must_use]
 pub fn format_incident_notice_time(time_ms: i64, now_ms: i64) -> String {
   let (year, month, day, hour, minute, _) = utc_parts(time_ms);
@@ -139,21 +96,6 @@ fn create_notice(
   }
 }
 
-/// Derive the notices worth surfacing from windowed agent.jsonl entries,
-/// reusing the incident CLI's classifier (TS `deriveIncidentNotices`).
-/// Exactly three incident classes qualify: worker crashes (any
-/// worker-crash event), command-timeout bursts (the classifier's
-/// per-subject "N command timeouts over X" anomaly), and update restarts
-/// (a supervisor-start whose subject already started within the window,
-/// i.e. the supervisor was replaced). A first-ever supervisor start is
-/// routine and never produces a notice. A timeout-burst notice carries
-/// the latest timeout of the stall cluster its anomaly describes -- the
-/// classifier anchors the anomaly at the cluster's first timeout -- so
-/// dismissing it records a horizon that only covers that burst as
-/// dismissed: a later timeout extending the burst past the horizon
-/// re-surfaces the notice, instead of it staying hidden until the first
-/// timeout ages out of the window; an isolated stray timeout, or a
-/// separate later stall, never moves the anchor and never re-opens it.
 #[must_use]
 pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec<IncidentNotice> {
   let since_ms = now_ms - INCIDENT_NOTICE_WINDOW_MS;
@@ -168,8 +110,6 @@ pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec
   let mut notices: Vec<IncidentNotice> = Vec::new();
   for event in &events {
     if event.event_class == EventClass::WorkerCrash {
-      // The subject already reads "worker <id>" ("worker" when the
-      // id is unknown).
       notices.push(create_notice(
         IncidentNoticeKind::WorkerCrash,
         event.severity,
@@ -186,8 +126,6 @@ pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec
   let latest_stall_timeout_by_subject = latest_incident_stall_timeout_by_subject(&events);
   for anomaly in compute_incident_anomalies(&events) {
     if anomaly.summary.contains("command timeouts") {
-      // The anomaly summary already reads "<subject>: N command
-      // timeouts over X".
       let latest_timeout_ms = latest_stall_timeout_by_subject
         .get(&anomaly.subject)
         .copied()
@@ -225,10 +163,6 @@ pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec
   notices
 }
 
-/// Collapse the derived notices to the single line the header shows: the
-/// most severe wins (critical > error > warn > info), the most recent
-/// breaks ties. Repeated identical events aggregate here -- the header
-/// never stacks copies (TS `selectIncidentNotice`).
 #[must_use]
 pub fn select_incident_notice(notices: &[IncidentNotice]) -> Option<IncidentNotice> {
   let mut best: Option<&IncidentNotice> = None;
@@ -244,8 +178,6 @@ pub fn select_incident_notice(notices: &[IncidentNotice]) -> Option<IncidentNoti
   best.cloned()
 }
 
-/// True when the notice sits at or before its key's dismissal horizon (TS
-/// `isIncidentNoticeDismissed`).
 #[must_use]
 pub fn is_incident_notice_dismissed<S: std::hash::BuildHasher + Default>(
   notice: &IncidentNotice,
@@ -256,11 +188,6 @@ pub fn is_incident_notice_dismissed<S: std::hash::BuildHasher + Default>(
     .is_some_and(|horizon| notice.time_ms <= *horizon)
 }
 
-/// Dismiss the notice currently showing. Records its timeMs as the
-/// horizon for its key, so the same incident (and any older incident on
-/// that key) never re-renders on later polls or view re-entry, while a
-/// newer qualifying incident does. Returns `false` when no notice is
-/// showing (TS `dismissIncidentNoticeState`).
 pub fn dismiss_incident_notice_state(state: &mut IncidentNoticeState) -> bool {
   let Some(notice) = state.notice.clone() else {
     return false;
@@ -284,20 +211,13 @@ fn same_incident_notice(a: Option<&IncidentNotice>, b: Option<&IncidentNotice>) 
   }
 }
 
-/// One rotation-safe incremental read of agent.jsonl (TS
-/// `readIncidentLogLines`): the consumed lines, the next byte offset, and
-/// the file identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IncidentLogChunk {
   lines: Vec<String>,
   next_offset: u64,
-  /// `dev:ino` of the file read.
   file_id: String,
 }
 
-/// Rotation-safe incremental read. Every read stays bounded, and a
-/// trailing partial line waits for its newline unless the file is frozen.
-/// Missing files are handled by the optional-source boundary below.
 fn read_incident_log_lines(
   log_path: &Path,
   previous_offset: Option<u64>,
@@ -359,7 +279,6 @@ fn read_incident_log_lines(
   }
   let mut end = bytes_read;
   if !include_final_partial_line && end > 0 && buffer[end - 1] != NEWLINE_BYTE {
-    // Hold back the partially-written final line until it completes.
     let last_newline = buffer[..bytes_read]
       .iter()
       .rposition(|byte| *byte == NEWLINE_BYTE);
@@ -384,8 +303,6 @@ fn read_incident_log_lines(
   })
 }
 
-/// A log generation may not exist (especially `.old`). Other read
-/// failures remain visible while the consumed offsets stay unchanged.
 fn available_incident_log_lines(
   log_path: &Path,
   previous_offset: Option<u64>,
@@ -408,20 +325,11 @@ fn available_incident_log_lines(
   }
 }
 
-/// The filesystem identity of the log: `dev:ino` (a rotation changes the
-/// inode); the TS `stats.dev}:${stats.ino}` shape.
 fn file_identity(stats: &std::fs::Metadata) -> String {
   use std::os::unix::fs::MetadataExt;
   format!("{}:{}", stats.dev(), stats.ino())
 }
 
-/// Keep windowed entries in stable time order across polls: new entries
-/// append, everything older than the window drops, and only the newest
-/// [`INCIDENT_NOTICE_MAX_WINDOW_ENTRIES`] survive, so memory and per-poll
-/// work stay bounded (TS `mergeIncidentWindowedEntries`). Lines re-read
-/// after a rotation or a re-tail collapse harmlessly -- identical
-/// lifecycle events dedupe in the classifier, and the collapsed line
-/// never stacks copies.
 fn merge_incident_windowed_entries(
   entries: &[IncidentLogEntry],
   parsed: &[IncidentLogEntry],
@@ -443,22 +351,6 @@ fn merge_incident_windowed_entries(
   windowed
 }
 
-/// One best-effort poll: read new agent.jsonl bytes, keep the 24h window,
-/// re-derive the qualifying notices, apply the dismissal horizons, and
-/// keep the single collapsed line worth showing. The first successful
-/// read also tails the rotated agent.jsonl.old -- matching the CLI's
-/// `[agent.jsonl.old, agent.jsonl]` source with the same bounded tail --
-/// so incidents spanning a rotation still surface in a fresh view. Later
-/// polls read only appended agent.jsonl bytes, except when the live read
-/// detects a new generation: the un-consumed tail of the rotated-out one
-/// is then completed from .old by offset continuation (never re-read from
-/// its start, which would duplicate supervisor starts into phantom update
-/// restarts). Returns `true` when the collapsed line changed so the
-/// caller can re-render. Never throws for a missing or unreadable log:
-/// that poll keeps the consumed offset (a re-tail would fabricate
-/// restarts) but still re-derives, so the notice expires with its window
-/// instead of surviving forever while the log stays unreadable (TS
-/// `refreshIncidentNoticeState`).
 pub fn refresh_incident_notice_state(
   state: &mut IncidentNoticeState,
   log_path: &Path,
@@ -485,9 +377,6 @@ pub fn refresh_incident_notice_state(
   if let Some(chunk) = chunk {
     let chunk_id = chunk.file_id.clone();
     if first_read {
-      // The rotated .old is frozen: include its final line even
-      // without a trailing newline -- no later poll will ever
-      // complete it.
       let rotated = available_incident_log_lines(
         &rotated_path(log_path),
         None,
@@ -495,12 +384,6 @@ pub fn refresh_incident_notice_state(
         true,
         &mut state.read_error,
       );
-      // A rename rotation can land between the live read above and
-      // this one: the .old path then names the very file the chunk
-      // just consumed, and re-parsing it would double supervisor
-      // starts into a phantom update restart (the classifier does
-      // not dedupe supervisor-start) and double timeout counts.
-      // Bridge only a genuinely different generation.
       if let Some(rotated) = rotated.filter(|rotated| rotated.file_id != chunk_id) {
         parsed = parse_windowed_lines(&rotated.lines);
       }
@@ -509,14 +392,6 @@ pub fn refresh_incident_notice_state(
       .as_ref()
       .is_some_and(|previous_id| *previous_id != chunk_id)
     {
-      // A rotation between polls strands the un-consumed tail of
-      // the previous generation at the .old path: no later poll
-      // re-reads it, so a crash logged in that gap would surface in
-      // `eukhe incident` but never in the notice. The live
-      // read just detected the new generation, so continue the old
-      // one from its consumed offset -- the file id still matches,
-      // the read is an offset continuation, and no consumed line is
-      // re-parsed (a re-tail on an id mismatch stays bounded).
       let rotated_tail = available_incident_log_lines(
         &rotated_path(log_path),
         state.log_offset,
@@ -545,7 +420,6 @@ pub fn refresh_incident_notice_state(
   !same_incident_notice(previous.as_ref(), state.notice.as_ref())
 }
 
-/// `<log_path>.old`, the rotated generation (TS `` `${logPath}.old` ``).
 fn rotated_path(log_path: &Path) -> std::path::PathBuf {
   std::path::PathBuf::from(format!("{}.old", log_path.display()))
 }

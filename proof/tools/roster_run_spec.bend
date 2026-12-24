@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW roster_run_spec
-# Induction on the events: each step is the spec's (roster_step_spec).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

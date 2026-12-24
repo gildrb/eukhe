@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW run_ffi_unknown_ask
-#
-# PROOF: the tag reads back as itself when it fits the wire, else Bad
-# (ws_nat_read); a tag of 7 or more is past every request, so both are
-# malformed.
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/wire.bend as Wr

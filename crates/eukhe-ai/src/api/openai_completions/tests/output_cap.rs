@@ -10,15 +10,10 @@ use crate::types::{
 };
 use crate::utils::context_tokens::{model_tokenizer, output_cap_prompt_tokens};
 
-/// The prompt size of a context as Eukhe sizes it for `model`'s output
-/// cap: the model tokenizer's count with a tenth on top and 16 tokens of
-/// framing per message.
 fn prompt_tokens(model: &Model, context: &TranscriptContext) -> u64 {
   output_cap_prompt_tokens(&model_tokenizer(model), context.messages())
 }
 
-/// A reasoning Qwen model of a custom provider at `base_url`, with
-/// `overrides` merged on top.
 // Test helpers take literal JSON by value, mirroring the TS call shape.
 #[allow(clippy::needless_pass_by_value)]
 fn custom_model(
@@ -45,13 +40,9 @@ fn custom_model(
   model(base)
 }
 
-/// A server on another machine (the user's: a tailnet address).
 const REMOTE: &str = "https://server.example.ts.net/v1";
-/// A server on this machine.
 const LOCAL: &str = "http://localhost:8000/v1";
 
-/// The `onPayload` params of one high-reasoning `streamSimple` call with
-/// the caller's cap `max_tokens`.
 async fn capture(model: &Model, context: &TranscriptContext, max_tokens: Option<u64>) -> JsonValue {
   let (fetch, _) = sse_fetch(stop_chunks());
   let (on_payload, seen) = payload_recorder();
@@ -78,18 +69,11 @@ async fn capture(model: &Model, context: &TranscriptContext, max_tokens: Option<
   payloads.last().cloned().expect("payload captured")
 }
 
-/// Both output cap fields of a payload: `(max_tokens, max_completion_tokens)`.
 fn caps(params: &JsonValue) -> (Option<u64>, Option<u64>) {
   let field = |name: &str| params.get(name).and_then(JsonValue::as_u64);
   (field("max_tokens"), field("max_completion_tokens"))
 }
 
-/// Regression (user report): the local model `elpis/qwen3.8-27b` sent no
-/// output cap, the server cut every reply at its own default (4096) and
-/// the model began to write in small pieces. Every request carries the
-/// model's max, at most 64000 on a host that is no local backend: for the
-/// same definition `max_completion_tokens: 64000`, and the configured
-/// `maxTokens` when it is lower.
 #[tokio::test]
 async fn a_custom_model_sends_its_max_as_the_output_cap() {
   let context = user_context("Hi");
@@ -115,9 +99,6 @@ async fn a_custom_model_sends_its_max_as_the_output_cap() {
   );
 }
 
-/// A local backend (a base URL on this machine or a private network) and a
-/// model whose compat says so take the model's whole max; any other host
-/// at most 64000.
 #[tokio::test]
 async fn only_a_local_backend_takes_a_cap_above_64000() {
   let context = user_context("Hi");
@@ -150,9 +131,6 @@ async fn only_a_local_backend_takes_a_cap_above_64000() {
   );
 }
 
-/// A max the window cannot hold beside the prompt is sent as the room the
-/// window leaves after the prompt and 64 tokens of headway, never below
-/// 1024; a max at the window is such a max on every request.
 #[tokio::test]
 async fn a_cap_the_window_cannot_hold_shrinks_to_the_room() {
   let short = user_context("Hi");
@@ -195,9 +173,6 @@ async fn a_cap_the_window_cannot_hold_shrinks_to_the_room() {
   );
 }
 
-/// `OpenRouter` leaves the model's default cap out, so each upstream
-/// applies its own max; a caller's cap is sent, and a Kimi model always
-/// carries its cap.
 #[tokio::test]
 async fn openrouter_sends_no_default_cap() {
   let context = user_context("Hi");
@@ -219,8 +194,6 @@ async fn openrouter_sends_no_default_cap() {
   );
 }
 
-/// The rulebook's `clamp_output_to_model_max`: Z.AI and `DeepSeek`'s Flash
-/// models take their whole max, `DeepSeek`'s other models at most 64000.
 #[tokio::test]
 async fn a_host_rule_lifts_the_64000_ceiling() {
   let context = user_context("Hi");

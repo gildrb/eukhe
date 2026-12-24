@@ -13,8 +13,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // Three scripted sessions, each with a slow first turn (streaming while
-  // the supervisor dies) and a second turn for the post-restart attach.
   let mut sessions = Vec::new();
   for index in 0..3 {
     let script_path = dir.path().join(format!("script-{index}.json"));
@@ -53,7 +51,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
     assert_eq!(attached["success"], true, "attach {index} failed");
     sessions.push(session_id);
   }
-  // Three worker children, one per session.
   let deadline = Instant::now() + Duration::from_secs(10);
   let worker_pids = loop {
     let children = child_pids_of(supervisor_pid);
@@ -65,7 +62,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
   };
   assert_eq!(worker_pids.len(), 3, "one worker per session");
 
-  // Start all three turns; they stream while the supervisor is killed.
   let mut turn_lines: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
   for (index, session_id) in sessions.iter().enumerate() {
     client.send_command(
@@ -89,7 +85,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
   }
   assert_eq!(started_streams, 3, "all three sessions stream");
 
-  // kill -9 the supervisor; sessions must keep running.
   daemon.child.kill().expect("kill -9 supervisor");
   let _ = daemon.child.wait();
 
@@ -133,11 +128,9 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
     );
   }
 
-  // Restart the supervisor on the same socket path.
   let restart_before = eukhe_daemon::util::now_iso();
   let mut daemon2 = spawn_supervisor(&socket, &agent_dir);
 
-  // All three workers re-register within a bounded window.
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
   let deadline = Instant::now() + Duration::from_secs(15);
   let registered = loop {
@@ -162,7 +155,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
     "the same three identities re-registered"
   );
 
-  // The roster is rebuilt: list shows the sessions again.
   let (mut client2, _hello) = Client::connect(&socket);
   client2.send_command("list1", &json!({ "type": "list" }));
   let list = client2.read_response("list1");
@@ -177,7 +169,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
   expected.sort();
   assert_eq!(distinct(listed_ids), expected);
 
-  // Attach to one session through the rebuilt roster and complete a turn.
   let target = &sessions[1];
   client2.send_command(
     "a1",
@@ -211,7 +202,6 @@ fn supervisor_kill9_restart_sessions_re_register_and_survive() {
   };
   assert_eq!(answer, "turn-2-1", "scripted turn completed post-restart");
 
-  // Shutdown takes the restarted supervisor and its adopted workers down.
   client2.send_command("sd", &json!({ "type": "shutdown" }));
   let shutdown = client2.read_response("sd");
   assert_eq!(shutdown["success"], true, "shutdown failed: {shutdown}");

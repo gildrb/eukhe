@@ -21,8 +21,6 @@ use process::Daemon;
 
 struct Supervisor(Daemon);
 
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -42,7 +40,7 @@ fn graceful_shutdown(socket: &Path) {
   let mut reader = BufReader::new(stream);
   let mut writer = write_half;
   let mut hello = String::new();
-  let _ = reader.read_line(&mut hello); // daemon_hello
+  let _ = reader.read_line(&mut hello);
   let command = serde_json::json!({
       "type": "command",
       "id": "test-shutdown",
@@ -177,8 +175,6 @@ async fn tui_export_surface() {
 
   let rendered = outcome.frames.join("\n");
 
-  // The exported HTML: the TS success row, the standalone viewer file,
-  // and the session data carrying the fixture turn.
   assert!(
     rendered.contains(&format!("Session exported to: {}", html_out.display())),
     "export success row missing:\n{rendered}"
@@ -196,8 +192,6 @@ async fn tui_export_surface() {
   let data: serde_json::Value = serde_json::from_slice(&decoded).expect("session data");
   assert_eq!(data["header"]["type"], "session");
   let entries = data["entries"].as_array().expect("entries");
-  // The faux engine normalizes the user message into content blocks
-  // (the plain string form stays valid for scripted-harness sessions).
   let user_turn_present = |entry: &serde_json::Value| {
     entry["message"]["role"] == "user"
       && (entry["message"]["content"] == "say hi"
@@ -209,8 +203,6 @@ async fn tui_export_surface() {
     entries.iter().any(user_turn_present),
     "user message in export: {data}"
   );
-  // The tools section: the session's registered tool contracts (TS
-  // `state.tools` in the live-session export).
   let tools = data["tools"].as_array().expect("tools section");
   assert!(
     tools.iter().any(|tool| tool["name"] == "python"
@@ -219,8 +211,6 @@ async fn tui_export_surface() {
     "python contract in export tools: {data}"
   );
 
-  // The JSONL branch export: the success row plus a linear session file
-  // starting with the header line.
   assert!(
     rendered.contains(&format!("Session exported to: {}", jsonl_out.display())),
     "jsonl export row missing:\n{rendered}"

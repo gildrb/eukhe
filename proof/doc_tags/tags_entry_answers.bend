@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tags_entry_answers
-#
-# PROOF: the entry reads the request back whole with nothing left
-# (tags_entry_reads) and answers `fates` with an encoder equal to the
-# spec's (ptg.reply).
-
 import Base
 import ../../bend/doc_tags.bend as Dt
 import ../../bend/ffi_doc_tags.bend as FDt

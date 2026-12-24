@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW attack_never_certifies_past_a_blocking_check
-#
-# PROOF: both ways to certify need the checks clear (LA.am.blocked).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

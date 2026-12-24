@@ -4,71 +4,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Bracketed paste on (`?2004h`): the terminal wraps pastes in
-/// `ESC[200~ ... ESC[201~`, so a multi-line paste arrives as one chunk.
 const ENABLE_BRACKETED_PASTE: &[u8] = b"\x1b[?2004h";
-/// Bracketed paste off (`?2004l`), written at teardown.
 const DISABLE_BRACKETED_PASTE: &[u8] = b"\x1b[?2004l";
-/// Kitty keyboard protocol, flags `1|2|4` (TS `ProcessTerminal` writes the
-/// same set after the query answer).
 const ENABLE_KITTY_FLAGS: &[u8] = b"\x1b[>7u";
-/// Pop one level of the kitty flags stack (the bare form TS writes at
-/// teardown).
 const POP_KITTY_FLAGS: &[u8] = b"\x1b[<u";
-/// The stale-level drain (the crashed-run and relay-accounting
-/// hardening): a bounded run of bare pops. At the mount it runs BEFORE
-/// the push: a killed session never runs its teardown, so its pushed
-/// level stays on the terminal's stack; every later session in that
-/// terminal pushes once more and pops once -- the stale level survives
-/// every exit and the shell keeps receiving CSI-u escapes for plain
-/// keys (the reported leak). At the teardown it runs at the end of the
-/// exit tail ([`pop_stale_levels`]): a mode-counting relay -- herdr's
-/// pane emulator re-encodes every keystroke from its own count of the
-/// push/pop pairs in the pane output and never resets the count on
-/// foreground-program exit -- can leave the pane's stack one level deep
-/// after a plain exit, and the leftover level turns every later
-/// Ctrl+C/Ctrl+D in the pane's shell into a kitty CSI-u keypress no
-/// shell understands (the live report, herdr 0.9.3: every exit left the
-/// pane one pop short, and one manual pop repaired the pane). Pops against an empty stack are ignored (kitty
-/// spec), so the drain is free on a clean terminal. The count covers a
-/// killed-session pile-up (one wedge plus a couple of kill retries)
-/// and the relay's miscount with margin; deeper stacks still self-heal
-/// one level per session run.
 const STALE_LEVEL_DRAIN: usize = 3;
-/// Reset xterm modifyOtherKeys (TS writes the reset at teardown; this port
-/// also writes it at every start -- see the module docs for why the mode-2
-/// fallback is never armed here).
 const MODIFY_OTHER_KEYS_RESET: &[u8] = b"\x1b[>4;0m";
-/// TS `keyboardProtocolFallbackTimer`: the window the kitty answer gets
-/// before the modifyOtherKeys fallback fires.
 const KITTY_QUERY_FALLBACK: Duration = Duration::from_millis(150);
 
 static BRACKETED_PASTE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static KITTY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static QUERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-/// The terminal answered the kitty query once (the resolved capability).
-/// The answer outlives any one surface: a suspend pops the flags but the
-/// capability stays, so the next start re-applies them without asking
-/// again -- the once-per-process contract (see the module docs).
 static KITTY_SUPPORTED: AtomicBool = AtomicBool::new(false);
-/// The kitty query was sent at least once this process. The probe
-/// machinery never runs again after the first query (see the module
-/// docs); this is the latch that keeps every later start from re-arming
-/// it.
 static KITTY_PROBED: AtomicBool = AtomicBool::new(false);
-/// Serializes every mode-flag read-modify-write with its escape write:
-/// the flag and the terminal must move as one unit, or a probe thread
-/// enabling kitty can interleave with a teardown disabling it (the flags
-/// then read released while the terminal still has the mode armed, or a
-/// push lands after the exit restore's pop). The force-quit watchdog (a
-/// plain thread, no runtime) holds this too, so its restore cannot
-/// interleave with a probe's enable.
 static MODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// The process is exiting and the terminal is being released for the last
-/// time (the force-quit restore): any in-flight kitty probe must stand
-/// down instead of pushing the flags back on after the restore popped
-/// them -- a terminal left in kitty mode spews CSI-u sequences into the
-/// parent shell on every key press.
 static EXIT_RELEASE: AtomicBool = AtomicBool::new(false);
 
 fn lock_modes() -> std::sync::MutexGuard<'static, ()> {
@@ -77,37 +26,18 @@ fn lock_modes() -> std::sync::MutexGuard<'static, ()> {
     .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Whether the kitty probe's answer window is open. The input reader
-/// keys its bounded poll cadence on this: the probe's looks and the
-/// reader share crossterm's process-global event-reader lock, and the
-/// reader's indefinite park would hold it -- starving the probe's
-/// looks for the window's whole duration (the window is bounded and
-/// once per process, so the cadence there is the startup cost it
-/// already was).
 pub(crate) fn query_in_flight() -> bool {
   QUERY_IN_FLIGHT.load(Ordering::SeqCst)
 }
 
-/// Mark the terminal released for process exit (the force-quit restore
-/// calls this before writing the restore sequences): the kitty probe's
-/// answer paths check it before enabling, so no push can land after the
-/// final pop.
 pub(crate) fn release_for_exit() {
   EXIT_RELEASE.store(true, Ordering::SeqCst);
 }
 
-/// What one `enable` does about the kitty protocol, decided from the
-/// process-global resolution state. Pure so the unit tests lock every
-/// transition without a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KittyAction {
-  /// First terminal surface of the process: run the query.
   Probe,
-  /// The terminal answered kitty once (the capability survived a
-  /// suspend's flag pop): push the flags back.
   PushFlags,
-  /// Settled no-kitty, already active, or a probe still in flight (its
-  /// answer upgrades late): nothing to do.
   None,
 }
 
@@ -129,8 +59,6 @@ fn kitty_action(
   KittyAction::Probe
 }
 
-/// Direct-terminal hints are useful only without a transport that can
-/// forward environment variables while changing or filtering escape replies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyboardCapability {
   Supported,
@@ -202,20 +130,10 @@ fn local_keyboard_capability() -> KeyboardCapability {
   })
 }
 
-/// Record the terminal's kitty capability (a probe answered). The
-/// resolution outlives the surface it arrived on: a later start pushes
-/// the flags back from the memory instead of re-querying (the
-/// once-per-process contract).
 fn record_kitty_supported() {
   KITTY_SUPPORTED.store(true, Ordering::SeqCst);
 }
 
-/// Enable the enhanced-key modes for a surface start (TS
-/// `ProcessTerminal.start`): bracketed paste unconditionally, the kitty
-/// protocol behind a query, and a defensive modifyOtherKeys reset (the
-/// module docs: the mode-2 fallback is never armed here, and the reset
-/// clears a mode another pane or process left armed). A non-terminal
-/// stdout (the headless harness) records no state and probes nothing.
 pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
   if !out.is_terminal() {
     return Ok(());
@@ -232,34 +150,28 @@ pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
     KITTY_ACTIVE.load(Ordering::SeqCst),
     QUERY_IN_FLIGHT.load(Ordering::SeqCst),
   ) {
-    KittyAction::Probe => {
-      // Known direct terminals need no query. Ambiguous terminals use
-      // the bounded crossterm reader so typeahead stays in its queue.
-      match local_keyboard_capability() {
-        KeyboardCapability::Supported => {
+    KittyAction::Probe => match local_keyboard_capability() {
+      KeyboardCapability::Supported => {
+        KITTY_PROBED.store(true, Ordering::SeqCst);
+        record_kitty_supported();
+        push_kitty_flags(out)?;
+      }
+      KeyboardCapability::Unsupported => {
+        KITTY_PROBED.store(true, Ordering::SeqCst);
+      }
+      KeyboardCapability::Unknown => {
+        if !QUERY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
           KITTY_PROBED.store(true, Ordering::SeqCst);
-          record_kitty_supported();
-          push_kitty_flags(out)?;
-        }
-        KeyboardCapability::Unsupported => {
-          KITTY_PROBED.store(true, Ordering::SeqCst);
-        }
-        KeyboardCapability::Unknown => {
-          if !QUERY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
-            KITTY_PROBED.store(true, Ordering::SeqCst);
-            spawn_kitty_probe();
-          }
+          spawn_kitty_probe();
         }
       }
-    }
+    },
     KittyAction::PushFlags => push_kitty_flags(out)?,
     KittyAction::None => {}
   }
   Ok(())
 }
 
-/// Push kitty flags once, clearing stale stack levels before the push.
-/// The caller holds `MODE_LOCK` so the state change and terminal writes stay paired.
 fn push_kitty_flags(out: &mut Stdout) -> Result<()> {
   if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
     for _ in 0..STALE_LEVEL_DRAIN {
@@ -270,9 +182,6 @@ fn push_kitty_flags(out: &mut Stdout) -> Result<()> {
   Ok(())
 }
 
-/// Disable the enhanced-key modes for a surface teardown or suspend (TS
-/// `ProcessTerminal.stop`): bracketed paste off, then the kitty pop, then
-/// the modifyOtherKeys reset -- the TS write order.
 pub(crate) fn disable(out: &mut Stdout) -> Result<()> {
   if !out.is_terminal() {
     return Ok(());
@@ -288,37 +197,14 @@ pub(crate) fn disable(out: &mut Stdout) -> Result<()> {
   Ok(())
 }
 
-/// Drain in-flight input before the teardown restores the terminal (TS
-/// `drainInput(1000, 50)`): a kitty key release that lands after raw mode
-/// is off would leak its escape sequence into the parent shell over slow
-/// SSH. The kitty flags and modifyOtherKeys reset first so the terminal
-/// stops generating new release sequences while the drain runs; input is
-/// then consumed until the idle window closes or the hard cap.
 pub(crate) fn drain(out: &mut Stdout) {
   drain_bounded(out, DRAIN_MAX);
 }
 
-/// The force-quit variant: the exit is observed inside the 2s contract
-/// window (the watchdog fires 500ms inside it), so the drain cap shrinks
-/// to what that budget allows; the idle window is unchanged.
 pub(crate) fn drain_for_exit(out: &mut Stdout) {
   drain_bounded(out, EXIT_DRAIN_MAX);
 }
 
-/// The in-process handoff variant (an exit that hands the pane to another
-/// surface of this process -- the agents view, a `/resume` chain). The
-/// idle window's guarded leak is a release that lands AFTER raw mode is
-/// off; a handoff keeps raw mode on (the adopting surface's reader takes
-/// over the same tty), and every surface's dispatch drops key-release
-/// events (`input::filter_enhanced_key_events`, TS tui.ts), so a release
-/// that outruns the drain is consumed-and-ignored by the next reader, not
-/// leaked anywhere. The fixed idle window buys nothing observable on
-/// this path, so the drain consumes what the terminal has already
-/// written -- zero-timeout polls, no wait -- and returns as soon as the
-/// buffer is observed empty. Only when input IS flowing (the observed
-/// case) does it fall through to the bounded drain, so a burst around a
-/// handoff is coalesced exactly like the exit drain's idle window
-/// ([`DRAIN_IDLE`] silence, [`DRAIN_MAX`] cap).
 pub(crate) fn drain_for_handoff(out: &mut Stdout) {
   disable_keyboard_modes(out);
   if !enhanced_keys_active() {
@@ -348,9 +234,6 @@ fn drain_bounded(out: &mut Stdout, max: Duration) {
   drain_until_idle(max);
 }
 
-/// The consume loop both bounded drains share: eat input until the idle
-/// window (`DRAIN_IDLE` of silence after the last event) closes or the
-/// hard cap lapses.
 fn drain_until_idle(max: Duration) {
   let start = std::time::Instant::now();
   let mut last_input = start;
@@ -365,34 +248,19 @@ fn drain_until_idle(max: Duration) {
   }
 }
 
-/// TS `drainInput` defaults.
 const DRAIN_MAX: Duration = Duration::from_secs(1);
 const DRAIN_IDLE: Duration = Duration::from_millis(50);
-/// The force-quit drain cap: the exit must be observed within 2s of the
-/// second Ctrl+C, 1.5s of which elapses before the watchdog fires.
 const EXIT_DRAIN_MAX: Duration = Duration::from_millis(400);
 
-/// Whether the kitty keyboard protocol is active (the probe answered).
-/// The key-id layer and the input reader use this to switch the TS
-/// mode-aware semantics: the LF mapping (`\n` is shift+enter under kitty,
-/// enter in legacy mode) and the macOS-Terminal legacy-meta repair only
-/// apply in the mode whose events can actually arrive.
 pub(crate) fn kitty_active() -> bool {
   KITTY_ACTIVE.load(Ordering::SeqCst)
 }
 
-/// Flip the kitty flag for unit tests of other modules (the id layer's
-/// mode-aware mappings and the reader's legacy-meta repair read
-/// [`kitty_active`]); each test serializes through its own lock the way
-/// this module's state tests do.
 #[cfg(test)]
 pub(crate) fn set_kitty_active_for_tests(active: bool) {
   KITTY_ACTIVE.store(active, Ordering::SeqCst);
 }
 
-/// The lock every test that flips the process-global enhanced-keys state
-/// holds (this module's state tests and the mode-aware mapping tests in
-/// `keys`/`input`).
 #[cfg(test)]
 pub(crate) static TEST_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -400,9 +268,6 @@ fn enhanced_keys_active() -> bool {
   BRACKETED_PASTE_ACTIVE.load(Ordering::SeqCst) || KITTY_ACTIVE.load(Ordering::SeqCst)
 }
 
-/// Disable the keyboard-protocol modes (both `drain` variants disable
-/// them first); bracketed paste stays on -- TS `drainInput` leaves it to
-/// `stop`.
 fn disable_keyboard_modes(out: &mut Stdout) {
   let _modes = lock_modes();
   if KITTY_ACTIVE.swap(false, Ordering::SeqCst) {
@@ -417,21 +282,13 @@ fn write_all(out: &mut Stdout, sequence: &[u8]) -> Result<()> {
   Ok(())
 }
 
-/// Enable the kitty protocol (TS writes `\x1b[>7u` when the query answer
-/// arrives). Skipped when the surface that started the probe is already
-/// gone -- a stray enable would leave the flags pushed over the next
-/// surface's own setup.
 fn enable_kitty(out: &mut Stdout) {
-  // The capability is the durable truth: a later start re-applies the
-  // flags from it even when this push stands down for the exit.
   record_kitty_supported();
   let _modes = lock_modes();
   if EXIT_RELEASE.load(Ordering::SeqCst) {
     return;
   }
   if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
-    // The stale-level drain (see STALE_LEVEL_DRAIN): the probe
-    // answer's push drains the stale levels too.
     for _ in 0..STALE_LEVEL_DRAIN {
       let _ = write_all(out, POP_KITTY_FLAGS);
     }
@@ -439,12 +296,6 @@ fn enable_kitty(out: &mut Stdout) {
   }
 }
 
-/// The exit tail's stale-level drain: [`STALE_LEVEL_DRAIN`] bare pops,
-/// the last terminal write on every exit route. A mode-counting relay
-/// that tracks the keyboard protocol from the pane output (herdr) can
-/// miss the teardown's own pop, and the pane's shell would inherit the
-/// leftover level as dead Ctrl+C/Ctrl+D keys; the bare pops are clamped
-/// no-ops at spec depth zero, so a clean terminal sees nothing change.
 pub(crate) fn pop_stale_levels(out: &mut Stdout) {
   if !out.is_terminal() {
     return;
@@ -455,10 +306,6 @@ pub(crate) fn pop_stale_levels(out: &mut Stdout) {
   }
 }
 
-/// The probe thread: hold the query open for the TS fallback window,
-/// then settle. An answer within crossterm's patched 250ms query window
-/// enables kitty; no answer settles with no enhanced modes (this port
-/// never arms the modifyOtherKeys fallback -- see the module docs).
 fn spawn_kitty_probe() {
   let probe = std::thread::Builder::new()
     .name("tui-kitty-probe".to_string())
@@ -474,8 +321,6 @@ fn spawn_kitty_probe() {
             return;
           }
           let _ = answer_tx.send(crossterm::terminal::supports_keyboard_enhancement_checked_raw());
-          // The guard releases at this scope's end; the answer
-          // path's `enable_kitty` takes the lock after it.
           drop(modes);
         });
       match answer_rx.recv_timeout(KITTY_QUERY_FALLBACK) {
@@ -487,8 +332,6 @@ fn spawn_kitty_probe() {
           QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
         Err(_) => {
-          // Keep waiting for the answer past the window: the
-          // detached reader settles the upgrade when it lands.
           std::thread::Builder::new()
             .name("tui-kitty-probe-late".to_string())
             .spawn(move || {
@@ -511,7 +354,6 @@ fn spawn_kitty_probe() {
       }
     });
   if probe.is_err() {
-    // Out of thread resources: no probe, no modes -- plain key input.
     QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
   }
 }
@@ -520,8 +362,6 @@ fn spawn_kitty_probe() {
 mod tests {
   use super::*;
 
-  /// The state flags are process-global, so every test serializes
-  /// through one lock.
   fn lock_state() -> std::sync::MutexGuard<'static, ()> {
     TEST_STATE_LOCK
       .lock()
@@ -537,22 +377,12 @@ mod tests {
     EXIT_RELEASE.store(false, Ordering::SeqCst);
   }
 
-  /// The first terminal mount queries kitty; a settled-no answer never
-  /// re-queries on a later start. This locks the once-per-process
-  /// contract: pre-fix, every start (including every SIGCONT resume)
-  /// re-armed the probe, whose 2s crossterm support check starved the
-  /// app reader for its whole budget on terminals that never answer
-  /// the query.
   #[test]
   fn the_query_runs_once_and_a_settled_no_never_re_queries() {
     let _lock = lock_state();
     reset_state();
-    // First mount: probe.
     assert_eq!(kitty_action(false, false, false, false), KittyAction::Probe);
-    // In flight: nothing (the late answer upgrades on its own).
     assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
-    // Settled no-kitty: nothing, forever -- the second start and every
-    // later resume must not run the query again.
     assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
   }
 
@@ -625,35 +455,23 @@ mod tests {
     }
   }
 
-  /// A suspend/resume cycle on a kitty-capable terminal re-applies the
-  /// flags from the recorded capability instead of re-querying: the
-  /// disable popped them, the resume pushes them back.
   #[test]
   fn a_resume_re_applies_the_flags_from_the_recorded_capability() {
     let _lock = lock_state();
     reset_state();
     record_kitty_supported();
-    // The probe's answer arm through enable_kitty (the flags push):
-    // active now, so a second enable without a disable does nothing.
     assert_eq!(kitty_action(true, true, true, false), KittyAction::None);
-    // The suspend pops the flags; the resume pushes them back.
     assert_eq!(
       kitty_action(true, true, false, false),
       KittyAction::PushFlags
     );
   }
 
-  /// The flag-level suspend/resume cycle with a settled-no probe: the
-  /// resume's enable must not probe again -- the exact transition the
-  /// e2e's no-query-after-SIGCONT assertion locks from the outside.
   #[test]
   fn a_suspend_resume_cycle_after_a_settled_no_probe_does_not_probe() {
     let _lock = lock_state();
     reset_state();
-    // First mount probed and settled no.
     KITTY_PROBED.store(true, Ordering::SeqCst);
-    // The suspend cycle: disable pops (nothing active), resume must
-    // stay on the settled answer.
     assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
     assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
   }
@@ -662,8 +480,6 @@ mod tests {
   fn enable_disable_roundtrip_on_pipes_touches_no_state() {
     let _lock = lock_state();
     reset_state();
-    // stdout under `cargo test` is not a terminal: the harness keeps
-    // plain pipes, so enable/disable record no state and probe nothing.
     let mut out = std::io::stdout();
     let plain = out.is_terminal();
     enable(&mut out).expect("enable");

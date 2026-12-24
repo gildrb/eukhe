@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW optchat_message_batch
-# With a batch (the model's test is the spec's: LB.ob.batch), a message
-# fits the grown view to floor: a chain (LAC.ch.fit); shrink is the
-# model's over test, the spec's size test (LB.ob.over); after merges the
-# compaction view is the new view fitted to cfloor (LAC.ch.fitted), after
-# none it takes its sawtooth step (LAC.ch.saw).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/bits.bend as OBits
@@ -19,7 +12,6 @@ import ./base/step.bend as LA
 import ./base/batch.bend as LB
 import ./base/chain.bend as LAC
 
-# what a batch's result r holds, from the view and compaction view it had
 def mb.Q(r: OState.St & List<&2, ONode.Node>, +cfg: OState.Cfg, +info: OInfo.Info, +view: List<&2, ONode.Node>, +cv: List<&2, ONode.Node>) -> Type:
   S.Chain(OFit.Last{}, OState.St.t(Pair.fst(OState.St, List<&2, ONode.Node>, r)), info, OState.Cfg.floor(cfg), OState.Cfg.ph(cfg), view, Pair.snd(OState.St, List<&2, ONode.Node>, r), OState.St.view(Pair.fst(OState.St, List<&2, ONode.Node>, r))) & ({OState.St.shrink(Pair.fst(OState.St, List<&2, ONode.Node>, r)) == Nat.is_gt(S.vsize(OState.Cfg.ph(cfg), info, OState.St.view(Pair.fst(OState.St, List<&2, ONode.Node>, r))), OState.Cfg.floor(cfg)) : Bool} & S.Restart(Pair.snd(OState.St, List<&2, ONode.Node>, r), cfg, OState.St.t(Pair.fst(OState.St, List<&2, ONode.Node>, r)), info, OState.St.view(Pair.fst(OState.St, List<&2, ONode.Node>, r)), cv, OState.St.cview(Pair.fst(OState.St, List<&2, ONode.Node>, r))))
 

@@ -1,18 +1,9 @@
-# eukhe: lemmas the proofs of area once share: a `never` effect takes hold at most once
-#
-# The invariant oa.inv holds of the first world, every event keeps it
-# (oa.step, by cases: an event that leaves the world as it is keeps it
-# by LA.ob.self, every other case computes), so it holds after every
-# history (oa.run); a world it holds of took hold at most once (oa.out).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# a running effect: in flight it took hold once exactly when this launch
-# did; cut, it took hold at most once
 def oa.flight(live: Bool, hit: Bool, k: Nat) -> Bool:
   match live:
     case True{}:
@@ -24,9 +15,6 @@ def oa.flight(live: Bool, hit: Bool, k: Nat) -> Bool:
     case False{}:
       Nat.is_le(k, 1n)
 
-# the invariant: an effect never launched never took hold and has no
-# launch in flight; an ended one has none in flight and took hold at most
-# once
 def oa.inv(w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -238,7 +226,6 @@ def oa.stepw(w: S.World, e: S.Ev) -> {Bool.or(Bool.not(oa.inv(w)), oa.inv(Once.w
     case S.Wd{l, live, hit, n, k, d, x}:
       oa.step(e, live, hit, l, k, n, d, x)
 
-# the invariant holds after every history from a world it holds of
 def oa.run(es: List<&2, S.Ev>, +w: S.World, h: {oa.inv(w) == True{} : Bool}) -> {oa.inv(Once.wd_run(es, w, O.Never{})) == True{} : Bool}:
   match es:
     case Nil{}:

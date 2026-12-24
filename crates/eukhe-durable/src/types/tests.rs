@@ -23,7 +23,6 @@ fn json(text: &str) -> JsonValue {
   JsonValue::parse(text).unwrap()
 }
 
-/// The Rust record decoded from `value` and its re-encoding.
 fn round_trip<T: Serialize + DeserializeOwned>(value: &JsonValue) -> (T, JsonValue) {
   let record: T = from_json(value).unwrap_or_else(|error| panic!("{error}: {value}"));
   let encoded = to_json(&record).unwrap();
@@ -32,7 +31,6 @@ fn round_trip<T: Serialize + DeserializeOwned>(value: &JsonValue) -> (T, JsonVal
 
 #[test]
 fn brands_numeric_ids_by_record_kind_and_carries_task_result_types() {
-  // `TaskResult<typeof taskId>` is `number`: the result type is carried by the ID.
   fn result_of<R>(_: TaskId<R>) -> std::marker::PhantomData<R> {
     std::marker::PhantomData
   }
@@ -43,7 +41,6 @@ fn brands_numeric_ids_by_record_kind_and_carries_task_result_types() {
   assert_eq!(to_json(&task_id).unwrap().to_string(), "4");
   assert_eq!(serde_json::to_string(&conversation_id).unwrap(), "1");
   let _: std::marker::PhantomData<u32> = result_of(task_id);
-  // Widening erases the result type; narrowing an erased ID does not compile (see `compile_checks`).
   let widened: TaskId = TaskId::<bool>::from_number(7).erase();
   assert_eq!(widened.get(), 7);
   assert_eq!(seq_from_number(1).get(), 1);
@@ -139,7 +136,6 @@ fn encodes_discriminator_dependent_fields() {
   encodes_document_discriminators(conversation_id, DocumentId::from_number(6));
 }
 
-/// The document cases of `encodes discriminator-dependent fields`.
 fn encodes_document_discriminators(conversation_id: ConversationId, document_id: DocumentId) {
   let encode = |value: &dyn erased_serialize::Encode| value.encode();
   let base = DocumentContent::Base(DocumentBase {
@@ -182,21 +178,17 @@ fn encodes_document_discriminators(conversation_id: ConversationId, document_id:
   );
 }
 
-/// TS `beforeStep(step: number, api: HookApi, context: Context): { readonly skip: boolean } | undefined`.
 type BeforeStep = Arc<
   dyn Fn(f64, &crate::harness::types::HookApi, &eukhe_chord::context::Context) -> Option<Skip>
     + Send
     + Sync,
 >;
 
-/// Stepper hook set of `types submissions, task waits, compaction, and tasks
-/// erased into extensions` (TS `Hooks`).
 #[derive(Clone, Default)]
 struct StepperHooks {
   before_step: Option<BeforeStep>,
 }
 
-/// TS `{ readonly skip: boolean }`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Skip {
   skip: bool,
@@ -221,14 +213,12 @@ struct Ran {
 
 type Stepper = crate::tasks::Task<StepperInput, StepperCheckpoint, Ran, StepperHooks>;
 
-// `HooksOf<typeof Stepper>` is `Hooks`.
 fn hooks_of<I, S, R, H>(_: &crate::tasks::Task<I, S, R, H>) -> std::marker::PhantomData<H> {
   std::marker::PhantomData
 }
 fn before_step(step: f64) -> Option<Skip> {
   (step > 1.0).then_some(Skip { skip: true })
 }
-// Typed waits; compiled, never run (TS `expectTypeOf(typedWaits).toBeFunction()`).
 async fn typed_waits(
   harness: Harness,
   conversation: Conversation,
@@ -255,10 +245,7 @@ async fn typed_waits(
       call_context,
     )
     .await?;
-  // `Tx::create_task` takes the erased definition and JSON input, so
-  // the ID is erased; the definition's result type re-brands it.
   let id: TaskId<Ran> = TaskId::from_number(id.get());
-  // `Harness::wait_for_task` returns the erased receipt; the runtime's is typed.
   let settled: SettledTask = harness.wait_for_task(id, call_context).await?;
   let typed: SettledTask<Ran> = runtime.wait_for_task(id, call_context).await?;
   if let TaskOutcome::Completed { result } = typed.outcome {
@@ -273,7 +260,6 @@ async fn typed_waits(
 #[test]
 #[expect(clippy::too_many_lines, reason = "one TS case, ported whole")]
 fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
-  // `satisfies SubmissionDraft`: the discriminant selects the variant and its fields.
   let input: SubmissionDraft = InputSubmissionDraft {
     when_busy: Some(WhenBusy::Steer),
     ..InputSubmissionDraft::new("hi")
@@ -302,8 +288,6 @@ fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
     })
   );
 
-  // A task with narrowed input, several phases, and custom hooks. Rust has
-  // no per-phase narrowing: a handler matches its checkpoint variant.
   let stepper: Stepper = define_task(
     TaskDefinition::new(
       "test.stepper",
@@ -345,7 +329,6 @@ fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
           .each(
             |hooks: &StepperHooks| hooks.before_step.clone(),
             |handler| {
-              // `handler` is `Hooks["beforeStep"]`.
               let _: BeforeStep = handler;
               async { Ok(()) }
             },
@@ -375,7 +358,6 @@ fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
   );
   assert_eq!(before_step(2.0).map(|decision| decision.skip), Some(true));
   assert_eq!(before_step(1.0), None);
-  // Erased into an extension, whatever its input, phases, and hooks.
   let erased: AnyTask = stepper.erase();
   let extension: Arc<Extension> = define_extension(Extension {
     name: "stepper".to_owned(),
@@ -385,18 +367,14 @@ fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
   });
   assert!(AnyTask::ptr_eq(&erased, &extension.tasks[0]));
   assert_eq!(extension.hooks[0].task, "test.stepper");
-  // The registration holds the stepper's typed hook set.
   assert!(extension.hooks[0]
     .handlers
     .downcast_ref::<StepperHooks>()
     .is_some_and(|hooks| hooks.before_step.is_some()));
 
-  // TS `expectTypeOf(typedWaits).toBeFunction()`.
   let _ = typed_waits;
 }
 
-/// Shapes the TS types reject, which Rust types cannot express either, rejected
-/// when they arrive as JSON.
 #[test]
 fn rejects_discriminator_violations_in_json() {
   let reject = |result: Result<(), String>, message: &str| {
@@ -491,9 +469,6 @@ fn rejects_discriminator_violations_in_json() {
   );
 }
 
-/// Every record the TS Session and storage wrote decodes, and re-encodes to the
-/// same JSON. Byte order matches too, except where TS key order depends on a
-/// record's history rather than its shape.
 #[test]
 fn round_trips_ts_written_records() {
   let fixture = json(TS_RECORDS);
@@ -547,8 +522,6 @@ fn round_trips_ts_written_records() {
   check("stored document".to_owned(), &records["stored"], &encoded);
   assert_eq!(stored.deltas_since_base, 1);
 
-  // Untyped `appendEntry` keeps the caller's draft key order; placement and
-  // settlement append `entry`/`reason`/`detail` after `id`.
   assert_eq!(
     reordered,
     [
@@ -715,7 +688,6 @@ fn serializes_queries_and_points_like_ts() {
   );
 }
 
-/// Object-safe encoding for the heterogeneous literals above.
 mod erased_serialize {
   use serde::Serialize;
 

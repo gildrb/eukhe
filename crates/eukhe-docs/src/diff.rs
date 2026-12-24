@@ -6,8 +6,6 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-/// One jsdiff run, with zero-based half-open spans in both texts.
-/// Added lines have an empty old span; removed lines an empty new one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
   pub(crate) kind: Kind,
@@ -28,15 +26,11 @@ struct Component {
   prev: Option<Rc<Self>>,
 }
 
-/// Frontier state for one diagonal: furthest old position reached plus the
-/// component chain that got there.
 struct PathState {
   old_pos: isize,
   last: Option<Rc<Component>>,
 }
 
-/// Extend `path` along its diagonal while tokens match, recording the common
-/// run. Returns the new-token position (jsdiff `extractCommon`).
 fn extract_common<T: Eq>(path: &mut PathState, new: &[T], old: &[T], diagonal: isize) -> isize {
   let new_len = new.len() as isize;
   let old_len = old.len() as isize;
@@ -62,8 +56,6 @@ fn extract_common<T: Eq>(path: &mut PathState, new: &[T], old: &[T], diagonal: i
   new_pos
 }
 
-/// Branch from `path` with one added or removed token (jsdiff `addToPath`,
-/// which merges into the previous component when the edit kind repeats).
 fn add_to_path(path: &PathState, kind: Kind) -> PathState {
   let (count, prev) = match &path.last {
     Some(last) if last.kind == kind => (last.count + 1, last.prev.clone()),
@@ -75,7 +67,6 @@ fn add_to_path(path: &PathState, kind: Kind) -> PathState {
   }
 }
 
-/// Convert the winning component chain into forward-ordered runs.
 fn build_runs(last: Option<&Component>, mut old: usize, mut new: usize) -> Vec<Run> {
   let mut runs = Vec::new();
   let mut cursor = last;
@@ -100,9 +91,6 @@ fn build_runs(last: Option<&Component>, mut old: usize, mut new: usize) -> Vec<R
   runs
 }
 
-/// Myers O(ND) diff over interned token ids, replicating jsdiff's default
-/// execution path (no `oneChangePerToken`, timeout, or `maxEditLength`) so
-/// the run structure is identical.
 pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
   let old_len = old.len() as isize;
   let new_len = new.len() as isize;
@@ -111,7 +99,6 @@ pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
   let mut best: Vec<Option<PathState>> = Vec::new();
   best.resize_with((2 * max_edit + 3) as usize, || None);
 
-  // Edit length 0: the content may start with common tokens.
   let mut seed = PathState {
     old_pos: -1,
     last: None,
@@ -135,7 +122,6 @@ pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
       let add = best[idx + 1]
         .as_ref()
         .filter(|path| (0..new_len).contains(&(path.old_pos - diagonal)));
-      // Prefer the insertion when it reaches at least as far in the old text.
       let mut base_path = match (remove.as_ref(), add) {
         (Some(left), Some(right)) if left.old_pos < right.old_pos => {
           add_to_path(right, Kind::Added)
@@ -166,12 +152,10 @@ pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
   unreachable!("Myers diff terminates within oldLen + newLen edits")
 }
 
-/// jsdiff line tokens: each line keeps its trailing `\n`.
 pub(crate) fn line_tokens(text: &str) -> Vec<&str> {
   text.split_inclusive('\n').collect()
 }
 
-/// Intern tokens as dense ids under exact equality and diff them.
 fn diff_tokens<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Run> {
   let mut ids: HashMap<&'a str, u32> = HashMap::with_capacity(old.len() + new.len());
   let mut assign = |token: &'a str| -> u32 {
@@ -183,7 +167,6 @@ fn diff_tokens<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Run> {
   myers_diff(&old_ids, &new_ids)
 }
 
-/// Myers runs over jsdiff line tokens.
 pub(crate) fn line_runs(old: &str, new: &str) -> Vec<Run> {
   diff_tokens(&line_tokens(old), &line_tokens(new))
 }

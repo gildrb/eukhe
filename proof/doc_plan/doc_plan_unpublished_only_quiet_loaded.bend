@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_unpublished_only_quiet_loaded
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
@@ -16,8 +14,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_unpublished_only_quiet_loaded: every other retire, change and write publishes, so the premise is absurd there.
 
 def DocPlan.doc_plan_unpublished_only_quiet_loaded(retire, c, w, no):
   match retire:

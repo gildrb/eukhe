@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW revive_ffi_refuses
-#
-# PROOF: the entry answers either a veto, a tag spelled as a Nat (never
-# 'E': wire_nat_not_err), or the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/ffi_revive.bend as FR
 import ../../bend/revive.bend as Rv

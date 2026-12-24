@@ -38,10 +38,6 @@ class MergeSettingsTest(unittest.TestCase):
     shutil.rmtree(self.dir)
 
   def test_the_saved_model_choice_survives_an_activation(self) -> None:
-    # The regression: the activation installed the declared settings
-    # over the file, so every Home Manager switch (an eukhe update)
-    # dropped the model the user had chosen and the next session
-    # started on another default.
     self.target.parent.mkdir()
     self.target.write_text(
       json.dumps(

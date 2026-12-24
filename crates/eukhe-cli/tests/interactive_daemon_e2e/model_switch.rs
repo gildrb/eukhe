@@ -31,7 +31,6 @@ async fn tui_model_picker_and_cycle_key_switch_api_with_tool_calls() {
     mock.models_json().to_string(),
   )
   .expect("write models.json");
-  // The cycle key steps through this scope.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({
@@ -74,7 +73,6 @@ async fn tui_model_picker_and_cycle_key_switch_api_with_tool_calls() {
       eukhe_tui::interactive::HeadlessStep::Type("gpt-mock".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
       wait_render("Model: gpt-mock"),
-      // The pick returns to the role hub; Esc closes it.
       wait_render("Search roles"),
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Esc,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW progress_in_at
-#
-# PROOF: by induction on the acts before the position (pgt.in_at, pgt.mem_at).
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

@@ -4,18 +4,13 @@ use eukhe_types::ai::{AssistantContentBlock, StopReason};
 use eukhe_types::daemon::SessionEvent;
 use eukhe_types::session::AgentMessage;
 
-/// One reply-worthy outcome of the bound session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Answer {
-  /// The agent's final text (Markdown).
   Text(String),
-  /// A failed model request or turn: the reason, on one line.
   Failed(String),
-  /// The turn was stopped.
   Stopped,
 }
 
-/// Both the event and report entries return this same answer type.
 pub(crate) fn read_answer(reader: &mut Reader<'_>) -> Result<Option<Answer>, WireError> {
   Ok(match reader.tag_of(4, "an answer")? {
     0 => None,
@@ -25,8 +20,6 @@ pub(crate) fn read_answer(reader: &mut Reader<'_>) -> Result<Option<Answer>, Wir
   })
 }
 
-/// Writes an answer as [`read_answer`] reads it: the one wire shape of
-/// [`Answer`], for both entries that carry one.
 pub(crate) fn write_answer(writer: &mut Writer, answer: Option<&Answer>) {
   match answer {
     None => writer.tag(0),
@@ -36,13 +29,6 @@ pub(crate) fn write_answer(writer: &mut Writer, answer: Option<&Answer>) {
   };
 }
 
-/// The answer `event` carries: a settled assistant message's text (none
-/// when it has no text), failure or stop; the error of a turn that
-/// faulted without an assistant message; or, for a run that ended with no
-/// assistant message at all (no model configured, a request that never
-/// started), a failure that says so. A tool-use step answers nothing.
-/// Every text is one the daemon sent: a model's output, far below the
-/// wire's `STR_MAX`.
 pub(crate) fn answer(event: &SessionEvent) -> Option<Answer> {
   decide(
     Entry::GatewayAnswer,

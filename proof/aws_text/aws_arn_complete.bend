@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW aws_arn_complete
-#
-# PROOF: the fixed parts strip off as they are spelled; the partition
-# suffix and the region are whole runs of region chars (awr.part_arn,
-# awr.region_arn).
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

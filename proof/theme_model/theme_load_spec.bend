@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_load_spec: one case per reading
-
 import Base
 import ../../bend/theme/file.bend as TFile
 import ../../bend/theme/reader.bend as TReader

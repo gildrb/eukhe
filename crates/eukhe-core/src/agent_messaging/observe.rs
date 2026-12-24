@@ -1,7 +1,5 @@
 use super::{host_handler, json, AgentFamilyRelationship, Future, HostRequestHandlers, Value};
 
-/// the agent has work in flight, `idle` for a resident-but-quiet session,
-/// `inactive` for a family member with no live session in this daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFamilyStatus {
   Running,
@@ -30,8 +28,6 @@ impl AgentFamilyStatus {
   }
 }
 
-/// What a resident session is doing right now (TS #2493 `AgentObserveActivity`): a separate
-/// axis from the family lifecycle in [`AgentFamilyStatus`], absent for members with no live session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentObserveActivity {
   Tool,
@@ -56,7 +52,6 @@ impl AgentObserveActivity {
   }
 }
 
-/// One roster row / agent summary.
 #[derive(Debug, Clone)]
 // The mirrored TS API shape is deliberate (the booleans are the
 // product's own surface, not a refactor target).
@@ -68,8 +63,6 @@ pub struct AgentObserveSummary {
   pub relationship: Option<AgentFamilyRelationship>,
   pub runtime_kind: Option<String>,
   pub status: AgentFamilyStatus,
-  /// The live activity of a resident session; `None` for family members
-  /// with no live session in this daemon (TS marks the field absent).
   pub activity: Option<AgentObserveActivity>,
   pub is_current: bool,
   pub is_streaming: bool,
@@ -77,8 +70,6 @@ pub struct AgentObserveSummary {
   pub attached_clients: usize,
   pub queued_count: usize,
   pub is_session_active: bool,
-  /// The agent's one-line roster note (its latest report or progress
-  /// note, else its task); emitted as `note` when present.
   pub note: Option<String>,
 }
 
@@ -108,7 +99,6 @@ impl AgentObserveSummary {
   }
 }
 
-/// One other live session returned by peer discovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPeerSummary {
   pub active_session_id: String,
@@ -159,7 +149,6 @@ impl AgentPeerSummary {
   }
 }
 
-/// One bounded message preview.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AgentObserveMessagePreview {
   pub index: usize,
@@ -171,10 +160,8 @@ pub struct AgentObserveMessagePreview {
   pub custom_type: Option<String>,
 }
 
-/// The controller the daemon supplies for `agent_observe.*` requests.
 pub trait AgentObserveController: Send + Sync {
   fn list_agents(&self) -> impl Future<Output = anyhow::Result<Vec<AgentObserveSummary>>> + Send;
-  /// Other live running sessions addressable as peers (never this session).
   fn list_peers(&self) -> impl Future<Output = anyhow::Result<Vec<AgentPeerSummary>>> + Send;
   fn get_agent(
     &self,
@@ -188,13 +175,11 @@ pub trait AgentObserveController: Send + Sync {
   ) -> impl Future<Output = anyhow::Result<Vec<AgentObserveMessagePreview>>> + Send;
 }
 
-/// Clamp an observe limit (default 8, range 1..=50).
 /// # Errors
 pub fn normalize_observe_limit(limit: Option<u64>) -> anyhow::Result<usize> {
   clamp_integer(limit.unwrap_or(8), 1, 50, "agent_observe limit")
 }
 
-/// Clamp an observe preview width (default 800, range 80..=2000).
 /// # Errors
 pub fn normalize_observe_max_chars(max_chars: Option<u64>) -> anyhow::Result<usize> {
   clamp_integer(
@@ -222,7 +207,6 @@ fn optional_integer(value: Option<&Value>, label: &str) -> anyhow::Result<Option
   }
 }
 
-/// Build one preview from a session message.
 #[must_use]
 pub fn create_agent_observe_message_preview(
   message: &eukhe_types::session::AgentMessage,
@@ -252,7 +236,6 @@ pub fn create_agent_observe_message_preview(
       ("user", message.timestamp, None)
     }
     AgentMessage::Assistant(message) => {
-      // Tool names still belong to the preview after its text fills.
       for block in &message.content {
         match block {
           AssistantContentBlock::Text(block) => append(&block.text),
@@ -327,7 +310,6 @@ fn preview_value(preview: &AgentObserveMessagePreview) -> Value {
   })
 }
 
-/// Register `agent_observe.*` handlers onto a handler map.
 pub fn register_agent_observe_host_handlers<C: AgentObserveController + 'static>(
   controller: std::sync::Arc<C>,
   handlers: &mut HostRequestHandlers,

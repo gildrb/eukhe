@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW kernel_ffi_answers
-# A plan and every lock but one aged lock are closed strings: they compute.
-# An aged lock and a sweep carry a number of the request: the wire's
-# round trip reads it back (LWire.pw6.nat), the files read back one by one
-# (LKL.kl.lefts_rt), and the reply writers write what the laws spell
-# (LKL.kl.bools_items, LKL.kl.end).
-
 import Base
 import ../../bend/ffi_kernel_local.bend as FKL
 import ../../bend/kernel_local.bend as KL

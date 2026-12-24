@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cron_resume_refines
-# A case split on the schedule and the status. A one-shot, a finished and
-# a cancelled job stay as they are on both sides; an active or paused
-# repeating job runs again at the clock plus its interval, which the spec
-# adds in units (c * u + (1 + n) * u) and the model scales whole
-# ((c + 1 + n) * u): LSc.crsc.dist.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

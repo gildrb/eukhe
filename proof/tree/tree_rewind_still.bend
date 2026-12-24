@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_rewind_still
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree

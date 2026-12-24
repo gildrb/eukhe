@@ -21,7 +21,6 @@ mod process;
 use eukhe::{daemon_mode_args, eukhe_command, scrub_provider_keys};
 use process::Daemon;
 
-/// The committed stdio echo fixture (pure stdlib; any Python 3 runs it).
 fn echo_fixture() -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     .join("../eukhe-daemon/tests/fixtures/mcp_echo_server.py")
@@ -29,10 +28,6 @@ fn echo_fixture() -> PathBuf {
     .expect("echo fixture")
 }
 
-/// The scripted-engine config: the `{"engine": "faux"}` script drives the
-/// real agent engine over the scripted faux provider (no ambient
-/// credentials, no network), so the session owns a real MCP manager and
-/// kernel like a product session.
 fn scripted_engine(dir: &Path) -> PathBuf {
   let script = dir.join("script.json");
   std::fs::write(
@@ -43,9 +38,6 @@ fn scripted_engine(dir: &Path) -> PathBuf {
   script
 }
 
-/// The held-turn script: the one scripted response paces its stream closed
-/// (`delayMs`) well past the probe window, so the turn it drives holds the
-/// session slot across its provider wait exactly like a real running turn.
 fn held_engine(dir: &Path) -> PathBuf {
   let script = dir.join("script.json");
   std::fs::write(
@@ -61,8 +53,6 @@ fn held_engine(dir: &Path) -> PathBuf {
 
 struct Supervisor(Daemon);
 
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -102,9 +92,6 @@ fn graceful_shutdown(socket: &Path) {
   let _ = reader.read_line(&mut response);
 }
 
-/// Spawn the real supervisor binary over a hermetic agent dir whose
-/// settings declare the fixture echo server, a hermetic kernel dir, and
-/// no ambient provider credentials.
 fn spawn_supervisor(dir: &Path) -> Supervisor {
   let socket = dir.join("daemon.sock");
   let agent_dir = dir.join("agent");
@@ -135,9 +122,6 @@ fn spawn_supervisor(dir: &Path) -> Supervisor {
   ))
 }
 
-/// The interactive options the headless run attaches with (the same shape
-/// the other TUI e2e verifiers use; `client_auth` stays `None` so the
-/// login/logout argument arms answer through the same client path).
 fn headless_options(socket: &Path, dir: &Path) -> eukhe_tui::interactive::InteractiveOptions {
   eukhe_tui::interactive::InteractiveOptions {
     budget: None,
@@ -176,8 +160,6 @@ fn headless_options(socket: &Path, dir: &Path) -> eukhe_tui::interactive::Intera
   }
 }
 
-/// The empty `PromptInput` (the same explicit shape the interactive
-/// daemon e2e uses; the struct carries no `Default`).
 fn empty_prompt_input() -> eukhe_types::daemon::PromptInput {
   eukhe_types::daemon::PromptInput {
     content: None,
@@ -196,13 +178,10 @@ fn empty_prompt_input() -> eukhe_types::daemon::PromptInput {
   }
 }
 
-/// Create a live session through the daemon protocol, returning its id.
 async fn create_session(socket: &Path, dir: &Path) -> String {
   create_session_with(socket, dir, &scripted_engine(dir)).await
 }
 
-/// Create a live session driven by the given script (the empty-response
-/// default or the held-turn variant).
 async fn create_session_with(socket: &Path, dir: &Path, script: &Path) -> String {
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
     .await
@@ -236,14 +215,6 @@ async fn create_session_with(socket: &Path, dir: &Path, script: &Path) -> String
     .to_string()
 }
 
-/// The daemon seam: `get_mcp_connections` answers from local state —
-/// the roster and the resolved service catalog, never a kernel
-/// round-trip — so the FIRST request after create returns within the
-/// interactive deadline (the old handler waited out the session build
-/// and then listed each connected server's tools, freezing `/mcp` for
-/// seconds). Assert the fast answer's shape: the connected fixture
-/// roster row (no live tool listing), its service card, and the
-/// disconnected built-ins.
 async fn assert_roster_answers_fast(socket: &Path, dir: &Path) {
   let session = create_session(socket, dir).await;
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
@@ -288,19 +259,14 @@ async fn assert_roster_answers_fast(socket: &Path, dir: &Path) {
     .expect("fixture-echo entry");
   assert_eq!(fixture.get("connected"), Some(&json!(true)));
   assert_eq!(fixture.get("authKind"), Some(&json!("stdio")));
-  // No live tool listing rides the roster (the picker opens from local
-  // state; the kernel stays untouched).
   assert_eq!(fixture.get("tools"), None, "no tools overlay: {fixture}");
   assert_eq!(fixture.get("error"), None, "no error overlay: {fixture}");
-  // The disconnected built-ins keep their roster rows.
   let linear = connections
     .iter()
     .find(|entry| entry.get("server").and_then(Value::as_str) == Some("linear"))
     .expect("linear entry");
   assert_eq!(linear.get("connected"), Some(&json!(false)));
   assert_eq!(linear.get("authKind"), Some(&json!("subscription")));
-  // The service cards: the fixture's user-declared stdio card is
-  // connected-first with its account id (TS `buildPluginViews` rank).
   let services = data
     .get("services")
     .and_then(Value::as_array)
@@ -327,18 +293,12 @@ async fn assert_roster_answers_fast(socket: &Path, dir: &Path) {
   );
 }
 
-/// The TUI surface: the headless client opens `/mcp`, the inline view
-/// renders the service catalog — the connected fixture card with its
-/// status flush right, ONE fixed detail line, the hint — Esc closes it,
-/// Enter dispatches the selected card's login command, and the argument
-/// arms keep their notes.
 #[tokio::test]
 async fn mcp_view_lists_the_configured_mock_connection() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   std::fs::create_dir_all(dir.path().join("agent").join("sessions")).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // Part A: the daemon seam answers from local state, instantly.
   assert_roster_answers_fast(&supervisor.0.socket, dir.path()).await;
 
   let plan = eukhe_tui::interactive::HeadlessPlan {
@@ -368,8 +328,6 @@ async fn mcp_view_lists_the_configured_mock_connection() {
   assert!(!outcome.frames.is_empty(), "frames were captured");
   let rendered = outcome.frames.join("\n");
 
-  // The inline view: the bordered search field, the connected fixture
-  // card with its status flush right, ONE fixed detail line, the hint.
   assert!(
     rendered.contains("Search MCP connections"),
     "search field rendered:\n{rendered}"
@@ -386,14 +344,10 @@ async fn mcp_view_lists_the_configured_mock_connection() {
     rendered.contains("Enter manage accounts - Esc close"),
     "key hint rendered:\n{rendered}"
   );
-  // The live tool listing is gone: the picker opens from local state,
-  // and no kernel ever boots for the view.
   assert!(
     !rendered.contains("Echoes the message argument back."),
     "no live tool detail: {rendered}"
   );
-  // Esc closed the view: a frame after the last open one shows the
-  // editor dock again (no search field).
   let last_open = outcome
     .frames
     .iter()
@@ -411,14 +365,6 @@ async fn mcp_view_lists_the_configured_mock_connection() {
   );
 }
 
-/// The mid-turn open (the operator's freeze): a running turn holds the
-/// session slot across its provider wait, and the old daemon handler
-/// waited out the whole session-build window before answering the roster
-/// alone, so `/mcp`/`/plugins` opened mid-turn froze the view for the
-/// bound (the `SESSION_BUILD_WAIT` seconds the freeze reported). The TS
-/// picker builds its rows from local state, so the mid-turn open is
-/// instant: the held-turn probe must answer within the interactive
-/// deadline.
 #[tokio::test]
 async fn get_mcp_connections_answers_instantly_mid_turn() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -454,8 +400,6 @@ async fn get_mcp_connections_answers_instantly_mid_turn() {
         elapsed < Duration::from_secs(5),
         "mid-turn get_mcp_connections took {elapsed:?}: the catalog open must be instant (the TS picker reads local state; the old handler waited out the session-build bound and froze the open mid-turn)"
     );
-  // The roster itself answered with the connected fixture (local state,
-  // not a kernel listing).
   let connections = data
     .get("connections")
     .and_then(Value::as_array)

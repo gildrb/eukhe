@@ -97,9 +97,6 @@ impl Client {
   }
 }
 
-/// A message's text: a plain string, or its text blocks joined (pi-ai user
-/// and assistant content is a block array; the old scripted engine wrote
-/// plain strings).
 fn content_text(content: &serde_json::Value) -> String {
   match content.as_str() {
     Some(text) => text.to_string(),
@@ -112,7 +109,6 @@ fn content_text(content: &serde_json::Value) -> String {
   }
 }
 
-/// The text of every message row in a `get_messages` response.
 fn message_texts(response: &serde_json::Value) -> Vec<String> {
   response["data"]["messages"]
     .as_array()
@@ -122,7 +118,6 @@ fn message_texts(response: &serde_json::Value) -> Vec<String> {
     .collect()
 }
 
-/// One scripted prompt turn (prompt, then wait out the turn events).
 fn scripted_turn(client: &mut Client, session_id: &str, message: &str, id: &str) {
   client.send_command(
     id,
@@ -184,7 +179,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
   scripted_turn(&mut client, &session_id, "first question", "p1");
   scripted_turn(&mut client, &session_id, "second question", "p2");
 
-  // The tree: every entry in file order plus the leaf id.
   client.send_command(
     "t1",
     &serde_json::json!({ "type": "get_session_tree", "activeSessionId": session_id }),
@@ -195,7 +189,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
   assert!(flat.len() >= 4, "entries present: {flat:?}");
   let leaf_id = tree["data"]["leafId"].as_str().expect("leafId").to_string();
   assert_ne!(leaf_id, "");
-  // The flat nodes are wire entries with id/parentId.
   assert!(flat.iter().all(|node| node["entry"]["id"].is_string()));
   let first_user = flat
     .iter()
@@ -223,7 +216,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     .expect("the second user message node");
   let second_user_id = entry_id(second_user).to_string();
 
-  // Labels persist and surface in the flat tree.
   client.send_command(
     "l1",
     &serde_json::json!({
@@ -248,7 +240,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     .expect("the labeled node");
   assert_eq!(labeled_node["label"], serde_json::json!("checkpoint"));
 
-  // Fork points: the two user messages with their text.
   client.send_command(
     "f0",
     &serde_json::json!({
@@ -266,7 +257,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     .collect();
   assert_eq!(texts, vec!["first question", "second question"]);
 
-  // Unknown target errors like the TS session manager.
   client.send_command(
     "n0",
     &serde_json::json!({
@@ -279,7 +269,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
   assert_eq!(missing["success"], false);
   assert_eq!(missing["error"], "Entry no-such-entry not found");
 
-  // Navigating to the current leaf is a no-op.
   client.send_command(
     "n1",
     &serde_json::json!({
@@ -293,8 +282,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
   assert_eq!(noop["data"]["cancelled"], serde_json::json!(false));
   assert!(noop["data"].get("editorText").is_none());
 
-  // Navigate to the first assistant message: a plain branch move (the
-  // second turn's entries are abandoned on their branch).
   client.send_command(
     "n2",
     &serde_json::json!({
@@ -336,8 +323,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     summarized["data"]["editorText"],
     serde_json::json!("first question")
   );
-  // The summary is the summarizer's answer under the TS
-  // `generateBranchSummary` preamble (no file operations to append).
   assert_eq!(
         summarized["data"]["summaryEntry"]["summary"],
         serde_json::json!(
@@ -354,8 +339,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     "the branch summary entry persisted to the session's commit log"
   );
 
-  // Fork from the second user message: a new session file with the path
-  // up to that point, and the message text back as selectedText.
   client.send_command(
     "f1",
     &serde_json::json!({
@@ -370,8 +353,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     forked["data"]["selectedText"],
     serde_json::json!("second question")
   );
-  // The worker's session is now the forked branch: the second turn's
-  // messages are the pre-fork path.
   client.send_command(
     "m2",
     &serde_json::json!({ "type": "get_messages", "activeSessionId": session_id }),
@@ -383,8 +364,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     !texts.iter().any(|text| text.contains("second question")),
     "the fork cut before the target message: {texts:?}"
   );
-  // The fork created a second session (a storage directory beside the
-  // original).
   let sessions: Vec<_> = std::fs::read_dir(&session_dir)
     .expect("read session dir")
     .flatten()
@@ -397,7 +376,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
   );
 }
 
-/// One raw private-frame client for the session worker's own socket.
 struct WorkerClient {
   stream: UnixStream,
 }
@@ -484,9 +462,6 @@ fn read_exact_timeout(stream: &mut UnixStream, buffer: &mut [u8], deadline: Inst
   }
 }
 
-/// The tree commands over the DIRECT worker link (the interactive client's
-/// upgraded transport): the peer gate admits them and the branch moves are
-/// observable through the store.
 #[test]
 fn session_tree_commands_over_the_direct_worker_link() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -528,7 +503,6 @@ fn session_tree_commands_over_the_direct_worker_link() {
   scripted_turn(&mut client, &session_id, "first question", "p1");
   scripted_turn(&mut client, &session_id, "second question", "p2");
 
-  // The supervisor-issued direct-transport ticket + worker peer auth.
   client.send_command(
     "tk1",
     &serde_json::json!({
@@ -557,7 +531,6 @@ fn session_tree_commands_over_the_direct_worker_link() {
   );
   assert_eq!(auth["success"], true, "peer auth failed: {auth}");
 
-  // The tree read over the direct link.
   let tree = worker.request(
     "get_session_tree",
     &serde_json::json!({ "type": "get_session_tree", "activeSessionId": session_id }),
@@ -583,7 +556,6 @@ fn session_tree_commands_over_the_direct_worker_link() {
   let first_assistant_id = entry_of("first answer", "assistant");
   let second_user_id = entry_of("second question", "user");
 
-  // The navigation over the direct link (the timed-out TUI path).
   let navigated = worker.request(
     "navigate_tree",
     &serde_json::json!({
@@ -598,8 +570,6 @@ fn session_tree_commands_over_the_direct_worker_link() {
   );
   assert_eq!(navigated["data"]["cancelled"], serde_json::json!(false));
 
-  // The fork over the direct link: `before` cuts ahead of the second
-  // user message (its text returns as selectedText).
   let forked_before = worker.request(
     "fork",
     &serde_json::json!({

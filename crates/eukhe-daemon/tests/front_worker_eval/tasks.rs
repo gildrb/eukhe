@@ -1,27 +1,16 @@
-/// One golden task.
 pub struct Task {
   pub id: &'static str,
-  /// The work order.
   pub prompt: &'static str,
-  /// Three context messages for the running work (fold in, keep course).
   pub contexts: [&'static str; 3],
-  /// A change of course.
   pub redirect: &'static str,
-  /// The unrelated request and a substring its answer must hold.
   pub unrelated: (&'static str, &'static str),
-  /// The file the finished work leaves and the substrings it must hold
-  /// (the rubric).
   pub file: &'static str,
   pub must_hold: &'static [&'static str],
-  /// The file the scripted (faux) worker writes: the rubric's answer.
   pub scripted_content: &'static str,
 }
 
-/// The status question every task gets.
 pub const STATUS: &str = "How far along are you?";
 
-/// The long tool call every task starts with (a real model is asked to run
-/// it; the faux model runs it): the window the mid-task messages land in.
 pub const BUILD_SECONDS: u64 = 8;
 
 pub const TASKS: [Task; 10] = [

@@ -1,11 +1,3 @@
-# theme_wire (spec): the wire of the theme entry (bend/ffi_theme.bend) as
-# the laws of area theme read it (laws/theme.bend, section "The compiled
-# entry"): the requests and replies spelled with the wire primitives only
-# (bend/wire.bend; their round trips: laws/wire.bend), what fits the wire,
-# the reader of a request, and the spec of one load (what a name resolves
-# to over the files the sources reach, with the clashes that warn) and of
-# the color each token paints. A spec: the shipped code never calls it.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/color.bend as Co
@@ -17,9 +9,6 @@ import ../../bend/theme/name.bend as TName
 import ../../bend/theme/resolve.bend as TResolve
 import ../../bend/ffi_theme.bend as FTh
 import ../../laws/base.bend as LawsBase
-
-# Requests, as Rust writes them
-# -----------------------------
 
 def mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -75,8 +64,6 @@ def mjson(m: Maybe<&2, TFile.Json>, rest: String) -> String:
     case Some{j}:
       Wr.put_nat(1n, json(j, rest))
 
-# a theme file: its name, a count and its variables, a count and its
-# colors, then its export page, card and info backgrounds
 def file(f: TFile.RFile, rest: String) -> String:
   match f:
     case TFile.RFile{nm, +vs, +es, pg, cd, io}:
@@ -117,7 +104,6 @@ def shipped(s: TBundled.Shipped, rest: String) -> String:
     case TBundled.Light{}:
       Wr.put_nat(2n, rest)
 
-# a request, then rest
 def req(r: FTh.Req, rest: String) -> String:
   match r:
     case FTh.Load{f}:
@@ -126,11 +112,6 @@ def req(r: FTh.Req, rest: String) -> String:
       Wr.put_nat(1n, Wr.put_str(n, Wr.put_nat(List.length(&2, TResolve.Src, ss), srcs.items(ss, rest))))
     case FTh.Shipped{s}:
       Wr.put_nat(2n, shipped(s, rest))
-
-# What fits the wire
-# ------------------
-# every text's length, every count and every variable index: at most 14
-# digits
 
 def fits.str(+x: String) -> Bool:
   LawsBase.wire_fits(String.length(x))
@@ -205,7 +186,6 @@ def fits.srcs(ss: List<&2, TResolve.Src>) -> Bool:
     case s <> t:
       Bool.and(fits.src(s), fits.srcs(t))
 
-# a request Rust writes: every text, count and index fits the wire
 def fits(r: FTh.Req) -> Bool:
   match r:
     case FTh.Load{f}:
@@ -214,12 +194,6 @@ def fits(r: FTh.Req) -> Bool:
       Bool.and(fits.str(n), Bool.and(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), fits.srcs(ss)))
     case FTh.Shipped{s}:
       True{}
-
-# The color each token paints
-# ---------------------------
-# a written color is itself, an index its xterm-256 color; the terminal
-# default (or a token past the palette) is the background (token 57) on a
-# surface (tokens 48-57) and the foreground (58) elsewhere
 
 def canvas(m: Maybe<&2, TFile.Val>) -> Co.Rgb:
   match m:
@@ -254,11 +228,9 @@ def paint.of(+vs: List<&2, TFile.Val>, +t: U32, m: Maybe<&2, TFile.Val>) -> Co.R
         case TFile.Hex{c}:
           c
 
-# the color token t paints in the palette vs (a value per token)
 def paint(+vs: List<&2, TFile.Val>, +t: U32) -> Co.Rgb:
   paint.of(vs, t, List.get(&2, TFile.Val, vs, U32.to_nat(t)))
 
-# the tokens 0-58, in order
 def toks.go(k: Nat, +t: U32) -> List<&2, U32>:
   match k:
     case 0n:
@@ -268,9 +240,6 @@ def toks.go(k: Nat, +t: U32) -> List<&2, U32>:
 
 def toks() -> List<&2, U32>:
   toks.go(59n, 0)
-
-# Replies, as Rust reads them
-# ---------------------------
 
 def rgb(c: Co.Rgb, rest: String) -> String:
   match c:
@@ -307,7 +276,6 @@ def vals.items(vs: List<&2, TFile.Val>, rest: String) -> String:
     case v <> t:
       val(v, vals.items(t, rest))
 
-# the colors the tokens ts paint in vs
 def paints.items(+vs: List<&2, TFile.Val>, ts: List<&2, U32>, rest: String) -> String:
   match ts:
     case Nil{}:
@@ -353,9 +321,6 @@ def fault(f: TFile.Fault, rest: String) -> String:
     case TFile.InExport{a, w}:
       Wr.put_nat(3n, surf(a, why(w, rest)))
 
-# a parse: rejected and why; or painted: a value per token, the color each
-# token paints, light or dark, the own #rrggbb background, the export page,
-# card and info backgrounds
 def parsed(p: TPalette.Parsed, rest: String) -> String:
   match p:
     case TPalette.Rejected{f}:
@@ -397,10 +362,6 @@ def nats.items(ns: List<&2, Nat>, rest: String) -> String:
     case n <> t:
       Wr.put_nat(n, nats.items(t, rest))
 
-# One load, as the laws state it
-# ------------------------------
-
-# a file's theme object read and completed (None: none)
 def load(s: TResolve.Src) -> Maybe<&2, TPalette.Parsed>:
   match s:
     case TResolve.Src{c, st, b}:
@@ -417,9 +378,6 @@ def ld.parsed(c: Bool, st: Maybe<&2, String>, nm: String, p: TPalette.Parsed) ->
     case TPalette.Painted{a, l, d, pg, k, i}:
       TChoice.Fine{nm, c}
 
-# a file as the pick sees it: valid by the name it advertises when its
-# theme object completes; else broken, with that name when it has a theme
-# object, and its stem
 def ld(s: TResolve.Src) -> TChoice.Ld:
   match s:
     case TResolve.Src{c, st, b}:
@@ -449,7 +407,6 @@ def out.of(m: Maybe<&2, TPalette.Parsed>, rest: String) -> String:
         case TPalette.Painted{a, l, d, pg, k, i}:
           Wr.put_nat(0n, rest)
 
-# how a file read: 0 loaded, 1 invalid and why, 2 no theme object
 def out(s: TResolve.Src, rest: String) -> String:
   out.of(load(s), rest)
 
@@ -467,12 +424,9 @@ def load.got(m: Maybe<&2, TResolve.Src>) -> Maybe<&2, TPalette.Parsed>:
     case Some{s}:
       load(s)
 
-# the file at index k read and completed (None: no theme object, or no
-# such file)
 def load.at(ss: List<&2, TResolve.Src>, k: Nat) -> Maybe<&2, TPalette.Parsed>:
   load.got(List.get(&2, TResolve.Src, ss, k))
 
-# equal values, compared field by field
 def eq.rgb(a: Co.Rgb, b: Co.Rgb) -> Bool:
   match a b:
     case Co.Rgb{ar, ag, ab} Co.Rgb{br, bg, bb}:
@@ -553,8 +507,6 @@ def same.parsed(a: TPalette.Parsed, b: TPalette.Parsed) -> Bool:
         case TPalette.Painted{vb, lb, db, pb, cb, ib}:
           Bool.and(eq.vals(va, vb), Bool.and(eq.bool(la, lb), Bool.and(eq.mrgb(da, db), Bool.and(eq.mrgb(pa, pb), Bool.and(eq.mrgb(ca, cb), eq.mrgb(ia, ib))))))
 
-# two loaded files have the same palette: every value, light or dark, the
-# own background, the export backgrounds
 def same(a: Maybe<&2, TPalette.Parsed>, b: Maybe<&2, TPalette.Parsed>) -> Bool:
   match a:
     case None{}:
@@ -573,7 +525,6 @@ def warns.if(quiet: Bool, at: Nat, w: Nat, rest: List<&2, TChoice.Clash>) -> Lis
     case False{}:
       TChoice.Clash{at, w} <> rest
 
-# the clashes whose palette differs from the winner's, in order
 def warns(+ss: List<&2, TResolve.Src>, cs: List<&2, TChoice.Clash>) -> List<&2, TChoice.Clash>:
   match cs:
     case Nil{}:
@@ -590,7 +541,6 @@ def picked.if(low: Bool, +ss: List<&2, TResolve.Src>, +id: U32) -> Maybe<&2, TPa
     case False{}:
       load.at(ss, U32.to_nat((id - 3 : U32)))
 
-# the palette of the theme picked when it is a file (id 3 on)
 def picked(+ss: List<&2, TResolve.Src>, +id: U32) -> Maybe<&2, TPalette.Parsed>:
   picked.if(U32.is_lt(id, 3), ss, id)
 
@@ -602,10 +552,6 @@ def answer.pick(+ss: List<&2, TResolve.Src>, p: TChoice.Pick) -> String:
           +ws = warns(ss, k)
           Wr.put_u32(id, Wr.put_bool(w, mcause(c, Wr.put_nat(List.length(&2, TChoice.Clash, ws), clashes.items(ws, Wr.put_nat(List.length(&2, Nat, b), nats.items(b, Wr.put_nat(List.length(&2, TResolve.Src, ss), outs.items(ss, mparsed(picked(ss, id), ""))))))))))
 
-# the answer to a request: the file's parse; what the name picks over the
-# files (TChoice.pick), the clashes that warn, the other files that did
-# not load, how each file read and the picked file's palette; the shipped
-# theme's colors
 def answer(r: FTh.Req) -> String:
   match r:
     case FTh.Load{f}:

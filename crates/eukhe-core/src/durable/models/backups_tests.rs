@@ -67,11 +67,6 @@ fn local_capacity_cannot_trigger_a_backup_even_when_its_text_names_a_limit() {
   assert_eq!(trigger(&message, Some(&Why::Login)), None);
 }
 
-/// A usage-limit error (the known `subscription_sharing_usage_limit_exceeded`
-/// wording, a known dead-end text) triggers; a plain 429 rate limit, a
-/// 5xx, and a timeout never do; 401 and 403 auth rejections and a 404
-/// model gone each trigger their own cause; a spent payment balance is a
-/// usage limit; the account book's verdict triggers on its own.
 #[test]
 fn the_trigger_reads_the_dead_ends_and_skips_the_transient() {
   let limit = {
@@ -152,9 +147,6 @@ fn the_trigger_reads_the_dead_ends_and_skips_the_transient() {
   );
 }
 
-/// A window at its full thousand permille is spent while its reset
-/// holds; a reading with room left, and a spent window whose reset
-/// passed, are not.
 #[test]
 fn quota_exhausted_reads_the_windows_resets() {
   let window = |used_permille: u32, resets_at_ms: Option<u64>| QuotaWindow {
@@ -186,10 +178,6 @@ fn quota_exhausted_reads_the_windows_resets() {
   assert!(!quota_exhausted(None, now));
 }
 
-/// The pick takes the first usable entry in chain order: the session
-/// model and tried entries never; a dead one, one without credentials, a
-/// text-only one for an image request, and one with a spent quota window
-/// each skip; all dead: no pick.
 #[test]
 fn the_pick_takes_the_first_usable_entry_in_chain_order() {
   fn entry(model: &Model, tried: bool, dead: bool, credentialed: bool) -> Entry<'_> {
@@ -209,7 +197,6 @@ fn the_pick_takes_the_first_usable_entry_in_chain_order() {
     model("c", "second"),
     model("d", "third"),
   ];
-  // Backup 1 on a dead end of the session model.
   assert_eq!(
     pick(&[
       entry(&primary, true, false, true),
@@ -218,7 +205,6 @@ fn the_pick_takes_the_first_usable_entry_in_chain_order() {
     ]),
     Some(&first)
   );
-  // A backup with no credential skips to the next.
   assert_eq!(
     pick(&[
       entry(&primary, true, false, true),
@@ -227,7 +213,6 @@ fn the_pick_takes_the_first_usable_entry_in_chain_order() {
     ]),
     Some(&second)
   );
-  // Dead, image-less and quota-spent entries skip; all dead: none.
   let unusable = entry(&first, false, true, true);
   let mut no_images = entry(&second, false, false, true);
   no_images.images = false;
@@ -249,7 +234,6 @@ fn the_pick_takes_the_first_usable_entry_in_chain_order() {
   );
 }
 
-/// The notice is one line in the switch's shape.
 #[test]
 fn the_notice_is_one_line() {
   assert_eq!(
@@ -262,10 +246,6 @@ fn the_notice_is_one_line() {
   );
 }
 
-/// The chain references read the setting against the catalog: an entry
-/// that names no catalog model, that is the session model, or that
-/// repeats an earlier entry drops with a diagnostic each; the rest keep
-/// the listed order; the unset setting is empty.
 #[test]
 fn the_references_resolve_against_the_catalog() {
   let dir = tempfile::tempdir().expect("tempdir");

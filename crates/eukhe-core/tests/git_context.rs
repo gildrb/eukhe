@@ -126,7 +126,6 @@ fn returns_none_outside_a_git_repo() {
 fn fresh_repo_without_commits_still_reports_branch() {
   let repo = tempfile::tempdir().unwrap();
   init_repo(repo.path());
-  // No commit yet: `rev-parse HEAD` fails, but the branch exists.
   let context = capture_git_context(repo.path()).unwrap();
   assert_eq!(context.branch.as_deref(), Some("main"));
   assert_eq!(context.commit, None);
@@ -146,7 +145,6 @@ fn dirty_tree_does_not_change_capture() {
     ],
   );
   let sha = commit(repo.path(), "init");
-  // Leave the tree dirty: capture ignores worktree state.
   std::fs::write(repo.path().join("file.txt"), "dirty\n").unwrap();
 
   assert_eq!(
@@ -159,12 +157,6 @@ fn dirty_tree_does_not_change_capture() {
   );
 }
 
-/// Byte-parity pin: a session header captured by the installed TS binary
-/// (0.9.5) in a fixture repo parses into the same Rust git context, wire
-/// shape included. The line below is the verbatim first line of
-/// `~/.eukhe/sessions/<id>.jsonl` produced by
-/// `eukhe -p --session-dir ... "say hi"` in that repo (the turn itself
-/// failed on billing; the header is written before any model call).
 #[test]
 fn ts_binary_session_header_round_trips() {
   let ts_header = concat!(
@@ -185,7 +177,6 @@ fn ts_binary_session_header_round_trips() {
       branch: Some("main".to_string()),
     })
   );
-  // The Rust side re-serializes to the same camelCase wire shape.
   let round_trip = serde_json::to_value(&header.git).unwrap();
   assert_eq!(
     round_trip,
@@ -197,8 +188,6 @@ fn ts_binary_session_header_round_trips() {
   );
 }
 
-/// A legacy session file whose header carries the repo's current git
-/// context (the header the TS writer stamps), loaded read-only.
 fn session_at_head(repo: &Path, sessions: &Path) -> SessionManager {
   let header = serde_json::json!({
       "type": "session", "version": 3, "id": "git-session",
@@ -237,7 +226,6 @@ fn records_git_state_when_commit_changes() {
   init_repo(repo.path());
   commit(repo.path(), "init");
 
-  // The header captures the first commit; the run lands on the second.
   let mut manager = session_at_head(repo.path(), sessions.path());
   let second_sha = commit(repo.path(), "second");
   assert!(manager
@@ -255,7 +243,6 @@ fn records_git_state_when_commit_changes() {
     }
     other => panic!("expected git_state, got {other:?}"),
   }
-  // Unchanged context dedupes away.
   assert_eq!(
     manager.record_git_state_if_changed(capture_git_context(repo.path()).unwrap()),
     None

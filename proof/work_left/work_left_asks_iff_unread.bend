@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW work_left_asks_iff_unread
-#
-# PROOF: project the ask result from the shared case analysis.
-
 import Base
 import ../../bend/work_left.bend as Wl
 import ../../spec/agents/work_left.bend as SpL

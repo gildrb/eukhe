@@ -8,11 +8,8 @@ const DEFAULT_LIST_TIMEOUT: Duration = Duration::from_secs(1);
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_MAX_BUFFER_BYTES: usize = 50 * 1024 * 1024;
 
-/// One clipboard image: the base64 payload plus its sniffed mime type
-/// (the same attachment type disk-loaded images produce).
 pub type ClipboardImage = LoadedImage;
 
-/// Strip parameters from a mime type (`image/png; charset=...`).
 fn base_mime_type(mime_type: &str) -> String {
   mime_type
     .split(';')
@@ -22,9 +19,6 @@ fn base_mime_type(mime_type: &str) -> String {
     .to_lowercase()
 }
 
-/// The supported image type among `types`, preferring the
-/// `SUPPORTED_IMAGE_MIME_TYPES` order; any other `image/*` type loses to
-/// `None` (the converter is unavailable, so it cannot be sent).
 fn select_supported_image_mime_type(types: &[String]) -> Option<String> {
   let normalized: Vec<String> = types
     .iter()
@@ -40,8 +34,6 @@ fn select_supported_image_mime_type(types: &[String]) -> Option<String> {
   None
 }
 
-/// Run one command with a hard timeout and capture stdout. `None` on
-/// spawn failure, nonzero exit, or timeout.
 async fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
   let child = Command::new(program)
     .args(args)
@@ -63,13 +55,11 @@ async fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<
   Some(output.stdout)
 }
 
-/// Whether this is a Wayland session (TS `isWaylandSession`).
 fn is_wayland_session() -> bool {
   std::env::var_os("WAYLAND_DISPLAY").is_some()
     || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
 }
 
-/// Split a command's textual stdout into trimmed lines.
 fn stdout_lines(stdout: &[u8]) -> Vec<String> {
   String::from_utf8_lossy(stdout)
     .lines()
@@ -78,8 +68,6 @@ fn stdout_lines(stdout: &[u8]) -> Vec<String> {
     .collect()
 }
 
-/// `wl-paste` (Wayland): list the offered types, pick the preferred
-/// supported image type, read it without a trailing newline.
 async fn read_via_wl_paste() -> Option<ClipboardImage> {
   let types =
     stdout_lines(&run_command("wl-paste", &["--list-types"], DEFAULT_LIST_TIMEOUT).await?);
@@ -93,8 +81,6 @@ async fn read_via_wl_paste() -> Option<ClipboardImage> {
   clipboard_image_from_bytes(bytes)
 }
 
-/// `xclip` (X11): enumerate `TARGETS`, then read the preferred supported
-/// image type (trying each in order when no target matched).
 async fn read_via_xclip() -> Option<ClipboardImage> {
   let targets = run_command(
     "xclip",
@@ -123,13 +109,6 @@ async fn read_via_xclip() -> Option<ClipboardImage> {
   None
 }
 
-/// Validate clipboard bytes against the supported formats by content (the
-/// clipboard-reported type may be missing or wrong, and there is no image
-/// converter to fall back on - the TS product converts unsupported types
-/// to PNG through Photon and drops the image when it is unavailable;
-/// content sniffing is this port's equivalent check). Returns the payload
-/// with the sniffed mime type, or `None` when the bytes are not a
-/// supported image.
 fn clipboard_image_from_bytes(bytes: Vec<u8>) -> Option<ClipboardImage> {
   use base64::Engine;
   if bytes.is_empty() {
@@ -142,8 +121,6 @@ fn clipboard_image_from_bytes(bytes: Vec<u8>) -> Option<ClipboardImage> {
   })
 }
 
-/// A unique temp-file suffix: the per-process random hasher seeded by the
-/// OS plus the current nanosecond clock.
 fn unique_suffix() -> String {
   use std::collections::hash_map::RandomState;
   use std::hash::{BuildHasher, Hasher};
@@ -157,12 +134,6 @@ fn unique_suffix() -> String {
   format!("{:016x}", hasher.finish())
 }
 
-/// macOS (the TS native clipboard module's role): a
-/// JavaScript-for-Automation script reads the pasteboard's PNG data and
-/// writes it to a temp file, which we read back and remove. PNG is the
-/// screenshot format; non-PNG pasteboard image flavors are not read. The
-/// temp path rides the script's argv (`run(argv)`), never its source: a
-/// `$TMPDIR` with a quote cannot break out of a JS string literal.
 async fn read_via_osascript() -> Option<ClipboardImage> {
   const SCRIPT: &str = r"ObjC.import('Cocoa');
 function run(argv) {
@@ -196,13 +167,6 @@ function run(argv) {
   image
 }
 
-/// Read an image from the system clipboard, if one of the supported types
-/// is present. Termux exposes no clipboard image path (TS guard). The
-/// reader order matches the TS `readClipboardImage`: Wayland sessions
-/// try `wl-paste` then `xclip`; X11 sessions use `xclip`; macOS reads
-/// the pasteboard through osascript. The TS
-/// native-module readers that need a bundled binary are replaced by the
-/// command-line equivalents.
 pub async fn read_clipboard_image() -> Option<ClipboardImage> {
   if let Some(path) = std::env::var_os("EUKHE_TEST_CLIPBOARD_IMAGE") {
     return std::fs::read(path)
@@ -251,8 +215,6 @@ mod tests {
       select_supported_image_mime_type(&mixed),
       Some("image/png".to_string())
     );
-    // An unsupported image type is never selected: it cannot be sent
-    // without the converter.
     assert_eq!(
       select_supported_image_mime_type(&["image/bmp".to_string()]),
       None

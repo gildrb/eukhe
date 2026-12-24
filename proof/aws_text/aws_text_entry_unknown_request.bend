@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_text_entry_unknown_request
-#
-# PROOF: the tag 6 + n reads as itself when it fits and as Bad when too
-# long (ws_nat_read); both ways the request is Bad.
-
 import Base
 import ../../bend/ffi_aws_text.bend as FA
 import ../../bend/wire.bend as Wr

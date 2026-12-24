@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_decides
-#
-# PROOF of LAW path_policy_ffi_decides: the spec's spelling of a request
-# is the entry's encoding (pe.put: the flat lists and rules are the
-# spec's, wire_nats_spells), and its fits are the entry's (pe.fits); the
-# entry answers the model's judgment of it (path_policy_ffi_answers),
-# which is the spec's class and secret test (pe.reply: path_class_spec,
-# path_holds_spec).
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp

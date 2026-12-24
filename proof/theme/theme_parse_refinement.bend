@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_parse_refinement: an unset refinement
-# token fills from the table of the background's mode (PP.pp.mode), and
-# the parse's mode is that background's
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

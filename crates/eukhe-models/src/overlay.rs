@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::Model;
 
-/// The overlay document: when it was last refreshed (UTC ISO 8601), per
-/// provider the models its listing added, and per provider every id its
-/// listing named (absent in files written before the field existed).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshOverlay {
@@ -19,19 +16,13 @@ pub struct RefreshOverlay {
   pub offered: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// What one provider's listing gives against the built-in catalog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderListing {
-  /// The chat models the catalog lacks, in listing order.
   pub added: Vec<Model>,
-  /// How many listed chat models the catalog already has.
   pub known: usize,
-  /// Every id the listing named, chat model or not.
   pub offered: BTreeSet<String>,
 }
 
-/// Parts of an id that mark a model other than a chat model (embedding,
-/// speech, image, moderation, search, realtime).
 const NON_CHAT_MARKERS: [&str; 14] = [
   "embed",
   "whisper",
@@ -49,13 +40,8 @@ const NON_CHAT_MARKERS: [&str; 14] = [
   "search",
 ];
 
-/// The id prefixes of the `openai` provider's chat models: its listing
-/// also names fine-tunes, legacy completions and other kinds.
 const OPENAI_CHAT_PREFIXES: [&str; 5] = ["gpt-", "o1", "o3", "o4", "chatgpt"];
 
-/// Whether `listed` is a chat model of `provider`: not one the provider
-/// marks as another kind, no non-chat marker in its id, and for `openai`
-/// one of its chat prefixes.
 fn is_chat_listing(provider: &str, listed: &ListedModel) -> bool {
   let id = listed.id.to_lowercase();
   listed.chat != Some(false)
@@ -66,7 +52,6 @@ fn is_chat_listing(provider: &str, listed: &ListedModel) -> bool {
         .any(|prefix| id.starts_with(prefix)))
 }
 
-/// The length of the common prefix of `left` and `right`, in chars.
 fn common_prefix(left: &str, right: &str) -> usize {
   left
     .chars()
@@ -75,8 +60,6 @@ fn common_prefix(left: &str, right: &str) -> usize {
     .count()
 }
 
-/// The sibling whose id shares the longest prefix with `id`; the first in
-/// catalog order on a tie. `None` without siblings.
 fn nearest_sibling<'a>(siblings: &[&'a Model], id: &str) -> Option<&'a Model> {
   siblings
     .iter()
@@ -85,7 +68,6 @@ fn nearest_sibling<'a>(siblings: &[&'a Model], id: &str) -> Option<&'a Model> {
     .max_by_key(|sibling| common_prefix(&sibling.id, id))
 }
 
-/// `listed` as a catalog model built from `template` (see the module docs).
 #[must_use]
 pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
   let reasoning = listed.reasoning.unwrap_or(template.reasoning);
@@ -118,10 +100,6 @@ pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
   }
 }
 
-/// `provider`'s `listed` models against the built-in catalog `pinned`:
-/// the chat models it lacks, built from their nearest siblings, and the
-/// count of those it has. `None` when the catalog has no model of
-/// `provider` to build from.
 #[must_use]
 pub fn provider_listing(
   pinned: &[Model],
@@ -147,7 +125,6 @@ pub fn provider_listing(
       nearest_sibling(&siblings, &entry.id).map(|template| model_from_listing(template, entry))
     })
     .collect::<Vec<_>>();
-  // Every distinct chat id is either pinned or added: siblings is nonempty.
   let known = seen.len() - added.len();
   Some(ProviderListing {
     added,
@@ -156,9 +133,6 @@ pub fn provider_listing(
   })
 }
 
-/// `overlay` with `provider`'s added models and offered ids replaced by
-/// `listing`'s (`None` or an empty list removes them) and the refresh date
-/// set.
 #[must_use]
 pub fn with_provider_listing(
   mut overlay: RefreshOverlay,
@@ -183,7 +157,6 @@ pub fn with_provider_listing(
 }
 
 impl RefreshOverlay {
-  /// Whether `provider`'s last recorded listing named model `id`.
   #[must_use]
   pub fn account_offer(&self, provider: &str, id: &str) -> AccountOffer {
     match self.offered.get(provider) {
@@ -194,8 +167,6 @@ impl RefreshOverlay {
   }
 }
 
-/// The overlay's models the built-in catalog `pinned` lacks, each
-/// provider and id once, in provider order then listing order.
 #[must_use]
 pub fn overlay_models(pinned: &[Model], overlay: &RefreshOverlay) -> Vec<Model> {
   let mut taken: HashSet<(&str, &str)> = pinned

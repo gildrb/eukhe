@@ -1,7 +1,6 @@
 use super::MarkdownStyle;
 use crate::style::Modifier;
 use crate::{Line, Span};
-/// Inline rendering: bold, italic, strikethrough, code, links.
 #[must_use]
 pub fn render_inline(text: &str, style: &MarkdownStyle) -> Line {
   render_inline_with_url_slots(text, style).0
@@ -31,7 +30,6 @@ impl InlineOutput {
   }
 
   fn link(&mut self, start: usize, label: &str, url: &str, style: &MarkdownStyle) {
-    // Even an empty label renders a single empty span.
     let spans = &mut self.spans[start..];
     for span in &mut *spans {
       span.style = span.style.add_modifier(Modifier::UNDERLINED);
@@ -97,7 +95,6 @@ impl InlineOutput {
         if len == 3 || !inner.trim().is_empty() {
           self.plain(slice(plain, i), style);
           if len == 3 {
-            // Triple emphasis is literal, including empty or blank text.
             self
               .spans
               .push(Span::styled(inner, style.body.add_modifier(modifier)));
@@ -115,7 +112,6 @@ impl InlineOutput {
         i += 1;
         continue;
       }
-      // Only attempt the bare-url regex for a feasible prefix.
       let rest = &text[offsets[i]..];
       let token = if c == '<' {
         crate::autolink::angle_token(rest)

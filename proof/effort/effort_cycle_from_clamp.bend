@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW effort_cycle_from_clamp
-# Both steps start at the clamp of their level, and the clamp of a clamp
-# is the clamp (LA.pe.clamp_idem).
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort

@@ -41,8 +41,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-# The checkout this script is in, as invoked (symlinks kept, as `cd` keeps
-# them): the gate worktree's path is the same every night.
 ROOT = os.path.normpath(
   os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 )
@@ -90,7 +88,6 @@ def status() -> int:
   if not SUMMARY.is_file() or SUMMARY.stat().st_size == 0:
     print(f"no {PREFIX} run yet ({SUMMARY} is empty)")
     return 0
-  # The last record: its result line and the detail lines under it.
   lines = SUMMARY.read_text(encoding="utf-8", errors="replace").split("\n")
   if lines[-1] == "":
     lines.pop()
@@ -209,8 +206,6 @@ def dispatch(worktree: str, sha: str, refreshed: bool, archive: Path) -> None:
   repo = re.sub(r"\.git$", "", re.sub(r".*github\.com[:/]", "", github))
   with archive.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
-  # A draft is private to maintainers. The workflow rechecks the digest
-  # independently of the upload and keeps the draft for failed-job retries.
   stage = f"ci-linux-{sha}-{digest}"
   subprocess.run(
     [
@@ -257,8 +252,6 @@ def run() -> int:
   STATE.mkdir(parents=True, exist_ok=True)
   common = os.path.normpath(os.path.join(ROOT, git("rev-parse", "--git-common-dir")))
   worktree = f"{os.path.dirname(common)}-ci"
-  # Not inherited by the gate (Python's descriptors are not): a process
-  # the gate leaves behind never holds the lock.
   lock = os.open(
     f"{common}/eukhe-ci-nightly.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666
   )
@@ -272,8 +265,6 @@ def run() -> int:
   if not RELEASE:
     if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
       sha = git("rev-parse", f"{sha}^")
-    # A catalog refresh lands on main only after passing this same
-    # gate. Don't spend another full test run on it during packaging.
     for log in (STATE / "nightly.log", SUMMARY):
       if not log.is_file():
         continue
@@ -336,8 +327,6 @@ def run() -> int:
     stderr=subprocess.DEVNULL,
     text=True,
   ).stdout.rstrip("\n")
-  # Keep compiled dependencies across fixes. Bound stale Cargo artifacts
-  # before the next build without removing the target subvolume itself.
   target = Path(worktree) / "target"
   if target.is_dir():
     kib = int(subprocess.check_output(["du", "-sk", target], text=True).split()[0])
@@ -413,8 +402,6 @@ def run() -> int:
       if builder is not None and builder.poll() is None:
         builder.terminate()
         builder.wait()
-    # The Linux candidate is usable as soon as both local jobs pass.
-    # Atomic replacement keeps the last good build through a failed run.
     archive = archive.replace(STATE / archive.name)
     try:
       dispatch(worktree, sha, refreshed, archive)

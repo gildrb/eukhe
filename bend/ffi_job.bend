@@ -2,19 +2,6 @@ import Base
 import ./wire.bend as W
 import ./job.bend as M
 
-# ffi_job: one event of a job (bend/job.bend `feed`, with the bytes kept
-# plus dropped held to the bound t, and `ends.of`) as an entry of the
-# compiled Bend core. The request: t (Rust sends the wire's largest Nat),
-# the output cap (Maybe: None is
-# the opt-out), the job, the event. The reply: the job after the event,
-# then the ends the event reported (a List).
-#   J:   Live 0 (kept, dropped) | Ended 1 (kept, dropped, End)
-#   End: Exited 0 (Code) | Killed 1          Code: hi, lo (U32 words)
-#   JEv: Out 0 (n) | Quit 1 (Code) | Kill 2 | Tick 3
-
-# Encoders
-# --------
-
 def put_code(c: M.Code, rest: String) -> String:
   match c:
     case M.Code{hi, lo}:
@@ -57,9 +44,6 @@ def put_req(t: Nat, cap: Maybe<&2, Nat>, j: M.J, e: M.JEv) -> String:
 
 def put_reply(j: M.J, es: List<&2, M.End>) -> String:
   put_job(j, W.put_list(~M.End, ~put_end, es, ""))
-
-# Decoders
-# --------
 
 def get_code.lo(+hi: U32, r: W.Dec<U32>) -> W.Dec<M.Code>:
   match r:
@@ -232,9 +216,6 @@ def get_cap.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 
 def get_cap(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_cap.go(W.get_nat(s))
-
-# The entry
-# ---------
 
 def run.end(left: Bool, +t: Nat, +cap: Maybe<&2, Nat>, +j: M.J, +e: M.JEv) -> String:
   match left:

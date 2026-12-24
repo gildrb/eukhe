@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_blank_runs_nothing
-#
-# PROOF of LAW command_blank_runs_nothing: by induction on the line: the
-# empty line is one empty word, which leaves the walk at the root; a
-# space before a blank line adds an empty word first, which leaves the
-# walk at the root too; the root finishes as no command.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/named.bend as CommandNamed

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW log_tail_exact
-#
-# The file of the facts has the length of the facts (lte.len) and its last
-# newline where the facts put it (lte.none, lte.some): the open's decision
-# on it is the spec's (log_open_cuts_the_torn_tail). A newline at or past
-# the end is refused (log_open_refuses_odd_facts).
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../laws/log.bend as Log

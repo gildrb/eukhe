@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area run share
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/retry.bend as R
@@ -18,7 +16,6 @@ import ../base/nat.bend as LNat
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
-# max(cap, 1) = 1 + (cap - 1)
 def max1(cap: Nat) -> {Nat.max(cap, 1n) == 1n+Nat.sub(cap, 1n) : Nat}:
   match cap:
     case 0n:
@@ -30,19 +27,12 @@ def max1(cap: Nat) -> {Nat.max(cap, 1n) == 1n+Nat.sub(cap, 1n) : Nat}:
         case 1n+j:
           {==}
 
-# The invariant
-# -------------
-# After any inputs, with k the counted rounds: the cap ended the run only
-# after max(cap, 1) rounds; and a run that did not fail has made
-# cap - 1 - r rounds.
-
 def Inv(+cap: Nat, +ph: RnState.Ph, +r: Nat, +k: Nat) -> Type:
   Or({RnState.Ph.capped(ph) == False{} : Bool}, {k == Nat.max(cap, 1n) : Nat}) & Or({RnState.Ph.failed(ph) == True{} : Bool}, {Nat.add(k, 1n+r) == Nat.max(cap, 1n) : Nat})
 
 def InvS(+cfg: RnState.Cfg, +s: RnState.St, +k: Nat) -> Type:
   Inv(RnState.Cfg.cap(cfg), RnState.St.ph(s), RnState.St.r(s), k)
 
-# a live run has not failed
 def cap_of(-T: Type, o: Or({False{} == True{} : Bool}, T)) -> T:
   match o:
     case Inl{x}:
@@ -54,7 +44,6 @@ def cap_next(n: Nat, -s: Nat, -cap: Nat, capv: {Nat.add(n, 2n+s) == cap : Nat}) 
   %capv : {1n+Nat.add(n, 1n+s) == _ : Nat}
   LNat.add_succ_r(n, 1n+s)
 
-# the round that meets the cap is the max(cap, 1)th
 def one_more(+n: Nat, -m: Nat, capv: {Nat.add(n, 1n+0n) == m : Nat}) -> {1n+n == m : Nat}:
   %capv : {1n+n == _ : Nat}
   %LNat.add_succ_r(n, 0n) : {1n+n == _ : Nat}
@@ -161,7 +150,6 @@ def inv_compact(+cap: Nat, +P: Nat, +A: Nat, +N: Nat, over: Bool, got: RnState.G
     case over RnState.Broke{}:
       (Inl{{==}}, Inl{{==}})
 
-# one input keeps the invariant
 def inv_step(+cfg: RnState.Cfg, +s: RnState.St, +k: Nat, +e: RnState.Ev, i: InvS(cfg, s, k)) -> InvS(cfg, RnStep.step(cfg, s, e), RnMeasure.counted(RnState.St.ph(s), e, k)):
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:
@@ -206,20 +194,10 @@ def inv_run(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, +s: RnState.St, +k: Na
     case +e <> rest:
       inv_run(rest, cfg, RnStep.step(cfg, s, e), RnMeasure.counted(RnState.St.ph(s), e, k), inv_step(cfg, s, k, e, i))
 
-# a run starts with the invariant
 def inv_init(+cfg: RnState.Cfg) -> InvS(cfg, RnState.init(cfg), 0n):
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:
       (Inl{{==}}, Inr{Equal.sym(Nat, Nat.max(cap, 1n), 1n+Nat.sub(cap, 1n), max1(cap))})
-
-# The decisions Rust calls (H4.9)
-# --------------------------------
-# rk.*: lemmas of the decision laws of laws/run/model.bend (H4.9). rk.r_*
-# is the step after a reply over Rust's counters as they grow, a
-# proof-side characterization of decide.reply (rk.reply_rule: the counts
-# left are exact, by induction on the counts and the limits) that the
-# laws on decide.reply are read from; the counts left lose nothing
-# (m - (m - x) = x for x <= m), and the core's cap changes no decision.
 
 def rk.r_wait(waits: Bool) -> RnDecision.Then:
   match waits:
@@ -344,9 +322,6 @@ def rk.reply_base(+l: RnDecision.Lim, +t: RnDecision.At, +reply: RnState.Reply) 
             case RnState.Overflow{cut}:
               rk.over(RnState.Cfg{rounds, wait, retries, most}, 0n, Nat.sub(retries, Nat.sub(Nat.sub(attempt, 1n), notes)), Nat.sub(most, notes), Nat.sub(wait, waited), compacted, cut)
 
-# the step through on_stream reads the base step through it: a match on
-# cut then the budget left, so a congruence over the base step recurses
-# on the budget counts until one side is a literal
 def rk.on_stream_cong(+base1: RnDecision.Then, +base2: RnDecision.Then, +cut: Bool, +streams: Nat, +spent: Nat, +e: {base1 == base2 : RnDecision.Then}) -> {RnDecision.Then.on_stream(base1, cut, streams, spent) == RnDecision.Then.on_stream(base2, cut, streams, spent) : RnDecision.Then}:
   match cut streams spent:
     case False{} y x:
@@ -361,15 +336,12 @@ def rk.on_stream_cong(+base1: RnDecision.Then, +base2: RnDecision.Then, +cut: Bo
 def rk.reply_rule(+l: RnDecision.Lim, +t: RnDecision.At, +reply: RnState.Reply) -> {RnDecision.decide.reply(l, t, reply, False{}) == rk.r_reply(l, t, reply) : RnDecision.Then}:
   rk.on_stream_cong(RnDecision.Then.ph(RnDecision.Reply.noted(reply), RnState.St.ph(RnStep.call(RnDecision.Lim.cfg(l), reply, 0n, RnDecision.At.c(t), RnDecision.At.a(l, t), RnDecision.At.n(l, t), RnDecision.At.p(l, t)))), rk.r_reply(l, t, reply), False{}, RnDecision.Lim.streams(l), RnDecision.At.streams(t), rk.reply_base(l, t, reply))
 
-# the step of a reply under the stream flag: the base step through
-# on_stream over the reply's cut and the stream budget left
 def rk.r_stream(+l: RnDecision.Lim, +t: RnDecision.At, +reply: RnState.Reply, +stream: Bool) -> RnDecision.Then:
   RnDecision.Then.on_stream(rk.r_reply(l, t, reply), Bool.and(stream, RnDecision.Reply.cut(reply)), RnDecision.Lim.streams(l), RnDecision.At.streams(t))
 
 def rk.stream_rule(+l: RnDecision.Lim, +t: RnDecision.At, +reply: RnState.Reply, +stream: Bool) -> {RnDecision.decide.reply(l, t, reply, stream) == rk.r_stream(l, t, reply, stream) : RnDecision.Then}:
   rk.on_stream_cong(RnDecision.Then.ph(RnDecision.Reply.noted(reply), RnState.St.ph(RnStep.call(RnDecision.Lim.cfg(l), reply, 0n, RnDecision.At.c(t), RnDecision.At.a(l, t), RnDecision.At.n(l, t), RnDecision.At.p(l, t)))), rk.r_reply(l, t, reply), Bool.and(stream, RnDecision.Reply.cut(reply)), RnDecision.Lim.streams(l), RnDecision.At.streams(t), rk.reply_base(l, t, reply))
 
-# the rules read as the laws' then_if
 def rk.retry_if(+b: Bool) -> {rk.r_retry(b) == Run.then_if(b, RnDecision.DoRetry{}, RnDecision.DoFail{}) : RnDecision.Then}:
   match b:
     case True{}:
@@ -391,20 +363,12 @@ def rk.wait_if(+b: Bool) -> {rk.r_wait(b) == Run.then_if(b, RnDecision.DoPoll{},
     case False{}:
       {==}
 
-# a noted reply notes while the notes last (run_note_budget,
-# run_message_reply, rec_redo_retries_with_a_note)
 def rk.note_budget(+l: RnDecision.Lim, +t: RnDecision.At, +retryable: Bool) -> {RnDecision.decide.reply(l, t, RnState.Error{retryable, True{}}, False{}) == Run.then_if(Nat.is_lt(RnDecision.At.notes(t), RnDecision.Lim.notes(l)), RnDecision.DoNote{}, RnDecision.DoFail{}) : RnDecision.Then}:
   match l:
     case RnDecision.Lim{+rounds, +wait, +retries, +most, +streams}:
       match t:
         case RnDecision.At{+attempt, +notes, +spent, +waited, +compacted}:
           Equal.trans(RnDecision.Then, RnDecision.decide.reply(RnDecision.Lim{rounds, wait, retries, most, streams}, RnDecision.At{attempt, notes, spent, waited, compacted}, RnState.Error{retryable, True{}}, False{}), rk.r_reply(RnDecision.Lim{rounds, wait, retries, most, streams}, RnDecision.At{attempt, notes, spent, waited, compacted}, RnState.Error{retryable, True{}}), Run.then_if(Nat.is_lt(notes, most), RnDecision.DoNote{}, RnDecision.DoFail{}), rk.reply_rule(RnDecision.Lim{rounds, wait, retries, most, streams}, RnDecision.At{attempt, notes, spent, waited, compacted}, RnState.Error{retryable, True{}}), rk.noted_if(Nat.is_lt(notes, most)))
-
-# How a round ends
-# ----------------
-# rk.r_round: how a round ends over the rounds Rust counted (count), a
-# proof-side characterization of decide.round (rk.round_rule) that the
-# round laws are read from
 
 def rk.r_next(goes: Bool, reset: Bool, count: Nat) -> RnDecision.End:
   match goes:
@@ -574,13 +538,6 @@ def rk.lt_s(+v: Nat, +x: Nat) -> {Nat.is_le(x, v) == Nat.is_lt(x, 1n+v) : Bool}:
       {==}
     case 1n+u 1n+y:
       rk.lt_s(u, y)
-
-# ---- run_ffi ----
-
-# The proofs of the codec laws of bend/ffi_run.bend (LAWS.bend section run_ffi):
-# every request and answer reads back as itself (rk.rt_*: each field's
-# encoding read back by the wire laws, in order), and the entry answers a
-# request's decision, refuses input left over and a malformed request.
 
 def rk.rt_lim(x: RnDecision.Lim, +rest: String, +h: {RunEntry.run.lim_fits(x) == True{} : Bool}) -> {FRn.get_lim(FRn.put_lim(x, rest)) == Wr.Got{x, rest} : Wr.Dec<RnDecision.Lim>}:
   match x:

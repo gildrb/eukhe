@@ -1,7 +1,6 @@
 use crate::wire::{read_optional_string, read_string, Reader, WireError, Writer};
 use crate::Entry;
 
-/// The part of a source a refusal names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
   GitHost,
@@ -12,7 +11,6 @@ pub enum Part {
   NpmName,
 }
 
-/// Why a part is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Defect {
   Empty,
@@ -37,15 +35,12 @@ impl std::fmt::Display for Defect {
   }
 }
 
-/// A refused part and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flaw {
   pub part: Part,
   pub defect: Defect,
 }
 
-/// An `npm:` source: the trimmed spec, its package name, whether it pins a
-/// version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Npm {
   pub spec: String,
@@ -53,8 +48,6 @@ pub struct Npm {
   pub pinned: bool,
 }
 
-/// A git source: the clone URL, the host, the repository path, the ref,
-/// whether a ref pins it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Git {
   pub repo: String,
@@ -64,16 +57,13 @@ pub struct Git {
   pub pinned: bool,
 }
 
-/// A source's kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
   Npm(Npm),
   Git(Git),
-  /// The source string as given.
   Local(String),
 }
 
-/// The question tags of the entry.
 const SOURCE: u32 = 0;
 const GIT: u32 = 1;
 const LOCAL: u32 = 2;
@@ -82,12 +72,7 @@ const PART: u32 = 4;
 const DEFECT: u32 = 5;
 const ERROR: u32 = 6;
 
-/// A package source string's kind.
-///
 /// # Errors
-///
-/// The [`Flaw`] of an `npm:` spec or a git-shaped source with a part that
-/// could escape its install root or be read as a command-line option.
 pub fn source(text: &str) -> Result<Source, Flaw> {
   Entry::PackageSource.evaluate(Writer::new().tag(SOURCE).str(text), |reader| {
     Ok(if reader.tag_of(2, "a source answer")? == 0 {
@@ -98,7 +83,6 @@ pub fn source(text: &str) -> Result<Source, Flaw> {
           pinned: reader.bool()?,
         }),
         1 => Source::Git(read_git(reader)?),
-        // `tag_of` answers a tag below 3: this is 2.
         _ => Source::Local(reader.str()?.to_string()),
       })
     } else {
@@ -107,11 +91,7 @@ pub fn source(text: &str) -> Result<Source, Flaw> {
   })
 }
 
-/// A source read as a git URL: `None` when it has no git shape.
-///
 /// # Errors
-///
-/// The [`Flaw`] of a git-shaped source with an unsafe part.
 pub fn git(text: &str) -> Result<Option<Git>, Flaw> {
   Entry::PackageSource.evaluate(Writer::new().tag(GIT).str(text), |reader| {
     Ok(match reader.tag_of(3, "a git answer")? {
@@ -122,14 +102,11 @@ pub fn git(text: &str) -> Result<Option<Git>, Flaw> {
   })
 }
 
-/// True when the trimmed value has no `npm:`/`git:`/`github:`/`http:`/
-/// `https:`/`ssh:` prefix.
 #[must_use]
 pub fn is_local(text: &str) -> bool {
   Entry::PackageSource.evaluate(Writer::new().tag(LOCAL).str(text), crate::wire::read_bool)
 }
 
-/// An npm spec's name and pinned version.
 #[must_use]
 pub fn npm_spec(text: &str) -> (String, Option<String>) {
   Entry::PackageSource.evaluate(Writer::new().tag(NPM_SPEC).str(text), |reader| {
@@ -137,7 +114,6 @@ pub fn npm_spec(text: &str) -> (String, Option<String>) {
   })
 }
 
-/// A part's name.
 #[must_use]
 pub fn part_text(part: Part) -> String {
   let mut writer = Writer::new();
@@ -145,7 +121,6 @@ pub fn part_text(part: Part) -> String {
   Entry::PackageSource.evaluate(&mut writer, read_string)
 }
 
-/// A defect's words.
 #[must_use]
 pub fn defect_text(defect: Defect) -> String {
   let mut writer = Writer::new();
@@ -153,7 +128,6 @@ pub fn defect_text(defect: Defect) -> String {
   Entry::PackageSource.evaluate(&mut writer, read_string)
 }
 
-/// The text of a refused source.
 #[must_use]
 pub fn error_text(input: &str, flaw: Flaw) -> String {
   let mut writer = Writer::new();
@@ -214,8 +188,6 @@ fn read_flaw(reader: &mut Reader<'_>) -> Result<Flaw, WireError> {
 mod tests {
   use super::*;
 
-  /// The answers come from the compiled core: an `npm:` spec, a git
-  /// shorthand with a ref, a refused path, a local path and a text.
   #[test]
   fn the_core_reads_package_sources() {
     assert_eq!(

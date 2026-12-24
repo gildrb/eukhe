@@ -6,13 +6,11 @@ use serde_json::json;
 
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 
-/// The transformed request: the `{model}` URL parameter and the JSON body.
 pub(super) struct TransformedRequest {
   pub(super) model: String,
   pub(super) body: JsonObject,
 }
 
-/// Which backend's transform runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Backend {
   Mldev,
@@ -35,12 +33,10 @@ fn only_mldev(name: &str) -> Thrown {
     ))
 }
 
-/// `getValueByPath(from, [key]) != null`.
 fn present<'a>(from: &'a JsonObject, key: &str) -> Option<&'a JsonValue> {
   from.get(key).filter(|value| !value.is_null())
 }
 
-/// Copy `from[key]` to `to[key]` when it is not null/undefined.
 pub(super) fn copy(from: &JsonObject, to: &mut JsonObject, key: &str) {
   if let Some(value) = present(from, key) {
     to.insert(key.to_owned(), value.clone());
@@ -48,8 +44,6 @@ pub(super) fn copy(from: &JsonObject, to: &mut JsonObject, key: &str) {
 }
 
 impl Backend {
-  /// An unsupported field fails even when explicitly null (`!== undefined`).
-  /// Supported fields, like shared fields, omit nulls.
   fn exclusive(
     self,
     supported: Self,
@@ -67,8 +61,6 @@ impl Backend {
     Ok(())
   }
 
-  /// Vertex keeps the input object's fields and order; only the developer
-  /// API projects the nested object.
   fn converted(
     self,
     from: &JsonObject,
@@ -87,14 +79,12 @@ impl Backend {
   }
 }
 
-/// `getValueByPath` on a non-object yields `undefined` for every key.
 pub(super) fn as_object(value: &JsonValue) -> Cow<'_, JsonObject> {
   value
     .as_object()
     .map_or_else(|| Cow::Owned(JsonObject::new()), Cow::Borrowed)
 }
 
-/// `tModel(apiClient, model)`.
 fn t_model(model: &JsonValue, backend: Backend) -> Result<String, Thrown> {
   let Some(model) = model.as_str().filter(|model| !model.is_empty()) else {
     return Err(error("model is required and must be a string"));
@@ -108,7 +98,6 @@ fn t_model(model: &JsonValue, backend: Backend) -> Result<String, Thrown> {
         || model.starts_with("projects/")
         || model.starts_with("models/");
       let publisher_model = model.split_once('/').map(|(publisher, rest)| {
-        // `model.split('/', 2)`: the second element ends at the next `/`.
         let name = rest.split('/').next().unwrap_or_default();
         format!("publishers/{publisher}/models/{name}")
       });
@@ -128,7 +117,6 @@ fn t_model(model: &JsonValue, backend: Backend) -> Result<String, Thrown> {
   })
 }
 
-/// `_isContent(origin)` is exactly the presence of a parts array.
 fn content_parts(value: &JsonValue) -> Option<&Vec<JsonValue>> {
   value.get("parts").and_then(JsonValue::as_array)
 }
@@ -137,8 +125,6 @@ fn is_function_part(value: &JsonValue) -> bool {
   value.get("functionCall").is_some() || value.get("functionResponse").is_some()
 }
 
-/// `tParts` validates the whole bare part list before the SDK projects
-/// backend-specific fields. Only bare strings become text parts.
 fn user_content(parts: &[JsonValue], backend: Backend) -> Result<JsonValue, Thrown> {
   if parts.is_empty() {
     return Err(error("PartListUnion is required"));
@@ -167,8 +153,6 @@ fn user_content(parts: &[JsonValue], backend: Backend) -> Result<JsonValue, Thro
   Ok(JsonValue::Object(content))
 }
 
-/// `tContents` checks the union before converting any member. `present`
-/// has already removed null contents.
 fn t_contents(value: &JsonValue, backend: Backend) -> Result<Vec<JsonValue>, Thrown> {
   let Some(items) = value.as_array() else {
     if is_function_part(value) {
@@ -201,7 +185,6 @@ fn t_contents(value: &JsonValue, backend: Backend) -> Result<Vec<JsonValue>, Thr
   Ok(vec![user_content(items, backend)?])
 }
 
-/// `blobToMldev` / `fileDataToMldev`: `displayName` is Vertex-only.
 fn media_part_to_mldev(value: &JsonValue, source: &str) -> Result<JsonValue, Thrown> {
   let from = as_object(value);
   if from.contains_key("displayName") {
@@ -213,7 +196,6 @@ fn media_part_to_mldev(value: &JsonValue, source: &str) -> Result<JsonValue, Thr
   Ok(JsonValue::Object(to))
 }
 
-/// `functionCallToMldev`.
 fn function_call_to_mldev(value: &JsonValue) -> Result<JsonValue, Thrown> {
   let from = as_object(value);
   let mut to = JsonObject::new();
@@ -228,7 +210,6 @@ fn function_call_to_mldev(value: &JsonValue) -> Result<JsonValue, Thrown> {
   Ok(JsonValue::Object(to))
 }
 
-/// `partToMldev` / `partToVertex`.
 fn part_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
   let from = as_object(value);
   let mut to = JsonObject::new();
@@ -255,8 +236,6 @@ fn part_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
   Ok(JsonValue::Object(to))
 }
 
-/// `tContent` and `contentToMldev` / `contentToVertex`: explicit Content
-/// objects already carry an array; everything else is a bare user part list.
 fn content_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
   let Some(parts) = content_parts(value) else {
     let parts = value
@@ -274,8 +253,6 @@ fn content_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> 
   Ok(JsonValue::Object(to))
 }
 
-/// `tTool(tool)`: a `parameters`/`response` schema that declares `$schema`
-/// moves to `parametersJsonSchema`/`responseJsonSchema`.
 fn normalize_declarations(declarations: &mut [JsonValue]) {
   for declaration in declarations.iter_mut().filter_map(JsonValue::as_object_mut) {
     for (schema_key, json_schema_key) in [
@@ -296,7 +273,6 @@ fn normalize_declarations(declarations: &mut [JsonValue]) {
   }
 }
 
-/// `toolToMldev` / `toolToVertex`.
 fn tool_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
   let from = as_object(value);
   let mut to = JsonObject::new();
@@ -322,7 +298,6 @@ fn tool_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
   Ok(JsonValue::Object(to))
 }
 
-/// `toolConfigToMldev` / `toolConfigToVertex`.
 fn tool_config_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
   let from = as_object(value);
   let mut to = JsonObject::new();
@@ -346,15 +321,12 @@ fn tool_config_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thro
   Ok(JsonValue::Object(to))
 }
 
-/// `tTools(tools)`.
 fn t_tools(value: &JsonValue) -> Result<&Vec<JsonValue>, Thrown> {
   value
     .as_array()
     .ok_or_else(|| error("tools is required and must be an array of Tools"))
 }
 
-/// `generateContentConfigToMldev` / `generateContentConfigToVertex`: the
-/// generation config, writing the top-level fields into `parent`.
 fn generate_content_config_to(
   config: &JsonValue,
   parent: &mut JsonObject,
@@ -388,7 +360,6 @@ fn generate_content_config_to(
     copy(&from, &mut to, key);
   }
   backend.exclusive(Backend::Vertex, &from, &mut to, "routingConfig")?;
-  // `modelSelectionConfig` is Vertex-only and moves to `modelConfig`.
   backend.exclusive(Backend::Vertex, &from, &mut to, "modelSelectionConfig")?;
   if let Some(selection) = to.remove("modelSelectionConfig") {
     to.insert("modelConfig".into(), selection);
@@ -442,14 +413,12 @@ fn generate_content_parameters_to(
   Ok(TransformedRequest { model, body })
 }
 
-/// `generateContentParametersToMldev(apiClient, params)`.
 pub(super) fn generate_content_parameters_to_mldev(
   params: &JsonValue,
 ) -> Result<TransformedRequest, Thrown> {
   generate_content_parameters_to(params, Backend::Mldev)
 }
 
-/// `generateContentParametersToVertex(apiClient, params)`.
 pub(super) fn generate_content_parameters_to_vertex(
   params: &JsonValue,
 ) -> Result<TransformedRequest, Thrown> {

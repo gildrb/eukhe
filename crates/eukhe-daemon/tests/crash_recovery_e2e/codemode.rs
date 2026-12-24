@@ -4,22 +4,16 @@ use std::sync::mpsc::{self, Receiver};
 
 use super::*;
 
-/// The prompt tag the mock answers with a `codemode` call of [`SCRIPT`].
 pub const TAG: &str = "[codemode]";
 
-/// The script. Every path is relative to the session's cwd, so the script
-/// is the same text in every world and its result can be compared across
-/// worlds.
 pub const SCRIPT: &str = r#"const marked = await tools.python({ code: "with open('marker', 'a') as f:\n    f.write('run\\n')\nprint('marked')" });
 const held = await tools.read({ path: "held.fifo" });
 const plain = await tools.read({ path: "plain.txt" });
 return { marked, held, plain };"#;
 
-/// What the test writes into the pipe once the read may finish.
 const HELD_CONTENT: &str = "held line one\nheld line two\n";
 const PLAIN_CONTENT: &str = "plain line\n";
 
-/// A world with the script's files in its cwd.
 fn codemode_world() -> World {
   let world = World::new(128_000, &json!({}));
   let fifo = fifo_path(&world);
@@ -40,8 +34,6 @@ fn marker_path(world: &World) -> PathBuf {
   world.dir.path().join("marker")
 }
 
-/// Open the pipe for writing on a thread. The open returns once a reader
-/// has the pipe open, so the received writer means a `read` is in flight.
 fn writer_once_read(world: &World) -> Receiver<File> {
   let fifo = fifo_path(world);
   let (sender, receiver) = mpsc::channel();
@@ -50,7 +42,6 @@ fn writer_once_read(world: &World) -> Receiver<File> {
       .write(true)
       .open(&fifo)
       .expect("open the pipe for writing");
-    // The test may have failed and gone; nothing to hand over then.
     let _ = sender.send(writer);
   });
   receiver
@@ -62,8 +53,6 @@ fn received(world: &World, receiver: &Receiver<File>, what: &str) -> File {
     .unwrap_or_else(|_| panic!("{what} never opened the pipe\n{}", world.diagnostics()))
 }
 
-/// Let the in-flight read finish: write the content, then close every
-/// writer so the reader sees the end of the pipe.
 fn release(mut writer: File, others: Vec<File>) {
   writer
     .write_all(HELD_CONTENT.as_bytes())
@@ -72,8 +61,6 @@ fn release(mut writer: File, others: Vec<File>) {
   drop(others);
 }
 
-/// Wait until `pid` is reaped: only then has its last thread exited and
-/// closed its files.
 fn wait_reaped(world: &World, pid: u32) {
   let deadline = Instant::now() + WAIT;
   while Path::new(&format!("/proc/{pid}")).exists() {
@@ -86,9 +73,6 @@ fn wait_reaped(world: &World, pid: u32) {
   }
 }
 
-/// The text of the `codemode` call's one result in the world's transcript,
-/// its wall-time line masked (the clock is no part of the script's
-/// result), and whether it is an error.
 fn codemode_result(world: &World) -> (String, bool) {
   let transcript = world.transcript();
   let results: Vec<Value> = messages_of(&transcript, "toolResult")
@@ -112,12 +96,10 @@ fn codemode_result(world: &World) -> (String, bool) {
   (text, results[0]["isError"] == true)
 }
 
-/// The pre-crash turn and the codemode turn's prompt.
 fn prompts() -> (String, String) {
   (prompt("t1", &[], 0), prompt("crash", &[TAG], 0))
 }
 
-/// The same script in a fresh session that nothing interrupts.
 fn reference() -> String {
   let world = codemode_world();
   let mut client = world.connect();
@@ -150,8 +132,6 @@ fn worker_killed_between_codemode_nested_calls() {
   let (first, crash) = prompts();
   run_turn(&mut client, &session_id, &first);
 
-  // Drive the script to its second nested call: the `read` holds the
-  // pipe open, so the cell before it finished.
   let pid = worker_pid(&mut client, &session_id);
   let reader = writer_once_read(&world);
   client.send(&json!({ "type": "prompt", "activeSessionId": session_id, "message": crash }));
@@ -174,7 +154,6 @@ fn worker_killed_between_codemode_nested_calls() {
   );
   wait_idle(&mut client, &session_id);
 
-  // The session keeps working after the recovery.
   let next = prompt("next", &[], 0);
   run_turn(&mut client, &session_id, &next);
   wait_idle(&mut client, &session_id);
@@ -185,19 +164,15 @@ fn worker_killed_between_codemode_nested_calls() {
     mock_llm::summary(&log),
     world.diagnostics()
   );
-  // The turn finished exactly once; nothing duplicated.
   assert_transcript(&world, &[first, crash, next]);
-  // The script replayed to the uninterrupted result.
   let (text, is_error) = codemode_result(&world);
   assert!(!is_error, "the replayed script failed: {text}; {context}");
   assert_eq!(text, expected, "{context}");
-  // The finished cell was not run again.
   assert_eq!(
     std::fs::read_to_string(marker_path(&world)).expect("marker"),
     "run\n",
     "{context}"
   );
-  // The model was asked after the tool exactly once, after the crash.
   let after_tool: Vec<Served> = log
     .iter()
     .filter(|entry| entry.request.after_tool)

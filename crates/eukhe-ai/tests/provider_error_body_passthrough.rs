@@ -6,7 +6,6 @@ use eukhe_ai::types::{FetchFunction, ImagesOptions};
 use eukhe_types::pi_ai::{ImageModel, ImagesContext, ImagesStopReason};
 use serde_json::json;
 
-/// A fetch answering every request with HTTP 403 and `body` as JSON.
 fn forbidden_fetch(body: &serde_json::Value) -> FetchFunction {
   let body = body.to_string();
   Arc::new(move |_request: reqwest::Request| {
@@ -51,9 +50,7 @@ async fn surfaces_the_http_body_reason_instead_of_the_opaque_sdk_message_openrou
 
   assert_eq!(output.stop_reason, ImagesStopReason::Error);
   let error_message = output.error_message.as_deref().unwrap_or_default();
-  // The status should be surfaced.
   assert!(error_message.contains("403"), "{error_message}");
-  // The body reason must not be swallowed by the opaque SDK message.
   assert!(
     error_message.contains("blocked by gateway WAF"),
     "{error_message}"

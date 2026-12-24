@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area autonomous share: the entry's decoder
-# is the laws' reader (spec/autonomous/autonomous.bend), stage by stage; a
-# spelled request reads back whole; the entry spells a step as the spec
-# does
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/autonomous.bend as Au
@@ -13,9 +8,6 @@ import ../../spec/autonomous/autonomous.bend as SpA
 import ../../spec/agents/work_left.bend as SpL
 import ../../laws/autonomous.bend as Autonomous
 import ../../laws/wire.bend as Wire
-
-# The reader
-# ----------
 
 def au.answer(d: Wr.Dec<Nat>) -> {FAu.get_answer(d) == SpA.r_answer(d) : Wr.Dec<Au.Answer>}:
   match d:
@@ -139,12 +131,8 @@ def au.after_on(d: Wr.Dec<Bool>) -> {FAu.get_facts.on(d) == SpA.r_req.on(d) : Wr
     case Wr.Bad{}:
       {==}
 
-# the entry reads a request as the laws' reader does
 def au.req(+s: String) -> {FAu.get_facts(s) == SpA.r_req(s) : Wr.Dec<Au.Facts>}:
   au.after_on(Wr.get_bool(s))
-
-# Read back
-# ---------
 
 def au.answer_rt(a: Au.Answer, -rest: String) -> {SpA.r_answer(Wr.get_nat(SpA.w_answer(a, rest))) == Wr.Got{a, rest} : Wr.Dec<Au.Answer>}:
   match a:
@@ -192,8 +180,6 @@ def au.reading_rt(r: Wl.Reading, -rest: String) -> {SpA.r_reading(Wr.get_nat(SpL
     case Wl.Unjudged{}:
       {==}
 
-# a spelled request reads back (with the laws' reader), and the rest is
-# untouched
 def au.req_rt(+f: Au.Facts, +rest: String) -> {SpA.r_req(SpA.w_req(f, rest)) == Wr.Got{f, rest} : Wr.Dec<Au.Facts>}:
   match f:
     case Au.Facts{+on, +a, +c, +b, +r}:
@@ -209,9 +195,6 @@ def au.req_rt(+f: Au.Facts, +rest: String) -> {SpA.r_req(SpA.w_req(f, rest)) == 
       %Equal.sym(Wr.Dec<Wl.Reading>, SpA.r_reading(Wr.get_nat(r4)), Wr.Got{r, rest}, au.reading_rt(r, rest)) : {SpA.r_req.reading(on, a, c, b, _) == q : Wr.Dec<Au.Facts>}
       {==}
 
-# The reply
-# ---------
-
 def au.put_label(l: V.Label, -rest: String) -> {FAu.put_label(l, rest) == SpA.w_label(l, rest) : String}:
   match l:
     case V.Verified{}:
@@ -223,7 +206,6 @@ def au.put_label(l: V.Label, -rest: String) -> {FAu.put_label(l, rest) == SpA.w_
     case V.Passed{}:
       {==}
 
-# the entry spells a step as the spec does
 def au.put(t: Au.Step, +rest: String) -> {FAu.put_step(t, rest) == SpA.w_step(t, rest) : String}:
   match t:
     case Au.Off{}:
@@ -243,9 +225,6 @@ def au.put(t: Au.Step, +rest: String) -> {FAu.put_step(t, rest) == SpA.w_step(t,
       {==}
     case Au.Finish{}:
       {==}
-
-# Observable outcomes: off, continue or hold, and the two post-check
-# decisions. Compute all five predicates on the same split of the facts.
 
 def au.Outcomes(+f: Au.Facts) -> Type:
   {SpA.is_off(Au.decide(f)) == SpA.off(f) : Bool} &

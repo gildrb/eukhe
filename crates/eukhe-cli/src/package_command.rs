@@ -2,8 +2,6 @@ use eukhe_core::packages::{PackageManager, ProgressEvent, ProgressEventKind, Use
 
 use crate::config::{get_agent_dir, APP_NAME, CONFIG_DIR_NAME};
 
-/// Result of running a package command: printed output is handled here, and the
-/// exit code is reported for the caller to propagate.
 #[derive(Debug, Clone)]
 pub struct PackageCommandOutcome {
   pub exit_code: Option<i32>,
@@ -19,8 +17,6 @@ fn fail(message: &str, hint: Option<&str>) -> PackageCommandOutcome {
   PackageCommandOutcome { exit_code: Some(1) }
 }
 
-/// A usage failure (unknown option, unexpected argument, missing source):
-/// exit `2`.
 fn fail_usage(message: &str, hint: Option<&str>) -> PackageCommandOutcome {
   let mut outcome = fail(message, hint);
   outcome.exit_code = Some(2);
@@ -52,8 +48,6 @@ fn print_package_command_help(command: PackageCommand, usage: std::fmt::Argument
     }
 }
 
-/// Run a package command, mirroring `handlePackageCommand`: validation and
-/// help here, the package manager subsystem below.
 pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
   let (command, command_name, operands) = match args.first().map(String::as_str) {
     Some("install") => (PackageCommand::Install, "install", " <source> [--local]"),
@@ -156,7 +150,6 @@ fn package_manager() -> PackageManager {
   let mut manager = PackageManager::new(cwd, agent_dir, settings);
   manager.set_progress_callback(Box::new(|event: &ProgressEvent| {
     if event.kind == ProgressEventKind::Start {
-      // Progress belongs on stderr; stdout is the result's stream.
       if let Some(message) = &event.message {
         eprintln!("{message}");
       }
@@ -165,7 +158,6 @@ fn package_manager() -> PackageManager {
   manager
 }
 
-/// Print the configured package list (user section, then project section).
 fn print_package_list(packages: &[eukhe_core::packages::ConfiguredPackage]) {
   let sections: Vec<String> = [
     ("User packages:", UserOrProject::User),
@@ -204,8 +196,6 @@ fn configured_package_line(package: &eukhe_core::packages::ConfiguredPackage) ->
   }
 }
 
-/// Print settings-load warnings exactly once (`Warning (<context>, <scope>
-/// settings): <message>`).
 pub(crate) fn report_settings_errors(
   settings: &mut eukhe_core::settings::SettingsManager,
   context: &str,

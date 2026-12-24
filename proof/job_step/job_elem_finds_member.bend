@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_elem_finds_member
-# Induction on the items before x: x is equal to itself, and an item
-# found further on stays found.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

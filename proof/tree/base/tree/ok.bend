@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/ok
-
 import Base
 import ../../../../bend/director.bend as Dr
 import ../../../../bend/tree.bend as Tr
@@ -14,18 +12,14 @@ def pt.ok_set(+t: List<&2, Tr.Ent>, +e: Tr.Ent, +k: Nat, +p: Nat, +h: {Tr.ok(t, 
   +o = LLogicBool.and_r(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(t, p)), h)
   LBool.tree.pt.and_t(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(Tr.set(t, e), p)), LLogicBool.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(t, p)), h), LATreeHas.pt.or_has_set(Nat.is_eq(p, 0n), t, e, p, o))
 
-# a kept node still hangs under the root or a kept node
 def pt.ok_keep(+pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +gone: List<&2, Nat>, +X: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +op: {Tr.ok(pre, k, p) == True{} : Bool}, +cv: {LALogic.pt.cov(pre, b, gone) == True{} : Bool}, ng: {Tr.elem(gone, p) == False{} : Bool}) -> {Tr.ok(List.append(&2, Tr.Ent, b, X), k, p) == True{} : Bool}:
   +o = LLogicBool.and_r(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(pre, p)), op)
   LBool.tree.pt.and_t(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(List.append(&2, Tr.Ent, b, X), p)), LLogicBool.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(pre, p)), op), LATreeHas.pt.ok_keep_go(Nat.is_eq(p, 0n), pre, b, gone, X, p, o, cv, ng))
 
-# a parent stays a parent when nodes come after
 def pd.ok_app(+all: List<&2, Tr.Ent>, +C: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +h: {Tr.ok(all, k, p) == True{} : Bool}) -> {Tr.ok(List.append(&2, Tr.Ent, all, C), k, p) == True{} : Bool}:
   +o = LLogicBool.and_r(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(all, p)), h)
   LBool.tree.pt.and_t(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(List.append(&2, Tr.Ent, all, C), p)), LLogicBool.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(all, p)), h), LATreeHas.pd.or_has_app(Nat.is_eq(p, 0n), all, C, p, o))
 
-# the kind node of the layer above rest hangs under the root (no layer
-# below) or the kind node of the layer below
 def pd.parent_ok(rest: List<&2, Dr.Layer>, +C: List<&2, Tr.Ent>) -> {Tr.ok(List.append(&2, Tr.Ent, Dr.encode(rest), C), Dr.kind.key(List.length(&2, Dr.Layer, rest)), Dr.kind.parent(List.length(&2, Dr.Layer, rest))) == True{} : Bool}:
   match rest:
     case Nil{}:

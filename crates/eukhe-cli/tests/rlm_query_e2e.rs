@@ -6,7 +6,6 @@ use eukhe::eukhe_command;
 mod durable_store;
 use durable_store::{read_transcript, session_dirs, storage_contains};
 
-/// The sub-model's answer: it must never reach the stored session.
 const ANSWER: &str = "the context repeats one word";
 
 #[test]

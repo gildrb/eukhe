@@ -5,32 +5,24 @@ use anyhow::{bail, Context as _};
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
-/// The prefix of every autoresearch branch.
 pub(crate) const BRANCH_PREFIX: &str = "autoresearch/";
 
-/// The longest goal slug of a branch name (before its `-<YYYYMMDD>`).
 const SLUG_MAX: usize = 32;
 
-/// The most goal words a branch name keeps.
 const SLUG_WORDS: usize = 4;
 
-/// Words a branch name leaves out of the goal.
 const FILLER_WORDS: &[&str] = &[
   "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "its",
   "my", "of", "on", "or", "our", "please", "so", "that", "the", "this", "to", "with", "your",
 ];
 
-/// The dirty paths an error lists before it counts the rest.
 const DIRTY_PREVIEW: usize = 5;
 
-/// The git checkout of the session: its top-level directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Repo {
   pub(crate) root: PathBuf,
 }
 
-/// Where the session runs: the repository root (or the cwd without git)
-/// and the branch checked out (`None`: no git, or a detached HEAD).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Workspace {
   pub(crate) root: PathBuf,
@@ -39,12 +31,7 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-  /// The workspace of `cwd`: its git top level and branch, or `cwd`
-  /// itself when it is in no git checkout (or git is missing).
-  ///
   /// # Errors
-  ///
-  /// A git command of a found checkout fails.
   pub(crate) async fn of(cwd: &Path) -> anyhow::Result<Self> {
     let top = git_in(cwd, &["rev-parse", "--show-toplevel"]).await;
     let Some(top) = top.ok().filter(|out| out.status.success()) else {
@@ -65,7 +52,6 @@ impl Workspace {
     })
   }
 
-  /// Whether the branch checked out is an `autoresearch/*` branch.
   pub(crate) fn on_autoresearch_branch(&self) -> bool {
     self.autoresearch_branch().is_some()
   }
@@ -78,19 +64,14 @@ impl Workspace {
   }
 }
 
-/// What [`ensure_branch`] found or did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Branch {
-  /// The session was on this autoresearch branch already.
   Kept(String),
-  /// It created this branch from a clean tree and checked it out.
   Created(String),
-  /// No git checkout: no branch, no commit, no reset.
   NoGit,
 }
 
 impl Branch {
-  /// One line for the user and the model.
   pub(crate) fn line(&self) -> String {
     match self {
       Self::Kept(name) => format!("Using the autoresearch branch `{name}`."),
@@ -102,16 +83,7 @@ commits of kept runs, or resets of the others."
   }
 }
 
-/// Put the workspace on an `autoresearch/*` branch (omp
-/// `ensureAutoresearchBranch`): keep the one checked out, else create
-/// `autoresearch/<slug(goal)>-<YYYYMMDD>[-N]` from a clean tree (`-2`,
-/// `-3`, ... after a name taken). A resumed session's branch, checked out,
-/// is kept as it is: a running experiment's branch is never renamed.
-///
 /// # Errors
-///
-/// The tree has changes (a new branch needs a clean baseline), or a git
-/// command fails.
 pub(crate) async fn ensure_branch(
   workspace: &Workspace,
   goal: Option<&str>,
@@ -153,12 +125,6 @@ already, create the branch yourself (`git switch -c autoresearch/<name>`): autor
   Ok(Branch::Created(name))
 }
 
-/// The goal as a short branch-name slug: its first [`SLUG_WORDS`] words
-/// (filler words such as "the" or "of" left out), lower-case ASCII
-/// letters and digits joined by `-`, cut at a word boundary to at most
-/// [`SLUG_MAX`] characters (a first word longer than that is cut). Accents
-/// fold to their letters (`função` -> `funcao`); any other character
-/// separates words. Empty when the goal has no ASCII letter or digit.
 pub(crate) fn slug(goal: &str) -> String {
   let folded: String = goal
     .nfkd()
@@ -194,7 +160,6 @@ pub(crate) fn slug(goal: &str) -> String {
 }
 
 impl Repo {
-  /// The branch checked out; `None` on a detached HEAD.
   async fn branch(&self) -> anyhow::Result<Option<String>> {
     let out = git_in(&self.root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     Ok(
@@ -215,8 +180,6 @@ impl Repo {
     Ok(out.status.success())
   }
 
-  /// Every path that differs from `HEAD` or is untracked, relative to
-  /// the root (both names of a rename).
   pub(crate) async fn dirty_paths(&self) -> anyhow::Result<Vec<String>> {
     let out = self
       .run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])
@@ -224,12 +187,7 @@ impl Repo {
     Ok(parse_status(&String::from_utf8_lossy(&out.stdout)))
   }
 
-  /// Commit every change of the tree with `message`; the note says what
-  /// happened (`committed <sha>`, or `nothing to commit`).
-  ///
   /// # Errors
-  ///
-  /// A git command fails (a hook refused the commit, no identity, ...).
   pub(crate) async fn commit_all(&self, message: &str) -> anyhow::Result<String> {
     self.run(&["add", "-A"]).await?;
     let staged = git_in(&self.root, &["diff", "--cached", "--quiet"]).await?;
@@ -244,12 +202,7 @@ impl Repo {
     ))
   }
 
-  /// Drop every change since `HEAD`: `reset --hard HEAD`, then
-  /// `clean -fd` (ignored files stay).
-  ///
   /// # Errors
-  ///
-  /// A git command fails.
   pub(crate) async fn reset(&self) -> anyhow::Result<String> {
     self.run(&["reset", "-q", "--hard", "HEAD"]).await?;
     self.run(&["clean", "-q", "-fd"]).await?;
@@ -269,7 +222,6 @@ impl Repo {
   }
 }
 
-/// The paths of a `git status --porcelain=v1 -z` listing.
 fn parse_status(listing: &str) -> Vec<String> {
   let mut paths: Vec<String> = Vec::new();
   let mut fields = listing.split('\0');
@@ -279,7 +231,6 @@ fn parse_status(listing: &str) -> Vec<String> {
     }
     let (code, path) = entry.split_at(3);
     push_unique(&mut paths, path);
-    // A rename or copy names its source in the next field.
     if code.starts_with('R') || code.starts_with('C') {
       if let Some(source) = fields.next() {
         push_unique(&mut paths, source);
@@ -295,8 +246,6 @@ fn push_unique(paths: &mut Vec<String>, path: &str) {
   }
 }
 
-/// A path spec as omp normalizes it: `/` separators, no leading `./`, no
-/// trailing `/`; empty or `.` is the whole tree.
 fn normalize(spec: &str) -> String {
   let spec = spec.trim().replace('\\', "/");
   let spec = spec.trim_start_matches("./").trim_end_matches('/');
@@ -307,7 +256,6 @@ fn normalize(spec: &str) -> String {
   }
 }
 
-/// Whether `path` is `spec` or lies under it.
 fn within(path: &str, spec: &str) -> bool {
   let spec = normalize(spec);
   let path = normalize(path);
@@ -318,8 +266,6 @@ fn within(path: &str, spec: &str) -> bool {
       .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The changed paths outside `scope` (when it names any) or inside
-/// `off_limits` (omp `computeScopeDeviations`).
 pub(crate) fn deviations(
   changed: &[String],
   scope: &[String],
@@ -355,11 +301,9 @@ mod tests {
   #[test]
   fn slug_keeps_a_few_words_of_the_goal() {
     assert_eq!(slug("Speed up the JSON parser!"), "speed-up-json-parser");
-    // A long prompt keeps its first four words, never the whole text.
     let prompt = "Make the test suite of this repository run at least twice as fast \
 without breaking anything; measure with `cargo test --release` and keep every test green.";
     assert_eq!(slug(prompt), "make-test-suite-repository");
-    // Cut at a word boundary within 32 characters.
     assert_eq!(
       slug("internationalization localization performance regression"),
       "internationalization"
@@ -368,27 +312,21 @@ without breaking anything; measure with `cargo test --release` and keep every te
       slug("reduce allocation pressure everywhere"),
       "reduce-allocation-pressure"
     );
-    // A first word longer than the bound is cut.
     assert_eq!(slug(&"a".repeat(60)), "a".repeat(32));
-    // Punctuation, paths and digits.
     assert_eq!(
       slug("p99 latency of `src/http.rs` -> <5ms!!"),
       "p99-latency-src-http"
     );
-    // Accents fold; other scripts separate words.
     assert_eq!(
       slug("Otimizar a função de busca"),
       "otimizar-funcao-de-busca"
     );
     assert_eq!(slug("ускорить парсер JSON 速く"), "json");
-    // Empty-ish goals give nothing (the caller names the branch `session`).
     assert_eq!(slug("  --  "), "");
     assert_eq!(slug("速くする"), "");
-    // Only filler words: they are kept rather than nothing.
     assert_eq!(slug("to be or"), "to-be-or");
   }
 
-  /// Every slug makes a branch name git accepts.
   #[test]
   fn slugs_make_valid_branch_names() {
     for goal in [

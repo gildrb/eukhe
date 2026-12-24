@@ -14,8 +14,6 @@ use crate::error::{Detail, Error, Refusal, Unverified};
 use crate::keys::{Modifier, Modifiers};
 use crate::types::Window;
 
-/// `kCGEventSourceUserData` on every event this backend posts, so its own
-/// taps tell them from the user's.
 pub(super) const SYNTHETIC_TAG: i64 = 0x6575_6b68_6564;
 
 const FIELD_MOUSE_EVENT_NUMBER: u32 = 0;
@@ -31,7 +29,6 @@ const FIELD_APPKIT_SUBTYPE: u32 = 83;
 const FIELD_WINDOW_UNDER_POINTER: u32 = 91;
 const FIELD_WINDOW_UNDER_POINTER_THAT_CAN_HANDLE: u32 = 92;
 const SUBTYPE_TOUCH: i64 = 3;
-/// `NSEventTypeAppKitDefined` and its application-activated subtype.
 const APPKIT_DEFINED: u32 = 13;
 const APPLICATION_ACTIVATED: i64 = 1;
 const ACTIVATION_FLAGS: u64 = 0xc_0000;
@@ -39,24 +36,16 @@ const ACTIVATION_FLAGS: u64 = 0xc_0000;
 const MOUSE_MOVED: u32 = 5;
 const SCROLL_WHEEL: u32 = 22;
 
-/// How long a window may take to become its app's key window.
 const KEY_WINDOW_TIMEOUT: Duration = Duration::from_millis(250);
-/// How long an element may take to take keyboard focus.
 const ELEMENT_FOCUS_TIMEOUT: Duration = Duration::from_millis(250);
-/// How long an app may take to say it is active after the activation event.
 const ACTIVE_STATE_TIMEOUT: Duration = Duration::from_millis(500);
-/// How long a takeover's window may take to come in front.
 const ACTIVATION_TIMEOUT: Duration = Duration::from_millis(400);
 const POLL: Duration = Duration::from_millis(10);
 const KEY_GAP: Duration = Duration::from_millis(8);
-/// An `NSButton` press enters a tracking loop that can miss a release
-/// arriving before its first poll.
 const PRESS_GAP: Duration = Duration::from_millis(28);
 const MULTI_CLICK_GAP: Duration = Duration::from_millis(80);
-/// Lets the target take foreground input before focus goes back.
 const FOREGROUND_SETTLE: Duration = Duration::from_millis(40);
 
-/// The window input goes to.
 pub(super) struct Target<'w> {
   pub(super) pid: i32,
   pub(super) wid: u32,
@@ -75,7 +64,6 @@ impl<'w> Target<'w> {
     }
   }
 
-  /// `(x, y)` relative to the window's top-left, title bar included.
   fn local(&self, x: f64, y: f64) -> (f64, f64) {
     (
       x - f64::from(self.window.bounds.x),
@@ -84,14 +72,10 @@ impl<'w> Target<'w> {
   }
 }
 
-/// What background input makes the window key for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Purpose {
-  /// Keys: no activating press when the window is key already.
   Keyboard,
-  /// A left click, which goes to the window under it.
   Pointer,
-  /// Menu commands, which dispatch through the key window.
   Menu,
 }
 
@@ -113,8 +97,6 @@ fn input_failed(detail: impl Into<Detail>) -> Error {
   })
 }
 
-/// The step's failure for `detail`: `before` when nothing went out, else
-/// `InputFailed`.
 fn sent_error(
   sent: Sent,
   detail: impl Into<Detail>,
@@ -145,10 +127,6 @@ pub(super) fn modifier_flags(modifiers: Modifiers) -> u64 {
     .fold(0, |flags, flag| flags | flag)
 }
 
-/// Tells the background app it is active with the target window key, as
-/// `AppKit` does for a real activation, while `WindowServer`'s front process
-/// stays the user's. With `purpose` other than keys, or when the window is
-/// not key yet, posts the press just outside its frame that makes it key.
 pub(super) fn make_key(
   spi: &Spi,
   source: &Source,
@@ -203,7 +181,6 @@ pub(super) fn make_key(
   Ok(())
 }
 
-/// Waits until the target is its app's key window.
 pub(super) fn await_key_window(spi: &Spi, target: &Target<'_>) -> Result<(), Error> {
   if guard::wait_for(KEY_WINDOW_TIMEOUT, POLL, || {
     ax::focused_window_id(spi, target.pid) == Some(target.wid)
@@ -217,9 +194,6 @@ pub(super) fn await_key_window(spi: &Spi, target: &Target<'_>) -> Result<(), Err
   )))
 }
 
-/// Posts `presses` through `post`, running `check` before every key down;
-/// a key that went down is always released, even when a check stops the
-/// rest.
 fn post_presses(
   source: &Source,
   presses: &[Press],
@@ -272,9 +246,6 @@ fn release(source: &Source, held: &[u16], post: &impl Fn(&Event)) {
   }
 }
 
-/// Background keys into the target window, or `element` in it: makes the
-/// window key inside its app, focuses the element, then posts each key to
-/// the process once the window still holds the keyboard.
 pub(super) fn background_keys(
   spi: &Spi,
   source: &Source,
@@ -310,7 +281,6 @@ pub(super) fn background_keys(
   })
 }
 
-/// Before each key: the target is still its app's key window.
 fn keys_still_reach(spi: &Spi, target: &Target<'_>, sent: Sent) -> Result<(), Error> {
   if ax::focused_window_id(spi, target.pid) == Some(target.wid) {
     return Ok(());
@@ -322,8 +292,6 @@ fn keys_still_reach(spi: &Spi, target: &Target<'_>, sent: Sent) -> Result<(), Er
   Err(sent_error(sent, detail, |detail| unavailable(detail)))
 }
 
-/// Gives `element` keyboard focus in its app, waiting until the app says
-/// it has it.
 pub(super) fn focus(element: &AxHandle, pid: i32) -> Result<(), Error> {
   match element.write_bool("AXFocused", true) {
     Ok(()) | Err(AxCode::CannotComplete) => {}
@@ -339,21 +307,16 @@ pub(super) fn focus(element: &AxHandle, pid: i32) -> Result<(), Error> {
   ))
 }
 
-/// Whether AX insertion took the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Insertion {
   Inserted,
-  /// The element takes no insertion; nothing was written.
   NotTaken,
 }
 
-/// Roles whose selection takes typed text.
 fn takes_text(role: &str) -> bool {
   matches!(role, "AXTextField" | "AXTextArea" | "AXComboBox")
 }
 
-/// Inserts `text` at `element`'s selection through `AXSelectedText`, the
-/// way typing inserts it, then reads the value back.
 pub(super) fn insert(
   element: &AxHandle,
   text: &str,
@@ -384,8 +347,6 @@ pub(super) fn insert(
   }
 }
 
-/// `before` with UTF-16 units `[location, location + length)` replaced by
-/// `text`; `None` when the range is outside it or splits a character.
 pub(super) fn replace_utf16(
   before: &str,
   location: i64,
@@ -415,9 +376,6 @@ pub(super) fn replace_utf16(
   Some(replaced)
 }
 
-/// Background pointer input to the target window: a left click makes the
-/// window key first; every event goes to the window's process with the
-/// window-routing fields, never moving the user's pointer.
 pub(super) fn background_pointer(
   spi: &Spi,
   source: &Source,
@@ -487,7 +445,6 @@ pub(super) fn background_pointer(
   })
 }
 
-/// Stamps the window-routing fields on a background pointer event.
 fn route(spi: &Spi, target: &Target<'_>, event: &Event, x: f64, y: f64) {
   spi.set_fields(
     event,
@@ -507,7 +464,6 @@ fn route(spi: &Spi, target: &Target<'_>, event: &Event, x: f64, y: f64) {
   event.stamp_now();
 }
 
-/// Moves the window's idea of the pointer to `(x, y)`.
 fn hover(spi: &Spi, source: &Source, target: &Target<'_>, x: f64, y: f64) -> Result<(), Error> {
   let event = tagged(Event::mouse(source, MOUSE_MOVED, x, y, 0))?;
   route(spi, target, &event, x, y);
@@ -515,8 +471,6 @@ fn hover(spi: &Spi, source: &Source, target: &Target<'_>, x: f64, y: f64) -> Res
   Ok(())
 }
 
-/// A background left click: a hover, a press and release outside every
-/// view that satisfies Chromium's user-activation gate, then the presses.
 fn left_click(
   spi: &Spi,
   source: &Source,
@@ -572,8 +526,6 @@ fn left_click(
   Ok(())
 }
 
-/// Posts `count` clicks of one button, checking before each and pausing
-/// between the down and up edges.
 fn clicks(
   source: &Source,
   (x, y): (f64, f64),
@@ -600,7 +552,6 @@ fn clicks(
   Ok(())
 }
 
-/// The CG button number and its down and up event types.
 const fn button_types(button: MouseButton) -> (u32, u32, u32) {
   match button {
     MouseButton::Left => (0, 1, 2),
@@ -649,13 +600,11 @@ fn button_click(
   )
 }
 
-/// The user's front app and key window, put back after a takeover.
 struct Handback {
   previous: Option<(Psn, Option<i32>)>,
   key: Option<u32>,
 }
 
-/// A takeover in progress: the target window is in front and key.
 pub(super) struct Foreground<'a> {
   spi: &'a Spi,
   target: &'a Target<'a>,
@@ -668,8 +617,6 @@ impl Foreground<'_> {
       && ax::focused_window_id(self.spi, self.target.pid) == Some(self.target.wid)
   }
 
-  /// Before each press: no cancel or user input, and the target still in
-  /// front, so input never follows the user into a window they picked.
   pub(super) fn check(&self, sent: Sent) -> Result<(), Error> {
     self.delivery.before_press(sent)?;
     if self.in_front() {
@@ -683,8 +630,6 @@ impl Foreground<'_> {
   }
 }
 
-/// Runs `input` with the target window in front and key, then hands focus
-/// back to the user's app and the pointer back to where it was.
 pub(super) fn takeover<'a, T>(
   spi: &'a Spi,
   target: &'a Target<'a>,
@@ -736,15 +681,12 @@ fn hand_back(spi: &Spi, target: &Target<'_>, handback: &Handback) {
   if pid == Some(target.pid) {
     return;
   }
-  // A refused hand-back leaves the target in front; the user's next
-  // click takes them back, and the step's own outcome stands.
   spi.set_front(psn, handback.key.unwrap_or(0), CPS_NO_WINDOWS);
   if let Some(key) = handback.key {
     spi.make_key(psn, key);
   }
 }
 
-/// Keys at the HID tap, for a takeover.
 pub(super) fn foreground_keys(
   source: &Source,
   presses: &[Press],
@@ -758,7 +700,6 @@ pub(super) fn foreground_keys(
   )
 }
 
-/// Pointer input at the HID tap, for a takeover: it moves the real pointer.
 pub(super) fn foreground_pointer(
   source: &Source,
   event: &PointerEvent,
@@ -816,7 +757,6 @@ mod tests {
   fn insertion_replaces_the_selection_in_utf16_units() {
     assert_eq!(replace_utf16("héllo", 1, 1, "e").as_deref(), Some("hello"));
     assert_eq!(replace_utf16("ab", 2, 0, "c").as_deref(), Some("abc"));
-    // 😀 is two UTF-16 units: a range that splits it is refused.
     assert_eq!(replace_utf16("😀x", 1, 0, "y"), None);
     assert_eq!(replace_utf16("😀x", 2, 1, "y").as_deref(), Some("😀y"));
     assert_eq!(replace_utf16("ab", 3, 0, "c"), None);

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW line_out_of_tries
-# Over the replies the line asked again on, line.go takes one call each
-# and goes on from the last of them with no try left (LA.lp.go): it ends
-# with the best reply held, else the input, cut (LA.lp.end).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

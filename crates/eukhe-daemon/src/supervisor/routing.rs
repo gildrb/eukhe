@@ -8,30 +8,16 @@ use anyhow::Context as _;
 use eukhe_types::daemon::DaemonWorkerCommand;
 use eukhe_types::daemon::StopOutcome;
 
-/// The route-level wake outcome: a woken resident, or the fallthrough
-/// error the caller answers (no saved session matched).
 pub(super) enum WakeRoute {
   Woken(Arc<ResidentWorker>),
   Fallthrough(String),
 }
 
 pub(crate) const ROUTE_TIMEOUT_MS: u64 = 30_000;
-/// The per-worker budget of a supervisor roster read (`get_summary` for
-/// the session list, the heartbeat catalog scan): one wedged worker costs
-/// this much, never the whole route timeout.
 pub(crate) const SUMMARY_TIMEOUT_MS: u64 = 5_000;
-/// The route failure for a worker whose command channel is gone (never
-/// connected, or the writer pump broke on a dead socket): the request did
-/// not leave the supervisor, so the replacement-aware route may retry it
-/// against the next connection without risking a duplicate landing.
 pub(crate) const WORKER_NOT_CONNECTED: &str = "Session worker is not connected";
-/// TS daemon-worker-client.ts:98 reports this when the worker socket closes.
 pub(crate) const WORKER_SOCKET_CLOSED: &str = "Daemon worker socket closed";
 
-/// Resolve a pending request whose frame provably never reached the worker
-/// (a failed frame write, or a request still queued when the writer pump
-/// ended) with the not-connected failure: `route_command` surfaces it as
-/// the unambiguous retryable error, never as an ambiguous timeout.
 pub(super) async fn fail_unsent_request(resident: &Arc<ResidentWorker>, request_id: &str) {
   if let Some(reply) = resident.pending.lock().await.remove(request_id) {
     let _ = reply.send(WorkerReply::Typed(response_failure(
@@ -43,17 +29,10 @@ pub(super) async fn fail_unsent_request(resident: &Arc<ResidentWorker>, request_
   }
 }
 
-/// One routed request's reply slot in the resident's pending map, held for
-/// the life of the route. Every exit releases it — a refusal, a budget
-/// error, or a requester that dropped the route future — so an abandoned
-/// route never leaks its slot. A watch dropped while parked on the worker
-/// also sends the worker `cancel_request`, so the parked wait ends with
-/// its requester (ADR 0011: the cancellation reaches the resource).
 struct ReplySlot<'a> {
   resident: &'a Arc<ResidentWorker>,
   cmd_tx: &'a mpsc::Sender<WorkerRequest>,
   request_id: String,
-  /// The frame reached the worker's queue and no reply has resolved.
   parked: bool,
   watch: bool,
 }
@@ -68,8 +47,6 @@ impl Drop for ReplySlot<'_> {
         rest: serde_json::Map::default(),
       };
       if let Ok(payload) = serde_json::to_value(&cancel) {
-        // Best effort: a full queue is a wedged writer, whose
-        // worker the parked wait cannot outlive anyway.
         let _ = self.cmd_tx.try_send(WorkerRequest {
           request_id: uuid::Uuid::new_v4().to_string(),
           command_type: "cancel_request".to_string(),
@@ -77,8 +54,6 @@ impl Drop for ReplySlot<'_> {
         });
       }
     }
-    // An answered request already left the map (the reader pump takes
-    // the slot to resolve it); the removal is then a no-op.
     if let Ok(mut pending) = self.resident.pending.try_lock() {
       pending.remove(&request_id);
     } else {
@@ -90,13 +65,8 @@ impl Drop for ReplySlot<'_> {
   }
 }
 
-/// TS daemon-supervisor.ts:204 `WORKER_REQUEST_TIMEOUT_MS`.
 pub(crate) const WORKER_REQUEST_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 
-/// A `prompt` its worker runs as a typed session command (`/compact`,
-/// `/refine`, ...; the worker's `handle_prompt` classification: no
-/// images, no custom row): its answer settles with the command -- a
-/// summarizer or review model call -- not with an admission.
 fn prompt_runs_session_command(command: &DaemonCommand) -> bool {
   let DaemonCommand::Prompt { message, input, .. } = command else {
     return false;
@@ -110,8 +80,6 @@ fn prompt_runs_session_command(command: &DaemonCommand) -> bool {
     && eukhe_core::durable::classify_session_command(message).is_some()
 }
 
-/// A turn-long route watches settlement without taking an in-flight permit.
-/// Choose the deadline and permit together: a prompt needs one command parse.
 pub(crate) fn client_route(command: &DaemonCommand) -> (u64, RouteAdmission) {
   if matches!(
     command,
@@ -125,8 +93,6 @@ pub(crate) fn client_route(command: &DaemonCommand) -> (u64, RouteAdmission) {
   {
     (WORKER_REQUEST_TIMEOUT_MS, RouteAdmission::Watch)
   } else if matches!(command, DaemonCommand::Kill { .. }) {
-    // Kill has persisted its stop tombstone. A saturation rejection would
-    // promise that nothing happened, so it always gets a control route.
     (
       crate::timeouts::derived().stop_grace_ms,
       RouteAdmission::Control,
@@ -141,11 +107,6 @@ pub(crate) fn client_route(command: &DaemonCommand) -> (u64, RouteAdmission) {
   }
 }
 
-/// What an attach (or reattach) declares: the client's own capabilities
-/// (the frame header's chunking hint, and the set the attach result echoes
-/// back) and whether it is an editor's — it asked for the
-/// `editor_permission` capability (an ACP attach), so its connection gets
-/// the session's `editor_permission` frames.
 struct AttachTarget<'a> {
   recovery_config: Option<&'a Value>,
   purpose: SnapshotPurpose,
@@ -153,7 +114,6 @@ struct AttachTarget<'a> {
   editor: bool,
 }
 
-/// A reattach keeps its replacement purpose even if the worker handles it as an attach.
 fn attach_target(command: &DaemonCommand) -> Option<AttachTarget<'_>> {
   let (capabilities, recovery_config, purpose) = match command {
     DaemonCommand::Attach {
@@ -180,7 +140,6 @@ fn attach_target(command: &DaemonCommand) -> Option<AttachTarget<'_>> {
   })
 }
 
-/// Whether a worker descriptor's create names an RLM child (`rlmDepth > 0`).
 fn is_rlm_child(descriptor: &eukhe_types::daemon::DaemonWorkerDescriptor) -> bool {
   descriptor
     .create_command
@@ -191,9 +150,6 @@ fn is_rlm_child(descriptor: &eukhe_types::daemon::DaemonWorkerDescriptor) -> boo
     >= 1
 }
 
-/// The routed attach's response lines: the snapshot reply re-chunked into
-/// the streamed attach records, or the attach failure when the snapshot
-/// cannot be identified.
 fn streamed_attach_lines(
   mut response: DaemonResponse,
   data: Value,
@@ -207,8 +163,6 @@ fn streamed_attach_lines(
       lines.extend(events.lines());
       lines
     }
-    // The snapshot could not even be identified: the attach itself
-    // fails, before any snapshot record exists on the wire.
     Err(error) => vec![response_line(&response_failure(
       response.id.as_deref(),
       &response.command,
@@ -219,8 +173,6 @@ fn streamed_attach_lines(
 }
 
 impl Supervisor {
-  /// Forward one client command and convert preparation or routing failure
-  /// into the command's typed error response.
   pub(crate) async fn forward_client_command(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -269,12 +221,6 @@ impl Supervisor {
       .await
   }
 
-  /// Route one command over an explicit worker channel: the handshake's
-  /// own private channel (a connect holds its channel until the auth
-  /// answer installs it for routing — see `connect_worker`), or the
-  /// resident's installed channel via [`Self::route_command`]. The
-  /// admission, enqueue, and reply-wait semantics are one
-  /// implementation: only the channel differs.
   pub(crate) async fn route_command_on(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -317,8 +263,6 @@ impl Supervisor {
       .lock()
       .await
       .insert(request_id.clone(), reply_tx);
-    // From here every exit — a refusal, a budget error, a requester
-    // that dropped the route — releases the reply slot.
     let mut slot = ReplySlot {
       resident,
       cmd_tx: &cmd_tx,
@@ -369,21 +313,6 @@ impl Supervisor {
     }
   }
 
-  /// Route one client-facing command to a resident worker, waiting out an
-  /// in-flight worker replacement (crash backoff, relaunch, create
-  /// replay) inside the caller's own timeout budget instead of failing
-  /// into the dead window: a child's detached task prompt that fires while
-  /// its worker is being replaced must land exactly once, never bounce
-  /// off a dead socket and never overtake the replayed session into
-  /// existence. The wait ends only once the replacement's create replay
-  /// completed; a send that fails with the unambiguous not-connected
-  /// error (the request never left the supervisor) is retried against the
-  /// next connection, while ambiguous failures (timeouts, dropped
-  /// replies) are returned as-is so a possibly-processed command is
-  /// never duplicated. The [`RouteAdmission`] overload refusal passes
-  /// through untouched: the request never left the supervisor, and the
-  /// caller — not this loop — owns the retry (a saturated worker stays
-  /// saturated for the remainder of the budget).
   pub(crate) async fn route_command_ready(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -421,9 +350,6 @@ impl Supervisor {
     }
   }
 
-  /// The typed [`Self::route_command`]: supervisor-internal forwards read
-  /// the response tree, so the relayed byte path parses back here (the
-  /// payloads those routes carry are small).
   pub(crate) async fn route_command_typed(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -438,8 +364,6 @@ impl Supervisor {
       .typed()
   }
 
-  /// The typed [`Self::route_command_on`]: the handshake's private-channel
-  /// route with the response tree parsed back.
   pub(crate) async fn route_command_on_typed(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -462,8 +386,6 @@ impl Supervisor {
       .typed()
   }
 
-  /// The typed [`Self::route_command_ready`]: the replacement-aware route
-  /// with the response tree parsed back for callers that read it.
   pub(crate) async fn route_command_ready_typed(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -478,9 +400,6 @@ impl Supervisor {
       .typed()
   }
 
-  /// Wait until the resident is route-ready (a live connection whose
-  /// session create completed), bailing fast on retired/stopping workers
-  /// and on the deadline otherwise.
   async fn await_route_ready(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -499,22 +418,14 @@ impl Supervisor {
       if now >= deadline {
         bail!("Session worker timed out");
       }
-      // Sleep until the route state moves or the deadline passes.
       match tokio::time::timeout_at(deadline, state.changed()).await {
         Ok(Ok(())) => {}
-        // The resident (and its watch sender) was dropped entirely.
         Ok(Err(_)) => bail!(WORKER_NOT_CONNECTED),
         Err(_) => bail!("Session worker timed out"),
       }
     }
   }
 
-  /// A successful attach's supervisor-side bookkeeping, one implementation
-  /// for the relayed and the typed path: the binding table learns the id
-  /// the worker reports (a durable-id or file-stem attach resolves to the
-  /// worker's current id), keyed by the session's durable identity; the
-  /// client attaches to it; and an editor's attach takes the session's
-  /// `editor_permission` frames while any other attach gives them up.
   async fn record_attach(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -547,8 +458,6 @@ impl Supervisor {
     type_name: &str,
     raw_out: Option<&tokio::sync::mpsc::Sender<(Vec<Outbound>, bool)>>,
   ) -> (Vec<Value>, bool) {
-    // A route-level answer: one response line under the client's own
-    // command id, the connection left open.
     let failure = |message: &str| {
       local_reply(&response_failure(
         Some(command_id),
@@ -560,8 +469,6 @@ impl Supervisor {
     let delete_failure =
       |error: anyhow::Error| failure(&format!("Failed to delete RLM subagent: {error:#}"));
     let success = || local_reply(&response_success(Some(command_id), type_name, None));
-    // An attach's declared capabilities, parsed once for the chunking
-    // hint, the bookkeeping, and the echo.
     let attach = attach_target(command);
     let Some(selector) = command.active_session_id() else {
       return failure(&format!(
@@ -702,8 +609,6 @@ impl Supervisor {
     let typed_needed = client_wants_chunked
       || matches!(
         command,
-        // `subscribe_state_tree`: the caller reads the success to
-        // keep or end the subscription.
         DaemonCommand::Detach { .. }
           | DaemonCommand::SubscribeStateTree { .. }
           | DaemonCommand::Kill { .. }
@@ -725,7 +630,6 @@ impl Supervisor {
             || (relay.success.is_some() && relay.active_session_id.is_some()))
           && echo.splices(&relay.payload) =>
       {
-        // Splice in the original buffer; the hints outlive the payload.
         let line = spliced_client_line(command_id, echo, relay.payload);
         if let (Some(attach), Some(true), Some(active_id)) =
           (&attach, relay.success, relay.active_session_id.as_deref())
@@ -741,11 +645,7 @@ impl Supervisor {
         let mut response = reply.typed().unwrap_or_else(|_| {
           response_failure(Some(command_id), type_name, "invalid worker response", None)
         });
-        // Worker replies carry no client request id; clients match
-        // responses by the id they sent, so stamp it back here.
         response.id = Some(command_id.to_owned());
-        // A rebound reattach routed as the worker's attach still
-        // answers as the command the client sent.
         if rebound_reattach {
           response.command = type_name.to_owned();
         }
@@ -792,8 +692,6 @@ impl Supervisor {
           } else {
             None
           };
-          // The stop's outcome rides the answer: a forced stop is
-          // recorded as effects-unknown, never as a silent success.
           if let Some(Ok(outcome)) = stopped {
             let mut data = response.data.take().unwrap_or_else(|| json!({}));
             if let Some(object) = data.as_object_mut() {
@@ -844,14 +742,6 @@ impl Supervisor {
     }
   }
 
-  /// The saved-session wake for a passivated (worker-stopped) session
-  /// (TS's tier-2 relaunch: `matchWorkers` misses -> resolve the
-  /// session path -> `launchWorker` over the file). Reuses the
-  /// messaging wake's resolution and reuse-or-launch; a selector that
-  /// resolves to no saved session (or a ledger miss) falls through to
-  /// the caller's unknown-session error, so only resolvable sessions
-  /// ever wake. `script`: the attach's faux script
-  /// ([`Supervisor::wake_saved_target`]).
   pub(super) async fn wake_saved_session(
     self: &Arc<Self>,
     selector: &str,
@@ -871,9 +761,6 @@ impl Supervisor {
     }
   }
 
-  /// The roster-row wake: one passive (or live-but-unregistered) row
-  /// carrying this active session id names the session file to launch
-  /// a worker over (the passivated child's revival path).
   async fn wake_roster_session(self: &Arc<Self>, selector: &str) -> Option<WakeRoute> {
     let (session_file, depth, child_id) = {
       let roster = self.roster.lock().unwrap();
@@ -920,13 +807,6 @@ impl Supervisor {
     }
   }
 
-  /// The ledger tombstone for a delete aimed at a STOPPED child (the
-  /// passivation-aware delete: no worker to kill, the tombstone IS the
-  /// deletion boundary). Resolves the child's session file and identity
-  /// from the spawn ledger's live edges (the same resolution the
-  /// messaging wake uses for child selectors), then appends the delete
-  /// tombstone - the durable boundary TS `recordRlmSubagentDeletion`
-  /// persists before any teardown.
   pub(super) async fn tombstone_saved_rlm_child(
     self: &Arc<Self>,
     selector: &str,
@@ -1004,18 +884,13 @@ impl Supervisor {
   }
 }
 
-/// The command a spliced line answers as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpliceEcho {
-  /// The worker's own response command.
   Worker,
-  /// A rebound reattach: routed as the worker's `attach`, it answers as
-  /// the client's `reattach`.
   Reattach,
 }
 
 impl SpliceEcho {
-  /// The worker payload head and the client replacement head.
   fn heads(self) -> (&'static [u8], &'static [u8]) {
     match self {
       SpliceEcho::Worker => (b"{", b""),
@@ -1026,23 +901,11 @@ impl SpliceEcho {
     }
   }
 
-  /// Whether this echo splices `payload`: only the `response_line` shape
-  /// does. An object that opens with the response tag carries no id
-  /// field, so prepending one reproduces the typed path's key order
-  /// exactly.
   fn splices(self, payload: &[u8]) -> bool {
     payload.starts_with(b"{\"type\":\"response\"") && payload.starts_with(self.heads().0)
   }
 }
 
-/// The client response line for one relayed worker payload, built in the
-/// payload's own buffer: the worker's own `response_line` bytes with the
-/// client's command id spliced in front (and, for `echo`, the command it
-/// answers as). The worker serializes its responses with the id field
-/// absent, so the payload opens with `"type":"response"` and the splice
-/// reproduces the exact bytes the typed path's `response_line` ->
-/// `to_string` round trip emits. The trailing newline is part of the line.
-/// `worker_payload` opens the way `echo` [splices](SpliceEcho::splices).
 pub(crate) fn spliced_client_line(
   command_id: &str,
   echo: SpliceEcho,
@@ -1070,11 +933,6 @@ mod route_class_tests {
     serde_json::from_value(wire).expect("a wire command")
   }
 
-  /// A `/compact` prompt answers once its summarizer ran (the worker runs
-  /// it as a session command), so it routes like the `compact` command:
-  /// the turn-long budget and a watch admission. A model prompt, and a
-  /// `/compact` text the worker sends to the model (images attached),
-  /// keep the short client route.
   #[test]
   fn a_session_command_prompt_routes_like_the_compact_command() {
     let compact = command(json!({
@@ -1103,13 +961,11 @@ mod route_class_tests {
   }
 }
 
-/// The byte relay against the typed path it replaces: the same client line.
 #[cfg(test)]
 mod splice_tests {
   use super::{response_line, spliced_client_line, DaemonResponse, SpliceEcho};
   use serde_json::json;
 
-  /// A worker's attach payload, as its response writer serializes it.
   fn worker_attach_payload() -> Vec<u8> {
     crate::protocol::response_line_bytes(&DaemonResponse {
       id: None,
@@ -1128,7 +984,6 @@ mod splice_tests {
     })
   }
 
-  /// The typed path's line: parse, stamp the id and command, re-serialize.
   fn typed_line(payload: &[u8], command_id: &str, command: &str) -> Vec<u8> {
     let mut response: DaemonResponse = serde_json::from_slice(payload).expect("a response");
     response.id = Some(command_id.to_string());

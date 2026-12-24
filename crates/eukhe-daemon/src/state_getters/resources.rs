@@ -5,7 +5,6 @@ use eukhe_core::resources::LoadedResources;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-/// The connection commands: prompt templates, then skills (the TS order).
 pub(crate) fn connection_commands(resources: &LoadedResources) -> Vec<Value> {
   let mut commands = Vec::with_capacity(resources.prompts.len() + resources.skills.len());
   for template in &resources.prompts {
@@ -36,8 +35,6 @@ pub(crate) fn connection_commands(resources: &LoadedResources) -> Vec<Value> {
   commands
 }
 
-/// The resource snapshot: context files, skills, and prompt templates with
-/// their artifact references (no themes on this port).
 pub(crate) fn resource_snapshot(
   resources: &LoadedResources,
   session_id: &str,
@@ -109,10 +106,6 @@ pub(crate) fn resource_snapshot(
   })
 }
 
-/// One artifact reference (TS `createArtifactReference` in
-/// modes/agent-connection/snapshot.ts): the sha256-derived id, the owning
-/// session, the artifact type, and the logical path (cwd-relative when the
-/// file lives under the cwd, else the basename).
 fn artifact_reference(
   session_id: &str,
   cwd: &str,
@@ -125,10 +118,8 @@ fn artifact_reference(
   let digest = Sha256::new()
     .chain_update(format!("{session_id}\0{artifact_type}\0{file_path}"))
     .finalize();
-  // The first 16 hex characters of the digest (8 bytes).
   let mut id = String::with_capacity(16);
   for byte in digest.iter().take(8) {
-    // Writing into a String cannot fail.
     let _ = write!(id, "{byte:02x}");
   }
   let logical = logical_artifact_path(cwd, file_path);
@@ -146,9 +137,6 @@ fn artifact_reference(
   Some(reference)
 }
 
-/// TS `createArtifactPathInfo`: synthetic paths (`<...>`) stay as-is; a
-/// path under the cwd keeps its cwd-relative form; anything else degrades
-/// to the basename.
 fn logical_artifact_path(cwd: &str, file_path: &str) -> String {
   if file_path.starts_with('<') && file_path.ends_with('>') {
     return file_path.to_string();
@@ -169,9 +157,6 @@ fn logical_artifact_path(cwd: &str, file_path: &str) -> String {
 mod tests {
   use super::*;
 
-  /// The artifact reference: a stable 16-hex id over (session, type,
-  /// path), the cwd-relative logical path for a file under the cwd, and
-  /// the basename otherwise.
   #[test]
   fn artifact_references_follow_the_ts_shape() {
     let reference =

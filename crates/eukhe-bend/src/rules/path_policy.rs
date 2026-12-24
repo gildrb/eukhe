@@ -19,8 +19,6 @@ impl<'a> Names<'a> {
     *self.ids.entry(name).or_insert(next)
   }
 
-  // Intern root first, emit deepest first. Flat lists reserve zero for
-  // the end of each row; the resolved path uses the raw ids instead.
   fn path(&mut self, path: &'a Path, base: u64) {
     let start = self.fields.len();
     for part in path.components() {
@@ -95,7 +93,6 @@ pub(super) fn read_class(reader: &mut Reader<'_>) -> Result<PathClass, WireError
   )
 }
 
-/// The resolved path's class and whether it is or contains a secret.
 #[must_use]
 pub fn judge(policy: &PathPolicy, resolved: &RealPath) -> (PathClass, bool) {
   let mut names = Names::default();

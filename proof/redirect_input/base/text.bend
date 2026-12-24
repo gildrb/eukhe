@@ -1,14 +1,7 @@
-# eukhe: lemmas of the proofs of area redirect_input: logic, chars, the
-# list facts of append and reverse, and what the model's cleaning, cutting
-# and decoding do to texts of known chars (rt.*).
-
 import Base
 import ../../../bend/redirect_input.bend as Ri
 import ../../../bend/gateway_answer.bend as Ga
 import ../../../laws/redirect_input.bend as RedirectInput
-
-# Logic
-# -----
 
 def rt.BD(b: Bool, t: Type, f: Type) -> Type:
   match b:
@@ -77,9 +70,6 @@ def rt.MI(m: Maybe<&2, Ri.Cut>, G: Type) -> Type:
     case Some{x}:
       Unit
 
-# Strings
-# -------
-
 def rt.app_nil(s: String) -> {String.append(s, SNil{}) == s : String}:
   match s:
     case SNil{}:
@@ -94,7 +84,6 @@ def rt.app_assoc(a: String, +b: String, +c: String) -> {String.append(String.app
     case SCon{+x, +t}:
       Equal.cong(String, String, z => SCon{x, z}, String.append(String.append(t, b), c), String.append(t, String.append(b, c)), rt.app_assoc(t, b, c))
 
-# reverse.go keeps what is after its accumulator
 def rt.rev_go(s: String, +a: String, +b: String) -> {String.reverse.go(s, String.append(a, b)) == String.append(String.reverse.go(s, a), b) : String}:
   match s:
     case SNil{}:
@@ -121,7 +110,6 @@ def rt.rev_rev(s: String) -> {String.reverse(String.reverse(s)) == s : String}:
       %Equal.sym(String, String.reverse.go(String.append(String.reverse(t), SCon{h, SNil{}}), SNil{}), SCon{h, String.reverse(String.reverse(t))}, rt.rev_snoc(String.reverse(t), h, SNil{})) : {_ == SCon{h, t} : String}
       Equal.cong(String, String, z => SCon{h, z}, String.reverse(String.reverse(t)), t, rt.rev_rev(t))
 
-# the reverse of a then b is the reverse of b then that of a
 def rt.rev_app(a: String, +b: String, +acc: String) -> {String.reverse.go(String.append(a, b), acc) == String.reverse.go(b, String.reverse.go(a, acc)) : String}:
   match a:
     case SNil{}:
@@ -129,10 +117,6 @@ def rt.rev_app(a: String, +b: String, +acc: String) -> {String.reverse.go(String
     case SCon{+h, +t}:
       rt.rev_app(t, b, SCon{h, acc})
 
-# Chars of a text
-# ---------------
-
-# no char of s is dropped or trimmed: none is noise or a wrapping char
 def rt.calm(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -148,7 +132,6 @@ def rt.calm_app(a: String, +b: String, ha: {rt.calm(a) == True{} : Bool}, hb: {r
       +h0 = ha
       rt.and_t(Bool.not(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c))), rt.calm(String.append(t, b)), rt.and_l(Bool.not(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c))), rt.calm(t), h0), rt.calm_app(t, b, rt.and_r(Bool.not(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c))), rt.calm(t), h0), hb))
 
-# a plain char is no noise, no wrapping char, none of the marks
 def rt.pc_rest(+c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -> {Bool.or(RedirectInput.ri_noise(c), Bool.or(RedirectInput.ri_wrapper(c), RedirectInput.ri_in(Char.to_u32(c), RedirectInput.ri_marks()))) == False{} : Bool}:
   rt.not_t(Bool.or(RedirectInput.ri_noise(c), Bool.or(RedirectInput.ri_wrapper(c), RedirectInput.ri_in(Char.to_u32(c), RedirectInput.ri_marks()))), h)
 
@@ -164,7 +147,6 @@ def rt.pc_wrap(+c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -
 def rt.pc_marks(+c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -> {RedirectInput.ri_in(Char.to_u32(c), RedirectInput.ri_marks()) == False{} : Bool}:
   rt.or_fr(RedirectInput.ri_wrapper(c), RedirectInput.ri_in(Char.to_u32(c), RedirectInput.ri_marks()), rt.pc_wnm(c, h))
 
-# the marks, one by one: % + & = # ? /
 def rt.pm(+c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -> {Char.is_eq(c, '%') == False{} : Bool} & ({Char.is_eq(c, '+') == False{} : Bool} & ({Char.is_eq(c, '&') == False{} : Bool} & ({Char.is_eq(c, '=') == False{} : Bool} & ({Char.is_eq(c, '#') == False{} : Bool} & ({Char.is_eq(c, '?') == False{} : Bool} & {Char.is_eq(c, '/') == False{} : Bool}))))):
   match c:
     case Chr{+x}:
@@ -183,14 +165,12 @@ def rt.pm(+c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -> {Ch
            (rt.or_fl(U32.is_eq(x, 63), RedirectInput.ri_in(x, [47]), m5),
             rt.or_fl(U32.is_eq(x, 47), False{}, m6)))))))
 
-# a plain char is calm
 def rt.pc_calm(+c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -> {Bool.not(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c))) == True{} : Bool}:
   +hh = h
   %Equal.sym(Bool, RedirectInput.ri_noise(c), False{}, rt.pc_noise(c, hh)) : {Bool.not(Bool.or(_, RedirectInput.ri_wrapper(c))) == True{} : Bool}
   %Equal.sym(Bool, RedirectInput.ri_wrapper(c), False{}, rt.pc_wrap(c, hh)) : {Bool.not(Bool.or(False{}, _)) == True{} : Bool}
   {==}
 
-# a plain text is calm
 def rt.plain_calm(s: String, h: {RedirectInput.ri_plain(s) == True{} : Bool}) -> {rt.calm(s) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -199,7 +179,6 @@ def rt.plain_calm(s: String, h: {RedirectInput.ri_plain(s) == True{} : Bool}) ->
       +h0 = h
       rt.and_t(Bool.not(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c))), rt.calm(t), rt.pc_calm(c, rt.and_l(RedirectInput.ri_plain_char(c), RedirectInput.ri_plain(t), h0)), rt.plain_calm(t, rt.and_r(RedirectInput.ri_plain_char(c), RedirectInput.ri_plain(t), h0)))
 
-# slashes are calm
 def rt.slash_calm(n: Nat) -> {rt.calm(RedirectInput.ri_slashes(n)) == True{} : Bool}:
   match n:
     case 0n:
@@ -207,7 +186,6 @@ def rt.slash_calm(n: Nat) -> {rt.calm(RedirectInput.ri_slashes(n)) == True{} : B
     case 1n+m:
       rt.slash_calm(m)
 
-# s holds no char c with Char.is_eq(c, k)
 def rt.lacks(s: String, +k: Char) -> Bool:
   match s:
     case SNil{}:
@@ -223,7 +201,6 @@ def rt.lacks_app(a: String, +b: String, +k: Char, ha: {rt.lacks(a, k) == True{} 
       +h0 = ha
       rt.and_t(Bool.not(Char.is_eq(c, k)), rt.lacks(String.append(t, b), k), rt.and_l(Bool.not(Char.is_eq(c, k)), rt.lacks(t, k), h0), rt.lacks_app(t, b, k, rt.and_r(Bool.not(Char.is_eq(c, k)), rt.lacks(t, k), h0), hb))
 
-# the laws' lacks by code is lacks by char
 def rt.lacks_code(s: String, +x: U32, h: {RedirectInput.ri_lacks(s, x) == True{} : Bool}) -> {rt.lacks(s, Chr{x}) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -234,7 +211,6 @@ def rt.lacks_code(s: String, +x: U32, h: {RedirectInput.ri_lacks(s, x) == True{}
           +h0 = h
           rt.and_t(Bool.not(U32.is_eq(y, x)), rt.lacks(t, Chr{x}), rt.and_l(Bool.not(U32.is_eq(y, x)), RedirectInput.ri_lacks(t, x), h0), rt.lacks_code(t, x, rt.and_r(Bool.not(U32.is_eq(y, x)), RedirectInput.ri_lacks(t, x), h0)))
 
-# the marks by number: % + & = # ? /
 def rt.mark(n: Nat) -> Char:
   match n:
     case 0n:
@@ -296,11 +272,9 @@ def rt.pm_sel(n: Nat, -c: Char, t: {Char.is_eq(c, '%') == False{} : Bool} & ({Ch
       (t5, t6) = r4
       t6
 
-# a plain char is none of the marks
 def rt.pc_mark(n: Nat, +c: Char, h: {RedirectInput.ri_plain_char(c) == True{} : Bool}) -> {Char.is_eq(c, rt.mark(n)) == False{} : Bool}:
   rt.pm_sel(n, c, rt.pm(c, h))
 
-# a plain text lacks every mark
 def rt.plain_lacks(s: String, +n: Nat, h: {RedirectInput.ri_plain(s) == True{} : Bool}) -> {rt.lacks(s, rt.mark(n)) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -308,9 +282,6 @@ def rt.plain_lacks(s: String, +n: Nat, h: {RedirectInput.ri_plain(s) == True{} :
     case SCon{+c, +t}:
       +h0 = h
       rt.and_t(Bool.not(Char.is_eq(c, rt.mark(n))), rt.lacks(t, rt.mark(n)), rt.not_f(Char.is_eq(c, rt.mark(n)), rt.pc_mark(n, c, rt.and_l(RedirectInput.ri_plain_char(c), RedirectInput.ri_plain(t), h0))), rt.plain_lacks(t, n, rt.and_r(RedirectInput.ri_plain_char(c), RedirectInput.ri_plain(t), h0)))
-
-# Cleaning
-# --------
 
 def rt.calm_head(+c: Char, -t: String, h: {rt.calm(SCon{c, t}) == True{} : Bool}) -> {Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c)) == False{} : Bool}:
   rt.not_t(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c)), rt.and_l(Bool.not(Bool.or(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c))), rt.calm(t), h))
@@ -324,7 +295,6 @@ def rt.calm_nn(+c: Char, -t: String, h: {rt.calm(SCon{c, t}) == True{} : Bool}) 
 def rt.calm_nw(+c: Char, -t: String, h: {rt.calm(SCon{c, t}) == True{} : Bool}) -> {RedirectInput.ri_wrapper(c) == False{} : Bool}:
   rt.or_fr(RedirectInput.ri_noise(c), RedirectInput.ri_wrapper(c), rt.calm_head(c, t, h))
 
-# a noise char anywhere is dropped
 def rt.compact_drop(a: String, +x: Char, +b: String, n: {RedirectInput.ri_noise(x) == True{} : Bool}) -> {Ri.compact(String.append(a, SCon{x, b})) == Ri.compact(String.append(a, b)) : String}:
   match a:
     case SNil{}:
@@ -333,7 +303,6 @@ def rt.compact_drop(a: String, +x: Char, +b: String, n: {RedirectInput.ri_noise(
     case SCon{+c, +t}:
       Equal.cong(String, String, z => Ri.compact.at(Bool.or(Ga.space(c), Ri.zero_width(c)), c, z), Ri.compact(String.append(t, SCon{x, b})), Ri.compact(String.append(t, b)), rt.compact_drop(t, x, b, n))
 
-# a char that is no noise is kept
 def rt.compact_keep(+w: Char, +s: String, nn: {RedirectInput.ri_noise(w) == False{} : Bool}) -> {Ri.compact(SCon{w, s}) == SCon{w, Ri.compact(s)} : String}:
   %Equal.sym(Bool, RedirectInput.ri_noise(w), False{}, nn) : {Ri.compact.at(_, w, Ri.compact(s)) == SCon{w, Ri.compact(s)} : String}
   {==}
@@ -353,7 +322,6 @@ def rt.compact_app(a: String, +b: String) -> {Ri.compact(String.append(a, b)) ==
       %Equal.sym(String, Ri.compact(String.append(t, b)), String.append(Ri.compact(t), Ri.compact(b)), rt.compact_app(t, b)) : {Ri.compact.at(Bool.or(Ga.space(c), Ri.zero_width(c)), c, _) == String.append(Ri.compact.at(Bool.or(Ga.space(c), Ri.zero_width(c)), c, Ri.compact(t)), Ri.compact(b)) : String}
       rt.cat_at(Bool.or(Ga.space(c), Ri.zero_width(c)), c, Ri.compact(t), Ri.compact(b))
 
-# a calm text is kept whole
 def rt.compact_calm(s: String, h: {rt.calm(s) == True{} : Bool}) -> {Ri.compact(s) == s : String}:
   match s:
     case SNil{}:
@@ -369,7 +337,6 @@ def rt.uw_at(b: Bool, +c: Char, +r: String, +y: String, ih: {Ri.unwrap(String.ap
     case False{}:
       {==}
 
-# leading wrappers of x then a text that starts with no wrapper
 def rt.unwrap_app(x: String, +z: Char, +t: String, nz: {RedirectInput.ri_wrapper(z) == False{} : Bool}) -> {Ri.unwrap(String.append(x, SCon{z, t})) == String.append(Ri.unwrap(x), SCon{z, t}) : String}:
   match x:
     case SNil{}:
@@ -378,7 +345,6 @@ def rt.unwrap_app(x: String, +z: Char, +t: String, nz: {RedirectInput.ri_wrapper
     case SCon{+c, +r}:
       rt.uw_at(Ri.wrapper(c), c, r, SCon{z, t}, rt.unwrap_app(r, z, t, nz))
 
-# a calm text starts with no wrapper
 def rt.unwrap_head(r: String, +y: String, h: {rt.calm(r) == True{} : Bool}, ne: {String.is_empty(r) == False{} : Bool}) -> {Ri.unwrap(String.append(r, y)) == String.append(r, y) : String}:
   match r:
     case SNil{}:
@@ -402,12 +368,10 @@ def rt.ne_app(x: String, +z: Char, -t: String) -> {String.is_empty(String.append
     case SCon{c, r}:
       {==}
 
-# the reverse of a text with a char is no empty text
 def rt.rev_ne(+z: Char, +t: String) -> {String.is_empty(String.reverse(SCon{z, t})) == False{} : Bool}:
   %Equal.sym(String, String.reverse.go(t, SCon{z, SNil{}}), String.append(String.reverse(t), SCon{z, SNil{}}), rt.rev_acc(t, SCon{z, SNil{}})) : {String.is_empty(_) == False{} : Bool}
   rt.ne_app(String.reverse(t), z, SNil{})
 
-# a paste b then a calm text: cleaning trims and drops in b only
 def rt.clean_tail(+b: String, +z: Char, +t: String, hc: {rt.calm(SCon{z, t}) == True{} : Bool}) -> {Ri.clean(String.append(b, SCon{z, t})) == String.append(Ri.unwrap(Ri.compact(b)), SCon{z, t}) : String}:
   +h0 = hc
   +T = {SCon{z, t} : String}

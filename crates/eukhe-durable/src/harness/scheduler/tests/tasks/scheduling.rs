@@ -21,7 +21,6 @@ use crate::types::{
   AnyTaskRecord, ConversationOwnership, EntryDraft, ScanOrder, TaskId, TaskQuery, TaskStatus,
 };
 
-/// A test failure with a fixed message.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct TestFailure(&'static str);
@@ -30,7 +29,6 @@ fn disk_gone() -> StorageError {
   StorageError::failed(TestFailure("disk gone"))
 }
 
-/// Whether `error` is `SessionFailed` caused by the `disk gone` failure.
 fn failed_by_disk_gone(error: &SessionError) -> bool {
   matches!(error, SessionError::Failed(failed) if failed.cause().to_string() == "disk gone")
 }
@@ -69,7 +67,6 @@ async fn fails_the_harness_on_a_failed_reservation_commit_reopening_runs_the_tas
   let reported = reports.all();
   assert_eq!(reported.len(), 1);
   assert_eq!(reported[0].to_string(), "disk gone");
-  // The pending wait and every later call get SessionFailed with the storage error.
   assert!(failed_by_disk_gone(&waiting.await.unwrap_err()));
   assert!(failed_by_disk_gone(
     &harness.get_task(id, context()).await.unwrap_err()
@@ -107,7 +104,6 @@ async fn fails_the_harness_instead_of_running_a_task_again_when_its_fault_write_
   let throws = one_step::<(), _, _>("test.failed-fault", {
     let (runs, storage) = (Arc::clone(&runs), Arc::clone(&storage));
     move |_task, _runtime, _cx| {
-      // The next commit is the step's fault write.
       if runs.fetch_add(1, Ordering::SeqCst) + 1 == 1 {
         storage.fail_next_commit(disk_gone());
       }
@@ -138,7 +134,6 @@ async fn fails_the_harness_instead_of_running_a_task_again_when_its_fault_write_
   assert_eq!(reported[0].to_string(), "disk gone");
   harness.close(context()).await.unwrap();
 
-  // Reopening recovers the task as after a crash: still running, so its phase runs again.
   storage.reopen();
   let reopened = open_root_with(
     storage.clone(),
@@ -181,7 +176,6 @@ async fn waits_for_harness_and_conversation_idleness_counting_blocked_work_and_i
   let foreground = start(&root, &gated_task).await.erase();
   let background = start_background(&root, &gated_task).await.erase();
   let elsewhere = start(&other, &gated_task).await.erase();
-  // Work that has not started yet is live; cancelling a wait only rejects that wait.
   let cancelled = AbortController::new();
   let cancelled_wait = tokio::spawn(harness.wait_for_idle(&with_signal(&cancelled.signal())));
   cancelled.abort(Some(reason("stop waiting")));
@@ -214,7 +208,6 @@ async fn waits_for_harness_and_conversation_idleness_counting_blocked_work_and_i
   assert_rejects(root.wait_for_idle(context()).await, "closed");
 }
 
-// #10546
 #[tokio::test]
 async fn pages_the_newest_tasks_first_without_scanning_older_ones() {
   let idle = one_step::<(), _, _>("test.idle", |_task, _runtime, _cx| async { Ok(()) });
@@ -275,7 +268,6 @@ async fn rejects_unknown_tasks_and_reports_terminal_tasks() {
   let id = start(&root, &done).await;
   harness.resume().unwrap();
   harness.wait_for_task(id, context()).await.unwrap();
-  // A receipt is a terminal record.
   let receipt = harness.wait_for_task(id, context()).await.unwrap();
   assert_eq!(receipt.into_record().state.status(), TaskStatus::Terminal);
   assert_eq!(
@@ -310,7 +302,6 @@ async fn rejects_task_waits_cancelled_or_closed_while_queued_on_the_line_and_pen
     ))
   };
 
-  // Hold the line with a commit, then queue waits behind it.
   let held = storage.hold_commits();
   let first_blocker = blocker(&harness);
   held.entered().await;

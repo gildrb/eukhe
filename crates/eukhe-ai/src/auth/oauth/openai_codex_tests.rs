@@ -550,7 +550,6 @@ async fn falls_back_to_the_pasted_redirect_url_when_the_fixed_callback_port_is_t
         ))
     })
     .await;
-  // Port 1455 is registered with OpenAI; the Codex CLI may hold it. Occupy it unless it already is.
   let _blocker = tokio::net::TcpListener::bind("127.0.0.1:1455").await.ok();
 
   let events = Events::default();
@@ -592,8 +591,6 @@ async fn falls_back_to_the_pasted_redirect_url_when_the_fixed_callback_port_is_t
     Some("http://localhost:1455/auth/callback")
   );
 }
-
-// From test/oauth-auth.test.ts.
 
 #[tokio::test]
 async fn openai_codex_to_auth_derives_the_api_key_from_the_access_token() {

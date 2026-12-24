@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW grep_kept_most
-#
-# PROOF: x below h, p and rem is below min(p, rem), then below
-# min(h, min(p, rem)), what the file keeps.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

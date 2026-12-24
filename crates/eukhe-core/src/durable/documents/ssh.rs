@@ -9,65 +9,46 @@ use tokio::process::Command;
 use crate::platform::process::{signal_process_group, termination_signal, Signal};
 use crate::settings::cvar::table::SSH_HOSTS;
 
-/// The stderr bytes kept for the error message; the rest is drained.
 const STDERR_CAP: usize = 8 * 1024;
 
-/// Why an `ssh://` read gave no text; the message is model-facing.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub(super) enum SshError {
-  /// The host is not in `ssh.hosts`.
   #[error("{url}: the host {host} is not in the setting `{setting}` ({allowed}); add the host to `{setting}` in the global settings.json to read from it", setting = SSH_HOSTS.id)]
   NotAllowed {
     url: String,
     host: String,
-    /// The hosts the setting allows, as the message says them.
     allowed: String,
   },
-  /// A kernel read outside a tool call: no output cap bounds it.
   #[error("ssh:// reads run in a tool call (the call's output cap bounds them); there is none")]
   NoCall,
-  /// No `ssh` program on `PATH`.
   #[error("{url}: no `ssh` program on PATH; eukhe reads ssh:// URLs through the user's own ssh")]
   NoSsh { url: String },
-  /// `ssh` did not start, or its pipes failed.
   #[error("{url}: ssh failed to run: {detail}")]
   Run { url: String, detail: String },
-  /// `ssh` cannot resolve the host name.
   #[error("{url}: unknown host: {detail}")]
   UnknownHost { url: String, detail: String },
-  /// `ssh` cannot connect to the host.
   #[error("{url}: cannot connect: {detail}")]
   Unreachable { url: String, detail: String },
-  /// The host key is not in `known_hosts`, or it changed.
   #[error("{url}: the host key is not known or it changed: {detail}; check and accept the key with a plain `ssh` first")]
   HostKey { url: String, detail: String },
-  /// The host refused every key `ssh` offered without a prompt.
   #[error("{url}: authentication failed: {detail}; eukhe gives ssh no password or passphrase (BatchMode), so load the key into ssh-agent or name it in ~/.ssh/config")]
   Auth { url: String, detail: String },
-  /// Another `ssh` failure (exit 255).
   #[error("{url}: ssh failed: {detail}")]
   Ssh { url: String, detail: String },
-  /// The remote file does not exist.
   #[error("{url}: not found: {detail}")]
   NotFound { url: String, detail: String },
-  /// The remote path is a directory.
   #[error("{url}: is a directory; ssh:// reads one file")]
   IsDirectory { url: String },
-  /// The remote user may not read the file.
   #[error("{url}: permission denied: {detail}")]
   PermissionDenied { url: String, detail: String },
-  /// The remote `cat` failed for another reason.
   #[error("{url}: the remote read failed ({status}): {detail}")]
   Remote {
     url: String,
-    /// `exit N` or `signal N`.
     status: String,
     detail: String,
   },
-  /// The file is not UTF-8 text.
   #[error("{url}: binary file ({bytes} bytes read); ssh:// reads text")]
   Binary { url: String, bytes: usize },
-  /// The read did not end within the blocking budget.
   #[error(
     "{url}: the read did not end within the blocking budget ({budget_ms} ms; {bytes} bytes came)"
   )]
@@ -79,7 +60,6 @@ pub(super) enum SshError {
 }
 
 impl SshError {
-  /// The rejection reason.
   pub(super) fn reason(&self) -> &'static str {
     match self {
       Self::NotAllowed { .. } => "not_allowed",
@@ -96,10 +76,8 @@ impl SshError {
   }
 }
 
-/// The bytes a stream produced: the first `cap` kept, every byte counted.
 struct Collected {
   kept: Vec<u8>,
-  /// `None`: keep every byte (the output cap's opt-out).
   cap: Option<usize>,
   total: u64,
 }
@@ -113,7 +91,6 @@ impl Collected {
     }
   }
 
-  /// Read `stream` to its end.
   async fn drain(&mut self, mut stream: impl AsyncRead + Unpin) -> std::io::Result<()> {
     let mut chunk = [0_u8; 16 * 1024];
     loop {
@@ -134,25 +111,16 @@ impl Collected {
   }
 }
 
-/// One `ssh://` read of a host that `ssh.hosts` allows.
 pub(super) struct SshRead<'a> {
-  /// The `ssh` program: `ssh` (found on `PATH`) outside the tests.
   program: &'a OsStr,
-  /// The URL as authored, for the messages.
   url: &'a str,
   remote: Remote<'a>,
   budget: Duration,
-  /// The call's output cap in bytes; `None` under the opt-out.
   cap: Option<usize>,
 }
 
 impl<'a> SshRead<'a> {
-  /// A read of `remote` when `hosts` (the setting `ssh.hosts`) has its
-  /// host.
-  ///
   /// # Errors
-  ///
-  /// [`SshError::NotAllowed`].
   pub(super) fn new(
     program: &'a OsStr,
     url: &'a str,
@@ -181,9 +149,6 @@ impl<'a> SshRead<'a> {
     })
   }
 
-  /// The `ssh` arguments: no TTY, no prompt, no forwarding, a connect
-  /// timeout within the budget, `--` before the host, and the remote
-  /// command as one word with the path single-quoted (`'` as `'\''`).
   fn arguments(&self) -> Vec<String> {
     vec![
       "-T".to_owned(),
@@ -202,13 +167,7 @@ impl<'a> SshRead<'a> {
     ]
   }
 
-  /// Run the read: the file's text, with a first line that counts the
-  /// bytes the output cap dropped when it dropped any.
-  ///
   /// # Errors
-  ///
-  /// Every [`SshError`] but [`SshError::NotAllowed`] and
-  /// [`SshError::NoCall`].
   #[tracing::instrument(name = "documents.read_ssh", skip_all, fields(host = self.remote.host))]
   pub(super) async fn run(&self) -> Result<String, SshError> {
     let url = || self.url.to_owned();
@@ -334,7 +293,6 @@ impl<'a> SshRead<'a> {
     let complete = !out.full() || out.total == out.kept.len() as u64;
     let text = match std::str::from_utf8(&out.kept) {
       Ok(text) => text,
-      // The cap cut a character: its first bytes count as dropped.
       Err(error) if error.error_len().is_none() && !complete => {
         std::str::from_utf8(&out.kept[..error.valid_up_to()]).map_err(|_| SshError::Binary {
           url: url(),

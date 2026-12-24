@@ -182,7 +182,6 @@ async fn resolves_self_heads_and_uses_the_newest_head_marker() {
     ["user:fresh start", "assistant:after reset"]
   );
 
-  // A compaction summary heads an earlier kept entry; older head markers in range drop out.
   let summary = setup
     .append(draft("summary", |draft| {
       draft.head = Some(EntryHead::Entry(after.id));
@@ -234,7 +233,6 @@ async fn applies_the_newest_edit_per_target_within_the_active_range() {
   assert_eq!(view.entries.len(), 5);
   assert_eq!(described(&view.messages), ["user:first v3"]);
 
-  // Edits before the active range no longer apply.
   let reset = setup
     .append(draft("reset", |draft| {
       draft.head = Some(EntryHead::Entry(second.id));
@@ -309,7 +307,6 @@ async fn keeps_positional_system_messages_and_orders_tool_results_by_call_order(
   );
 }
 
-// #10542
 #[tokio::test]
 async fn leads_with_a_system_message_that_only_user_messages_precede_and_keeps_later_ones_in_place()
 {
@@ -342,14 +339,12 @@ async fn leads_with_a_system_message_that_only_user_messages_precede_and_keeps_l
       "system:cwd",
     ]
   );
-  // Stored order and contributions stay as committed.
   let contributions: Vec<Arc<Message>> = view.contributions.concat();
   assert_eq!(
     described(&contributions)[..3],
     ["user:first", "user:steered", "system:preamble"]
   );
 
-  // After a reset, the baseline written after the handoff leads too.
   setup
     .append(draft("reset", |draft| {
       draft.head = Some(EntryHead::SelfEntry);
@@ -419,7 +414,6 @@ async fn synthesizes_missing_tool_results_after_a_fork_and_drops_results_cut_fro
     Some(serde_json::json!({ "reason": "missing_result" }))
   );
 
-  // A head between a call and its results leaves stray results that are not sent.
   append_to(
     &setup.root,
     draft("reset", |draft| {
@@ -441,7 +435,6 @@ async fn synthesizes_missing_tool_results_after_a_fork_and_drops_results_cut_fro
   assert_eq!(kinds, ["reset", "message"]);
 }
 
-// #10512
 #[tokio::test]
 async fn reads_the_context_as_of_an_earlier_entry_as_a_fork_at_that_entry_starts() {
   let setup = setup().await;
@@ -497,7 +490,6 @@ async fn reads_the_context_as_of_an_earlier_entry_as_a_fork_at_that_entry_starts
         .unwrap()
     );
   }
-  // Stepped back before the edit and the reset: neither applies, and a cut call gets synthesized results.
   assert_eq!(
     described(&root.context(context(), at(call.id)).await.unwrap().messages),
     [
@@ -512,7 +504,6 @@ async fn reads_the_context_as_of_an_earlier_entry_as_a_fork_at_that_entry_starts
     .await
     .unwrap();
   assert_eq!(root.context(context(), at(tail.id)).await.unwrap(), current);
-  // TS `{}`: `ContextOptions::default()`.
   assert_eq!(
     root
       .context(context(), ContextOptions::default())

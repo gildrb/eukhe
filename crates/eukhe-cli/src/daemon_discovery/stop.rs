@@ -17,9 +17,6 @@ use super::{
   discover_daemons, is_daemon_process_listening, probe_daemon, DaemonInfo, DaemonStateRoot,
 };
 
-/// `status` (TS `runPs`): the daemons discovered in the given state root as
-/// JSON or as the table. The JSON is the top-level array of services (the
-/// rows themselves, with no wrapping object).
 pub(crate) fn run_ps(json: bool, root: &DaemonStateRoot) -> i32 {
   let daemons = discover_daemons(root);
   if json {
@@ -36,8 +33,6 @@ pub(crate) fn run_ps(json: bool, root: &DaemonStateRoot) -> i32 {
   0
 }
 
-/// `doctor --fix` (TS `runReap`): clean up clearly-safe daemons. Returns the
-/// process exit code (always 0 -- failures are reported as kept lines).
 pub(crate) fn run_reap(json: bool, root: &DaemonStateRoot) -> i32 {
   let daemons = discover_daemons(root);
   let mut report = StopReport::default();
@@ -46,12 +41,10 @@ pub(crate) fn run_reap(json: bool, root: &DaemonStateRoot) -> i32 {
     let pid = action.daemon.pid;
     let outcome = match action.kind {
       ReapActionKind::Skip => StopOutcome::Skipped(action.reason.unwrap_or_default()),
-      // Re-probe before unlinking: a listener may have appeared.
       ReapActionKind::RemoveFile if probe_daemon(socket).reachable => {
         StopOutcome::Skipped("now reachable; not removing socket file".to_string())
       }
       ReapActionKind::RemoveFile => remove_stale_socket(socket),
-      // Never signal a daemon that started answering since discovery.
       ReapActionKind::Kill if !probe_daemon(socket).reachable => {
         let pid = pid.unwrap_or(0);
         kill_daemon(pid);
@@ -78,8 +71,6 @@ pub(crate) fn run_reap(json: bool, root: &DaemonStateRoot) -> i32 {
   0
 }
 
-/// Ask a reachable daemon to stop, but only after a fresh probe confirms it
-/// is idle (TS `reapReachableDaemon`).
 fn reap_reachable_daemon(socket_path: &Path, pid: Option<u32>) -> StopOutcome {
   let probe = probe_daemon(socket_path);
   if !probe.reachable {
@@ -141,9 +132,6 @@ fn remove_stale_socket(socket: &Path) -> StopOutcome {
   }
 }
 
-/// `shutdown` (TS `runShutdownAll` + `runShutdownAllConverging`). Returns the
-/// process exit code: 1 when anything failed (or the JSON confirmation
-/// error), 0 otherwise.
 pub(crate) fn run_shutdown_all(json: bool, force: bool, root: &DaemonStateRoot) -> i32 {
   let daemons = discover_daemons(root);
   match plan_shutdown_confirmation(
@@ -153,8 +141,6 @@ pub(crate) fn run_shutdown_all(json: bool, force: bool, root: &DaemonStateRoot) 
     std::io::IsTerminal::is_terminal(&std::io::stdin()),
   ) {
     ShutdownConfirmationPlan::JsonError => {
-      // A missing consent is missing input: the JSON run prints the
-      // one-line error document on stderr and exits 2, stdout empty.
       crate::json_out::print_json_error(
                 "action_required",
                 "confirmation_required",
@@ -163,8 +149,6 @@ pub(crate) fn run_shutdown_all(json: bool, force: bool, root: &DaemonStateRoot) 
       2
     }
     ShutdownConfirmationPlan::TtyError => {
-      // Missing input: the confirmation needs a terminal, or --force
-      // supplies the consent.
       eprintln!(
                 "Error: Shutdown requires confirmation in an interactive terminal. Use \"eukhe shutdown --force\"."
             );
@@ -173,7 +157,6 @@ pub(crate) fn run_shutdown_all(json: bool, force: bool, root: &DaemonStateRoot) 
     ShutdownConfirmationPlan::Prompt => {
       if !prompt_yes_no("Stop every agent and background service? Active work will be interrupted.")
       {
-        // A declined confirmation cancels before anything started.
         eprintln!("Canceled.");
         return 130;
       }
@@ -183,8 +166,6 @@ pub(crate) fn run_shutdown_all(json: bool, force: bool, root: &DaemonStateRoot) 
   }
 }
 
-/// TS `runShutdownAllConverging`: run the planned actions, then (with
-/// `force`) sweep residuals until the listener set quiets down.
 fn run_shutdown_converging(json: bool, force: bool, root: &DaemonStateRoot) -> i32 {
   let mut report = StopReport::default();
   let mut handled_pids: std::collections::HashSet<u32> = std::collections::HashSet::new();
@@ -203,8 +184,6 @@ fn run_shutdown_converging(json: bool, force: bool, root: &DaemonStateRoot) -> i
       remove_socket_file(socket);
       StopOutcome::Reaped(format!("background service already stopped (pid {pid})"))
     } else {
-      // A socket that started answering after discovery must go
-      // through graceful shutdown, never straight to unlink or kill.
       let kind = if matches!(
         action.kind,
         ReapActionKind::RemoveFile | ReapActionKind::Kill
@@ -255,8 +234,6 @@ fn run_shutdown_converging(json: bool, force: bool, root: &DaemonStateRoot) -> i
     );
   }
 
-  // The exit code follows the failures in both output modes (TS sets
-  // process.exitCode = 1 for any failed stop).
   let code = i32::from(!report.reasons.is_empty());
   if json {
     let write_code = crate::json_out::print_result(&report.shutdown_report());
@@ -277,8 +254,6 @@ fn already_stopped(socket: &Path) -> StopOutcome {
   StopOutcome::Reaped("background service already stopped".to_string())
 }
 
-/// Stop one daemon gracefully, escalating only with `force` (TS
-/// `stopBackgroundService`).
 fn stop_background_service(
   socket_path: &Path,
   pid: Option<u32>,
@@ -309,12 +284,6 @@ fn stop_background_service(
   )
 }
 
-/// Verified force-kill for one daemon (the supervisor-side contract the
-/// worker-side `stop_tracked_process` already implements): the pid joins
-/// `handled_pids` and the socket file is removed only on confirmed death --
-/// a daemon that survives SIGKILL is reported as failed, with its socket
-/// file deliberately kept so the invisible listener stays discoverable
-/// for the `--force` residual sweep and the doctor's re-probe.
 fn verified_force_kill(
   pid: u32,
   socket_path: &Path,
@@ -331,9 +300,6 @@ fn verified_force_kill(
   StopOutcome::Reaped(success_action)
 }
 
-/// Ask the daemon to stop and confirm it actually stopped listening: the ack
-/// alone is not proof, so success is reported only once the socket stops
-/// accepting connections (TS `shutdownDaemon`).
 fn shutdown_daemon(socket_path: &Path, force: bool) -> bool {
   let reached = super::probe_socket(
     socket_path,
@@ -345,8 +311,6 @@ fn shutdown_daemon(socket_path: &Path, force: bool) -> bool {
         if_idle: None,
         rest: serde_json::Map::default(),
       };
-      // The daemon may stop before it answers; the connectivity
-      // check below is the source of truth.
       let _ = crate::daemon_command::request(&client, &mut events, shutdown, 1_500).await;
     },
   );
@@ -364,8 +328,6 @@ fn shutdown_daemon(socket_path: &Path, force: bool) -> bool {
   false
 }
 
-/// `promptYesNo`: empty or anything-but-yes resolves false (default No).
-/// The question renders on stderr; stdout stays the answer's stream.
 pub(crate) fn prompt_yes_no(message: &str) -> bool {
   use std::io::Write as _;
   eprint!("{message} [y/N] ");
@@ -378,8 +340,6 @@ pub(crate) fn prompt_yes_no(message: &str) -> bool {
   normalized == "y" || normalized == "yes"
 }
 
-/// One acted-on service in the JSON reports (TS prints the socket path
-/// first, then the action, or the reason on failure).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ActionEntry<'a> {
@@ -394,7 +354,6 @@ struct ReasonEntry<'a> {
   reason: &'a str,
 }
 
-/// The reap JSON report (TS prints `{reaped, skipped}` in that order).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReapReport<'a> {
@@ -402,7 +361,6 @@ struct ReapReport<'a> {
   skipped: Vec<ReasonEntry<'a>>,
 }
 
-/// The shutdown JSON report (TS prints `{stopped, failed}` in that order).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ShutdownReport<'a> {
@@ -461,8 +419,6 @@ mod tests {
       }
       StopOutcome::Skipped(reason) => panic!("expected a reaped outcome, got {reason}"),
     }
-    // Only the confirmed death joins the handled set and unlinks the
-    // socket (the contract this helper enforces).
     assert!(handled_pids.contains(&pid));
     assert!(
       !socket_path.exists(),

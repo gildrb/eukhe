@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_gives_up
-#
-# PROOF: the model's cap test is Nat's, so its rung test is the spec's rung_left; with none left the ladder quits.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../spec/harness/stop.bend as StSpec

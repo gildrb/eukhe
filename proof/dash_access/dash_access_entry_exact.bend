@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW dash_access_entry_exact
-#
-# PROOF: each decoder of bend/ffi_dash_access.bend answers Got{x, rest}
-# only for an input that is the spec's spelling of x before rest, with x
-# within the wire (dax.*: a predicate per decoder answer, carried stage by
-# stage with the string, Nat and list exactness lemmas of the doc_commit
-# entry: dcw.nat, dcw.str, dcw.strs.list). The entry answers a value only
-# for a request read whole with nothing left: that input is the spelled
-# request (dax.top).
-
 import Base
 import ../../bend/ffi_dash_access.bend as FAc
 import ../../bend/wire.bend as Wr
@@ -79,7 +69,6 @@ def dax.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dax.RP(s, FAc.get
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def dax.top(-s: String, d: Wr.Dec<FAc.Req>, rp: dax.RP(s, d), ok: {LawsBase.wire_opens_err(FAc.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FAc.Req, r => {s == DashAccess.sp_w_req(r, "") : String} & {DashAccess.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

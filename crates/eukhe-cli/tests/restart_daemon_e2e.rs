@@ -25,36 +25,29 @@ use install_pty::{
   supervisor_pid, Client,
 };
 
-/// The child test the terminal client runs as.
 const CHILD_TEST: &str = "restart_daemon_child_mode";
 
-/// Wide enough that the stay messages render on one row.
 const COLS: u16 = 250;
 
-/// How long a stopped supervisor may take to exit.
 const EXIT_WAIT: Duration = Duration::from_secs(30);
 
-/// The terminal half ([`install_pty::run_child`]).
 #[test]
 fn restart_daemon_child_mode() {
   install_pty::run_child();
 }
 
-/// One release build of this source.
 struct Build {
   version: String,
   exe: PathBuf,
   identity: Identity,
 }
 
-/// What `eukhe --build-identity` prints.
 #[derive(serde::Deserialize)]
 struct Printed {
   version: String,
   identity: Identity,
 }
 
-/// The release versions of the workspace's series `X.Y.Z`: `X.Y.(Z+n)`.
 fn release_version(n: u64) -> String {
   let workspace = env!("CARGO_PKG_VERSION");
   let (series, patch) = workspace.rsplit_once('.').expect("an X.Y.Z version");
@@ -62,7 +55,6 @@ fn release_version(n: u64) -> String {
   format!("{series}.{}", patch + n)
 }
 
-/// The old and the new build, compiled at once.
 fn builds() -> (Build, Build) {
   let old = release_version(1);
   let new = release_version(2);
@@ -71,7 +63,6 @@ fn builds() -> (Build, Build) {
   (old, new)
 }
 
-/// The build dir of `version`: `<target>/restart-e2e/<version>`.
 fn build_dir(version: &str) -> PathBuf {
   Path::new(env!("CARGO_BIN_EXE_eukhe"))
     .parent()
@@ -81,7 +72,6 @@ fn build_dir(version: &str) -> PathBuf {
     .join(version)
 }
 
-/// Start `cargo build` of `version` as the release workflow runs it.
 fn spawn_build(version: &str) -> (String, std::process::Child, PathBuf) {
   let dir = build_dir(version);
   std::fs::create_dir_all(&dir).expect("build dir");
@@ -130,14 +120,12 @@ fn printed_identity(exe: &Path) -> Printed {
   serde_json::from_slice(&output.stdout).expect("the build identity JSON")
 }
 
-/// The daemon serving a socket, as its hello reports it.
 #[derive(Debug, PartialEq, Eq)]
 struct Daemon {
   pid: u32,
   identity: Identity,
 }
 
-/// The identity a daemon's hello reports.
 fn hello_identity(hello: &Value) -> Identity {
   let text = |value: &Value| {
     value
@@ -155,8 +143,6 @@ fn hello_identity(hello: &Value) -> Identity {
   }
 }
 
-/// The test's world: an install of the old build, its agent dir and
-/// daemon socket.
 struct World {
   dir: tempfile::TempDir,
 }
@@ -172,8 +158,6 @@ impl World {
     for build in [&builds.0, &builds.1] {
       let payload = world.payload(&build.version);
       std::fs::create_dir_all(&payload).expect("payload dir");
-      // A hard link where the build sits on the same filesystem, a
-      // copy where it does not.
       if std::fs::hard_link(&build.exe, payload.join("eukhe")).is_err() {
         std::fs::copy(&build.exe, payload.join("eukhe")).expect("copy eukhe");
       }
@@ -212,19 +196,16 @@ impl World {
     self.base().join("hold.sock")
   }
 
-  /// The install's launcher now runs `payload`, as an update leaves it.
   fn point_launcher(&self, payload: &Path) {
     std::fs::write(self.launcher(), launcher_script(payload)).expect("launcher");
     std::fs::set_permissions(self.launcher(), std::fs::Permissions::from_mode(0o755))
       .expect("launcher mode");
   }
 
-  /// The faux script the next client start hands its sessions.
   fn script(&self, script: &Value) {
     std::fs::write(self.base().join("script.json"), script.to_string()).expect("faux script");
   }
 
-  /// The install's launcher, run by a shell on a fresh pty.
   fn client(&self) -> Client {
     let base = self.base();
     let path = format!(
@@ -253,7 +234,6 @@ impl World {
     Client::spawn(command, COLS)
   }
 
-  /// The daemon serving the socket.
   fn daemon(&self) -> Daemon {
     let hello = hello(&self.socket());
     Daemon {
@@ -262,7 +242,6 @@ impl World {
     }
   }
 
-  /// Returns once the one live session holds no work.
   fn wait_for_idle(&self) {
     let list = daemon_request(
       &self.socket(),
@@ -281,7 +260,6 @@ impl World {
     assert_eq!(idle["success"], json!(true), "{idle}");
   }
 
-  /// The session storages (`<sessions>/<id>/`).
   fn sessions(&self) -> Vec<PathBuf> {
     std::fs::read_dir(self.base().join("agent/sessions"))
       .expect("sessions dir")
@@ -290,8 +268,6 @@ impl World {
       .collect()
   }
 
-  /// A payload whose `eukhe` answers `--build-identity` with `printed`
-  /// and runs the new build otherwise.
   fn install_reporting(&self, name: &str, printed: &Value, new: &Build) -> PathBuf {
     let payload = self.base().join("root").join(name);
     std::fs::create_dir_all(&payload).expect("payload dir");
@@ -315,9 +291,6 @@ impl Drop for World {
   }
 }
 
-/// The provider gate of `holdUntilReleased`: bound before the client
-/// starts; [`Gate::held`] returns the request's connection once a turn
-/// reached the provider, and dropping it releases the turn.
 struct Gate {
   accepted: mpsc::Receiver<UnixStream>,
 }
@@ -344,8 +317,6 @@ impl Gate {
   }
 }
 
-/// The session reopened by the restarted client answers on the same
-/// storage, and its file holds every prompt.
 fn assert_one_session_holding(world: &World, prompts: &[&str]) {
   let sessions = world.sessions();
   assert_eq!(sessions.len(), 1, "one session: {sessions:?}");
@@ -371,8 +342,6 @@ fn restart_on_an_idle_daemon_moves_it_to_the_new_version_with_the_session() {
   let before = world.daemon();
   assert_eq!(before.identity, old.identity, "the old build serves");
 
-  // The install moves to the new build; the session, reopened on the
-  // new daemon, answers from the new script.
   world.point_launcher(&world.payload(&new.version));
   world.script(&json!({"responses": ["afterrestart42"]}));
   let mark = client.pty.mark();
@@ -424,8 +393,6 @@ fn restart_beside_a_busy_daemon_keeps_its_turn_and_a_later_start_moves_it() {
   let before = world.daemon();
   assert_eq!(before.identity, old.identity, "the old build serves");
 
-  // `/restart` onto the new build, which speaks the old daemon's wire:
-  // the client restarts, the daemon keeps its turn.
   world.point_launcher(&world.payload(&new.version));
   let mark = client.pty.mark();
   client.submit("/restart");
@@ -442,8 +409,6 @@ fn restart_beside_a_busy_daemon_keeps_its_turn_and_a_later_start_moves_it() {
   );
   assert_eq!(world.daemon(), before, "the busy daemon keeps running");
 
-  // The held turn finishes on the old daemon and shows in the new
-  // client.
   drop(held);
   client
     .pty
@@ -453,7 +418,6 @@ fn restart_beside_a_busy_daemon_keeps_its_turn_and_a_later_start_moves_it() {
   assert_one_session_holding(&world, &["remember alpha42", "hold this"]);
   drop(client);
 
-  // A later interactive start finds the daemon idle and moves it.
   world.script(&json!({"responses": ["laterstart42"]}));
   let mut later = world.client();
   later.submit("a later start");
@@ -491,7 +455,6 @@ fn a_target_that_cannot_attach_leaves_the_client_on_the_old_daemon() {
   let before = world.daemon();
   assert_eq!(before.identity, old.identity, "the old build serves");
 
-  // A newer target of another schema, the daemon busy: the client stays.
   let other_wire = other_wire_of(new);
   let newer = world.install_reporting(
     "eukhe-newer-other-wire",
@@ -515,8 +478,6 @@ fn a_target_that_cannot_attach_leaves_the_client_on_the_old_daemon() {
     .wait_for_after(mark, &waits, "the wait-for-idle stay message");
   assert_eq!(world.daemon(), before, "the busy daemon keeps running");
 
-  // The old client still works: the held turn finishes, a new prompt
-  // answers.
   drop(held);
   client
     .pty
@@ -527,8 +488,6 @@ fn a_target_that_cannot_attach_leaves_the_client_on_the_old_daemon() {
     .wait_for_after(mark, "thirdanswer42", "an answer after the stay");
   world.wait_for_idle();
 
-  // An older target of another schema, the daemon idle: the client
-  // stays and the daemon keeps running.
   let older_version = release_version(0);
   let older_wire = Identity {
     build_version: older_version.clone(),
@@ -563,7 +522,6 @@ fn a_target_that_cannot_attach_leaves_the_client_on_the_old_daemon() {
   assert_one_session_holding(&world, &["remember alpha42", "hold this", "still here"]);
 }
 
-/// The new build's identity on another schema.
 fn other_wire_of(new: &Build) -> Identity {
   Identity {
     schema_id: format!("{}-other", new.identity.schema_id),

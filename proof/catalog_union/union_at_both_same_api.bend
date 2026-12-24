@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW union_at_both_same_api
-#
-# PROOF: the union's entry at the bundled entry's place is that entry
-# merged with its twin, the first compiled entry with its key
-# (pcu.at_twin); with the same api the merge fills each optional field
-# as Maybe.or does (pas.fills: the api test is True, pcu.is_eq_refl).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
 
-# a field with the same api: the bundled one when stated, else the twin's
 def pas.fill_or(t: Maybe<&2, Nat>, +c: Maybe<&2, Nat>) -> {CU.fill(t, c, True{}) == Maybe.or(&2, Nat, t, c) : Maybe<&2, Nat>}:
   match t:
     case None{}:
@@ -19,7 +11,6 @@ def pas.fill_or(t: Maybe<&2, Nat>, +c: Maybe<&2, Nat>) -> {CU.fill(t, c, True{})
     case Some{v}:
       {==}
 
-# the four fields filled under a True api test, each Maybe.or
 def pas.fills(s: Bool, +k: Nat, +a: Nat, +d: Nat, +t: Maybe<&2, Nat>, +cm: Maybe<&2, Nat>, +ft: Maybe<&2, Nat>, +hd: Maybe<&2, Nat>, +ct: Maybe<&2, Nat>, +cc: Maybe<&2, Nat>, +cf: Maybe<&2, Nat>, +ch: Maybe<&2, Nat>, hs: {s == True{} : Bool}) -> {CU.Ent{k, a, d, CU.fill(t, ct, s), CU.fill(cm, cc, s), CU.fill(ft, cf, s), CU.fill(hd, ch, s)} == CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), Maybe.or(&2, Nat, cm, cc), Maybe.or(&2, Nat, ft, cf), Maybe.or(&2, Nat, hd, ch)} : CU.Ent}:
   match s:
     case False{}:

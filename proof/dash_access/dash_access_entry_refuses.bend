@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_access_entry_refuses
-#
-# PROOF: the entry answers either a verdict, a Bool (never 'E':
-# wire_bool_not_err), or the one error form; so an answer that opens with
-# 'E' is that error form.
-
 import Base
 import ../../bend/dash_access.bend as Ac
 import ../../bend/ffi_dash_access.bend as FAc

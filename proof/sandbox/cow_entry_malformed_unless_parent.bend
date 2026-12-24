@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cow_entry_malformed_unless_parent: the content
-# the entry reads first is spelled and fits (cmu.all); when it reads none
-# the entry answers the parent's error, which the premise excludes
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/wire.bend as Wr

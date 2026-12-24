@@ -5,23 +5,12 @@ use eukhe_chord::json::{JsonNumber, JsonObject, JsonValue};
 use crate::errors::StorageError;
 use crate::types::{Cursor, ScanOrder};
 
-/// Where a built-in storage scan starts: its order and the last ID a previous
-/// page returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScanStart {
   pub(crate) order: ScanOrder,
   pub(crate) after: Option<i64>,
 }
 
-/// Resolve a scan's order and position. The compiled core decides
-/// (`eukhe_bend::rules::scan`, `laws/scan.bend`) from what the cursor holds:
-/// a cursor continues in the order it was created with, whether the query
-/// repeats that order or omits it; a different `order` fails. A cursor
-/// without an order, written before scans had one, continues in the scan's
-/// default order.
-///
-/// TS also rejects an invalid requested order (`Invalid scan order: …`); a
-/// [`ScanOrder`] cannot hold one.
 pub(crate) fn scan_start(
   requested: Option<ScanOrder>,
   cursor: Option<&Cursor>,
@@ -63,13 +52,11 @@ pub(super) fn cursor_after(cursor: Option<&Cursor>) -> (Option<scan::After>, Opt
   (read, after)
 }
 
-/// JS `Number.isSafeInteger`, returning the integer.
 pub(super) fn safe_integer(value: Option<&JsonValue>) -> Option<i64> {
   let number = value?.as_f64()?;
   if number.fract() != 0.0 || number.abs() > eukhe_chord::json::MAX_SAFE_INTEGER {
     return None;
   }
-  // Lossless: an integral value within ±(2^53 - 1).
   #[expect(
     clippy::cast_possible_truncation,
     reason = "a safe integer fits i64 exactly"
@@ -84,7 +71,6 @@ fn order_of(order: ScanOrder) -> scan::Order {
   }
 }
 
-/// The continuation of a scan whose last returned item has `id`.
 pub(crate) fn next_cursor(id: u64, order: ScanOrder) -> Cursor {
   let mut state = JsonObject::new();
   #[expect(clippy::cast_precision_loss, reason = "IDs are safe integers")]

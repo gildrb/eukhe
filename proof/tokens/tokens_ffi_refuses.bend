@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tokens_ffi_refuses
-# The entry reads a tag (Wr.get_nat): malformed, or a tag other than 0,
-# is the error form; tag 0 with input after it too. Tag 0 with nothing
-# after it is the input put_nat(0, "") (the wire's wire_nat_exact), which
-# is "0,", refuted by the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_tokens.bend as FT

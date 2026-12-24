@@ -1,6 +1,3 @@
-//! A chat turn.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 14-chat
 use std::io::Write;
 use std::sync::Arc;
 
@@ -30,11 +27,7 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -42,7 +35,6 @@ pub async fn run(
 ) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
 
-  // The faux provider stands in for a real model (see 16-real-model.rs).
   let faux = faux_provider(RegisterFauxProviderOptions::default());
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(faux.provider.clone());
@@ -83,10 +75,6 @@ pub async fn run(
     )
     .await?;
 
-  // submit() durably admits user input and returns a submission handle.
-  // The built-in pi.generation task prepares the system prompt from the
-  // agent's sections, calls the model, and appends the answer; wait()
-  // resolves once the input is answered or has failed.
   let capital = root
     .submit(InputSubmissionDraft::new("Capital of France?"), context)
     .await?;
@@ -105,8 +93,6 @@ pub async fn run(
     writeln!(out, "answer: {shown}")?;
   }
 
-  // The transcript holds the user input, the positional system prompt, and
-  // the answer.
   let transcript = root
     .entries(ConversationEntryQuery::default(), 10, None, context)
     .await?;

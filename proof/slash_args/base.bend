@@ -1,13 +1,8 @@
-# eukhe: lemmas shared by the proofs of area slash_args
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga
 import ../../laws/slash_args/model.bend as SlashArgs
 import ../base/staging.bend as LStg
-
-# Bool
-# ----
 
 def sab.not_t(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
@@ -37,9 +32,6 @@ def sab.or_tl(a: Bool, -b: Bool, e: {a == True{} : Bool}) -> {Bool.or(a, b) == T
 def sab.or_ff(a: Bool, b: Bool, ea: {a == False{} : Bool}, eb: {b == False{} : Bool}) -> {Bool.or(a, b) == False{} : Bool}:
   %Equal.sym(Bool, a, False{}, ea) : {Bool.or(_, b) == False{} : Bool}
   eb
-
-# Strings: String.eq is equality
-# ------------------------------
 
 def sab.CI(c: Cmp, G: Type) -> Type:
   match c:
@@ -141,14 +133,9 @@ def sab.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(
         case GT{}:
           LStg.stg.absurdF({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
-# String.eq is equality
 def sab.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   sab.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, sab.str_sound(a, b, EQ{}, e))
 
-# Whitespace
-# ----------
-
-# the code's whitespace test is the laws' White_Space table
 def sab.white(+c: Char) -> {Ga.space(c) == SlashArgs.sa_white(c) : Bool}:
   {==}
 
@@ -157,9 +144,6 @@ def sab.sp_t(+c: Char, e: {SlashArgs.sa_white(c) == True{} : Bool}) -> {Ga.space
 
 def sab.sp_f(+c: Char, e: {SlashArgs.sa_white(c) == False{} : Bool}) -> {Ga.space(c) == False{} : Bool}:
   Equal.trans(Bool, Ga.space(c), SlashArgs.sa_white(c), False{}, sab.white(c), e)
-
-# Words
-# -----
 
 def sab.lapp_assoc(a: List<&2, String>, -b: List<&2, String>, -c: List<&2, String>) -> {List.append(&2, String, List.append(&2, String, a, b), c) == List.append(&2, String, a, List.append(&2, String, b, c)) : List<&2, String>}:
   match a:
@@ -183,7 +167,6 @@ def sab.lrev_acc(x: List<&2, String>, -acc: List<&2, String>) -> {List.reverse.g
       +rt = List.reverse.go(&2, String, t, Nil{})
       Equal.trans(List<&2, String>, List.reverse.go(&2, String, t, h <> acc), List.append(&2, String, rt, h <> acc), List.append(&2, String, List.reverse.go(&2, String, t, [h]), acc), sab.lrev_acc(t, h <> acc), Equal.trans(List<&2, String>, List.append(&2, String, rt, h <> acc), List.append(&2, String, List.append(&2, String, rt, [h]), acc), List.append(&2, String, List.reverse.go(&2, String, t, [h]), acc), Equal.sym(List<&2, String>, List.append(&2, String, List.append(&2, String, rt, [h]), acc), List.append(&2, String, rt, h <> acc), sab.lapp_assoc(rt, [h], acc)), Equal.cong(List<&2, String>, List<&2, String>, z => List.append(&2, String, z, acc), List.append(&2, String, rt, [h]), List.reverse.go(&2, String, t, [h]), Equal.sym(List<&2, String>, List.reverse.go(&2, String, t, [h]), List.append(&2, String, rt, [h]), sab.lrev_acc(t, [h])))))
 
-# the tokenizer's state after the chars of s
 def sab.run(s: String, st: Sa.Tok) -> Sa.Tok:
   match s:
     case SNil{}:
@@ -226,7 +209,6 @@ def sab.q.out(o: Bool, wh: Bool, c: Char, cur: String, qd: Bool, done: List<&2, 
     case False{} False{}:
       {==}
 
-# the tokenizer's quote after a char is R2's
 def sab.q.step(+c: Char, st: Sa.Tok) -> {sab.q(Sa.tok.step(c, st)) == SlashArgs.sa_step(c, sab.q(st)) : Maybe<&2, Char>}:
   match st:
     case Sa.Tok{q, cur, qd, done}:
@@ -236,7 +218,6 @@ def sab.q.step(+c: Char, st: Sa.Tok) -> {sab.q(Sa.tok.step(c, st)) == SlashArgs.
         case None{}:
           sab.q.out(Bool.or(Char.is_eq(c, '"'), Char.is_eq(c, '\'')), Ga.space(c), c, cur, qd, done)
 
-# the tokenizer's quote after a text is R2's
 def sab.q.run(s: String, +st: Sa.Tok) -> {sab.q(sab.run(s, st)) == SlashArgs.sa_end(s, sab.q(st)) : Maybe<&2, Char>}:
   match s:
     case SNil{}:
@@ -245,7 +226,6 @@ def sab.q.run(s: String, +st: Sa.Tok) -> {sab.q(sab.run(s, st)) == SlashArgs.sa_
       %sab.q.step(c, st) : {sab.q(sab.run(t, Sa.tok.step(c, st))) == SlashArgs.sa_end(t, _) : Maybe<&2, Char>}
       sab.q.run(t, Sa.tok.step(c, st))
 
-# the words so far, then done
 def sab.add(st: Sa.Tok, d: List<&2, String>) -> Sa.Tok:
   match st:
     case Sa.Tok{q, cur, qd, e}:
@@ -296,7 +276,6 @@ def sab.fin_add(st: Sa.Tok, -d: List<&2, String>) -> {Sa.tok.fin(sab.add(st, d))
       %Equal.sym(List<&2, String>, List.reverse.go(&2, String, List.append(&2, String, p0, e), Nil{}), List.reverse.go(&2, String, e, List.reverse.go(&2, String, p0, Nil{})), sab.lrev_app(p0, e, Nil{})) : {List.reverse.go(&2, String, d, List.reverse.go(&2, String, e, List.reverse.go(&2, String, p0, Nil{}))) == List.reverse.go(&2, String, d, _) : List<&2, String>}
       {==}
 
-# words added before the state: the words of the rest after them
 def sab.go_add(u: String, +st: Sa.Tok, +d: List<&2, String>) -> {Sa.tok.go(u, sab.add(st, d)) == List.reverse.go(&2, String, d, Sa.tok.go(u, st)) : List<&2, String>}:
   match u:
     case SNil{}:
@@ -330,14 +309,12 @@ def sab.nq.at(+c: Char, +y: Char, b: Bool, eb: {Char.is_eq(c, y) == b : Bool}, c
     case True{}:
       Equal.trans(Bool, True{}, SlashArgs.sa_white(c), False{}, Equal.sym(Bool, SlashArgs.sa_white(c), True{}, cw), Equal.trans(Bool, SlashArgs.sa_white(c), SlashArgs.sa_white(y), False{}, Equal.cong(Char, Bool, z => SlashArgs.sa_white(z), c, y, LStg.stg.char_sound(c, y, eb)), ey))
 
-# a White_Space char is not the char y, when y is not White_Space
 def sab.nq(+c: Char, +y: Char, cw: {SlashArgs.sa_white(c) == True{} : Bool}, ey: {SlashArgs.sa_white(y) == False{} : Bool}) -> {Char.is_eq(c, y) == False{} : Bool}:
   sab.nq.at(c, y, Char.is_eq(c, y), {==}, cw, ey)
 
 def sab.init() -> Sa.Tok:
   Sa.Tok{None{}, SNil{}, False{}, Nil{}}
 
-# a White_Space char outside a quote ends the words so far
 def sab.split.st(st: Sa.Tok, eq: {sab.q(st) == None{} : Maybe<&2, Char>}, +c: Char, +cw: {SlashArgs.sa_white(c) == True{} : Bool}, +t: String) -> {Sa.tok.go(SCon{c, t}, st) == List.append(&2, String, Sa.tok.fin(st), Sa.words(t)) : List<&2, String>}:
   match st:
     case Sa.Tok{q, +cur, +qd, +done}:
@@ -351,9 +328,6 @@ def sab.split.st(st: Sa.Tok, eq: {sab.q(st) == None{} : Maybe<&2, Char>}, +c: Ch
           %Equal.sym(Bool, Char.is_eq(c, '\''), False{}, sab.nq(c, '\'', cw, {==})) : {Sa.tok.go(t, Sa.tok.out(Bool.or(False{}, _), Ga.space(c), c, cur, qd, done)) == rhs : List<&2, String>}
           %Equal.sym(Bool, Ga.space(c), True{}, sab.sp_t(c, cw)) : {Sa.tok.go(t, Sa.tok.out(False{}, _, c, cur, qd, done)) == rhs : List<&2, String>}
           Equal.trans(List<&2, String>, Sa.tok.go(t, sab.add(sab.init(), p)), List.reverse.go(&2, String, p, Sa.words(t)), rhs, sab.go_add(t, sab.init(), p), sab.lrev_acc(p, Sa.words(t)))
-
-# Strings
-# -------
 
 def sab.app_assoc(a: String, -b: String, -c: String) -> {String.append(String.append(a, b), c) == String.append(a, String.append(b, c)) : String}:
   match a:
@@ -377,10 +351,6 @@ def sab.rr(a: String, -acc: String) -> {String.reverse.go(String.reverse.go(a, a
     case SCon{h, t}:
       sab.rr(t, SCon{h, acc})
 
-# One word
-# --------
-
-# R2's quoted flag after c: a quote opened outside sets it
 def sab.orq.at(q: Maybe<&2, Char>, +c: Char, qd: Bool) -> Bool:
   match q:
     case None{}:
@@ -416,8 +386,6 @@ def sab.one.in(b: Bool, x: Char, c: Char, cur: String, qd: Bool) -> {Sa.tok.in_q
     case False{}:
       {==}
 
-# one char of a tight text: R2's quote, the char kept unless a quote
-# mark, the quoted flag
 def sab.one.step(+c: Char, q: Maybe<&2, Char>, +cur: String, +qd: Bool, tq: {SlashArgs.sa_tight.at(q, c) == True{} : Bool}) -> {Sa.tok.step(c, Sa.Tok{q, cur, qd, Nil{}}) == Sa.Tok{SlashArgs.sa_step(c, q), sab.cur1(SlashArgs.sa_mark(c, q), c, cur), sab.orq.at(q, c, qd), Nil{}} : Sa.Tok}:
   match q:
     case None{}:
@@ -433,8 +401,6 @@ def sab.cur1.rev(m: Bool, c: Char, x: String, -cur: String) -> {String.reverse.g
     case False{}:
       {==}
 
-# a tight text read from q: R2's quote after it, its unquoted chars
-# (turned around) before cur, the quoted flag
 def sab.one(s: String, +q: Maybe<&2, Char>, +cur: String, +qd: Bool, +ti: {SlashArgs.sa_tight(s, q) == True{} : Bool}) -> {sab.run(s, Sa.Tok{q, cur, qd, Nil{}}) == Sa.Tok{SlashArgs.sa_end(s, q), String.reverse.go(SlashArgs.sa_unquote(s, q), cur), sab.orq(s, q, qd), Nil{}} : Sa.Tok}:
   match s:
     case SNil{}:
@@ -463,7 +429,6 @@ def sab.orq_t.at(q: Maybe<&2, Char>, +c: Char, -t: String, -q2: Maybe<&2, Char>,
     case Some{x}:
       ih
 
-# a quote once opened keeps the flag
 def sab.orq_t(s: String, +q: Maybe<&2, Char>) -> {sab.orq(s, q, True{}) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -478,7 +443,6 @@ def sab.push_app(x: String, +u0: Char, q: Bool) -> {Sa.tok.push(String.append(x,
     case SCon{h, t}:
       {==}
 
-# one word, when it has a char or held a quote
 def sab.push_rev(u: String, +q: Bool, ok: {Bool.or(Bool.not(String.is_empty(u)), q) == True{} : Bool}) -> {List.reverse(&2, String, Sa.tok.push(String.reverse.go(u, SNil{}), q, Nil{})) == [u] : List<&2, String>}:
   match u:
     case SNil{}:
@@ -504,9 +468,6 @@ def sab.one_ok(+c: Char, +t: String, b: Bool, eb: {SlashArgs.sa_qc(c) == b : Boo
   %Equal.sym(Bool, SlashArgs.sa_qc(c), b, eb) : {Bool.or(Bool.not(String.is_empty(SlashArgs.sa_unquote.at(_, c, SlashArgs.sa_unquote(t, SlashArgs.sa_step.out(_, c))))), sab.orq(t, SlashArgs.sa_step.out(_, c), Bool.or(_, False{}))) == True{} : Bool}
   sab.one_ok.at(b, c, t)
 
-# `/auto`
-# -------
-
 def sab.auto_ws(+s: String, +ws: List<&2, String>, e: {Sa.words(s) == ws : List<&2, String>}) -> {Sa.auto(s) == Sa.auto.words(ws, s) : Sa.Auto}:
   Equal.cong(List<&2, String>, Sa.Auto, z => Sa.auto.words(z, s), Sa.words(s), ws, e)
 
@@ -528,7 +489,6 @@ def sab.ne_off.at(+l: String, +x: String, b: Bool, eb: {String.eq(l, x) == b : B
     case True{}:
       Equal.trans(Bool, True{}, SlashArgs.sa_off(l), False{}, Equal.sym(Bool, SlashArgs.sa_off(l), True{}, eo), Equal.trans(Bool, SlashArgs.sa_off(l), SlashArgs.sa_off(x), False{}, Equal.cong(String, Bool, z => SlashArgs.sa_off(z), l, x, sab.str_eq(l, x, eb)), ex))
 
-# l is an off word: it is not x, an on word
 def sab.ne_off(+l: String, +x: String, eo: {SlashArgs.sa_off(l) == True{} : Bool}, ex: {SlashArgs.sa_off(x) == False{} : Bool}) -> {String.eq(l, x) == False{} : Bool}:
   sab.ne_off.at(l, x, String.eq(l, x), {==}, eo, ex)
 
@@ -539,11 +499,9 @@ def sab.ne_on.at(+l: String, +x: String, b: Bool, eb: {String.eq(l, x) == b : Bo
     case True{}:
       Equal.trans(Bool, True{}, SlashArgs.sa_on(l), False{}, Equal.sym(Bool, SlashArgs.sa_on(l), True{}, eo), Equal.trans(Bool, SlashArgs.sa_on(l), SlashArgs.sa_on(x), False{}, Equal.cong(String, Bool, z => SlashArgs.sa_on(z), l, x, sab.str_eq(l, x, eb)), ex))
 
-# l is an on word: it is not x
 def sab.ne_on(+l: String, +x: String, eo: {SlashArgs.sa_on(l) == True{} : Bool}, ex: {SlashArgs.sa_on(x) == False{} : Bool}) -> {String.eq(l, x) == False{} : Bool}:
   sab.ne_on.at(l, x, String.eq(l, x), {==}, eo, ex)
 
-# an off word is no on word
 def sab.on_off(+l: String, +eo: {SlashArgs.sa_off(l) == True{} : Bool}) -> {SlashArgs.sa_on(l) == False{} : Bool}:
   sab.or_ff(String.eq(l, "on"), Bool.or(String.eq(l, "enable"), String.eq(l, "enabled")), sab.ne_off(l, "on", eo, {==}), sab.or_ff(String.eq(l, "enable"), String.eq(l, "enabled"), sab.ne_off(l, "enable", eo, {==}), sab.ne_off(l, "enabled", eo, {==})))
 
@@ -551,7 +509,6 @@ def sab.snd(rr: Sa.Read & Sa.Read) -> Sa.Read:
   (a, b) = rr
   b
 
-# the options of x then t: x's step, before the reads of t
 def sab.first_word(+x: String, +t: List<&2, String>, rr: Sa.Read & Sa.Read) -> {Sa.options.fst(Sa.reads.of(x, t, rr)) == Sa.step(String.starts_with(x, "--"), x, t, Sa.options.fst(rr), sab.snd(rr)) : Sa.Read}:
   match rr:
     case (a, b):
@@ -564,7 +521,6 @@ def sab.raw.at(b: Bool, c: Char, r: String) -> {Sa.before_eq.at(b, c, r) == Slas
     case False{}:
       {==}
 
-# the code's flag of a word is R7's
 def sab.raw(s: String) -> {Sa.before_eq(s) == SlashArgs.sa_raw(s) : String}:
   match s:
     case SNil{}:
@@ -587,7 +543,6 @@ def sab.name.at(a: Bool, +f: String) -> {Sa.name.of(a, f) == SlashArgs.sa_name.a
     case False{}:
       sab.name.d(String.starts_with(f, "--"), f)
 
-# the code's name of a flag is R7's
 def sab.name(+f: String) -> {Sa.name.of(String.starts_with(f, "--autonomous-"), f) == SlashArgs.sa_name(f) : String}:
   sab.name.at(String.starts_with(f, "--autonomous-"), f)
 
@@ -626,14 +581,9 @@ def sab.idx8(b1: Bool, b2: Bool, b3: Bool, b4: Bool, b5: Bool, b6: Bool, b7: Boo
                                 case False{}:
                                   {==}
 
-# a name that is no budget flag: the code finds no flag index
 def sab.index_none(+n: String, u: {SlashArgs.sa_known(n) == False{} : Bool}) -> {Sa.index(n, Sa.flags(), 0n) == None{} : Maybe<&2, Nat>}:
   sab.idx8(String.eq(n, "max-continuations"), String.eq(n, "max-turns"), String.eq(n, "max-tokens"), String.eq(n, "timeout-ms"), String.eq(n, "gate"), String.eq(n, "gate-retries"), String.eq(n, "gate-timeout-ms"), String.eq(n, "subagent-keep-alive-ms"), u)
 
-# Digits (R4, R8)
-# ---------------
-
-# the code's digits test is R4's
 def sab.digits(s: String) -> {Sa.all_digits(s) == SlashArgs.sa_digits(s) : Bool}:
   match s:
     case SNil{}:
@@ -657,8 +607,6 @@ def sab.lead.at(a: Bool, z: Bool, x: Bool) -> {Bool.and(Bool.not(z), Bool.and(a,
         case False{}:
           {==}
 
-# the code's positive test is R4's leading digit test, its conjuncts
-# reordered
 def sab.positive_lead(s: String) -> {Sa.positive(s) == SlashArgs.sa_lead(s) : Bool}:
   match s:
     case SNil{}:

@@ -14,25 +14,16 @@ use crate::{Line, Span};
 #[cfg(test)]
 mod tests;
 
-/// The models the cycle keys step through, as `provider/id` keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
-  /// No scope: the cycle steps through every available model.
   All,
-  /// These models, in this order (a key no available model has stays
-  /// listed as unavailable).
   Only(Vec<String>),
 }
 
-/// The keys of `keys` as a set. Every membership question below is asked
-/// once per key of a list, so a scan would make one bulk edit quadratic in
-/// the catalog; the set is derived from the same slice, never decided anew.
 fn key_set(keys: &[String]) -> HashSet<&str> {
   keys.iter().map(String::as_str).collect()
 }
 
-/// The enabled keys of an explicit scope; `None` means every key, so a
-/// caller never binds a set it would only have to hold every key in.
 fn enabled_set(scope: &Scope) -> Option<HashSet<&str>> {
   match scope {
     Scope::All => None,
@@ -40,7 +31,6 @@ fn enabled_set(scope: &Scope) -> Option<HashSet<&str>> {
   }
 }
 
-/// An explicit list that names every available model is no scope.
 fn normalized(keys: Vec<String>, all: &[String]) -> Scope {
   let known = key_set(all);
   if keys.len() == all.len() && keys.iter().all(|key| known.contains(key.as_str())) {
@@ -50,7 +40,6 @@ fn normalized(keys: Vec<String>, all: &[String]) -> Scope {
   }
 }
 
-/// `key` switched on or off.
 fn toggled(scope: &Scope, all: &[String], key: &str) -> Scope {
   match scope {
     Scope::All => Scope::Only(all.iter().filter(|other| *other != key).cloned().collect()),
@@ -69,7 +58,6 @@ fn toggled(scope: &Scope, all: &[String], key: &str) -> Scope {
   }
 }
 
-/// `targets` switched on, appended in their order.
 fn with_enabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
   match scope {
     Scope::All => Scope::All,
@@ -86,7 +74,6 @@ fn with_enabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
   }
 }
 
-/// `targets` switched off.
 fn with_disabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
   let dropped = key_set(targets);
   let keep = |key: &String| !dropped.contains(key.as_str());
@@ -96,8 +83,6 @@ fn with_disabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
   }
 }
 
-/// The enabled `key` one step earlier ([`Step::Earlier`]) or later in
-/// the cycle order; unchanged at either end or outside an explicit list.
 fn moved(scope: &Scope, key: &str, step: Step) -> Scope {
   let Scope::Only(keys) = scope else {
     return Scope::All;
@@ -116,8 +101,6 @@ fn moved(scope: &Scope, key: &str, step: Step) -> Scope {
   Scope::Only(keys)
 }
 
-/// The listed order: the enabled models in cycle order, then the rest in
-/// catalog order.
 fn listed_keys(scope: &Scope, all: &[String]) -> Vec<String> {
   match scope {
     Scope::All => all.to_vec(),
@@ -137,66 +120,43 @@ fn listed_keys(scope: &Scope, all: &[String]) -> Vec<String> {
   }
 }
 
-/// A reorder direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
   Earlier,
   Later,
 }
 
-/// Whether the shown scope differs from the saved setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Saved {
   Yes,
   No,
 }
 
-/// One key press's outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopedModelsAction {
-  /// Navigation or search only.
   None,
-  /// The scope changed: the session applies it.
   Changed(Scope),
-  /// The save key: the session writes the scope to the settings.
   Save(Scope),
-  /// Esc (or Ctrl+C on an empty search): close the selector.
   Close,
 }
 
-/// The selector.
 #[derive(Debug)]
 pub struct ScopedModelsSelector {
-  /// The available models, in catalog order.
   models: Vec<Model>,
-  /// `provider/id` of each model, indexed alike.
   keys: Vec<String>,
-  /// Each key's position in `keys`, rebuilt with it: a search row asks
-  /// for its model once per frame, so a scan would make rendering
-  /// quadratic in the catalog.
   positions: HashMap<String, usize>,
-  /// The row label of each model, indexed alike.
   labels: Vec<String>,
   scope: Scope,
   search: SearchInput,
-  /// The listed keys that match the search, in listed order.
   filtered: Vec<String>,
-  /// Each filtered key's position in `filtered`, rebuilt with it: a scope
-  /// change asks for the followed key once, so a scan would make one
-  /// change linear in the filtered list.
   filtered_positions: HashMap<String, usize>,
   selected: usize,
   saved: Saved,
   viewport_rows: usize,
-  /// The thinking level each scoped entry of the session pins
-  /// (`provider/id` key to level), carried to what the session applies
-  /// and saves.
   pinned_levels: HashMap<String, String>,
 }
 
 impl ScopedModelsSelector {
-  /// The selector over `models` (the signed-in providers' models),
-  /// showing `scope` (the session's) with the levels its entries pin.
   #[must_use]
   pub fn new(
     models: Vec<Model>,
@@ -229,31 +189,25 @@ impl ScopedModelsSelector {
     selector
   }
 
-  /// The levels the session's scoped entries pin.
   #[must_use]
   pub fn pinned_levels(&self) -> &HashMap<String, String> {
     &self.pinned_levels
   }
 
-  /// The scope shown now.
   #[must_use]
   pub fn scope(&self) -> &Scope {
     &self.scope
   }
 
-  /// Pasted text goes to the search field.
   pub fn paste(&mut self, text: &str) {
     self.search.paste(text);
     self.refilter();
   }
 
-  /// Mark the shown scope as the saved one (after the settings write).
   pub fn mark_saved(&mut self) {
     self.saved = Saved::Yes;
   }
 
-  /// Replace the available models (a catalog refresh landed): the scope
-  /// and the selected row stay.
   pub fn update_models(&mut self, models: Vec<Model>) {
     let selected = self.selected_key().map(str::to_string);
     self.keys = models.iter().map(model_key).collect();
@@ -271,10 +225,6 @@ impl ScopedModelsSelector {
     }
   }
 
-  /// The keys the session's cycle steps through for `scope`: its
-  /// available models in order; none (the whole catalog) for no scope,
-  /// for a scope without an available model, and for one that names
-  /// every available model.
   #[must_use]
   pub fn session_keys(&self, scope: &Scope) -> Vec<String> {
     let Scope::Only(keys) = scope else {
@@ -300,8 +250,6 @@ impl ScopedModelsSelector {
     self.filtered.get(self.selected).map(String::as_str)
   }
 
-  /// Rebuild the listed rows for the scope and the search, keeping the
-  /// selection's position in range.
   fn refilter(&mut self) {
     let listed = listed_keys(&self.scope, &self.keys);
     let query = self.search.value().trim().to_string();
@@ -333,8 +281,6 @@ impl ScopedModelsSelector {
     self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
   }
 
-  /// Apply a new scope: re-list, keep the selection on `follow` when
-  /// given, and report the change.
   fn change(&mut self, scope: Scope, follow: Option<String>) -> ScopedModelsAction {
     self.scope = scope;
     self.saved = Saved::No;
@@ -345,8 +291,6 @@ impl ScopedModelsSelector {
     ScopedModelsAction::Changed(self.scope.clone())
   }
 
-  /// The keys a bulk edit reaches: the search's matches while searching,
-  /// else every available model.
   fn bulk_targets(&self) -> Vec<String> {
     if self.search.value().trim().is_empty() {
       self.keys.clone()
@@ -355,7 +299,6 @@ impl ScopedModelsSelector {
     }
   }
 
-  /// One key id.
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ScopedModelsAction {
     let matches = kb.matcher(key);
     if self.navigate(matches) {
@@ -447,7 +390,6 @@ impl ScopedModelsSelector {
     ScopedModelsAction::None
   }
 
-  /// Up/Down/Page keys: whether the key moved the selection.
   fn navigate(&mut self, matches: impl Fn(&str) -> bool) -> bool {
     let Some(next) = crate::menu_panel::menu_next_selected(
       self.filtered.len(),
@@ -461,8 +403,6 @@ impl ScopedModelsSelector {
     true
   }
 
-  /// The list rows the viewport leaves after the frame's fixed rows
-  /// (title, note, search field, scroll row, detail, hint, blank).
   fn list_rows(&self) -> usize {
     menu_list_layout(Some(self.viewport_rows), 10, self.filtered.len(), 9, 1)
   }
@@ -476,9 +416,6 @@ impl ScopedModelsSelector {
     (start, (start + visible).min(self.filtered.len()))
   }
 
-  /// The count beside the title: `all enabled`, or `<n>/<total>
-  /// enabled` plus the unavailable entries; `(unsaved)` while the
-  /// scope differs from the saved setting.
   fn count_text(&self) -> String {
     let count = match &self.scope {
       Scope::All => "all enabled".to_string(),
@@ -503,7 +440,6 @@ impl ScopedModelsSelector {
     }
   }
 
-  /// The selector's frame.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let truncate = |line: Line| crate::width::truncate_line(&line, width, "");
@@ -614,7 +550,6 @@ impl ScopedModelsSelector {
       .cloned()
       .collect::<Vec<_>>()
       .join(crate::glyphs::SEP);
-    // The refresh pointer rides the hint only when the row holds it.
     let with_refresh = format!("{hint}{}{REFRESH_HINT}", crate::glyphs::SEP);
     let hint = if crate::width::str_width(&with_refresh) < width {
       with_refresh
@@ -627,11 +562,8 @@ impl ScopedModelsSelector {
   }
 }
 
-/// Where the selector points for models the catalog lacks.
 const REFRESH_HINT: &str = "/models refresh adds new models";
 
-/// The reorder keys as one hint: `Alt+up/down reorder` when both keys
-/// share their modifiers, else each key spelled out.
 fn reorder_hint(kb: &KeybindingsManager) -> Option<String> {
   let up = kb.first_label("app.models.reorderUp");
   let down = kb.first_label("app.models.reorderDown");
@@ -648,7 +580,6 @@ fn reorder_hint(kb: &KeybindingsManager) -> Option<String> {
   Some(format!("{keys} reorder"))
 }
 
-/// The `provider/id` key of a model.
 #[must_use]
 pub fn model_key(model: &Model) -> String {
   format!("{}/{}", model.provider, model.id)

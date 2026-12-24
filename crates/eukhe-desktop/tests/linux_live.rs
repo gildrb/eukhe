@@ -27,7 +27,6 @@ fn open() -> Desktop {
   .unwrap_or_else(|error| panic!("the session opens: {error}"))
 }
 
-/// The fixture's window, once it shows.
 fn fixture_window(desktop: &Desktop) -> Window {
   let deadline = Instant::now() + Duration::from_secs(20);
   loop {
@@ -54,8 +53,6 @@ fn find(desktop: &Desktop, role: &str, title: Option<&str>) -> Vec<eukhe_desktop
     .unwrap_or_else(|error| panic!("find {role} {title:?}: {error}"))
 }
 
-/// Waits until a label reading exactly `text` shows: the fixture's echo of
-/// an effect.
 fn shows(desktop: &Desktop, text: &str) {
   let deadline = Instant::now() + Duration::from_secs(5);
   while !find(desktop, "statictext", Some(text))
@@ -84,7 +81,6 @@ fn confirmed(report: &eukhe_desktop::ActReport) {
   }
 }
 
-/// The fixture's screenshot and tree, checked.
 fn observe_fixture(desktop: &Desktop, window: &Window) {
   let caps = ImageCaps {
     max_width: 4096.try_into().unwrap_or(std::num::NonZeroU32::MIN),
@@ -145,7 +141,6 @@ fn select(desktop: &Desktop, entry: ElementRef, text: &str, part: SelectPart) ->
   report.steps.pop().unwrap_or_else(|| panic!("no effect"))
 }
 
-/// Writes, selects in and types into the entry, all through AT-SPI.
 fn edit_entry(desktop: &Desktop, entry: ElementRef) {
   confirmed(&act(
     desktop,
@@ -168,7 +163,6 @@ fn edit_entry(desktop: &Desktop, entry: ElementRef) {
   let caret = select(desktop, entry, "hello", SelectPart::End);
   assert!(matches!(caret, Effect::Confirmed { .. }), "{caret:?}");
 
-  // Background text goes in at the caret, without keys or focus.
   confirmed(&act(
     desktop,
     vec![Step::Type {
@@ -179,8 +173,6 @@ fn edit_entry(desktop: &Desktop, entry: ElementRef) {
   shows(desktop, "entry hello world");
 }
 
-/// Reads the menu bar and a menu without opening a popup, then runs a
-/// command.
 fn run_menu(desktop: &Desktop) {
   let titles = |path: Vec<String>| -> Vec<String> {
     desktop
@@ -219,7 +211,6 @@ fn the_fixture_is_listed_read_captured_and_driven() {
     .pop()
     .unwrap_or_else(|| panic!("the entry"));
 
-  // The button's own action, through AT-SPI.
   confirmed(&act(
     &desktop,
     vec![Step::Press {
@@ -230,13 +221,9 @@ fn the_fixture_is_listed_read_captured_and_driven() {
 
   edit_entry(&desktop, entry.reference);
 
-  // A background click on a pixel of the last screenshot, through the
-  // session's own pointer.
   click(&desktop, &window, &button);
   shows(&desktop, "clicks 2");
 
-  // Background keys through the session's own keyboard into the entry
-  // its click focused: a shifted key, and one the layout lacks.
   click(&desktop, &window, &entry);
   confirmed(&act(
     &desktop,
@@ -247,8 +234,6 @@ fn the_fixture_is_listed_read_captured_and_driven() {
   ));
   shows(&desktop, "entry hello world!é");
 
-  // A key for an element without keyboard focus has no background route;
-  // the takeover policy reruns it in the foreground.
   click(&desktop, &window, &button);
   shows(&desktop, "clicks 3");
   let backspace = || {
@@ -278,7 +263,6 @@ fn the_fixture_is_listed_read_captured_and_driven() {
     .unwrap_or_else(|error| panic!("close: {error}"));
 }
 
-/// Clicks the center of `node` as a pixel of the window's last screenshot.
 fn click(desktop: &Desktop, window: &Window, node: &eukhe_desktop::FoundNode) {
   let center = node
     .bounds

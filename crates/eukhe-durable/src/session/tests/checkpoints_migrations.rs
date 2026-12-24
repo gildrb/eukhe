@@ -25,7 +25,6 @@ use crate::types::{
   StorageWrite,
 };
 
-/// Unwrap a `const fn define` result in a static initializer.
 macro_rules! defined {
   ($token:expr) => {
     match $token {
@@ -39,8 +38,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One recorded predicate call: the addresses of the exact value and ops it
-/// received (TS keeps the references and checks them with `toBe`).
 struct Call {
   value: usize,
   ops: usize,
@@ -53,7 +50,6 @@ fn record(calls: &Mutex<Vec<Call>>, value: &JsonObject, ops: &[Op]) {
   });
 }
 
-/// TS `documentWrites`: the document writes of one batch.
 fn document_writes(writes: &[StorageWrite]) -> Vec<StorageWrite> {
   writes
     .iter()
@@ -76,7 +72,6 @@ fn content_kind(content: &DocumentContent) -> &'static str {
   }
 }
 
-/// The content kind of a `document.change`, otherwise the write type.
 fn write_kind(write: &StorageWrite) -> &'static str {
   match write {
     StorageWrite::DocumentChange { content, .. } => content_kind(content),
@@ -90,7 +85,6 @@ fn write_kind(write: &StorageWrite) -> &'static str {
   }
 }
 
-/// Content kinds of every `document.change` in `writes`.
 fn change_kinds<'a>(writes: impl IntoIterator<Item = &'a StorageWrite>) -> Vec<&'static str> {
   writes
     .into_iter()
@@ -127,7 +121,6 @@ fn is_retire(write: &StorageWrite) -> bool {
   matches!(write, StorageWrite::DocumentRetire { .. })
 }
 
-/// Build a JSON object from entries.
 fn obj<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
   let mut object = JsonObject::with_capacity(N);
   for (key, value) in entries {
@@ -136,7 +129,6 @@ fn obj<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
   JsonValue::from(object)
 }
 
-/// `value[key]`, `null` when absent.
 fn field(value: &JsonObject, key: &str) -> JsonValue {
   value.get(key).cloned().unwrap_or(JsonValue::Null)
 }
@@ -149,7 +141,6 @@ fn observed_json(value: &ObservedDocumentValue) -> JsonValue {
   value.as_ref().map_or(JsonValue::Null, as_json)
 }
 
-/// The integer `draft[key]`.
 fn draft_integer(draft: &Draft, key: &str) -> SessionResult<i64> {
   let item = draft.get(key)?.expect("field is present");
   Ok(
@@ -181,7 +172,6 @@ async fn snapshot_json(session: &Session, token: &SessionDoc<JsonValue>) -> Json
   as_json(&snapshot(session, token).await)
 }
 
-/// `session.commit((tx) => tx.doc(token).then(() => undefined))`.
 async fn acquire(session: &Session, token: &'static SessionDoc<JsonValue>) {
   session
     .commit(
@@ -195,7 +185,6 @@ async fn acquire(session: &Session, token: &'static SessionDoc<JsonValue>) {
     .unwrap();
 }
 
-/// `(await tx.doc(token)).count++`.
 async fn increment(session: &Session, token: &'static SessionDoc<JsonValue>) {
   session
     .commit(
@@ -211,7 +200,6 @@ async fn increment(session: &Session, token: &'static SessionDoc<JsonValue>) {
     .unwrap();
 }
 
-/// `(await tx.doc(token)).count = count`.
 async fn set_count(session: &Session, token: &'static SessionDoc<JsonValue>, count: i32) {
   session
     .commit(
@@ -225,11 +213,6 @@ async fn set_count(session: &Session, token: &'static SessionDoc<JsonValue>, cou
     .unwrap();
 }
 
-// ─── Session document checkpoints ───────────────────────────────────────────
-
-/// TS reads `this.initial()` through the definition receiver; a Rust `fn`
-/// predicate has no receiver, so it reads the same definition through its
-/// token.
 #[tokio::test]
 async fn calls_checkpoint_when_with_its_definition_as_the_receiver() {
   static DOC: SessionDoc<JsonValue> = defined!(SessionDoc::define(DocDefinition {
@@ -305,7 +288,6 @@ async fn selects_bases_only_for_nonempty_ordinary_batches_and_passes_the_exact_p
     .unwrap();
   assert_eq!(lock(&CALLS).len(), 0);
   assert_eq!(lock(&FALSE_CALLS).len(), 0);
-  // `document.create` content is always a complete base by type.
   assert!(document_writes(&storage.last_commit())
     .iter()
     .all(|write| matches!(write, StorageWrite::DocumentCreate { .. })));
@@ -398,7 +380,6 @@ async fn passes_the_stored_delta_count_since_the_newest_base_including_after_unl
     .collect();
   assert_eq!(kinds, ["delta", "delta", "base", "delta"]);
 
-  // A required version base resets the count without calling the predicate.
   increment(&session, &V2).await;
   increment(&session, &V2).await;
   assert_eq!(*lock(&SEEN), [0, 1, 2, 0, 0]);
@@ -456,12 +437,6 @@ async fn skips_the_predicate_for_empty_batches_but_calls_it_for_nonempty_structu
   delta_of(&storage.last_commit()[0]);
 }
 
-/// TS throws from the second document's predicate. A Rust `CheckpointWhenFn`
-/// returns `bool` and cannot fail, and predicates run after every other
-/// validation, so the closest failure after checkpoint selection is a Storage
-/// failure of the prepared batch. `ControlledStorage` records the offered
-/// batch before rejecting it, so `storage.commits` grows by one where TS
-/// expects no growth; publications and exact snapshots stay unchanged.
 #[tokio::test]
 async fn rolls_back_every_prepared_document_when_a_checkpoint_predicate_throws() {
   static FIRST_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -518,15 +493,12 @@ async fn rolls_back_every_prepared_document_when_a_checkpoint_predicate_throws()
   assert_eq!(FIRST_CALLS.load(Ordering::SeqCst), 1);
   assert_eq!(storage.commit_count(), commits + 1);
   assert_eq!(publications.len(), published);
-  // A Storage failure now fails the Session (TS `SessionFailed`), so the
-  // TS follow-up commit on the same Session has no Rust counterpart.
   assert!(matches!(
     session.snapshot(&FIRST, (), context()).await,
     Err(SessionError::Failed(_))
   ));
 }
 
-/// A test failure with a fixed message.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct TestFailure(&'static str);
@@ -651,11 +623,6 @@ async fn uses_ordinary_checkpoint_selection_before_retirement() {
   assert!(is_retire(&writes[1]));
 }
 
-// ─── Session document migrations ────────────────────────────────────────────
-
-/// TS mutates the object `migrate` returned and checks the snapshot is
-/// unaffected. A Rust `migrate` returns an owned value that the Session
-/// converts, so the callback can retain no alias; the test checks the value.
 #[tokio::test]
 async fn migrates_read_only_once_per_cold_load_copies_the_callback_result_and_writes_nothing() {
   static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -742,7 +709,6 @@ async fn writes_the_required_base_on_the_first_successful_transaction_then_write
   } = open_test_session();
   acquire(&session, &OLD).await;
   session.unload_documents().await.unwrap();
-  // An observer of the older shape.
   let watch = session
     .watch_doc(&OLD, (), context())
     .await
@@ -760,7 +726,6 @@ async fn writes_the_required_base_on_the_first_successful_transaction_then_write
     json(r#"{"count":4}"#)
   );
   let snapshot_value = snapshot(&session, &CURRENT).await;
-  // An observer of the new shape: the migration changes nothing it sees.
   let current = session
     .watch_doc(&CURRENT, (), context())
     .await
@@ -780,8 +745,6 @@ async fn writes_the_required_base_on_the_first_successful_transaction_then_write
   assert_eq!(base.version, 3);
   assert_eq!(as_json(&base.value), json(r#"{"count":4}"#));
   assert_eq!(CHECKPOINTS.load(Ordering::SeqCst), 0);
-  // The migration-only base is published, so the older-shape watch receives
-  // the new value as a root replacement.
   let changes = document_changes(&publications.last());
   assert_eq!(changes.len(), 1);
   assert_eq!(changes[0].version, Some(3));
@@ -895,8 +858,6 @@ async fn rolls_migration_and_edits_back_with_the_callback_then_coalesces_later_e
   assert_eq!(MIGRATIONS.load(Ordering::SeqCst), 1);
 }
 
-/// TS migrates to `{ invalid: new Date() }`; a Rust migration result is
-/// serialized, so the closest non-strict value is a non-finite number.
 #[tokio::test]
 async fn strict_checks_migration_results_before_tracker_ownership_and_remains_usable_after_rejection(
 ) {
@@ -1025,8 +986,6 @@ async fn rejects_newer_stored_versions_and_older_versions_without_migration_for_
   assert_eq!(storage.commit_count(), commits);
 }
 
-/// TS throws `must not run` from the predicate; a Rust predicate cannot
-/// throw, so it counts its calls and the test expects none.
 #[tokio::test]
 async fn persists_a_required_migration_base_before_retirement_without_consulting_the_checkpoint_predicate(
 ) {
@@ -1097,7 +1056,6 @@ async fn leaves_unaccessed_older_documents_and_unavailable_definitions_untouched
     migrate: Some(|value, _from| Ok(obj([("count", field(value, "count"))]))),
     checkpoint_when: None,
   }));
-  // Defined but never accessed (TS `defineDoc` without a binding).
   static _SECOND_V2: SessionDoc<JsonValue> = defined!(SessionDoc::define(DocDefinition {
     kind: "migration.lazy.second",
     version: 2,
@@ -1148,10 +1106,6 @@ async fn leaves_unaccessed_older_documents_and_unavailable_definitions_untouched
   assert_eq!(stored.version, 1);
 }
 
-// ─── Session historical document snapshots ──────────────────────────────────
-
-/// Append an entry of `kind`, run `then` in the same commit, and return the
-/// entry ID.
 async fn append_with<F, Fut>(
   session: &Session,
   conversation_id: ConversationId,
@@ -1178,7 +1132,6 @@ where
     .unwrap()
 }
 
-/// Fork an ownerless child of `parent` at `at` and return its ID.
 async fn fork(session: &Session, parent: ConversationId, at: EntryId) -> ConversationId {
   session
     .commit(
@@ -1192,8 +1145,6 @@ async fn fork(session: &Session, parent: ConversationId, at: EntryId) -> Convers
     .unwrap()
 }
 
-/// The older shape of `history.migration`; records nothing, so it lives
-/// outside the test that uses it.
 static HISTORY_V1: RewindableConversationDoc<JsonValue> =
   defined!(RewindableConversationDoc::define(
     DocDefinition {
@@ -1370,8 +1321,6 @@ async fn selects_the_incarnation_alive_at_the_entry_commit_across_retirement_and
   assert_error(as_of(recreated_at).await, "closed");
 }
 
-// ─── Session tracker cache across definition versions ───────────────────────
-
 static CACHE_V1: SessionDoc<JsonValue> = defined!(SessionDoc::define(DocDefinition {
   kind: "cache.versioned",
   version: 1,
@@ -1388,7 +1337,6 @@ static CACHE_V2: SessionDoc<JsonValue> = defined!(SessionDoc::define(DocDefiniti
   checkpoint_when: None,
 }));
 
-/// `(await tx.doc(V2Doc)).names.push("second")`.
 async fn push_second_name(session: &Session) {
   session
     .commit(
@@ -1416,7 +1364,6 @@ async fn migrates_a_document_cached_by_an_older_token_without_unloading() {
     json(r#"{"name":"first"}"#)
   );
 
-  // Reloaded extension code accesses the still-cached document with a newer token.
   assert_eq!(
     snapshot_json(&session, &CACHE_V2).await,
     json(r#"{"names":["first"]}"#)

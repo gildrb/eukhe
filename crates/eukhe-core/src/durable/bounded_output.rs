@@ -65,10 +65,6 @@ impl Artifact {
     std::thread::Builder::new()
       .name("output-artifact".to_owned())
       .spawn(move || {
-        // Move the existing retained prefix, rather than copying or queueing
-        // an arbitrarily large retention window. It is at most the configured
-        // byte bound plus one 64 KiB append. Further queued data is <= 1 MiB,
-        // plus one in-flight chunk and the 64 KiB file buffer.
         let mut writer = open(&path)
           .and_then(|mut file| file.write_all(initial.as_bytes()).map(|()| file))
           .map_err(|source| {
@@ -93,7 +89,6 @@ impl Artifact {
                   writer = Err(Arc::new(SpillError::Write(source)));
                 }
               }
-              // Cancelling a projection does not cancel accepted writes.
               let _ = reply.send(writer.as_ref().map(|_| path.clone()).map_err(Arc::clone));
             }
           }
@@ -132,9 +127,6 @@ struct OutputState {
   artifact_opener: Option<ArtifactOpener>,
 }
 
-/// One run's output. The async order gate owns append/flush ordering; the
-/// metadata mutex protects only bounded memory work, never IO or capacity waits.
-/// Saturation pauses the producer, not an executor thread or metadata reader.
 pub struct BoundedOutput {
   state: Mutex<OutputState>,
   order: tokio::sync::Mutex<()>,
@@ -186,7 +178,6 @@ impl OutputState {
       .ok_or_else(|| Arc::new(SpillError::NoStorageDir))
       .and_then(|path| {
         let initial = std::mem::take(&mut self.window);
-        // Preserve the tail's preceding byte, which identifies its first line.
         let mut start = initial.len().saturating_sub(bound.max_bytes / 2 + 1);
         while !initial.is_char_boundary(start) {
           start -= 1;
@@ -207,7 +198,6 @@ impl OutputState {
 }
 
 impl BoundedOutput {
-  /// The artifact, if needed, is `<storage_dir>/tool-output/<name>.txt`.
   #[must_use]
   pub fn in_session(storage_dir: Option<&Path>, name: &str, truncation: Truncation) -> Self {
     Self {
@@ -234,7 +224,6 @@ impl BoundedOutput {
       .artifact_opener = Some(open);
   }
 
-  /// Accepted output bytes, including bytes no longer retained in memory.
   #[must_use]
   pub fn bytes(&self) -> u64 {
     self
@@ -244,8 +233,6 @@ impl BoundedOutput {
       .bytes
   }
 
-  /// Requires the async order gate. Reserve before changing metadata, so
-  /// cancelling a capacity wait neither admits nor loses a chunk.
   async fn append(&self, mut text: &str) {
     loop {
       let mut end = text.len().min(ARTIFACT_CHUNK_BYTES);
@@ -294,13 +281,11 @@ impl BoundedOutput {
     }
   }
 
-  /// Append in arrival order, applying async backpressure at queue saturation.
   pub async fn push(&self, text: &str) {
     let _order = self.order.lock().await;
     self.append(text).await;
   }
 
-  /// Append a part on its own line and report its line span.
   pub async fn push_part(&self, text: &str) -> LineSpan {
     let _order = self.order.lock().await;
     let separated = {
@@ -324,13 +309,10 @@ impl BoundedOutput {
     }
   }
 
-  /// Finish after the ordered artifact flush barrier, if spilled.
   pub async fn finish(self) -> (String, Option<ToolDiagnostic>) {
     self.projection().await
   }
 
-  /// Snapshot the output and flush exactly after all preceding appends.
-  /// Neither capacity admission nor the flush reply holds the metadata mutex.
   pub async fn projection(&self) -> (String, Option<ToolDiagnostic>) {
     let order = self.order.lock().await;
     let snapshot = {
@@ -408,8 +390,6 @@ mod tests {
     assert!(!dir.path().join(ARTIFACT_DIR).exists());
   }
 
-  /// The end of a long output, where errors are, reaches the model; the
-  /// whole output is in the artifact.
   #[tokio::test]
   async fn long_output_keeps_head_and_tail_and_spills_everything() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -456,8 +436,6 @@ mod tests {
         );
   }
 
-  /// The bound is the run's own: a call's limits bound it, and the opt-out
-  /// keeps everything, kept plus omitted being every byte.
   #[tokio::test]
   async fn the_runs_truncation_sets_the_bound_and_the_opt_out_keeps_everything() {
     let text = "x".repeat(100);
@@ -522,8 +500,6 @@ mod tests {
     (dir, output, release)
   }
 
-  /// More than a full queue: the producer must yield, metadata stays
-  /// available, and a projection serializes after the entire append.
   #[tokio::test(flavor = "current_thread")]
   async fn saturated_output_yields_the_executor_and_metadata_without_losing_bytes() {
     use futures::FutureExt;
@@ -551,7 +527,6 @@ mod tests {
       .await
       .expect("single-thread heartbeat")
       .expect("heartbeat task");
-    // Both producer and projection are pending, but metadata is not locked.
     assert!(output.bytes() < text.len() as u64);
     release.send(()).expect("release storage");
     let ((), (kept, diagnostic)) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -571,8 +546,6 @@ mod tests {
     );
   }
 
-  /// A flush needs a queue slot too. It must not synchronously wait for
-  /// that slot while holding metadata or the executor's only thread.
   #[tokio::test(flavor = "current_thread")]
   async fn saturated_flush_admission_yields_and_preserves_accepted_output() {
     use futures::FutureExt;

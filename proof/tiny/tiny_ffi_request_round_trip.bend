@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tiny_ffi_request_round_trip
-
 import Base
 import ../../bend/ffi_tiny.bend as FTn
 import ../../bend/wire.bend as Wr
@@ -8,9 +6,6 @@ import ../../laws/tiny/pick.bend as Tiny
 import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
-
-# tiny
-# ----
 
 def Tiny.tiny_ffi_request_round_trip(chain, up, rest, h0):
   +h = h0

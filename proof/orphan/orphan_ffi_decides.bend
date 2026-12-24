@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW orphan_ffi_decides
-
 import Base
 import ../../bend/ffi_orphan.bend as FO
 import ../../bend/orphan.bend as Or

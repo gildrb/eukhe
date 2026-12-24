@@ -14,10 +14,6 @@ use eukhe_core::kernel::state_snapshot::{manifest_path_in, snapshot_path_in};
 mod kernel_runtime;
 use kernel_runtime::kernel_python;
 
-/// Options with a snapshot dir. The debounced auto-snapshot a settled cell
-/// schedules never fires within a test: under load its 1.5 s default lands
-/// between a test's own captures and rewrites the manifest the oracles
-/// compare byte for byte. Every capture here is the test's own.
 fn test_options(snapshot_dir: Option<&Path>) -> KernelManagerOptions {
   let python = kernel_python();
   KernelManagerOptions {
@@ -72,14 +68,11 @@ async fn fresh_capture_skips_until_a_settled_cell_changes_the_namespace() {
   let defined = execute(&manager, "alpha = 1\nbeta = \"x\" * 1024").await;
   assert_eq!(defined.status, ExecuteStatus::Ok);
 
-  // The first capture commits (no memo yet) and arms the memo.
   let first = manager.snapshot_state().await.expect("first capture");
   assert!(first.saved.iter().any(|name| name == "alpha"));
   let first_manifest = file_bytes(&manifest_path);
   let first_payload = file_bytes(&payload_path);
 
-  // The fresh window: no execution settled since the commit, so the next
-  // capture replays the committed result and writes nothing.
   tokio::time::sleep(Duration::from_millis(5)).await;
   let skipped = manager.snapshot_state().await.expect("fresh capture");
   assert_eq!(skipped, first, "the fresh capture replays the commit");
@@ -107,8 +100,6 @@ async fn fresh_capture_skips_until_a_settled_cell_changes_the_namespace() {
     "a changed namespace must be re-dumped"
   );
 
-  // The re-dumped payload restores the changed value, not the memo's
-  // stale one (the crash-resume freshness contract).
   manager.kill();
   let reader_options = test_options(Some(dir.path()));
   let reader = ReplKernelManager::new(reader_options);
@@ -189,8 +180,6 @@ async fn prune_capture_runs_while_over_cap_survivors_live_then_skips_back_to_bac
     "the fresh pruning capture must not rewrite the manifest"
   );
 
-  // The first prune really removed `big` from the live namespace (this
-  // check settles a cell, so it must come after the fresh-skip oracle).
   let gone = execute(&manager, "big").await;
   assert_ne!(
     gone.status,
@@ -214,8 +203,6 @@ async fn dispose_flush_skips_when_fresh_and_still_restores() {
   let defined = execute(&manager, "value = \"before-exit\"").await;
   assert_eq!(defined.status, ExecuteStatus::Ok);
 
-  // The committed capture arms the memo; the dispose flush that follows
-  // with nothing settled in between is fresh and must not rewrite.
   let committed = manager.snapshot_state().await.expect("capture");
   assert!(committed.saved.iter().any(|name| name == "value"));
   let before_exit = file_bytes(&manifest_path);
@@ -233,8 +220,6 @@ async fn dispose_flush_skips_when_fresh_and_still_restores() {
     "the fresh dispose flush must not rewrite the manifest"
   );
 
-  // The crash-resume contract: the committed payload still revives the
-  // exact namespace a fresh flush would have written.
   let reader_options = test_options(Some(dir.path()));
   let reader = ReplKernelManager::new(reader_options);
   reader
@@ -271,8 +256,6 @@ async fn dispose_flush_dumps_after_a_settled_cell() {
   assert!(committed.saved.iter().any(|name| name == "value"));
   let committed_manifest = file_bytes(&manifest_path);
 
-  // A settled cell after the commit defeats the memo, so the dispose
-  // flush must capture the final namespace (the served path).
   let changed = execute(&manager, "value = \"final\"").await;
   assert_eq!(changed.status, ExecuteStatus::Ok);
   let shutdown = manager
@@ -540,8 +523,6 @@ async fn concurrent_settles_keep_the_boundary_invariant() {
   writer.await.expect("writer task");
   reader.await.expect("reader task");
 
-  // The final capture after every settle: its result describes the final
-  // namespace, and the payload revives the last settled value.
   let boundary = manager.snapshot_state().await.expect("boundary capture");
   assert!(
     boundary.saved.iter().any(|name| name == "v"),

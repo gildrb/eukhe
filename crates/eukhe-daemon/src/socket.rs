@@ -6,7 +6,6 @@ use anyhow::{Context as _, Result};
 
 pub use crate::platform::{socket_identity, worker_socket_path, SocketIdentity};
 
-/// Try to connect to an endpoint within `timeout`; true when a peer accepts.
 pub async fn can_connect(path: &Path, timeout: Duration) -> bool {
   let connect = eukhe_types::platform::transport::connect_transport(
     path,
@@ -21,20 +20,10 @@ pub async fn can_connect(path: &Path, timeout: Duration) -> bool {
   }
 }
 
-/// Staleness after which the cleanup lock of a crashed holder is reclaimed
-/// (TS `DAEMON_SOCKET_LOCK_STALE_MS`).
 const LOCK_STALE_AFTER: Duration = Duration::from_secs(5);
-/// Live-lock retry cadence (TS `DAEMON_SOCKET_RELEASE_POLL_MS`) and cap
-/// (TS `acquireDaemonSocketPathLease`'s 600 retries): ~15s total.
 const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const LOCK_RETRIES: u32 = 600;
 
-/// Acquire the cross-process cleanup lock (TS `acquireDaemonSocketPathLease`):
-/// proper-lockfile's empty `{path}.lock` directory. Holding it for the whole
-/// probe/unlink sequence is what closes the unlink's check-then-act window -
-/// a competing startup worker must queue here, so it cannot pass its own
-/// stale probe and bind a live listener between this process's identity
-/// check and its unlink.
 async fn acquire_cleanup_lock(path: &Path) -> Result<eukhe_core::platform::LockDir> {
   for attempt in 0..=LOCK_RETRIES {
     match eukhe_core::platform::LockDir::acquire(path, LOCK_STALE_AFTER) {
@@ -53,23 +42,11 @@ async fn acquire_cleanup_lock(path: &Path) -> Result<eukhe_core::platform::LockD
   ))
 }
 
-/// Remove a stale socket file after verifying nothing is listening.
-///
-/// A stale socket file blocks `bind`.
-///
 /// # Errors
-///
-/// Returns an error when the parent directory is not safe or cannot be
-/// created ([`crate::platform::prepare_socket_dir`]), the socket path
-/// cannot be stat'ed, a live listener already answers on the socket (in
-/// use), the cross-process cleanup lock cannot be acquired, or the locked
-/// cleanup itself fails.
 pub async fn prepare_socket_path(path: &Path) -> Result<()> {
   if let Some(parent) = path.parent() {
     crate::platform::prepare_socket_dir(parent)?;
   }
-  // An abstract endpoint (Linux) leaves no file: a live listener of the
-  // name, of any uid, is the one thing that blocks the bind.
   if !eukhe_types::platform::transport::ENDPOINTS_ARE_FILES
     && tokio::time::timeout(
       Duration::from_millis(250),
@@ -92,10 +69,6 @@ pub async fn prepare_socket_path(path: &Path) -> Result<()> {
   prepare_locked_socket_path(path).await
 }
 
-/// Probe + grace wait + unlink for a probed-stale socket file (TS
-/// `prepareUnixDaemonSocketPath`), or the removal of a link to a short
-/// endpoint nothing serves (a path too long to name one,
-/// `eukhe_core::platform::endpoint`); the caller owns the cleanup lock.
 async fn prepare_locked_socket_path(path: &Path) -> Result<()> {
   use std::os::unix::fs::FileTypeExt;
   let Ok(metadata) = std::fs::symlink_metadata(path) else {
@@ -145,13 +118,6 @@ async fn prepare_locked_socket_path(path: &Path) -> Result<()> {
   unlink_stale_socket(path, stale_identity).await
 }
 
-/// Final gate before unlinking a probed-stale socket file: refuse while a
-/// live listener answers, and remove only the exact inode that was probed
-/// stale - a file replaced between the probe and the unlink stays untouched.
-/// The caller holds the cleanup lock, so competing startup workers are
-/// serialized out of this check-then-act window; the identity gate covers
-/// processes that do not take the lock (non-eukhe-daemon), like the TS gate
-/// behind proper-lockfile's lease.
 async fn unlink_stale_socket(path: &Path, expected: SocketIdentity) -> Result<()> {
   if can_connect(path, Duration::from_millis(250)).await {
     return Err(anyhow!("Daemon socket already in use: {}", path.display()));
@@ -169,13 +135,6 @@ async fn unlink_stale_socket(path: &Path, expected: SocketIdentity) -> Result<()
   }
 }
 
-/// Remove the socket file when it still belongs to this supervisor
-/// incarnation.
-///
-/// The remove runs under the cleanup lock's best-effort twin (TS
-/// `cleanupDaemonSocketPath` takes proper-lockfile's sync lock with zero
-/// retries): contention means another daemon owns the socket path, so its
-/// cleanup - not ours - covers the identity gate's check-then-act window.
 pub fn cleanup_socket_path(path: &Path, expected_identity: Option<SocketIdentity>) {
   if !path.exists() {
     return;
@@ -192,24 +151,6 @@ pub fn cleanup_socket_path(path: &Path, expected_identity: Option<SocketIdentity
   let _ = std::fs::remove_file(path);
 }
 
-/// The exit cleanup after the owner's own listener is closed (the TS
-/// graceful-shutdown sequence closes before cleanup). A successor's live
-/// listener must survive even when a poisoned bind-time identity capture
-/// names the successor's inode. A nonblocking connect can distinguish a
-/// definitely closed listener (`ECONNREFUSED`) from a saturated backlog
-/// (`EAGAIN` on Linux); unknown outcomes preserve the socket path. Only
-/// after definite refusal may the existing cleanup lock and identity gate
-/// unlink the stale, still-ours socket. TS cleanup checks identity alone,
-/// so the poisoned-capture case remains a disclosed TS difference.
-///
-/// A caller without a captured identity never unlinks: `None` skips
-/// `cleanup_socket_path`'s inode gate, so a replacement that binds the
-/// path between this probe and that remove would lose its live file to
-/// an identity-less unlink. The worker's exit paths wait for the serve
-/// handshake's confirmation - which always follows the identity capture -
-/// so a registration-refusal exit inside the bind->capture window still
-/// reads its own captured identity; `None` reaches here only from exits
-/// before the bind (no listener, no file), and the cleanup stays a no-op.
 pub fn cleanup_socket_path_after_close(path: &Path, expected_identity: Option<SocketIdentity>) {
   let Some(expected) = &expected_identity else {
     return;
@@ -224,12 +165,6 @@ pub fn cleanup_socket_path_after_close(path: &Path, expected_identity: Option<So
   cleanup_socket_path(path, expected_identity);
 }
 
-/// The exit cleanup of a link to a short endpoint (a path too long to name
-/// one): the link goes once nothing listens at its abstract endpoint (the
-/// kernel's census, Linux) and it is still the link this owner made. A
-/// socket file endpoint (macOS) stays, as a socket file at the path does
-/// (a refused connect there is not definitive): the next bind's prepare
-/// removes both.
 fn cleanup_link_after_close(path: &Path, expected: &SocketIdentity) {
   if eukhe_types::platform::transport::ENDPOINTS_ARE_FILES {
     return;
@@ -246,19 +181,8 @@ fn cleanup_link_after_close(path: &Path, expected: &SocketIdentity) {
   }
 }
 
-/// The bind-capture gap seam (the `EUKHE_DAEMON_EVENT_LOG` seam family): a
-/// replacement landing between the bind and the bind-time identity capture
-/// poisons the captured identity - the exact residual the
-/// close-listener exit cleanup exists to survive. Production leaves the
-/// gap unset, so the bind and the capture stay back-to-back; the
-/// poisoned-capture oracle sets the gap so the replacement provably lands
-/// in the window instead of racing microseconds, and the early-signal
-/// oracle sets it so a SIGTERM provably lands after the socket accepts
-/// connects but before the accept loop runs.
 pub const BIND_CAPTURE_GAP_ENV: &str = "EUKHE_DAEMON_BIND_CAPTURE_GAP_MS";
 
-/// Sleep the bounded bind-capture fault-injection gap in debug builds only.
-/// Production binaries never pause startup between bind and identity capture.
 pub async fn bind_capture_gap() {
   #[cfg(debug_assertions)]
   if let Ok(raw) = std::env::var(BIND_CAPTURE_GAP_ENV) {
@@ -268,17 +192,6 @@ pub async fn bind_capture_gap() {
   }
 }
 
-/// Supervisor-start sweep of this supervisor's leftover worker endpoints:
-/// every `worker-<key>-*.sock` beside the supervisor socket (and every
-/// orphaned `.lock` dir of one) whose worker is gone - a killed worker
-/// cannot unlink its own socket. Live workers answer the probe and keep
-/// theirs; other supervisors' endpoints carry another key and are never
-/// considered. Each endpoint's cleanup lock is taken without waiting: a
-/// fresh lock means a live process is preparing or cleaning it, so the
-/// file stays its business; taking it reclaims a crashed holder's stale
-/// lock dir, and releasing it removes the dir. Only socket files and links
-/// to a short endpoint (a path too long to name one) are unlinked, and
-/// only the inode that was probed dead. Returns how many were removed.
 pub(crate) async fn reap_stale_worker_sockets(supervisor_socket: &Path) -> usize {
   use std::os::unix::fs::FileTypeExt;
   let dir = match supervisor_socket.parent() {
@@ -328,13 +241,6 @@ pub(crate) async fn reap_stale_worker_sockets(supervisor_socket: &Path) -> usize
   removed
 }
 
-/// Test fixture: the socket file a crashed endpoint leaves behind. The
-/// socket binds `path` but never listens, so a connect is refused for as
-/// long as any descriptor copy lives. A bound-then-dropped LISTENER does
-/// not give that guarantee in a test process: a concurrent test's
-/// `fork` copies the listener's descriptor, and the copy keeps the socket
-/// accepting until that child's `exec` closes it (milliseconds under
-/// load), so a probe in that window sees a live listener.
 #[cfg(test)]
 pub(crate) fn bind_dead_socket(path: &Path) -> socket2::Socket {
   let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)
@@ -349,15 +255,10 @@ mod tests {
   use super::*;
   use eukhe_types::platform::transport::bind_transport;
 
-  /// The socket file outlives the fd with nobody listening - exactly a
-  /// crashed worker's residue.
   fn bind_stale_socket(path: &Path) {
     drop(bind_dead_socket(path));
   }
 
-  /// The stale fixture refuses connects while another descriptor copy
-  /// of its socket lives (a concurrent test's fork before its exec): a
-  /// probe can never mistake the residue for a live listener.
   #[tokio::test]
   async fn the_stale_fixture_refuses_connects_while_a_descriptor_copy_lives() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -375,16 +276,6 @@ mod tests {
     assert!(!socket.exists());
   }
 
-  /// Dropping the bound listener is the graceful close the exit
-  /// cleanups run before their unlink (the TS `server.close` step,
-  /// daemon-mode.ts:8011-8018): the bind releases (a fresh connect is
-  /// refused) while the socket FILE survives (the close never
-  /// unlinks), an in-flight accepted stream keeps serving across the
-  /// close, and the listener's own fd is closed while the in-flight
-  /// stream's fd stays open - no fd is leaked on the bound socket
-  /// across the exit sequence.
-  /// The fd-leak oracle reads `/proc/self/fd`, so it runs where that
-  /// exists (`target_os = "linux"`).
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn dropping_the_listener_is_the_graceful_exit_close() {
@@ -399,8 +290,6 @@ mod tests {
     let dir = tempfile::TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    // One accepted connection in flight: the client connected, the
-    // listener accepted; the stream must survive the listener's close.
     let mut client = std::os::unix::net::UnixStream::connect(&socket).unwrap();
     let mut accepted = listener.accept().await.unwrap().0;
     let listener_fd = listener.as_raw_fd();
@@ -423,7 +312,6 @@ mod tests {
       !can_connect(&socket, Duration::from_millis(250)).await,
       "the bind released at the drop"
     );
-    // The in-flight stream still moves bytes across the close.
     client.write_all(b"ping").unwrap();
     let mut buffer = [0u8; 4];
     accepted.read_exact(&mut buffer).await.unwrap();
@@ -431,20 +319,10 @@ mod tests {
     assert!(accepted.flush().await.is_ok());
   }
 
-  /// The exit cleanup after the owner's listener closed spares a LIVE
-  /// successor even when the expected identity matches that
-  /// successor's file exactly - the poisoned capture a replacement
-  /// landing in the bind->capture window produces - and still unlinks
-  /// the dead file the matching identity describes (the still-ours
-  /// direction: a respawn does not wait out the stale-socket path).
-  /// Socket files on every platform: the cleanup's subject (an abstract
-  /// endpoint leaves none).
   #[tokio::test]
   async fn exit_cleanup_after_close_spares_a_live_successor_with_a_matching_identity() {
     let dir = tempfile::TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    // The owner's own bind, closed exactly like the exit sequences
-    // close it before their cleanup.
     let owner = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     drop(owner);
     let aside = dir.path().join("owner.sock");
@@ -461,11 +339,6 @@ mod tests {
     std::fs::remove_file(&aside).unwrap();
   }
 
-  /// The still-ours direction of the close cleanup: the matching
-  /// identity now describes a dead file the probe passed as definitely
-  /// closed. Linux-only because `unix_listener_definitely_closed` only
-  /// rules `ECONNREFUSED` definitive there (a saturated BSD/macOS
-  /// backlog also refuses, so those platforms never reach this arm).
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn exit_cleanup_after_close_unlinks_the_dead_still_ours_file() {
@@ -478,9 +351,6 @@ mod tests {
     assert!(!socket.exists(), "the dead still-ours file is unlinked");
   }
 
-  /// Off Linux the refused probe is ambiguous (a saturated backlog
-  /// also refuses), so the close cleanup preserves the dead still-ours
-  /// file; the next bind's stale-socket prepare clears it instead.
   #[cfg(not(target_os = "linux"))]
   #[tokio::test]
   async fn exit_cleanup_off_linux_preserves_the_dead_file_until_the_next_bind() {
@@ -503,8 +373,6 @@ mod tests {
     );
   }
 
-  /// A full accept queue is not proof of a dead listener: the successor's
-  /// inode can exactly match a poisoned bind-time identity capture.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn exit_cleanup_preserves_a_backlogged_successor_with_a_matching_identity() {
@@ -518,7 +386,6 @@ mod tests {
     socket2::SockRef::from(&successor).listen(1).unwrap();
     let poisoned = socket_identity(&socket).unwrap();
     let mut queued = Vec::new();
-    // Never accept: hold each successful connection until the queue fills.
     for _ in 0..4 {
       match tokio::time::timeout(
         Duration::from_millis(100),
@@ -550,9 +417,6 @@ mod tests {
     std::fs::remove_file(&aside).unwrap();
   }
 
-  /// A socket file deeper than the 108-byte address limit (bound here
-  /// through its dir's `/proc/self/fd` path, as an earlier release bound
-  /// it) still unlinks once its listener closed.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn exit_cleanup_unlinks_a_closed_listener_on_a_long_socket_path() {
@@ -580,7 +444,6 @@ mod tests {
     std::os::unix::fs::symlink(dir.path().join("missing.sock"), &socket).unwrap();
     let error = prepare_socket_path(&socket).await.unwrap_err();
     assert!(error.to_string().contains("not a socket"), "{error}");
-    // The dangling link itself survives the refusal.
     assert!(std::fs::symlink_metadata(&socket).is_ok());
   }
 
@@ -601,7 +464,6 @@ mod tests {
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let error = prepare_socket_path(&socket).await.unwrap_err();
     assert!(error.to_string().contains("already in use"), "{error}");
-    // The live socket file survives untouched and still accepts.
     assert!(socket.exists());
     assert!(can_connect(&socket, Duration::from_millis(250)).await);
     drop(listener);
@@ -666,13 +528,11 @@ mod tests {
     std::fs::create_dir(&rival_lock).unwrap();
     let socket_arg = socket.clone();
     let mut pending = tokio::spawn(async move { prepare_socket_path(&socket_arg).await });
-    // The cleanup must not unlink while the rival holds the lock.
     assert!(
       tokio::time::timeout(Duration::from_millis(150), &mut pending)
         .await
         .is_err()
     );
-    // The rival releases: the queued cleanup proceeds and frees the lock.
     std::fs::remove_dir(&rival_lock).unwrap();
     pending.await.unwrap().unwrap();
     assert!(!socket.exists(), "stale socket file must be unlinked");
@@ -690,10 +550,8 @@ mod tests {
     let identity = socket_identity(&socket).unwrap();
     let rival_lock = dir.path().join("daemon.sock.lock");
     std::fs::create_dir(&rival_lock).unwrap();
-    // A rival's live lock skips the cleanup: the socket file survives.
     cleanup_socket_path(&socket, Some(identity.clone()));
     assert!(socket.exists());
-    // Once the rival releases, the same cleanup removes the socket.
     std::fs::remove_dir(&rival_lock).unwrap();
     cleanup_socket_path(&socket, Some(identity));
     assert!(!socket.exists());
@@ -710,8 +568,6 @@ mod tests {
     let six_seconds_ago =
       filetime::FileTime::from_system_time(std::time::SystemTime::now() - LOCK_STALE_AFTER);
     filetime::set_file_mtime(&crashed_lock, six_seconds_ago).unwrap();
-    // A lock whose holder crashed (mtime past LOCK_STALE_AFTER) is
-    // reclaimed instead of waiting out the full retry budget.
     tokio::time::timeout(Duration::from_secs(2), prepare_socket_path(&socket))
       .await
       .unwrap()
@@ -719,11 +575,6 @@ mod tests {
     assert!(!socket.exists(), "stale socket file must be unlinked");
   }
 
-  /// The supervisor-start sweep removes exactly this supervisor's dead
-  /// worker endpoints and orphaned lock dirs: a live worker (Linux: its
-  /// abstract endpoint's pid record), a dead endpoint whose lock a live
-  /// process holds, another supervisor's endpoint, and a non-socket
-  /// file keep their entries.
   #[tokio::test]
   async fn the_start_sweep_reaps_only_this_supervisors_dead_worker_endpoints() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -766,9 +617,6 @@ mod tests {
     assert_eq!(remaining, expected);
   }
 
-  /// A dir past every endpoint name limit (108 bytes with a socket name),
-  /// with the agent dir (whose run dir holds the short endpoints) a fresh
-  /// short dir. Nextest runs each test in its own process.
   fn deep_dir() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf) {
     let root = tempfile::TempDir::new().unwrap();
     let deep = root.path().join("d".repeat(60)).join("e".repeat(60));
@@ -777,11 +625,6 @@ mod tests {
     (root, agent, deep)
   }
 
-  /// A socket path past the endpoint name limit binds at a short endpoint
-  /// in the run dir it links to and takes connections through the link;
-  /// a live owner keeps it, and once the owner is gone the link goes (at
-  /// the owner's exit cleanup on Linux, at the next prepare everywhere)
-  /// and the path binds again.
   #[tokio::test]
   async fn a_socket_past_the_name_limit_binds_through_a_link() {
     let (_root, agent, deep) = deep_dir();
@@ -823,8 +666,6 @@ mod tests {
     assert!(can_connect(&socket, Duration::from_secs(5)).await);
   }
 
-  /// The start sweep reaps a dead worker's link (a worker socket past the
-  /// name limit) and keeps a live one's.
   #[tokio::test]
   async fn the_start_sweep_reaps_a_dead_workers_link() {
     let (_root, _agent, deep) = deep_dir();

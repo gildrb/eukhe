@@ -1,57 +1,9 @@
-# ffi_limits: the entry of the compiled Bend core for the limits of a run
-# (bend/limits.bend; Rust: eukhe-bend rules/limits.rs). Grammar:
-# crates/eukhe-bend/WIRE.md.
-#
-#   a kind     a tag (Nat): 0 interactive, 1 headless, 2 sdk, 3 scheduled,
-#              4 loop, 5 autoresearch
-#   an auth    a tag (Nat): 0 plan, 1 API key, 2 local model
-#   a limit    a tag (Nat): 0 unset | 1, then the number (Nat) | 2
-#              unlimited
-#   limits     five limits: money (micro-dollars), tokens, time (ms),
-#              tool calls, model requests
-#   a source   a tag (Nat): 0 until finished, 1 set, 2 limits profile,
-#              3 profile | 4, then the preset's place (Nat)
-#   a window   its label (String), its used permille (Nat)
-#   amounts, asks, accounts: as bend/ffi_budget.bend
-#   request  a question, its tag then its fields:
-#            0 fill: T|F limits on, the kind, the auth, the limits set,
-#              the presets (List of limits), the principal's profile
-#            1 profile: the kind, the auth
-#            2 preset: a tag (0 quick, 1 deep), the kind, the auth
-#            3 plan wraps: the windows' used permille (List of Nat), the
-#              reserve (Nat, permille)
-#            4 plan notice: the windows (List), the reserve (Nat,
-#              permille), the labels told of (List of String)
-#            5 floor: the limits, the first work ask, the final-answer
-#              reserve (asks)
-#            6 renew: the limits, the spent mark (an amount), now (Nat,
-#              ms), the account
-#            7 prefix: the message (String), the preset names (List of
-#              String)
-#   reply    fill: the limits, then five sources
-#            profile, preset: the limits
-#            plan wraps: a Maybe of the window's place (Nat)
-#            plan notice: the places to tell of (List of Nat), the labels
-#              told of (List of String)
-#            floor: a Maybe of the dimension (0 money, 1 tokens, 2 time,
-#              3 tool calls, 4 model requests)
-#            renew: the account
-#            prefix: 0, the presets' places (List of Nat), the pairs (List
-#              of a key tag (0 cost, 1 tokens, 2 time, 3 calls, 4
-#              requests) then the value (String)), the rest (String) | 1,
-#              the refused word (String)
-#
-# Malformed input (an unknown tag, a missing field, input left after the
-# request) answers `E limits: malformed request`, never a default. Pure:
-# no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./budget.bend as B
 import ./ffi_budget.bend as FB
 import ./limits.bend as L
 
-# A request of the entry
 type Req is Data:
   QFill{t: L.Toggle, k: L.Run, a: L.Auth, set: L.Lims, ps: List<&2, L.Lims>, own: L.Lims}
   QProfile{k: L.Run, a: L.Auth}
@@ -61,9 +13,6 @@ type Req is Data:
   QFloor{l: L.Lims, c: B.Ask, keep: B.Ask}
   QRenew{l: L.Lims, mark: B.Amt, now: Nat, acct: B.Acct}
   QPrefix{text: String, names: List<&2, String>}
-
-# Decoders
-# --------
 
 def get_kind.of(n: Nat, s: String) -> W.Dec<L.Run>:
   match n:
@@ -431,7 +380,6 @@ def get_prefix.text(d: W.Dec<String>) -> W.Dec<Req>:
 def get_prefix(s: String) -> W.Dec<Req>:
   get_prefix.text(W.get_str(s))
 
-# the request of tag n
 def get_req.of(n: Nat, s: String) -> W.Dec<Req>:
   match n:
     case 0n:
@@ -460,12 +408,8 @@ def get_req.n(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.n(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_val(v: L.Val, rest: String) -> String:
   match v:
@@ -545,10 +489,6 @@ def put_prefix(p: L.Prefix) -> String:
     case L.Refused{w}:
       W.put_nat(1n, W.put_str(w, ""))
 
-# The entry
-# ---------
-
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QFill{t, k, a, set, ps, own}:
@@ -582,6 +522,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("limits: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

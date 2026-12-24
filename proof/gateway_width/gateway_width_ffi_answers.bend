@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW gateway_width_ffi_answers
-
 import Base
 import ../../bend/ffi_gateway_width.bend as FGw
 import ../../bend/gateway_width.bend as Gw

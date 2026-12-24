@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW quirks_rejected_run
-#
-# PROOF: an open whose reply does not open with T leaves the refused state
-# (qrj.known: a rulebook kept answers T; every other branch is Shut); the
-# refused state answers every later input with its error (qrj.feed, by
-# induction on the inputs).
-
 import Base
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If
@@ -12,7 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/quirks.bend as Quirks
 import ../wire/base/spell.bend as LAWireSpell
 
-# from the refused state that answered o, every later step answers its error
 def qrj.feed(ins: List<&2, String>, o: String) -> {Quirks.qs_feed(ins, (FQ.Shut{}, o)) == o <> List.replicate(String, List.length(&2, String, ins), SCon{'E', SCon{' ', "quirks: no rulebook"}}) : List<&2, String>}:
   match ins:
     case Nil{}:
@@ -20,7 +12,6 @@ def qrj.feed(ins: List<&2, String>, o: String) -> {Quirks.qs_feed(ins, (FQ.Shut{
     case i <> t:
       Equal.cong(List<&2, String>, List<&2, String>, z => o <> z, Quirks.qs_feed(t, (FQ.Shut{}, SCon{'E', SCon{' ', "quirks: no rulebook"}})), SCon{'E', SCon{' ', "quirks: no rulebook"}} <> List.replicate(String, List.length(&2, String, t), SCon{'E', SCon{' ', "quirks: no rulebook"}}), qrj.feed(t, SCon{'E', SCon{' ', "quirks: no rulebook"}}))
 
-# the open left the refused state
 def qrj.SH(p: FQ.St & String) -> Type:
   {p == (FQ.Shut{}, Pair.snd(FQ.St, String, p)) : FQ.St & String}
 

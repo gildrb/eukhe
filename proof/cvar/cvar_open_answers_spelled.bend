@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_open_answers_spelled
-#
-# PROOF: the spelled table is the entry's own encoding (cvs.table), which
-# reads back whole (pvf.table_rt of cvar_ffi_open).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_ended_ignores_events
-# Induction on the events: the entry answers an ended job with itself and
-# no end.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW flight_joiners_counts
-# The desk's in-flight test is the laws' (LAE.ae.inflight); with a flight
-# in flight its count is how many wait on it (FR.fr.joined).
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/desk.bend as AuthFlightDesk

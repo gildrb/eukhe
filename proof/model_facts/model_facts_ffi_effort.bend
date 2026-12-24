@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_effort
-# Each of the six entries reads back (LAMF.mfb.ent), then the level.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF

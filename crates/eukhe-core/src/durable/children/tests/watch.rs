@@ -3,9 +3,6 @@ use crate::durable::children::task::ChildCheckpoint;
 use crate::durable::children::watch::{Vigil, CHILD_POLL_FAILURES};
 use eukhe_types::input_origin::ChildFailure;
 
-/// A Harness clock that leaps 40 s on every read: each pause between
-/// polls (at most 32 s) has passed by the next read, so the polls run back
-/// to back while the clock runs far past the stall budget.
 fn leaping(setup: &mut Setup) {
   let ticks = Arc::new(std::sync::atomic::AtomicU32::new(0));
   setup.now = Some(Arc::new(move || {
@@ -13,7 +10,6 @@ fn leaping(setup: &mut Setup) {
   }));
 }
 
-/// The cancels and stops the host received.
 fn cancel_keys(host: &FakeHost) -> Vec<String> {
   lock(&host.state)
     .cancels
@@ -22,8 +18,6 @@ fn cancel_keys(host: &FakeHost) -> Vec<String> {
     .collect()
 }
 
-/// What the watch sends a stuck child: its run aborted, then its agent
-/// stopped (the regression: the agent was left running).
 fn stopped(row: &ChildRow) -> [String; 2] {
   [
     format!("rlm:{}:cancel", row.task_id),
@@ -31,7 +25,6 @@ fn stopped(row: &ChildRow) -> [String; 2] {
   ]
 }
 
-/// Wait for the child's report to reach the parent; its row.
 async fn reported(opened: &Opened, row: &ChildRow) -> ChildRow {
   eventually(|| async {
     row_of(&opened.harness, row.task_id)
@@ -48,10 +41,6 @@ async fn reported(opened: &Opened, row: &ChildRow) -> ChildRow {
   row_of(&opened.harness, row.task_id).await.unwrap()
 }
 
-/// Regression (H5): a child that is alive but shows no progress (its
-/// token never changes) is stopped and reported stalled once
-/// `subagentStallMs` (default 10 min) passed. The old watch polled it
-/// forever and the parent never heard of it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hung_child_is_stopped_and_reported_stalled() {
   let mut setup = setup();
@@ -79,14 +68,10 @@ async fn a_hung_child_is_stopped_and_reported_stalled() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Regression (H5): a child whose polls fail `CHILD_POLL_FAILURES` times
-/// in a row (its worker alive but not answering) is stopped and reported
-/// unreachable. The old watch counted no failed poll and polled forever.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failing_polls_report_the_child_unreachable() {
   let mut setup = setup();
   leaping(&mut setup);
-  // A stall budget the failed polls never reach.
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(
     dir.path().join("settings.json"),
@@ -122,8 +107,6 @@ async fn failing_polls_report_the_child_unreachable() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A child that keeps progressing (a new token at every poll) is never
-/// stalled, however long it runs: it reports normally once it answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_progressing_child_outlives_the_stall_budget() {
   let mut setup = setup();
@@ -137,7 +120,6 @@ async fn a_progressing_child_outlives_the_stall_budget() {
     fake.ticking = true;
   }
   host.settle(&row.session_id, RlmChildRunState::Running, None);
-  // 40 polls, each 80 s of Harness time or more: far past 10 min.
   eventually(|| async { lock(&host.state).polls >= 40 }).await;
   let watched = row_of(&opened.harness, row.task_id).await.unwrap();
   assert_eq!(
@@ -174,10 +156,6 @@ async fn a_progressing_child_outlives_the_stall_budget() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A paused child (its tree paused, `pause_workers`) shows no progress,
-/// but it owes none: the time its watch sees it paused is not the stall
-/// clock's, so it is never reported stalled; once it runs again and
-/// answers, it reports normally.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_paused_child_is_not_stalled() {
   let mut setup = setup();
@@ -191,7 +169,6 @@ async fn a_paused_child_is_not_stalled() {
     fake.paused.insert(row.session_id.clone());
   }
   host.settle(&row.session_id, RlmChildRunState::Running, None);
-  // 40 polls, each 80 s of Harness time or more: far past 10 min.
   eventually(|| async { lock(&host.state).polls >= 40 }).await;
   let watched = row_of(&opened.harness, row.task_id).await.unwrap();
   assert_eq!(
@@ -226,13 +203,6 @@ async fn a_paused_child_is_not_stalled() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Regression (H5): a reopened (restarted) parent polls its child at once,
-/// whatever pause the closed session scheduled. A poll that the daemon's
-/// own shutdown failed left a 4 s pause in the checkpoint, and the
-/// restarted parent waited it out before it saw that the child's run was
-/// interrupted: its roster read the child as `running` meanwhile. The
-/// Harness clock stands still here, so a pause the reopened watch waited
-/// out would never end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_parent_polls_its_child_at_once() {
   let mut setup = setup();
@@ -251,7 +221,6 @@ async fn a_reopened_parent_polls_its_child_at_once() {
   )
   .await;
   let row = spawn_child(&first, &setup).await;
-  // The first poll fails: the watch pauses 4 s before the next one.
   let paused = ChildCheckpoint::Watch {
     poll: 1,
     next_poll_at: 5_000.0,
@@ -277,7 +246,6 @@ async fn a_reopened_parent_polls_its_child_at_once() {
   .await;
   first.harness.close(cx()).await.unwrap();
 
-  // The child's run stopped while its parent was down.
   let error =
     "RLM child run was interrupted: the child stopped mid-run while its parent session was down";
   host.settle(

@@ -12,8 +12,6 @@ use crate::kernel::shared::{HostRequestHandlers, HostRequestPayload};
 
 pub(super) const SESSION_ENDED: &str = "the session ended before the request could be served";
 
-/// A session request keeps its owner alive only while being served. Upgrade
-/// on the first poll, not when the registry hands out the future.
 pub(super) fn serve<T, F>(
   owner: &Arc<T>,
   answer: impl Fn(Arc<T>, HostCall) -> F + Copy + Send + Sync + 'static,
@@ -45,7 +43,6 @@ where
   })
 }
 
-/// Optional kernel fields treat null as omitted, but reject other malformed values.
 pub(in crate::durable) fn optional<'a, T, E>(
   value: Option<&'a Value>,
   parse: impl FnOnce(&'a Value) -> Option<T>,
@@ -57,7 +54,6 @@ pub(in crate::durable) fn optional<'a, T, E>(
   }
 }
 
-/// The heartbeat request types.
 const RLM_HEARTBEAT_REQUESTS: [&str; 4] = [
   "rlm_heartbeat.list",
   "rlm_heartbeat.create",
@@ -74,8 +70,6 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
   register_model_info(runtime);
 }
 
-/// Adapt handlers written against the kernel's payload shape into the
-/// session registry (they take no call context).
 fn register_payload_handlers(deps: &HostDeps, handlers: &HostRequestHandlers) {
   for (request_type, handler) in handlers.iter() {
     let handler = Arc::clone(handler);
@@ -89,9 +83,6 @@ fn register_payload_handlers(deps: &HostDeps, handlers: &HostRequestHandlers) {
   }
 }
 
-/// `rlm_heartbeat.*`: the embedding's scheduled-jobs store and session
-/// identity when wired (the daemon worker), else the private
-/// `<agent_dir>/cron-jobs.json` store bound to this session.
 fn register_heartbeats(deps: &HostDeps) {
   let (store, mutation_hook) = match &deps.cron {
     Some(wiring) => (Arc::clone(&wiring.store), wiring.mutation_hook.clone()),
@@ -136,8 +127,6 @@ fn register_heartbeats(deps: &HostDeps) {
           &active_session_id,
           &binding,
         )?;
-        // The embedding withdraws the queued fire and re-arms its
-        // scheduler (TS daemon-mode's heartbeat controllers).
         if let (Some(mutation), Some(hook)) = (outcome.mutation, &mutation_hook) {
           hook(mutation).await;
         }
@@ -149,9 +138,6 @@ fn register_heartbeats(deps: &HostDeps) {
   }
 }
 
-/// The session identity kernel-created heartbeats bind to without an
-/// embedding binding: the durable session id, its storage directory (the
-/// durable session has no single file), and its cwd.
 fn fallback_binding(deps: &HostDeps) -> SessionBinding {
   SessionBinding {
     session_id: deps.session_id.clone(),
@@ -163,9 +149,6 @@ fn fallback_binding(deps: &HostDeps) -> SessionBinding {
   }
 }
 
-/// `model.info`: the model the requesting conversation runs now (`id`,
-/// `provider`, input modalities, and its catalog `inputLimits`, `null`
-/// when it has none); nulls and no inputs when it has none.
 fn register_model_info(runtime: &Arc<RlmRuntime>) {
   let handler = serve(runtime, |runtime, call| async move {
     let (_, agent) = runtime.target(call.call.as_ref(), &background()).await?;

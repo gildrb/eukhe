@@ -1,28 +1,12 @@
 use crate::chat::StatusKind;
 use eukhe_client::daemon_build::{relation, Build, Relation};
 
-/// The reconnect driver that owns the run: which daemon closing armed it
-/// decides the backoff and the expiry row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecoveryKind {
-  /// An unexpected connection loss with no notice: a daemon hiccup --
-  /// doubling backoff inside the reconnect window, its own expiry row.
   Lost,
-  /// TS #2458 `reconnectAfterShutdown`: the daemon announced its
-  /// closing. The pane waits bounded for it to come back on the same
-  /// socket path and never relaunches it (an explicit stop stays
-  /// stopped); the expiry is the saved-transcript close.
   Shutdown,
 }
 
-/// TS #2458 `formatDaemonReconnectBanner`: the row a recovered window
-/// shows, from this window's build (`client`) and the restarted daemon's
-/// build (`daemon`, [`DaemonClient::daemon_build`](eukhe_client::daemon_client::DaemonClient::daemon_build)),
-/// in the order of [`eukhe_client::daemon_build`]. The row is version-honest: a
-/// daemon that is not older than this window names the mismatch (the user
-/// restarts the window to pick the update up), while an older daemon
-/// reports without the advice (restarting this window would pick up
-/// nothing).
 pub(crate) fn reconnect_banner(client: Build<'_>, daemon: Build<'_>) -> (String, StatusKind) {
   let (client_version, daemon_version) = (client.version, daemon.version);
   match relation(client, daemon) {
@@ -53,9 +37,6 @@ mod tests {
     Build { version, id }
   }
 
-  /// The TS #2458 banner table (interactive-update-relaunch.test.ts) on
-  /// the order of eukhe builds: the recovered window's row is
-  /// version-honest.
   #[test]
   fn the_banner_table_is_the_ts_table() {
     let banners = [
@@ -79,8 +60,6 @@ mod tests {
         );
   }
 
-  /// A same-version daemon of another build is not this window's build:
-  /// the banner names it and advises the restart (F19).
   #[test]
   fn another_build_of_this_version_is_named_in_the_banner() {
     let another_build_banner = "Daemon restarted (v1.2.3 (another build)), this window still runs v1.2.3 - restart the window to pick up the update.";

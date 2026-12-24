@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW agent_tree_halves_unlimited
-#
-# PROOF: both halves of Unlimited compute to Unlimited.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

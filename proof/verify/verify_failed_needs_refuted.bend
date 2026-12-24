@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_failed_needs_refuted
-#
-# PROOF: some check is refuted exactly when the spec's count is not 0
-# (LL.vl.refuted); the count is 0 by the premise, so the label is
-# verified, passed or unverified (LL.vl.unfailed).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

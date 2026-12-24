@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW auto_entry
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr
@@ -8,9 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/progress.bend as Progress
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
-
-# Progress
-# --------
 
 def pw6.prior(p: Maybe<&2, Pr.Prior>, +rest: String, +h: {Progress.wire_prior_fits(p) == True{} : Bool}) -> {Wr.Got{p, rest} == FPr.get_prior(FPr.put_prior(p, rest)) : Wr.Dec<Maybe<&2, Pr.Prior>>}:
   match p:

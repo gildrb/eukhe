@@ -11,19 +11,14 @@ use super::factory::{
 use crate::kernel::manager::ReplKernelManager;
 use crate::refinement::{get_global_harness_state_dir, get_local_harness_state_dir};
 
-/// One kernel bash activity action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BashActivityAction {
-  /// The kernel's bash handle catalog.
   List,
-  /// The last `lines` output lines of one handle.
   Tail,
-  /// Stop one handle.
   Kill,
 }
 
 impl BashActivityAction {
-  /// The kernel frame's action name.
   #[must_use]
   pub fn as_str(self) -> &'static str {
     match self {
@@ -34,8 +29,6 @@ impl BashActivityAction {
   }
 }
 
-/// A kernel bash activity request (`activity_id` names the handle for
-/// `tail`/`kill`; `lines` bounds a `tail`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BashActivityRequest {
   pub action: BashActivityAction,
@@ -43,20 +36,14 @@ pub struct BashActivityRequest {
   pub lines: usize,
 }
 
-/// Why a kernel activity request failed.
 #[derive(Debug, thiserror::Error)]
 pub enum KernelActivityError {
-  /// The conversation has no booted kernel (or the session closed); the
-  /// lanes answer this definitively, never booting one.
   #[error("{KERNEL_NOT_RUNNING_MESSAGE}")]
   NotRunning,
-  /// The kernel refused or failed the request (validation, kernel reply,
-  /// settle timeout).
   #[error("{0:#}")]
   Failed(anyhow::Error),
 }
 
-/// The running kernel manager of `conversation`, if its kernel booted.
 fn running_manager(
   deps: &HostDeps,
   conversation: ConversationId,
@@ -70,17 +57,11 @@ fn running_manager(
     .ok_or(KernelActivityError::NotRunning)
 }
 
-/// The background jobs still running on `conversation`'s kernel
-/// ([`ReplKernelManager::background_job_count`]); 0 without a booted
-/// kernel, never booting one.
 #[must_use]
 pub fn kernel_background_jobs(deps: &HostDeps, conversation: ConversationId) -> usize {
   running_manager(deps, conversation).map_or(0, |manager| manager.background_job_count())
 }
 
-/// The output progress of `conversation`'s kernel jobs
-/// ([`ReplKernelManager::job_output_progress`]): it moves while a job
-/// writes output. 0 without a booted kernel, never booting one.
 pub async fn kernel_job_progress(deps: &HostDeps, conversation: ConversationId) -> u64 {
   match running_manager(deps, conversation) {
     Ok(manager) => manager.job_output_progress().await,
@@ -88,20 +69,12 @@ pub async fn kernel_job_progress(deps: &HostDeps, conversation: ConversationId) 
   }
 }
 
-/// Resolves once `conversation`'s kernel runs no background job (at once
-/// without a booted kernel, never booting one).
 pub async fn kernel_background_jobs_settled(deps: &HostDeps, conversation: ConversationId) {
   if let Ok(manager) = running_manager(deps, conversation) {
     manager.background_jobs_settled().await;
   }
 }
 
-/// Release `conversation`'s settled kernel (TS #2483's
-/// `canPassivateSettledSession`, worker-side): the kernel is disposed with
-/// a namespace snapshot, and the conversation's next kernel use revives it
-/// from that snapshot. `false` when the conversation has no kernel or the
-/// session closed. Best-effort by design: the roster, collect, and delete
-/// surfaces stay untouched.
 pub async fn release_settled_kernel(deps: &HostDeps, conversation: ConversationId) -> bool {
   match deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) {
     Some(pool) => pool.release(conversation).await,
@@ -109,11 +82,6 @@ pub async fn release_settled_kernel(deps: &HostDeps, conversation: ConversationI
   }
 }
 
-/// Move `from`'s kernel onto `to` when the session's main conversation
-/// moves between them (TS `navigateTree` rebuilds the branch in place and
-/// the session's kernel stays warm): the same process and namespace serve
-/// `to`, and its final snapshot lands in `to`'s directory. `false` when
-/// `from` had no kernel or the session closed.
 pub async fn transfer_kernel(deps: &HostDeps, from: ConversationId, to: ConversationId) -> bool {
   match deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) {
     Some(pool) => pool.transfer(from, to).await,
@@ -121,8 +89,6 @@ pub async fn transfer_kernel(deps: &HostDeps, from: ConversationId, to: Conversa
   }
 }
 
-/// The manager's "Kernel is not running" (a kernel that died since the
-/// lookup) stays the definitive refusal; anything else is a failure.
 fn classify(error: anyhow::Error) -> KernelActivityError {
   if error.to_string() == KERNEL_NOT_RUNNING_MESSAGE {
     KernelActivityError::NotRunning
@@ -131,12 +97,7 @@ fn classify(error: anyhow::Error) -> KernelActivityError {
   }
 }
 
-/// Run one bash activity request on `conversation`'s kernel.
-///
 /// # Errors
-///
-/// [`KernelActivityError::NotRunning`] without a booted kernel, else the
-/// kernel's own refusal or failure.
 pub async fn kernel_bash_activity(
   deps: &HostDeps,
   conversation: ConversationId,
@@ -153,16 +114,7 @@ pub async fn kernel_bash_activity(
     .map_err(classify)
 }
 
-/// Run one validated factory activity request on `conversation`'s kernel.
-/// A `run` is preflighted first, as the old session engine did: every
-/// model its spec declares must resolve through the credential-backed
-/// catalog, sit inside the allowlist pin, and carry request auth, so a
-/// doomed run fails before any child spawns.
-///
 /// # Errors
-///
-/// The `run` preflight's refusal, [`KernelActivityError::NotRunning`]
-/// without a booted kernel, else the kernel's own refusal or failure.
 pub async fn kernel_factory_activity(
   deps: &HostDeps,
   conversation: &Conversation,
@@ -176,8 +128,6 @@ pub async fn kernel_factory_activity(
     let host = factory_host(deps, conversation, cx)
       .await
       .map_err(KernelActivityError::Failed)?;
-    // The preflight reads harness states, the model catalog, and auth
-    // caches from disk: blocking work off the executor.
     tokio::task::spawn_blocking(move || host.preflight_run(&spec_id))
       .await
       .map_err(|join| {
@@ -197,8 +147,6 @@ pub async fn kernel_factory_activity(
     .map_err(classify)
 }
 
-/// The factory preflight host of `conversation`: the session's harness
-/// directories, the conversation's current model, and the allowlist pin.
 async fn factory_host(
   deps: &HostDeps,
   conversation: &Conversation,

@@ -10,7 +10,6 @@ use super::ax::WindowIdFn;
 use super::quartz::Event;
 use super::symbol;
 
-/// A Carbon process serial number, as `SkyLight` names processes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Psn {
@@ -37,21 +36,16 @@ type PostRecordFn = unsafe extern "C" fn(*const Psn, *const u8) -> i32;
 type ProcessForPidFn = unsafe extern "C" fn(i32, *mut Psn) -> i32;
 type ProcessPidFn = unsafe extern "C" fn(*const Psn, *mut i32) -> i32;
 
-/// What background input posts through: the per-process routes.
 #[derive(Clone, Copy)]
 struct Routes {
   post_to_pid: PostToPidFn,
-  /// `CGEventPostToPid` when it is a separate function; where it re-exports
-  /// `SLEventPostToPid` a second post would deliver every event twice.
   public_post_to_pid: Option<PostToPidFn>,
   set_integer: SetIntegerFieldFn,
   set_window_location: SetWindowLocationFn,
   main_connection: MainConnectionFn,
-  /// Authenticates keyboard events so `AppKit` and Chromium take them.
   authenticate: Option<SetAuthenticationFn>,
 }
 
-/// The front-process calls.
 #[derive(Clone, Copy)]
 struct Front {
   get: GetFrontFn,
@@ -59,11 +53,9 @@ struct Front {
   post_record: PostRecordFn,
   process_for_pid: ProcessForPidFn,
   process_pid: ProcessPidFn,
-  /// The request `WindowServer` refuses once the user acted after it.
   conditional: Option<(SetFrontWithInfoFn, TimestampKey)>,
 }
 
-/// `kSLSSetFrontProcessRequestTimestampKey`.
 #[derive(Clone, Copy)]
 struct TimestampKey(&'static CFString);
 
@@ -73,33 +65,25 @@ unsafe impl Send for TimestampKey {}
 // SAFETY: as above.
 unsafe impl Sync for TimestampKey {}
 
-/// The private symbols this backend uses, resolved once when it opens.
 pub(crate) struct Spi {
   routes: Option<Routes>,
   front: Option<Front>,
   window_id: Option<WindowIdFn>,
 }
 
-/// What a front-process request did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrontRequest {
   Done,
-  /// `WindowServer` refused it: the user pressed or clicked after it began.
   UserActed,
   Rejected,
 }
 
-/// `kCPSUserGenerated`: lets `AppKit` install the requested key window.
 pub(crate) const CPS_USER_GENERATED: u32 = 0x200;
-/// `kCPSNoWindows`: changes the front process without raising windows.
 pub(crate) const CPS_NO_WINDOWS: u32 = 0x400;
-/// `SLSSetFrontProcessWithInfo`'s answer when the user acted after the
-/// request's timestamp.
 const EXPIRED_FRONT_REQUEST: i32 = -13066;
 const EVENT_RECORD_LENGTH: usize = 248;
 const WINDOW_ID_OFFSET: usize = 0x3c;
 
-/// Casts a resolved symbol to its function type.
 macro_rules! resolve {
   ($name:literal as $ty:ty) => {
     symbol($name).map(|raw| {
@@ -110,8 +94,6 @@ macro_rules! resolve {
 }
 
 impl Spi {
-  /// Loads `SkyLight` and resolves every symbol; missing ones leave their
-  /// route off, which the backend reports as unavailable.
   pub(crate) fn load() -> Self {
     let path = c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
     // SAFETY: a static NUL-terminated path; the handle lives for the
@@ -137,7 +119,6 @@ impl Spi {
     self.window_id
   }
 
-  /// The front process and its pid.
   pub(crate) fn front_process(&self) -> Option<(Psn, Option<i32>)> {
     let front = self.front?;
     let mut psn = Psn::default();
@@ -155,7 +136,6 @@ impl Spi {
     (unsafe { (front.process_for_pid)(pid, &raw mut psn) } == 0).then_some(psn)
   }
 
-  /// Brings `psn` in front with `wid` as its key window under `options`.
   pub(crate) fn set_front(&self, psn: Psn, wid: u32, options: u32) -> FrontRequest {
     let Some(front) = self.front else {
       return FrontRequest::Rejected;
@@ -167,8 +147,6 @@ impl Spi {
     }
   }
 
-  /// [`Self::set_front`] that `WindowServer` refuses once the user pressed a
-  /// key or clicked after `since` (uptime nanoseconds).
   pub(crate) fn set_front_unless_user_acted(
     &self,
     psn: Psn,
@@ -190,7 +168,6 @@ impl Spi {
     }
   }
 
-  /// Posts the paired records that make `wid` the key window of `psn`.
   pub(crate) fn make_key(&self, psn: Psn, wid: u32) -> bool {
     let Some(front) = self.front else {
       return false;
@@ -203,14 +180,12 @@ impl Spi {
     })
   }
 
-  /// This process's `WindowServer` connection, stamped on window events.
   pub(crate) fn connection(&self) -> Option<i64> {
     let routes = self.routes?;
     // SAFETY: the no-argument query has this exact signature.
     Some(i64::from(unsafe { (routes.main_connection)() }))
   }
 
-  /// Stamps raw `SkyLight` integer fields on `event`.
   pub(crate) fn set_fields(&self, event: &Event, fields: &[(u32, i64)]) -> bool {
     let Some(routes) = self.routes else {
       return false;
@@ -222,7 +197,6 @@ impl Spi {
     true
   }
 
-  /// Stamps the window-local point a pid-addressed pointer event hits.
   pub(crate) fn set_window_location(&self, event: &Event, x: f64, y: f64) -> bool {
     let Some(routes) = self.routes else {
       return false;
@@ -232,8 +206,6 @@ impl Spi {
     true
   }
 
-  /// Posts a pointer event to `pid` through `SkyLight` and, where it is a
-  /// separate function, the public per-process queue.
   pub(crate) fn post_pointer(&self, pid: i32, event: &Event) -> bool {
     let Some(routes) = self.routes else {
       return false;
@@ -248,7 +220,6 @@ impl Spi {
     true
   }
 
-  /// Posts an event that only makes a window key, through `SkyLight` alone.
   pub(crate) fn post_routed(&self, pid: i32, event: &Event) -> bool {
     let Some(routes) = self.routes else {
       return false;
@@ -258,7 +229,6 @@ impl Spi {
     true
   }
 
-  /// Posts a keyboard event to `pid` on the authenticated `SkyLight` route.
   pub(crate) fn post_keyboard(&self, pid: i32, event: &Event) -> bool {
     let Some(routes) = self.routes else {
       return false;
@@ -326,8 +296,6 @@ fn event_pointer(event: &Event) -> *mut c_void {
   event.cast_mut().cast()
 }
 
-/// Attaches `SkyLight`'s authentication message, on macOS 15 and later, so
-/// `AppKit` and Chromium take a pid-posted keyboard event.
 fn authenticate(set: SetAuthenticationFn, pid: i32, event: &Event) {
   let Some(class) = AnyClass::get(c"SLSEventAuthenticationMessage") else {
     return;
@@ -337,8 +305,6 @@ fn authenticate(set: SetAuthenticationFn, pid: i32, event: &Event) {
     return;
   }
   let pointer = event_pointer(event);
-  // __CGEvent keeps its SLSEventRecord pointer after CFRuntimeBase and a
-  // padded u32; these are the known slots.
   let record = [24usize, 32, 16].into_iter().find_map(|offset| {
     // SAFETY: pointer-aligned slots inside the live __CGEvent; the read
     // is unaligned-safe and copies a pointer value only.

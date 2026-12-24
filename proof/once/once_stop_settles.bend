@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW once_stop_settles
-#
-# PROOF: of every world (so of every world a history reaches): with a
-# launch in flight the claim holds by its first part; with none, a stop's
-# verdict is one of skip (no record), abandon (unstarted journaled),
-# adopt (finished journaled), interrupt (unknown journaled) or settled
-# (an end already on record), whatever the policy and whatever the world
-# shows: none launches, so the launches stay.
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

@@ -56,8 +56,6 @@ async fn run() -> Result<ExitCode> {
     "worker" => eukhe_daemon::worker::run_worker()
       .await
       .map(|()| ExitCode::SUCCESS),
-    // The shared worker of one tiny model (spawned by the tiny client,
-    // never by hand), with the ONNX engine.
     "tiny-worker" => {
       let args: Vec<String> = args.collect();
       Ok(eukhe_tiny::run_worker(&args, eukhe_tiny_onnx::open).await)

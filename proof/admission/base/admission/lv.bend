@@ -1,14 +1,9 @@
-# eukhe: lemmas the proofs of area admission share: admission/lv
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../../../../laws/admission.bend as Admission
 import ../list.bend as LAList
 import ../logic.bend as LALogic
 import ../nat.bend as LANat
-
-# Counting
-# --------
 
 def al.keep_cnt(s: Ad.Sts, +m: Ad.Mode, +c: Ad.Cls, +j: Nat, +c2: Ad.Cls, +rest: List<&2, Ad.Lv>) -> {Ad.lv.cnt(m, c, Admission.adl_keep(s, j, c2, rest)) == Ad.bit(Ad.hit(m, c, Ad.Tk{c2, s}), Ad.lv.cnt(m, c, rest)) : Nat}:
   match s:
@@ -36,7 +31,6 @@ def al.cnt(+m: Ad.Mode, +c: Ad.Cls, ts: List<&2, Ad.Tk>, +j: Nat) -> {Ad.lv.cnt(
       %Equal.sym(Nat, Ad.lv.cnt(m, c, Admission.adl_lives(r, 1n+j)), Ad.cnt(m, c, r), al.cnt(m, c, r, 1n+j)) : {Ad.bit(Ad.hit(m, c, Ad.Tk{c2, s}), _) == Ad.bit(Ad.hit(m, c, Ad.Tk{c2, s}), Ad.cnt(m, c, r)) : Nat}
       {==}
 
-# a count of the live tickets is the count of the model's tickets
 def al.cnt_s(+m: Ad.Mode, +c: Ad.Cls, +ts: List<&2, Ad.Tk>, +j: Nat) -> {Ad.cnt(m, c, ts) == Ad.lv.cnt(m, c, Admission.adl_lives(ts, j)) : Nat}:
   Equal.sym(Nat, Ad.lv.cnt(m, c, Admission.adl_lives(ts, j)), Ad.cnt(m, c, ts), al.cnt(m, c, ts, j))
 
@@ -56,9 +50,6 @@ def al.pick(+l: Ad.Lim, +ts: List<&2, Ad.Tk>, +j: Nat) -> {Ad.lv.pick(l, Admissi
   %al.cnt_s(Ad.Holding{}, Ad.Ia{}, ts, j) : {Ad.pick.go(Ad.room(l, Ad.held(ts)), Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts), _, Ad.lv.cnt(Ad.Waiting{}, Ad.Bg{}, Admission.adl_lives(ts, j))) == Ad.pick(l, ts) : Maybe<&2, Ad.Cls>}
   %al.cnt_s(Ad.Waiting{}, Ad.Bg{}, ts, j) : {Ad.pick.go(Ad.room(l, Ad.held(ts)), Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts), Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts), _) == Ad.pick(l, ts) : Maybe<&2, Ad.Cls>}
   {==}
-
-# Granting
-# --------
 
 def al.mark_at(b: Bool, +c: Ad.Cls, +j: Nat, +c2: Ad.Cls, s: Ad.Sts, +r: List<&2, Ad.Tk>, ne: {Admission.adm_ended(Some{Ad.Tk{c2, s}}) == False{} : Bool}, ih: {Ad.lv.mark(c, Admission.adl_lives(r, 1n+j)) == Admission.adl_lives(Ad.mark(c, r), 1n+j) : List<&2, Ad.Lv>}) -> {Ad.lv.mark.at(b, c, Ad.Lv{j, c2, s}, Admission.adl_lives(r, 1n+j), Ad.lv.mark(c, Admission.adl_lives(r, 1n+j))) == Admission.adl_lives(Ad.mark.at(b, c, Ad.Tk{c2, s}, r, Ad.mark(c, r)), j) : List<&2, Ad.Lv>}:
   match b:
@@ -110,9 +101,6 @@ def al.grant(+l: Ad.Lim, +ts: List<&2, Ad.Tk>, +j: Nat) -> {Ad.lv.grant(l, Admis
   %Equal.sym(Maybe<&2, Ad.Cls>, Ad.lv.pick(l, Admission.adl_lives(ts, j)), Ad.pick(l, ts), al.pick(l, ts, j)) : {Ad.lv.grant.go(Ad.waits(ts), _, l, Admission.adl_lives(ts, j)) == Admission.adl_lives(Ad.grant(l, ts), j) : List<&2, Ad.Lv>}
   al.grant_go(Ad.waits(ts), Ad.pick(l, ts), l, ts, j)
 
-# Preempting
-# ----------
-
 def al.preempt(ts: List<&2, Ad.Tk>, +j: Nat) -> {Ad.lv.preempt(Admission.adl_lives(ts, j)) == Admission.adl_lives(Ad.preempt(ts), j) : List<&2, Ad.Lv>}:
   match ts:
     case Nil{}:
@@ -151,9 +139,6 @@ def al.preempt_on(l: Ad.Lim, ts: List<&2, Ad.Tk>, +j: Nat) -> {Ad.lv.preempt.on(
     case Ad.Cap{p}:
       al.preempt(ts, j)
 
-# Admitting
-# ---------
-
 def al.fresh(s: Ad.Sts, +k: Nat, +c: Ad.Cls) -> {Admission.adl_keep(s, k, c, Nil{}) == Ad.lv.fresh(s, k, c) : List<&2, Ad.Lv>}:
   match s:
     case Ad.Queued{}:
@@ -167,7 +152,6 @@ def al.fresh(s: Ad.Sts, +k: Nat, +c: Ad.Cls) -> {Admission.adl_keep(s, k, c, Nil
     case Ad.Ended{}:
       {==}
 
-# a ticket appended to the model's tickets is the live ticket appended
 def al.app(a: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Ad.Sts, +j: Nat) -> {Admission.adl_lives(List.append(&2, Ad.Tk, a, [Ad.Tk{c, s}]), j) == List.append(&2, Ad.Lv, Admission.adl_lives(a, j), Ad.lv.fresh(s, Nat.add(List.length(&2, Ad.Tk, a), j), c)) : List<&2, Ad.Lv>}:
   match a:
     case Nil{}:
@@ -199,7 +183,6 @@ def al.admit_bg(+l: Ad.Lim, +ts: List<&2, Ad.Tk>) -> {Ad.lv.admit.bg(l, Admissio
   %Equal.sym(Nat, Nat.add(List.length(&2, Ad.Tk, ts), 0n), List.length(&2, Ad.Tk, ts), LANat.al.add_zero(List.length(&2, Ad.Tk, ts))) : {List.append(&2, Ad.Lv, Admission.adl_lives(ts, 0n), Ad.lv.fresh(st, List.length(&2, Ad.Tk, ts), Ad.Bg{})) == List.append(&2, Ad.Lv, Admission.adl_lives(ts, 0n), Ad.lv.fresh(st, _, Ad.Bg{})) : List<&2, Ad.Lv>}
   {==}
 
-# a ticket numbered below the first is not found
 def al.find_none(ts: List<&2, Ad.Tk>, +d: Nat, +j: Nat) -> {Ad.lv.find(Admission.adl_lives(ts, 1n+Nat.add(d, j)), j) == None{} : Maybe<&2, Ad.Sts>}:
   match ts:
     case Nil{}:
@@ -302,7 +285,6 @@ def al.find1(s: Ad.Sts, c: Ad.Cls, +r: List<&2, Ad.Tk>, +p: Nat, +j: Nat, ih: {A
       %LANat.al.add_succ(p, j) : {Ad.lv.find(Admission.adl_lives(r, 1n+j), _) == LALogic.al.st(List.get(&2, Ad.Tk, r, p)) : Maybe<&2, Ad.Sts>}
       ih
 
-# the live controller finds ticket i of the model (numbered from j)
 def al.find(ts: List<&2, Ad.Tk>, i: Nat, +j: Nat) -> {Ad.lv.find(Admission.adl_lives(ts, j), Nat.add(i, j)) == LALogic.al.st(List.get(&2, Ad.Tk, ts, i)) : Maybe<&2, Ad.Sts>}:
   match ts i:
     case Nil{} _:
@@ -407,8 +389,6 @@ def al.drop(ts: List<&2, Ad.Tk>, i: Nat, +j: Nat) -> {Ad.lv.drop(Admission.adl_l
       al.drop0(s, c, r, j)
     case Ad.Tk{+c, +s} <> +r 1n++p:
       al.drop1(s, c, r, p, j, al.drop(r, p, 1n+j))
-
-# ---- the step ----
 
 def al.col(m: Maybe<&2, Ad.Tk>, +l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>, +k: Nat, eq: {List.get(&2, Ad.Tk, ts, k) == m : Maybe<&2, Ad.Tk>}) -> {Ad.Live{l, q, Ad.lv.collect(LALogic.al.st(m), Admission.adl_lives(ts, 0n), k), List.length(&2, Ad.Tk, ts)} == Admission.adl_live(Ad.collect.at(m, l, q, ts, k)) : Ad.Live}:
   match m:

@@ -8,10 +8,8 @@ use crate::theme::{Theme, ThemeBg, ThemeColor};
 use crate::width::{str_width, wrap_text};
 use crate::{Line, Span};
 
-/// The column the diff rows start at: the tool quote column.
 const COLUMN: usize = Gutter::ToolQuote.mark_col();
 
-/// The fewest cells a line number takes.
 const MIN_NUMBER_WIDTH: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,14 +33,11 @@ struct File<'a> {
   removed: usize,
 }
 
-/// One edit result's diff, borrowed from its details.
 pub(super) struct EditDiff<'a> {
   files: Vec<File<'a>>,
 }
 
 impl<'a> EditDiff<'a> {
-  /// The diff of an edit result's details; `None` when no file carries
-  /// diff rows (a no-op, a result without files).
   pub(super) fn from_details(details: &'a Value) -> Option<Self> {
     let files: Vec<File<'a>> = details
       .get("files")?
@@ -53,15 +48,12 @@ impl<'a> EditDiff<'a> {
     (!files.is_empty()).then_some(EditDiff { files })
   }
 
-  /// The added and the removed row counts.
   pub(super) fn counts(&self) -> (usize, usize) {
     self.files.iter().fold((0, 0), |(added, removed), file| {
       (added + file.added, removed + file.removed)
     })
   }
 
-  /// The diff rows at `width`; with `limit`, the first `limit` diff
-  /// rows and a `... +N lines (Ctrl+O)` row for the rest.
   pub(super) fn elements(&self, limit: Option<usize>, theme: &Theme, width: usize) -> Vec<Element> {
     let number_width = self
       .files
@@ -113,9 +105,6 @@ impl<'a> EditDiff<'a> {
   }
 }
 
-/// The rows of a numbered diff, each with both line numbers where it has
-/// them: a context row's new number is its old one shifted by the rows
-/// added and removed above it.
 fn parse(file: &Value) -> Option<File<'_>> {
   let mut added = 0;
   let mut removed = 0;
@@ -159,7 +148,6 @@ fn parse(file: &Value) -> Option<File<'_>> {
   })
 }
 
-/// A plain row at the diff column.
 fn note(text: &str, role: ThemeColor, theme: &Theme) -> Element {
   Element::line(vec![
     Span::raw(" ".repeat(COLUMN)),
@@ -167,8 +155,6 @@ fn note(text: &str, role: ThemeColor, theme: &Theme) -> Element {
   ])
 }
 
-/// One diff row: its number and mark, then its text wrapped under itself;
-/// a changed row's band runs to the width.
 fn draw(row: &Row<'_>, number_width: usize, theme: &Theme, width: usize, out: &mut Vec<Element>) {
   let (mark, number, band, number_role, text_role) = match row.kind {
     Kind::Removed => (

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW settle_hits_one
-# One outcome adds its bit to no more outcomes (0); the bit is 1 exactly
-# when line k is there, owed, and the call saved its line or failed
-# (shs.bit, by induction on the view and k).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/bits.bend as OBits

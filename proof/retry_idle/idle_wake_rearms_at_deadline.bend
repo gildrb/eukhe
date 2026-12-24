@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW idle_wake_rearms_at_deadline
-# since + 1 + u is above since, and since + 1 + u - since is 1 + u (both by
-# induction on since).
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

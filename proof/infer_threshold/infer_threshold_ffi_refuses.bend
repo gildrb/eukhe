@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_ffi_refuses
-#
-# PROOF: a request read whole answers its plan, a Nat first (the
-# threshold's tag, Wire.wire_nat_not_err), never 'E'; every other branch of
-# the entry is its one error form.
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../bend/ffi_infer_threshold.bend as FT
@@ -16,7 +10,6 @@ import ../wire/base/spell.bend as LAWireSpell
 def itf.E(s: String) -> Type:
   {s == SCon{'E', SCon{' ', "infer_threshold: malformed request"}} : String}
 
-# a Nat spelled first never opens with 'E'
 def itf.nat(-G: Type, n: Nat, rest: String, bad: {LawsBase.wire_opens_err(Wr.put_nat(n, rest)) == True{} : Bool}) -> G:
   LAWireSpell.ws_absurd(G, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, bad), Wire.wire_nat_not_err(n, rest)))
 

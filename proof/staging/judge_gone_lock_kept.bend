@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW judge_gone_lock_kept
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging

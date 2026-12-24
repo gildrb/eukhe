@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW admission_every_ticket_ends
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission
 import ./base/admission/ended.bend as LAAdmissionEnded
 import ./base/logic.bend as LALogic
 
-# ending a ticket ends it
 def ad.end_self(t: List<&2, Ad.Tk>, k: Nat, live: {Maybe.is_some(&2, Ad.Tk, Ad.get(t, k)) == True{} : Bool}) -> {Admission.adm_ended(Ad.get(Ad.put(t, k, Ad.Ended{}), k)) == True{} : Bool}:
   match t:
     case Nil{}:

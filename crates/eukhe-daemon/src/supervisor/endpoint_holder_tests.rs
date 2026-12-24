@@ -1,14 +1,11 @@
 use super::*;
 
-/// The endpoint the stand-in holder binds, passed in its environment.
 const HOLDER_ENDPOINT_ENV: &str = "EUKHE_TEST_ENDPOINT_HOLDER";
 
-/// The file the holder writes once its endpoint is bound.
 fn ready_marker(endpoint: &Path) -> PathBuf {
   endpoint.with_extension("ready")
 }
 
-/// Kills the holder when the test ends, whatever its outcome.
 struct KillOnDrop(std::process::Child);
 
 impl Drop for KillOnDrop {
@@ -18,11 +15,6 @@ impl Drop for KillOnDrop {
   }
 }
 
-/// The stand-in for a worker whose stop failed: run as its own process
-/// (this test binary, this test alone), it binds the endpoint its
-/// environment names as a worker binds it, recording its pid, marks
-/// itself ready, and serves nothing until it is killed. A plain test run,
-/// without the environment, passes at once.
 #[test]
 fn endpoint_holder_process() {
   let Some(endpoint) = std::env::var_os(HOLDER_ENDPOINT_ENV) else {
@@ -37,10 +29,6 @@ fn endpoint_holder_process() {
   }
 }
 
-/// A live process still holds the worker's endpoint when its relaunch
-/// runs: the relaunch stops it, then spawns. Without the stop the
-/// replacement could not bind, its launch probe would reach the old
-/// process, and the holder would outlive the relaunch.
 #[tokio::test]
 async fn a_relaunch_stops_the_live_holder_of_its_endpoint_before_the_spawn() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -53,8 +41,6 @@ async fn a_relaunch_stops_the_live_holder_of_its_endpoint_before_the_spawn() {
     })
     .expect("supervisor"),
   );
-  // No replacement ever answers: the relaunch ends at the launch probe,
-  // after the spawn.
   supervisor.pin_worker_connect_budget_for_tests(Duration::from_millis(1));
 
   let endpoint = dir.path().join("w-held.sock");
@@ -103,7 +89,6 @@ async fn a_relaunch_stops_the_live_holder_of_its_endpoint_before_the_spawn() {
       "createdAt": "2026-10-01T00:00:00Z",
       "updatedAt": "2026-10-01T00:00:00Z",
       "lifecycle": "ready",
-      // A spawn runs in the session's own cwd, which must exist.
       "createCommand": { "cwd": dir.path().to_string_lossy() },
       "consecutiveFailures": 0,
   }))

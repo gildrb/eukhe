@@ -6,10 +6,6 @@ use crate::harness::types::CompactionPolicy;
 use crate::types::SubmissionStatus;
 use eukhe_chord::json::JsonValue;
 
-/// A compaction whose summarize request runs past its deadline fails the
-/// task with `summary_deadline`, and the blocking generation settles
-/// unanswered with `model_error` — within the deadline, not within the
-/// hold the scripted response would otherwise spend.
 #[tokio::test]
 async fn a_summarize_request_past_its_deadline_fails_the_compaction_and_unblocks_the_generation() {
   let chat = open(OpenOptions {
@@ -42,7 +38,6 @@ async fn a_summarize_request_past_its_deadline_fails_the_compaction_and_unblocks
       ))
     )
   );
-  // One summarize request went out; no summary landed.
   assert_eq!(chat.faux.summary_requests().len(), 1);
   assert!(!kinds(&chat.root)
     .await
@@ -52,8 +47,6 @@ async fn a_summarize_request_past_its_deadline_fails_the_compaction_and_unblocks
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A deadline of `0` sends none: the same hold runs until the gate
-/// releases, and the compaction completes.
 #[tokio::test]
 async fn a_zero_deadline_sends_none() {
   let chat = open(OpenOptions {
@@ -70,7 +63,6 @@ async fn a_zero_deadline_sends_none() {
   chat
     .faux
     .summary(gated(&gate, answer("patient summary"), None));
-  // After the summary the generation resumes and asks the model again.
   chat.faux.agent(answer("a4"));
   let release = tokio::spawn({
     let gate = gate.clone();

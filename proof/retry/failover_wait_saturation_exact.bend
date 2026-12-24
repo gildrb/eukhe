@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW failover_wait_saturation_exact
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
@@ -7,7 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/retry.bend as LRetry
 import ./base.bend as LA
 
-# max(a, b) > x when b > x
 def rx.gt_max(+a: Nat, +b: Nat, +x: Nat, hb: {Nat.is_gt(b, x) == True{} : Bool}) -> {Nat.is_gt(Nat.max(a, b), x) == True{} : Bool}:
   match a b x:
     case 0n b x:
@@ -20,9 +17,6 @@ def rx.gt_max(+a: Nat, +b: Nat, +x: Nat, hb: {Nat.is_gt(b, x) == True{} : Bool})
       {==}
     case 1n+p 1n+q 1n+r:
       rx.gt_max(p, q, r, hb)
-
-# Saturated server waits
-# ----------------------
 
 def rx.cw_len(ts: List<&2, R.Tried>, +c: Nat) -> {R.length(Retry.rs.cap_waits(ts, c)) == R.length(ts) : Nat}:
   match ts:
@@ -44,7 +38,6 @@ def rx.cw_seen(+x: Nat, ts: List<&2, R.Tried>, +c: Nat) -> {R.seen(x, Retry.rs.c
           %Equal.sym(Bool, R.seen(x, Retry.rs.cap_waits(rest, c)), R.seen(x, rest), rx.cw_seen(x, rest, c)) : {Bool.or(Nat.is_eq(a, x), _) == Bool.or(Nat.is_eq(a, x), R.seen(x, rest)) : Bool}
           {==}
 
-# the all-tried walk reads only the providers, never a server wait
 def rx.cw_run(k: Nat, h: Bool, +a: Nat, +ts: List<&2, R.Tried>, +c: Nat) -> {R.seen_run(k, h, a, Retry.rs.cap_waits(ts, c)) == R.seen_run(k, h, a, ts) : Bool}:
   match k h:
     case 0n h:
@@ -79,7 +72,6 @@ def rx.cw_pick(hit: Bool, w: Maybe<&2, Nat>, +acc: Nat, +c: Nat) -> {Nat.min(R.s
     case False{}:
       {==}
 
-# the server's wait over saturated waits is the saturated server's wait
 def rx.cw_server(+x: Nat, ts: List<&2, R.Tried>, +c: Nat, +acc: Nat) -> {R.server.go(x, Retry.rs.cap_waits(ts, c), Nat.min(acc, c)) == Nat.min(R.server.go(x, ts, acc), c) : Nat}:
   match ts:
     case Nil{}:
@@ -108,7 +100,6 @@ def rx.not_le_of_gt(c: Cmp, e: {Cmp.is_gt(c) == True{} : Bool}) -> {Cmp.is_le(c)
     case GT{}:
       {==}
 
-# a wait past max picks nobody: the pick goes to the rest
 def rx.sel_off(+d: Nat, +m: Nat, +s: R.Switch, r: Maybe<&2, R.Switch>, h: {Nat.is_gt(d, m) == True{} : Bool}) -> {R.pick.sel(Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, m)), s, r) == r : Maybe<&2, R.Switch>}:
   %Equal.sym(Bool, Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, m)), False{}, LA.rx.and_f(Nat.is_gt(d, 0n), Nat.is_le(d, m), rx.not_le_of_gt(Nat.cmp(d, m), h))) : {R.pick.sel(_, s, r) == r : Maybe<&2, R.Switch>}
   {==}

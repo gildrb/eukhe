@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW task_life_cascade_restart
-#
-# PROOF: case on the owner and its outcome: a live owner with the restart
-# mark and no failed outcome has intent and passes restart (it computes);
-# the reached row i takes merge(k, restart) (tlc.hit), which is
-# merge_spec(k, restart) (tlc.restart_merge, case on k). A failed or
-# terminal owner contradicts a premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

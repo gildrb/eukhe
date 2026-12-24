@@ -13,7 +13,6 @@ use openai_responses_support::azure::{
 };
 use serde_json::json;
 
-/// `Date.now()`.
 fn now() -> u64 {
   let elapsed = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -25,20 +24,13 @@ fn env_set(name: &str) -> bool {
   std::env::var(name).is_ok_and(|value| !value.is_empty())
 }
 
-/// The credentials a TS suite's `skipIf` checks.
 #[derive(Clone, Copy)]
 enum Auth {
-  /// `process.env.<NAME>`.
   Env(&'static str),
-  /// TS `hasAzureOpenAICredentials()`; passes `azureDeploymentName` when mapped.
   Azure,
-  /// TS `hasBedrockCredentials()`.
   Bedrock,
-  /// TS `hasCloudflareWorkersAICredentials()`.
   CloudflareWorkersAi,
-  /// TS `hasCloudflareAiGatewayCredentials()`.
   CloudflareAiGateway,
-  /// TS `resolveApiKey(provider)`, passed as `apiKey`.
   OAuthToken(&'static str),
 }
 
@@ -46,7 +38,6 @@ struct Target {
   provider: &'static str,
   model: &'static str,
   auth: Auth,
-  /// Extra stream options (TS `StreamOptionsWithExtras`).
   extra: JsonValue,
 }
 
@@ -70,7 +61,6 @@ impl Target {
       .unwrap_or_else(|| panic!("built-in model {}/{}", self.provider, self.model))
   }
 
-  /// Fails with a clear message when the suite's credentials are missing.
   fn options(&self) -> ProviderStreamOptions {
     let mut options = ProviderStreamOptions::default();
     match self.auth {
@@ -123,13 +113,9 @@ impl Target {
 
 #[derive(Clone, Copy)]
 enum Case {
-  /// TS `testEmptyMessage`.
   EmptyContentArray,
-  /// TS `testEmptyStringMessage`.
   EmptyStringContent,
-  /// TS `testWhitespaceOnlyMessage`.
   WhitespaceOnlyContent,
-  /// TS `testEmptyAssistantMessage`.
   EmptyAssistantMessage,
 }
 
@@ -165,7 +151,6 @@ fn case_context(case: Case, model: &Model) -> Context {
   serde_json::from_value(json!({ "messages": messages })).expect("context")
 }
 
-/// One attempt; `Err` describes the failed expectation.
 async fn attempt(case: Case, target: &Target) -> Result<(), String> {
   let model = target.model();
   let context = case_context(case, &model);
@@ -182,7 +167,6 @@ async fn attempt(case: Case, target: &Target) -> Result<(), String> {
   Ok(())
 }
 
-/// TS `{ retry: 3 }`: up to three attempts.
 async fn run(case: Case, target: Target) {
   let mut last = Ok(());
   for _attempt in 0..3 {
@@ -196,7 +180,6 @@ async fn run(case: Case, target: Target) {
   }
 }
 
-/// One TS suite: the four cases against `$target`.
 macro_rules! empty_suite {
   ($suite:ident, $reason:literal, $target:expr) => {
     mod $suite {
@@ -430,7 +413,6 @@ empty_suite!(
     Auth::OAuthToken("github-copilot")
   )
 );
-// TS labels this suite "claude-sonnet-4" while requesting `claude-sonnet-4.6`.
 empty_suite!(
   github_copilot_claude_sonnet_4,
   "needs PI_TEST_GITHUB_COPILOT_TOKEN; run with --ignored",

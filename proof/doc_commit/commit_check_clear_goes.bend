@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_check_clear_goes
-#
-# PROOF: from any index, clear files check on to Go (dcq.clear).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

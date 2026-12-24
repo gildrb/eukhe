@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_unknown_verdict
-#
-# PROOF: the cap reads back (wire_nat_round_trip), the spelled loop is the
-# entry's own encoding of it (pds.loop) and reads back (pdf.loop_rt); the
-# count reads back and is one more than a Nat (pd.add_succ); each spelled
-# verdict before the unknown one reads back (pds.verdict, pdf.verdict_rt),
-# and a verdict tag of 7 or more reads as itself, or as Bad when too long
-# (ws_nat_read): Bad both ways, so the list decoder answers Bad (pduv.go,
-# by induction on the verdicts before it).
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/ffi_director.bend as FDr
@@ -28,12 +18,10 @@ def pduv.ans(b: Bool, +n: Nat, +rest: String) -> {FDr.get_verdict.go(LAWireSpell
     case False{}:
       {==}
 
-# a verdict tag of 7 or more is Bad
 def pduv.bad(+n: Nat, +rest: String) -> {FDr.get_verdict(Wr.put_nat(7n+n, rest)) == Wr.Bad{} : Wr.Dec<Dr.Verdict>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(7n+n, rest)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(7n+n), 7n+n, rest), LAWireSpell.ws_nat_read(7n+n, rest)) : {FDr.get_verdict.go(_) == Wr.Bad{} : Wr.Dec<Dr.Verdict>}
   pduv.ans(LawsBase.wire_fits(7n+n), n, rest)
 
-# the item loop on a Bad item is Bad
 def pduv.none(m: Nat) -> {Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, m, Wr.Bad{}) == Wr.Bad{} : Wr.Dec<List<&2, Dr.Verdict>>}:
   match m:
     case 0n:
@@ -41,13 +29,10 @@ def pduv.none(m: Nat) -> {Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, m, Wr.Ba
     case 1n+k:
       {==}
 
-# a spelled verdict that fits reads back
 def pduv.verdict_rt(+x: Dr.Verdict, +r: String, h: {Director.dir_verdict_fits(x) == True{} : Bool}) -> {FDr.get_verdict(Director.dir_spell_verdict(x, r)) == Wr.Got{x, r} : Wr.Dec<Dr.Verdict>}:
   %LS.pds.verdict(x, r) : {FDr.get_verdict(_) == Wr.Got{x, r} : Wr.Dec<Dr.Verdict>}
   LA.pdf.verdict_rt(x, r, h)
 
-# the item loop over the spelled verdicts vs, then the unknown tag, is Bad
-# for every count of at least as many items
 def pduv.go(vs: List<&2, Dr.Verdict>, +m: Nat, +n: Nat, +rest: String, h: {Director.dir_verdicts_fit(vs) == True{} : Bool}) -> {Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, Nat.add(List.length(&2, Dr.Verdict, vs), m), FDr.get_verdict(Director.dir_spell_verdicts.items(vs, Wr.put_nat(7n+n, rest)))) == Wr.Bad{} : Wr.Dec<List<&2, Dr.Verdict>>}:
   match vs:
     case Nil{}:

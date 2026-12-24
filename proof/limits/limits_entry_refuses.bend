@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_entry_refuses
-#
-# PROOF: the entry answers either a reply, which opens with a Nat (never 'E'), or the one error form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
@@ -52,7 +48,6 @@ def ler.mdim(m: Maybe<&2, B.Dim>) -> {LawsBase.wire_opens_err(FL.put_mdim(m)) ==
     case Some{d}:
       Wire.wire_nat_not_err(1n, FB.put_dim(d, ""))
 
-# a list of Nats opens with its count
 def ler.nats(+xs: List<&2, Nat>, +rest: String) -> {LawsBase.wire_opens_err(Wr.put_list(~Nat, ~Wr.put_nat, xs, rest)) == False{} : Bool}:
   %Equal.sym(String, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest), LawsBase.wire_dec(List.length(&2, Nat, xs), LawsBase.wire_put_items(~Nat, ~Wr.put_nat, xs, rest)), Wire.wire_list_spells_items(~Nat, ~Wr.put_nat, xs, rest)) : {LawsBase.wire_opens_err(_) == False{} : Bool}
   %LAWireDec.wdec.nat(List.length(&2, Nat, xs), LawsBase.wire_put_items(~Nat, ~Wr.put_nat, xs, rest)) : {LawsBase.wire_opens_err(_) == False{} : Bool}
@@ -70,7 +65,6 @@ def ler.prefix(p: L.Prefix) -> {LawsBase.wire_opens_err(FL.put_prefix(p)) == Fal
     case L.Refused{w}:
       Wire.wire_nat_not_err(1n, Wr.put_str(w, ""))
 
-# no answer opens with 'E'
 def ler.answer(q: FL.Req) -> {LawsBase.wire_opens_err(FL.answer(q)) == False{} : Bool}:
   match q:
     case FL.QFill{t, k, a, set, ps, own}:

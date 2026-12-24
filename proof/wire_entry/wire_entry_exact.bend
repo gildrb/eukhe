@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW wire_entry_exact
-#
-# PROOF: the entry answers a value only when each field decodes and nothing
-# is left. Each decoded field is exactly its encoding before the rest
-# (wire_nat_exact, wire_u32_exact, wire_bool_exact, wire_str_exact,
-# wire_list_exact), which is the spec's spelling (LAWireDec.wdec.nat,
-# LAWireDec.wdec.u32, LAWireDec.wdec.bool, wire_str_decimal,
-# wire_nats_decimal), and fits the wire (wire_nat_decoded_fits,
-# wire_str_decoded_fits; the list: web.list_fits, from
-# wire_list_reads_items and wire_nat_decoded_fits). Stage by stage, as the
-# entry reads, s is the spelling of the fields read so far before the rest.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_wire.bend as FW
@@ -33,15 +21,12 @@ def wex.Goal(s: String) -> Type:
   Sigma<&1, &1, Nat, n => Sigma<&1, &1, U32, x => Sigma<&1, &1, Bool, b => Sigma<&1, &1, String, a => Sigma<&1, &1, List<&2, Nat>, xs =>
     {s == WireEntry.wire_entry_spell(n, x, b, a, xs, "") : String} & {WireEntry.wire_entry_fits(n, a, xs) == True{} : Bool}>>>>>
 
-# the spelling of n, x, b, a before t
 def wex.pre(+n: Nat, +x: U32, b: Bool, a: String, t: String) -> String:
   LawsBase.wire_dec(n, LawsBase.wire_dec(U32.to_nat(x), SCon{LawsBase.wire_bool_char(b), LawsBase.wire_dec_str(a, t)}))
 
-# the error form opens with 'E'
 def wex.no(-s: String, ok: {LawsBase.wire_opens_err(FW.bad()) == False{} : Bool}) -> wex.Goal(s):
   Logic.absurd(wex.Goal(s), Equal.sym(Bool, True{}, False{}, ok))
 
-# the list, then nothing left
 def wex.l(-s: String, +n: Nat, +x: U32, +b: Bool, +a: String, +s4: String,
   e: {s == wex.pre(n, x, b, a, s4) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool}, fa: {LawsBase.wire_fits(String.length(a)) == True{} : Bool},
@@ -64,7 +49,6 @@ def wex.l(-s: String, +n: Nat, +x: U32, +b: Bool, +a: String, +s4: String,
     case Wr.Bad{}:
       wex.no(s, ok)
 
-# the string
 def wex.a(-s: String, +n: Nat, +x: U32, +b: Bool, +s3: String,
   e: {s == LawsBase.wire_dec(n, LawsBase.wire_dec(U32.to_nat(x), SCon{LawsBase.wire_bool_char(b), s3})) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool},
@@ -81,7 +65,6 @@ def wex.a(-s: String, +n: Nat, +x: U32, +b: Bool, +s3: String,
     case Wr.Bad{}:
       wex.no(s, ok)
 
-# the Bool
 def wex.b(-s: String, +n: Nat, +x: U32, +s2: String,
   e: {s == LawsBase.wire_dec(n, LawsBase.wire_dec(U32.to_nat(x), s2)) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool},
@@ -97,7 +80,6 @@ def wex.b(-s: String, +n: Nat, +x: U32, +s2: String,
     case Wr.Bad{}:
       wex.no(s, ok)
 
-# the U32
 def wex.u(-s: String, +n: Nat, +s1: String,
   e: {s == LawsBase.wire_dec(n, s1) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool},
@@ -113,7 +95,6 @@ def wex.u(-s: String, +n: Nat, +s1: String,
     case Wr.Bad{}:
       wex.no(s, ok)
 
-# the Nat
 def wex.n(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>},
   ok: {LawsBase.wire_opens_err(FW.at.nat(d)) == False{} : Bool}) -> wex.Goal(s):
   match d:

@@ -15,8 +15,6 @@ use std::process::Command;
 mod kernel_runtime;
 use kernel_runtime::kernel_python;
 
-/// The repo root (crates/eukhe-cli -> crates -> root): the vendored
-/// rlm sidecar and skills live there.
 fn repo_root() -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     .ancestors()
@@ -25,9 +23,6 @@ fn repo_root() -> PathBuf {
     .expect("worktree root")
 }
 
-/// The interpreter the release scripts run under: `python3`, or `python`
-/// where only that spelling exists (the release workflow resolves it the
-/// same way).
 fn python_interpreter() -> Option<&'static str> {
   ["python3", "python"].into_iter().find(|name| {
     Command::new(name)
@@ -37,9 +32,6 @@ fn python_interpreter() -> Option<&'static str> {
   })
 }
 
-/// These tests stage full packaged layouts and boot the kernel; they are
-/// heavy and contend on a small box, so each one holds this lock for its
-/// whole body.
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn serial_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -49,14 +41,8 @@ fn serial_lock() -> std::sync::MutexGuard<'static, ()> {
   }
 }
 
-/// The staged binary name: the installer's extract target and the binary's
-/// own exe-adjacent resolution.
 const PACKAGED_BINARY_NAME: &str = "eukhe";
 
-/// Stage the packaged layout into `dir`: the binary, the version manifest,
-/// and the shipped assets. `with_runtime` controls whether the
-/// rlm sidecar is present (the failure-UX scenario removes
-/// it).
 fn stage_packaged_layout(dir: &Path, with_runtime: bool) {
   std::fs::create_dir_all(dir).expect("stage dir");
   let binary = dir.join(PACKAGED_BINARY_NAME);
@@ -134,13 +120,6 @@ fn sandbox() -> Sandbox {
 }
 
 impl Sandbox {
-  /// The packaged binary with a hermetic environment: sandboxed HOME and
-  /// agent dir, no ambient `EUKHE_PACKAGE_DIR`, no ambient kernel-override
-  /// env (`EUKHE_KERNEL_PYTHON` / `EUKHE_KERNEL_DIR` — the
-  /// gate kernel-env recipe exports them for the live-kernel suites, and
-  /// they must not steer the packaged layout's own resolution), no
-  /// ambient API keys. A test that wants an override sets it after this
-  /// call: a later `Command::env` wins over the scrub.
   fn command(&self, staged: &Path) -> Command {
     let mut command = Command::new(staged.join(PACKAGED_BINARY_NAME));
     command
@@ -157,8 +136,6 @@ impl Sandbox {
   }
 }
 
-/// The turn script: one python cell that proves the kernel runs, then the
-/// closing text turn.
 fn kernel_boot_script(receipt: &Path) -> serde_json::Value {
   let cell = format!(
         "import json\nfrom rlm import rlm as _r\npayload = {{\n  \"kernel_boot\": True,\n  \"rlm_available\": _r is not None,\n  \"spawn\": callable(_r.spawn),\n}}\nopen({receipt:?}, \"w\").write(json.dumps(payload))\nprint(\"KERNEL_BOOT_OK\")",
@@ -194,10 +171,6 @@ fn run_json_turn(
   )
 }
 
-/// A packaged session boots the kernel with the exe-adjacent layout and no
-/// `EUKHE_PACKAGE_DIR`: the python cell runs through the staged binary, the
-/// bundled skills resolve from the staged `skills/` directory, and the
-/// staged version manifest reports the pinned version.
 #[test]
 fn packaged_session_boots_kernel_without_eukhe_package_dir() {
   let _guard = serial_lock();
@@ -205,8 +178,6 @@ fn packaged_session_boots_kernel_without_eukhe_package_dir() {
   let dir = tempfile::TempDir::new().expect("stage dir");
   let staged = dir.path();
   stage_packaged_layout(staged, true);
-  // A marker skill that exists ONLY in the staged layout: proves the
-  // bundled skills resolved exe-adjacent (not from the source checkout).
   let marker = staged.join("skills").join("staged-packaging-marker");
   std::fs::create_dir_all(&marker).expect("marker skill dir");
   std::fs::write(
@@ -223,12 +194,10 @@ fn packaged_session_boots_kernel_without_eukhe_package_dir() {
   command.env("EUKHE_KERNEL_PYTHON", &kernel_python);
   let (stdout, stderr, code) = run_json_turn(&mut command, &script);
   assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
-  // The python tool result carried the cell output.
   assert!(
     stdout.contains("KERNEL_BOOT_OK"),
     "kernel cell output missing; stdout: {stdout}\nstderr: {stderr}"
   );
-  // The receipt proves the cell executed with a live rlm surface.
   let payload: serde_json::Value =
     serde_json::from_str(&std::fs::read_to_string(&receipt).unwrap_or_default())
       .unwrap_or(serde_json::Value::Null);
@@ -247,23 +216,18 @@ fn packaged_session_boots_kernel_without_eukhe_package_dir() {
     serde_json::Value::Bool(true),
     "receipt: {payload}"
   );
-  // The staged marker skill reached the session's skill inventory.
   assert!(
     stdout.contains("staged-packaging-marker"),
     "staged skill missing from the session output; stdout: {stdout}"
   );
 }
 
-/// The staged version manifest reports the pinned version (TS `--version`
-/// reads the packaged package.json at runtime).
 #[test]
 fn packaged_binary_reports_manifest_version() {
   let _guard = serial_lock();
   let dir = tempfile::TempDir::new().expect("stage dir");
   let staged = dir.path();
   stage_packaged_layout(staged, false);
-  // A re-pinned manifest: the binary must report it, not the compiled-in
-  // fallback.
   std::fs::write(
     staged.join("package.json"),
     r#"{"name":"eukhe","version":"9.8.7-test"}"#,
@@ -283,15 +247,6 @@ fn packaged_binary_reports_manifest_version() {
   );
 }
 
-/// Regression (Local Studio, whose app bundle ships the binary without the
-/// sidecar): a packaged session with no `rlm/` offered the
-/// python tool, and the model's first call was a cell that could only
-/// fail. Now the session offers no python tool (the request's prompt says
-/// there is no Python REPL). The notice naming the runtime directory is a
-/// notification of the interactive client: a json run stores no row for
-/// it and prints nothing about it. A text print run, which has no later
-/// view, says it once on stderr (a measurement run's binary without
-/// `rlm/` told only the model).
 #[test]
 fn missing_sidecar_session_offers_no_python() {
   let _guard = serial_lock();
@@ -347,7 +302,6 @@ fn missing_sidecar_session_offers_no_python() {
   );
 }
 
-/// Every file under `dir`, concatenated.
 fn stored_text(dir: &Path) -> String {
   let mut text = String::new();
   for entry in std::fs::read_dir(dir).expect("read stored dir") {
@@ -363,9 +317,6 @@ fn stored_text(dir: &Path) -> String {
   text
 }
 
-/// A missing sidecar (broken install) surfaces the actionable failure: the
-/// missing rlm hint naming the executable's directory, before
-/// anything is fetched.
 #[test]
 fn missing_sidecar_reports_actionable_bootstrap_error() {
   let _guard = serial_lock();
@@ -401,8 +352,6 @@ fn missing_sidecar_reports_actionable_bootstrap_error() {
   );
 }
 
-/// A `EUKHE_KERNEL_PYTHON` that names no file is what `kernel install
-/// --check` reports, end to end through the packaged binary.
 #[test]
 fn invalid_kernel_python_override_is_named_by_the_check() {
   let _guard = serial_lock();
@@ -429,9 +378,6 @@ fn invalid_kernel_python_override_is_named_by_the_check() {
   );
 }
 
-/// `kernel install --check` on a machine that has not fetched the Python:
-/// `not fetched`, exit 1, and no network request (a dead proxy would fail
-/// one).
 #[test]
 fn the_check_reports_a_python_that_is_not_fetched_without_network() {
   let _guard = serial_lock();
@@ -455,28 +401,14 @@ fn the_check_reports_a_python_that_is_not_fetched_without_network() {
     );
 }
 
-/// The staged manifest version the hostile-env regression pins (the parent
-/// writes it; the child asserts `--version` reports it, so the decoy
-/// `EUKHE_PACKAGE_DIR` manifest can never win).
 const HOSTILE_STAGED_VERSION: &str = "9.8.7-hostile";
 
-/// Re-exec marker: the child mode of the hostile-host-env regression test
-/// below. The parent sets it (plus the hostile host env) on a re-exec of
-/// this test binary; the child then exercises the staged layout through
-/// the normal hermetic sandbox harness.
 const HOSTILE_CHILD_STAGE: &str = "EUKHE_PACKAGED_E2E_HOSTILE_STAGE";
 
-/// The child half of the hostile-host-env regression: the whole test
-/// process carries the hostile env — a `EUKHE_KERNEL_PYTHON` that
-/// would satisfy the bootstrap if it leaked, a `EUKHE_PACKAGE_DIR` package
-/// dir with its own manifest, a decoy `EUKHE_KERNEL_DIR` — and the
-/// packaged layout must still behave exactly as on a clean host.
 fn hostile_child_assertions(staged: &Path) {
   let _guard = serial_lock();
   let box_ = sandbox();
 
-  // The staged version manifest wins over the hostile EUKHE_PACKAGE_DIR
-  // decoy: --version reads the exe-adjacent package.json.
   let output = box_
     .command(staged)
     .arg("--version")
@@ -518,15 +450,6 @@ fn hostile_child_assertions(staged: &Path) {
   }
 }
 
-/// Regression for the recurring battery finding: a gate/battery host that
-/// exports the kernel-env recipe (`EUKHE_KERNEL_PYTHON` for the
-/// live-kernel suites, `EUKHE_PACKAGE_DIR` for the sidecar) leaks it into the
-/// packaged layout's test env, and `missing_sidecar_reports_actionable_bootstrap_error`
-/// flips (the bootstrap honors the override and exits 0 instead of 1).
-/// The leak vector is env inheritance into the test process itself, so
-/// this test re-execs this test binary with a hostile host env set and
-/// asserts, in the child, that the staged layout behaves exactly as on a
-/// clean host.
 #[test]
 fn packaged_layout_stays_hermetic_under_hostile_host_env() {
   if let Some(stage) = std::env::var_os(HOSTILE_CHILD_STAGE) {
@@ -543,8 +466,6 @@ fn packaged_layout_stays_hermetic_under_hostile_host_env() {
   )
   .expect("version manifest");
 
-  // Decoys that would win if the hostile env leaked into the packaged
-  // binary: a package dir with its own manifest and a decoy kernel dir.
   let decoys = tempfile::TempDir::new().expect("decoys dir");
   let package_decoy = decoys.path().join("package");
   std::fs::create_dir_all(&package_decoy).expect("package decoy dir");
@@ -556,8 +477,6 @@ fn packaged_layout_stays_hermetic_under_hostile_host_env() {
   let kernel_decoy = decoys.path().join("kernel");
   std::fs::create_dir_all(&kernel_decoy).expect("kernel decoy dir");
 
-  // The most hostile EUKHE_KERNEL_PYTHON is a python that would
-  // satisfy the kernel if it leaked: a complete kernel venv.
   let hostile_python = kernel_python();
 
   let child = Command::new(std::env::current_exe().expect("test binary"))
@@ -577,25 +496,18 @@ fn packaged_layout_stays_hermetic_under_hostile_host_env() {
   );
 }
 
-/// A tiny real ELF split into the paired shipped image + decoder that the
-/// fail-closed Linux packer/assembler require (`.github/scripts/release/`
-/// `test_catalog_assets.py` stages the same fixture shape). The directory
-/// must outlive the invocation; the caller keeps it.
 struct PairedFixture {
   dir: tempfile::TempDir,
   shipped: std::path::PathBuf,
   decoder: std::path::PathBuf,
 }
 
-/// Compile and split the fixture; `None` when the host has no C compiler.
 fn split_paired_fixture(
   python: &str,
   version: &str,
   target: &str,
   alias: &str,
 ) -> Option<PairedFixture> {
-  // `CC` when set, else `cc`, else `gcc`: the first that answers
-  // `--version` builds the fixture.
   let c_compiler = std::env::var_os("CC")
     .into_iter()
     .chain(["cc", "gcc"].map(std::ffi::OsString::from))
@@ -607,8 +519,6 @@ fn split_paired_fixture(
     })?;
   let dir = tempfile::TempDir::new().expect("split fixture dir");
   let source = dir.path().join("eukhe.c");
-  // The packer's version pin runs `--version` and compares the output:
-  // the fixture answers like a real build at the pinned version.
   let program = format!(
         "#include <stdio.h>\nint main(int argc, char **argv) {{ (void)argc; (void)argv; puts(\"{version}\"); return 0; }}\n"
     );
@@ -666,9 +576,6 @@ fn split_paired_fixture(
   })
 }
 
-/// The packaging dry-run produces the release artifact: staged layout,
-/// tarball, manifest, integrity sums — and no dev caches (a stale `.venv`
-/// must not ride the artifact).
 #[test]
 fn packaging_dry_run_produces_artifact() {
   let _guard = serial_lock();
@@ -676,13 +583,10 @@ fn packaging_dry_run_produces_artifact() {
     eprintln!("python3/python not available; skipping the packaging dry-run e2e");
     return;
   };
-  // A synthetic tree: the packaging must ship the sidecar without its
-  // .venv or bytecode caches.
   let tree = tempfile::TempDir::new().expect("packaging tree");
   let runtime = tree.path().join("rlm");
   std::fs::create_dir_all(runtime.join("src").join("rlm")).expect("runtime tree");
   std::fs::write(runtime.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
-  // The hash-locked kernel requirements every shipped runtime carries.
   std::fs::write(
     runtime.join("requirements-kernel.txt"),
     format!("dill==0.4.1 \\\n    --hash=sha256:{}\n", "a".repeat(64)),
@@ -768,8 +672,6 @@ fn packaging_dry_run_produces_artifact() {
   } else {
     (env!("CARGO_BIN_EXE_eukhe").into(), None, None)
   };
-  // The platform tag the packer derives on this host: linux-x64 on the
-  // linux CI host, darwin-arm64 on Apple Silicon.
   let host_platform = if std::env::consts::OS == "linux" {
     "linux-x64"
   } else {
@@ -843,13 +745,10 @@ fn packaging_dry_run_produces_artifact() {
     stage.join("THIRD-PARTY-NOTICES").is_file(),
     "third-party notices missing"
   );
-  // The bundled catalog asset rides beside the executable (spec §3.2
-  // layer 2: the runtime resolves <packageDir>/models.bundled.json).
   assert!(
     stage.join("models.bundled.json").is_file(),
     "bundled model catalog missing from the staged layout"
   );
-  // .venv handling (the TS installer exclusion set): dev caches never ship.
   assert!(
     !stage.join("rlm").join(".venv").exists(),
     ".venv rode the artifact"
@@ -864,8 +763,6 @@ fn packaging_dry_run_produces_artifact() {
     "__pycache__ rode the artifact"
   );
 
-  // Integrity: SHA256SUMS covers the tarball, binaries.json pins the
-  // version and hashes, and the tarball lists the staged layout exactly.
   let archive = out
     .path()
     .join(format!("eukhe-{version}-{host_platform}.tar.gz"));
@@ -890,7 +787,6 @@ fn packaging_dry_run_produces_artifact() {
 }
 
 fn sha256_file(path: &Path) -> String {
-  // A tiny pure-std sha256 (the test dependency set stays minimal).
   let bytes = std::fs::read(path).expect("hash input");
   let digest = sha256(&bytes);
   digest.iter().fold(String::new(), |mut output, byte| {
@@ -899,7 +795,6 @@ fn sha256_file(path: &Path) -> String {
   })
 }
 
-/// SHA-256 (FIPS 180-4), pure std so the e2e needs no extra dev-dependency.
 #[allow(clippy::many_single_char_names)] // the RFC 6234 SHA-256 reference names (h, w, a..g)
 fn sha256(data: &[u8]) -> [u8; 32] {
   const K: [u32; 64] = [
@@ -1045,7 +940,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
   digest
 }
 
-/// The Python version `rlm/kernel-toolchain.json` pins.
 fn pinned_python() -> String {
   let pin: serde_json::Value = serde_json::from_str(
     &std::fs::read_to_string(repo_root().join("rlm/kernel-toolchain.json"))
@@ -1058,7 +952,6 @@ fn pinned_python() -> String {
     .to_owned()
 }
 
-/// The version Eukhe's lock pins for `distribution`.
 fn locked_version(distribution: &str) -> String {
   let lock = std::fs::read_to_string(repo_root().join("rlm/requirements-kernel.txt"))
     .expect("read Eukhe's lock");
@@ -1070,8 +963,6 @@ fn locked_version(distribution: &str) -> String {
     .to_owned()
 }
 
-/// A machine whose every network request fails at once: each proxy
-/// variable names a closed local port, and nothing is exempt.
 fn dead_network(command: &mut Command) -> &mut Command {
   for name in [
     "HTTP_PROXY",
@@ -1086,9 +977,6 @@ fn dead_network(command: &mut Command) -> &mut Command {
   command.env_remove("NO_PROXY").env_remove("no_proxy")
 }
 
-/// A `PATH` directory of a machine with no Python and no uv: only the
-/// shell tools a session's bash tool looks for, linked from the current
-/// `PATH`.
 fn path_without_python(dir: &Path) -> PathBuf {
   let bin = dir.join("bare-bin");
   std::fs::create_dir_all(&bin).expect("the PATH dir");
@@ -1104,8 +992,6 @@ fn path_without_python(dir: &Path) -> PathBuf {
   bin
 }
 
-/// One turn whose python cell is `code`, through the packaged binary:
-/// its stdout (the JSON events, which carry the cell's output) and stderr.
 fn run_cell(command: &mut Command, code: &str) -> (String, String) {
   let script = serde_json::json!({
       "responses": [
@@ -1118,12 +1004,9 @@ fn run_cell(command: &mut Command, code: &str) -> (String, String) {
   (stdout, stderr)
 }
 
-/// The cell that names the interpreter it runs on.
 const WHICH_PYTHON: &str =
     "import sys\nprint('KERNEL_PYTHON', sys.version.split()[0], sys.executable, len(sys.modules) > 0)";
 
-/// A staged layout and a kernel directory holding the fetched toolchain,
-/// fetched once for the tests below that do not test the fetch itself.
 static FETCHED: std::sync::LazyLock<(tempfile::TempDir, tempfile::TempDir)> =
   std::sync::LazyLock::new(|| {
     let stage = tempfile::TempDir::new().expect("stage dir");
@@ -1144,11 +1027,6 @@ static FETCHED: std::sync::LazyLock<(tempfile::TempDir, tempfile::TempDir)> =
     (stage, kernel)
   });
 
-/// Regression (the 3-minute first launch, then the kernel that depended on
-/// the machine's Python): a fresh HOME on a machine with no Python and no
-/// uv on PATH, and no `eukhe kernel install`. The session fetches the
-/// pinned uv and the pinned Python by itself, and the first cell runs on
-/// that Python, on the standard library alone.
 #[test]
 #[ignore = "network: fetches uv and Python (~52 MB) from github.com; run with --ignored"]
 fn a_fresh_home_without_python_fetches_the_pinned_python_and_runs_a_cell() {
@@ -1220,9 +1098,6 @@ fn a_fresh_home_without_python_fetches_the_pinned_python_and_runs_a_cell() {
   );
 }
 
-/// Two different system Pythons on PATH (a `python3` and a `python` that
-/// answer other versions): neither is ever run, and the cell prints the
-/// pinned version.
 #[test]
 #[ignore = "network: fetches uv and Python (~52 MB) from github.com; run with --ignored"]
 fn system_pythons_on_path_are_never_used() {
@@ -1264,8 +1139,6 @@ fn system_pythons_on_path_are_never_used() {
   assert!(!ran.exists(), "a system Python was run");
 }
 
-/// Offline with the Python already fetched: the kernel starts and the cell
-/// runs, with no network request (every one would fail).
 #[test]
 #[ignore = "network: fetches uv and Python (~52 MB) from github.com; run with --ignored"]
 fn offline_with_the_python_fetched_runs_a_cell() {
@@ -1283,12 +1156,6 @@ fn offline_with_the_python_fetched_runs_a_cell() {
   );
 }
 
-/// Offline without the Python: the fetch fails, so the session offers no
-/// python tool (its prompt says there is no Python REPL); the notice
-/// saying the fetch failed is the interactive client's notification, so a
-/// json run stores no row and prints nothing about it. `kernel install`
-/// fails naming the failed fetch. No download happens, so this runs
-/// without `--ignored`.
 #[test]
 fn offline_without_the_python_offers_no_python_tool_and_says_the_fetch_failed() {
   let _guard = serial_lock();
@@ -1325,17 +1192,11 @@ fn offline_without_the_python_offers_no_python_tool_and_says_the_fetch_failed() 
   );
 }
 
-/// A locked package installs itself on first import at the lock's version,
-/// with the same files on two machines (two kernel directories with their
-/// own env and their own uv cache); a package outside the locks is
-/// refused, naming `eukhe kernel lock`; `%pip install` follows the lock.
 #[test]
 #[ignore = "network: fetches uv and Python (~52 MB) from github.com; run with --ignored"]
 fn a_locked_package_is_the_same_on_two_machines_and_an_unlocked_one_is_refused() {
   let _guard = serial_lock();
   let (stage, kernel) = &*FETCHED;
-  // A second machine: its own kernel directory (the same uv and Python
-  // files; its own env) and its own HOME (its own uv cache).
   let second = tempfile::TempDir::new().expect("second kernel dir");
   for part in ["uv", "python"] {
     std::os::unix::fs::symlink(kernel.path().join(part), second.path().join(part))
@@ -1388,9 +1249,6 @@ fn a_locked_package_is_the_same_on_two_machines_and_an_unlocked_one_is_refused()
   );
 }
 
-/// `eukhe kernel lock <package>` records a package outside Eukhe's lock
-/// in the project's lock with its exact version and hashes; a cell then
-/// imports it, from the project's package directory, not the shared env.
 #[test]
 #[ignore = "network: fetches uv and Python (~52 MB) from github.com; run with --ignored"]
 fn a_project_lock_adds_a_package_the_kernel_then_installs() {

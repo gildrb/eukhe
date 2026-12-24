@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW plan_fits_unless_forced
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# a needed id is not among the unneeded ones
 def pu.clash(-A: Type, a: Bool, -b: Bool, ea: {a == True{} : Bool}, c: {Bool.and(Bool.not(a), b) == True{} : Bool}) -> A:
   match a:
     case True{}:
@@ -14,7 +11,6 @@ def pu.clash(-A: Type, a: Bool, -b: Bool, ea: {a == True{} : Bool}, c: {Bool.and
     case False{}:
       LLogicLogic.absurd(A, ea)
 
-# the rest of the ids is unneeded too
 def pu.rest(a: Bool, -b: Bool, ea: {a == False{} : Bool}, c: {Bool.and(Bool.not(a), b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case False{}:
@@ -22,7 +18,6 @@ def pu.rest(a: Bool, -b: Bool, ea: {a == False{} : Bool}, c: {Bool.and(Bool.not(
     case True{}:
       LLogicLogic.absurd_true({b == True{} : Bool}, ea)
 
-# no tool of ls requires a strict schema: the scan for one finds none
 def pu.none_go(ls: List<&2, If.ToolPrio>, +need: List<&2, Nat>, hit: Bool, eh: {If.needs.at(ls, need) == hit : Bool}, calm: {Infer.plan.none_needed(Infer.strict.ids(ls), need) == True{} : Bool}) -> {If.needs.go(ls, need, hit) == None{} : Maybe<&2, Nat>}:
   match ls:
     case Nil{}:

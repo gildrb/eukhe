@@ -14,8 +14,6 @@ use super::requests::cx;
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::Children;
 
-/// One re-task: the prompt, what it is to the child, its base row details
-/// (without the assigned worker name), and main's user entries it hands over.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Assignment {
@@ -41,8 +39,6 @@ impl Assignment {
 }
 
 impl Children {
-  /// A spawn or re-task anchors to the parent's in-flight model request;
-  /// the tool call id stands in without a recorder.
   pub(super) fn request_anchor(&self, api: &dyn ToolExecutionApi) -> String {
     self
       .services
@@ -57,7 +53,6 @@ fn child_busy(name: &str) -> String {
   format!("Agent \"{name}\" is still on its task: wait for its report, or send context or a redirect to the running work")
 }
 
-/// The input of a re-task on `row`, starting at its prompt phase.
 pub(super) fn retask_input(
   row: &ChildRow,
   assignment: &Assignment,
@@ -84,7 +79,6 @@ pub(super) fn retask_input(
   }
 }
 
-/// Reset the per-task fields of `row` for the task `task_id`.
 pub(super) fn begin_task(row: &mut ChildRow, task_id: TaskId, prompt: &str) {
   row.status = ChildStatus::Running;
   row.task = Some(task_id.get());
@@ -104,7 +98,6 @@ pub(super) fn begin_task(row: &mut ChildRow, task_id: TaskId, prompt: &str) {
   row.label = rlm_child_label(prompt);
 }
 
-/// Create the child task of `assignment` on `row` inside a commit.
 pub(super) async fn assign_in_tx(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -122,8 +115,6 @@ pub(super) async fn assign_in_tx(
   Ok(task_id)
 }
 
-/// Start a new watched task on the live child `target` selects; the child
-/// must be available.
 pub(super) async fn assign(
   children: &Children,
   api: &Arc<dyn ToolExecutionApi>,

@@ -12,9 +12,6 @@ use crate::utils::js::JsNumber;
 
 type ErrorResult = Result<bool, JsError>;
 
-/// One limit keyword in a [`NUMBER_LIMITS`]/[`COUNT_LIMITS`] row: name, the
-/// keyword reader, the message's comparison or verb, and whether the value
-/// passes the limit.
 type LimitRow = (
   &'static str,
   fn(&JsValue) -> Option<f64>,
@@ -22,9 +19,6 @@ type LimitRow = (
   fn(f64, f64) -> bool,
 );
 
-/// The number keywords (`exclusiveMaximum`, `exclusiveMinimum`, `maximum`,
-/// `minimum`) in the engine's order. `check` and `Errors` evaluate exactly
-/// these four, in this order.
 pub(crate) const NUMBER_LIMITS: [LimitRow; 4] = [
   (
     "exclusiveMaximum",
@@ -46,8 +40,6 @@ pub(crate) const NUMBER_LIMITS: [LimitRow; 4] = [
   }),
 ];
 
-/// The count keywords in the engine's order: name, limit keyword, message
-/// verb, and whether `count <verb> limit` passes.
 const COUNT_LIMITS: [LimitRow; 4] = [
   (
     "minProperties",
@@ -75,7 +67,6 @@ const COUNT_LIMITS: [LimitRow; 4] = [
   ),
 ];
 
-/// The instance path of a sub-value: `path` plus one JSON Pointer segment.
 fn child_path(path: &str, segment: impl std::fmt::Display) -> String {
   format!("{path}/{segment}")
 }
@@ -90,7 +81,6 @@ fn error(keyword: &'static str, instance_path: &str, message: String) -> SchemaE
 }
 
 impl Reports {
-  /// A full report buffer suppresses formatting, never the check or its result.
   fn require(
     &mut self,
     passed: bool,
@@ -105,8 +95,6 @@ impl Reports {
   }
 }
 
-/// The message for `dependencies` and `dependentRequired`: `keys` must be
-/// present when `key` is.
 fn required_when_present(key: &str, keys: &[JsValue]) -> String {
   format!(
     "must have properties {} when property {key} is present",
@@ -115,7 +103,6 @@ fn required_when_present(key: &str, keys: &[JsValue]) -> String {
 }
 
 impl<'s> Engine<'_, 's> {
-  /// `ErrorSchema(stack, context, schemaPath, instancePath, schema, value)`.
   pub(crate) fn error_schema(
     &mut self,
     cx: &mut ErrorContext,
@@ -213,7 +200,6 @@ impl<'s> Engine<'_, 's> {
         continue;
       }
       ok = false;
-      // A oneOf with several successes reports only the summary.
       if combination == keywords::Combination::All || passed.is_empty() {
         cx.reports.merge(failed);
       }
@@ -234,8 +220,6 @@ impl<'s> Engine<'_, 's> {
     Ok(ok)
   }
 
-  /// Each operand runs independently. Retain only successful check frames and
-  /// the first reportable failures in operand order.
   fn error_each(
     &mut self,
     path: &str,
@@ -280,7 +264,6 @@ impl<'s> Engine<'_, 's> {
     Ok(is_if)
   }
 
-  /// `ErrorRef`: errors surface from a fresh context; the schema path restarts at `#`.
   fn error_ref(
     &mut self,
     cx: &mut ErrorContext,
@@ -297,7 +280,6 @@ impl<'s> Engine<'_, 's> {
     Ok(true)
   }
 
-  /// `ErrorRecursiveRef` / `ErrorDynamicRef`: the target reports into this context.
   fn error_scoped_ref(
     &mut self,
     cx: &mut ErrorContext,
@@ -311,8 +293,6 @@ impl<'s> Engine<'_, 's> {
     }
   }
 
-  /// One `properties`/`patternProperties` property: the child schema runs at
-  /// `path/<key>` and its key is recorded.
   fn error_property(
     &mut self,
     cx: &mut ErrorContext,
@@ -326,8 +306,6 @@ impl<'s> Engine<'_, 's> {
     cx.check.finish_child(result, |parent| parent.add_key(key))
   }
 
-  /// One positional item: the item schema runs at `path/<index>` and its
-  /// index is recorded.
   fn error_item(
     &mut self,
     cx: &mut ErrorContext,
@@ -342,7 +320,6 @@ impl<'s> Engine<'_, 's> {
       .finish_child(result, |parent| parent.add_index(index))
   }
 
-  /// Positional item schemas against the items at their indices.
   fn error_items(
     &mut self,
     cx: &mut ErrorContext,
@@ -357,8 +334,6 @@ impl<'s> Engine<'_, 's> {
     Ok(ok)
   }
 
-  /// `dependencies` stops at the first missing key per group;
-  /// `dependentRequired` reports each missing key up to the context limit.
   fn error_dependencies(
     &mut self,
     cx: &mut ErrorContext,
@@ -402,7 +377,6 @@ impl<'s> Engine<'_, 's> {
     {
       dependencies_ok &= self.error_schema(cx, path, dependency, value)?;
     }
-    // Inherited keys can emit errors even when the object has no own keys.
     Ok(object.len() == 0 || dependencies_ok)
   }
 
@@ -505,7 +479,6 @@ impl<'s> Engine<'_, 's> {
     if let (Some(additional), Some(Items::Sized(tuple))) =
       (keywords::additional_items(schema), item_schemas)
     {
-      // `G.Every`: stops at the first failing additional item.
       for (index, item) in items.iter().enumerate().skip(tuple.len()) {
         if !self.error_item(cx, path, index, additional, item)? {
           ok = false;
@@ -680,8 +653,6 @@ fn error_number(cx: &mut ErrorContext, path: &str, schema: &JsValue, number: f64
   ok
 }
 
-/// The count keywords against `count`, in the engine's order: `unit` names the
-/// counted thing in the message (`properties`, `items`).
 fn error_count(
   cx: &mut ErrorContext,
   path: &str,

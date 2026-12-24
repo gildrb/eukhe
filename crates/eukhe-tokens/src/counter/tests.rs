@@ -29,8 +29,6 @@ fn turn<'a>(model: ModelRef<'a>, output: u64, parts: Vec<Part<'a>>) -> Assistant
   }
 }
 
-/// The reader's catalog tokenizer counts; a model the catalog names no
-/// tokenizer for counts in `o200k_base`.
 #[test]
 fn counts_in_the_readers_tokenizer() {
   let text = "Tokenizers disagree: 東京タワー and naïve café.";
@@ -56,12 +54,9 @@ fn counts_in_the_readers_tokenizer() {
     haiku.count_text(text),
     u64::from(Encoding::ClaudeV5Sonnet.count(text))
   );
-  // Cached and uncached counts agree.
   assert_eq!(haiku.count_text(text), haiku.count_text(text));
 }
 
-/// A batch is the sum of its fragments' counts, below and above the
-/// parallel threshold.
 #[test]
 fn fragments_sum_independent_counts() {
   let tokenizer = Tokenizer::for_model(GPT);
@@ -77,8 +72,6 @@ fn fragments_sum_independent_counts() {
   }
 }
 
-/// Bytes bound tokens from above: text whose bytes fit is answered without
-/// tokenizing; only text past the bound gets the exact count.
 #[test]
 fn budget_checks_bytes_first() {
   let tokenizer = Tokenizer::for_model(GPT);
@@ -107,9 +100,6 @@ fn budget_checks_bytes_first() {
   );
 }
 
-/// The M5 repro's text: CJK characters cost Claude about two tokens each
-/// (1.2M of them: the provider counted 2,526,991 with the system prompt),
-/// not the 2/7 of a token that 3.5 characters per token made of them.
 #[test]
 fn cjk_counts_at_the_providers_scale() {
   let chars = 120_000u32;
@@ -124,9 +114,6 @@ fn cjk_counts_at_the_providers_scale() {
   );
 }
 
-/// The reader's own signed thinking bills at the turn's output (Claude);
-/// another model's thinking replays as plain text and its redacted
-/// thinking is dropped; an aborted turn is not replayed.
 #[test]
 fn thinking_replays_as_the_reader_bills_it() {
   let haiku = Tokenizer::for_model(HAIKU);
@@ -166,8 +153,6 @@ fn thinking_replays_as_the_reader_bills_it() {
   assert_eq!(haiku.count_message(&MessageParts::Assistant(aborted)), 0);
 }
 
-/// A signature-priced reader pays its own signatures' tokens, and a
-/// replayed Responses reasoning item at the turn's reasoning tokens.
 #[test]
 fn signatures_bill_their_tokens_or_the_reasoning_item() {
   let gpt = Tokenizer::for_model(GPT);
@@ -197,8 +182,6 @@ fn signatures_bill_their_tokens_or_the_reasoning_item() {
   );
 }
 
-/// Tool calls count their name and JSON arguments; wire rows and typed
-/// messages count alike.
 #[test]
 fn wire_rows_count_like_typed_messages() {
   let gpt = Tokenizer::for_model(GPT);

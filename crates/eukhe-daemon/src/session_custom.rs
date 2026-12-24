@@ -11,14 +11,9 @@ use serde_json::{json, Value};
 
 use crate::worker::{parse_prompt_images, submit_input, CommandResult, InputRequest, Worker};
 
-/// The session-action recovery snapshot format this port restores (TS
-/// `SESSION_ACTION_RECOVERY_FORMAT_VERSION`).
 const SESSION_ACTION_RECOVERY_FORMAT_VERSION: u64 = 1;
 
 impl Worker {
-  /// `append_custom_message { message }` (TS `session.sendCustomMessage`
-  /// default path): append the custom row durably; the event bridge
-  /// broadcasts its `message_start`/`message_end` pair.
   pub(crate) async fn handle_append_custom_message(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let row = CustomRow::parse(payload.get("message"))
@@ -27,10 +22,6 @@ impl Worker {
     Ok(None)
   }
 
-  /// `restore_next_turn { messages }` (TS
-  /// `restorePendingNextTurnMessages`): the custom rows land, in order,
-  /// before the next delivered turn's prompt — written now when the
-  /// conversation is idle, else queued in the inbox for the next boundary.
   pub(crate) async fn handle_restore_next_turn(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let messages = payload
@@ -49,12 +40,6 @@ impl Worker {
     Ok(None)
   }
 
-  /// `restore_actions { snapshot }` (TS `restoreSessionActions`): the
-  /// crash-recovery snapshot of queued session actions. The TS-verbatim
-  /// validation errors fail the command; every restored action is
-  /// admitted on its delivery lane (steer for `next_turn_boundary`,
-  /// follow-up for `when_run_idle`) under the request id
-  /// `restored-action:<id>`, and the response carries the restored count.
   pub(crate) async fn handle_restore_actions(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let snapshot = payload
@@ -136,10 +121,6 @@ impl Worker {
     Ok(Some(json!({ "restored": actions.len() })))
   }
 
-  /// `refine { instructions?, rollbackId?, global? }` (TS
-  /// `session.refine`): run the refinement on the main conversation
-  /// (plan, apply, persist the harness state, commit the audit, outcome
-  /// and notice rows) and answer the `RefinementResult`.
   pub(crate) async fn handle_refine(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let request = RefineRequest {
@@ -162,22 +143,15 @@ impl Worker {
     }
     .await;
     let result = refined.inspect_err(|error| {
-      // A failed refinement commits nothing: the failure event
-      // (TS `refine_failed`) is the worker's to emit.
       self.emit_worker_event(SessionEvent::RefineFailed {
         error: format!("{error:#}"),
       });
     })?;
-    // The committed audit row carries `refine_complete` through
-    // the event bridge; answer once it reached the wire.
     hosted.events_delivered().await;
     Ok(Some(serde_json::to_value(&result).unwrap_or(Value::Null)))
   }
 }
 
-/// Write one validated custom row as an `eukhe.custom` entry on
-/// `conversation`: at once when idle or when display-only, else at the next
-/// boundary.
 pub(crate) async fn write_custom_row(
   conversation: &Conversation,
   row: CustomRow<'_>,
@@ -202,7 +176,6 @@ pub(crate) async fn write_custom_row(
   Ok(())
 }
 
-/// Validated input fields for a durable custom row.
 pub(crate) struct CustomRow<'a> {
   pub(crate) custom_type: &'a str,
   pub(crate) content: &'a Value,
@@ -232,9 +205,6 @@ impl<'a> CustomRow<'a> {
   }
 }
 
-/// One durable row in its wire message form (`role: "custom"`): the shape
-/// `message_start`/`message_end` pairs carry and TS sessions keep in
-/// `agent.state.messages`.
 pub(crate) fn custom_row_value(message: &eukhe_types::session::CustomMessage) -> Value {
   serde_json::to_value(eukhe_types::session::AgentMessage::Custom(message.clone()))
     .unwrap_or(Value::Null)

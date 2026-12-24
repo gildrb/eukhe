@@ -1,11 +1,8 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 
-/// The kind a stream failure recorded, in the order of `Cause` in
-/// `bend/retry.bend` (its wire tag).
 pub use eukhe_types::pi_ai::StreamFailureKind as Cause;
 
-/// What the classifier reads of a failed request (`R.Facts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
   pub parked: bool,
@@ -15,11 +12,7 @@ pub struct Facts {
   pub transient_text: bool,
 }
 
-/// Whether a retry may cure the failure (`R.retryable`).
-///
 /// # Errors
-///
-/// [`Error`] only from an inconsistent build (see [`crate::expect_core`]).
 pub fn retryable(facts: Facts) -> Result<bool, Error> {
   let mut request = Writer::new();
   request.tag(0).bool(facts.parked).bool(facts.limit);
@@ -29,37 +22,22 @@ pub fn retryable(facts: Facts) -> Result<bool, Error> {
   Entry::Retry.query(&mut request, crate::wire::read_bool)
 }
 
-/// What the wait of a retry reads (`R.retry_wait`), in whole ms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaitInput {
-  /// The policy's base step.
   pub base_ms: u64,
-  /// The retry: 1 for the first.
   pub attempt: u32,
-  /// The policy's cap; `0`: no cap on the server's wait.
   pub cap_ms: u64,
-  /// A draw uniform in [0, 2^46): the jitter is the draw modulo the step.
   pub draw: u64,
-  /// The server's requested wait, if any.
   pub server_ms: Option<u64>,
 }
 
-/// When the retry may go out (`R.Delay`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {
-  /// After this many ms: never before the server's wait.
   After(u64),
-  /// The server asked for `server_ms`, more than the cap `cap_ms`.
   Refused { server_ms: u64, cap_ms: u64 },
 }
 
-/// The wait of a retry (`R.retry_wait`): the jitter of the draw under the
-/// step (the base doubled per retry before this one, at most the cap),
-/// never before the server's wait, refused past a positive cap.
-///
 /// # Errors
-///
-/// [`Error`] only from an inconsistent build (see [`crate::expect_core`]).
 pub fn wait(input: WaitInput) -> Result<Wait, Error> {
   let mut request = Writer::new();
   request
@@ -81,16 +59,12 @@ pub fn wait(input: WaitInput) -> Result<Wait, Error> {
   })
 }
 
-/// One failed attempt of a request (`R.Tried`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tried {
-  /// The chain index of its provider.
   pub at: usize,
-  /// The wait its server asked for, if any (ms).
   pub server_wait_ms: Option<u64>,
 }
 
-/// The failover policy (`R.Policy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
   pub max_switches: u32,
@@ -98,19 +72,13 @@ pub struct Policy {
   pub max_delay_ms: u64,
 }
 
-/// The next attempt (`R.Switch`): the chain index, after `delay_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switch {
   pub to: usize,
   pub delay_ms: u64,
 }
 
-/// The next attempt of a request whose chain holds `len` providers, after
-/// the failed attempts `tried`, oldest first (`R.next`).
-///
 /// # Errors
-///
-/// [`Error`] only from an inconsistent build (see [`crate::expect_core`]).
 pub fn next_switch(len: usize, tried: &[Tried], policy: Policy) -> Result<Option<Switch>, Error> {
   let mut request = Writer::new();
   request.tag(2).count(len).count(tried.len());
@@ -137,46 +105,25 @@ pub fn next_switch(len: usize, tried: &[Tried], policy: Policy) -> Result<Option
   })
 }
 
-/// The idle deadline (ms) of the retry after a stream stalled under
-/// `idle_ms` (`R.stall.next`): twice it. The deadline saturates at half the
-/// wire's largest Nat, so twice it stays one.
-///
 /// # Errors
-///
-/// [`Error`] only from an inconsistent build (see [`crate::expect_core`]).
 pub fn idle_after_stall(idle_ms: u64) -> Result<u64, Error> {
   let mut request = Writer::new();
   request.tag(3).nat(idle_ms.min(NAT_MAX / 2));
   Entry::Retry.query(&mut request, crate::wire::read_nat)
 }
 
-/// What the stream-idle deadline's timer does when it fires (`R.Wake`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wake {
-  /// The stream stalled.
   Stall,
-  /// Sleep this many us more from now.
   Sleep(u64),
 }
 
-/// The stream-idle deadline of one watched stream, kept in the compiled
-/// core (`R.idle.step`): its deadline, the stream's latest life, the
-/// holds of its clock alive, and whether it stalled. The caller sends each
-/// event of the stream's life as it comes, with its time in us since the
-/// deadline was armed (saturated at [`NAT_MAX`], where every deadline has
-/// passed), and acts on the answer; only a fire answers. The laws hold for
-/// every order of events (`idle_fire_exact`, `idle_stalls_once`).
 #[derive(Debug)]
 pub struct Idle {
   stepper: Stepper,
 }
 
 impl Idle {
-  /// Arm the deadline of `deadline_us` us that `stream_idle_timeout_ms`
-  /// selects (`R.idle.arm`: NaN, a negative number and 0 disable it:
-  /// `None`), and the timer's first decision. The facts of the number go
-  /// to the core: NaN, negative, its whole part (saturated at
-  /// [`NAT_MAX`]), a fraction.
   #[must_use]
   pub fn arm(timeout_ms: f64, deadline_us: u64) -> Option<(Self, Wake)> {
     let magnitude = timeout_ms.abs();
@@ -201,29 +148,24 @@ impl Idle {
     answer.map(|first| (Idle { stepper }, first))
   }
 
-  /// The stream showed life at `now_us`.
   pub fn life(&mut self, now_us: u64) {
     self.quiet(|w| {
       w.tag(0).nat(now_us.min(NAT_MAX));
     });
   }
 
-  /// A hold of the stream's clock starts.
   pub fn hold(&mut self) {
     self.quiet(|w| {
       w.tag(1);
     });
   }
 
-  /// A hold of the stream's clock ends at `now_us`.
   pub fn free(&mut self, now_us: u64) {
     self.quiet(|w| {
       w.tag(2).nat(now_us.min(NAT_MAX));
     });
   }
 
-  /// The deadline's timer fired at `now_us`: what it does now; `None`:
-  /// nothing (the deadline had already stalled).
   pub fn fire(&mut self, now_us: u64) -> Option<Wake> {
     self.stepper.decide(
       |w| {
@@ -233,13 +175,11 @@ impl Idle {
     )
   }
 
-  /// Send an event that answers nothing to do (`idle_only_fires_answer`).
   fn quiet(&mut self, write: impl FnOnce(&mut Writer)) {
     self.stepper.decide(write, get_nothing);
   }
 }
 
-/// A reply: nothing to do, or the timer's decision.
 fn get_answer(r: &mut Reader<'_>) -> Result<Option<Wake>, WireError> {
   Ok(if r.maybe()? {
     Some(if r.tag_of(2, "a Wake")? == 0 {
@@ -252,7 +192,6 @@ fn get_answer(r: &mut Reader<'_>) -> Result<Option<Wake>, WireError> {
   })
 }
 
-/// The reply to an event that is not a fire: nothing to do.
 fn get_nothing(r: &mut Reader<'_>) -> Result<(), WireError> {
   if r.maybe()? {
     return Err(WireError::malformed("nothing to do"));
@@ -267,9 +206,6 @@ mod tests {
     Wait, WaitInput, Wake,
   };
 
-  /// The compiled core is reached: which timeouts arm, and a fire after
-  /// a life, during a hold and past the deadline (the rule itself is
-  /// pinned by `laws/retry_idle.bend`).
   #[test]
   fn the_idle_deadline_runs_in_the_core() {
     assert_eq!(
@@ -344,7 +280,6 @@ mod tests {
     assert_eq!(idle_after_stall(300_000).unwrap(), 600_000);
   }
 
-  /// Regression: `base * 2^returns` past 2^48-1 stopped the process.
   #[test]
   fn saturated_inputs_never_stop_the_process() {
     let tried: Vec<Tried> = (0..60)

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW infer_guard_ffi_step
-# The chunk reads back (LWire.pw6.nat) and nothing is left; the stepper
-# writes the model's feed as the spec does.
-
 import Base
 import ../../bend/infer_guard.bend as M
 import ../../bend/ffi_infer_guard.bend as FG

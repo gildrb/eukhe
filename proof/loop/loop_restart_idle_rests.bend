@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_restart_idle_rests
-#
-# PROOF: the state is opened and its phase split: off, armed, paused and
-# ended restart to Rest by computation; in a turn or judging the premise is
-# True == False.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/loop.bend as Lp

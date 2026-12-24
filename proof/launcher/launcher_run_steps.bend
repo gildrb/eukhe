@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW launcher_run_steps
-#
-# go is a left fold: induction on ops, from any state.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

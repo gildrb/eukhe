@@ -3,10 +3,8 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 use crate::utils::js::{js_object_entries, js_ordered_object, number_to_js_string};
 use crate::utils::validation::js_value::{is_unsafe_property_key, JsError, JsErrorKind};
 
-/// The non-enumerable `TypeBox` markers (never serialized).
 const HIDDEN_KEYS: [&str; 5] = ["~kind", "~optional", "~readonly", "~immutable", "~unsafe"];
 
-/// `Type.IsKind(value, kind)` reads `value['~kind']`.
 pub(crate) fn kind(value: &JsonValue) -> Option<&str> {
   field(value, "~kind")?.as_str()
 }
@@ -15,7 +13,6 @@ pub(crate) fn is_kind(value: &JsonValue, expected: &str) -> bool {
   kind(value) == Some(expected)
 }
 
-/// Whether `value` is `Any` or `Unknown`, the two kinds every type extends.
 fn is_any_or_unknown(value: &JsonValue) -> bool {
   matches!(kind(value), Some("Any" | "Unknown"))
 }
@@ -24,7 +21,6 @@ fn has_key(value: &JsonValue, key: &str) -> bool {
   field(value, key).is_some()
 }
 
-/// `IsOptional`: the `~optional` marker.
 pub(crate) fn is_optional(value: &JsonValue) -> bool {
   has_key(value, "~optional")
 }
@@ -37,7 +33,6 @@ fn is_immutable(value: &JsonValue) -> bool {
   has_key(value, "~immutable")
 }
 
-/// `IsUnsafe`: `~unsafe: null` on a schema object.
 fn is_unsafe(value: &JsonValue) -> bool {
   field(value, "~unsafe") == Some(&JsonValue::Null)
 }
@@ -52,7 +47,6 @@ fn array_field<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
     .map_or(&[], Vec::as_slice)
 }
 
-/// `Guard.Keys(object)` entries of a properties-like map, in JS order.
 fn entries(value: Option<&JsonValue>) -> impl Iterator<Item = (&String, &JsonValue)> {
   value
     .and_then(JsonValue::as_object)
@@ -60,7 +54,6 @@ fn entries(value: Option<&JsonValue>) -> impl Iterator<Item = (&String, &JsonVal
     .flat_map(js_object_entries)
 }
 
-/// `Memory.Clone` of a schema value: unsafe keys are skipped at every level.
 pub(crate) fn memory_clone(value: &JsonValue) -> JsonValue {
   match value {
     JsonValue::Array(items) => JsonValue::Array(items.iter().map(memory_clone).collect()),
@@ -77,26 +70,22 @@ pub(crate) fn memory_clone(value: &JsonValue) -> JsonValue {
   }
 }
 
-/// Sets `key` in place, or appends it (`Object.defineProperty` / assignment).
 fn define(map: &mut JsonObject, key: &str, value: JsonValue) {
   map.insert(key.to_owned(), value);
 }
 
-/// `{ ...enumerable, ...options }` in JS key order.
 pub(crate) fn merge_options(enumerable: JsonObject, options: &JsonObject) -> JsonObject {
   let mut merged = enumerable;
   merged.extend(options.clone());
   js_ordered_object(merged)
 }
 
-/// `Memory.Create({ '~kind': kind }, enumerable, options)` as a view.
 pub(crate) fn create(kind: &str, enumerable: JsonObject, options: &JsonObject) -> JsonValue {
   let mut view = merge_options(enumerable, options);
   define(&mut view, "~kind", JsonValue::String(kind.to_owned()));
   JsonValue::Object(view)
 }
 
-/// `Memory.Update(type, hidden, enumerable)`.
 pub(crate) fn update(
   value: &JsonValue,
   hidden: &[(&str, JsonValue)],
@@ -115,7 +104,6 @@ pub(crate) fn update(
   JsonValue::Object(js_ordered_object(map))
 }
 
-/// `Memory.Discard(type, keys)`.
 fn discard(value: &JsonValue, keys: &[&str]) -> JsonObject {
   match value {
     JsonValue::Object(map) => map
@@ -127,7 +115,6 @@ fn discard(value: &JsonValue, keys: &[&str]) -> JsonObject {
   }
 }
 
-/// The enumerable options a `Discard` keeps (spreading drops hidden keys).
 fn options_of(value: &JsonValue, keys: &[&str]) -> JsonObject {
   discard(value, keys)
     .into_iter()
@@ -135,8 +122,6 @@ fn options_of(value: &JsonValue, keys: &[&str]) -> JsonObject {
     .collect()
 }
 
-/// Re-applies the optional and readonly modifiers, optional first: the order
-/// `Memory.Update` writes them in.
 fn with_modifiers(value: JsonValue, optional: bool, readonly: bool) -> JsonValue {
   let value = apply_modifier(value, optional, "~optional");
   apply_modifier(value, readonly, "~readonly")
@@ -158,8 +143,6 @@ fn remove_marker(value: &JsonValue, marker: &str) -> JsonValue {
   JsonValue::Object(js_ordered_object(discard(value, &[marker])))
 }
 
-/// The `~kind` a literal constant names: `None` for a value no literal
-/// holds.
 fn literal_kind(constant: &JsonValue) -> Option<&'static str> {
   match constant {
     JsonValue::Bool(_) => Some("Boolean"),
@@ -169,23 +152,18 @@ fn literal_kind(constant: &JsonValue) -> Option<&'static str> {
   }
 }
 
-/// The enumerable fields every `~kind` whose JSON `type` is `type_name`
-/// starts with (`object` for `object`/`record`, `array` for `array`/`tuple`).
 fn type_fields(type_name: &str) -> JsonObject {
   let mut fields = JsonObject::new();
   fields.insert("type".to_owned(), JsonValue::String(type_name.to_owned()));
   fields
 }
 
-/// The enumerable fields a union-like `~kind` starts with (`intersect` and
-/// `union_with` differ only in the array keyword they hold).
 fn branches(fields: &str, types: Vec<JsonValue>) -> JsonObject {
   let mut enumerable = JsonObject::new();
   enumerable.insert(fields.to_owned(), JsonValue::Array(types));
   enumerable
 }
 
-/// The `Literal` schema of `value`, whose constant `kind` names.
 fn literal_with_kind(kind: &'static str, value: &JsonValue) -> JsonValue {
   let mut enumerable = JsonObject::new();
   enumerable.insert(
@@ -196,7 +174,6 @@ fn literal_with_kind(kind: &'static str, value: &JsonValue) -> JsonValue {
   create("Literal", enumerable, &JsonObject::new())
 }
 
-/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
 pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
   let Some(kind) = literal_kind(value) else {
     return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
@@ -214,7 +191,6 @@ fn unknown() -> JsonValue {
   create("Unknown", JsonObject::new(), &JsonObject::new())
 }
 
-/// `Type.Object(properties, options)`: `required` lists the non-optional keys.
 pub(crate) fn object(properties: JsonObject, options: &JsonObject) -> JsonValue {
   let properties = js_ordered_object(properties);
   let required: Vec<JsonValue> = properties
@@ -253,7 +229,6 @@ fn union_with(types: Vec<JsonValue>, options: &JsonObject) -> JsonValue {
   create("Union", branches("anyOf", types), options)
 }
 
-/// `CreateRecord(pattern, value)`.
 pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
   let mut pattern_properties = JsonObject::new();
   pattern_properties.insert(pattern.to_owned(), value);
@@ -265,15 +240,10 @@ pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
   create("Record", enumerable, &JsonObject::new())
 }
 
-/// `RecordPattern(type)` and `RecordValue(type)`: the first
-/// `patternProperties` entry.
 fn record_entry(value: &JsonValue) -> Option<(&String, &JsonValue)> {
   entries(field(value, "patternProperties")).next()
 }
 
-/// `Instantiate({}, type)` for immediate (non-deferred, ref-free) types:
-/// structural types are rebuilt from their parts and options, then the
-/// optional/readonly modifiers are re-applied.
 pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
   let instantiated = match kind(value) {
     Some("Array") => array(
@@ -319,12 +289,10 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
   with_modifiers(instantiated, is_optional(value), is_readonly(value))
 }
 
-/// `Evaluate(type)`: `EvaluateType` then a `Memory.Update` clone.
 pub(crate) fn evaluate(value: &JsonValue) -> Result<JsonValue, JsError> {
   Ok(update(&evaluate_type(value)?, &[], &JsonObject::new()))
 }
 
-/// `EvaluateType`.
 pub(crate) fn evaluate_type(value: &JsonValue) -> Result<JsonValue, JsError> {
   match kind(value) {
     Some("Enum") => evaluate_enum(array_field(value, "enum")),
@@ -334,13 +302,11 @@ pub(crate) fn evaluate_type(value: &JsonValue) -> Result<JsonValue, JsError> {
   }
 }
 
-/// `EvaluateEnum(values)`: a union of the distinct literals.
 pub(crate) fn evaluate_enum(values: &[JsonValue]) -> Result<JsonValue, JsError> {
   let literals = values.iter().map(literal).collect::<Result<Vec<_>, _>>()?;
   evaluate_union(&literals)
 }
 
-/// `EvaluateUnion(types)`.
 pub(crate) fn evaluate_union(types: &[JsonValue]) -> Result<JsonValue, JsError> {
   let mut broadened = broaden(types)?;
   Ok(match broadened.len() {
@@ -350,7 +316,6 @@ pub(crate) fn evaluate_union(types: &[JsonValue]) -> Result<JsonValue, JsError> 
   })
 }
 
-/// `EvaluateIntersect(types)`.
 pub(crate) fn evaluate_intersect(types: &[JsonValue]) -> Result<JsonValue, JsError> {
   let distribution = types.iter().try_fold(Vec::new(), |previous, value| {
     distribute(&previous, value, Vec::new())
@@ -359,13 +324,11 @@ pub(crate) fn evaluate_intersect(types: &[JsonValue]) -> Result<JsonValue, JsErr
   evaluate_union(&broadened)
 }
 
-/// `Broaden(types)`: drops types contained in others, then flattens unions.
 fn broaden(types: &[JsonValue]) -> Result<Vec<JsonValue>, JsError> {
   let mut result: Vec<JsonValue> = Vec::new();
   for value in types {
     let evaluated = evaluate_type(value)?;
     match kind(&evaluated) {
-      // The broadest type: everything else is discarded.
       Some("Any" | "Unknown") => {
         result = vec![evaluated];
         break;
@@ -403,7 +366,6 @@ fn flatten(types: Vec<JsonValue>) -> Vec<JsonValue> {
   result
 }
 
-/// Every arm distributes over the same preceding operands, in member order.
 fn distribute(
   previous: &[JsonValue],
   value: &JsonValue,
@@ -454,7 +416,6 @@ fn narrow(left: JsonValue, right: JsonValue) -> Result<JsonValue, JsError> {
   })
 }
 
-/// Both operands have already narrowed to objects or tuples.
 fn composite_properties_of(mut value: JsonValue) -> JsonObject {
   if is_kind(&value, "Tuple") {
     return match value.as_object_mut().and_then(|map| map.remove("items")) {
@@ -475,12 +436,9 @@ fn composite_properties_of(mut value: JsonValue) -> JsonObject {
   }
 }
 
-/// `Composite(left, right)`: an object with the properties of both; shared
-/// properties intersect.
 fn composite(left: JsonValue, right: JsonValue) -> Result<JsonValue, JsError> {
   let mut properties = composite_properties_of(left);
   let right = composite_properties_of(right);
-  // Shared properties can throw. Evaluate them in the left operand's order.
   for (key, property) in &mut properties {
     if let Some(other) = right.get(key) {
       *property = composite_property(property, other)?;
@@ -502,7 +460,6 @@ fn composite_property(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, 
   Ok(with_modifiers(property, optional, readonly))
 }
 
-/// The set relation of two types (`Compare`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Comparison {
   Equal,
@@ -512,7 +469,6 @@ pub(crate) enum Comparison {
 }
 
 fn compare(left: &JsonValue, right: &JsonValue) -> Result<Comparison, JsError> {
-  // Both directions use the same canonical operands. Unsafe schemas are Unknown.
   let left_unknown = is_unsafe(left).then(unknown);
   let right_unknown = is_unsafe(right).then(unknown);
   let left = left_unknown.as_ref().unwrap_or(left);
@@ -527,10 +483,8 @@ fn compare(left: &JsonValue, right: &JsonValue) -> Result<Comparison, JsError> {
   )
 }
 
-/// `Extends({}, left, right)` is true-like (`ExtendsTrue` or `ExtendsUnion`).
 fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
   match kind(left) {
-    // `ExtendsAny` yields `ExtendsUnion` (true-like) when not true.
     Some("Any" | "Never") => Ok(true),
     Some("Array") => {
       if is_kind(right, "Array") {
@@ -566,7 +520,6 @@ fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
   }
 }
 
-/// Whether every item satisfies `test`, stopping at the first `false`.
 fn all_of<T>(
   items: impl IntoIterator<Item = T>,
   mut test: impl FnMut(T) -> Result<bool, JsError>,
@@ -588,7 +541,6 @@ fn some_extends(left: &JsonValue, types: &[JsonValue]) -> Result<bool, JsError> 
   Ok(false)
 }
 
-/// Every one of `types` extends `right`.
 fn all_extend(types: &[JsonValue], right: &JsonValue) -> Result<bool, JsError> {
   all_of(types, |member| extends_left(member, right))
 }
@@ -600,7 +552,6 @@ fn primitive(left: &JsonValue, right: &JsonValue, accepted: &[&str]) -> Result<b
   extends_right(left, right)
 }
 
-/// `ExtendsRight(left, right)`: the right-hand structural cases.
 fn extends_right(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
   match kind(right) {
     Some("Any" | "Unknown") => Ok(true),
@@ -625,7 +576,6 @@ fn extends_literal(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError>
   extends_right(&literal_with_kind(base, constant), right)
 }
 
-/// `===` between literal constants.
 fn literal_equals(left: &JsonValue, right: &JsonValue) -> bool {
   match (left, right) {
     (JsonValue::Number(left), JsonValue::Number(right)) => left
@@ -703,7 +653,6 @@ fn extends_tuple(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
   extends_right(left, right)
 }
 
-/// `String(value)` of a literal record key.
 pub(crate) fn property_key(value: &JsonValue) -> Option<String> {
   match value {
     JsonValue::String(text) => Some(text.clone()),

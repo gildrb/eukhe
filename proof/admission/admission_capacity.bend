@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW admission_capacity
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission
@@ -59,7 +57,6 @@ def ad.within_of(l: Ad.Lim, +g: Nat, +m: Nat, lg: {Ad.le(g, 1n+m) == True{} : Bo
     case Ad.Cap{+p}:
       LAAdmissionLe.ad.le_trans(g, 1n+m, 1n+p, lg, rm)
 
-# a grant takes one more slot
 def ad.held_mark(+t: List<&2, Ad.Tk>, c: Ad.Cls, +nz: {Ad.isz(Ad.cnt(Ad.Waiting{}, c, t)) == False{} : Bool}) -> {Ad.held(Ad.mark(c, t)) == 1n+Ad.held(t) : Nat}:
   match c:
     case Ad.Ia{}:
@@ -92,7 +89,6 @@ def ad.cap_stay(+l: Ad.Lim, +t: List<&2, Ad.Tk>) -> {Bool.or(AT.within(l, Ad.hel
   %Equal.sym(Bool, Ad.le(Ad.held(t), Ad.held(t)), True{}, LAAdmissionLe.ad.le_refl(Ad.held(t))) : {Bool.or(AT.within(l, Ad.held(t)), _) == True{} : Bool}
   LABool.ad.or_t(AT.within(l, Ad.held(t)))
 
-# grants happen only into free slots
 def ad.cap_grant(+n: Nat, +d: Maybe<&2, Ad.Cls>, +l: Ad.Lim, +t: List<&2, Ad.Tk>, +ed: {Ad.pick(l, t) == d : Maybe<&2, Ad.Cls>}) -> {Bool.or(AT.within(l, Ad.held(Ad.grant.go(n, d, l, t))), Ad.le(Ad.held(Ad.grant.go(n, d, l, t)), Ad.held(t))) == True{} : Bool}:
   match n d:
     case 0n _:
@@ -107,14 +103,12 @@ def ad.cap_grant(+n: Nat, +d: Maybe<&2, Ad.Cls>, +l: Ad.Lim, +t: List<&2, Ad.Tk>
       +ih = ad.cap_tr(w, g, Ad.held(t2), 1n+Ad.held(t), ad.held_mark(t, c, ad.nz_of(l, t, c, ed)), ad.cap_grant(f, Ad.pick(l, t2), l, t2, {==}))
       ad.or_tl(w, Ad.le(g, Ad.held(t)), ad.or_elim(w, Ad.le(g, 1n+Ad.held(t)), ih, lg => ad.within_of(l, g, Ad.held(t), lg, rm)))
 
-# Collected, released, left
 def ad.held_col(+ts: List<&2, Ad.Tk>, +k: Nat, +c: Ad.Cls, +e: {Ad.get(ts, k) == Some{Ad.Tk{c, Ad.Granted{}}} : Maybe<&2, Ad.Tk>}) -> {Ad.held(Ad.put(ts, k, Ad.Held{})) == Ad.held(ts) : Nat}:
   +t2 = Ad.put(ts, k, Ad.Held{})
   %Equal.sym(Nat, Ad.cnt(Ad.Holding{}, Ad.Ia{}, t2), Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts), LAAdmissionCnt.ad.col_cnt(Ad.Holding{}, Ad.Ia{}, ts, k, c, e)) : {Nat.add(_, Ad.cnt(Ad.Holding{}, Ad.Bg{}, t2)) == Ad.held(ts) : Nat}
   %Equal.sym(Nat, Ad.cnt(Ad.Holding{}, Ad.Bg{}, t2), Ad.cnt(Ad.Holding{}, Ad.Bg{}, ts), LAAdmissionCnt.ad.col_cnt(Ad.Holding{}, Ad.Bg{}, ts, k, c, e)) : {Nat.add(Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts), _) == Ad.held(ts) : Nat}
   {==}
 
-# a ticket that holds no slot ends
 def ad.held_same(+ts: List<&2, Ad.Tk>, +k: Nat, +c: Ad.Cls, s: Ad.Sts, +e: {Ad.get(ts, k) == Some{Ad.Tk{c, s}} : Maybe<&2, Ad.Tk>}, hs: {Ad.Mode.of(Ad.Holding{}, s) == False{} : Bool}) -> {Ad.held(Ad.put(ts, k, Ad.Ended{})) == Ad.held(ts) : Nat}:
   match s:
     case Ad.Queued{}:
@@ -134,7 +128,6 @@ def ad.held_same(+ts: List<&2, Ad.Tk>, +k: Nat, +c: Ad.Cls, s: Ad.Sts, +e: {Ad.g
       %LAAdmissionBit.ad.end_cnt(Ad.Holding{}, Ad.Bg{}, ts, k, c, Ad.Ended{}, e) : {Nat.add(Ad.cnt(Ad.Holding{}, Ad.Ia{}, Ad.put(ts, k, Ad.Ended{})), Ad.cnt(Ad.Holding{}, Ad.Bg{}, Ad.put(ts, k, Ad.Ended{}))) == Nat.add(Ad.cnt(Ad.Holding{}, Ad.Ia{}, Ad.put(ts, k, Ad.Ended{})), _) : Nat}
       {==}
 
-# a ticket that holds a slot ends: one slot frees
 def ad.held_end(+ts: List<&2, Ad.Tk>, +k: Nat, c: Ad.Cls, s: Ad.Sts, +e: {Ad.get(ts, k) == Some{Ad.Tk{c, s}} : Maybe<&2, Ad.Tk>}, hs: {Ad.Mode.of(Ad.Holding{}, s) == True{} : Bool}) -> {1n+Ad.held(Ad.put(ts, k, Ad.Ended{})) == Ad.held(ts) : Nat}:
   match c s:
     case Ad.Ia{} Ad.Granted{}:
@@ -176,7 +169,6 @@ def ad.cap_add(-w: Bool, +g: Nat, +h: Nat, f: Nat, ih: {Bool.or(w, Ad.le(g, h)) 
       %LANat.ad.add_succ(h, p) : {Bool.or(w, Ad.le(1n+Nat.add(g, p), _)) == True{} : Bool}
       ad.cap_add(w, g, h, p, ih)
 
-# a grant after an op that freed f slots
 def ad.cap_after(+l: Ad.Lim, +t2: List<&2, Ad.Tk>, +ts: List<&2, Ad.Tk>, +f: Nat, e: {Nat.add(Ad.held(t2), f) == Ad.held(ts) : Nat}) -> {Bool.or(AT.within(l, Ad.held(Ad.grant(l, t2))), Ad.le(Nat.add(Ad.held(Ad.grant(l, t2)), f), Ad.held(ts))) == True{} : Bool}:
   +g = Ad.held(Ad.grant(l, t2))
   %e : {Bool.or(AT.within(l, g), Ad.le(Nat.add(g, f), _)) == True{} : Bool}
@@ -288,8 +280,6 @@ def ad.cap_lea(mb: Maybe<&2, Ad.Tk>, +l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>, 
     case Some{Ad.Tk{c, Ad.Ended{}}}:
       ad.cap_id(l, Ad.held(ts))
 
-# an interactive admit on a capped provider: the preemption frees every
-# background slot
 def ad.cap_pre(+l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>) -> {Bool.or(AT.within(l, Ad.held(List.append(&2, Ad.Tk, Ad.preempt(ts), [Ad.Tk{Ad.Ia{}, Ad.admit.ia.st(Bool.and(Ad.isz(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)), Ad.room(l, Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts))), Ad.le(q, Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)))}]))), Ad.le(Nat.add(Ad.held(List.append(&2, Ad.Tk, Ad.preempt(ts), [Ad.Tk{Ad.Ia{}, Ad.admit.ia.st(Bool.and(Ad.isz(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)), Ad.room(l, Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts))), Ad.le(q, Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)))}])), Ad.cnt(Ad.Holding{}, Ad.Bg{}, ts)), Ad.held(ts))) == True{} : Bool}:
   +hi = Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts)
   +wi = Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)
@@ -303,7 +293,6 @@ def ad.cap_pre(+l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>) -> {Bool.or(AT.within(
   %Equal.sym(Nat, Ad.cnt(Ad.Holding{}, Ad.Bg{}, t2), 0n, Equal.trans(Nat, Ad.cnt(Ad.Holding{}, Ad.Bg{}, t2), Ad.cnt(Ad.Holding{}, Ad.Bg{}, t1), 0n, LAAdmissionCnt.ad.app_off(Ad.Holding{}, Ad.Bg{}, t1, x, LABool.ad.and_f(Ad.Mode.of(Ad.Holding{}, st))), LAAdmissionHit.ad.pre_hb(ts))) : {Bool.or(AT.within(l, Nat.add(b, _)), Ad.le(Nat.add(Nat.add(b, _), hb), Nat.add(hi, hb))) == True{} : Bool}
   ad.cap_ia(l, q, wi, hi, hb)
 
-# an interactive admit: an unlimited provider holds any number of slots
 def ad.cap_ia_on(l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>) -> {Bool.or(AT.within(l, Ad.held(Ad.admit.ia(l, q, ts))), Ad.le(Nat.add(Ad.held(Ad.admit.ia(l, q, ts)), AT.freed.ia(l, Ad.cnt(Ad.Holding{}, Ad.Bg{}, ts))), Ad.held(ts))) == True{} : Bool}:
   match l:
     case Ad.Unl{}:
@@ -338,8 +327,6 @@ def capacity(s: Ad.St, o: Ad.Op) -> {Bool.or(AT.within(Admission.adm_lim(Ad.step
         case Ad.Limit{+l2, q2}:
           ad.cap_after(l2, ts, ts, 0n, LANat.ad.add_zero(Ad.held(ts)))
 
-# the law, over the laws' counts, from the proof's predicate, over the
-# model's counts
 def cap.br(+L: Ad.Lim, +A1: Nat, -A2: Nat, +F1: Nat, -F2: Nat, +B1: Nat, -B2: Nat, ea: {A1 == A2 : Nat}, eb: {A1 == A2 : Nat}, ef: {F1 == F2 : Nat}, ec: {B1 == B2 : Nat}, h: {Bool.or(AT.within(L, A1), Ad.le(Nat.add(A1, F1), B1)) == True{} : Bool}) -> {Bool.or(Admission.adm_within(L, A2), Nat.is_le(Nat.add(A2, F2), B2)) == True{} : Bool}:
   %ea : {Bool.or(Admission.adm_within(L, _), Nat.is_le(Nat.add(A2, F2), B2)) == True{} : Bool}
   %eb : {Bool.or(Admission.adm_within(L, A1), Nat.is_le(Nat.add(_, F2), B2)) == True{} : Bool}

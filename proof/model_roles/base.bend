@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area model_roles share
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr
@@ -10,9 +8,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 
-# ---- model_roles_wire ----
-
-# a Nat that fits reads back (Laws.wire_nat_round_trip, turned around)
 def pmr.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
@@ -24,7 +19,6 @@ def ModelRoles.mrw_choice_round_trip(c, rest, h):
       %pmr.nat(n, rest, h) : {FMr.get_choice.n(_) == Wr.Got{Mr.Sel{n}, rest} : Wr.Dec<Mr.Choice>}
       {==}
 
-# a setting reads back (turned around for rewriting)
 def pmr.choice(+c: Mr.Choice, +rest: String, h: {ModelRoles.mrw_choice_fits(c) == True{} : Bool}) -> {Wr.Got{c, rest} == FMr.get_choice(FMr.put_choice(c, rest)) : Wr.Dec<Mr.Choice>}:
   Equal.sym(Wr.Dec<Mr.Choice>, FMr.get_choice(FMr.put_choice(c, rest)), Wr.Got{c, rest}, ModelRoles.mrw_choice_round_trip(c, rest, h))
 
@@ -60,7 +54,6 @@ def ModelRoles.mrw_owns_round_trip(o, rest, h):
       %pmr.choice(dictation, z, h12) : {FMr.get_owns.dictation(chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, _) == Wr.Got{Mr.Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}, z} : Wr.Dec<Mr.Owns>}
       {==}
 
-# the own settings read back (turned around for rewriting)
 def pmr.owns(+o: Mr.Owns, +rest: String, h: {ModelRoles.mrw_owns_fits(o) == True{} : Bool}) -> {Wr.Got{o, rest} == FMr.get_owns(FMr.put_owns(o, rest)) : Wr.Dec<Mr.Owns>}:
   Equal.sym(Wr.Dec<Mr.Owns>, FMr.get_owns(FMr.put_owns(o, rest)), Wr.Got{o, rest}, ModelRoles.mrw_owns_round_trip(o, rest, h))
 
@@ -73,13 +66,9 @@ def ModelRoles.mrw_in_round_trip(x, rest, h):
       %pmr.choice(all, z, LLogicBool.and_r(ModelRoles.mrw_owns_fits(owns), ModelRoles.mrw_choice_fits(all), hh)) : {FMr.get_in.all(owns, _) == Wr.Got{Mr.In{owns, all}, z} : Wr.Dec<Mr.In>}
       {==}
 
-# a request reads back (turned around for rewriting)
 def pmr.in(+x: Mr.In, +rest: String, h: {ModelRoles.mrw_in_fits(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FMr.get_in(FMr.put_in(x, rest)) : Wr.Dec<Mr.In>}:
   Equal.sym(Wr.Dec<Mr.In>, FMr.get_in(FMr.put_in(x, rest)), Wr.Got{x, rest}, ModelRoles.mrw_in_round_trip(x, rest, h))
 
-# ---- model_roles ----
-
-# the row of role r in the table is the role's source
 def pmr.at(-o: Mr.Owns, -all: Mr.Choice, r: Mr.Role) -> {ModelRoles.mr_at(Mr.resolve(Mr.In{o, all}), r) == Some{Mr.source(r, Mr.own(o, r), all)} : Maybe<&2, Mr.Src>}:
   match r:
     case Mr.Chat{}:
@@ -109,6 +98,5 @@ def pmr.at(-o: Mr.Owns, -all: Mr.Choice, r: Mr.Role) -> {ModelRoles.mr_at(Mr.res
     case Mr.Dictation{}:
       {==}
 
-# the row of role r in the table, turned around for rewriting
 def pmr.at_sym(-o: Mr.Owns, -all: Mr.Choice, r: Mr.Role) -> {Some{Mr.source(r, Mr.own(o, r), all)} == ModelRoles.mr_at(Mr.resolve(Mr.In{o, all}), r) : Maybe<&2, Mr.Src>}:
   Equal.sym(Maybe<&2, Mr.Src>, ModelRoles.mr_at(Mr.resolve(Mr.In{o, all}), r), Some{Mr.source(r, Mr.own(o, r), all)}, pmr.at(o, all, r))

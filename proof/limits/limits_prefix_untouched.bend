@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW limits_prefix_untouched
-#
-# PROOF: the code's first word is the spec's lead (lpu.lead), read folded
-# and compared as the spec does (limits_prefix_reads' lpr.folded,
-# LB.lmb.same): that is opens, which is False, so the message is the rest.
-
 import Base
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -18,7 +12,6 @@ def lpu.after.at(sp: Bool, c: Char, t: String, after: String) -> String:
     case False{}:
       after
 
-# the text of s from its first space on
 def lpu.after(s: String) -> String:
   match s:
     case SNil{}:
@@ -33,7 +26,6 @@ def lpu.lead_at(b: Bool, c: Char, t: String, x: String, y: String) -> {L.word.at
     case False{}:
       {==}
 
-# the code's first word is the spec's lead
 def lpu.lead(s: String) -> {L.word(s) == L.Cut{S.lead(s), lpu.after(s)} : L.Cut}:
   match s:
     case SNil{}:

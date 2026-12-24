@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_task_asks_exits_three
-#
-# PROOF: case analysis: an answer the judge reads without a reading computes to exit 3 ask; every other case contradicts the premise.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

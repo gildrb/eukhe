@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_run_repeat_counts
-#
-# PROOF: acts the session did keep its work (pgt.no_growth), so the check
-# strikes one more stall, below twice the cap and not the cap.
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

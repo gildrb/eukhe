@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW infer_force_ffi_malformed_exact
-# The laws' reader reads every input as the entry does, request by
-# request projected to the reader's (ifm.ask); where the reader finds no
-# whole request, the entry found none either and answers its error form.
-
 import Base
 import ../../bend/ffi_infer_force.bend as FF
 import ../../bend/wire.bend as Wr
@@ -21,9 +16,6 @@ def ifm.dec(d: Wr.Dec<FF.Req>) -> Wr.Dec<InferForce.Ask>:
       Wr.Got{ifm.ask(q), s}
     case Wr.Bad{}:
       Wr.Bad{}
-
-# The reader, stage by stage
-# --------------------------
 
 def ifm.free(i: Nat, sup: Bool, d: Wr.Dec<Bool>) -> {InferForce.read_flag.free(i, sup, d) == ifm.dec(FF.get_flag.free(i, sup, d)) : Wr.Dec<InferForce.Ask>}:
   match d:
@@ -83,9 +75,6 @@ def ifm.go(d: Wr.Dec<Nat>) -> {InferForce.read_ask.go(d) == ifm.dec(FF.get_req.g
     case Wr.Bad{}:
       {==}
 
-# The answer
-# ----------
-
 def ifm.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
     case None{}:
@@ -111,7 +100,6 @@ def ifm.whole(d: Wr.Dec<FF.Req>, no: {InferForce.read_ask.whole(ifm.dec(d)) == N
     case Wr.Bad{}:
       {==}
 
-# the reader found no whole request: the entry's decode, projected, is that
 def ifm.no(x: Wr.Dec<Nat>, no: {InferForce.read_ask.whole(InferForce.read_ask.go(x)) == None{} : Maybe<&2, InferForce.Ask>}) -> {InferForce.read_ask.whole(ifm.dec(FF.get_req.go(x))) == None{} : Maybe<&2, InferForce.Ask>}:
   %ifm.go(x) : {InferForce.read_ask.whole(_) == None{} : Maybe<&2, InferForce.Ask>}
   no

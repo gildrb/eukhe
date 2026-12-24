@@ -5,88 +5,58 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::ids::{ConversationId, EntryId, SubmissionId};
 use super::json_serde::{forbidden, present, required};
 
-/// Whether a submission is user input or a passive entry write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubmissionType {
-  /// User input that may start a run.
   Input,
-  /// A passive entry write.
   Write,
 }
 
-/// Lifecycle status of a submission (TS `SubmissionRecord["status"]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubmissionStatus {
-  /// Admitted but not yet represented in the transcript.
   Queued,
-  /// Added to the transcript and owned by an active run (inputs only).
   Placed,
-  /// Answered input or appended write.
   Done,
-  /// Terminal without an answer.
   Unanswered,
 }
 
-/// Lifecycle of an admitted user input.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputSubmission {
-  /// Admitted but not yet represented in the transcript.
   Queued,
-  /// Added to the transcript and owned by an active run.
   Placed {
-    /// The user entry.
     entry: EntryId,
   },
-  /// Successfully answered user input.
   Done {
-    /// The user entry.
     entry: EntryId,
-    /// The answer entry.
     answer: EntryId,
   },
-  /// Terminal input that can no longer receive an answer.
   Unanswered {
-    /// The user entry, when the input was placed.
     entry: Option<EntryId>,
-    /// Why no answer came.
     reason: String,
-    /// Optional diagnostic data.
     detail: Option<JsonValue>,
   },
 }
 
-/// Lifecycle of an admitted passive entry write.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WriteSubmission {
-  /// Admitted but not yet appended to the transcript.
   Queued,
-  /// Successfully appended passive entry.
   Done {
-    /// The appended entry.
     entry: EntryId,
   },
-  /// Terminal passive write that could not be placed.
   Unanswered {
-    /// Why it was not placed.
     reason: String,
-    /// Optional diagnostic data.
     detail: Option<JsonValue>,
   },
 }
 
-/// The type and status-dependent fields of a submission.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubmissionState {
-  /// `type: "input"`.
   Input(InputSubmission),
-  /// `type: "write"`.
   Write(WriteSubmission),
 }
 
 impl SubmissionState {
-  /// The submission type.
   #[must_use]
   pub fn submission_type(&self) -> SubmissionType {
     match self {
@@ -95,7 +65,6 @@ impl SubmissionState {
     }
   }
 
-  /// The lifecycle status.
   #[must_use]
   pub fn status(&self) -> SubmissionStatus {
     match self {
@@ -111,7 +80,6 @@ impl SubmissionState {
     }
   }
 
-  /// The transcript entry the submission is represented by, if any.
   #[must_use]
   pub fn entry(&self) -> Option<EntryId> {
     match self {
@@ -123,7 +91,6 @@ impl SubmissionState {
     }
   }
 
-  /// The answer entry of a done input.
   #[must_use]
   pub fn answer(&self) -> Option<EntryId> {
     match self {
@@ -132,13 +99,11 @@ impl SubmissionState {
     }
   }
 
-  /// The reason of an unanswered submission.
   #[must_use]
   pub fn reason(&self) -> Option<&str> {
     self.unanswered().map(|(reason, _)| reason)
   }
 
-  /// The detail of an unanswered submission.
   #[must_use]
   pub fn detail(&self) -> Option<&JsonValue> {
     self.unanswered().and_then(|(_, detail)| detail)
@@ -154,7 +119,6 @@ impl SubmissionState {
     }
   }
 
-  /// Whether the submission is settled (`done` or `unanswered`).
   #[must_use]
   pub fn is_settled(&self) -> bool {
     matches!(
@@ -164,24 +128,15 @@ impl SubmissionState {
   }
 }
 
-/// Durable lifecycle of one admitted user input or passive entry write.
-///
-/// Fields serialize in the order the TS Session writes them:
-/// `{ ...create, id }` and later settlement fields appended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubmissionRecord {
-  /// The submission's ID.
   pub id: SubmissionId,
-  /// The conversation it was admitted to.
   pub conversation_id: ConversationId,
-  /// Host-provided deduplication key, scoped to the conversation.
   pub request_id: Option<String>,
-  /// Type and status-dependent fields.
   pub state: SubmissionState,
 }
 
 impl SubmissionRecord {
-  /// The record a create value becomes once the Session assigns `id`.
   #[must_use]
   pub fn from_create(create: SubmissionCreate, id: SubmissionId) -> Self {
     Self {
@@ -193,32 +148,21 @@ impl SubmissionRecord {
   }
 }
 
-/// Submission fields supplied before the Session assigns an ID.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubmissionCreate {
-  /// The conversation to admit to.
   pub conversation_id: ConversationId,
-  /// Host-provided deduplication key, scoped to the conversation.
   pub request_id: Option<String>,
-  /// Type and status-dependent fields.
   pub state: SubmissionState,
 }
 
-/// Terminal status staged for a submission; identity, type, and entry come
-/// from its current record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum SubmissionSettlement {
-  /// Answered by `answer`.
   Done {
-    /// The answer entry.
     answer: EntryId,
   },
-  /// Settled without an answer.
   Unanswered {
-    /// Why no answer came.
     reason: String,
-    /// Optional diagnostic data.
     #[serde(
       default,
       skip_serializing_if = "Option::is_none",
@@ -236,7 +180,6 @@ fn serialize_submission<S: Serializer>(
   request_id: Option<&str>,
   state: &SubmissionState,
 ) -> Result<S::Ok, S::Error> {
-  // `{ conversationId, requestId?, type, status, entry?, reason?, detail?, id }`, then a settled `answer`.
   let mut out = serializer.serialize_struct(name, 9)?;
   out.serialize_field("conversationId", &conversation_id)?;
   if let Some(request_id) = request_id {
@@ -288,7 +231,6 @@ impl Serialize for SubmissionCreate {
   }
 }
 
-/// Flat JSON shape of every submission union member.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SubmissionWire {
@@ -311,7 +253,6 @@ struct SubmissionWire {
 }
 
 impl SubmissionWire {
-  /// The union member these fields select, rejecting fields it forbids.
   fn state<E: serde::de::Error>(self) -> Result<SubmissionState, E> {
     let Self {
       submission_type,

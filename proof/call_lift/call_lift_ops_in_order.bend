@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_ops_in_order
-#
-# PROOF: no ops and one op compute; the append by induction on os1 (cll.ops_append): the first op of os1 applies first on both sides, then the induction hypothesis.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

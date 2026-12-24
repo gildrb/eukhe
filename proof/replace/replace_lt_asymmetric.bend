@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW replace_lt_asymmetric
-#
-# PROOF of LAW replace_lt_asymmetric: by induction on both ranks (rla.go):
-# the empty rank is below no rank; of two first numbers, the smaller one
-# decides both ways, and equal ones pass the question to the rest
-# (rla.lex).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW failover_exact
-
 import Base
 import ./base/walk.bend as Walk
 import ../../bend/retry.bend as R
@@ -7,9 +5,6 @@ import ../../laws/retry.bend as Retry
 import ../base/nat.bend as LNat
 import ../base/retry.bend as LRetry
 import ./base.bend as LA
-
-# (R3) The failover walk, exactly
-# -------------------------------
 
 def rx.after(+l: Nat, +n: Nat) -> {R.order(l, n) == Retry.rs.after(l, n) : List<&2, Nat>}:
   %Walk.fw.ints(Nat.sub(n, 1n+l), 1n+l) : {R.order(l, n) == List.append(&2, Nat, _, Retry.rs.ints(Nat.min(l, n), 0n)) : List<&2, Nat>}

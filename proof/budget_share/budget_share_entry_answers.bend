@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW budget_share_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (bse.reads), so the entry answers the model's start spelled (bse.reply).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

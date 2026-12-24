@@ -1,10 +1,7 @@
-# eukhe: the proof of LAW strict_keeps_every_tool
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
 
-# a count, with one more when b
 def pi.cnt(b: Bool, n: Nat) -> Nat:
   match b:
     case True{}:
@@ -29,7 +26,6 @@ def pi.cnt_add(b: Bool, +x: Nat, +y: Nat) -> {pi.cnt(b, Nat.add(x, y)) == Nat.ad
     case False{}:
       {==}
 
-# a take and its drop split every count
 def pi.count_split(+xs: List<&2, If.ToolPrio>, +n: Nat, +i: Nat) -> {Nat.add(If.count(List.take(&2, If.ToolPrio, xs, n), i), If.count(List.drop(&2, If.ToolPrio, xs, n), i)) == If.count(xs, i) : Nat}:
   match xs n:
     case Nil{} _:
@@ -74,13 +70,11 @@ def pms.add_assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat
     case 1n+p:
       Equal.cong(Nat, Nat, k => 1n+k, Nat.add(Nat.add(p, b), c), Nat.add(p, Nat.add(b, c)), pms.add_assoc(p, b, c))
 
-# (a + b) + c == b + (a + c)
 def pms.add_assoc_swap(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(b, Nat.add(a, c)) : Nat}:
   Equal.trans(Nat, Nat.add(Nat.add(a, b), c), Nat.add(Nat.add(b, a), c), Nat.add(b, Nat.add(a, c)),
     Equal.cong(Nat, Nat, k => Nat.add(k, c), Nat.add(a, b), Nat.add(b, a), pms.add_comm(a, b)),
     pms.add_assoc(b, a, c))
 
-# m + cnt(q, n) == cnt(q, m + n)
 def pms.add_cnt(q: Bool, m: Nat, -n: Nat) -> {Nat.add(m, pi.cnt(q, n)) == pi.cnt(q, Nat.add(m, n)) : Nat}:
   match q:
     case True{}:
@@ -88,20 +82,14 @@ def pms.add_cnt(q: Bool, m: Nat, -n: Nat) -> {Nat.add(m, pi.cnt(q, n)) == pi.cnt
     case False{}:
       {==}
 
-# a tool counted after s
 def pms.last_cnt(+q: Bool, +s: Nat) -> {Nat.add(s, pi.cnt(q, 0n)) == pi.cnt(q, s) : Nat}:
   Equal.trans(Nat, Nat.add(s, pi.cnt(q, 0n)), pi.cnt(q, Nat.add(s, 0n)), pi.cnt(q, s),
     pms.add_cnt(q, s, 0n),
     Equal.cong(Nat, Nat, k => pi.cnt(q, k), Nat.add(s, 0n), s, pms.add_zero_r(s)))
 
-# Counts
-# ------
-
-# tool h has id i
 def pms.w(+h: If.ToolPrio, +i: Nat) -> Bool:
   Nat.is_eq(If.ToolPrio.id(h), i)
 
-# the copies of id i in xs, counted head-first
 def pms.c(xs: List<&2, If.ToolPrio>, +i: Nat) -> Nat:
   match xs:
     case Nil{}:
@@ -119,7 +107,6 @@ def pms.c_count(xs: List<&2, If.ToolPrio>, +i: Nat) -> {pms.c(xs, i) == If.count
         Equal.cong(Nat, Nat, k => pi.cnt(b, k), pms.c(t, i), If.count(t, i), pms.c_count(t, i)),
         pi.count_cons(h, t, i))
 
-# the copies of id i among the leaves of t
 def pms.tc(t: If.TTree, +i: Nat) -> Nat:
   match t:
     case If.TTip{}:
@@ -129,7 +116,6 @@ def pms.tc(t: If.TTree, +i: Nat) -> Nat:
     case If.TNode{l, r}:
       Nat.add(pms.tc(l, i), pms.tc(r, i))
 
-# the copies of id i in the trees of the counter ds
 def pms.dc(ds: If.TDig, +i: Nat) -> Nat:
   match ds:
     case If.TEnd{}:
@@ -139,8 +125,6 @@ def pms.dc(ds: If.TDig, +i: Nat) -> Nat:
     case If.T1{d, rest}:
       Nat.add(pms.tc(d, i), pms.dc(rest, i))
 
-# tmerge.go(xt, yt, x, y, c) counts x <> xt and y <> yt together,
-# whatever the verdict c is
 def pms.c_mg(+xt: List<&2, If.ToolPrio>, +yt: List<&2, If.ToolPrio>, +x: If.ToolPrio, +y: If.ToolPrio, c: Bool, +i: Nat) -> {Nat.add(pms.c(x <> xt, i), pms.c(y <> yt, i)) == pms.c(If.tmerge.go(xt, yt, x, y, c), i) : Nat}:
   match xt yt c:
     case Nil{} Nil{} True{}:
@@ -168,7 +152,6 @@ def pms.c_mg(+xt: List<&2, If.ToolPrio>, +yt: List<&2, If.ToolPrio>, +x: If.Tool
       %pms.c_mg(x2 <> xt2, yt2, x, y2, Nat.is_le(If.ToolPrio.prio(y2), If.ToolPrio.prio(x)), i) : {Nat.add(pms.c(x <> x2 <> xt2, i), pms.c(y <> y2 <> yt2, i)) == pi.cnt(pms.w(y, i), _) : Nat}
       pms.add_cnt(pms.w(y, i), pms.c(x <> x2 <> xt2, i), pms.c(y2 <> yt2, i))
 
-# tmerge(a, b) counts a and b together
 def pms.c_merge(+a: List<&2, If.ToolPrio>, +b: List<&2, If.ToolPrio>, +i: Nat) -> {Nat.add(pms.c(a, i), pms.c(b, i)) == pms.c(If.tmerge(a, b), i) : Nat}:
   match a b:
     case Nil{} Nil{}:
@@ -180,7 +163,6 @@ def pms.c_merge(+a: List<&2, If.ToolPrio>, +b: List<&2, If.ToolPrio>, +i: Nat) -
     case +x <> +xt +y <> +yt:
       pms.c_mg(xt, yt, x, y, Nat.is_le(If.ToolPrio.prio(y), If.ToolPrio.prio(x)), i)
 
-# tsort(t) counts the leaves of t
 def pms.c_tsort(+t: If.TTree, +i: Nat) -> {pms.tc(t, i) == pms.c(If.tsort(t), i) : Nat}:
   match t:
     case If.TTip{}:
@@ -193,7 +175,6 @@ def pms.c_tsort(+t: If.TTree, +i: Nat) -> {pms.tc(t, i) == pms.c(If.tsort(t), i)
       %pms.c_tsort(r, i) : {Nat.add(pms.tc(l, i), pms.tc(r, i)) == Nat.add(pms.tc(l, i), _) : Nat}
       {==}
 
-# tpush(ds, t) adds the count of t to the counter
 def pms.c_push(+ds: If.TDig, +t: If.TTree, +i: Nat) -> {Nat.add(pms.tc(t, i), pms.dc(ds, i)) == pms.dc(If.tpush(ds, t), i) : Nat}:
   match ds:
     case If.TEnd{}:
@@ -206,7 +187,6 @@ def pms.c_push(+ds: If.TDig, +t: If.TTree, +i: Nat) -> {Nat.add(pms.tc(t, i), pm
         Nat.add(pms.tc(t, i), Nat.add(pms.tc(t2, i), pms.dc(rest, i))),
         pms.add_assoc_swap(pms.tc(t2, i), pms.tc(t, i), pms.dc(rest, i)))
 
-# tbuild(ts, ds) adds the count of ts to the counter
 def pms.c_build(+ts: List<&2, If.ToolPrio>, +ds: If.TDig, +i: Nat) -> {Nat.add(pms.c(ts, i), pms.dc(ds, i)) == pms.dc(If.tbuild(ts, ds), i) : Nat}:
   match ts:
     case Nil{}:
@@ -217,7 +197,6 @@ def pms.c_build(+ts: List<&2, If.ToolPrio>, +ds: If.TDig, +i: Nat) -> {Nat.add(p
       %Equal.sym(Nat, pi.cnt(pms.w(h, i), Nat.add(0n, pms.c(t, i))), Nat.add(pi.cnt(pms.w(h, i), 0n), pms.c(t, i)), pi.cnt_add(pms.w(h, i), 0n, pms.c(t, i))) : {Nat.add(_, pms.dc(ds, i)) == Nat.add(pms.c(t, i), Nat.add(pi.cnt(pms.w(h, i), 0n), pms.dc(ds, i))) : Nat}
       pms.add_assoc_swap(pi.cnt(pms.w(h, i), 0n), pms.c(t, i), pms.dc(ds, i))
 
-# tjoin(ds, acc) counts the counter and acc together
 def pms.c_join(+ds: If.TDig, +acc: If.TTree, +i: Nat) -> {Nat.add(pms.dc(ds, i), pms.tc(acc, i)) == pms.tc(If.tjoin(ds, acc), i) : Nat}:
   match ds:
     case If.TEnd{}:
@@ -228,7 +207,6 @@ def pms.c_join(+ds: If.TDig, +acc: If.TTree, +i: Nat) -> {Nat.add(pms.dc(ds, i),
       %pms.c_join(rest, If.TNode{d, acc}, i) : {Nat.add(pms.dc(If.T1{d, rest}, i), pms.tc(acc, i)) == _ : Nat}
       pms.add_assoc_swap(pms.tc(d, i), pms.dc(rest, i), pms.tc(acc, i))
 
-# rank(ts) counts ts
 def pms.c_rank(+ts: List<&2, If.ToolPrio>, +i: Nat) -> {pms.c(ts, i) == pms.c(If.rank(ts), i) : Nat}:
   +B = If.tbuild(ts, If.TEnd{})
   %pms.c_tsort(If.tjoin(B, If.TTip{}), i) : {pms.c(ts, i) == _ : Nat}
@@ -237,15 +215,11 @@ def pms.c_rank(+ts: List<&2, If.ToolPrio>, +i: Nat) -> {pms.c(ts, i) == pms.c(If
   %pms.c_build(ts, If.TEnd{}, i) : {pms.c(ts, i) == _ : Nat}
   Equal.sym(Nat, Nat.add(pms.c(ts, i), 0n), pms.c(ts, i), pms.add_zero_r(pms.c(ts, i)))
 
-# ranking keeps every count
 def pi.count_rank(+ts: List<&2, If.ToolPrio>, +i: Nat) -> {If.count(ts, i) == If.count(If.rank(ts), i) : Nat}:
   Equal.trans(Nat, If.count(ts, i), pms.c(ts, i), If.count(If.rank(ts), i),
     Equal.sym(Nat, pms.c(ts, i), If.count(ts, i), pms.c_count(ts, i)),
     Equal.trans(Nat, pms.c(ts, i), pms.c(If.rank(ts), i), If.count(If.rank(ts), i),
       pms.c_rank(ts, i), pms.c_count(If.rank(ts), i)))
-
-# Sortedness
-# ----------
 
 def pi.strict_keeps_every_tool(+cap: Nat, +ts: List<&2, If.ToolPrio>, +i: Nat) -> {Nat.add(If.count(Pair.fst(List<&2, If.ToolPrio>, List<&2, If.ToolPrio>, If.strict(cap, ts)), i), If.count(Pair.snd(List<&2, If.ToolPrio>, List<&2, If.ToolPrio>, If.strict(cap, ts)), i)) == If.count(ts, i) : Nat}:
   +R = If.rank(ts)

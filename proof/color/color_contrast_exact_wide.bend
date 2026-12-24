@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW color_contrast_exact_wide: the luminances are the
-# spec's (cx.lum); with a term past 40 the test takes the wide path; its
-# split at 2^16 compares the same naturals as the spec (cx.wide, from the
-# lemmas of ./color_contrast_exact_wide/nat.bend at the base 1 + 65535);
-# whichever luminance is lower, min and max pick the same darker and
-# lighter as the spec (cx.b, a case split on the comparison)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color
@@ -15,7 +8,6 @@ def cx.lum(c: Co.Rgb) -> {Co.lum(c) == Color.th.lum(c) : U32}:
     case Co.Rgb{r, g, b}:
       {==}
 
-# the wide path is d·n <= l·e on naturals
 def cx.wide(+d: Nat, +n: Nat, +l: Nat, +e: Nat) -> {Co.contrast.wide(d, n, l, e) == Nat.is_le(Nat.mul(d, n), Nat.mul(l, e)) : Bool}:
   LCw.cw.split_le(d, n, l, e, 65535n)
 

@@ -27,10 +27,8 @@ use super::execution::{AgentResolution, Phase};
 use super::invocation::{Invocation, InvocationBinding, InvocationMode};
 use super::{Inner, TaskScheduler};
 
-/// Longest delay `setTimeout` supports; longer sleeps wait in several steps.
 const MAX_TIMER_DELAY: f64 = 2_147_483_647.0;
 
-/// Runtime of one invocation, serving the phase handler its phase describes.
 pub(super) struct InvocationRuntime {
   inner: Arc<Inner>,
   invocation: Arc<Invocation>,
@@ -46,9 +44,6 @@ impl InvocationRuntime {
     }
   }
 
-  /// Resolved at most once per phase handler, at first use, with the
-  /// invocation's context; fixed for the phase. The resolution runs eagerly,
-  /// so a caller that stops waiting leaves it to the next caller.
   fn agent_resolution(&self) -> AgentResolution {
     let resolve = Arc::clone(&self.inner.agent);
     let conversation_id = self.invocation.conversation_id;
@@ -61,9 +56,6 @@ impl InvocationRuntime {
     })
   }
 
-  /// Run a committed-state read unless the invocation has ended. `read`
-  /// runs now, so a read that queues on the Session line queues at call
-  /// time.
   fn read<T: Send + 'static>(
     &self,
     read: impl FnOnce() -> BoxFuture<'static, SessionResult<T>>,
@@ -74,7 +66,6 @@ impl InvocationRuntime {
     }
   }
 
-  /// Commit after rereading the task on the line and gating the invocation.
   fn gated<T, F, Fut>(&self, change: F, cx: &Context) -> BoxFuture<'static, SessionResult<T>>
   where
     T: Send + 'static,
@@ -394,8 +385,6 @@ impl TaskRuntimeBackend for InvocationRuntime {
     Ok(())
   }
 
-  /// Wait until the Harness clock reaches `until`, rechecking it after every
-  /// timer.
   fn sleep(&self, until: f64, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     if let Err(error) = self.invocation.check() {
       return futures::future::ready(Err(error)).boxed();
@@ -481,12 +470,10 @@ impl DocumentObserver for InvocationRuntime {
   }
 }
 
-/// Own memo entry only.
 fn memo_of(record: Option<&AnyTaskRecord>, name: &str) -> Option<JsonValue> {
   record?.memos.as_ref()?.get(name).cloned()
 }
 
-/// The TS status string of a live state.
 pub(super) fn status_name(status: TaskStatus) -> &'static str {
   match status {
     TaskStatus::Pending => "pending",
@@ -497,9 +484,6 @@ pub(super) fn status_name(status: TaskStatus) -> &'static str {
   }
 }
 
-/// One timer of at most [`MAX_TIMER_DELAY`] milliseconds; rejects with the
-/// signal's reason when it aborts first. Like `setTimeout`, delays below one
-/// millisecond wait one.
 async fn delay(ms: f64, signal: &AbortSignal) -> SessionResult<()> {
   let ms = if ms >= 1.0 { ms } else { 1.0 };
   tokio::select! {
@@ -508,7 +492,6 @@ async fn delay(ms: f64, signal: &AbortSignal) -> SessionResult<()> {
   }
 }
 
-/// Await a spawned resolution, resuming its panic.
 async fn joined<T>(handle: tokio::task::JoinHandle<SessionResult<T>>) -> SessionResult<T> {
   match handle.await {
     Ok(result) => result,

@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of area irreversible share: Bools and Nats,
-# lists, what finding a key answers, what recording does to the ledger,
-# and the entry: a request read back, the reply spelled
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../bend/ffi_irreversible.bend as FIr
@@ -13,9 +9,6 @@ import ../base/staging.bend as LStg
 import ../base/wire.bend as LWire
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../wire/wire_bool_not_err.bend as PWireBoolNotErr
-
-# Bools and Nats
-# --------------
 
 def irb.or_assoc(a: Bool, b: Bool, c: Bool) -> {Bool.or(a, Bool.or(b, c)) == Bool.or(Bool.or(a, b), c) : Bool}:
   match a:
@@ -97,13 +90,9 @@ def irb.add_zero(a: Nat) -> {Nat.add(a, 0n) == a : Nat}:
       %irb.add_zero(p) : {1n+Nat.add(p, 0n) == 1n+_ : Nat}
       {==}
 
-# a + 1 is 1 + a
 def irb.add_one(+a: Nat) -> {Nat.add(a, 1n) == 1n+a : Nat}:
   %irb.add_zero(a) : {Nat.add(a, 1n) == 1n+_ : Nat}
   irb.add_succ(a, 0n)
-
-# Lists
-# -----
 
 def irb.app_nil(-A: Data, xs: List<&2, A>) -> {List.append(&2, A, xs, Nil{}) == xs : List<&2, A>}:
   match xs:
@@ -129,10 +118,6 @@ def irb.len_last(es: List<&2, Ir.Entry>, -x: Ir.Entry) -> {List.length(&2, Ir.En
       %irb.len_last(t, x) : {1n+List.length(&2, Ir.Entry, List.append(&2, Ir.Entry, t, [x])) == 1n+_ : Nat}
       {==}
 
-# Finding a key
-# -------------
-
-# a ledger that lacks k: finding k answers None
 def irb.fresh(es: List<&2, Ir.Entry>, +k: Nat, +at: Nat, +h: {Irreversible.ir_has(es, k) == False{} : Bool}) -> {Ir.find(es, k, at) == None{} : Maybe<&2, Nat>}:
   match es:
     case Nil{}:
@@ -145,8 +130,6 @@ def irb.fresh(es: List<&2, Ir.Entry>, +k: Nat, +at: Nat, +h: {Irreversible.ir_ha
           %Equal.sym(Bool, Nat.is_eq(j, k), False{}, hj) : {Ir.find.go(Ir.Entry{j, r} <> rest, k, at, _) == None{} : Maybe<&2, Nat>}
           irb.fresh(rest, k, 1n+at, hr)
 
-# a ledger whose first entry with key k comes after pre: finding k
-# answers its id, counting from at
 def irb.known(pre: List<&2, Ir.Entry>, +k: Nat, +q: Nat, +post: List<&2, Ir.Entry>, +at: Nat, +h: {Irreversible.ir_has(pre, k) == False{} : Bool}) -> {Ir.find(List.append(&2, Ir.Entry, pre, Ir.Entry{k, q} <> post), k, at) == Some{Nat.add(List.length(&2, Ir.Entry, pre), 1n+at)} : Maybe<&2, Nat>}:
   match pre:
     case Nil{}:
@@ -162,8 +145,6 @@ def irb.known(pre: List<&2, Ir.Entry>, +k: Nat, +q: Nat, +post: List<&2, Ir.Entr
           %irb.add_succ(n, 1n+at) : {Ir.find(List.append(&2, Ir.Entry, rest, Ir.Entry{k, q} <> post), k, 1n+at) == Some{_} : Maybe<&2, Nat>}
           irb.known(rest, k, q, post, 1n+at, hr)
 
-# a ledger that holds k: finding k answers some id (b: whether the first
-# entry has key k)
 def irb.found(es: List<&2, Ir.Entry>, +k: Nat, +at: Nat, b: Bool, eb: {Ir.key.at(es, k) == b : Bool}, h: {Irreversible.ir_has(es, k) == True{} : Bool}) -> Sigma<&1, &1, Nat, n => {Ir.find.go(es, k, at, b) == Some{n} : Maybe<&2, Nat>}>:
   match es:
     case Nil{}:
@@ -178,15 +159,10 @@ def irb.found(es: List<&2, Ir.Entry>, +k: Nat, +at: Nat, b: Bool, eb: {Ir.key.at
               +hr = Equal.trans(Bool, Irreversible.ir_has(rest, k), Bool.or(Nat.is_eq(j, k), Irreversible.ir_has(rest, k)), True{}, Equal.cong(Bool, Bool, z => Bool.or(z, Irreversible.ir_has(rest, k)), False{}, Nat.is_eq(j, k), Equal.sym(Bool, Nat.is_eq(j, k), False{}, eb)), h)
               irb.found(rest, k, 1n+at, Ir.key.at(rest, k), {==}, hr)
 
-# Recording
-# ---------
-
-# a new key: recording answers the next id
 def irb.rec_new(+es: List<&2, Ir.Entry>, +k: Nat, h: {Irreversible.ir_has(es, k) == False{} : Bool}) -> {Ir.record(es, k) == Ir.New{1n+List.length(&2, Ir.Entry, es)} : Ir.Recorded}:
   %Equal.sym(Maybe<&2, Nat>, Ir.find(es, k, 0n), None{}, irb.fresh(es, k, 0n, h)) : {Ir.record.of(_, es) == Ir.New{1n+List.length(&2, Ir.Entry, es)} : Ir.Recorded}
   {==}
 
-# a new key: the ledger gets it last
 def irb.keep_new(+es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, h: {Irreversible.ir_has(es, k) == False{} : Bool}) -> {Ir.keep(es, k, r) == List.append(&2, Ir.Entry, es, [Ir.Entry{k, r}]) : List<&2, Ir.Entry>}:
   %Equal.sym(Maybe<&2, Nat>, Ir.find(es, k, 0n), None{}, irb.fresh(es, k, 0n, h)) : {Ir.keep.of(_, es, k, r) == List.append(&2, Ir.Entry, es, [Ir.Entry{k, r}]) : List<&2, Ir.Entry>}
   {==}
@@ -197,7 +173,6 @@ def irb.keep_known.of(+es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, s: Sigma<&1, &1
       %Equal.sym(Maybe<&2, Nat>, Ir.find(es, k, 0n), Some{n}, e) : {Ir.keep.of(_, es, k, r) == es : List<&2, Ir.Entry>}
       {==}
 
-# a known key: the ledger stays
 def irb.keep_known(+es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, h: {Irreversible.ir_has(es, k) == True{} : Bool}) -> {Ir.keep(es, k, r) == es : List<&2, Ir.Entry>}:
   irb.keep_known.of(es, k, r, irb.found(es, k, 0n, Ir.key.at(es, k), {==}, h))
 
@@ -206,11 +181,9 @@ def irb.rec_known.of(+es: List<&2, Ir.Entry>, +k: Nat, s: Sigma<&1, &1, Nat, n =
     case (+n, e):
       (n, Equal.cong(Maybe<&2, Nat>, Ir.Recorded, z => Ir.record.of(z, es), Ir.find(es, k, 0n), Some{n}, e))
 
-# a known key: recording answers some known id
 def irb.rec_known(+es: List<&2, Ir.Entry>, +k: Nat, h: {Irreversible.ir_has(es, k) == True{} : Bool}) -> Sigma<&1, &1, Nat, n => {Ir.record(es, k) == Ir.Known{n} : Ir.Recorded}>:
   irb.rec_known.of(es, k, irb.found(es, k, 0n, Ir.key.at(es, k), {==}, h))
 
-# a key k is among xs then ys exactly when it is among xs or among ys
 def irb.has_app(xs: List<&2, Ir.Entry>, +ys: List<&2, Ir.Entry>, +k: Nat) -> {Irreversible.ir_has(List.append(&2, Ir.Entry, xs, ys), k) == Bool.or(Irreversible.ir_has(xs, k), Irreversible.ir_has(ys, k)) : Bool}:
   match xs:
     case Nil{}:
@@ -235,10 +208,6 @@ def irb.and_r(+a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b ==
     case False{}:
       LStg.stg.absurdF({b == True{} : Bool}, h)
 
-# The entry
-# ---------
-
-# the ledger Rust writes reads back as the ledger
 def irb.ledger_rt(es: List<&2, Ir.Entry>) -> {FIr.entries.of(Irreversible.sp_ir_ledger(es)) == Some{es} : Maybe<&2, List<&2, Ir.Entry>>}:
   match es:
     case Nil{}:
@@ -264,7 +233,6 @@ def irb.ledger_cons(+k: Nat, +r: Nat, +more: List<&2, Nat>, m: Maybe<&2, List<&2
       %hm : {k <> r <> more == k <> r <> _ : List<&2, Nat>}
       {==}
 
-# a list that reads as a ledger is the ledger's spelling
 def irb.ledger_exact(xs: List<&2, Nat>) -> irb.LedgerOk(xs, FIr.entries.of(xs)):
   match xs:
     case Nil{}:
@@ -276,7 +244,6 @@ def irb.ledger_exact(xs: List<&2, Nat>) -> irb.LedgerOk(xs, FIr.entries.of(xs)):
         case +r <> +more:
           irb.ledger_cons(k, r, more, FIr.entries.of(more), irb.ledger_exact(more))
 
-# the request Rust writes reads back, the rest untouched
 def irb.rt(q: FIr.Req, +rest: String, +fits: {Irreversible.ir_req_fits(q) == True{} : Bool}) -> {FIr.get_req(Irreversible.sp_ir_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FIr.Req>}:
   match q:
     case FIr.QClasses{+cs}:
@@ -306,7 +273,6 @@ def irb.recorded(a: Ir.Recorded) -> {FIr.put_recorded(a, "") == Irreversible.sp_
     case Ir.Known{n}:
       {==}
 
-# the entry's reply is the laws' spelling of the model's answer
 def irb.reply(q: FIr.Req) -> {FIr.answer(q) == Irreversible.sp_ir_reply(q) : String}:
   match q:
     case FIr.QClasses{cs}:
@@ -328,7 +294,6 @@ def irb.recorded_not_err(a: Ir.Recorded) -> {LawsBase.wire_opens_err(FIr.put_rec
     case Ir.Known{n}:
       Wire.wire_nat_not_err(1n, Wr.put_nat(n, ""))
 
-# no answer of the model opens with the error mark
 def irb.answer_ok(q: FIr.Req) -> {LawsBase.wire_opens_err(FIr.answer(q)) == False{} : Bool}:
   match q:
     case FIr.QClasses{cs}:

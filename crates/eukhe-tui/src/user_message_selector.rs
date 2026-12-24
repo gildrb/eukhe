@@ -4,41 +4,33 @@ use crate::menu_panel::{hint_row, key_hint, menu_row, no_match_row, scroll_row};
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
-/// One forkable user message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserMessageItem {
   pub id: String,
   pub text: String,
 }
 
-/// What a key press did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserMessageSelectorAction {
-  /// Enter on a message: fork from its entry id.
   Select(String),
-  /// Escape: close.
   Cancel,
   None,
 }
 
 const MAX_VISIBLE: usize = 10;
 
-/// The `/fork` selector state.
 pub struct UserMessageSelector {
   messages: Vec<UserMessageItem>,
   selected: usize,
 }
 
 impl UserMessageSelector {
-  /// Build over the `get_user_messages_for_forking` response; the latest
-  /// message is preselected (TS `initialSelectedId` fallback).
   #[must_use]
   pub fn new(messages: Vec<UserMessageItem>) -> Self {
     let selected = messages.len().saturating_sub(1);
     UserMessageSelector { messages, selected }
   }
 
-  /// True when there is nothing to fork from.
   #[must_use]
   pub fn is_empty(&self) -> bool {
     self.messages.is_empty()
@@ -61,12 +53,8 @@ impl UserMessageSelector {
     }
   }
 
-  /// The full pane: the title and description rows, then the shared menu
-  /// list (one row per message, the scroll indicator, the key hint).
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-    // TS mounts the title and description with a one-space margin
-    // (`new Text(..., 1, 0)`): the indent sits outside any escape.
     let mut lines: Vec<Line> = vec![
       Vec::new(),
       vec![Span::raw(" Fork from Message")],
@@ -113,9 +101,6 @@ impl UserMessageSelector {
   }
 }
 
-/// The selector's key hint: the shared hint-row grammar, this surface's
-/// vocabulary (an unbound action is omitted, never advertised with a
-/// default key).
 fn hint(kb: &KeybindingsManager) -> String {
   [
     key_hint(kb, &["tui.select.up", "tui.select.down"], "navigate"),
@@ -160,7 +145,6 @@ mod tests {
       selector.handle_key(&kb(), "escape"),
       UserMessageSelectorAction::Cancel
     );
-    // The latest message is preselected; Enter forks from it.
     assert_eq!(
       selector.handle_key(&kb(), "enter"),
       UserMessageSelectorAction::Select("entry-11".to_string())
@@ -184,10 +168,6 @@ mod tests {
     );
   }
 
-  /// The selector renders through the shared menu grammar: the `>`
-  /// marker on the selected row, the `(n/m)` scroll row once the window
-  /// cannot hold every message, the hint row -- and no per-row metadata
-  /// lines.
   #[test]
   fn the_pane_renders_through_the_shared_menu_grammar() {
     let selector = UserMessageSelector::new(messages());
@@ -207,10 +187,6 @@ mod tests {
       .any(|row| row.contains("up/down navigate - Enter select - Esc close")));
   }
 
-  /// The hint never advertises an unbound action: with the cancel
-  /// binding disabled (an empty user binding), the rendered hint drops
-  /// the close segment instead of showing an `Esc close` key the
-  /// selector does not handle.
   #[test]
   fn the_hint_omits_unbound_actions() {
     let mut bindings = crate::keybindings::KeybindingsConfig::new();

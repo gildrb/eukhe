@@ -6,70 +6,48 @@ use eukhe_types::slash_commands::Subcommand;
 
 use crate::autocomplete::{CompletionItem, SlashCommandEntry};
 
-/// The longest line the menu and the keys ask the model about: a longer
-/// line is argument text (no menu, Enter submits it as typed). A submitted
-/// line is resolved up to the wire's [`STR_MAX`].
 pub const KEY_LINE_MAX: usize = 4096;
 
-/// One declared path: a command, a subcommand, or an argument value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathRow {
   pub path: Vec<String>,
   pub aliases: Vec<String>,
   pub description: Option<String>,
-  /// The text that follows the path (the menu's trailing hint and the
-  /// editor's ghost hint).
   pub usage: Option<String>,
   pub source_tag: Option<String>,
-  /// Enter on the bare path runs it (a default, or no child).
   run: bool,
-  /// A word that names no child starts the path's argument text.
   free: bool,
-  /// The path expects text after it (a completion leaves a space).
   arg: bool,
 }
 
 impl PathRow {
-  /// The last name of the path.
   #[must_use]
   pub fn name(&self) -> &str {
     self.path.last().map_or("", String::as_str)
   }
 }
 
-/// What a submitted line does (`bend/command.bend` `resolve`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolution {
-  /// Run the path with its argument text (as typed, untrimmed).
   Runs { path: Vec<String>, args: String },
-  /// A bare path with no default: its menu opens instead.
   Opens { path: Vec<String> },
-  /// A word below `path` that names none of its children: nothing runs.
   Unknown { path: Vec<String>, word: String },
-  /// The first word names no command of the table.
   NoCommand,
 }
 
-/// The menu of a typed line (`bend/command.bend` `menu`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathMenu {
-  /// The first word: the command names (ranked fuzzily by the provider).
   Names,
-  /// The children of `path` the last word starts, by table place.
   Kids { path: Vec<String>, rows: Vec<usize> },
-  /// No menu.
   Shut,
 }
 
-/// A key the model decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathKey {
   Tab,
   Enter,
 }
 
-/// A key's answer: the new line, whether its menu opens, whether it is
-/// submitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyOutcome {
   pub line: String,
@@ -77,7 +55,6 @@ pub struct KeyOutcome {
   pub submit: bool,
 }
 
-/// The table of every declared path, in menu order.
 #[derive(Debug, Clone, Default)]
 pub struct CommandTable {
   rows: Vec<PathRow>,
@@ -85,8 +62,6 @@ pub struct CommandTable {
 }
 
 impl CommandTable {
-  /// The table of `commands` (each with its subcommands) and the
-  /// argument lists keyed by path (`"tier"`, `"workflows size"`).
   #[must_use]
   pub fn build<'a>(
     commands: impl IntoIterator<Item = &'a SlashCommandEntry, IntoIter: Clone>,
@@ -151,8 +126,6 @@ impl CommandTable {
     self.push_values(&path, values, text_follows);
   }
 
-  /// The argument values below `path`: leaves; text follows them when
-  /// the command takes text.
   fn push_values(&mut self, path: &[String], values: &[CompletionItem], text_follows: bool) {
     for value in values {
       let mut full = path.to_vec();
@@ -175,13 +148,11 @@ impl CommandTable {
     self.rows.get(place)
   }
 
-  /// The place of a declared path.
   #[must_use]
   pub fn place(&self, path: &[String]) -> Option<usize> {
     self.places.get(path).copied()
   }
 
-  /// The children of `path`, in table order.
   pub fn children<'a>(&'a self, path: &'a [String]) -> impl Iterator<Item = &'a PathRow> {
     self
       .rows
@@ -204,8 +175,6 @@ impl CommandTable {
     }
   }
 
-  /// What the submitted `line` does; a line past the wire's longest
-  /// string names no command (it goes to the model as a prompt).
   #[must_use]
   pub fn resolve(&self, line: &str) -> Resolution {
     if line.chars().count() > STR_MAX {
@@ -229,13 +198,11 @@ impl CommandTable {
           path: read_path(r)?,
           word: r.str()?.to_string(),
         }),
-        // `tag_of` answered at most 3.
         3..=u32::MAX => Ok(Resolution::NoCommand),
       },
     )
   }
 
-  /// The menu of the typed `line` (the text up to the cursor).
   #[must_use]
   pub fn menu(&self, line: &str) -> PathMenu {
     if line.chars().count() > KEY_LINE_MAX {
@@ -263,14 +230,11 @@ impl CommandTable {
             .collect::<Result<Vec<_>, _>>()?;
           Ok(PathMenu::Kids { path, rows })
         }
-        // `tag_of` answered at most 2.
         2..=u32::MAX => Ok(PathMenu::Shut),
       },
     )
   }
 
-  /// What `key` does to the typed `line` with the selected row at
-  /// `place` (none when no menu row is selected).
   #[must_use]
   pub fn key(&self, line: &str, place: Option<usize>, key: PathKey) -> KeyOutcome {
     if line.chars().count() > KEY_LINE_MAX {
@@ -344,8 +308,6 @@ mod tests {
     names.iter().map(ToString::to_string).collect()
   }
 
-  /// The laws hold for a well-formed table: every name the registry
-  /// sends is lowercase, has no space and is not empty.
   #[test]
   fn the_registry_table_is_well_formed() {
     let table = table();
@@ -360,8 +322,6 @@ mod tests {
     }
   }
 
-  /// The user's bug: `/memory model` ran `/memory` with `model` as its
-  /// text; it runs the subcommand, and an unknown word runs nothing.
   #[test]
   fn a_subcommand_runs_itself_never_its_parent() {
     let table = table();
@@ -400,8 +360,6 @@ mod tests {
     );
   }
 
-  /// Rust-encoded tables and lines read back on the Bend side: the menu
-  /// below `memory` lists exactly its children, by place.
   #[test]
   fn the_menu_lists_the_children_by_place() {
     let table = table();

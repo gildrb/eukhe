@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW job_output_bounded
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 
-# a kept count under the cap stays under it after any output
 def pj.bound(k: Nat, c: Nat, +n: Nat, h: {Nat.is_le(k, c) == True{} : Bool}) -> {Nat.is_le(Nat.add(k, Nat.min(n, Nat.sub(c, k))), c) == True{} : Bool}:
   match k c:
     case 0n 0n:
@@ -18,7 +15,6 @@ def pj.bound(k: Nat, c: Nat, +n: Nat, h: {Nat.is_le(k, c) == True{} : Bool}) -> 
     case 1n+kp 1n+cp:
       pj.bound(kp, cp, n, h)
 
-# one step keeps the kept bytes under the cap
 def pj.step_bd(+c: Nat, j: Jb.J, e: Jb.JEv, h: {Nat.is_le(Jb.J.kept(j), c) == True{} : Bool}) -> {Nat.is_le(Jb.J.kept(Jb.step(Some{c}, j, e)), c) == True{} : Bool}:
   match j:
     case Jb.Live{+k, d}:
@@ -41,13 +37,8 @@ def pj.bounded(es: List<&2, Jb.JEv>, +c: Nat, +j: Jb.J, h: {Nat.is_le(Jb.J.kept(
     case +e <> rest:
       pj.bounded(rest, c, Jb.step(Some{c}, j, e), pj.step_bd(c, j, e, h))
 
-# The laws
-# --------
-
 def pj.job_output_bounded(+c: Nat, es: List<&2, Jb.JEv>) -> {Nat.is_le(Jb.J.kept(Jb.run(Some{c}, es)), c) == True{} : Bool}:
   pj.bounded(es, c, Jb.Live{0n, 0n}, LNat.zero_le(c))
-
-# (S2) Jobs and limits
 
 def Job.job_output_bounded(c, es):
   pj.job_output_bounded(c, es)

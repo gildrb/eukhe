@@ -8,25 +8,14 @@ use super::registry::{read_children, tx_children, tx_put_row, ChildRow};
 use super::requests::{abort_tasks, commit, delete_child_row, entry, now_ms};
 use super::wire::RlmSubagentEntry;
 
-/// What `delete_inactive_child` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteChildOutcome {
-  /// The child was torn down; its row is a tombstone.
   Deleted(Box<RlmSubagentEntry>),
-  /// The child's task has not settled: nothing was deleted.
   Running,
-  /// No live child matches.
   NotFound,
 }
 
-/// Delete the settled child `target` selects (the daemon's
-/// `delete_rlm_subagent`, TS `deleteInactiveRlmSubagent`): a child whose
-/// task is still running is refused, never aborted.
-///
 /// # Errors
-///
-/// An ambiguous selector, a document read failure, or a failed teardown
-/// (the child stays selectable so the caller can retry).
 pub async fn delete_inactive_child(
   harness: &Harness,
   host: &dyn RlmSubagentHost,
@@ -44,15 +33,7 @@ pub async fn delete_inactive_child(
   Ok(DeleteChildOutcome::Deleted(Box::new(result.subagent)))
 }
 
-/// An abort of `conversation_id`'s turn reaches its subtree in the agent
-/// tree (the daemon's `abort` runs it after aborting the run): every child
-/// task still spawning or running aborts, which cancels the child's run,
-/// and through the child's own abort, its subtree. Main's root (its
-/// worker) is above main's turn and keeps running.
-///
 /// # Errors
-///
-/// A document read failure or a failed task abort.
 pub async fn cancel_tree(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -68,19 +49,11 @@ pub async fn cancel_tree(
   Ok(())
 }
 
-/// One live (not deleted) child as a host command sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RlmChildRecord {
-  /// The roster row (no live host overlay).
   pub entry: RlmSubagentEntry,
-  /// The raw run status (TS `RlmChildRunStatus`, the `get_rlm_children`
-  /// snapshot's): `queued` | `running` | `done` | `error` | `cancelled`,
-  /// where the roster row's status reads `completed` for `done`.
   pub run_status: &'static str,
-  /// The child's resolved `provider/id` model, once spawned.
   pub model: Option<String>,
-  /// The child task ended: its run settled and any owed report was
-  /// submitted.
   pub settled: bool,
 }
 
@@ -95,11 +68,7 @@ impl RlmChildRecord {
   }
 }
 
-/// The live children of `conversation_id`, in spawn order.
-///
 /// # Errors
-///
-/// Document read failures.
 pub async fn list_children(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -115,11 +84,7 @@ pub async fn list_children(
   )
 }
 
-/// The live child `target` selects: `None` when none matches, `Err` when
-/// the selector is ambiguous or the document read fails.
-///
 /// # Errors
-///
 pub async fn find_child(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -131,15 +96,7 @@ pub async fn find_child(
   Ok(row.map(|row| RlmChildRecord::of(row, now_ms())))
 }
 
-/// Cancel the in-flight run of the child `target` selects: abort its
-/// `eukhe.rlm.child` task (the abort cancels the child at the host and marks
-/// the row cancelled) and wait for the task to end. Answers the row after
-/// the cancel, or `None` when no unsettled child matches (an unknown or
-/// already settled child is not an error).
-///
 /// # Errors
-///
-/// An ambiguous selector, a document read failure, or a failed abort.
 pub async fn cancel_child(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -156,16 +113,7 @@ pub async fn cancel_child(
   Ok(Some(entry(row, None, now_ms())))
 }
 
-/// Record that the child named by any of `sender_ids` (its live id, durable
-/// session id, or RLM child id) sent an agent message to this parent: its
-/// unsettled task owes no no-reply notice (TS `_parentReplyCount`). The
-/// flag commits on the child's row, so a parent restart between the reply
-/// and the child's settle keeps it. Answers whether an unsettled row took
-/// the mark (a settled, deleted, or unknown sender is no child to mark).
-///
 /// # Errors
-///
-/// The conversation is gone or the commit fails.
 pub async fn mark_child_replied(
   harness: &Harness,
   conversation_id: ConversationId,

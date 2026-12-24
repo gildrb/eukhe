@@ -18,29 +18,20 @@ use serde_json::{json, Value};
 use super::durable_host::wire_messages::{entry_data, entry_wire_message};
 use super::{lock_core, CommandResult, HostedSession, SessionCore, Worker};
 
-/// How long one delivery waits on the supervisor.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One reply an agent owes the session a user's `@name` message came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwedReply {
-  /// The durable id: the receiving row's dedupe key.
   pub(crate) id: String,
-  /// The live session the user sent the message from.
   pub(crate) reply_to: String,
 }
 
-/// Whether `entry` is an owed-reply bookkeeping row.
 fn is_owed_row(entry: &EntryRecord) -> bool {
   entry.kind == CUSTOM_ENTRY.kind()
     && entry_data::<CustomEntryData>(entry)
       .is_some_and(|data| data.custom_type == AGENT_REPLY_OWED_CUSTOM_TYPE)
 }
 
-/// The latest owed reply among `messages` (the shown conversation's wire
-/// messages) and, once the run its input started has one, its final
-/// answer: the last assistant message that stopped with text before the
-/// next input (a user message or a delivered agent message) after its own.
 pub(crate) fn latest_owed_reply(messages: &[Value]) -> Option<(OwedReply, Option<String>)> {
   let (index, owed) = messages
     .iter()
@@ -86,9 +77,6 @@ pub(crate) fn latest_owed_reply(messages: &[Value]) -> Option<(OwedReply, Option
   Some((owed, answer))
 }
 
-/// The worker's owed-reply delivery: the supervisor socket and the owed
-/// ids this process already delivered (a restarted process re-sends its
-/// latest once; the receiving row dedupes it).
 pub(crate) struct AgentReplies {
   supervisor_socket: PathBuf,
   delivered: Mutex<HashSet<String>>,
@@ -102,17 +90,12 @@ impl AgentReplies {
     }
   }
 
-  /// Deliver the latest owed reply of `core`'s shown conversation when
-  /// its answer is in and this process has not delivered it yet. A
-  /// delivery failure is logged; the next run end retries it.
   pub(crate) async fn deliver_latest(&self, core: &Mutex<SessionCore>) {
     let (owed, answer, from) = {
       let core = lock_core(core);
       let Some(view) = core.view.as_ref() else {
         return;
       };
-      // Only the tail from the latest owed row converts to wire
-      // messages; a session that owes nothing converts none.
       let entries = &view.translator.mirror().entries;
       let Some(start) = entries.iter().map(Arc::as_ref).rposition(is_owed_row) else {
         return;
@@ -170,13 +153,7 @@ impl AgentReplies {
 }
 
 impl Worker {
-  /// Commit the owed-reply row for a prompt the user sent from
-  /// `reply_to` as an `@name` message: hidden bookkeeping, no model
-  /// text, written right before the input it stands beside.
-  ///
   /// # Errors
-  ///
-  /// The row write fails.
   pub(crate) async fn write_owed_reply(
     &self,
     hosted: &HostedSession,
@@ -203,18 +180,12 @@ impl Worker {
     Ok(())
   }
 
-  /// Deliver this session's latest owed reply in the background (a run
-  /// ended, or the session just opened with a run already answered).
   pub(crate) fn deliver_owed_reply(&self) {
     let replies = Arc::clone(&self.agent_replies);
     let core = Arc::clone(&self.core);
     tokio::spawn(async move { replies.deliver_latest(&core).await });
   }
 
-  /// `agent_reply`: commit an agent's answer to this session's user as
-  /// the `agent_reply` row, once per `replyId` (a redelivery answers the
-  /// first row). A write never starts a turn: the row lands at once
-  /// when idle, else at the running turn's next boundary.
   pub(crate) async fn handle_agent_reply(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let field = |key: &str| payload.get(key).and_then(Value::as_str);
@@ -261,9 +232,6 @@ mod tests {
                 "content": [{ "type": "text", "text": text }] })
   }
 
-  /// The latest owed reply's answer is the last stopped assistant text of
-  /// the run its input started: tool-use turns are not answers, and the
-  /// next input closes the window.
   #[test]
   fn the_answer_is_the_last_stop_text_before_the_next_input() {
     let reply = |id: &str| OwedReply {

@@ -12,8 +12,6 @@ use crate::types::{
   StoredDocument,
 };
 
-/// Exact logical address identity (TS `addressKey`): kind, scope, and
-/// singleton (`None`) or family member key.
 pub(crate) fn record_address(record: &impl DocumentIdentity) -> DocumentAddress {
   DocumentAddress {
     kind: record.kind().to_owned(),
@@ -22,8 +20,6 @@ pub(crate) fn record_address(record: &impl DocumentIdentity) -> DocumentAddress 
   }
 }
 
-/// An untouched fork copies the stored base; an acquired one first migrates
-/// it. Both require the same conversation document and lifetime policy.
 pub(crate) fn checked_copy_source(
   id: DocumentId,
   stored: Option<StoredDocument>,
@@ -43,8 +39,6 @@ pub(crate) fn checked_copy_source(
   Ok(stored)
 }
 
-/// Durable storage for the crate's tests: a JSONL directory that survives a
-/// simulated restart.
 #[cfg(test)]
 pub(crate) mod test_support {
   use std::path::{Path, PathBuf};
@@ -55,15 +49,12 @@ pub(crate) mod test_support {
   use super::jsonl::{open_native_jsonl_storage, JsonlStorageOptions};
   use crate::types::Storage;
 
-  /// A fresh directory (removed when the guard drops) and the storage
-  /// directory inside it.
   pub(crate) fn store_path() -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().expect("create a temp dir");
     let path = directory.path().join("session");
     (directory, path)
   }
 
-  /// Open, or reopen after a close, the JSONL storage at `path`.
   pub(crate) async fn jsonl(path: &Path) -> Arc<dyn Storage> {
     let path = path.to_str().expect("a UTF-8 temp path");
     Arc::new(

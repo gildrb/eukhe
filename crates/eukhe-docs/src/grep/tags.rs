@@ -3,18 +3,13 @@ use eukhe_bend::Entry;
 
 use super::engine::FileRead;
 
-/// What grep does with the tag of a file it shows (`Fate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Fate {
-  /// Record the searched text: the tag names it.
   Tagged,
-  /// No tag: searched in part.
   OverLimit,
-  /// No tag: the text is not UTF-8.
   NotUtf8,
 }
 
-/// The choice for each of `scans`, in order.
 pub(super) fn fates<'a>(scans: impl ExactSizeIterator<Item = (&'a [u8], FileRead)>) -> Vec<Fate> {
   let count = scans.len();
   let mut writer = Writer::new();

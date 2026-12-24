@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW selection_ffi_unknown_wrap
-
 import Base
 import ../../bend/selection.bend as M
 import ../../bend/ffi_selection.bend as F
@@ -9,11 +7,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../base/wire.bend as LWire
 import ../wire/wire_nat_too_long.bend as PWireNatTooLong
-
-# The release tag reads back; the row count either reads back or is too
-# long (malformed at once); the first row's wrap tag either reads back as
-# no wrap or is too long; a bad first row makes the row list bad, however
-# many rows it promised.
 
 def suw.wrap(b: Bool, +n: Nat, +rest: String, eb: {LawsBase.wire_fits(3n+n) == b : Bool}) -> {F.get_row(Wr.put_nat(3n+n, rest)) == Wr.Bad{} : Wr.Dec<M.Row>}:
   match b:

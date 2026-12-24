@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW auto_entry_first_check
-# PROOF: the spelled request is the one auto_entry answers; with no prior,
-# judge starts the count.
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr

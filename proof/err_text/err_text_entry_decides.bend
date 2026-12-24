@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW err_text_entry_decides
-#
-# PROOF: the spelled request reads back whole, nothing left
-# (LA.etb.req); the answer is the spelled spec answer (LA.etb.reply).
-
 import Base
 import ../../bend/ffi_err_text.bend as FE
 import ../../bend/wire.bend as Wr

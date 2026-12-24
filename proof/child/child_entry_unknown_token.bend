@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_token
-#
-# PROOF: the settings read back; the token tag reads back and is unknown,
-# so the clock is Bad.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area cache_marks: the code's
-# budget walk (which counts the slots left down) is the spec's (which
-# counts the wanted marks seen up), for every start count; the entry's
-# encoders are the spec's spellings
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cache_marks.bend as Cm
@@ -11,12 +6,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/cache_marks.bend as CacheMarks
 import ../log/base.bend as LLog
-
-# Logic
-# -----
-
-# Numbers
-# -------
 
 def cmb.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -50,7 +39,6 @@ def cmb.lt_up(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_
     case 1n+p 1n+q:
       cmb.lt_up(p, q, h)
 
-# k is below k + 1 + g
 def cmb.lt_add(g: Nat, +k: Nat) -> {Nat.is_lt(k, 1n+Nat.add(g, k)) == True{} : Bool}:
   match g:
     case 0n:
@@ -65,7 +53,6 @@ def cmb.irrefl(k: Nat) -> {Nat.is_lt(k, k) == False{} : Bool}:
     case 1n+p:
       cmb.irrefl(p)
 
-# not below n stays not below n one count later
 def cmb.ge_up(k: Nat, n: Nat, h: {Nat.is_lt(k, n) == False{} : Bool}) -> {Nat.is_lt(1n+k, n) == False{} : Bool}:
   match k n:
     case _ 0n:
@@ -75,10 +62,6 @@ def cmb.ge_up(k: Nat, n: Nat, h: {Nat.is_lt(k, n) == False{} : Bool}) -> {Nat.is
     case 1n+j 1n+m:
       cmb.ge_up(j, m, h)
 
-# Budget
-# ------
-
-# with no slot left, no mark is granted
 def cmb.none(ws: List<&2, Bool>, +k: Nat, +n: Nat, +h: {Nat.is_lt(k, n) == False{} : Bool}) -> {Cm.grant.go(ws, 0n) == CacheMarks.sp_grant.go(ws, k, n) : List<&2, Bool>}:
   match ws:
     case Nil{}:
@@ -93,7 +76,6 @@ def cmb.none(ws: List<&2, Bool>, +k: Nat, +n: Nat, +h: {Nat.is_lt(k, n) == False
           %Equal.sym(Bool, Nat.is_lt(k, n), False{}, h) : {False{} <> CacheMarks.sp_grant.go(t, 1n+k, n) == _ <> CacheMarks.sp_grant.go(t, 1n+k, n) : List<&2, Bool>}
           {==}
 
-# with f slots left after k wanted marks, the code walk is the spec's
 def cmb.go(ws: List<&2, Bool>, +f: Nat, +k: Nat) -> {Cm.grant.go(ws, f) == CacheMarks.sp_grant.go(ws, k, Nat.add(f, k)) : List<&2, Bool>}:
   match ws:
     case Nil{}:
@@ -115,10 +97,6 @@ def cmb.go(ws: List<&2, Bool>, +f: Nat, +k: Nat) -> {Cm.grant.go(ws, f) == Cache
               %Equal.sym(Bool, Nat.is_lt(k, 1n+Nat.add(g, k)), True{}, cmb.lt_add(g, k)) : {True{} <> CacheMarks.sp_grant.go(t, 1n+k, 1n+Nat.add(g, k)) == _ <> CacheMarks.sp_grant.go(t, 1n+k, 1n+Nat.add(g, k)) : List<&2, Bool>}
               {==}
 
-# Wire
-# ----
-
-# the log area's spelling of Bool items is the spec's
 def cmb.bools(xs: List<&2, Bool>, rest: String) -> {LLog.pe.bools(xs, rest) == CacheMarks.sp_w_bools(xs, rest) : String}:
   match xs:
     case Nil{}:
@@ -127,7 +105,6 @@ def cmb.bools(xs: List<&2, Bool>, rest: String) -> {LLog.pe.bools(xs, rest) == C
       %Equal.sym(String, LLog.pe.bools(t, rest), CacheMarks.sp_w_bools(t, rest), cmb.bools(t, rest)) : {Wr.put_bool(x, _) == Wr.put_bool(x, CacheMarks.sp_w_bools(t, rest)) : String}
       {==}
 
-# a list of Bools is spelled by the spec
 def cmb.put_list(+xs: List<&2, Bool>, rest: String) -> {Wr.put_list(~Bool, ~Wr.put_bool, xs, rest) == Wr.put_nat(List.length(&2, Bool, xs), CacheMarks.sp_w_bools(xs, rest)) : String}:
   %cmb.bools(xs, rest) : {Wr.put_list(~Bool, ~Wr.put_bool, xs, rest) == Wr.put_nat(List.length(&2, Bool, xs), _) : String}
   LLog.pe.put_list(xs, rest)

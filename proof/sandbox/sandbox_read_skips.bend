@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW sandbox_read_skips
-#
-# PROOF: the first file's path is not p (the premise), so the read goes on
-# with the rest, as a read of the rest does.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

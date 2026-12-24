@@ -24,8 +24,6 @@ const IPV4_ADDRESS: &str =
   r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)";
 static_regexp!(IPV4, &format!("^{IPV4_ADDRESS}$"), "");
 
-// Six groups (possibly compressed), then two groups or an IPv4 address.
-// The remaining forms compress all but one or zero trailing groups.
 const IPV6_PREFIX: &str = r"(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:)?[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)";
 const IPV6_TAIL: &str = r"(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::";
 const IPV6_PAIR: &str = r"[0-9a-f]{1,4}:[0-9a-f]{1,4}";
@@ -67,8 +65,6 @@ static_regexp!(
   ""
 );
 
-// Only a scheme may introduce a colon in the first path segment. A leading
-// `//` requires an authority, where a registered name also covers IPv4.
 const SCHEME: &str = r"[a-z][a-z0-9+\-.]*:";
 const USER_INFO: &str = r"(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*";
 const REGISTERED_NAME: &str = r"(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*";
@@ -91,7 +87,6 @@ static_regexp!(
 );
 static_regexp!(UUID, r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$", "i");
 
-/// `Format.Test(format, value)`: unregistered formats pass.
 pub(crate) fn test(format: &str, value: &str) -> bool {
   match format {
     "date-time" => value
@@ -127,7 +122,6 @@ pub(crate) fn test(format: &str, value: &str) -> bool {
   }
 }
 
-/// Both grammars check ASCII digits and field widths before conversion.
 fn digits(group: &str) -> u32 {
   group
     .bytes()
@@ -145,7 +139,6 @@ fn is_date(value: &str) -> bool {
   )
 }
 
-/// `IsTime(value, strictTimeZone = true)`.
 fn is_time(value: &str) -> bool {
   if !TIME.test(value) {
     return false;

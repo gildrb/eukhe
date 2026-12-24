@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW core_infer_unknown_cap
-#
-# PROOF: the cap tag reads as itself or Bad (ws_nat_read), and a tag of 2
-# or more is no cap: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_infer.bend as FIn
 import ../../bend/infer.bend as If

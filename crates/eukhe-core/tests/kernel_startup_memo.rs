@@ -23,14 +23,6 @@ mod kernel_runtime;
 use executable_script::write_executable_script;
 use kernel_runtime::kernel_python;
 
-/// A kernel interpreter wrapper that counts spawns into `count` AND holds
-/// the n-th interpreter (0-based, from the count file) until the fixture
-/// creates `gates/gate<n>`, so a test controls exactly when each boot's
-/// handshake may complete - a file barrier, never a timing assumption.
-/// Before it counts itself, the n-th wrapper records its pid (the
-/// interpreter's, which it `exec`s into) for [`spawned_pid`].
-/// The arithmetic expansion strips the blanks BSD `wc` pads the count
-/// with (macOS), which would otherwise split `gate$n` into two words.
 fn counting_gated_kernel(
   dir: &std::path::Path,
   python: &std::path::Path,
@@ -54,13 +46,10 @@ fn counting_gated_kernel(
   wrapper
 }
 
-/// Number of interpreter spawns recorded so far.
 fn starts(count: &std::path::Path) -> u64 {
   count.metadata().map_or(0, |m| m.len())
 }
 
-/// The pid the n-th spawned interpreter recorded; readable once
-/// [`starts`] counts it.
 fn spawned_pid(count: &std::path::Path, n: u64) -> u32 {
   let mut pid_file = count.as_os_str().to_owned();
   pid_file.push(format!(".pid{n}"));
@@ -71,19 +60,11 @@ fn spawned_pid(count: &std::path::Path, n: u64) -> u32 {
     .unwrap()
 }
 
-/// A settled boot's publisher clears only the memo generation it installed
-/// (TS `ensure()`'s `managerPromise === startup` guard). `kill()` removes
-/// the memo mid-boot (the generation invalidation), a NEWER memo is armed
-/// before the doomed boot settles, and the doomed settle's clear must
-/// leave that newer memo alone: the late joiner below must land on the
-/// newer boot, and exactly two interpreters may spawn.
 #[tokio::test]
 async fn stale_publisher_cannot_clear_a_newer_startup_memo() {
   let python = kernel_python();
   let dir = tempfile::TempDir::new().unwrap();
   let count = dir.path().join("starts");
-  // The wrapper reads its ordinal from the count file BEFORE appending,
-  // so the file must exist (empty) before the first spawn.
   std::fs::write(&count, "").unwrap();
   let gates = dir.path().join("gates");
   std::fs::create_dir_all(&gates).unwrap();
@@ -107,13 +88,10 @@ async fn stale_publisher_cannot_clear_a_newer_startup_memo() {
   .await
   .expect("the fixture interpreter spawned");
   provisioner.kill();
-  // Arm the NEWER generation while the doomed boot is still settling.
   let newer = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
   });
-  // Release the doomed boot: its settle (its memo clear) runs before
-  // this resolves, and it must leave the newer memo alone.
   std::fs::write(gates.join("gate0"), "").unwrap();
   let settled = tokio::time::timeout(Duration::from_secs(30), doomed)
     .await
@@ -123,8 +101,6 @@ async fn stale_publisher_cannot_clear_a_newer_startup_memo() {
     settled.is_err(),
     "a kill before publication must not deliver a kernel"
   );
-  // The newer boot survived the doomed settle; the late ask joins it
-  // while it is still in flight.
   std::fs::write(gates.join("gate1"), "").unwrap();
   let late = tokio::time::timeout(Duration::from_secs(30), provisioner.ensure(None, None))
     .await
@@ -149,17 +125,11 @@ async fn stale_publisher_cannot_clear_a_newer_startup_memo() {
   }
 }
 
-/// `kill()` before publication must not leave a resident kernel: the kill
-/// removes the startup memo (TS `kill()` clears `managerPromise`), so the
-/// doomed boot's own settle kills its kernel instead of parking it, and
-/// the next `ensure()` boots fresh.
 #[tokio::test]
 async fn kill_during_boot_leaves_no_resident_kernel() {
   let python = kernel_python();
   let dir = tempfile::TempDir::new().unwrap();
   let count = dir.path().join("starts");
-  // The wrapper reads its ordinal from the count file BEFORE appending,
-  // so the file must exist (empty) before the first spawn.
   std::fs::write(&count, "").unwrap();
   let gates = dir.path().join("gates");
   std::fs::create_dir_all(&gates).unwrap();
@@ -171,8 +141,6 @@ async fn kill_during_boot_leaves_no_resident_kernel() {
       ..Default::default()
     },
   );
-  // The interpreter is held at gate0: the boot cannot publish before the
-  // kill lands, so the kill is mid-boot by construction.
   let boot = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -199,8 +167,6 @@ async fn kill_during_boot_leaves_no_resident_kernel() {
     "no kernel may park after a kill"
   );
   assert!(!provisioner.has_running_kernel());
-  // TS kill() clears the memo: the next ensure() starts a fresh boot.
-  // The fresh boot has nothing racing it, so its gate opens up front.
   std::fs::write(gates.join("gate1"), "").unwrap();
   let fresh = tokio::time::timeout(Duration::from_secs(30), provisioner.ensure(None, None))
     .await
@@ -218,18 +184,11 @@ async fn kill_during_boot_leaves_no_resident_kernel() {
   );
 }
 
-/// `dispose()` during a boot owns that boot: it waits the in-flight
-/// startup, and the disposed boot settles as a failure without ever
-/// parking a kernel - the atomic settle/publish's invariant. A boot that
-/// published between separate check and publish scopes could park a live
-/// kernel into a provisioner that had already reported itself torn down.
 #[tokio::test]
 async fn dispose_during_boot_settles_it_without_parking() {
   let python = kernel_python();
   let dir = tempfile::TempDir::new().unwrap();
   let count = dir.path().join("starts");
-  // The wrapper reads its ordinal from the count file BEFORE appending,
-  // so the file must exist (empty) before the first spawn.
   std::fs::write(&count, "").unwrap();
   let gates = dir.path().join("gates");
   std::fs::create_dir_all(&gates).unwrap();
@@ -277,8 +236,6 @@ async fn dispose_during_boot_settles_it_without_parking() {
     "no kernel may park into a disposed provisioner"
   );
   assert!(!provisioner.has_running_kernel());
-  // And nothing may park afterwards either: the provisioner stays
-  // disposed, and no further interpreter spawns.
   let error = provisioner
     .ensure(None, None)
     .await
@@ -291,17 +248,11 @@ async fn dispose_during_boot_settles_it_without_parking() {
   );
 }
 
-/// The kill-vs-boot contract composes with #3257's panic-recovery: a
-/// panicking boot settles and clears its memo, the re-armed boot is a
-/// fresh generation, and `kill()` mid-re-armed-boot still leaves no
-/// resident kernel - the doomed re-armed boot is killed by its own settle.
 #[tokio::test]
 async fn kill_during_the_re_armed_boot_leaves_no_resident_kernel() {
   let python = kernel_python();
   let dir = tempfile::TempDir::new().unwrap();
   let count = dir.path().join("starts");
-  // The wrapper reads its ordinal from the count file BEFORE appending,
-  // so the file must exist (empty) before the first spawn.
   std::fs::write(&count, "").unwrap();
   let gates = dir.path().join("gates");
   std::fs::create_dir_all(&gates).unwrap();
@@ -328,8 +279,6 @@ async fn kill_during_the_re_armed_boot_leaves_no_resident_kernel() {
     0,
     "the panicked boot spawned no interpreter"
   );
-  // The re-armed boot (a fresh generation) spawns interpreter #0,
-  // held at gate0: the kill lands mid-boot by construction.
   let re_armed = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -353,8 +302,6 @@ async fn kill_during_the_re_armed_boot_leaves_no_resident_kernel() {
   );
   assert!(provisioner.manager().is_none());
   assert!(!provisioner.has_running_kernel());
-  // The provisioner stays consistent: the next ensure boots fresh.
-  // The fresh boot has nothing racing it, so its gate opens up front.
   std::fs::write(gates.join("gate1"), "").unwrap();
   let fresh = tokio::time::timeout(Duration::from_secs(30), provisioner.ensure(None, None))
     .await
@@ -372,19 +319,11 @@ async fn kill_during_the_re_armed_boot_leaves_no_resident_kernel() {
   );
 }
 
-/// A doomed boot settling against a NEWER memo generation must not wipe
-/// the newer boot's progress state: the settle's listener teardown and
-/// the replayed-stage reset belong to the ACTIVE generation only. The
-/// observable is the joiner replay - a late `ensure()` joiner of the
-/// newer boot replays that boot's last stage to its fresh progress
-/// handler; after the doomed settle the replay must still fire.
 #[tokio::test]
 async fn doomed_settle_keeps_the_newer_boot_listener_state() {
   let python = kernel_python();
   let dir = tempfile::TempDir::new().unwrap();
   let count = dir.path().join("starts");
-  // The wrapper reads its ordinal from the count file BEFORE appending,
-  // so the file must exist (empty) before the first spawn.
   std::fs::write(&count, "").unwrap();
   let gates = dir.path().join("gates");
   std::fs::create_dir_all(&gates).unwrap();
@@ -407,8 +346,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
   })
   .await
   .expect("the fixture interpreter spawned");
-  // A joiner of the doomed generation attaches its progress handler
-  // first (replaying A's current stage) and parks on A's memo.
   let a_stages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
   let a_progress: eukhe_core::kernel::bootstrap::KernelBootstrapProgressHandler = {
     let a_stages = Arc::clone(&a_stages);
@@ -425,7 +362,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
   })
   .await
   .expect("the doomed generation's joiner replayed A's stage");
-  // The kill invalidates A's memo generation while A is still settling.
   provisioner.kill();
   let (stage_tx, stage_rx) = tokio::sync::oneshot::channel();
   let stage_tx = Arc::new(Mutex::new(Some(stage_tx)));
@@ -457,8 +393,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
     settled.is_err(),
     "a boot doomed by kill() must settle as a failure"
   );
-  // A late joiner of the NEWER boot replays its current stage to a
-  // fresh handler: the doomed settle must not have wiped it.
   let (replay_tx, replay_rx) = tokio::sync::oneshot::channel();
   let replay_tx = Arc::new(Mutex::new(Some(replay_tx)));
   let progress_c: eukhe_core::kernel::bootstrap::KernelBootstrapProgressHandler =
@@ -520,12 +454,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
   );
 }
 
-/// A kernel interpreter wrapper whose FIRST invocation records the spawn
-/// and then holds before failing (until the fixture writes the fail
-/// gate), while every later invocation records the spawn and execs the
-/// real kernel Python: a boot's first attempt fails retryably on the
-/// fixture's schedule, and only a live generation's retry may consume
-/// the second.
 fn flaky_first_kernel(
   dir: &std::path::Path,
   python: &std::path::Path,
@@ -549,10 +477,6 @@ fn flaky_first_kernel(
   wrapper
 }
 
-/// A boot `kill()` invalidated must not RETRY: each attempt spawns an
-/// interpreter and runs restore/bootstrap, and the doomed attempt's
-/// settle only kills its kernel - the absolute spawn count pins that the
-/// killed generation never consumed its retry after the backoff.
 #[tokio::test]
 async fn kill_during_the_retry_backoff_pins_the_spawn_count() {
   let python = kernel_python();
@@ -580,12 +504,8 @@ async fn kill_during_the_retry_backoff_pins_the_spawn_count() {
   })
   .await
   .expect("the first attempt spawned");
-  // The kill invalidates A's generation while A's first attempt is
-  // still in flight; only then does the failure land.
   provisioner.kill();
   std::fs::write(&fail_gate, "").unwrap();
-  // Boot B (the newer generation) boots on the stable arm. The flip is
-  // the TEST's to write - A's own invocation must not race B's to it.
   std::fs::write(&flip, "").unwrap();
   let newer = tokio::spawn({
     let provisioner = provisioner.clone();
@@ -596,7 +516,6 @@ async fn kill_during_the_retry_backoff_pins_the_spawn_count() {
     .expect("the newer boot settled")
     .unwrap()
     .unwrap();
-  // The doomed boot settles as a failure WITHOUT consuming its retry.
   let settled = tokio::time::timeout(Duration::from_secs(30), doomed)
     .await
     .expect("the doomed boot settled")
@@ -614,11 +533,6 @@ async fn kill_during_the_retry_backoff_pins_the_spawn_count() {
   );
 }
 
-/// A boot `kill()` invalidated must not report unavailable skills: the
-/// callback shares the restore notice's mailbox, so a discarded kernel's
-/// broken-import rows must not reach the next turn - while the LIVE
-/// boot's report still must (the same bootstrap's broken import, the
-/// same callback, exactly one report).
 #[tokio::test]
 async fn doomed_boot_does_not_report_unavailable_skills() {
   let python = kernel_python();
@@ -652,7 +566,6 @@ async fn doomed_boot_does_not_report_unavailable_skills() {
       ..Default::default()
     },
   );
-  // Boot A spawns its interpreter held at gate0.
   let doomed = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -664,9 +577,7 @@ async fn doomed_boot_does_not_report_unavailable_skills() {
   })
   .await
   .expect("the fixture interpreter spawned");
-  // The kill invalidates A's generation while A is still settling.
   provisioner.kill();
-  // Boot B arms fresh and spawns its own interpreter held at gate1.
   let newer = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -678,15 +589,12 @@ async fn doomed_boot_does_not_report_unavailable_skills() {
   })
   .await
   .expect("the newer boot's interpreter spawned");
-  // Release A: its bootstrap still parses its broken skill for a DEAD
-  // generation - its report must not reach the mailbox.
   std::fs::write(gates.join("gate0"), "").unwrap();
   let settled = tokio::time::timeout(Duration::from_secs(30), doomed)
     .await
     .expect("the doomed boot settled")
     .unwrap();
   assert!(settled.is_err(), "a killed boot settles as a failure");
-  // Release B: the LIVE generation's report is the only one.
   std::fs::write(gates.join("gate1"), "").unwrap();
   let manager = tokio::time::timeout(Duration::from_secs(30), newer)
     .await
@@ -714,12 +622,6 @@ async fn doomed_boot_does_not_report_unavailable_skills() {
   );
 }
 
-/// A kill followed by a dispose must not let the doomed boot flush a
-/// snapshot: the settle checks the generation BEFORE the disposed flag, so
-/// a killed boot tears down with `kill()` semantics (no flush) even when a
-/// dispose raced in after the kill - the dispose's own policy cannot
-/// resurrect a generation `kill()` doomed. The sentinel snapshot stays
-/// byte-identical.
 #[tokio::test]
 async fn a_killed_then_disposed_boot_never_flushes_the_snapshot() {
   let python = kernel_python();
@@ -739,7 +641,6 @@ async fn a_killed_then_disposed_boot_never_flushes_the_snapshot() {
       ..Default::default()
     },
   );
-  // Boot A spawns its interpreter held at gate0.
   let doomed = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -751,20 +652,14 @@ async fn a_killed_then_disposed_boot_never_flushes_the_snapshot() {
   })
   .await
   .expect("the fixture interpreter spawned");
-  // The kill dooms A; the dispose races in behind it and must wait A's
-  // settle (no worker-exit orphan).
   provisioner.kill();
   let dispose = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.dispose(None).await }
   });
-  // Drain so the dispose has armed (disposed, abort signal, parked on
-  // the doomed memo) before the boot's failure can settle.
   for _ in 0..5 {
     tokio::task::yield_now().await;
   }
-  // Release A: it fails its aborted bootstrap and settles against a
-  // dead generation - with kill() semantics, never a flush.
   std::fs::write(gates.join("gate0"), "").unwrap();
   let settled = tokio::time::timeout(Duration::from_secs(30), doomed)
     .await
@@ -782,16 +677,6 @@ async fn a_killed_then_disposed_boot_never_flushes_the_snapshot() {
   );
 }
 
-/// A dispose after a kill waits the doomed boot's settle: without the
-/// parked memo, `dispose()` would skip the doomed boot entirely and could
-/// orphan its kernel at worker exit. The dispose's signal also cancels the
-/// boot's kernel start (it never waits out the held handshake), so the
-/// observables are the doomed boot and its interpreter: the gate never
-/// opens, yet by the time the dispose returns the boot has settled (its
-/// ensure answers on the next poll, with no scheduler turn in between) and
-/// the interpreter is gone - the dispose waited the boot's teardown, it did
-/// not merely signal it. A dead but unreaped interpreter reads as gone to
-/// `is_process_alive`, so the boot's settle is the observable that pins it.
 #[tokio::test]
 async fn dispose_after_a_kill_waits_the_doomed_boot() {
   let python = kernel_python();
@@ -837,7 +722,6 @@ async fn dispose_after_a_kill_waits_the_doomed_boot() {
     !eukhe_types::platform::process::is_process_alive(pid).unwrap(),
     "dispose must wait the killed boot's settle, not skip it"
   );
-  // The settle waited the interpreter's exit: no zombie is left either.
   #[cfg(target_os = "linux")]
   assert!(
     !std::path::Path::new(&format!("/proc/{pid}")).exists(),
@@ -845,12 +729,6 @@ async fn dispose_after_a_kill_waits_the_doomed_boot() {
   );
 }
 
-/// A `kill()` landing while a fresh boot is still WAITING — here queued
-/// behind an in-flight stop's gate, before the boot permit and the spawn -
-/// must not let that doomed generation spawn an interpreter at all: the
-/// permit gate rechecks the memo generation is still live, not just the
-/// dispose signal. The observable is the spawn count: only the first
-/// boot's interpreter ever spawns.
 #[tokio::test]
 async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
   let python = kernel_python();
@@ -867,7 +745,6 @@ async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
       ..Default::default()
     },
   );
-  // Boot A spawns its interpreter and holds mid-handshake at gate0.
   let boot_a = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }

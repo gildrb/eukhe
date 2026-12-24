@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_floor_unbounded
-#
-# PROOF: the floor is budget's lack; a dimension without a number asks 0 of 0 there, which fits (lfu.hit), and no other dimension's check names it (lfu.not).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
@@ -11,7 +7,6 @@ import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 import ../../spec/budget/ledger.bend as SL
 
-# a dimension that fits is not the one named
 def lfu.hit(-d: B.Dim, b: Bool, -rest: Maybe<&2, B.Dim>, hb: {b == True{} : Bool}, k: {S.names(d, rest) == False{} : Bool}) -> {S.names(d, B.lack.at(b, d, rest)) == False{} : Bool}:
   match b:
     case True{}:
@@ -19,7 +14,6 @@ def lfu.hit(-d: B.Dim, b: Bool, -rest: Maybe<&2, B.Dim>, hb: {b == True{} : Bool
     case False{}:
       Logic.absurd({S.names(d, B.lack.at(False{}, d, rest)) == False{} : Bool}, hb)
 
-# another dimension's check never names d
 def lfu.not(-d: B.Dim, b: Bool, -e: B.Dim, -rest: Maybe<&2, B.Dim>, ne: {S.dim_is(d, e) == False{} : Bool}, k: {S.names(d, rest) == False{} : Bool}) -> {S.names(d, B.lack.at(b, e, rest)) == False{} : Bool}:
   match b:
     case True{}:

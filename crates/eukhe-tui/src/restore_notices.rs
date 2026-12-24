@@ -2,10 +2,6 @@ use eukhe_bend::wire::{read_bool, Writer};
 use eukhe_bend::{expect_core, Entry, Stepper};
 use eukhe_types::session::AgentMessage;
 
-/// The restore notices a view showed (session id and stored timestamp of
-/// each), held by the compiled rule. A notice's timestamp is the time its
-/// entry was stored: it is the same in each transcript and each live event
-/// of the session.
 #[derive(Debug)]
 pub(crate) struct RestoreNotices {
   record: Stepper,
@@ -19,8 +15,6 @@ impl Default for RestoreNotices {
   }
 }
 
-/// `message` on the wire: 0 for any role but a custom message; 1, its
-/// kind and its stored timestamp (decimal) for a custom message.
 fn put_message(w: &mut Writer, message: &AgentMessage) {
   match message {
     AgentMessage::Custom(custom) => {
@@ -40,12 +34,7 @@ fn put_message(w: &mut Writer, message: &AgentMessage) {
 }
 
 impl RestoreNotices {
-  /// Whether the view shows `message` of the session `session_id`: each
-  /// message, but not a restore notice that the view showed before.
-  ///
   /// # Panics
-  ///
-  /// Only on an inconsistent build (see [`expect_core`]).
   pub(crate) fn shows(&mut self, session_id: &str, message: &AgentMessage) -> bool {
     self.record.decide(
       |ask| {
@@ -56,12 +45,7 @@ impl RestoreNotices {
     )
   }
 
-  /// Record the restore notices in `messages` of the session
-  /// `session_id`: the view shows them now.
-  ///
   /// # Panics
-  ///
-  /// Only on an inconsistent build (see [`expect_core`]).
   pub(crate) fn record<'a>(
     &mut self,
     session_id: &str,
@@ -105,8 +89,6 @@ mod tests {
       .expect("a user message")
   }
 
-  /// The calls reach the compiled rule: a recorded notice no longer shows
-  /// for its session, and still shows for another.
   #[test]
   fn the_record_runs_as_the_compiled_rule() {
     let mut notices = RestoreNotices::default();

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_out_stays_live
-# The output is stepped as a part m of it; the step on output adds the
-# bytes taken to the kept and the rest to the dropped.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

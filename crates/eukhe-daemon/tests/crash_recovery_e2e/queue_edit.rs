@@ -1,6 +1,5 @@
 use super::*;
 
-/// The stored user entries whose text is `message`.
 fn user_entries(world: &World, message: &str) -> usize {
   world
     .transcript()
@@ -43,8 +42,6 @@ fn queue_edit_killed_at(point: &str) {
     assert_eq!(followed["success"], true, "follow_up: {followed}");
   }
   let pid = worker_pid(&mut client, &session_id);
-  // Move the first queued input back one place: q1 and q2 are withdrawn
-  // and admitted again as q2, q1.
   client.send(&json!({
       "type": "mutate_queued_message",
       "activeSessionId": session_id,
@@ -65,8 +62,6 @@ fn queue_edit_killed_at(point: &str) {
   wait_dead(pid);
   drop(client);
   let mut client = reattach(&world, &session_id);
-  // Inputs a crash left stashed come back with the queue's resume; one
-  // already admitted again dedupes on its request id.
   let _ = client.request(
     &json!({ "type": "resume_queue", "activeSessionId": session_id }),
     WAIT,

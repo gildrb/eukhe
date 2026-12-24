@@ -30,20 +30,16 @@ pub use legacy_registry::{
   LegacyRlmSubagentEntry, RlmSubagentDisplayEntry,
 };
 
-/// Ledger files live under `<agent-dir>/rlm-ledger/`, one per sessions dir.
 pub const RLM_LEDGER_DIR: &str = "rlm-ledger";
-/// Bounded read: a ledger beyond these limits fails closed loudly.
 pub const RLM_LEDGER_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const RLM_LEDGER_MAX_RECORDS: usize = 100_000;
 
-/// An empty spend bucket (no captured or readable descendant usage).
 const ZERO_USAGE: SessionUsageSummary = SessionUsageSummary {
   input_tokens: 0,
   output_tokens: 0,
   cost: 0.0,
 };
 
-/// Why a child's edge was tombstoned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RlmLedgerDeleteReason {
@@ -54,7 +50,6 @@ pub enum RlmLedgerDeleteReason {
 }
 
 impl RlmLedgerDeleteReason {
-  /// The wire names (`user`, `parent-teardown`, `revoked`, `gc`).
   #[must_use]
   pub fn from_wire(value: &str) -> Option<Self> {
     use serde::de::value::{Error, StrDeserializer};
@@ -62,8 +57,6 @@ impl RlmLedgerDeleteReason {
   }
 }
 
-/// One live family edge after replay (last writer wins per childId+child).
-/// Edges are replay-ordered: the append order of the ledger file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RlmLedgerEdge {
   pub child_id: String,
@@ -72,15 +65,9 @@ pub struct RlmLedgerEdge {
   pub depth: u32,
   pub name: String,
   pub deleted: Option<RlmLedgerDeleteReason>,
-  /// The child's captured own usage at deletion: the amendment delete
-  /// record's durable snapshot (TS `SessionUsageSummary` shape), which
-  /// keeps a tombstoned child's spend billable after its transcript is
-  /// gone. `None` on legacy tombstones and live edges.
   pub deleted_usage: Option<crate::session_usage::SessionUsageSummary>,
 }
 
-/// Inputs for `append_spawn` (validated like a record the reader would
-/// refuse to read back).
 #[derive(Debug, Clone)]
 pub struct RlmSpawnInput {
   pub child_id: String,
@@ -90,10 +77,6 @@ pub struct RlmSpawnInput {
   pub name: String,
 }
 
-/// The per-sessions-dir spawn ledger. Reads are guarded by a file stat
-/// snapshot; the first operation seeds a missing ledger from the legacy
-/// per-parent registries (a seeding failure degrades to an empty ledger and
-/// is never fail-closed).
 pub struct RlmSpawnLedger {
   path: PathBuf,
   agent_dir: PathBuf,
@@ -103,8 +86,6 @@ pub struct RlmSpawnLedger {
   log: Box<dyn Fn(&str) + Send + Sync>,
 }
 
-/// Ledger path for one sessions dir (TS `rlmLedgerPath`): a 16-hex sha256 of
-/// the canonical sessions dir under `<agent-dir>/rlm-ledger/`.
 #[must_use]
 pub fn rlm_ledger_path(agent_dir: &Path, sessions_dir: &Path) -> PathBuf {
   let canonical = canonicalize_dir(sessions_dir);
@@ -112,14 +93,11 @@ pub fn rlm_ledger_path(agent_dir: &Path, sessions_dir: &Path) -> PathBuf {
   agent_dir.join(RLM_LEDGER_DIR).join(format!("{hash}.jsonl"))
 }
 
-/// Whether `edge` is live and its canonical child path is `target`.
 fn live_edge_at_path(edge: &RlmLedgerEdge, target: &Path) -> bool {
   edge.deleted.is_none() && canonical_session_path(Path::new(&edge.child)) == target
 }
 
 impl RlmSpawnLedger {
-  /// Ledger over one sessions dir, with a caller-supplied log sink for
-  /// degraded reads and seed skips.
   pub fn new(
     agent_dir: &Path,
     sessions_dir: &Path,
@@ -143,16 +121,7 @@ impl RlmSpawnLedger {
     (self.log)(message);
   }
 
-  /// Record a spawn admission. The child session path must be unique among
-  /// live edges (a per-process advisory check, exactly like the TS writer).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the spawn input is invalid (an empty child
-  /// id, parent, or child session path, or a zero depth), when another
-  /// live edge already claims the child session path, when the ledger
-  /// replay fails (an oversized ledger), or when the record cannot
-  /// be appended.
   pub fn append_spawn(&self, input: &RlmSpawnInput) -> Result<()> {
     if input.child_id.is_empty()
       || input.parent.is_empty()
@@ -192,12 +161,7 @@ impl RlmSpawnLedger {
     }))
   }
 
-  /// Record a rename for a known child edge.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the rename record cannot be appended (the
-  /// ledger directory, open, serialization, write, or sync fails).
   pub fn append_rename(&self, child_id: &str, child: &str, name: &str) -> Result<()> {
     self.append_canonical_rename(child_id, &canonical_session_path(Path::new(child)), name)
   }
@@ -213,13 +177,7 @@ impl RlmSpawnLedger {
     }))
   }
 
-  /// Rename by child session path alone (an offline rename knows no
-  /// childId): one rename record for every live edge at that path.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the replay fails (an oversized ledger)
-  /// or one of the rename records cannot be appended.
   pub fn append_rename_by_child_path(&self, child: &str, name: &str) -> Result<()> {
     let target = canonical_session_path(Path::new(child));
     let state = self.replay_cached()?;
@@ -231,13 +189,7 @@ impl RlmSpawnLedger {
     Ok(())
   }
 
-  /// Tombstone a child's edge.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the tombstone record cannot be appended
-  /// (the ledger directory, open, serialization, write, or sync
-  /// fails).
   pub fn append_delete(
     &self,
     child_id: &str,
@@ -247,20 +199,7 @@ impl RlmSpawnLedger {
     self.append_tombstone(child_id, child, reason, /*usage*/ None)
   }
 
-  /// The deletion's durable usage amendment (TS has no equivalent: its
-  /// bucket re-reads the tombstoned child's transcript, which a normal
-  /// delete removes - the Macroscope race). The amendment is a second
-  /// delete record for the same edge carrying the captured own-usage
-  /// snapshot; replay's last-writer-wins merges it into the tombstoned
-  /// edge, so the spend survives the transcript's removal, a saved-
-  /// session delete, and daemon restarts.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the usage snapshot cannot be serialized or
-  /// the tombstone record cannot be appended; a snapshot replay would
-  /// reject (a non-finite or negative cost) rides as absent — the
-  /// bare tombstone still lands.
   pub fn append_delete_with_usage(
     &self,
     child_id: &str,
@@ -298,14 +237,7 @@ impl RlmSpawnLedger {
     self.append_record(&record)
   }
 
-  /// The saved-session delete's tombstone with the captured usage
-  /// snapshot (the file dies right after this, so the snapshot must ride
-  /// the tombstone: the bucket's lazy file fallback has nothing to read).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the replay fails or one of the per-edge
-  /// tombstones cannot be appended.
   pub fn tombstone_child_path_with_usage(
     &self,
     child: &str,
@@ -325,36 +257,13 @@ impl RlmSpawnLedger {
     Ok(matching)
   }
 
-  /// Recursive spend of tombstoned descendants keyed by the parent's
-  /// canonical session path (TS `deletedDescendantUsageByParent`, the
-  /// agents-view cost rollup's bucket): a deleted subagent keeps no row
-  /// anywhere, so nothing re-adds its spend once the tombstone drops its
-  /// row - this folds the captured spend back per family so cost rollups
-  /// bill it to the parent that spent it. Live paths never contribute
-  /// (their own rows carry their spend); a tombstoned path that still
-  /// has a catalog row bills through that row instead (see the skip
-  /// below); the first tombstoned edge claims a path (a raced ledger
-  /// must not bill one child to two parents); the fold is an iterative
-  /// post-order walk (a pathological chain must not overflow the
-  /// stack) that reads each tombstoned child's captured own usage
-  /// first and falls back to the transcript's own-usage fold (the
-  /// resumable `read_session_info` scan) for legacy tombstones that
-  /// predate the capture - a path with neither a snapshot nor a
-  /// readable transcript is the documented historical gap (no
-  /// fabricated backfill: zero).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the ledger replay fails (an oversized
-  /// ledger).
   pub fn deleted_descendant_usage_by_parent(
     &self,
   ) -> Result<HashMap<String, crate::session_usage::SessionUsageSummary>> {
     self.deleted_descendant_usage_by_parent_with(|| true)
   }
 
-  /// The saved catalog owns cancellation; other callers require the full fold.
-  /// Check between tombstones so a cancelled request starts no further reads.
   pub(crate) fn deleted_descendant_usage_by_parent_with(
     &self,
     mut keep_reading: impl FnMut() -> bool,
@@ -374,8 +283,6 @@ impl RlmSpawnLedger {
       .filter(|edge| edge.deleted.is_none())
       .map(|edge| canonical(&edge.child))
       .collect();
-    // First writer wins per path: the earliest tombstoned edge claims
-    // the child (and its snapshot) for its parent.
     let mut children_by_parent: HashMap<String, Vec<String>> = HashMap::new();
     let mut snapshot_by_path: HashMap<String, Option<&SessionUsageSummary>> = HashMap::new();
     for edge in edges.iter().filter(|edge| edge.deleted.is_some()) {
@@ -456,13 +363,7 @@ impl RlmSpawnLedger {
     Ok(usage_by_parent)
   }
 
-  /// Replay edges without liveness reconciliation. Deleted edges are
-  /// filtered by default; tombstones carry their delete reason.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the ledger replay fails (an oversized
-  /// ledger); a missing ledger replays empty.
   pub fn edges(&self, include_deleted: bool) -> Result<Vec<RlmLedgerEdge>> {
     self.seed_once();
     let state = self.replay_cached()?;
@@ -475,20 +376,7 @@ impl RlmSpawnLedger {
     )
   }
 
-  /// Live edges reconciled by liveness of their recorded endpoints: a
-  /// parent or child whose session file no longer exists drops the
-  /// edge. A recorded path whose file MOVED (a storage-root migration,
-  /// an artifacts re-parenting) resolves through its durable session id
-  /// first — the sessions dir and the session-artifacts tree hold the
-  /// same session under a different root — and the returned edge
-  /// carries the resolved path, so a restart-era child never anchors to
-  /// a stale path. Only a session with no live file anywhere is dead.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the ledger replay fails (an oversized
-  /// ledger); a missing ledger replays empty, and only the liveness
-  /// resolution drops edges.
   pub fn live_edges(&self) -> Result<Vec<RlmLedgerEdge>> {
     self.seed_once();
     let state = self.replay_cached()?;
@@ -514,15 +402,6 @@ impl RlmSpawnLedger {
     Ok(edges)
   }
 
-  /// Whether the given spawn edge is still live (not tombstoned, and
-  /// both its child and parent sessions present - files or durable
-  /// storage dirs, the same reconciliation `live_edges` applies) - the seed arms' per-write
-  /// liveness revalidation: an edge deleted (or a file removed) while
-  /// a seed was mid-read never writes its row. The child id is
-  /// matched together with the child path: ids can be shared by
-  /// edges with different paths, and only the exact edge a seed
-  /// snapshotted counts as live. An unreadable (oversized) ledger reads
-  /// as not-live.
   pub fn edge_is_live(&self, child_id: &str, child: &str) -> bool {
     let child = canonical_session_path(Path::new(child));
     self.seed_once();
@@ -540,15 +419,11 @@ impl RlmSpawnLedger {
     if self.seed_attempted.swap(true, Ordering::SeqCst) {
       return;
     }
-    // A broken seed degrades to an empty ledger; it never
-    // fail-closes the read path.
     if let Err(error) = self.seed() {
       self.log(&format!("RLM ledger seeding failed: {error:#}"));
     }
   }
 
-  /// Replay behind the stat guard: a file whose identity snapshot is
-  /// unchanged reuses the cached edges. A missing file replays empty.
   fn replay_cached(&self) -> Result<Arc<[RlmLedgerEdge]>> {
     let identity = file_identity(&self.path);
     let mut cache = self.cache.lock().expect("ledger cache lock");
@@ -557,8 +432,6 @@ impl RlmSpawnLedger {
         return Ok(Arc::clone(&cached.edges));
       }
     }
-    // A completed replay needs only the ordered edges. The join
-    // index belongs to the replay, not to readers or the cache.
     let edges = Arc::from(self.replay()?);
     if let Some(identity) = identity {
       *cache = Some(ReplaySnapshot {
@@ -579,8 +452,6 @@ impl RlmSpawnLedger {
         self.path.display()
       );
     }
-    // A torn write inside a multibyte name must spoil one line, not
-    // the whole file.
     let content = String::from_utf8_lossy(&bytes);
     let mut state = ReplayState::default();
     let mut records = 0usize;
@@ -675,8 +546,6 @@ impl RlmSpawnLedger {
     Ok(line)
   }
 
-  /// One durable append; the first record in a fresh file is the meta
-  /// header (the same line `seed` publishes).
   fn append_record(&self, record: &Value) -> Result<()> {
     self.seed_once();
     if let Some(parent) = self.path.parent() {
@@ -702,16 +571,10 @@ impl RlmSpawnLedger {
     }
     file.write_all(line.as_bytes())?;
     file.sync_all()?;
-    // Our own writes must not be served stale from the stat guard.
     self.cache.lock().expect("ledger cache lock").take();
     Ok(())
   }
 
-  /// Seed a missing ledger from the legacy per-parent registries, then
-  /// publish atomically: the ledger file only exists once the seed is
-  /// complete, so an interrupted seed leaves nothing to mis-read, and a
-  /// concurrent append wins over the seed (its data is fresher than the
-  /// registries).
   fn seed(&self) -> Result<()> {
     if self.path.exists() {
       return Ok(());
@@ -785,8 +648,6 @@ impl RlmSpawnLedger {
       file.write_all(payload.as_bytes())?;
       file.sync_all()?;
     }
-    // Atomic no-clobber publish via a hard link: EEXIST means a live
-    // append created the real file meanwhile and wins.
     match fs::hard_link(&temp_path, &self.path) {
       Ok(()) => {}
       Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}

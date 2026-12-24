@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_enter_row_typed_in_part
-#
-# PROOF of LAW command_enter_row_typed_in_part: the line keyed below q
-# answers Tab and Enter through the row of the selection at q (KB.kb_key);
-# place i holds e, a child of q, so the row is e for both (LA.kr_hit). The
-# word does not name e (the model's names is cmd_names: KB.kb_names), so
-# Enter answers key.fresh, which is key.tab's answer submitted exactly when
-# e has no child and expects no text (ep_fresh, case by case; kids.any is
-# cmd_has_kid).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

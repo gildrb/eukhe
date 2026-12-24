@@ -8,7 +8,6 @@ use eukhe_types::pi_ai::{
 };
 use serde_json::json;
 
-/// TS `calculatorTool` (`TypeBox` `Type.Object` with a `StringEnum`).
 fn calculator_tool() -> JsonValue {
   json!({
       "name": "calculator",
@@ -43,7 +42,6 @@ fn evaluate_calculator_call(tool_call: &ToolCall) -> f64 {
   }
 }
 
-/// JS `String(number)` for the integral results the prompt produces.
 fn js_number(value: f64) -> String {
   serde_json::to_value(value)
     .expect("number")

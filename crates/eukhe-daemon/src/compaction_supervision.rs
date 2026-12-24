@@ -11,39 +11,19 @@ use serde_json::Map;
 
 use crate::backpressure::RouteAdmission;
 
-/// How long the supervisor waits for the worker's own `compaction_end`
-/// after an abort before declaring the run terminal. A healthy worker
-/// lands the abort race in well under a second; the grace only bounds the
-/// wedged case.
 pub(crate) const ABORT_GRACE_MS: u64 = 10_000;
 
-/// How long the best-effort abort forward waits for the worker. The reply
-/// never gates the client acknowledgment; this only retires the pending
-/// request when the worker is merely slow rather than wedged.
 pub(crate) const ABORT_FORWARD_TIMEOUT_MS: u64 = 5_000;
 
-/// The supervisor's view of one resident session's in-flight compaction:
-/// the worker's own abort slot mirrored at the plane that stays answerable
-/// when the worker does not. Armed by the forwarded `compaction_start`,
-/// cleared by the forwarded `compaction_end`, aborted by the
-/// `abort_compaction` supervisor arm.
 #[derive(Debug, Default)]
 pub(crate) struct CompactionSupervision {
   state: Mutex<Option<InFlightCompaction>>,
-  /// The monotonic abort-epoch source: every armed run takes a fresh
-  /// epoch, so a watch task never matches a run it did not observe
-  /// (slot clears must not recycle epochs).
   next_epoch: std::sync::atomic::AtomicU64,
 }
 
-/// One armed run: the wire identity of the session (as the
-/// `compaction_start` frame carried it, so a synthetic end routes to the
-/// same attached clients), the run's reason, and the abort bookkeeping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InFlightCompaction {
   subject: TerminalCompaction,
-  /// The abort counter at the moment the arm was taken: a watch task
-  /// declares terminal only for the abort it observed.
   abort_epoch: u64,
   phase: AbortPhase,
 }
@@ -52,13 +32,7 @@ struct InFlightCompaction {
 enum AbortPhase {
   Running,
   Requested,
-  /// The supervisor already declared this run terminal (the synthetic
-  /// end went out); a late real end must not redeclare.
   Declared,
-  /// The run is the empty-slot fallback's synthetic stand-in, armed
-  /// before its real `compaction_start` was ever observed: a start
-  /// frame that arrives while this run holds a pending abort reveals
-  /// the very run that abort targeted, so the abort carries onto it.
   Fallback,
 }
 
@@ -77,8 +51,6 @@ impl InFlightCompaction {
   }
 }
 
-/// The terminal declaration returned to the watch task: everything the
-/// synthetic `compaction_end` and the journal record need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TerminalCompaction {
   pub(crate) active_session_id: String,
@@ -86,16 +58,6 @@ pub(crate) struct TerminalCompaction {
 }
 
 impl CompactionSupervision {
-  /// A `compaction_start` frame flowed through: arm the slot. A stale
-  /// slot from a run that never settled is replaced — the new run owns
-  /// the newest abort, like the worker's own slot replacement. One
-  /// pending abort survives the replacement: the fallback's synthetic
-  /// run stands in for a run whose start frame was delayed past the
-  /// abort (a wedged worker's stalled output), so when that frame
-  /// finally arrives it reveals the very run the abort targeted —
-  /// the abort carries onto the newly armed run and the returned
-  /// epoch is the one a watcher must declare against. Every other
-  /// replacement arms un-aborted (a fresh run is a fresh subject).
   pub(crate) fn arm(&self, active_session_id: &str, reason: CompactionReason) -> Option<u64> {
     let epoch = self
       .next_epoch
@@ -119,17 +81,6 @@ impl CompactionSupervision {
     carry.then_some(epoch)
   }
 
-  /// Arm the fallback run of an abort that found no observed run and no
-  /// answering worker (the empty-slot wedge: a supervisor restart or a
-  /// dropped run while the client still holds a loader). A live run that
-  /// armed during the probe wait is never stomped — the abort lands on
-  /// it instead; a terminal leftover yields no fallback (that run was
-  /// already declared). The fallback's reason is `manual` — the abort is
-  /// user-initiated and a manual record replays no durable row — and the
-  /// abort is already requested. The run is synthetic: a delayed
-  /// `compaction_start` for the wedged run replaces it and carries the
-  /// abort onto the real run (`arm`). Returns the epoch to watch, or
-  /// `None`.
   pub(crate) fn arm_aborted_fallback(&self, active_session_id: &str) -> Option<u64> {
     let mut state = self.state.lock().expect("compaction supervision lock");
     let run = state.get_or_insert_with(|| InFlightCompaction {
@@ -145,18 +96,10 @@ impl CompactionSupervision {
     run.request_abort()
   }
 
-  /// A `compaction_end` frame flowed through: the run settled on its
-  /// own (real abort, skip, failure, or success) — the supervisor has
-  /// nothing terminal to declare.
   pub(crate) fn observe_end(&self) {
     *self.state.lock().expect("compaction supervision lock") = None;
   }
 
-  /// The worker connection ended: a run without an abort request dies
-  /// with the worker and rides the normal recovery flow; a run with a
-  /// pending abort is declared terminal immediately — the worker can
-  /// never land its own end now, and the declaration must be durable
-  /// before the relaunch replays the create.
   pub(crate) fn observe_worker_gone(&self) -> Option<TerminalCompaction> {
     let mut state = self.state.lock().expect("compaction supervision lock");
     state
@@ -165,18 +108,11 @@ impl CompactionSupervision {
       .map(|run| run.subject)
   }
 
-  /// An `abort_compaction` landed at the supervisor: mark the armed run
-  /// and return the epoch the watch task declares against. No armed run
-  /// means nothing to supervise — the TS abort is a silent no-op then.
   pub(crate) fn request_abort(&self) -> Option<u64> {
     let mut state = self.state.lock().expect("compaction supervision lock");
     state.as_mut()?.request_abort()
   }
 
-  /// Declare the run terminal when the abort this watch task observed
-  /// never resolved: still armed, still abort-requested at that epoch.
-  /// Returns the declaration for the synthetic end and the journal, or
-  /// `None` when the run settled (or a newer run/abort owns the slot).
   pub(crate) fn declare_terminal_if_unresolved(&self, epoch: u64) -> Option<TerminalCompaction> {
     let mut state = self.state.lock().expect("compaction supervision lock");
     let run = state.as_mut()?;
@@ -188,9 +124,6 @@ impl CompactionSupervision {
   }
 }
 
-/// One persisted terminal compaction: the supervisor's durable record of a
-/// run it declared aborted (its own journal, never the worker's session
-/// file — the worker owns that surface and a wedged worker cannot append).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TerminalCompactionRecord {
@@ -203,17 +136,9 @@ pub(crate) struct TerminalCompactionRecord {
   pub(crate) declared_at: String,
 }
 
-/// The terminal-compaction journal: one append-only JSONL next to the
-/// worker descriptors, latest record per session. Declared records feed
-/// the replacement-worker create replay until they are consumed; a
-/// `compaction_end` that did land clears them.
 pub(crate) struct TerminalCompactionJournal {
   path: PathBuf,
   latest: HashMap<String, TerminalCompactionRecord>,
-  /// Declarations whose durable write failed, kept retryable in
-  /// memory: the replacement replay retries them at the point the
-  /// record is needed instead of the disclosure silently degrading.
-  /// A settled end drops them like a pending record.
   retryable: HashMap<String, TerminalCompactionRecord>,
 }
 
@@ -245,18 +170,6 @@ impl TerminalCompactionJournal {
     latest
   }
 
-  /// Record the terminal declaration (durable before the synthetic end
-  /// goes out, so a supervisor crash between the two still leaves the
-  /// state on disk). A failed durable write does not lose the
-  /// declaration: the record stays retryable in memory for the next
-  /// replacement replay, which retries it at the point the record is
-  /// needed. A manual declaration never displaces a pending record —
-  /// a manual run replays no durable row (the create replay persists
-  /// nothing for it), so letting it overwrite would trade the wedged
-  /// auto run's still-unconsumed disclosure for an inert record (the
-  /// empty-slot fallback after a supervisor restart is exactly that
-  /// case); a successful write also retires any retryable
-  /// predecessor, which the newest declaration supersedes.
   pub(crate) fn declare(&mut self, record: TerminalCompactionRecord) -> Result<()> {
     if record.reason == CompactionReason::Manual
       && (self.latest.contains_key(&record.active_session_id)
@@ -267,8 +180,6 @@ impl TerminalCompactionJournal {
     self.persist(record)
   }
 
-  /// First attempt and replay take the same durable-write path. The
-  /// manual displacement rule applies only to new declarations.
   fn persist(&mut self, record: TerminalCompactionRecord) -> Result<()> {
     let session = record.active_session_id.clone();
     let durable = crate::journal::append_record(&self.path, &serde_json::to_value(&record)?);
@@ -281,9 +192,6 @@ impl TerminalCompactionJournal {
     Ok(())
   }
 
-  /// Drop a session's record and rewrite the journal. The in-memory row
-  /// goes only after the rewrite landed, so a failed rewrite stays
-  /// retryable and memory never diverges from disk.
   fn remove(&mut self, active_session_id: &str) -> Result<()> {
     self.retryable.remove(active_session_id);
     if !self.latest.contains_key(active_session_id) {
@@ -300,18 +208,10 @@ impl TerminalCompactionJournal {
     Ok(())
   }
 
-  /// The run settled after all (`compaction_end` landed): drop the
-  /// record so a later replacement never replays a stale abort.
   pub(crate) fn clear(&mut self, active_session_id: &str) -> Result<()> {
     self.remove(active_session_id)
   }
 
-  /// The unconsumed declaration for a session, if one is pending: the
-  /// replacement worker's create replay carries it so the rebuilt
-  /// transcript discloses the abort. A declaration whose durable
-  /// write failed is retried here first — the replay is the point the
-  /// record is needed — and stays retryable for a later replacement
-  /// when the storage is still failing.
   pub(crate) fn pending(
     &mut self,
     active_session_id: &str,
@@ -322,34 +222,16 @@ impl TerminalCompactionJournal {
     Ok(self.latest.get(active_session_id))
   }
 
-  /// The create replay carried the record: it is consumed and never
-  /// replays again (the journal stays bounded by live declarations).
   pub(crate) fn consume(&mut self, active_session_id: &str) -> Result<()> {
     self.remove(active_session_id)
   }
 }
 
-/// The grace window as a `Duration` (the watch task's sleep).
 pub(crate) fn abort_grace() -> Duration {
   Duration::from_millis(ABORT_GRACE_MS)
 }
 
 impl crate::supervisor::Supervisor {
-  /// The `abort_compaction` supervisor arm (this lane's wedged-compaction
-  /// fix). The acknowledgment is immediate — the TS daemon-mode
-  /// `abortCompaction` is an in-process call that always replies success,
-  /// and the supervisor/worker split must not regress that into the
-  /// worker's 30s route timeout when the worker is the thing that
-  /// wedged. The abort still forwards best-effort so a healthy worker
-  /// aborts its own run and emits the real `compaction_end`; a run that
-  /// stays armed past the grace window gets the supervisor's terminal
-  /// declaration instead. An abort with no observed run probes the
-  /// forward: an answering worker is the TS silent no-op, an unanswering
-  /// one gets a fallback run so the client's loader still resolves.
-  /// A selector superseded by a worker replacement rebinds to the
-  /// session's current resident first (the stale-id rebind the generic
-  /// route applies to every client command — table-fast, so the
-  /// immediate acknowledgment holds).
   pub(crate) async fn handle_abort_compaction(
     self: &Arc<Self>,
     command: &eukhe_types::daemon::DaemonCommand,
@@ -409,12 +291,6 @@ impl crate::supervisor::Supervisor {
     )
   }
 
-  /// Forward the abort to the worker without gating the acknowledgment:
-  /// a healthy worker aborts its run and emits the real `compaction_end`
-  /// (which clears the token through the forwarded-events hook); a
-  /// wedged worker never answers and the bounded timeout retires the
-  /// pending request. Only a successful reply settles the empty-slot
-  /// probe; serialization, routing and worker failures all need fallback.
   fn forward_abort_compaction(
     self: &Arc<Self>,
     resident: &Arc<crate::registry::ResidentWorker>,
@@ -443,9 +319,6 @@ impl crate::supervisor::Supervisor {
     }
   }
 
-  /// The grace-window watch over an abort the token still holds armed:
-  /// when the worker never lands its own `compaction_end`, declare the
-  /// run terminal. One declaration per abort epoch.
   pub(crate) async fn watch_unresolved_compaction_abort(
     self: &Arc<Self>,
     resident: Arc<crate::registry::ResidentWorker>,
@@ -459,21 +332,6 @@ impl crate::supervisor::Supervisor {
       .await;
   }
 
-  /// Land one terminal declaration: the durable record in the
-  /// supervisor's journal (before the broadcast, so a supervisor crash
-  /// between the two still leaves the state on disk for the
-  /// replacement), the adoption count, and the synthetic aborted
-  /// `compaction_end` broadcast that clears every attached loader. A
-  /// failed durable write does not gate the broadcast — resolving the
-  /// attached loaders is the abort's contract regardless of storage —
-  /// the record stays retryable and the next replacement replay
-  /// retries it at the point it is needed.
-  ///
-  /// `take` claims the token's declaration and runs UNDER the journal
-  /// lock, so a real `compaction_end` landing concurrently either
-  /// empties the token first (nothing is taken, nothing written) or
-  /// clears the just-written record right after — a stale record can
-  /// never survive a run that actually settled.
   pub(crate) async fn declare_compaction_terminal(
     self: &Arc<Self>,
     resident: &Arc<crate::registry::ResidentWorker>,
@@ -547,7 +405,6 @@ mod tests {
     supervision
   }
 
-  /// The token lifecycle: arm on start, clear on end, nothing terminal.
   #[test]
   fn armed_run_settles_on_its_own_end() {
     let supervision = supervision_with_run(CompactionReason::Manual);
@@ -556,8 +413,6 @@ mod tests {
     assert_eq!(supervision.declare_terminal_if_unresolved(epoch), None);
   }
 
-  /// The wedged case: armed, aborted, no end within the grace — the
-  /// declaration carries the wire identity and reason.
   #[test]
   fn unresolved_abort_declares_terminal() {
     let supervision = supervision_with_run(CompactionReason::Threshold);
@@ -569,12 +424,9 @@ mod tests {
         reason: CompactionReason::Threshold,
       })
     );
-    // Terminal is one-shot: a late second watch must not redeclare.
     assert_eq!(supervision.declare_terminal_if_unresolved(epoch), None);
   }
 
-  /// A second run after the first abort owns a fresh epoch: the first
-  /// watch task never declares the newer run terminal.
   #[test]
   fn a_newer_run_escapes_an_older_watch() {
     let supervision = supervision_with_run(CompactionReason::Manual);
@@ -591,17 +443,12 @@ mod tests {
     );
   }
 
-  /// An abort with no armed run is the TS silent no-op.
   #[test]
   fn abort_without_a_run_supervises_nothing() {
     let supervision = CompactionSupervision::default();
     assert_eq!(supervision.request_abort(), None);
   }
 
-  /// A worker death without an abort takes the run with it (the normal
-  /// recovery flow owns the surface); an abort-requested run is
-  /// declared terminal on the spot, once — the late watch task finds
-  /// nothing left to declare.
   #[test]
   fn worker_gone_declares_only_aborted_runs() {
     let plain = supervision_with_run(CompactionReason::Manual);
@@ -623,8 +470,6 @@ mod tests {
     );
   }
 
-  /// The fallback arm (an abort with no observed run and no answering
-  /// worker): armed, already abort-requested, reason `manual`.
   #[test]
   fn fallback_arm_is_abort_requested_manual() {
     let supervision = CompactionSupervision::default();
@@ -640,9 +485,6 @@ mod tests {
     );
   }
 
-  /// The fallback never stomps a run that armed during the probe wait:
-  /// the abort lands on the live run (its epoch, its reason), and a
-  /// terminal leftover yields no fallback at all.
   #[test]
   fn fallback_arm_respects_a_live_run() {
     let supervision = supervision_with_run(CompactionReason::Threshold);
@@ -662,12 +504,6 @@ mod tests {
     );
   }
 
-  /// A delayed `compaction_start` replaces the fallback's synthetic run
-  /// and carries the abort onto the real run it reveals (the fallback
-  /// armed before the stalled frame landed): the carried epoch is what
-  /// the reader's watcher declares against, the fallback's old watcher
-  /// never matches again, and the declaration carries the real run's
-  /// reason.
   #[test]
   fn a_delayed_start_frame_carries_the_fallback_abort() {
     let supervision = CompactionSupervision::default();
@@ -692,9 +528,6 @@ mod tests {
     );
   }
 
-  /// A normal replacement never carries an abort: a fresh run is a
-  /// fresh subject — the replaced run's watcher exits and a new abort
-  /// takes the new epoch.
   #[test]
   fn a_normal_replacement_arms_unaborted() {
     let supervision = supervision_with_run(CompactionReason::Manual);
@@ -718,8 +551,6 @@ mod tests {
     );
   }
 
-  /// Epochs never recycle across slot clears: a watch from a settled
-  /// run cannot match a later run that reused the slot.
   #[test]
   fn epochs_stay_monotonic_across_clears() {
     let supervision = supervision_with_run(CompactionReason::Manual);
@@ -731,9 +562,6 @@ mod tests {
     assert_eq!(supervision.declare_terminal_if_unresolved(first), None);
   }
 
-  /// The journal round-trip: declare persists, pending reads it back
-  /// after a reopen (a supervisor restart), consumption removes it, and
-  /// a settled end clears it.
   #[test]
   fn journal_survives_restart_until_consumed_or_cleared() {
     let dir = std::env::temp_dir().join(format!("pa-comp-sup-{}", uuid::Uuid::new_v4()));
@@ -757,7 +585,6 @@ mod tests {
         .expect("declared record");
       assert_eq!(pending.reason, CompactionReason::Threshold);
     }
-    // A supervisor restart: the record is still pending.
     {
       let mut journal = TerminalCompactionJournal::open(&path).unwrap();
       assert!(journal.pending("session-a").unwrap().is_some());
@@ -768,7 +595,6 @@ mod tests {
       let mut journal = TerminalCompactionJournal::open(&path).unwrap();
       assert_eq!(journal.pending("session-a").unwrap(), None);
     }
-    // A settled end clears even a pending record.
     {
       let mut journal = TerminalCompactionJournal::open(&path).unwrap();
       journal
@@ -787,12 +613,6 @@ mod tests {
     }
   }
 
-  /// A manual declaration never displaces a pending record: the
-  /// empty-slot fallback after a supervisor restart must not trade
-  /// the wedged auto run's still-unconsumed disclosure (its record is
-  /// the only one the replay persists a row for) for an inert manual
-  /// one — not on the durable row, not on the retryable slot — while a
-  /// fresh auto declaration supersedes a retryable predecessor.
   #[test]
   fn a_manual_declaration_never_displaces_a_pending_record() {
     let dir = std::env::temp_dir().join(format!("pa-comp-sup-{}", uuid::Uuid::new_v4()));
@@ -807,8 +627,6 @@ mod tests {
       declared_at: "2026-09-23T00:00:00Z".to_string(),
     };
 
-    // Durable displacement: the manual fallback declaration after a
-    // supervisor restart leaves the auto record pending.
     let mut journal = TerminalCompactionJournal::open(&path).unwrap();
     journal
       .declare(record(CompactionReason::Threshold))
@@ -818,7 +636,6 @@ mod tests {
       journal.pending("session-a").unwrap().expect("kept").reason,
       CompactionReason::Threshold
     );
-    // The manual record is not on disk either.
     let on_disk = std::fs::read_to_string(&path).unwrap();
     assert!(on_disk.contains("\"threshold\""));
     assert!(!on_disk.contains("\"manual\""));
@@ -854,11 +671,6 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
   }
 
-  /// A declaration whose durable write failed is not lost: it stays
-  /// retryable and the replacement replay's `pending` retries it; once
-  /// the storage accepts the write the record is durable exactly like
-  /// a first-try declaration, and a settled end drops the retryable
-  /// declaration like a pending record.
   #[test]
   fn a_failed_durable_write_stays_retryable_until_the_replay() {
     let dir = std::env::temp_dir().join(format!("pa-comp-sup-{}", uuid::Uuid::new_v4()));
@@ -879,15 +691,12 @@ mod tests {
       failing.pending("session-a").is_err(),
       "the retry failed too"
     );
-    // The storage heals: the replay's retry lands the record and the
-    // durable journal holds it for the create payload.
     std::fs::remove_dir(&path).unwrap();
     let pending = failing.pending("session-a").unwrap().expect("retried");
     assert_eq!(pending.reason, CompactionReason::Threshold);
     let reloaded = TerminalCompactionJournal::open(&path).unwrap();
     assert!(reloaded.latest.contains_key("session-a"));
 
-    // A settled end drops a retryable declaration like a pending one.
     let path2 = dir.join("compaction-supervision-2.jsonl");
     let mut journal = TerminalCompactionJournal::open(&path2).unwrap();
     std::fs::create_dir_all(&path2).unwrap();

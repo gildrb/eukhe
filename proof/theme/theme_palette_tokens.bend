@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_palette_tokens
-
 import Base
 import ../../laws/theme.bend as Theme
 

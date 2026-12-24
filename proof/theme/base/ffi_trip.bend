@@ -1,7 +1,3 @@
-# eukhe: lemmas of the theme entry's proofs: every request the laws spell
-# (spec/theme/wire.bend) that fits the wire reads back through the entry's
-# decoders, whatever follows it (the wire's round trips, laws/wire.bend)
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../bend/theme/file.bend as TFile
@@ -16,9 +12,6 @@ import ../../base/wire.bend as LWire
 import ../../wire/wire_u32_round_trip.bend as PWireU32RoundTrip
 import ../../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
-# Primitives, turned around
-# -------------------------
-
 def tt.str(+a: String, +rest: String, h: {Tw.fits.str(a) == True{} : Bool}) -> {Wr.Got{a, rest} == Wr.get_str(Wr.put_str(a, rest)) : Wr.Dec<String>}:
   Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(a, rest)), Wr.Got{a, rest}, Wire.wire_str_round_trip(a, rest, h))
 
@@ -27,9 +20,6 @@ def tt.u32(+x: U32, +rest: String) -> {Wr.Got{x, rest} == Wr.get_u32(Wr.put_u32(
 
 def tt.bool(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
-
-# Values
-# ------
 
 def tt.mnat(m: Maybe<&2, Nat>, +rest: String, h: {Tw.fits.mnat(m) == True{} : Bool}) -> {Wr.Got{m, rest} == FTh.get_mnat(Wr.get_nat(Tw.mnat(m, rest))) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:
@@ -69,9 +59,6 @@ def tt.mu32(m: Maybe<&2, U32>, +rest: String) -> {Wr.Got{m, rest} == FTh.get_mu3
     case Some{+x}:
       %tt.u32(x, rest) : {Wr.Got{Some{x}, rest} == FTh.get_mu32.some(_) : Wr.Dec<Maybe<&2, U32>>}
       {==}
-
-# Variables and colors
-# --------------------
 
 def tt.var(+n: String, +j: TFile.Json, +rest: String, hn: {Tw.fits.str(n) == True{} : Bool}, hj: {Tw.fits.json(j) == True{} : Bool}) -> {Wr.Got{TFile.Var{n, j}, rest} == FTh.get_var(Tw.var(TFile.Var{n, j}, rest)) : Wr.Dec<TFile.Var>}:
   %tt.str(n, Tw.json(j, rest), hn) : {Wr.Got{TFile.Var{n, j}, rest} == FTh.get_var.go(_) : Wr.Dec<TFile.Var>}
@@ -142,9 +129,6 @@ def tt.cols(es: List<&2, TFile.REnt>, +rest: String, hl: {LawsBase.wire_fits(Lis
       %LWire.pc.nat(1n+List.length(&2, TFile.REnt, t), Tw.col(e, Tw.cols.items(t, rest)), hl) : {Wr.Got{e <> t, rest} == FTh.get_cols(_) : Wr.Dec<List<&2, TFile.REnt>>}
       tt.cols_go(t, e, rest, h)
 
-# Files
-# -----
-
 def tt.file(f: TFile.RFile, +rest: String, +h: {Tw.fits.file(f) == True{} : Bool}) -> {Wr.Got{f, rest} == FTh.get_file(Wr.get_str(Tw.file(f, rest))) : Wr.Dec<TFile.RFile>}:
   match f:
     case TFile.RFile{+nm, +vs, +es, +pg, +cd, +io}:
@@ -181,9 +165,6 @@ def tt.file(f: TFile.RFile, +rest: String, +h: {Tw.fits.file(f) == True{} : Bool
       %tt.mjson(cd, r3, h7) : {Wr.Got{TFile.RFile{nm, vs, es, pg, cd, io}, rest} == FTh.get_file.card(nm, vs, es, pg, _) : Wr.Dec<TFile.RFile>}
       %tt.mjson(io, rest, h8) : {Wr.Got{TFile.RFile{nm, vs, es, pg, cd, io}, rest} == FTh.get_file.info(nm, vs, es, pg, cd, _) : Wr.Dec<TFile.RFile>}
       {==}
-
-# Sources
-# -------
 
 def tt.mfile(+f: TFile.RFile, +rest: String, h: {Tw.fits.file(f) == True{} : Bool}) -> {Wr.Got{Some{f}, rest} == FTh.get_mfile(Wr.get_nat(Tw.mfile(Some{f}, rest))) : Wr.Dec<Maybe<&2, TFile.RFile>>}:
   %tt.file(f, rest, h) : {Wr.Got{Some{f}, rest} == FTh.get_mfile.some(_) : Wr.Dec<Maybe<&2, TFile.RFile>>}
@@ -241,10 +222,6 @@ def tt.srcs(ss: List<&2, TResolve.Src>, +rest: String, hl: {LawsBase.wire_fits(L
       %LWire.pc.nat(1n+List.length(&2, TResolve.Src, t), Tw.src(x, Tw.srcs.items(t, rest)), hl) : {Wr.Got{x <> t, rest} == FTh.get_srcs(_) : Wr.Dec<List<&2, TResolve.Src>>}
       tt.srcs_go(t, x, rest, h)
 
-# Requests
-# --------
-
-# a request the laws spell that fits reads back, whatever follows it
 def tt.req(r: FTh.Req, +rest: String, +h: {Tw.fits(r) == True{} : Bool}) -> {Wr.Got{r, rest} == FTh.get_req.go(Wr.get_nat(Tw.req(r, rest))) : Wr.Dec<FTh.Req>}:
   match r:
     case FTh.Load{+f}:

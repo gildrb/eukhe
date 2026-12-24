@@ -34,62 +34,37 @@ use crate::durable::entries::{custom_entry_draft, input_origin, is_input_entry};
 use crate::durable::loop_mode::LOOP_MODE_DOC;
 use crate::durable::{HarnessCell, HostDeps, SessionHost};
 
-/// The extension's name.
 pub const WORK_LEFT_EXTENSION: &str = "eukhe.work_left";
 
-/// How many entries one read of the session's work or of the run's acts
-/// takes.
 const PAGE: usize = 256;
 
-/// The tools that only read: the documents' read tools and the chat
-/// memory's.
 const READ_TOOLS: [&str; 5] = ["read", "grep", "glob", "zoom", "date"];
 
-/// The work-left Director's last decision (`eukhe.directors`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkLeftRecord {
-  /// The generation whose final answer it decided: a rerun of it repeats
-  /// the decision.
   pub task_id: TaskId,
-  /// The first input of the run: the progress check compares within one
-  /// run.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub input: Option<SubmissionId>,
-  /// The session's work at the decision ([`WorkLedger::count`]).
   pub work: u64,
-  /// The continuations in a row with no new work, as the progress check
-  /// counted them.
   pub stalls: u64,
   pub outcome: WorkLeftOutcome,
 }
 
-/// What the conversation's last run found left of its task, for its
-/// report (`eukhe.directors`): each final answer the autonomous run's step
-/// or the work-left Director decides rewrites it ([`found_left`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundLeft {
-  /// The first input of the run: a later answer of the same run that
-  /// stands unread keeps `items`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub input: Option<SubmissionId>,
-  /// The items of the run's latest reading of work left, or why it
-  /// stopped for want of progress; never empty.
   pub items: Vec<String>,
-  /// The conversation's newest input entry at the decision: a newer one
-  /// starts another run, which `items` does not tell of.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub newest_input: Option<EntryId>,
 }
 
-/// What the work-left Director decided.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum WorkLeftOutcome {
-  /// The run went on with this harness continuation.
   Continue { text: String },
-  /// The final answer stood.
   Yield,
 }
 
@@ -102,10 +77,6 @@ impl WorkLeftRecord {
   }
 }
 
-/// The services of the work-left Director: the session's Harness, budget
-/// gate and final-answer judge, the Director stack's limits (read at each
-/// step), and the work of each conversation its progress check counts (a
-/// cache of what the transcript shows).
 #[derive(Clone)]
 pub(crate) struct WorkLeftHost {
   pub(crate) harness: HarnessCell,
@@ -116,10 +87,6 @@ pub(crate) struct WorkLeftHost {
   pub(crate) host: SessionHost,
 }
 
-/// The work-left Director's extension of one session: its `on_yield` hook
-/// over the session's Harness, budget gate and judge
-/// (`acceptance::answer_judge`), with the Director stack's limits from the
-/// `directors` settings.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let settings = Arc::clone(&deps.settings);
@@ -138,9 +105,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   })
 }
 
-/// The work-left Director's `on_yield` hook on `pi.generation`. Its
-/// extension installs after the one that runs the Director stack: the
-/// first continuation wins, so it runs only when the stack's step yields.
 pub(crate) fn work_left_hook(host: WorkLeftHost) -> HookRegistration {
   hook(
     &*GENERATION_TASK,
@@ -165,8 +129,6 @@ pub(crate) fn work_left_hook(host: WorkLeftHost) -> HookRegistration {
   )
 }
 
-/// The facts the step reads, with the progress check's count and the
-/// work it compared, and the reason it stopped, if any.
 #[derive(Debug)]
 struct Gathered {
   facts: Facts,
@@ -176,8 +138,6 @@ struct Gathered {
 }
 
 impl WorkLeftHost {
-  /// The work-left step at a final answer; `Some` continues the run with
-  /// that harness text.
   #[tracing::instrument(skip_all)]
   pub(super) async fn on_yield(
     &self,
@@ -255,8 +215,6 @@ impl WorkLeftHost {
       .await
   }
 
-  /// The facts at the final answer of the run whose first input is
-  /// `input`; the reading is not read yet.
   async fn gather(
     &self,
     api: &HookApi,
@@ -288,8 +246,6 @@ impl WorkLeftHost {
     let check = stall_check(limits.stall_steps, compared(last), work);
     let (progress, no_progress) = match check {
       Stall::Go { stalls } => (Progress::Go { stalls }, None),
-      // The chain stops at the cap, where the autonomous run is
-      // steered: the work-left Director has no other approach to ask.
       Stall::Stop { stalls } | Stall::Steer { stalls } => (
         Progress::Stop { stalls },
         Some(format!(
@@ -304,8 +260,6 @@ impl WorkLeftHost {
       .map_or(limits.max_steps, |run| run.left);
     Ok(Gathered {
       facts: Facts {
-        // A host that ends with its runs decides when the final answer
-        // stands; it never starts another model request at the idle boundary.
         driven: autonomous || looping || self.host == SessionHost::EndsWithRuns,
         queued,
         acted,
@@ -321,10 +275,6 @@ impl WorkLeftHost {
   }
 }
 
-/// The work-left judge's reading of `answer`, the final answer of
-/// `conversation_id` (`acceptance::read_work_left`: one request, no tools,
-/// the answer alone), with the items it listed as work the agent can still
-/// do now. An answer with no text has no verdict.
 pub(crate) async fn judge_answer(
   judge: &dyn Judge,
   conversation_id: ConversationId,
@@ -337,13 +287,6 @@ pub(crate) async fn judge_answer(
   reading_of(read_work_left(judge, conversation_id, &text, cx).await)
 }
 
-/// What the run whose first input is `input` has found left of its task
-/// once a Director decided its answer, from `last`, what the conversation's
-/// last decision found: `stop`, why the run stopped for want of progress,
-/// else the items of the judge's reading of work left. A reading of no
-/// work left, or no verdict, clears it, and so does another run; an answer
-/// that stands unread keeps what the run last found. `None`: nothing is
-/// left. `newest_input` is the conversation's newest input entry now.
 pub(crate) fn found_left(
   last: Option<&FoundLeft>,
   input: Option<SubmissionId>,
@@ -367,8 +310,6 @@ pub(crate) fn found_left(
   })
 }
 
-/// The conversation's newest input entry (a user entry, whatever its
-/// origin): each run starts with one.
 pub(crate) async fn newest_input(
   conversation: &Conversation,
   cx: &Context,
@@ -379,8 +320,6 @@ pub(crate) async fn newest_input(
   .await
 }
 
-/// Search newest first, stopping before reading any older entries or pages
-/// once a decision is available.
 async fn newest_match<T>(
   conversation: &Conversation,
   cx: &Context,
@@ -397,13 +336,7 @@ async fn newest_match<T>(
   Ok(None)
 }
 
-/// What the conversation's last run found left of its task, for its
-/// report ([`FoundLeft`]): `None` when nothing is left, and once another
-/// run started (an input entry newer than the last decision's).
-///
 /// # Errors
-///
-/// The conversation's Director state or entries cannot be read.
 pub async fn run_left(
   harness: &Harness,
   conversation: &Conversation,
@@ -419,13 +352,11 @@ pub async fn run_left(
   Ok((newest_input(conversation, cx).await? == found.newest_input).then_some(found.items))
 }
 
-/// The text of a final answer, when it has any.
 fn answer_text(answer: &AssistantMessage) -> Option<String> {
   let text = answer.content.content_text("\n").into_owned();
   (!text.trim().is_empty()).then_some(text)
 }
 
-/// The rule's reading of the judge's, with the items it listed as left.
 fn reading_of(reading: AnswerReading) -> (Reading, Vec<String>) {
   match reading {
     AnswerReading::Done => (Reading::Finished, Vec::new()),
@@ -434,12 +365,6 @@ fn reading_of(reading: AnswerReading) -> (Reading, Vec<String>) {
   }
 }
 
-/// The harness continuation of an answer that left the work `items`
-/// undone (the judge's own short items; none when it listed none): the
-/// work-left Director's, and an autonomous run's whose passing claim left
-/// work. It sends the agent to that work only: nothing beyond it, nothing
-/// intrusive the user did not ask for, and what needs the user stays
-/// undone.
 pub(crate) fn left_continuation(items: &[String]) -> String {
   let left = if items.is_empty() {
     "[director: work left] The final answer leaves task work you can still do now.".to_owned()
@@ -455,8 +380,6 @@ pub(crate) fn left_continuation(items: &[String]) -> String {
     )
 }
 
-/// The display row that tells the user the run went on (the model does not
-/// see it).
 pub(crate) fn left_notice(items: &[String]) -> SessionResult<eukhe_durable::types::EntryDraft> {
   let text = if items.is_empty() {
     "The final answer left task work undone; the run went on.".to_owned()
@@ -475,8 +398,6 @@ pub(crate) fn left_notice(items: &[String]) -> SessionResult<eukhe_durable::type
   )?)
 }
 
-/// The work the session did so far, for a progress check: the cache reads
-/// the entries it did not read yet.
 pub(crate) async fn read_work(
   cache: &Mutex<HashMap<ConversationId, WorkLedger>>,
   conversation: &Conversation,
@@ -512,11 +433,8 @@ pub(crate) async fn read_work(
   }
 }
 
-/// Whether the run made a tool call with an effect since the user's last
-/// message (the newest user entry of the user's own words).
 async fn acted_since_user(conversation: &Conversation, cx: &Context) -> SessionResult<bool> {
   let acted = newest_match(conversation, cx, |entry| {
-    // Signal stores the same origin on a custom input, not a pi.user row.
     if is_input_entry(entry)
       && input_origin(entry)
         .map_err(|error| SessionError::error(format!("a user entry's origin: {error}")))?
@@ -530,7 +448,6 @@ async fn acted_since_user(conversation: &Conversation, cx: &Context) -> SessionR
   Ok(acted.unwrap_or(false))
 }
 
-/// Whether the entry records a tool call with an effect.
 #[must_use]
 pub fn entry_acted(entry: &EntryRecord) -> bool {
   entry.model.iter().flatten().any(|message| match message {
@@ -539,9 +456,6 @@ pub fn entry_acted(entry: &EntryRecord) -> bool {
   })
 }
 
-/// Whether the call behind `result` had an effect: every tool but the
-/// read-only ones; a `bash` call when a step has an effect other than
-/// reading, or when its steps are not recorded.
 #[must_use]
 pub fn tool_acted(result: &ToolResultMessage) -> bool {
   match result.tool_name.as_str() {

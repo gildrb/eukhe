@@ -126,12 +126,10 @@ class InstallTest(unittest.TestCase):
     project_lock = os.environ[pip_module.PROJECT_LOCK_ENV]
     packages = os.environ[pip_module.PROJECT_PACKAGES_ENV]
     start = f"pip install --no-config --python {sys.executable} --require-hashes --only-binary :all: -r "
-    # Eukhe's package goes into the kernel env, with Eukhe's lock alone.
     self.assertTrue(shared.startswith(start) and shared.endswith(f" -c {lock}"), shared)
     self.assertEqual(
       shared_pins, f"dill==0.4.1 --hash=sha256:{HASH_A} --hash=sha256:{HASH_B}"
     )
-    # The project's goes beside it, with both locks.
     self.assertTrue(
       project.startswith(start)
       and project.endswith(f" -c {lock} -c {project_lock} --target {packages}"),
@@ -239,7 +237,6 @@ class ImportTest(unittest.TestCase):
     kernel = LockedKernel(self)
     finder = pip_module.LockedPackageFinder()
     namespace: dict[str, object] = {"finder": finder}
-    # A cell's frame: its file name is not a file of the interpreter.
     exec(
       compile("spec = finder.find_spec('eukhe_absent_dist')", "<cell-1>", "exec"),
       namespace,

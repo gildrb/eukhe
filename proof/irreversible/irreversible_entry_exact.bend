@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW irreversible_entry_exact
-#
-# PROOF: each decoder stage answers Got only for the spelling of what it
-# read so far, every number within the wire (wire_nat_exact,
-# wire_list_exact with their fits); a list that reads as a ledger is that
-# ledger's spelling (LA.irb.ledger_exact); a value is answered only for a
-# request read whole, nothing left (irx.top).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../bend/ffi_irreversible.bend as FIr
@@ -21,8 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_list_exact.bend as PWireListExact
 import ./base.bend as LA
 
-# what a request decoder answers is the spelling of a request that fits,
-# then its rest
 def irx.Q(s: String, d: Wr.Dec<FIr.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -38,9 +28,6 @@ def irx.classes(+s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}
       (Equal.trans(String, s, Wr.put_nat(0n, s1), Wr.put_nat(0n, Irreversible.sp_ir_ns(cs, s2)), pre, Equal.cong(String, String, z => Wr.put_nat(0n, z), s1, Irreversible.sp_ir_ns(cs, s2), e)), LGlobEntry.ge.nats_fit(s1, cs, s2, ee))
     case Wr.Bad{}:
       Unit{}
-
-# Records (tag 1)
-# ---------------
 
 def irx.rec_k(+s: String, +es: List<&2, Ir.Entry>, +s2: String, pre: {s == Wr.put_nat(1n, Irreversible.sp_ir_ns(Irreversible.sp_ir_ledger(es), s2)) : String}, fl: {Irreversible.ir_ns_fit(Irreversible.sp_ir_ledger(es)) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> irx.Q(s, FIr.get_record.key(es, d)):
   match d:
@@ -73,9 +60,6 @@ def irx.rec(+s: String, +s1: String, pre: {s == Wr.put_nat(1n, s1) : String}, d:
     case Wr.Bad{}:
       Unit{}
 
-# Reports (tag 2)
-# ---------------
-
 def irx.rep_r(+s: String, +es: List<&2, Ir.Entry>, +s2: String, pre: {s == Wr.put_nat(2n, Irreversible.sp_ir_ns(Irreversible.sp_ir_ledger(es), s2)) : String}, fl: {Irreversible.ir_ns_fit(Irreversible.sp_ir_ledger(es)) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> irx.Q(s, FIr.get_report.run(es, d)):
   match d:
     case Wr.Got{+r, +s3}:
@@ -107,9 +91,6 @@ def irx.rep(+s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String}, d:
     case Wr.Bad{}:
       Unit{}
 
-# The tag
-# -------
-
 def irx.tag_at(+s: String, t: Nat, +s1: String, pre: {s == Wr.put_nat(t, s1) : String}) -> irx.Q(s, FIr.get_req.tag(t, s1)):
   match t:
     case 0n:
@@ -131,7 +112,6 @@ def irx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
 def irx.T(s: String) -> Type:
   Sigma<&1, &1, FIr.Req, q => {s == Irreversible.sp_ir_req(q, "") : String} & {Irreversible.ir_req_fits(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def irx.top(-s: String, d: Wr.Dec<FIr.Req>, hq: irx.Q(s, d), ok: {LawsBase.wire_opens_err(FIr.run(d)) == False{} : Bool}) -> irx.T(s):
   match d:
     case Wr.Got{+q, rest}:

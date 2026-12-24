@@ -55,18 +55,14 @@ x11rb::atom_manager! {
     }
 }
 
-/// Bound on ancestor and descendant walks.
 const TREE_WALK_LIMIT: usize = 32;
-/// How long a takeover gives the window manager to focus its target.
 const ACTIVATION_BUDGET: Duration = Duration::from_millis(1500);
 const FOCUS_POLL: Duration = Duration::from_millis(25);
 
-/// An X window id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct XWindow(pub(super) xproto::Window);
 
 impl XWindow {
-  /// The X window a session window id names; ids are decimal.
   pub(super) fn of(id: &WindowId) -> Result<Self, WindowError> {
     id.as_str()
       .parse()
@@ -79,7 +75,6 @@ impl XWindow {
   }
 }
 
-/// Why an X request failed.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum XError {
   #[error("cannot connect to the X server: {0}")]
@@ -96,14 +91,12 @@ pub(super) enum XError {
   NoPair,
 }
 
-/// A refusal the platform reports in its own words.
 pub(super) fn platform_refusal(detail: impl Into<Detail>) -> Error {
   Error::Refused(Refusal::Platform {
     detail: detail.into(),
   })
 }
 
-/// A failure once input went out: some of it may have landed.
 pub(super) fn input_failed(detail: impl Into<Detail>) -> Error {
   Error::Unverified(Unverified::InputFailed {
     detail: detail.into(),
@@ -117,23 +110,19 @@ fn ax_refusal(detail: &'static str) -> Error {
 }
 
 impl From<XError> for Error {
-  /// A failed query sent nothing.
   fn from(error: XError) -> Self {
     refused(&error)
   }
 }
 
-/// A failure once input went out: some of it may have landed.
 pub(super) fn landed(error: &XError) -> Error {
   input_failed(error.to_string())
 }
 
-/// A failure before input went out.
 pub(super) fn refused(error: &XError) -> Error {
   platform_refusal(error.to_string())
 }
 
-/// The extensions this server offers that the backend uses.
 #[derive(Clone, Copy)]
 pub(super) struct Extensions {
   pub(super) xtest: Support,
@@ -141,7 +130,6 @@ pub(super) struct Extensions {
   pub(super) composite: Support,
 }
 
-/// What `_NET_WM_WINDOW_TYPE` says a window is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
   Normal,
@@ -158,7 +146,6 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-  /// Windows a user works in: the window list keeps these.
   fn listed(self) -> bool {
     match self {
       Self::Normal | Self::Dialog | Self::Utility | Self::Toolbar | Self::Splash => true,
@@ -172,8 +159,6 @@ impl Kind {
   }
 }
 
-/// A top-level window: the root's child and the client window inside it
-/// (the same window without a reparenting window manager).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TopLevel {
   frame: XWindow,
@@ -188,7 +173,6 @@ pub(super) struct X11 {
   pair: Pair,
 }
 
-/// Connects to the display and finds the root window of its screen.
 pub(super) fn connect_root() -> Result<(RustConnection, xproto::Window), XError> {
   let (conn, screen) = RustConnection::connect(None)?;
   let root = conn
@@ -230,7 +214,6 @@ impl X11 {
     self.extensions
   }
 
-  /// The accessibility bus address the X root publishes (`AT_SPI_BUS`).
   pub(super) fn atspi_address(&self) -> Option<String> {
     let reply = self.optional_property(
       self.root,
@@ -257,7 +240,6 @@ impl X11 {
     Ok((reply.type_ != x11rb::NONE).then_some(reply))
   }
 
-  /// A property read, treating a failed read as absent.
   fn optional_property(
     &self,
     window: xproto::Window,
@@ -301,7 +283,6 @@ impl X11 {
       .is_ok_and(|reply| reply.is_some())
   }
 
-  /// Whether an EWMH window manager runs.
   fn managed(&self) -> bool {
     self
       .window_property(self.root, self.atoms._NET_SUPPORTING_WM_CHECK)
@@ -328,7 +309,6 @@ impl X11 {
       AtomEnum::ANY.into(),
       1024,
     ) {
-      // `STRING` is Latin-1.
       Ok(Some(reply)) if reply.type_ == u32::from(AtomEnum::STRING) => {
         reply.value.iter().map(|byte| char::from(*byte)).collect()
       }
@@ -337,7 +317,6 @@ impl X11 {
     }
   }
 
-  /// The application name: the `WM_CLASS` class, else the process name.
   fn app(&self, window: XWindow, pid: Option<Pid>) -> String {
     let class = self
       .optional_property(
@@ -377,7 +356,6 @@ impl X11 {
       (atoms._NET_WM_WINDOW_TYPE_COMBO, Kind::Menu),
       (atoms._NET_WM_WINDOW_TYPE_DND, Kind::DragIcon),
     ];
-    // The first type the window lists that this backend knows wins.
     let kind = types
       .value32()
       .into_iter()
@@ -392,7 +370,6 @@ impl X11 {
     kind
   }
 
-  /// Where a client window's content sits on the root, shadow excluded.
   pub(super) fn placed(&self, window: XWindow) -> Result<GlobalRect, XError> {
     let geometry = self.conn.get_geometry(window.0)?.reply()?;
     let origin = self
@@ -414,8 +391,6 @@ impl X11 {
     })
   }
 
-  /// The client inside a root child: the window itself when it has
-  /// `WM_STATE` or no child does.
   fn client_of(&self, frame: XWindow) -> XWindow {
     if self.has(frame.0, self.atoms.WM_STATE) {
       return frame;
@@ -442,7 +417,6 @@ impl X11 {
     frame
   }
 
-  /// The root child holding `window`.
   fn frame_of(&self, window: XWindow) -> XWindow {
     let mut current = window.0;
     for _ in 0..TREE_WALK_LIMIT {
@@ -462,7 +436,6 @@ impl X11 {
     (tree.parent != x11rb::NONE).then_some(tree.parent)
   }
 
-  /// Whether `inner` is `outer` or inside it.
   pub(super) fn is_within(&self, inner: xproto::Window, outer: XWindow) -> bool {
     let mut current = inner;
     for _ in 0..TREE_WALK_LIMIT {
@@ -477,7 +450,6 @@ impl X11 {
     false
   }
 
-  /// Top-level windows, front to back.
   fn toplevels(&self) -> Result<Vec<TopLevel>, XError> {
     let stacking = self
       .property(
@@ -513,8 +485,6 @@ impl X11 {
     )
   }
 
-  /// The window holding the user's focus: the window manager's active
-  /// window, else the core focus.
   fn focused(&self) -> Option<xproto::Window> {
     if self.managed() {
       if let Some(active) = self.window_property(self.root, self.atoms._NET_ACTIVE_WINDOW) {
@@ -525,7 +495,6 @@ impl X11 {
     (focus > 1).then_some(focus)
   }
 
-  /// The windows a user works in, front to back, in global points.
   pub(super) fn windows(&self) -> Result<Vec<Window>, XError> {
     let focused = self.focused();
     Ok(
@@ -537,8 +506,6 @@ impl X11 {
     )
   }
 
-  /// `top` as the window list shows it; `None` for windows it skips or
-  /// that vanished while read.
   fn describe(&self, top: TopLevel, focused: Option<xproto::Window>) -> Option<Window> {
     let attributes = self
       .conn
@@ -571,8 +538,6 @@ impl X11 {
     })
   }
 
-  /// The listed window of process `pid` titled `title`: where an
-  /// accessibility frame's keys go.
   pub(super) fn window_of(&self, pid: Pid, title: &str) -> Result<Window, Error> {
     let mut matches = self
       .windows()?
@@ -587,8 +552,6 @@ impl X11 {
     }
   }
 
-  /// The top-level window shown at `(x, y)`, override-redirect popups
-  /// included.
   fn shown_at(&self, x: i16, y: i16) -> Result<Option<XWindow>, XError> {
     let tree = self.conn.query_tree(self.root)?.reply()?;
     for child in tree.children.into_iter().rev() {
@@ -613,7 +576,6 @@ impl X11 {
     Ok(None)
   }
 
-  /// Whether the core keyboard focus is on `window` or inside it.
   fn focus_within(&self, window: XWindow) -> bool {
     self
       .conn
@@ -623,14 +585,11 @@ impl X11 {
       .is_some_and(|reply| self.is_within(reply.focus, window))
   }
 
-  /// Asks the window manager to activate `window`, as a pager would.
   fn request_activation(
     &self,
     window: xproto::Window,
     current: xproto::Window,
   ) -> Result<(), ConnectionError> {
-    // Source 2: a pager, which window managers honour without focus
-    // stealing prevention.
     let event = ClientMessageEvent::new(
       32,
       window,
@@ -648,8 +607,6 @@ impl X11 {
       .map(|_| ())
   }
 
-  /// Makes `window` the focused window, waiting until the window manager
-  /// (or, without one, the server) confirms it. Nothing reaches the app.
   fn activate(&self, window: XWindow, token: &Token) -> Result<(), Error> {
     if self.focus_within(window) {
       return Ok(());
@@ -691,7 +648,6 @@ impl X11 {
     )))
   }
 
-  /// The focus and pointer a takeover hands back.
   fn user_state(&self) -> Result<UserState, XError> {
     let focus = self.conn.get_input_focus()?.reply()?;
     let pointer = self.conn.query_pointer(self.root)?.reply()?;
@@ -706,14 +662,10 @@ impl X11 {
     })
   }
 
-  /// Gives focus back to the user's window while `target` still holds it,
-  /// and the pointer back when the takeover left it where it moved it.
   fn hand_back(&self, user: &UserState, target: XWindow, moved_to: Option<(i16, i16)>) {
     if self.focus_within(target) {
       match user.active.filter(|active| *active != target.0) {
         Some(active) => {
-          // Best effort: the input already landed, so a failed
-          // hand-back must not fail the step and invite a retry.
           self.request_activation(active, target.0).ok();
         }
         None if user.focus > 1 => {
@@ -744,7 +696,6 @@ impl X11 {
   }
 }
 
-/// What the user had before a takeover.
 struct UserState {
   active: Option<xproto::Window>,
   focus: xproto::Window,
@@ -761,7 +712,6 @@ fn present(conn: &RustConnection, name: &'static str) -> Result<Support, XError>
   )
 }
 
-/// Probes an extension only when the server offers it.
 fn present_with(
   conn: &RustConnection,
   name: &'static str,
@@ -773,7 +723,6 @@ fn present_with(
   }
 }
 
-/// The class of a `WM_CLASS` value `instance\0class\0`.
 fn wm_class(value: &[u8]) -> Option<&str> {
   let mut parts = value.split(|byte| *byte == 0);
   let instance = parts.next()?;
@@ -786,11 +735,8 @@ fn wm_class(value: &[u8]) -> Option<&str> {
     .filter(|class| !class.is_empty())
 }
 
-/// How long an opened application gets to show a window.
 const APP_WINDOW_WAIT: Duration = Duration::from_secs(5);
 
-/// Brings forward the window of process `pid`, or of any process running
-/// `executable`, waiting for one to appear.
 pub(in crate::linux) fn activate_process(
   pid: Option<Pid>,
   executable: Option<&Path>,

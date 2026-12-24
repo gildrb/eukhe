@@ -9,30 +9,11 @@ use normalize::{FrameParams, nfc_units, raw_head_space_units, stream_norm, trim_
 
 use crate::utok::utf::Unit;
 
-/// One reconstructed tokenizer generation.
-///
-/// | family | model generation |
-/// |---|---|
-/// | `V3` | Claude 3 through Opus 4.6 (and every non-opus Claude < 5) |
-/// | `V47` | Opus 4.7 through 4.9 |
-/// | `V5` | Opus 5 |
-/// | `V5Sonnet` | Sonnet 5, Fable 5 (non-opus 5-series) |
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Family {
-  /// Claude 3 … Opus 4.5/4.6 vocabulary, curly quotes folded, ⟨caps⟩ at 4+.
   V3,
-  /// Opus 4.7+ vocabulary: quotes literal, ⟨caps⟩ disabled.
   V47,
-  /// v4.7 vocabulary with the opus-5 message frame: no frame ⟨bow⟩,
-  /// trailing ASCII whitespace absorbed for free, overhead 6.
   V5,
-  /// v4.7 vocabulary with the sonnet/fable-5 frame: no frame ⟨bow⟩,
-  /// overhead 6, and a trailing-newline ladder — the frame appends nothing
-  /// but absorbs one token of the content-final newline run
-  /// (`tile(run) - 1`). Measured live against `claude-sonnet-5` /
-  /// `claude-fable-5` (2026-08-19; ladder dips pinned at run = 32);
-  /// upstream ctok's "Sonnet 5 counts like Opus 5" does not hold on
-  /// trailing whitespace.
   V5Sonnet,
 }
 
@@ -64,11 +45,6 @@ impl Family {
   }
 }
 
-/// Token count of `units` (any UTF flavor) as message *content*: the
-/// min-cost tiling of the marked stream, without the fixed per-message
-/// frame. This is the right quantity for budget checks that sum
-/// fragments. Valid text counts flavor-invariantly; malformed units decode
-/// permissively as U+FFFD (utf.rs semantics).
 pub(crate) fn content_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
   let (core, p) = family.frame();
   let head_space = raw_head_space_units(units);
@@ -78,21 +54,14 @@ pub(crate) fn content_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
     tiler.finish()
   };
   if let Some(appended) = p.appended_newlines {
-    // One token can span into the frame. Split the normalized tail
-    // once, so the stream and the ladder price disjoint content.
     let norm = nfc_units(units, p.fold_quotes);
     let body = norm.trim_end_matches('\n');
     tile(body) + core.ladder_tail_cost(norm.len() - body.len(), appended)
   } else {
-    // The v5 frame absorbs raw ASCII whitespace before NFC: folded NBSP
-    // and other spaces are not free at the end.
     tile(&nfc_units(trim_end_ws(units), p.fold_quotes))
   }
 }
 
-/// Reconstructed `count_tokens` value for `units` as a single user message:
-/// content tiling plus the measured message frame (ctok's `token_count`).
-// Exercised by the fixture tests; `lib.rs` only routes content counts.
 #[cfg_attr(not(test), allow(dead_code, reason = "used only by fixture tests"))]
 pub(crate) fn message_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
   content_token_count(units, family) + family.frame().1.message_overhead
@@ -112,9 +81,6 @@ mod tests {
     v5: u32,
   }
 
-  /// Ground truth recorded from Python ctok 1.0.0 (`token_count(text, v)`
-  /// for v in 3.0/4.7/5.0). Regenerate with a `uv run --with ctok` sweep if
-  /// the vendored vocabulary files are updated.
   fn fixtures() -> Vec<Fixture> {
     serde_json::from_str(include_str!("testdata/fixtures.json")).expect("fixtures parse")
   }
@@ -165,8 +131,6 @@ mod tests {
 
   #[test]
   fn content_count_is_message_minus_frame() {
-    // The public split every consumer relies on: summing fragments must
-    // never include per-message frame overhead.
     assert_eq!(content_token_count(b"", Family::V5), 0);
     for (family, overhead) in [
       (Family::V3, 7),
@@ -182,11 +146,6 @@ mod tests {
     }
   }
 
-  /// The stream spells markers as bytes no text can produce (`nfc` strips
-  /// every C0 control and folds NUL), so text that contains ctok's own marker
-  /// noncharacters, private-use codepoints, or raw controls tiles as the text
-  /// it is — no escaping stage in between. These rows were verified against
-  /// the previous noncharacter-marker encoder, which did escape them.
   #[test]
   fn marker_lookalikes_count_as_text() {
     let rows: &[(&str, [u32; 4])] = &[
@@ -195,10 +154,8 @@ mod tests {
       ("\u{fdd4}WORD", [13, 18, 12, 12]),
       ("\u{fdd0}\u{fdd1}\u{fdd2}\u{fdd3}\u{fdd4}", [23, 27, 21, 21]),
       ("hello \u{fdd0}world\u{fdd1} bye", [18, 24, 19, 19]),
-      // Private use is stripped, so both neighbours join one word.
       ("a\u{e000}b\u{e004}c", [8, 13, 8, 8]),
       ("\u{e000}\u{e001}\u{e002}", [8, 12, 6, 6]),
-      // C0 controls are stripped; NUL folds to a space instead.
       ("a\u{01}\u{08}b\u{7f}c", [8, 13, 8, 8]),
       ("a\0b", [9, 13, 8, 8]),
     ];

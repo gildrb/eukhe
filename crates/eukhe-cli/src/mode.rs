@@ -6,7 +6,6 @@ use eukhe_types::acceptance::{AcceptanceSeed, CheckSpec};
 
 use crate::args::{Args, AutonomousConfig, Mode};
 
-/// The process-level execution mode, mirroring `AppMode` in main.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
   Interactive,
@@ -18,8 +17,6 @@ pub enum AppMode {
 }
 
 impl AppMode {
-  /// Resolve the execution mode from parsed args and stdin TTY state,
-  /// mirroring `resolveAppMode`.
   #[must_use]
   pub fn resolve(parsed: &Args, stdin_is_tty: bool) -> AppMode {
     match parsed.mode {
@@ -49,9 +46,6 @@ impl AppMode {
     }
   }
 
-  /// How a session this mode opens is hosted: print and json mode close
-  /// it once its runs settle and the process exits; every other mode
-  /// keeps it open between runs.
   #[must_use]
   pub fn session_host(self) -> SessionHost {
     match self {
@@ -61,13 +55,6 @@ impl AppMode {
   }
 }
 
-/// The acceptance checks the `--accept-*` flags ask for (and the removed
-/// `--autonomous-gate*` flags, their aliases): each command must exit 0
-/// (within the removed gate timeout when given, with the `--accept-protect`
-/// files intact, and catching the `--accept-strength` share of the breaks),
-/// each condition goes to the judge with the output of the
-/// `--accept-evidence` commands, and the intent judge joins them unless
-/// `--accept-no-intent`; `None` without a check and `--accept-intent`.
 fn acceptance_seed(parsed: &Args) -> Option<AcceptanceSeed> {
   let commands = parsed.accept_cmds.iter().map(|command| CheckSpec::Command {
     command: command.clone(),
@@ -95,12 +82,8 @@ fn acceptance_seed(parsed: &Args) -> Option<AcceptanceSeed> {
   })
 }
 
-/// The default `--wait-limit-ms`: one hour.
 const DEFAULT_WAIT_LIMIT_MS: u64 = 3_600_000;
 
-/// The typed per-session runtime configuration, mirroring
-/// `AgentSessionRuntimeConfig`. This is the API boundary the eukhe-core/eukhe-ai
-/// crates consume at merge time.
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // the mirrored `AgentSessionRuntimeConfig` API shape is deliberate
 pub struct RuntimeConfig {
@@ -110,9 +93,7 @@ pub struct RuntimeConfig {
   pub provider: Option<String>,
   pub model: Option<String>,
   pub api_key: Option<String>,
-  /// The replacement prompt input. A file path is absolute.
   pub system_prompt: Option<SystemPromptInput>,
-  /// The appended prompt inputs, in order. A file path is absolute.
   pub append_system_prompt: Vec<SystemPromptInput>,
   pub thinking: Option<eukhe_types::ai::ModelThinkingLevel>,
   pub models: Option<Vec<String>>,
@@ -125,38 +106,23 @@ pub struct RuntimeConfig {
   pub no_context_files: bool,
   pub autonomous: Option<AutonomousConfig>,
   pub serialized_refine: bool,
-  /// The `--budget-*` limits: the standing limits of the session this
-  /// run starts, each run's set limits (`None`: no flag was given).
   pub budget: Option<eukhe_types::budget::RunLimits>,
-  /// The acceptance checks of `--accept-cmd` and `--accept-judge`: the
-  /// run counts as done only when each passes on the final state.
   pub acceptance: Option<AcceptanceSeed>,
-  /// How long print/json mode waits for the session to go quiescent
-  /// (background jobs and subagents settled) after a turn ends.
   pub wait_limit: std::time::Duration,
 }
 
-/// Session selection options that stay client-side.
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // the selection's flag set is the deliberate client-side surface
 pub struct SessionOptions {
-  /// `--continue`/`-c`: the launch reopens the newest saved session for
-  /// the cwd (TS `SessionManager.continueRecent`) and falls back to a
-  /// fresh session without a candidate.
   pub continue_recent: bool,
   pub resume_bare: bool,
   pub resume: Option<String>,
   pub fork: Option<String>,
   pub no_session: bool,
   pub session_dir: Option<PathBuf>,
-  /// True when `--cwd` selected the working directory; resumed sessions
-  /// then use that directory instead of the header cwd (main.ts
-  /// `explicitCwdOverride`).
   pub cwd_from_flag: bool,
 }
 
-/// Everything the CLI hands to the runtime, mirroring what `main.ts` computes
-/// before entering the mode runners.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // the TS run-options surface mirrored verbatim
 pub struct RunOptions {
@@ -167,22 +133,15 @@ pub struct RunOptions {
   pub file_args: Vec<String>,
   pub daemon_socket: Option<String>,
   pub list_models: Option<Option<String>>,
-  /// The combined first prompt (stdin + @file text + first message).
   pub initial_message: Option<String>,
-  /// The `@file` image attachments for the initial prompt (TS
-  /// `initialImages`; only the non-interactive prompt path sends them -
-  /// the interactive initial-message image arm is not yet wired).
   pub initial_images: Vec<eukhe_types::pi_ai::ImageContent>,
   pub verbose: bool,
   pub offline: bool,
-  /// `--studio`: the chat mounts in the studio layout.
   pub studio: bool,
   pub agents_view_requested: bool,
   pub attach_agent: Option<String>,
 }
 
-/// A missing runtime subsystem, reported as a typed error instead of faked
-/// output. The enum makes the merge-time work explicit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingSubsystem {
   SessionEngine,
@@ -209,20 +168,11 @@ impl std::fmt::Display for MissingSubsystem {
 
 impl std::error::Error for MissingSubsystem {}
 
-/// The runtime boundary. `run` executes the requested mode; the current build
-/// has only the [`UnavailableRuntime`] implementation, which produces typed
-/// [`MissingSubsystem`] errors for every mode that needs unmerged crates.
 pub trait Runtime {
-  /// Execute the requested mode.
-  ///
   /// # Errors
-  /// Returns a [`MissingSubsystem`] error naming the subsystem the
-  /// requested mode needs when it is not linked into the binary.
   fn run(&self, options: &RunOptions) -> Result<i32, MissingSubsystem>;
 }
 
-/// The merge-time placeholder runtime: it never fakes output, it fails loudly
-/// with the precise missing subsystem for the requested mode.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UnavailableRuntime;
 
@@ -236,8 +186,6 @@ impl Runtime for UnavailableRuntime {
   }
 }
 
-/// A `--system-prompt-file` / `--append-system-prompt-file` that cannot
-/// be used; the run stops before a session starts.
 #[derive(Debug, thiserror::Error)]
 pub enum PromptFileError {
   #[error("{flag} {}: {} is not a file", .file.display(), .path.display())]
@@ -256,12 +204,7 @@ pub enum PromptFileError {
   },
 }
 
-/// Build the runtime config from parsed args, mirroring `runtimeConfigFromArgs`.
-///
 /// # Errors
-///
-/// A `--system-prompt-file` or `--append-system-prompt-file` that cannot
-/// be opened or is not a file.
 pub fn runtime_config_from_args(
   parsed: &Args,
   cwd: PathBuf,
@@ -288,8 +231,6 @@ pub fn runtime_config_from_args(
   let skills = resolve_cli_path(&parsed.skills);
   let prompt_templates = resolve_cli_path(&parsed.prompt_templates);
   let themes = resolve_cli_path(&parsed.themes);
-  // A prompt file resolves against the session cwd, like `--skill`. A file
-  // that cannot be opened stops the run here, before a session starts.
   let resolve_prompt_input =
     |input: &SystemPromptInput, flag: &'static str| -> Result<SystemPromptInput, PromptFileError> {
       match input {
@@ -342,7 +283,6 @@ pub fn runtime_config_from_args(
     no_themes: parsed.no_themes,
     no_context_files: parsed.no_context_files,
     autonomous: AutonomousConfig::from_args(parsed),
-    // Serialized refine is only used by print/json/rpc clients.
     serialized_refine: !matches!(app_mode, AppMode::Interactive | AppMode::Daemon),
     budget: (!parsed.budget.is_unset()).then_some(parsed.budget),
     acceptance: acceptance_seed(parsed),
@@ -361,9 +301,6 @@ mod tests {
     acceptance_seed(&crate::args::parse_args(&args))
   }
 
-  /// The intent judge joins the `--accept-*` checks unless
-  /// `--accept-no-intent`; `--accept-intent` alone verifies by intent;
-  /// no flag sets no checks.
   #[test]
   fn acceptance_flags_seed_the_checks_with_the_intent_judge() {
     let command = CheckSpec::Command {
@@ -388,8 +325,6 @@ mod tests {
     assert_eq!(seed_of(&["-p", "go"]), None);
   }
 
-  /// `--system-prompt-file ./missing.md` is an error, never the path as
-  /// prompt text.
   #[test]
   fn a_missing_system_prompt_file_is_an_error() {
     let cwd = tempfile::tempdir().expect("tempdir");
@@ -417,8 +352,6 @@ mod tests {
     );
   }
 
-  /// The `--budget-*` flags are the limits the principal sets for the
-  /// session's runs; without one the run sets none.
   #[test]
   fn budget_flags_become_the_budget_of_the_run() {
     let cwd = tempfile::tempdir().expect("tempdir");

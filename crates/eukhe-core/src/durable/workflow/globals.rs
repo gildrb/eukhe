@@ -25,14 +25,11 @@ use super::tree::{self, Facts, Written};
 use crate::durable::deps::{HarnessCell, HostCall, HostRequestRegistry};
 use crate::durable::rlm::{aborted, optional};
 
-/// What the globals need from the session.
 pub(super) struct WorkflowServices {
   pub(super) host_requests: HostRequestRegistry,
   pub(super) harness: HarnessCell,
 }
 
-/// What a child's spawn and wait run on: the session's host requests,
-/// the calling `workflow` run, and its context.
 #[derive(Clone, Copy)]
 struct Host<'a> {
   services: &'a WorkflowServices,
@@ -40,19 +37,14 @@ struct Host<'a> {
   cx: &'a Context,
 }
 
-/// The longest one `rlm.collect` wait asks for (the runtime caps it at 30
-/// minutes); the run checks its abort between two.
 const COLLECT_WAIT_MS: u64 = 30_000;
-/// How `rlm.answer` refuses a name no live child holds.
 const NO_SUCH_CHILD: &str = "No direct RLM child matches";
-/// Characters of an answer or error a row's note keeps.
 const NOTE_CHARS: usize = 160;
 
 const AGENT_PREAMBLE: &str = "You are one agent of a dynamic workflow. Do the task below completely. Your final message is returned verbatim to the orchestrating script, so end with the full result, not a summary of your process.\n\n";
 const READ_ONLY: &str =
   "You are read-only: read, run read-only commands, and report; write no file.\n\n";
 
-/// The `wf.*` globals.
 pub(super) fn globals(services: &Arc<WorkflowServices>) -> Vec<CodemodeGlobal> {
   vec![
     services_global("wf.batch", services, batch),
@@ -66,8 +58,6 @@ pub(super) fn globals(services: &Arc<WorkflowServices>) -> Vec<CodemodeGlobal> {
   ]
 }
 
-/// A global that runs one session service: it gets this session's services
-/// and the script's call, and its result is journaled like any global's.
 fn services_global<F, Fut>(name: &str, services: &Arc<WorkflowServices>, run: F) -> CodemodeGlobal
 where
   F: Fn(Arc<WorkflowServices>, Option<JsonValue>, Arc<dyn ToolExecutionApi>, Context) -> Fut
@@ -103,7 +93,6 @@ fn record_global(
   }
 }
 
-/// A host call's failure as the script sees it: its full error chain.
 fn host_error(error: &anyhow::Error) -> SessionError {
   SessionError::error(format!("{error:#}"))
 }
@@ -120,7 +109,6 @@ fn string_field(args: &Value, global: &str, key: &str) -> SessionResult<String> 
     .ok_or_else(|| SessionError::type_error(format!("{global}: {key} must be a string")))
 }
 
-/// Change the run record of the calling `workflow` call.
 async fn update_run(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
@@ -140,7 +128,6 @@ async fn update_run(
     .await
 }
 
-/// The validated options of one `agent()` call.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct AgentOptions {
   pub(super) label: Option<String>,
@@ -151,19 +138,14 @@ pub(super) struct AgentOptions {
   pub(super) access: Access,
 }
 
-/// What an agent may change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Access {
-  /// A help leaf: reads, writes nothing.
   ReadOnly,
-  /// A leaf of a writing batch: writes these files and directories.
   Writes(Vec<String>),
 }
 
-/// The options `agent(prompt, opts)` takes.
 const AGENT_KEYS: [&str; 6] = ["label", "phase", "schema", "model", "effort", "scope"];
 
-/// Why `agent(prompt, opts)`'s `opts` are refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(super) enum WorkflowOptionError {
   #[error("agent(prompt, opts): opts must be an object")]
@@ -181,12 +163,7 @@ pub(super) enum WorkflowOptionError {
   NoScope,
 }
 
-/// Validate `agent(prompt, opts)`'s `opts`.
-///
 /// # Errors
-///
-/// An unknown key, a value of the wrong type, or a `scope` that names no
-/// file.
 pub(super) fn agent_options(options: &Value) -> Result<AgentOptions, WorkflowOptionError> {
   let Value::Object(object) = options else {
     return Err(WorkflowOptionError::NotObject);
@@ -223,9 +200,6 @@ pub(super) fn agent_options(options: &Value) -> Result<AgentOptions, WorkflowOpt
   })
 }
 
-/// The resume key of an `agent()` call: the hash of its prompt and
-/// options (as JSON, in the order the script wrote them), and its occurrence among the
-/// run's calls with the same pair.
 #[must_use]
 pub(super) fn resume_key(prompt: &str, options: &Value, occurrence: u32) -> String {
   let canonical = json!([prompt, options]).to_string();
@@ -235,16 +209,12 @@ pub(super) fn resume_key(prompt: &str, options: &Value, occurrence: u32) -> Stri
   format!("{:032x}:{occurrence}", u128::from_be_bytes(head))
 }
 
-/// What a successful admission asks the caller to do with the run's row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Admission {
-  /// Spawn the agent or reattach to it.
   Run,
-  /// Replay its result or serve a cached answer from the earlier run.
   Answer,
 }
 
-/// A row status's wire tag (`bend/ffi_workflow.bend`).
 fn status_tag(status: WorkflowAgentStatus) -> u32 {
   match status {
     WorkflowAgentStatus::Queued => 0,
@@ -256,8 +226,6 @@ fn status_tag(status: WorkflowAgentStatus) -> u32 {
   }
 }
 
-/// Admit a call by its durable ordinal and reusable earlier answers.
-/// Concurrency queues work; there is no lifetime agent allowance.
 pub(super) fn admit<'a>(
   run: &'a mut RunRecord,
   resumed: Option<&RunRecord>,
@@ -275,7 +243,6 @@ pub(super) fn admit<'a>(
   let mut request = Writer::new();
   request.tag(0);
   request.optional(prior, Writer::tag);
-  // Key zero names this call. Number distinct earlier keys in ordinal order.
   request.count(0).count(earlier.len());
   if !earlier.is_empty() {
     let mut keys = HashMap::with_capacity(earlier.len() + 1);
@@ -327,7 +294,6 @@ fn note_of(text: &str) -> String {
   format!("{kept}…")
 }
 
-/// One `agent()` call as the script sends it.
 struct Call {
   ordinal: u32,
   occurrence: u32,
@@ -336,7 +302,6 @@ struct Call {
   options: AgentOptions,
 }
 
-/// The call `args` of global `global` names.
 fn call_of(args: &Value, global: &str) -> SessionResult<Call> {
   let number = |key: &str| {
     args
@@ -347,7 +312,6 @@ fn call_of(args: &Value, global: &str) -> SessionResult<Call> {
   };
   let prompt = string_field(args, global, "prompt")?;
   let raw_options = args.get("options").cloned().unwrap_or_else(|| json!({}));
-  // The script sees the option error as a TypeError message.
   let options =
     agent_options(&raw_options).map_err(|error| SessionError::type_error(error.to_string()))?;
   Ok(Call {
@@ -359,7 +323,6 @@ fn call_of(args: &Value, global: &str) -> SessionResult<Call> {
   })
 }
 
-/// The row a call that spawns gets.
 fn fresh_row(run_id: &str, call: &Call) -> AgentRow {
   AgentRow {
     ordinal: call.ordinal,
@@ -380,32 +343,22 @@ fn fresh_row(run_id: &str, call: &Call) -> AgentRow {
   }
 }
 
-/// What the start of a writing group decided.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum GroupStart {
-  /// The agents of `batch` start now; `deferred` waits for concurrency
-  /// or budget held by another active agent.
   Wave {
     batch: Option<Batch>,
     deferred: Vec<u32>,
   },
-  /// The whole group is refused before any of its agents starts.
   Refused(String),
 }
 
-/// Whether any agent of the run can release reserved budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Writing {
   Running,
   Idle,
 }
 
-/// Where a writing group starts: its batch key, the cache the run takes
-/// answers from, the session's tree facts, the conversation's batches,
-/// and whether an agent of the run is active.
 pub(super) struct GroupSite<'a> {
-  /// The key of the batch the group's next wave forms: the ordinal of
-  /// the request's first agent.
   pub(super) key: u32,
   pub(super) cache: Option<&'a RunRecord>,
   pub(super) facts: &'a Facts,
@@ -414,12 +367,10 @@ pub(super) struct GroupSite<'a> {
   pub(super) slots: usize,
 }
 
-/// Whether `row` waits for a later wave: queued, in no batch.
 fn reserved(row: &AgentRow) -> bool {
   row.batch.is_none() && row.status == WorkflowAgentStatus::Queued
 }
 
-/// `run` without the rows of `ordinals` reserved for a later wave.
 fn released(mut run: RunRecord, ordinals: &[u32]) -> RunRecord {
   run
     .agents
@@ -427,7 +378,6 @@ fn released(mut run: RunRecord, ordinals: &[u32]) -> RunRecord {
   run
 }
 
-/// The agents of `ordinals` that wait for a later wave.
 fn waiting(run: &RunRecord, ordinals: &[u32]) -> Vec<u32> {
   ordinals
     .iter()
@@ -436,10 +386,6 @@ fn waiting(run: &RunRecord, ordinals: &[u32]) -> Vec<u32> {
     .collect()
 }
 
-/// Start the next wave of the writing group `writers` (fresh row and
-/// scope, in call order) of `run` at `site`: the run's record after it,
-/// and what started. The whole group's scope is checked before its first
-/// wave; a refusal removes only its unstarted reservations.
 pub(super) fn start_group(
   run: &RunRecord,
   site: &GroupSite<'_>,
@@ -501,8 +447,6 @@ pub(super) fn start_group(
   }
 }
 
-/// `wf.batch({agents, active, slots})`: validate the whole writing group
-/// and reserve a budget-fitting wave within its acquired concurrency slots.
 async fn batch(
   services: Arc<WorkflowServices>,
   args: Option<JsonValue>,
@@ -558,7 +502,6 @@ async fn batch(
           let runs = tx_runs(&tx, conversation_id).await?;
           let batches = tx_batches(&tx, conversation_id).await?;
           let run = runs.runs.get(&run_id).ok_or_else(|| no_record(&run_id))?;
-          // A rerun of a call a restart cut off: its wave stands.
           if let Some(batch) = batches.batches.get(&batch_key) {
             let running: Vec<u32> = batch
               .leaves
@@ -613,21 +556,15 @@ async fn batch(
   to_script(json!({ "running": running, "deferred": deferred, "protocolVersion": 4 }))
 }
 
-/// How an agent's child spawns.
 pub(super) enum Spawn {
-  /// A read-only help leaf of the session.
   Help,
-  /// A leaf of writing batch `batch`, with these spawn kwargs.
   Leaf {
-    /// The batch's key (`batch_doc`).
     batch: String,
     units: usize,
     kwargs: Map<String, Value>,
   },
 }
 
-/// `wf.agent({ordinal, occurrence, prompt, options})`: `{result, cached}`.
-/// A writing agent's result is `{result, conflicts}`.
 async fn agent(
   services: Arc<WorkflowServices>,
   args: Option<JsonValue>,
@@ -700,8 +637,6 @@ async fn agent(
   answer_value(result.as_ref(), status)
 }
 
-/// A `serde_json` value as the script sees it: the global's reply, or the
-/// conversion's failure as the error.
 pub(super) fn to_script(value: Value) -> SessionResult<Option<JsonValue>> {
   serde_json::from_value(value)
     .map(Some)
@@ -720,7 +655,6 @@ fn answer_value(
   }))
 }
 
-/// The task line that tells an agent what it may change.
 pub(super) fn access_line(access: &Access) -> String {
   match access {
         Access::ReadOnly => READ_ONLY.to_owned(),
@@ -731,10 +665,6 @@ pub(super) fn access_line(access: &Access) -> String {
     }
 }
 
-/// Run the child of `row` to its end; what the script gets (`None`:
-/// `null`). A writing agent's end goes into its batch, whose integrators
-/// it completes; its result carries the paths that came back as
-/// conflicts.
 async fn run_agent(
   services: &WorkflowServices,
   api: &Arc<dyn ToolExecutionApi>,
@@ -796,8 +726,6 @@ async fn run_agent(
         Some(value),
       )
     }
-    // The row's note is where the failure becomes text; the run's
-    // problems carry it to the report.
     Err(error) => {
       cancel_agent_children(services, api, cx, ordinal).await?;
       let note = note_of(&error.to_string());
@@ -839,8 +767,6 @@ async fn run_agent(
   Ok((result, status))
 }
 
-/// A failed collection does not establish that its child stopped. Inspect
-/// durable identities (including retries) before releasing its scope.
 async fn cancel_agent_children(
   services: &WorkflowServices,
   api: &Arc<dyn ToolExecutionApi>,
@@ -863,8 +789,6 @@ async fn cancel_agent_children(
   Ok(())
 }
 
-/// Name `child` on agent `ordinal`'s row before it spawns, so a cancel of
-/// the run reaches it.
 async fn record_child(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
@@ -881,9 +805,6 @@ async fn record_child(
   .await
 }
 
-/// The answer of the agent's child `name`, or why it has none, and what
-/// its children wrote. A child interrupted from outside (its parent's
-/// worker crashed, or its own worker died) runs once more as `<name>i`.
 async fn answer_of(
   host: Host<'_>,
   name: &str,
@@ -916,7 +837,6 @@ fn checked(answer: &str, schema: &Value) -> Result<Value, AnswerCheckError> {
   Ok(value)
 }
 
-/// Why an answer does not serve an `agent()` call with a schema.
 #[derive(Debug, thiserror::Error)]
 enum AnswerCheckError {
   #[error("the answer holds no JSON value")]
@@ -925,42 +845,30 @@ enum AnswerCheckError {
   Mismatch(#[from] SchemaMismatch),
 }
 
-/// Why an agent gave no answer the script can use.
 #[derive(Debug, thiserror::Error)]
 enum AgentFailure {
-  /// A host request (`rlm.run`, `rlm.collect`, `rlm.answer`) failed.
   #[error("{0:#}")]
   Host(#[source] anyhow::Error),
-  /// `rlm.answer` settled the child without a status.
   #[error("rlm.answer gave no status for agent {name}")]
   NoStatus { name: String },
-  /// The child finished without an answer.
   #[error("the agent ended without an answer")]
   NoAnswer,
-  /// The child ended with this error text from `rlm.answer`.
   #[error("{error}")]
   Reported { error: String },
-  /// The child ended with this status and no error text.
   #[error("the agent ended {status}")]
   Ended { status: String },
-  /// The child and its restart were both interrupted.
   #[error("the agent was interrupted twice: {first}; then: {again}")]
   InterruptedTwice {
     first: Box<AgentFailure>,
     #[source]
     again: Box<AgentFailure>,
   },
-  /// The retry's answer did not serve the schema either.
   #[error("schema mismatch after a retry: {0}")]
   MismatchAfterRetry(#[source] AnswerCheckError),
 }
 
-/// How a child ended.
 enum ChildEnd {
   Settled(Result<String, AgentFailure>),
-  /// The child never got its task, or it stopped mid-run for a reason
-  /// outside its own work (its parent's worker crashed, or its own
-  /// worker died): running it again can succeed.
   Interrupted(AgentFailure),
 }
 
@@ -982,8 +890,6 @@ async fn host_call(
   .await
 }
 
-/// Spawn (or find, after a restart) the silent child `name` and wait for
-/// its end: how it ended and what it wrote.
 async fn settle_child(
   host: Host<'_>,
   name: &str,
@@ -1000,8 +906,6 @@ async fn settle_child(
   )
 }
 
-/// The spawn kwargs of the child `name`: a help leaf's, or a writing
-/// leaf's with its place in the batch.
 pub(super) fn spawn_kwargs(name: &str, options: &AgentOptions, spawn: &Spawn) -> Value {
   let mut kwargs = Map::new();
   kwargs.insert("name".to_owned(), json!(name));
@@ -1017,9 +921,6 @@ pub(super) fn spawn_kwargs(name: &str, options: &AgentOptions, spawn: &Spawn) ->
   Value::Object(kwargs)
 }
 
-/// The settled `rlm.answer` state of the child `name`, spawned unless an
-/// earlier attempt of this call did (a restart cut the call off: the
-/// call reattaches to it); a host failure on the way.
 async fn settled_state(
   host: Host<'_>,
   name: &str,
@@ -1083,7 +984,6 @@ async fn settled_state(
   }
 }
 
-/// How the child `name` of the settled `state` ended.
 fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
   let Some(status) = state.get("status").and_then(Value::as_str) else {
     return Ok(ChildEnd::Settled(Err(AgentFailure::NoStatus {

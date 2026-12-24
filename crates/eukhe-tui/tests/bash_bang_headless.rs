@@ -62,8 +62,6 @@ impl MockSupervisor {
       .listener
       .set_nonblocking(true)
       .expect("nonblocking mock listener");
-    // Once a plan ends the client stops coming back and the short idle
-    // window ends the serve, so the harness join always returns.
     let idle_window = std::time::Duration::from_millis(1500);
     for _ in 0..5 {
       let idle_until = std::time::Instant::now() + idle_window;
@@ -79,8 +77,6 @@ impl MockSupervisor {
           Err(_) => return,
         }
       };
-      // macOS accept(2) hands the connection the listener's
-      // O_NONBLOCK (Linux does not); the serve below reads blocking.
       stream
         .set_nonblocking(false)
         .expect("blocking mock connection");
@@ -283,8 +279,6 @@ impl MockSupervisor {
                 "exitCode": 0,
                 "cancelled": false,
             }));
-            // The daemon reports the run's output, bounded once;
-            // these mock runs stay within the bound.
             end["output"] = json!(self.bash_chunks.concat());
             let end = match &run_id {
               Some(run_id) => {
@@ -386,8 +380,6 @@ fn run_plan_with(
   steps: Vec<HeadlessStep>,
   configure: impl FnOnce(&mut MockSupervisor),
 ) -> RunOutcome {
-  // The ambient TMUX variable adds a startup notice to the transcript;
-  // scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -438,8 +430,6 @@ fn bang_runs_the_command_and_mounts_the_bash_card() {
     "the ! card's command row rendered:\n{all}"
   );
   assert!(all.contains("hi"), "the streamed output rendered:\n{all}");
-  // The BashExecutionComponent renders no status row for a clean
-  // exit-0 run (only cancelled/error runs mark themselves).
   assert!(
     !all.contains("bash - done"),
     "the settled card renders no generic tool-card done row:\n{all}"
@@ -533,7 +523,6 @@ fn a_side_conversation_bash_run_mounts_in_the_pane_and_seeds_follow_ups() {
     request.get("runId").and_then(Value::as_str).is_some(),
     "the pane run carries its run identity"
   );
-  // The follow-up side question seeded the bash run's output.
   assert_eq!(
     run.side_question_requests.len(),
     2,

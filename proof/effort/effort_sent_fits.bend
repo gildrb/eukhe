@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW effort_sent_fits
-# The runtime sends the fit of the stored level, else of off (SF.sf.fit).
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort

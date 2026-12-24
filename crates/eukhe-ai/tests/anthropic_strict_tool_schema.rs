@@ -85,7 +85,6 @@ async fn only_sends_the_full_input_schema_for_strict_json_schema_tools() {
   );
 }
 
-// https://github.com/earendil-works/pi/issues/9953
 #[tokio::test]
 async fn sends_prefer_tools_non_strict_when_they_use_keywords_anthropic_strict_mode_rejects() {
   let unsupported_parameters = [

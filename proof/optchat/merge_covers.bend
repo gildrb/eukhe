@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW merge_covers
-
 import Base
 import ../../bend/optchat/info.bend as OInfo
 import ../../bend/optchat/node.bend as ONode

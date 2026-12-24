@@ -21,7 +21,6 @@ async fn export_jsonl_chains_the_history_linearly() {
     .collect();
   assert_eq!(lines[0]["type"], "session");
   assert_eq!(lines[0]["id"], SESSION_ID);
-  // One linear chain: each line's parent is the line before it.
   let parents: Vec<&Value> = lines[1..].iter().map(|line| &line["parentId"]).collect();
   let mut expected = vec![&Value::Null];
   expected.extend(lines[1..lines.len() - 1].iter().map(|line| &line["id"]));

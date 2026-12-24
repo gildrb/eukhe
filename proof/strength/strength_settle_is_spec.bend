@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_settle_is_spec
-#
-# PROOF: by cases on verify's label; a passing claim's first due check is the
-# spec's lead when the spec counts one due (LS.sg.due: induction on the
-# checks), else the label, the spec's (LS.sg.settle).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

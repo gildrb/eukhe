@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cow_entry_malformed_unless_base: the entry reads
-# the spelled parent back (cse.rt_get); the content it reads next is
-# spelled and fits (cmu.all); when it reads none the entry answers the
-# base's error, which the premise excludes
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/wire.bend as Wr

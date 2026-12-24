@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_entry_refuses
-#
-# PROOF: the entry answers either a request's choice, which opens with a
-# Nat (never 'E': wire_nat_not_err), or the one error form; so an answer
-# that opens with 'E' is that error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
@@ -31,7 +25,6 @@ def df.stored(m: Maybe<&2, List<&2, Nat>>) -> {LawsBase.wire_opens_err(FDa.put_s
     case None{}:
       Wire.wire_nat_not_err(1n, "")
 
-# a request's choice is a value, never the error form
 def df.answer_ok(q: FDa.Req) -> {LawsBase.wire_opens_err(FDa.answer(q)) == False{} : Bool}:
   match q:
     case FDa.QToken{t}:

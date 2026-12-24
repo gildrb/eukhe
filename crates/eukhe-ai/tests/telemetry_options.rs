@@ -20,7 +20,6 @@ use eukhe_types::pi_ai::{
 use futures::future::BoxFuture;
 use serde_json::json;
 
-/// TS `NOOP_TELEMETRY_CONTEXT`: runs span callbacks without recording.
 struct NoopTelemetry;
 
 impl TelemetryContext for NoopTelemetry {
@@ -45,7 +44,6 @@ fn observe(observed: &Observed, telemetry: Option<Arc<dyn TelemetryContext>>) {
     .push(telemetry);
 }
 
-/// Every observed value is the caller's telemetry context (TS `toBe`).
 fn assert_all_same(observed: &Observed, telemetry: &Arc<dyn TelemetryContext>, count: usize) {
   let observed = observed.lock().unwrap_or_else(PoisonError::into_inner);
   assert_eq!(observed.len(), count);

@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW color_ffi_answers
-# The colors of a request read back one by one (LCo.ce.list_rt: the
-# wire's round trips, each channel within 255), and the reply writers
-# write what the laws spell (LCo.ce.idxs, LCo.ce.lights_w, cp.table).
-# The palette: the entry writes it from its parts (FCo.put_table: the 16
-# ANSI colors, the cube one red plane at a time, the grays); the law
-# spells it index by index over Co.ansi256. The spelling of a + b indices
-# is that of a, then that of b from where a stops (cp.join, by induction
-# on a), so the two agree part by part, each part its own closed check
-# (the whole palette as one closed check runs --verdict out of fuel).
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/ffi_color.bend as FCo
@@ -18,10 +7,6 @@ import ../../laws/color/entry.bend as Color
 import ../base/logic/bool.bend as LLogicBool
 import ./base.bend as LCo
 
-# The palette
-# -----------
-
-# the index k steps after i
 def cp.skip(k: Nat, +i: U32) -> U32:
   match k:
     case 0n:
@@ -29,8 +14,6 @@ def cp.skip(k: Nat, +i: U32) -> U32:
     case 1n+m:
       cp.skip(m, (i + 1 : U32))
 
-# the spelling of a indices, then of b from where they stop, is the
-# spelling of a + b indices
 def cp.split(a: Nat, -b: Nat, +i: U32, -rest: String) -> {Color.co_spell_table(a, i, Color.co_spell_table(b, cp.skip(a, i), rest)) == Color.co_spell_table(Nat.add(a, b), i, rest) : String}:
   match a:
     case 0n:
@@ -39,14 +22,11 @@ def cp.split(a: Nat, -b: Nat, +i: U32, -rest: String) -> {Color.co_spell_table(a
       %cp.split(p, b, (i + 1 : U32), rest) : {Color.co_spell_rgb(Co.ansi256(i), Color.co_spell_table(p, (i + 1 : U32), Color.co_spell_table(b, cp.skip(p, (i + 1 : U32)), rest))) == Color.co_spell_rgb(Co.ansi256(i), _) : String}
       {==}
 
-# the same, with the sum n and the index j named
 def cp.join(+a: Nat, +b: Nat, +n: Nat, +i: U32, +j: U32, -rest: String, hn: {Nat.add(a, b) == n : Nat}, hj: {cp.skip(a, i) == j : U32}) -> {Color.co_spell_table(a, i, Color.co_spell_table(b, j, rest)) == Color.co_spell_table(n, i, rest) : String}:
   %hn : {Color.co_spell_table(a, i, Color.co_spell_table(b, j, rest)) == Color.co_spell_table(_, i, rest) : String}
   %hj : {Color.co_spell_table(a, i, Color.co_spell_table(b, _, rest)) == Color.co_spell_table(Nat.add(a, b), i, rest) : String}
   cp.split(a, b, i, rest)
 
-# the parts, each a closed check: indices 0-15, the cube's six red planes
-# (16-51, 52-87, 88-123, 124-159, 160-195, 196-231), the grays (232-255)
 def cp.lo(rest: String) -> {FCo.put_rgbs(Co.ansi16(), rest) == Color.co_spell_table(16n, 0, rest) : String}:
   {==}
 
@@ -71,8 +51,6 @@ def cp.c5(rest: String) -> {FCo.put_cube.g(255, Co.levels(), rest) == Color.co_s
 def cp.gr(rest: String) -> {FCo.put_grays(Co.grays(), rest) == Color.co_spell_table(24n, 232, rest) : String}:
   {==}
 
-# the entry's palette is the law's: the spelling split at the parts'
-# bounds, then each part replaced by the entry's writer of it
 def cp.table(+rest: String) -> {FCo.put_table(rest) == Color.co_spell_table(256n, 0, rest) : String}:
   +g = FCo.put_grays(Co.grays(), rest)
   +c5 = FCo.put_cube.g(255, Co.levels(), g)

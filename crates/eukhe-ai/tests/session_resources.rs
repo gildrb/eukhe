@@ -25,7 +25,6 @@ fn runs_every_cleanup_aggregates_failures_and_unregisters() {
   });
 
   let unregister_recording = register_session_resource_cleanup(Arc::clone(&recording));
-  // The same cleanup registers once (TS `Set`).
   let _duplicate = register_session_resource_cleanup(Arc::clone(&recording));
   let unregister_failing = register_session_resource_cleanup(failing);
 

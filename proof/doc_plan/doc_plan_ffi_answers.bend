@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_ffi_answers
-
 import Base
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
@@ -15,8 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_ffi_answers: the question reads back with nothing left (dp.reads) and the reply writer is the spec's speller (dp.put_content).
 
 def DocPlan.doc_plan_ffi_answers(q, fit):
   match q:

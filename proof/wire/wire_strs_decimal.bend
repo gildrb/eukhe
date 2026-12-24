@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_strs_decimal
-#
-# PROOF of LAW wire_strs_decimal: put_list is wire_spell_strs
-# (wire_strs_spells), whose count is put_nat (LAWireDec.wdec.nat) and whose
-# items are put_str (wire_str_decimal; by induction, wsd_items).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase

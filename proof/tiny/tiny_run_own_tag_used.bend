@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tiny_run_own_tag_used
-#
-# PROOF: the code compares the pong's tag with the run's char by char
-# (Tn.same, the laws' text_same: LA.te.same), and a text is the same as
-# itself (LStaging.stg.same_refl); on True the first ping joins and the
-# check uses what the start got.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/base.bend as LawsBase

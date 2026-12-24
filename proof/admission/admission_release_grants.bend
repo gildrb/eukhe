@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW admission_release_grants
-#
-# PROOF: the model reads ticket k as the ticket after pre (pat.got), ends
-# it in place (pat.put) and grants with its loop, which is the two passes
-# (pag.grant).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

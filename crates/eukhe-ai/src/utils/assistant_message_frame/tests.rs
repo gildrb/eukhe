@@ -251,7 +251,6 @@ fn parses_unfinished_tool_json_once_and_uses_authoritative_completed_arguments()
 
 #[test]
 fn reconciles_queued_text_events_against_one_advanced_live_partial_without_duplicate_content() {
-  // Every queued event observes the partial after all four deltas.
   let live = with_content(vec![text("Hello world")]);
   let mut events = vec![
     AssistantMessageEvent::Start {

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tiny_run_entry_history
-#
-# PROOF: the open is the spec's (tiny_run_entry_open). Then by induction
-# on the outcomes: each spelled outcome moves the entry to the model's
-# next run and answers its spelled reply (tiny_run_entry_answers), so the
-# entry's next state is the model's run after the outcome, and the rest
-# follows.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../bend/ffi_tiny_run.bend as FTr

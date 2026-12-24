@@ -1,33 +1,9 @@
-# ffi_retry_note: the compiled Bend core's entry for the note at the end of
-# a retry's request (bend/retry_note.bend). Rust
-# `eukhe_bend::rules::retry_note::text` calls it through `eukhe_bend::call`
-# once per noted retry.
-#
-# Request (crates/eukhe-bend/WIRE.md): the attempt (Nat), then the cause,
-# its tag then its fields:
-#   0 repeated   period (Nat), line (String, already quoted)
-#   1 no answer
-#   2 length     tokens, row, cap (Nats)
-#   3 leaked     markup, reason (Strings), row, cap (Nats)
-#   4 redirect   the calls (a List of each call's tool and arguments,
-#                Strings), rounds, row, cap (Nats)
-#   5 stalled    idle_ms (Nat)
-# Reply: the note's text (String).
-# A malformed request answers the error form "retry_note: malformed
-# request"; input left after the request answers "retry_note: input left
-# after the request": never a default. laws/retry_note.bend (section entry)
-# states this file's laws. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./retry_note.bend as Rn
 
-# A request of the entry
 type Req is Data:
   Req{attempt: Nat, cause: Rn.Cause}
-
-# Requests
-# --------
 
 def get_call.args(t: String, r: W.Dec<String>) -> W.Dec<Rn.Call>:
   match r:
@@ -43,11 +19,9 @@ def get_call.tool(r: W.Dec<String>) -> W.Dec<Rn.Call>:
     case W.Bad{}:
       W.Bad{}
 
-# one call: its tool, then its arguments
 def get_call(s: String) -> W.Dec<Rn.Call>:
   get_call.tool(W.get_str(s))
 
-# three Nats in a row
 type Three is Data:
   Three{a: Nat, b: Nat, c: Nat}
 
@@ -181,9 +155,6 @@ def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# The entry
-# ---------
-
 def ffi.done(q: Req, end: Bool) -> String:
   match q:
     case Req{a, c}:
@@ -200,6 +171,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("retry_note: malformed request")
 
-# the entry: decode the attempt and the cause, answer the note's text
 def ffi(input: String) -> String:
   ffi.got(get_req(W.get_nat(input)))

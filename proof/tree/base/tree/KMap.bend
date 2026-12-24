@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/KMap
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/bool.bend as LBool
@@ -11,8 +9,6 @@ import ../bool.bend as LABool
 import ../list.bend as LAList
 import ../logic.bend as LALogic
 import ../nat.bend as LANat
-
-# the entry points
 
 def tc.set_read(+m: Tr.KMap, +hs: List<&2, Nat>, +e: Tr.Ent, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {Tr.KMap.read(Tr.KMap.set(m, hs, e)) == Tr.set(Tr.KMap.read(m), e) : List<&2, Tr.Ent>}:
   LTree.tc.put_read(m, hs, 0n, e, Tr.KMap.at(m, Tr.Ent.k(e)), {==}, bt)
@@ -110,7 +106,6 @@ def tc.drop_mpok(ks: List<&2, Nat>, +m: Tr.KMap, +mk: {LALogic.tc.mpok(m) == Tru
     case +k <> rest:
       tc.drop_mpok(rest, Tr.KMap.del(m, k), tc.del_mpok(m, k, mk))
 
-# every parent of the map is at most its largest parent key
 def tc.mp_ple(m: Tr.KMap, +mk: {LALogic.tc.mpok(m) == True{} : Bool}) -> {LALogic.tc.ple(Tr.KMap.read(m), Tr.KMap.mp(m)) == True{} : Bool}:
   match m:
     case Tr.KNil{}:
@@ -183,8 +178,6 @@ def tc.ups_read(m: Tr.KMap, +x: Nat, +acc: List<&2, Tr.Ent>, gl: Bool, gr: Bool,
       +xm2 = LALogic.tc.not_ff(Nat.is_lt(x, mid), LALogic.tc.or_fl(Bool.not(Nat.is_lt(x, mid)), Bool.not(Nat.is_lt(Tr.KMap.mp(r), x)), egr))
       LLogicLogic.absurd_true({acc == List.append(&2, Tr.Ent, LALogic.tc.fx(List.append(&2, Tr.Ent, L, R), x), acc) : List<&2, Tr.Ent>}, Equal.trans(Bool, True{}, Nat.is_lt(x, mid), False{}, Equal.sym(Bool, Nat.is_lt(x, mid), True{}, xm2), xm))
 
-# A record on the map
-
 def tc.onto(m: Tr.KMap, +acc: List<&2, Tr.Ent>) -> {Tr.KMap.onto(m, acc) == List.append(&2, Tr.Ent, Tr.KMap.read(m), acc) : List<&2, Tr.Ent>}:
   match m:
     case Tr.KNil{}:
@@ -231,7 +224,6 @@ def tc.keep_case(b: Bool, +m: Tr.KMap, +n: Tr.KMap, +N: List<&2, Tr.Ent>, +rn: {
     case False{}:
       {==}
 
-# a key joins the gone map as it joins the gone list
 def tc.gone_of(+hs: List<&2, Nat>, +g: Tr.KMap, +gone: List<&2, Nat>, +k: Nat, +bt: {LLogicBool.tc.bst(g) == True{} : Bool}, +rg: {Tr.KMap.read(g) == LALogic.tc.bld(gone) : List<&2, Tr.Ent>}) -> {Tr.KMap.read(Tr.gone.of(hs, g, k)) == LALogic.tc.bld(k <> gone) : List<&2, Tr.Ent>}:
   Equal.trans(List<&2, Tr.Ent>, Tr.KMap.read(Tr.KMap.set(g, hs, Tr.Ent{k, 0n, 0n})), Tr.set(Tr.KMap.read(g), Tr.Ent{k, 0n, 0n}), LALogic.tc.bld(k <> gone), tc.set_read(g, hs, Tr.Ent{k, 0n, 0n}, bt), Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, z => Tr.set(z, Tr.Ent{k, 0n, 0n}), Tr.KMap.read(g), LALogic.tc.bld(gone), rg))
 

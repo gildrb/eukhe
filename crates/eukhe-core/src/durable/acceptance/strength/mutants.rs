@@ -1,4 +1,3 @@
-/// The language of a file, by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lang {
   Rust,
@@ -19,7 +18,6 @@ impl Lang {
     }
   }
 
-  /// What opens a line comment.
   fn comment(self) -> &'static str {
     match self {
       Self::Rust | Self::Script => "//",
@@ -28,17 +26,14 @@ impl Lang {
   }
 }
 
-/// One break of one line: the line's new text and what changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mutant {
   pub(crate) path: String,
-  /// From 1.
   pub(crate) line: u32,
   pub(crate) text: String,
   pub(crate) change: String,
 }
 
-/// Which bytes of `line` are code (not in a string literal or a comment).
 fn code_mask(lang: Lang, line: &str) -> Vec<bool> {
   let bytes = line.as_bytes();
   let comment = lang.comment().as_bytes();
@@ -53,7 +48,6 @@ fn code_mask(lang: Lang, line: &str) -> Vec<bool> {
     let opens = match quote {
       b'"' => true,
       b'\'' => match lang {
-        // A char literal ('x', '\n'); a lifetime ('a) is code.
         Lang::Rust => bytes.get(i + 1) == Some(&b'\\') || bytes.get(i + 2) == Some(&b'\''),
         Lang::Script | Lang::Python | Lang::Other => true,
         Lang::Bend => false,
@@ -77,16 +71,12 @@ fn code_mask(lang: Lang, line: &str) -> Vec<bool> {
   mask
 }
 
-/// A word character.
 fn word(byte: u8) -> bool {
   byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// Every place `token` stands in the code of `line` as its own token:
-/// spaced (`a < b`) for an operator, word-bounded for a word.
 fn places<'a>(line: &'a str, mask: &'a [bool], token: &'a str) -> impl Iterator<Item = usize> + 'a {
   let bytes = line.as_bytes();
-  // An operator stands spaced; a word or a constructor stands alone.
   let spaced = !word(token.as_bytes()[0]);
   line
     .match_indices(token)
@@ -104,7 +94,6 @@ fn places<'a>(line: &'a str, mask: &'a [bool], token: &'a str) -> impl Iterator<
     })
 }
 
-/// The token swaps of a language: (from, to).
 fn swaps(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)> {
   type Swap = (&'static str, &'static str);
   const COMMON: &[Swap] = &[
@@ -140,7 +129,6 @@ fn swaps(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)> {
     .copied()
 }
 
-/// The Bend skill's call operators: `Type.verb(` to its mutants.
 const BEND_CALLS: &[(&str, &[&str])] = &[
   (".is_lt(", &["is_le", "is_gt"]),
   (".is_le(", &["is_lt"]),
@@ -157,12 +145,10 @@ const BEND_CALLS: &[(&str, &[&str])] = &[
   (".max(", &["min"]),
 ];
 
-/// Replace a byte range of a line or a complete source file.
 pub(super) fn splice(text: &str, at: usize, len: usize, new: &str) -> String {
   [&text[..at], new, &text[at + len..]].concat()
 }
 
-/// The integer literals of the code of `line`: (start, digits).
 fn numbers(lang: Lang, line: &str, mask: &[bool]) -> Vec<(usize, usize)> {
   let bytes = line.as_bytes();
   let mut found = Vec::new();
@@ -178,7 +164,6 @@ fn numbers(lang: Lang, line: &str, mask: &[bool]) -> Vec<(usize, usize)> {
     }
     let before = start.checked_sub(1).map(|j| bytes[j]);
     let after = bytes.get(i).copied();
-    // Not part of a name, a float, a version or a Bend quantity (`&2`).
     let alone = !before.is_some_and(|b| word(b) || b == b'.' || b == b'&')
       && match after {
         Some(b'n') => lang == Lang::Bend && !bytes.get(i + 1).copied().is_some_and(word),
@@ -192,7 +177,6 @@ fn numbers(lang: Lang, line: &str, mask: &[bool]) -> Vec<(usize, usize)> {
   found
 }
 
-/// The replacement for a single statement that declares nothing.
 fn dropped_line(lang: Lang, line: &str, trimmed: &str) -> Option<String> {
   const DECLARES: &[&str] = &[
     "let ",
@@ -232,7 +216,6 @@ fn dropped_line(lang: Lang, line: &str, trimmed: &str) -> Option<String> {
       {
         return None;
       }
-      // An empty block is no Python: the statement becomes `pass`.
       let indent = &line[..line.len() - trimmed.len()];
       Some(format!("{indent}pass"))
     }
@@ -241,7 +224,6 @@ fn dropped_line(lang: Lang, line: &str, trimmed: &str) -> Option<String> {
   }
 }
 
-/// Every break of line `number` (text `line`) of the file at `path`.
 pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
   let lang = Lang::of(path);
   let trimmed = line.trim_start();
@@ -325,9 +307,6 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
   found
 }
 
-/// At most `max` of `mutants`, spread over the lines: one break of each
-/// line in turn (the `seed`-th of that line's breaks first), so a large
-/// change is sampled across its lines rather than at its start.
 pub(crate) fn sample(mutants: Vec<Mutant>, max: usize, seed: u64) -> Vec<Mutant> {
   let mut lines: Vec<Vec<Mutant>> = Vec::new();
   for mutant in mutants {

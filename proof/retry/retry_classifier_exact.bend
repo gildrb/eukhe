@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW retry_classifier_exact
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
-
-# (R1) The classifier, exactly
-# ----------------------------
 
 def rx.status_go(c: Cmp, +s: Nat) -> {R.status.ok.go(Cmp.is_lt(c), s) == Bool.or(Cmp.is_ge(c), R.status.listed(s)) : Bool}:
   match c:

@@ -13,8 +13,6 @@ fn baseten_model(id: &str) -> Model {
   get_builtin_model("baseten", id).unwrap_or_else(|| panic!("missing model baseten/{id}"))
 }
 
-/// `streamSimple(model, { messages: [user "test"] }, { apiKey, reasoning,
-/// onPayload })`; returns the first payload.
 async fn simple_payload(model: &Model, reasoning: Option<ThinkingLevel>) -> JsonValue {
   let (fetch, _requests) = sse_fetch(stop_chunks());
   let (hook, seen) = payload_recorder();

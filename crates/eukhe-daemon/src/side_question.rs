@@ -21,15 +21,11 @@ use crate::worker::{EventPump, HostedSession, OutboundFrame, SessionSlot};
 
 const SIDE_QUESTION_INSTRUCTION: &str = "The user asked this via `/btw` — a temporary side thread cloned from the main conversation to answer a question without interrupting the main work. Tools (including `python`) are deactivated in this side thread and return an error if called; answer using only the conversation context above. The user may send follow-up side questions. Nothing here is added to the main session, so don't start or plan main-session work from this thread.\n\n";
 
-/// The deactivated-tool answer a side-thread tool call reads.
 const SIDE_QUESTION_TOOL_BLOCKED: &str =
   "Tools are deactivated in this side thread. Answer from the conversation context.";
 
-/// Backstop for a model that keeps calling deactivated tools instead of answering.
 const SIDE_QUESTION_MAX_TURNS: u32 = 3;
 
-/// Prompt sent to the side run: the question wrapped in a side-question tag,
-/// with the side-thread instruction prepended on the first turn.
 fn side_question_prompt(question: &str, is_first_turn: bool) -> String {
   let prefix = if is_first_turn {
     SIDE_QUESTION_INSTRUCTION
@@ -39,41 +35,31 @@ fn side_question_prompt(question: &str, is_first_turn: bool) -> String {
   format!("<side_question>\n{prefix}{question}\n</side_question>")
 }
 
-/// One completed side-question exchange, replayed into a follow-up run.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SideQuestionTurn {
   pub question: String,
   pub answer: String,
 }
 
-/// One side-question request (the `start_side_question` command fields).
 #[derive(Debug, Clone)]
 struct SideQuestionRequest {
-  /// Caller-generated id; echoed on every event of the run.
   side_question_id: String,
   question: String,
-  /// Earlier `{question, answer}` exchanges replayed before the question.
   previous_turns: Vec<SideQuestionTurn>,
 }
 
-/// How one side-question run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SideQuestionOutcome {
-  /// Answered; the string is the final answer text.
   Complete { answer: String },
-  /// Aborted mid-run; the string is the partial answer streamed so far.
   Aborted { answer: String },
-  /// Failed; the string is the provider/engine error message.
   Failed { answer: String, error: String },
 }
 
-/// Wire form of one side-question status (TS `SideQuestionStatus`).
 const SIDE_QUESTION_STATUS_RUNNING: &str = "running";
 const SIDE_QUESTION_STATUS_COMPLETE: &str = "complete";
 const SIDE_QUESTION_STATUS_CANCELLED: &str = "cancelled";
 const SIDE_QUESTION_STATUS_ERROR: &str = "error";
 
-/// Wire form of one side-question event (TS `SideQuestionEvent`).
 fn side_question_event_value(
   request: &SideQuestionRequest,
   answer: &str,
@@ -93,8 +79,6 @@ fn side_question_event_value(
 }
 
 impl SideQuestionOutcome {
-  /// The TS status, answer (partial on abort/failure), and optional error
-  /// belong to one terminal event.
   fn event(&self, request: &SideQuestionRequest) -> Value {
     let (answer, status, error) = match self {
       Self::Complete { answer } => (answer, SIDE_QUESTION_STATUS_COMPLETE, None),
@@ -120,7 +104,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// Both commands identify a run by its id and the same client default.
 fn run_identity(payload: &Value) -> (&str, &str) {
   let id = payload
     .get("sideQuestionId")
@@ -133,23 +116,16 @@ fn run_identity(payload: &Value) -> (&str, &str) {
   (id, client)
 }
 
-/// A live run (TS `sideQuestionRuns` entries): which client owns it and how
-/// to abort it.
 struct SideQuestionRun {
   client_id: String,
   abort: AbortController,
 }
 
-/// The worker's side-question machinery: registry plus the command handlers.
 pub(crate) struct SideQuestionManager {
   session: SessionSlot,
   events: Arc<EventPump>,
   active_session_id: String,
   runs: Arc<Mutex<HashMap<String, SideQuestionRun>>>,
-  /// Set (under the registry lock) once a close path (`shutdown`, `kill`)
-  /// begins aborting: the close must own the registry's tail — no run may
-  /// be admitted after the aborts, or its pane would wedge on a turn no
-  /// terminal event will ever settle when the worker exits.
   closing: AtomicBool,
 }
 
@@ -168,9 +144,6 @@ impl SideQuestionManager {
     }
   }
 
-  /// `start_side_question` (TS handler): one run per client per session;
-  /// the response acknowledges before the run answers, results stream as
-  /// `side_question_event` frames.
   pub(crate) fn start(&self, payload: &Value) -> DaemonResponse {
     const COMMAND: &str = "start_side_question";
     let fail = |message: &str| response_failure(None, COMMAND, message, None);
@@ -233,7 +206,6 @@ impl SideQuestionManager {
     response_success(None, COMMAND, None)
   }
 
-  /// `abort_side_question` (TS handler): only the owner client can abort.
   pub(crate) fn abort(&self, payload: &Value) -> DaemonResponse {
     let (side_question_id, client_id) = run_identity(payload);
     let runs = self.runs.lock().unwrap();
@@ -253,13 +225,6 @@ impl SideQuestionManager {
     )
   }
 
-  /// Abort every run owned by `client_id` (TS `abortSideQuestionsFor`),
-  /// the detach path. The entries STAY registered: each run drops its
-  /// own entry and queues its terminal cancelled event under one registry
-  /// hold, so the registry only drains after the frames queued — a
-  /// detach racing a close cannot empty the registry underneath the
-  /// close's settle and let the worker exit before the cancelled events
-  /// reached the pump.
   pub(crate) fn abort_for_client(&self, client_id: &str) {
     let runs = self.runs.lock().unwrap();
     for run in runs.values() {
@@ -269,11 +234,6 @@ impl SideQuestionManager {
     }
   }
 
-  /// Abort every live run (session close) and close the admission gate.
-  /// The run tasks observe the abort and settle through the terminal
-  /// path, which frees the registry entry and queues the cancelled event
-  /// under one registry hold, so the drained registry means every
-  /// cancelled event was queued.
   pub(crate) fn abort_all(&self) {
     let runs = self.runs.lock().unwrap();
     self.closing.store(true, Ordering::SeqCst);
@@ -282,11 +242,6 @@ impl SideQuestionManager {
     }
   }
 
-  /// Abort every live run and wait (bounded) for their terminal events to
-  /// queue on the event pump. The close paths (`shutdown`, `kill`) must
-  /// deliver the cancelled events before the process exits (TS
-  /// `closeSession` aborts the session's side questions per attached
-  /// client before the client sockets end).
   pub(crate) async fn abort_all_and_settle(&self, settle_timeout: Duration) {
     self.abort_all();
     let deadline = tokio::time::Instant::now() + settle_timeout;
@@ -299,8 +254,6 @@ impl SideQuestionManager {
     }
   }
 
-  /// Spawn the run task: it emits the event frames and owns the registry
-  /// lifetime.
   fn spawn_run(
     &self,
     hosted: Arc<HostedSession>,
@@ -311,8 +264,6 @@ impl SideQuestionManager {
     let events = Arc::clone(&self.events);
     let active_session_id = self.active_session_id.clone();
     tokio::spawn(async move {
-      // The run opens with a running event before the model streams
-      // anything (TS emits `running` at the start of the done chain).
       let emit_running = |answer: &str| {
         emit_side_question_frame(
           &events,
@@ -335,7 +286,6 @@ impl SideQuestionManager {
   }
 }
 
-/// The text blocks of an assistant message, joined.
 fn assistant_text(message: &AssistantMessage) -> String {
   message.content.content_text("").into_owned()
 }
@@ -347,14 +297,6 @@ fn user_message(text: String) -> Message {
   })
 }
 
-/// Answer one side question: the main conversation's model context, the
-/// earlier side turns, then the question, as ephemeral requests. The
-/// tool declarations ride along (the provider-side cache prefix holds),
-/// but every call answers the block error and the follow-up turn answers
-/// from context — with a turn cap
-/// backstopping a model that keeps calling, and provider failures retry
-/// with the session's retry policy. Each streamed text update reaches
-/// `on_update`; `signal` aborts the run.
 async fn run_side_question(
   hosted: &HostedSession,
   request: &SideQuestionRequest,
@@ -379,15 +321,11 @@ async fn run_side_question(
         .get_model(&model.provider, &model.model_id)
     })
     .ok_or_else(|| anyhow::anyhow!("Select a model before asking a side question"))?;
-  // The tools the main context offers, declared the same so the cache
-  // prefix holds; the side loop never executes one.
   let tools: Vec<Tool> = agent.tools.iter().map(|tool| tool.tool()).collect();
   let retry = eukhe_durable::harness::agent::resolve_settings(Some(
     &eukhe_core::durable::harness_settings(&hosted.deps().settings.manager()),
   ))
   .retry;
-  // The main context first (system prompt and tool declarations ride its
-  // system messages), then the replayed side turns, then the question.
   let mut messages: Vec<Message> = view
     .messages
     .iter()
@@ -419,7 +357,6 @@ async fn run_side_question(
   )));
 
   let mut answer = String::new();
-  // At the tool cap the last non-empty turn wins over the streamed partial.
   let mut last_text = None;
   let mut tool_turns = 0u32;
   let mut retries = 0u64;
@@ -507,8 +444,6 @@ async fn run_side_question(
     if calls.peek().is_none() {
       return Ok(SideQuestionOutcome::answered(answer));
     }
-    // Tools are deactivated in this side thread: each call answers
-    // the block error, and the next turn answers from context.
     let text = assistant_text(&message);
     if !text.is_empty() {
       last_text = Some(text);
@@ -522,8 +457,6 @@ async fn run_side_question(
   }
 }
 
-/// The deactivated-tool answer one side-thread call reads: the block
-/// error.
 fn blocked_result(call: &ToolCall) -> ToolResultMessage {
   ToolResultMessage {
     tool_call_id: call.id.clone(),
@@ -540,7 +473,6 @@ fn blocked_result(call: &ToolCall) -> ToolResultMessage {
   }
 }
 
-/// Broadcast one `side_question_event` frame for the worker's session.
 fn emit_side_question_frame(events: &Arc<EventPump>, active_session_id: &str, event: Value) {
   let outbound = DaemonOutbound::SideQuestionEvent {
     active_session_id: active_session_id.to_string(),
@@ -561,12 +493,6 @@ mod tests {
   };
   use tokio::sync::broadcast::Receiver;
 
-  /// A reply that parks until the request's abort lands, then (once
-  /// `gate` opens, when given) answers; the faux stream then ends
-  /// aborted. The returned notify fires once the request reached the
-  /// model, so a test aborts a run that is in flight, never one still
-  /// starting. The settle happens by synchronization, never by a timing
-  /// budget.
   fn parking_reply(
     gate: Option<Arc<tokio::sync::Notify>>,
   ) -> (FauxResponseStep, Arc<tokio::sync::Notify>) {
@@ -592,8 +518,6 @@ mod tests {
     (step, started)
   }
 
-  /// Start `id` for `client` on a parked reply and wait until it is in
-  /// flight.
   async fn start_parked(
     harness: &Harness,
     id: &str,
@@ -660,7 +584,6 @@ mod tests {
       .collect()
   }
 
-  /// Wait for the terminal frame of `id` (the registry drained).
   async fn settled(manager: &SideQuestionManager) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !manager.runs.lock().unwrap().is_empty() {
@@ -672,9 +595,6 @@ mod tests {
     }
   }
 
-  /// A side question answers from the main conversation's context with
-  /// running frames then the complete answer, and leaves the session's
-  /// history untouched.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_side_question_answers_without_touching_the_session() {
     let harness = Harness::new().await;
@@ -703,7 +623,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// The handler guards answer the TS error strings.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn start_guards_answer_the_ts_errors() {
     let detached = SideQuestionManager::new(
@@ -743,8 +662,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// The close paths (`shutdown`, `kill`) abort every live run and wait
-  /// for the cancelled events to queue before the process exits.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn shutdown_settle_queues_the_cancelled_events() {
     let harness = Harness::new().await;
@@ -765,9 +682,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// A close owns the registry's tail: once the aborts began, a racing
-  /// start is rejected instead of being admitted into a worker about to
-  /// exit.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn start_during_the_close_is_rejected() {
     let harness = Harness::new().await;
@@ -785,8 +699,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// The detach abort keeps the registry entry until the run's terminal
-  /// cancelled event queued.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn detach_abort_settles_the_entry_it_aborts() {
     let harness = Harness::new().await;
@@ -800,11 +712,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// A same-id restart that reacts to the cancelled event never reads a
-  /// stale registry entry: the terminal path frees the id and queues the
-  /// cancelled frame under one registry hold. The probe takes the hold,
-  /// opens the reply gate under it, and no cancelled frame may queue
-  /// while it is taken.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn same_id_restart_after_the_cancelled_event_is_admitted() {
     let harness = Harness::new().await;
@@ -842,9 +749,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// The tool declarations ride along, but a call is deactivated: the
-  /// block error answers it and the follow-up turn answers from
-  /// context.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn tool_calls_answer_the_block_error_and_the_next_turn_answers() {
     let harness = Harness::new().await;
@@ -861,8 +765,6 @@ mod tests {
       },
     );
     let follow_up = FauxResponseStep::factory(|context, _, _, _| {
-      // The blocked call reached the model as the deactivated-tool
-      // answer.
       let blocked = context.messages().iter().any(|message| {
         matches!(message, Message::ToolResult(result) if result.is_error
                     && result.tool_call_id == "call-1"
@@ -896,9 +798,6 @@ mod tests {
     harness.close().await;
   }
 
-  /// A model that keeps calling deactivated tools hits the turn cap
-  /// (three tool turns); the answer is the last text its turns
-  /// produced.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_tool_calling_model_hits_the_turn_cap() {
     let harness = Harness::new().await;
@@ -934,17 +833,13 @@ mod tests {
       }),
       "the capped run answers the last non-empty turn text"
     );
-    // Exactly the three capped turns ran.
     assert_eq!(harness.fixture.faux.state().call_count, 3);
     harness.close().await;
   }
 
-  /// A retryable provider failure retries with the session's policy:
-  /// the failed assistant turn drops and the re-run answers.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn a_retryable_failure_drops_the_failed_turn_and_retries() {
     let harness = Harness::new().await;
-    // A 1ms backoff keeps the retry deterministic-fast.
     harness
       .fixture
       .settings(&json!({ "retry": { "enabled": true, "baseDelayMs": 1, "maxRetries": 3 } }));
@@ -958,7 +853,6 @@ mod tests {
       },
     );
     let retry = FauxResponseStep::factory(|context, _, _, _| {
-      // The failed assistant turn did not survive into the retry.
       assert!(
         !context.messages().iter().any(|message| matches!(message,
                     Message::Assistant(assistant) if assistant.stop_reason == StopReason::Error)),

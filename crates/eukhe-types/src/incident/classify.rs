@@ -6,7 +6,6 @@ use super::{
 };
 use std::collections::HashMap;
 
-/// The shapes a worker stderr body's first line is asked, in order.
 const BODY_SHAPES: [IncidentShape; 6] = [
   IncidentShape::WorkerListening,
   IncidentShape::CrashLine,
@@ -16,7 +15,6 @@ const BODY_SHAPES: [IncidentShape; 6] = [
   IncidentShape::Passivated,
 ];
 
-/// The shapes a log message's first line is asked, in order.
 const LINE_SHAPES: [IncidentShape; 18] = [
   IncidentShape::SupervisorListening,
   IncidentShape::StartupFailed,
@@ -38,8 +36,6 @@ const LINE_SHAPES: [IncidentShape; 18] = [
   IncidentShape::EvictedEmpty,
 ];
 
-/// The first of `shapes` that fits `text` (one core call): the shape and
-/// its captures (numbered from 1).
 fn first_shape(
   rules: IncidentRules,
   text: &str,
@@ -50,11 +46,9 @@ fn first_shape(
   Some((shape, Captures(fit.captures)))
 }
 
-/// The texts of a fit's captures.
 struct Captures(Vec<Option<String>>);
 
 impl Captures {
-  /// Capture `k` (from 1), or the empty text when it took no part.
   fn get(&self, k: usize) -> &str {
     k.checked_sub(1)
       .and_then(|i| self.0.get(i))
@@ -62,14 +56,11 @@ impl Captures {
       .unwrap_or("")
   }
 
-  /// Capture `k` (from 1), if it read something.
   fn opt(&self, k: usize) -> Option<&str> {
     self.0.get(k.checked_sub(1)?)?.as_deref()
   }
 }
 
-/// The worker id a socket path names, if any (TS
-/// `workerIdFromSocketPath`): the last `/` segment of the path.
 #[must_use]
 pub fn worker_id_from_socket_path(
   rules: IncidentRules,
@@ -81,21 +72,14 @@ pub fn worker_id_from_socket_path(
   captures.opt(1).map(str::to_string)
 }
 
-/// One log sighting of a worker id owning a pid at a timestamp (TS
-/// `WorkerPidSighting`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkerPidSighting {
   pub time_ms: i64,
   pub worker_id: String,
 }
 
-/// pid -> worker-id sightings, ordered by time (TS `WorkerPidMap`). A pid
-/// can be reused by a later worker, so attribution picks the owner at
-/// the event time, not the union of every id ever seen on the pid.
 pub type WorkerPidMap = HashMap<i64, Vec<WorkerPidSighting>>;
 
-/// Map pid -> worker-id sightings from entries whose socket path names a
-/// worker socket (TS `collectWorkerPidMap`).
 #[must_use]
 pub fn collect_worker_pid_map(rules: IncidentRules, entries: &[IncidentLogEntry]) -> WorkerPidMap {
   let mut map: WorkerPidMap = WorkerPidMap::new();
@@ -117,8 +101,6 @@ pub fn collect_worker_pid_map(rules: IncidentRules, entries: &[IncidentLogEntry]
   map
 }
 
-/// The worker that owned `pid` at `time_ms`: the latest sighting at or
-/// before it (TS `workerIdForPid`).
 fn worker_id_for_pid(worker_pids: &WorkerPidMap, pid: Option<i64>, time_ms: i64) -> Option<String> {
   let pid = pid?;
   let sightings = worker_pids.get(&pid)?;
@@ -133,8 +115,6 @@ fn worker_id_for_pid(worker_pids: &WorkerPidMap, pid: Option<i64>, time_ms: i64)
   worker_id.map(|sighting| sighting.worker_id.clone())
 }
 
-/// One classified worker stderr body (TS `classifyWorkerStderrBody`'s
-/// return shape: an event without time or category).
 #[derive(Debug, Clone, PartialEq)]
 struct WorkerStderrEvent {
   severity: IncidentSeverity,
@@ -145,7 +125,6 @@ struct WorkerStderrEvent {
 }
 
 impl WorkerStderrEvent {
-  /// The supervisor event of this body, at the entry's time.
   fn into_event(self, entry: &IncidentLogEntry) -> IncidentEvent {
     incident_event(
       entry,
@@ -159,7 +138,6 @@ impl WorkerStderrEvent {
   }
 }
 
-/// Build an event from an entry (TS `event`).
 fn event(
   entry: &IncidentLogEntry,
   severity: IncidentSeverity,
@@ -179,7 +157,6 @@ fn event(
   )
 }
 
-/// Build an event from an entry with filter tokens.
 fn incident_event(
   entry: &IncidentLogEntry,
   severity: IncidentSeverity,
@@ -200,7 +177,6 @@ fn incident_event(
   }
 }
 
-/// Build an event about `worker`, its one filter token.
 fn worker_event(
   entry: &IncidentLogEntry,
   severity: IncidentSeverity,
@@ -220,10 +196,6 @@ fn worker_event(
   )
 }
 
-/// Key events on the entry's socket path so anomalies and aggregation
-/// never mix entries from different daemons sharing one agent.jsonl;
-/// entries without a socket field (the per-daemon fallback log) key on
-/// `daemon` (TS `daemonSubject`).
 fn daemon_subject(entry: &IncidentLogEntry) -> String {
   entry
     .socket_path
@@ -231,11 +203,8 @@ fn daemon_subject(entry: &IncidentLogEntry) -> String {
     .unwrap_or_else(|| "daemon".to_string())
 }
 
-/// The error a failed command reports when its worker never answered.
 const WORKER_TIMEOUT: &str = "Timed out waiting for daemon worker response";
 
-/// A failure that timed out waiting for a worker is an error `timeout`;
-/// any other is a warning `command-failure`.
 fn failure_class(err: &str) -> (IncidentSeverity, EventClass) {
   if err.contains(WORKER_TIMEOUT) {
     (IncidentSeverity::Error, EventClass::Timeout)
@@ -244,14 +213,10 @@ fn failure_class(err: &str) -> (IncidentSeverity, EventClass) {
   }
 }
 
-/// The first line of an error, without its `Error:` prefix, shortened for
-/// a summary.
 fn error_summary(err: &str) -> String {
   truncate_text(error_message(first_line(err)), 100)
 }
 
-/// The classification of a command failure (TS
-/// `classifyCommandFailure`'s return shape).
 struct CommandFailure {
   severity: IncidentSeverity,
   event_class: EventClass,
@@ -260,7 +225,6 @@ struct CommandFailure {
 }
 
 impl CommandFailure {
-  /// The supervisor event of this failure about `subject`.
   fn into_event(self, entry: &IncidentLogEntry, subject: String) -> IncidentEvent {
     incident_event(
       entry,
@@ -274,8 +238,6 @@ impl CommandFailure {
   }
 }
 
-/// Classify the error body of a failed supervisor/daemon command (TS
-/// `classifyCommandFailure`).
 fn classify_command_failure(rules: IncidentRules, command: &str, error: &str) -> CommandFailure {
   let err = first_line(error);
   if err.contains(WORKER_TIMEOUT) {
@@ -325,7 +287,6 @@ fn classify_command_failure(rules: IncidentRules, command: &str, error: &str) ->
       tokens: vec![session_id],
     };
   }
-  // Quoted strings can carry session names (e.g. Agent name "Faerie").
   let quoted_names: Vec<String> = err
     .match_indices('"')
     .filter_map(|(index, _)| {
@@ -343,8 +304,6 @@ fn classify_command_failure(rules: IncidentRules, command: &str, error: &str) ->
   }
 }
 
-/// Classify the body of a `Session worker <id> stderr: <body>` log line
-/// (TS `classifyWorkerStderrBody`).
 fn classify_worker_stderr_body(
   rules: IncidentRules,
   worker_id: &str,
@@ -353,8 +312,6 @@ fn classify_worker_stderr_body(
 ) -> Option<WorkerStderrEvent> {
   let tokens = vec![worker_id.to_string()];
   if body.trim().is_empty() || first_shape(rules, body, &[IncidentShape::StackFrame]).is_some() {
-    // Stack frames and blank lines belong to the previous stderr
-    // event.
     return None;
   }
   let line = first_line(body);
@@ -412,8 +369,6 @@ fn classify_worker_stderr_body(
   if let Some((IncidentShape::Passivated, captures)) = &fit {
     let session_id = captures.get(1);
     let idle_minutes = captures.get(3);
-    // A missing session name logs as `name=""`; that empty token must
-    // not become a filter key.
     let name = captures.get(2).trim_matches('"');
     let mut passivated_tokens = vec![worker_id.to_string(), session_id.to_string()];
     if !name.is_empty() {
@@ -439,8 +394,6 @@ fn classify_worker_stderr_body(
   })
 }
 
-/// Break a `Recovered ... uncertain operations: <list>` body into a count
-/// and a ranked breakdown (TS `recoveryBreakdown`).
 fn recovery_breakdown(operations: &str) -> (usize, String) {
   let list: Vec<&str> = operations
     .split(',')
@@ -474,8 +427,6 @@ fn recovery_breakdown(operations: &str) -> (usize, String) {
   (list.len(), format!("{breakdown}{rest}"))
 }
 
-/// Classify a provider-failure entry into an aggregate-friendly anomaly
-/// event (TS `providerFailureEvent`).
 fn provider_failure_event(entry: &IncidentLogEntry, worker_pids: &WorkerPidMap) -> IncidentEvent {
   let worker_id = worker_id_for_pid(worker_pids, entry.pid, entry.time_ms);
   let subject = match (&worker_id, entry.pid) {
@@ -517,8 +468,6 @@ fn provider_failure_event(entry: &IncidentLogEntry, worker_pids: &WorkerPidMap) 
   }
 }
 
-/// Classify one log entry into an incident event; `None` when the entry is
-/// noise (TS `classifyIncidentEntry`).
 #[must_use]
 pub fn classify_incident_entry(
   rules: IncidentRules,
@@ -539,8 +488,6 @@ pub fn classify_incident_entry(
     .or_else(|| daemon_event(rules, entry, worker_id))
 }
 
-/// The event of a log line that fits `shape`, one of [`LINE_SHAPES`];
-/// `None` for any other shape.
 // The one central dispatch over every log-line shape; splitting it would
 // scatter the classification table.
 #[allow(clippy::too_many_lines)]
@@ -554,7 +501,6 @@ fn line_event(
   use IncidentCategory::{Recovery, Supervisor};
   use IncidentSeverity::{Error, Info, Warn};
   let msg = first_line(&entry.msg);
-  // Capture 1 of every worker shape names the worker.
   let worker = captures.get(1);
   let on_daemon = |severity, category, event_class, summary: String| {
     event(
@@ -631,8 +577,6 @@ fn line_event(
     IncidentShape::Replacement => {
       on_daemon(Info, Recovery, EventClass::RecoveryAction, msg.to_string())
     }
-    // A scheduled wake is a supervisor lifecycle action, not crash
-    // recovery.
     IncidentShape::Woke => on_daemon(
       Info,
       Supervisor,
@@ -664,7 +608,6 @@ fn line_event(
   })
 }
 
-/// The event of a `Daemon supervisor startup failed: <err>` line.
 fn startup_failed_event(entry: &IncidentLogEntry, err: &str) -> IncidentEvent {
   let (severity, summary) = if err
     .to_ascii_lowercase()
@@ -690,8 +633,6 @@ fn startup_failed_event(entry: &IncidentLogEntry, err: &str) -> IncidentEvent {
   )
 }
 
-/// The event of a `daemon command "<command>" failed: <error>` line, on
-/// the worker of the entry's socket.
 fn daemon_command_event(
   rules: IncidentRules,
   entry: &IncidentLogEntry,
@@ -704,8 +645,6 @@ fn daemon_command_event(
     |worker_id| format!("worker {worker_id}"),
   );
   CommandFailure {
-    // Keep the session ids/names classified out of the error, not
-    // just the worker id.
     tokens: worker_id
       .map(str::to_string)
       .into_iter()
@@ -716,8 +655,6 @@ fn daemon_command_event(
   .into_event(entry, subject)
 }
 
-/// The event of a failed client catch-up, for `session_id` if the line
-/// names one.
 fn catch_up_event(entry: &IncidentLogEntry, session_id: Option<&str>, err: &str) -> IncidentEvent {
   let (severity, event_class) = failure_class(err);
   let for_session = session_id.map_or_else(String::new, |id| format!(" for session {id}"));
@@ -738,9 +675,6 @@ fn catch_up_event(entry: &IncidentLogEntry, session_id: Option<&str>, err: &str)
   )
 }
 
-/// The event of a daemon line no line shape fits: the worker's own
-/// lifecycle line or crash, else a summary of the diagnostic. `None` for
-/// a line of any other component.
 fn daemon_event(
   rules: IncidentRules,
   entry: &IncidentLogEntry,
@@ -766,7 +700,6 @@ fn daemon_event(
     "coding-agent.daemon-supervisor" => None,
     _ => return None,
   };
-  // Unknown diagnostics still matter during an incident; summarize them.
   Some(own.unwrap_or_else(|| {
     event(
       entry,
@@ -786,9 +719,6 @@ fn daemon_event(
   }))
 }
 
-/// Classify every entry, dropping the duplicate event the daemon writes
-/// both to the structured log and to the worker stderr forward (same
-/// summary, same second) (TS `collectIncidentEvents`).
 #[must_use]
 pub fn collect_incident_events(
   rules: IncidentRules,

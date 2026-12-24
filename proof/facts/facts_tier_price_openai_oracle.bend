@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_tier_price_openai_oracle
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

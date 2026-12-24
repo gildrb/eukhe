@@ -15,8 +15,6 @@ pub(super) struct Rule {
   pub(super) name: String,
   pub(super) repeat_gap: usize,
   description: String,
-  /// Each condition's source pattern beside its compiled regex: the injection
-  /// names the trigger that fired, so a pattern is part of what a match reports.
   conditions: Vec<(String, Regex)>,
   ast_conditions: Vec<String>,
   pub(super) question: Option<String>,
@@ -43,8 +41,6 @@ enum Source {
 
 impl Rule {
   pub(super) fn parse(text: &str) -> Result<Self> {
-    // Prefer a fenced answer over braces in the surrounding prose. Deserialize
-    // one value so braces and escaped quotes inside strings stay opaque.
     let text = text.trim();
     let answer = if text.starts_with('{') {
       text
@@ -145,7 +141,6 @@ impl Rule {
 
   pub(super) fn markdown(&self) -> String {
     let mut out = String::from("---\nname: ");
-    // Names that could be YAML scalars (including numbers) need quoting.
     if self.name.starts_with(|c: char| c.is_ascii_digit())
       || matches!(self.name.as_str(), "true" | "false" | "null")
     {
@@ -176,8 +171,6 @@ impl Rule {
     out
   }
 
-  /// Path-independent check before buffering a stream whose arguments
-  /// may not yet include a file path.
   pub(super) fn allows_scope(&self, scope: &str) -> bool {
     self.scopes.iter().any(|entry| entry.allows(scope))
   }
@@ -186,7 +179,6 @@ impl Rule {
     self.question.is_none() && !self.conditions.is_empty()
   }
 
-  /// The first regex trigger of an unjudged rule that fires on `output`.
   pub(super) fn regex_trigger<'a>(&'a self, output: &Output) -> Option<&'a str> {
     if !self.has_regex() || !self.in_scope(output) {
       return None;
@@ -200,8 +192,6 @@ impl Rule {
       && (self.globs.is_empty() || path_matches(&self.globs, output))
   }
 
-  /// The first condition that fires, as its source pattern. The interruption names it:
-  /// "a rule fired" alone leaves the reader to guess which of a rule's triggers did.
   pub(super) fn regex_hit(&self, content: &str) -> Option<&str> {
     self
       .conditions
@@ -216,8 +206,6 @@ impl Rule {
       })
   }
 
-  /// The trigger that fires on `output`: its regex pattern, or `"*"` for a
-  /// question-only or structural match; `None` when the rule does not match.
   pub(super) fn trigger<'a>(&'a self, output: &Output) -> Option<&'a str> {
     if !self.in_scope(output) {
       return None;
@@ -228,7 +216,6 @@ impl Rule {
     if let Some(pattern) = self.regex_hit(&output.content) {
       return Some(pattern);
     }
-    // Only these tools project written source instead of serialized arguments.
     (!self.ast_conditions.is_empty()
       && matches!(output.scope.as_str(), "tool:edit" | "tool:write")
       && output.path.as_deref().is_some_and(|path| {
@@ -240,14 +227,10 @@ impl Rule {
     .then_some("*")
   }
 
-  /// For a judged rule a match only admits this output to the judge.
   pub(super) fn matches(&self, output: &Output) -> bool {
     self.trigger(output).is_some()
   }
 
-  /// A double escape can compile but match a literal backslash. Only try this
-  /// alternative after the original missed the conversation. The pattern text is repaired
-  /// with its regex, so what a saved rule reports is what it matches.
   pub(super) fn repaired(&self) -> Option<Self> {
     if !self
       .conditions
@@ -343,8 +326,6 @@ fn compile(pattern: &str) -> Result<Regex> {
     })
 }
 
-/// JSON strings and arrays are YAML flow scalars and sequences. Quoting also
-/// prevents a newline in a model field from introducing a frontmatter key.
 fn field(out: &mut String, key: &str, values: impl ExactSizeIterator<Item = impl AsRef<str>>) {
   let len = values.len();
   if len == 0 {
@@ -367,7 +348,6 @@ fn field(out: &mut String, key: &str, values: impl ExactSizeIterator<Item = impl
   out.push('\n');
 }
 
-/// Commas in a glob like `tool:edit(*.{ts,tsx})` are not separators.
 fn scope_tokens(raw: &str) -> impl Iterator<Item = &str> {
   let mut in_glob = false;
   raw

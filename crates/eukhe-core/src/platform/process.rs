@@ -6,12 +6,9 @@ use eukhe_types::platform::process::{NEW_SESSION_ENV, STARTUP_STDERR_ENV};
 use nix::sys::signal::{kill, killpg};
 use nix::unistd::Pid;
 
-/// Termination signal for [`kill_pid`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
-  /// Graceful stop (SIGTERM).
   Term,
-  /// Forcible stop (SIGKILL).
   Kill,
 }
 
@@ -24,24 +21,12 @@ impl Signal {
   }
 }
 
-/// Put the spawned child into its own process group so later group-scoped
-/// kills reach all of its descendants (TS: `detached: true` on POSIX).
 pub fn set_new_process_group(command: &mut Command) {
   use std::os::unix::process::CommandExt;
   command.process_group(0);
 }
 
-/// The child half of
-/// [`request_new_session`](eukhe_types::platform::process::request_new_session):
-/// when the launcher asked for it, leave the inherited session (`setsid`,
-/// which also makes this process its own group leader). Call it first
-/// thing in `main`, while the process is still single-threaded: the marker
-/// is removed from the environment so this process's own children never
-/// inherit it.
-///
 /// # Errors
-///
-/// The `setsid` failure.
 pub fn enter_requested_session() -> std::io::Result<()> {
   if std::env::var_os(NEW_SESSION_ENV).is_none() {
     return Ok(());
@@ -52,16 +37,8 @@ pub fn enter_requested_session() -> std::io::Result<()> {
     .map_err(std::io::Error::from)
 }
 
-/// Whether this process's stderr is its launcher's startup pipe and still
-/// points there ([`claim_startup_stderr`], [`release_startup_stderr`]).
 static STARTUP_STDERR: AtomicBool = AtomicBool::new(false);
 
-/// The child half of
-/// [`request_startup_stderr`](eukhe_types::platform::process::request_startup_stderr):
-/// note that stderr is the launcher's startup pipe. Call it first thing in
-/// `main`, while the process is still single-threaded: the marker is
-/// removed from the environment so this process's own children never
-/// inherit it.
 pub fn claim_startup_stderr() {
   if std::env::var_os(STARTUP_STDERR_ENV).is_some() {
     std::env::remove_var(STARTUP_STDERR_ENV);
@@ -69,14 +46,7 @@ pub fn claim_startup_stderr() {
   }
 }
 
-/// Point stderr at the null device when it is the launcher's startup pipe
-/// ([`claim_startup_stderr`]); otherwise do nothing. The daemon calls it
-/// once its socket serves, before it answers anyone: the launcher lets go
-/// of the pipe after the daemon answers.
-///
 /// # Errors
-///
-/// Opening the null device or `dup2` failed.
 pub fn release_startup_stderr() -> std::io::Result<()> {
   use std::os::fd::AsRawFd as _;
   if !STARTUP_STDERR.swap(false, Ordering::SeqCst) {
@@ -87,14 +57,7 @@ pub fn release_startup_stderr() -> std::io::Result<()> {
   Ok(())
 }
 
-/// Raise the soft open-file limit to the hard limit and return the
-/// resulting soft limit (Node raises it the same way at startup). macOS
-/// refuses a soft limit above `kern.maxfilesperproc`, `RLIM_INFINITY`
-/// included, so the target is capped there.
-///
 /// # Errors
-///
-/// The OS error of a failed `getrlimit`, `sysctlbyname` or `setrlimit`.
 pub fn raise_open_file_limit() -> std::io::Result<u64> {
   use nix::sys::resource::{getrlimit, setrlimit, Resource};
   let (soft, hard) = getrlimit(Resource::RLIMIT_NOFILE)?;
@@ -120,8 +83,6 @@ pub fn raise_open_file_limit() -> std::io::Result<u64> {
   Ok(soft)
 }
 
-/// Signal a single pid. Returns true only when the signal was delivered,
-/// proving the pid was alive at signal time.
 #[must_use]
 pub fn kill_pid(pid: i32, signal: Signal) -> bool {
   if pid <= 0 {
@@ -130,8 +91,6 @@ pub fn kill_pid(pid: i32, signal: Signal) -> bool {
   kill(Pid::from_raw(pid), signal.nix()).is_ok()
 }
 
-/// Signal the process group `pgid` (a group leader's pid). Returns true
-/// only when the signal was delivered to at least one member.
 #[must_use]
 pub fn signal_process_group(pgid: i32, signal: Signal) -> bool {
   if pgid <= 0 {
@@ -140,9 +99,6 @@ pub fn signal_process_group(pgid: i32, signal: Signal) -> bool {
   killpg(Pid::from_raw(pgid), signal.nix()).is_ok()
 }
 
-/// The process group `pid` belongs to (`getpgid`), or `None` when the pid
-/// is gone or not observable. A process spawned through
-/// [`set_new_process_group`] leads its own group: its pgid is its pid.
 #[must_use]
 pub fn process_group_id(pid: u32) -> Option<i32> {
   let raw = i32::try_from(pid).ok().filter(|raw| *raw > 0)?;
@@ -152,9 +108,6 @@ pub fn process_group_id(pid: u32) -> Option<i32> {
   (group > 0).then_some(group)
 }
 
-/// Kill a process and all its children: the process group first (`bash()`
-/// children run detached in a new group), then the bare pid as fallback.
-/// Returns true when either signal was delivered (TS `killProcessTree`).
 #[must_use]
 pub fn kill_process_group_or_pid(pid: i32) -> bool {
   if pid <= 0 {
@@ -164,8 +117,6 @@ pub fn kill_process_group_or_pid(pid: i32) -> bool {
   killpg(pid, Signal::Kill.nix()).is_ok() || kill(pid, Signal::Kill.nix()).is_ok()
 }
 
-/// Cheap `kill(pid, 0)` existence probe; counts zombies as existing. A pid
-/// beyond `pid_t`'s range names no process.
 #[must_use]
 pub fn pid_exists(pid: u32) -> bool {
   if pid == 0 {
@@ -177,17 +128,7 @@ pub fn pid_exists(pid: u32) -> bool {
   kill(Pid::from_raw(raw), None).is_ok()
 }
 
-/// The kernel-held process handle (`pidfd_open`): pins the exact process
-/// behind the pid, so a signal through it ([`pidfd_signal`]) reaches that
-/// process even if the numeric pid is recycled afterwards. The caller
-/// treats an unobtainable handle as never-signal: a missed stop is
-/// recoverable, a wrong one is not. The handle closes on drop.
-///
 /// # Errors
-///
-/// Returns the open failure verbatim: `ESRCH` names a process that is
-/// already gone, `EINVAL` a pid no process can have, `Unsupported` a
-/// platform with no pidfd arm.
 #[cfg(target_os = "linux")]
 pub fn open_pidfd(pid: u32) -> std::io::Result<OwnedFd> {
   let pid = i32::try_from(pid)
@@ -200,32 +141,19 @@ pub fn open_pidfd(pid: u32) -> std::io::Result<OwnedFd> {
   )?)
 }
 
-/// macOS has no pidfd: the handle is unobtainable.
-///
 /// # Errors
-///
-/// Always `Unsupported`.
 #[cfg(target_os = "macos")]
 pub fn open_pidfd(_pid: u32) -> std::io::Result<OwnedFd> {
   Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// What a signal through a kernel-held process handle did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PidfdSignal {
-  /// The kernel queued the signal for the pinned process (a zombie
-  /// still takes it).
   Delivered,
-  /// The pinned process has exited and been reaped (`ESRCH`): the handle
-  /// names that one process, so it is provably gone.
   Exited,
-  /// The signal was not sent and nothing is known about the process (a
-  /// refused permission, a platform with no pidfd).
   Failed,
 }
 
-/// Signal through the kernel-held handle (`pidfd_send_signal`): the
-/// signal reaches the pinned process and nothing else.
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn pidfd_signal(fd: &OwnedFd, signal: Signal) -> PidfdSignal {
@@ -246,17 +174,7 @@ pub fn pidfd_signal(_fd: &OwnedFd, _signal: Signal) -> PidfdSignal {
   PidfdSignal::Failed
 }
 
-/// Resolve once the process behind `pid` has exited, parked on the kernel's
-/// exit notification (Linux pidfd readability, macOS kqueue
-/// `EVFILT_PROC`/`NOTE_EXIT`), with no timer. A pid that names no process
-/// (already exited and reaped) resolves at once. The kernel handle pins
-/// the process instance, so a pid recycled after registration is never
-/// mistaken for it.
-///
 /// # Errors
-///
-/// The OS error when the watch cannot register (no pidfd, descriptor
-/// exhaustion); the caller owns its fallback.
 #[cfg(target_os = "linux")]
 pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
@@ -270,8 +188,6 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   };
   #[allow(deprecated)]
   let fd = AsyncFd::with_interest(fd, Interest::READABLE)?;
-  // Every wake is confirmed by a zero-timeout poll (AsyncFd readiness
-  // can be spurious).
   loop {
     let mut ready = fd.readable().await?;
     if let Ok(result) = ready.try_io(|fd| {
@@ -288,12 +204,7 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   }
 }
 
-/// macOS: kqueue `EVFILT_PROC`/`NOTE_EXIT` on a pollable kqueue.
-///
 /// # Errors
-///
-/// The OS error when the watch cannot register; the caller owns its
-/// fallback.
 #[cfg(target_os = "macos")]
 pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   use nix::errno::Errno;
@@ -301,8 +212,6 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   use std::os::fd::{AsFd, AsRawFd, RawFd};
   use tokio::io::{unix::AsyncFd, Interest};
 
-  /// The kqueue descriptor (closed on drop, on every path), registrable
-  /// with the tokio reactor.
   struct KqueueFd(Kqueue);
 
   impl AsRawFd for KqueueFd {
@@ -314,8 +223,6 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   let ident =
     usize::try_from(pid).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
   let kq = Kqueue::new()?;
-  // The block drops the `KEvent` value (its `udata` raw pointer is
-  // `!Send`) before the first `.await`.
   {
     let change = KEvent::new(
       ident,
@@ -337,7 +244,6 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   // `AsyncFd`'s whole life (see `wait_for_exit` on Linux).
   #[allow(deprecated)]
   let kq = AsyncFd::with_interest(KqueueFd(kq), Interest::READABLE)?;
-  // Only the exit knote is registered, so a drained event is the exit.
   loop {
     let mut ready = kq.readable().await?;
     if let Ok(result) = ready.try_io(|kq| {
@@ -353,7 +259,6 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
         0,
         0,
       )];
-      // Drains one event with a zero timeout.
       let drained = kq.get_ref().0.kevent(&[], &mut event, Some(zero))?;
       if drained == 0 {
         Err(std::io::ErrorKind::WouldBlock.into())
@@ -366,17 +271,12 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
   }
 }
 
-/// The signal number that terminated a child, when it was signaled
-/// (`ExitStatus::signal`).
 #[must_use]
 pub fn termination_signal(status: &std::process::ExitStatus) -> Option<i32> {
   use std::os::unix::process::ExitStatusExt;
   status.signal()
 }
 
-/// The kernel-watch arms' shared exit contract: a pid that names no live
-/// process resolves at once, so a worker that died before its watch
-/// registered still reports an exit.
 #[cfg(test)]
 mod exit_wait_tests {
   use super::*;

@@ -1,8 +1,3 @@
-# eukhe: lemmas the entry proofs of area command share: the entry's own
-# encoders write what the spec spellers of laws/command/entry.bend spell
-# (ce_req, ce_table, ...), and the entry's answer to a request is the
-# spelled reply of the model (ce_run).
-
 import Base
 import ../../../bend/command.bend as Cmd
 import ../../../bend/ffi_command.bend as FCmd
@@ -14,13 +9,9 @@ import ../../wire/wire_strs_spells.bend as PWireStrsSpells
 import ../../wire/wire_nats_spells.bend as PWireNatsSpells
 import ../command_ffi_round_trip.bend as PCommandFfiRoundTrip
 
-# ---- the encoders spell the spec ----
-
-# a list of strings
 def ce_strs(+xs: List<&2, String>, +rest: String) -> {FCmd.put_strs(xs, rest) == LawsBase.wire_spell_strs(xs, rest) : String}:
   Wire.wire_strs_spells(xs, rest)
 
-# an entry: its path, its aliases, three Bools
 def ce_ent(e: FCmd.EntW, +rest: String) -> {FCmd.put_ent(e, rest) == Command.cmd_spell_ent(e, rest) : String}:
   match e:
     case FCmd.EntW{+p, +a, +r, +f, +g}:
@@ -29,7 +20,6 @@ def ce_ent(e: FCmd.EntW, +rest: String) -> {FCmd.put_ent(e, rest) == Command.cmd
         Equal.cong(String, String, z => FCmd.put_strs(p, z), FCmd.put_strs(a, b), LawsBase.wire_spell_strs(a, b), ce_strs(a, b)),
         ce_strs(p, LawsBase.wire_spell_strs(a, b)))
 
-# the entries of a table, then rest
 def ce_ents(t: List<&2, FCmd.EntW>, +rest: String) -> {PCommandFfiRoundTrip.cfr_es_items(t, rest) == Command.cmd_spell_ents(t, rest) : String}:
   match t:
     case Nil{}:
@@ -39,13 +29,11 @@ def ce_ents(t: List<&2, FCmd.EntW>, +rest: String) -> {PCommandFfiRoundTrip.cfr_
         Equal.cong(String, String, z => FCmd.put_ent(e, z), PCommandFfiRoundTrip.cfr_es_items(more, rest), Command.cmd_spell_ents(more, rest), ce_ents(more, rest)),
         ce_ent(e, Command.cmd_spell_ents(more, rest)))
 
-# a table: its count, then its entries
 def ce_table(+t: List<&2, FCmd.EntW>, +rest: String) -> {FCmd.put_table(t, rest) == Command.cmd_spell_table(t, rest) : String}:
   Equal.trans(String, FCmd.put_table(t, rest), Wr.put_nat(List.length(&2, FCmd.EntW, t), PCommandFfiRoundTrip.cfr_es_items(t, rest)), Wr.put_nat(List.length(&2, FCmd.EntW, t), Command.cmd_spell_ents(t, rest)),
     PCommandFfiRoundTrip.cfr_es_put(t, rest),
     Equal.cong(String, String, z => Wr.put_nat(List.length(&2, FCmd.EntW, t), z), PCommandFfiRoundTrip.cfr_es_items(t, rest), Command.cmd_spell_ents(t, rest), ce_ents(t, rest)))
 
-# a row
 def ce_sel(x: Cmd.Sel, -rest: String) -> {FCmd.put_sel(x, rest) == Command.cmd_spell_sel(x, rest) : String}:
   match x:
     case Cmd.NoRow{}:
@@ -53,7 +41,6 @@ def ce_sel(x: Cmd.Sel, -rest: String) -> {FCmd.put_sel(x, rest) == Command.cmd_s
     case Cmd.Row{i}:
       {==}
 
-# a row, then a key
 def ce_sel_press(x: Cmd.Sel, k: Cmd.Press, -rest: String) -> {FCmd.put_sel(x, FCmd.put_press(k, rest)) == Command.cmd_spell_sel(x, Command.cmd_spell_press(k, rest)) : String}:
   match x k:
     case Cmd.NoRow{} Cmd.Tab{}:
@@ -65,7 +52,6 @@ def ce_sel_press(x: Cmd.Sel, k: Cmd.Press, -rest: String) -> {FCmd.put_sel(x, FC
     case Cmd.Row{i} Cmd.Enter{}:
       {==}
 
-# a question
 def ce_query(q: FCmd.Query, -rest: String) -> {FCmd.put_query(q, rest) == Command.cmd_spell_query(q, rest) : String}:
   match q:
     case FCmd.QResolve{l}:
@@ -75,15 +61,12 @@ def ce_query(q: FCmd.Query, -rest: String) -> {FCmd.put_query(q, rest) == Comman
     case FCmd.QKey{+l, +x, +k}:
       Equal.cong(String, String, z => Wr.put_nat(2n, Wr.put_str(l, z)), FCmd.put_sel(x, FCmd.put_press(k, rest)), Command.cmd_spell_sel(x, Command.cmd_spell_press(k, rest)), ce_sel_press(x, k, rest))
 
-# a request: its table, then its question
 def ce_req(r: FCmd.Req, +rest: String) -> {FCmd.put_req(r, rest) == Command.cmd_spell_req(r, rest) : String}:
   match r:
     case FCmd.Req{+t, +q}:
       Equal.trans(String, FCmd.put_table(t, FCmd.put_query(q, rest)), FCmd.put_table(t, Command.cmd_spell_query(q, rest)), Command.cmd_spell_table(t, Command.cmd_spell_query(q, rest)),
         Equal.cong(String, String, z => FCmd.put_table(t, z), FCmd.put_query(q, rest), Command.cmd_spell_query(q, rest), ce_query(q, rest)),
         ce_table(t, Command.cmd_spell_query(q, rest)))
-
-# ---- the model's answer, spelled ----
 
 def ce_codes(s: String) -> {FCmd.codes(s) == Command.cmd_codes(s) : List<&2, Nat>}:
   match s:
@@ -115,7 +98,6 @@ def ce_names(xs: List<&2, String>) -> {FCmd.names(xs) == Command.cmd_name_codes(
       %Equal.sym(List<&2, Nat>, FCmd.codes(x), Command.cmd_codes(x), ce_codes(x)) : {_ <> FCmd.names(r) == Command.cmd_name_codes(x <> r) : List<&2, List<&2, Nat>>}
       Equal.cong(List<&2, List<&2, Nat>>, List<&2, List<&2, Nat>>, z => Command.cmd_codes(x) <> z, FCmd.names(r), Command.cmd_name_codes(r), ce_names(r))
 
-# the entry reads a table as the spec's model table
 def ce_model_table(t: List<&2, FCmd.EntW>) -> {FCmd.ents(t) == Command.cmd_model_table(t) : List<&2, Cmd.Ent>}:
   match t:
     case Nil{}:
@@ -160,7 +142,6 @@ def ce_out(o: Cmd.Out) -> {FCmd.put_out(FCmd.out_w(o), "") == Command.cmd_spell_
       %Equal.sym(String, FCmd.text(l), Command.cmd_text(l), ce_text(l)) : {Wr.put_str(_, Wr.put_bool(a, Wr.put_bool(b, ""))) == Command.cmd_spell_out(Cmd.Out{l, a, b}) : String}
       {==}
 
-# the answer to a question about the model table t
 def ce_answer(+t: List<&2, Cmd.Ent>, q: FCmd.Query) -> {FCmd.answer(t, q) == Command.cmd_spell_answer(t, q) : String}:
   match q:
     case FCmd.QResolve{+l}:
@@ -173,7 +154,6 @@ def ce_answer(+t: List<&2, Cmd.Ent>, q: FCmd.Query) -> {FCmd.answer(t, q) == Com
       %Equal.sym(List<&2, Nat>, FCmd.codes(l), Command.cmd_codes(l), ce_codes(l)) : {FCmd.put_out(FCmd.out_w(Cmd.key(t, _, x, k)), "") == Command.cmd_spell_answer(t, FCmd.QKey{l, x, k}) : String}
       ce_out(Cmd.key(t, Command.cmd_codes(l), x, k))
 
-# the entry's answer to a request is the spelled reply of the model
 def ce_run(r: FCmd.Req) -> {FCmd.ffi.run(r) == Command.cmd_spell_reply(r) : String}:
   match r:
     case FCmd.Req{+t, +q}:

@@ -1,14 +1,8 @@
-# eukhe: the proof of LAW idle_shutdown_never_aborts
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher
 import ../base/logic/logic.bend as LLogicLogic
 
-# (A5) idle_shutdown_never_aborts
-# -------------------------------
-
-# a closed gate holds no run
 def ps.WOk(w: La.Wk) -> Type:
   match w:
     case La.Wk{b, c}:
@@ -25,7 +19,6 @@ def ps.Inv(ws: List<&2, La.Wk>) -> Type:
     case +w <> t:
       (ps.WOk(w) & ps.Inv(t))
 
-# no run aborted, and while the daemon serves, no closed gate holds a run
 def ps.Good(s: La.St) -> Type:
   match s:
     case La.St{ws, a, d}:
@@ -135,7 +128,6 @@ def ps.at_release(i: Nat, ws: List<&2, La.Wk>, inv: ps.Inv(ws)) -> ps.Inv(La.at(
           (wo, it) = inv
           (wo, ps.at_release(j, t, it))
 
-# every gate closed: no run
 def ps.closed_idle(ws: List<&2, La.Wk>, inv: ps.Inv(ws), ac: {La.all_closed(ws) == True{} : Bool}) -> {La.busy_count(ws) == 0n : Nat}:
   match ws:
     case Nil{}:

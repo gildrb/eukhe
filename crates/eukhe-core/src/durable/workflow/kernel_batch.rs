@@ -1,15 +1,3 @@
-//! Writing batches for kernel callers (the factory executor), under the
-//! same rules as a workflow's writing `agent()` calls ([`super::batch`]):
-//! each agent names its files; the harness builds the balanced tree and
-//! runs its integrators. The caller does the session's IO itself
-//! (`rlm.tree_facts`, `rlm.run`, `rlm.answer`); these requests keep the batch:
-//! - `tree.batch {key, facts, agents: [{scope}]}`: admit the agents as one
-//!   batch, all or none; `{key, leaves: [{kwargs, head}]}`: per-agent spawn
-//!   kwargs (`node`, `budget`) and the task line that names its files;
-//! - `tree.batch_end {key, ordinal, state}`: record agent `ordinal`'s end
-//!   from its settled `rlm.answer` state; `{conflicts, settled}`;
-//! - `tree.batch_drop {key}`: drop a batch before any child starts.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -39,7 +27,6 @@ impl Services {
   }
 }
 
-/// The scopes of a `tree.batch` request's agents, in order.
 fn scopes(data: &Value) -> anyhow::Result<Vec<Vec<String>>> {
   data
     .get("agents")
@@ -56,7 +43,6 @@ fn scopes(data: &Value) -> anyhow::Result<Vec<Vec<String>>> {
     .collect()
 }
 
-/// The batch key of a kernel caller's `key`.
 fn batch_key(data: &Value) -> anyhow::Result<String> {
   data
     .get("key")
@@ -66,7 +52,6 @@ fn batch_key(data: &Value) -> anyhow::Result<String> {
     .ok_or_else(|| anyhow::anyhow!("tree.batch: key must be a non-empty string"))
 }
 
-/// `tree.batch`: see the module doc.
 async fn admit(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   let conversation = services.conversation()?;
   let key = batch_key(&call.data)?;
@@ -112,7 +97,6 @@ async fn admit(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value>
   Ok(json!({ "key": key, "leaves": leaves }))
 }
 
-/// `tree.batch_end`: see the module doc.
 async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   let conversation = services.conversation()?;
   let key = batch_key(&call.data)?;
@@ -126,9 +110,6 @@ async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   if state.get("settled") != Some(&Value::Bool(true)) {
     anyhow::bail!("tree.batch_end: agent {ordinal} has not settled");
   }
-  // A background factory reads for its session, never for a tool call
-  // that happens to be active now. Re-read named children before releasing
-  // their files; a caller's old snapshot is not proof they have settled.
   let state = match state.get("sessionId").and_then(Value::as_str) {
     Some(session_id) => {
       let answer = services
@@ -143,8 +124,6 @@ async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
       })
       .await?
     }
-    // The factory sends this only for an unstarted leaf, or after the
-    // child's deletion succeeded. Neither path has a hand-back to apply.
     None if state.get("status").and_then(Value::as_str) == Some("cancelled") => {
       json!({ "settled": true, "status": "cancelled" })
     }
@@ -168,7 +147,6 @@ async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   Ok(json!({ "conflicts": conflicts, "settled": settled }))
 }
 
-/// `tree.batch_drop`: see the module doc.
 async fn drop_batch(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   let conversation = services.conversation()?;
   let key = batch_key(&call.data)?;
@@ -182,8 +160,6 @@ async fn drop_batch(services: Arc<Services>, call: HostCall) -> anyhow::Result<V
   Ok(Value::Null)
 }
 
-/// Register `tree.batch`, `tree.batch_end` and `tree.batch_drop` onto
-/// `registry`.
 pub(super) fn register(registry: &HostRequestRegistry, harness: &HarnessCell) {
   let services = Arc::new(Services {
     harness: harness.clone(),

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tui_color share
-
 import Base
 import ../../bend/ffi_tui_color.bend as FTC
 import ../../bend/tui_color.bend as TC
@@ -67,7 +65,6 @@ def pu.gt_ne(+a: Nat, +b: Nat, +e: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       pu.gt_ne(p, q, e)
 
-# m <= n + m
 def pu.le_add(+n: Nat, +m: Nat) -> {Nat.is_le(m, Nat.add(n, m)) == True{} : Bool}:
   match n:
     case 0n:
@@ -133,11 +130,6 @@ def pu.lt_not_le(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {N
     case 1n+p 1n+q:
       pu.lt_not_le(p, q, e)
 
-# Division
-# --------
-
-# a step of Nat.divmod (n = 1 + bp) adds one to q * n + r, and r stays
-# at most bp: so q * n + r is x and r < n
 def pu.go_eq(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat})
   -> {Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(a, m, d, r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(a, m, d, r))) == Nat.add(a, Nat.add(Nat.mul(d, 1n+bp), r)) : Nat}:
   match a:
@@ -178,12 +170,10 @@ def pu.go_le(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) ==
         case 1n+mp:
           pu.go_le(ap, mp, d, 1n+r, bp, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LNat.add_succ(mp, r), h))
 
-# x = (x / n) * n + x mod n, for n = 1 + bp
 def pu.div_eq(+x: Nat, +bp: Nat) -> {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == x : Nat}:
   %LNat.add_zero(x) : {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == _ : Nat}
   pu.go_eq(x, bp, 0n, 0n, bp, LNat.add_zero(bp))
 
-# x mod n < n, for n = 1 + bp
 def pu.mod_le(+x: Nat, +bp: Nat) -> {Nat.is_le(Nat.mod(x, 1n+bp), bp) == True{} : Bool}:
   pu.go_le(x, bp, 0n, 0n, bp, LNat.add_zero(bp))
 
@@ -210,7 +200,6 @@ def pu.lt_succ(+b: Nat) -> {Nat.is_lt(b, 1n+b) == True{} : Bool}:
     case 1n+p:
       pu.lt_succ(p)
 
-# n times the quotient is at most x
 def pu.div_low(+x: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}) -> {Nat.is_le(Nat.mul(Nat.div(x, n), n), x) == True{} : Bool}:
   match n:
     case 0n:
@@ -237,7 +226,6 @@ def pu.div_max.pick(+b: Bool, +x: Nat, +bp: Nat, +q: Nat, +eb: {Nat.is_le(q, Nat
       +big = LNat.le_trans(n, r, bp, pu.le_add_cancel_l(dn, n, r, over3), pu.mod_le(x, bp))
       pu.absurd_tf({Nat.is_le(q, dq) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(n, bp), False{}, Equal.sym(Bool, Nat.is_le(n, bp), True{}, big), pu.lt_not_le(bp, n, pu.lt_succ(bp))))
 
-# a q with q * n at most x is at most the quotient (n >= 1)
 def pu.div_max(+x: Nat, +n: Nat, +q: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}, +eq: {Nat.is_le(Nat.mul(q, n), x) == True{} : Bool}) -> {Nat.is_le(q, Nat.div(x, n)) == True{} : Bool}:
   match n:
     case 0n:
@@ -245,14 +233,12 @@ def pu.div_max(+x: Nat, +n: Nat, +q: Nat, +en: {Nat.is_le(1n, n) == True{} : Boo
     case 1n+bp:
       pu.div_max.pick(Nat.is_le(q, Nat.div(x, 1n+bp)), x, bp, q, {==}, eq)
 
-# adding d >= n raises the quotient
 def pu.dv_lt_add(+x: Nat, +d: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}, +ed: {Nat.is_le(n, d) == True{} : Bool}) -> {Nat.is_lt(Nat.div(x, n), Nat.div(Nat.add(d, x), n)) == True{} : Bool}:
   +y = Nat.add(d, x)
   +q = Nat.div(x, n)
   +low = pu.le_add_both(n, d, Nat.mul(q, n), x, ed, pu.div_low(x, n, en))
   pu.lt_of_le_succ(q, Nat.div(y, n), pu.div_max(y, n, 1n+q, en, low))
 
-# x is strictly beyond y toward the high end
 def pu.rel(u: Bool, +x: Nat, +y: Nat) -> Bool:
   match u:
     case True{}:
@@ -260,7 +246,6 @@ def pu.rel(u: Bool, +x: Nat, +y: Nat) -> Bool:
     case False{}:
       Nat.is_lt(y, x)
 
-# a channel at least n wide moves from rung k to rung k + 1
 def pu.chan_lt(+u: Bool, +a: Nat, +b: Nat, +k: Nat, +l: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}, +ed: {Nat.is_le(n, TC.gap.pick(u, a, b)) == True{} : Bool})
   -> {pu.rel(u, TC.chan.pick(u, a, b, k, 1n+l, n), TC.chan.pick(u, a, b, 1n+k, l, n)) == True{} : Bool}:
   match u:
@@ -291,7 +276,6 @@ def pu.ch(c: pu.Ch, p: TC.Px) -> Nat:
         case TC.Px{r, g, b}:
           b
 
-# channel c of a rung is the ramp of channel c
 def pu.rung_ch(+c: pu.Ch, +lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +wu: Nat, +wd: Nat, +n: Nat)
   -> {TC.chan(pu.ch(c, TC.Px{lr, lg, lb}), pu.ch(c, TC.Px{hr, hg, hb}), wu, wd, n) == pu.ch(c, TC.rung(TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, wu, wd, n)) : Nat}:
   match c:
@@ -318,7 +302,6 @@ def pu.not_and2_f(+a: Bool, +b: Bool) -> {Bool.not(Bool.and(a, Bool.and(b, False
     case False{} y:
       {==}
 
-# two colors that differ in one channel differ
 def pu.ne_px(+c: pu.Ch, +x: TC.Px, +y: TC.Px, +h: {Nat.is_eq(pu.ch(c, x), pu.ch(c, y)) == False{} : Bool}) -> {Bool.not(TC.px.eq(x, y)) == True{} : Bool}:
   match c x y:
     case ChR{} TC.Px{xr, xg, xb} TC.Px{yr, yg, yb}:
@@ -362,8 +345,6 @@ def pu.step_refl(+u: Bool, +p: Nat) -> {TC.step.pick(u, p, p) == True{} : Bool}:
     case False{}:
       LNat.le_refl(p)
 
-# a color at or behind rung done in a channel at least n wide is none of
-# the rungs after it
 def pu.notin_go(+c: pu.Ch, +left: Nat, +done: Nat, +lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +n: Nat, +x: TC.Px, +en: {Nat.is_le(1n, n) == True{} : Bool}, +ed: {Nat.is_le(n, TC.gap(pu.ch(c, TC.Px{lr, lg, lb}), pu.ch(c, TC.Px{hr, hg, hb}))) == True{} : Bool}, +h: {TC.step(pu.ch(c, TC.Px{lr, lg, lb}), pu.ch(c, TC.Px{hr, hg, hb}), pu.ch(c, x), TC.chan(pu.ch(c, TC.Px{lr, lg, lb}), pu.ch(c, TC.Px{hr, hg, hb}), done, left, n)) == True{} : Bool})
   -> {TC.notin(x, TC.ramp.go(left, done, TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n)) == True{} : Bool}:
   match left:
@@ -381,7 +362,6 @@ def pu.notin_go(+c: pu.Ch, +left: Nat, +done: Nat, +lr: Nat, +lg: Nat, +lb: Nat,
       +more = pu.notin_go(c, l, 1n+done, lr, lg, lb, hr, hg, hb, n, x, en, ed, pu.rel_step(u, pu.ch(c, x), next, moved))
       LBool.pu.and_t(Bool.not(TC.px.eq(x, y)), TC.notin(x, TC.ramp.go(l, 1n+done, TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n)), pu.ne_px(c, x, y, ney), more)
 
-# the rungs after rung done are distinct in a channel at least n wide
 def pu.distinct_go(+c: pu.Ch, +left: Nat, +done: Nat, +lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}, +ed: {Nat.is_le(n, TC.gap(pu.ch(c, TC.Px{lr, lg, lb}), pu.ch(c, TC.Px{hr, hg, hb}))) == True{} : Bool})
   -> {TC.distinct(TC.ramp.go(left, done, TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n)) == True{} : Bool}:
   match left:
@@ -397,7 +377,6 @@ def pu.distinct_go(+c: pu.Ch, +left: Nat, +done: Nat, +lr: Nat, +lg: Nat, +lb: N
       +more = pu.distinct_go(c, l, 1n+done, lr, lg, lb, hr, hg, hb, n, en, ed)
       LBool.pu.and_t(TC.notin(y, TC.ramp.go(l, 1n+done, TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n)), TC.distinct(TC.ramp.go(l, 1n+done, TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n)), first, more)
 
-# n at most the larger of a and b is at most one of them
 def pu.max_or(+n: Nat, +a: Nat, +b: Nat, +h: {Nat.is_le(n, Nat.max(a, b)) == True{} : Bool}) -> {Bool.or(Nat.is_le(n, a), Nat.is_le(n, b)) == True{} : Bool}:
   match n a b:
     case 0n p q:
@@ -446,7 +425,6 @@ def pu.mul_le_mono_r(+k: Nat, +x: Nat, +y: Nat, +h: {Nat.is_le(x, y) == True{} :
     case 1n+p:
       pu.le_add_both(x, y, Nat.mul(p, x), Nat.mul(p, y), h, pu.mul_le_mono_r(p, x, y, h))
 
-# Nat arithmetic: associativity, distribution, zero
 def pu.add_assoc(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(a, Nat.add(b, c)) : Nat}:
   match a:
     case 0n:
@@ -479,11 +457,6 @@ def pu.mul_zero_r(+k: Nat) -> {Nat.mul(k, 0n) == 0n : Nat}:
     case 1n+p:
       pu.mul_zero_r(p)
 
-# The entry
-# ---------
-
-# a ramp request read back: every number fits, so each reads back and
-# the rest follows
 def tcf.dec_ramp(+lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +n: Nat, +rest: String,
   +fit: {TuiColor.req_fits(FTC.QRamp{TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n}) == True{} : Bool})
   -> {FTC.get_req(TuiColor.spell_req(FTC.QRamp{TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n}, rest)) == Wr.Got{FTC.QRamp{TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n}, rest} : Wr.Dec<FTC.Req>}:
@@ -511,7 +484,6 @@ def tcf.dec_ramp(+lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +n:
   %LWire.pw6.nat(n, rest, fn) : {FTC.get_ramp.n(TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, _) == g : Wr.Dec<FTC.Req>}
   {==}
 
-# a request that fits the wire reads back, and the rest follows
 def tcf.dec(+q: FTC.Req, +rest: String, +fit: {TuiColor.req_fits(q) == True{} : Bool}) -> {FTC.get_req(TuiColor.spell_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FTC.Req>}:
   match q:
     case FTC.QRamp{lo, hi, n}:
@@ -526,10 +498,6 @@ def tcf.dec(+q: FTC.Req, +rest: String, +fit: {TuiColor.req_fits(q) == True{} : 
     case FTC.QRoles{}:
       {==}
 
-# The replies
-# -----------
-
-# the entry's list of colors is the spec's: its count, then each color
 def tcf.rungs_go(xs: List<&2, TC.Px>) -> {Wr.put_list.go(~TC.Px, ~FTC.put_px, xs, "") == (List.length(&2, TC.Px, xs), TuiColor.spell_rungs.items(xs)) : Nat & String}:
   match xs:
     case Nil{}:

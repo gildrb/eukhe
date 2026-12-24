@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_own_dir
-#
-# PROOF: the directory is its own path (LAR.pc.ids_refl), and the parent
-# of n <> p is p, so the rule names both.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/path_own.bend as Po

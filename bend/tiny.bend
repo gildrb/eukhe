@@ -1,18 +1,3 @@
-# tiny: the model of the local tiny-model service,
-# after omp's local models. A role (titles, classification, translation,
-# speech, dictation) names a chain of models, local or remote. A task goes
-# to the first model of the chain that is available; with none available
-# it fails as Unavailable, never on a model outside the chain.
-#
-# A local model runs in one worker process per model, shared by every
-# eukhe process. A process that needs the model connects to the worker;
-# with no worker it tries to take the bind lock and starts one. A worker
-# answers ping with its tag (build and settings); a process whose tag
-# differs replaces the worker. An idle worker exits.
-#
-# A recursive scan takes the test of its first item as a parameter (Bend
-# matches only parameters); `*.at` computes that test.
-
 import Base
 
 def elem(xs: List<&2, Nat>, +x: Nat) -> Bool:
@@ -22,14 +7,10 @@ def elem(xs: List<&2, Nat>, +x: Nat) -> Bool:
     case y <> rest:
       Bool.or(Nat.is_eq(y, x), elem(rest, x))
 
-# 1. The chain
-# ------------
-
 type Pick is Data:
   Use{model: Nat}
   Unavailable{}
 
-# the head of chain is in up
 def up.at(+chain: List<&2, Nat>, +up: List<&2, Nat>) -> Bool:
   match chain:
     case Nil{}:
@@ -37,7 +18,6 @@ def up.at(+chain: List<&2, Nat>, +up: List<&2, Nat>) -> Bool:
     case m <> rest:
       elem(up, m)
 
-# the first model of chain that `up` holds; hit is elem(up, head)
 def pick.go(chain: List<&2, Nat>, +up: List<&2, Nat>, hit: Bool) -> Pick:
   match chain:
     case Nil{}:
@@ -52,7 +32,6 @@ def pick.go(chain: List<&2, Nat>, +up: List<&2, Nat>, hit: Bool) -> Pick:
 def pick(+chain: List<&2, Nat>, +up: List<&2, Nat>) -> Pick:
   pick.go(chain, up, up.at(chain, up))
 
-# no model of xs is in up
 def none_up(xs: List<&2, Nat>, +up: List<&2, Nat>) -> Bool:
   match xs:
     case Nil{}:
@@ -60,23 +39,18 @@ def none_up(xs: List<&2, Nat>, +up: List<&2, Nat>) -> Bool:
     case +x <> rest:
       Bool.and(Bool.not(elem(up, x)), none_up(rest, up))
 
-# 2. The worker of one model
-# --------------------------
-
 type Ev is Data:
-  Need{p: Nat, tag: Nat}  # process p needs the model, with its tag
-  Gone{}                  # the worker exits (idle, crash, replaced)
+  Need{p: Nat, tag: Nat}
+  Gone{}
 
-# the worker: none, or running with its owner process and tag
 type W is Data:
   NoWorker{}
   Worker{owner: Nat, tag: Nat}
 
-# What a need ends in
 type Got is Data:
-  Started{}    # the process took the lock and started the worker
-  Joined{}     # the process connected to a worker with its tag
-  Replaced{}   # the worker had another tag: the process replaced it
+  Started{}
+  Joined{}
+  Replaced{}
 
 def W.tag(w: W) -> Maybe<&2, Nat>:
   match w:
@@ -85,8 +59,6 @@ def W.tag(w: W) -> Maybe<&2, Nat>:
     case Worker{o, t}:
       Some{t}
 
-# the worker after a need of process p with tag, when a worker with tag
-# t runs: same tag joins it, another tag replaces it
 def need.w(same: Bool, +p: Nat, +tag: Nat, w: W) -> W:
   match same:
     case True{}:
@@ -101,7 +73,6 @@ def need.g(same: Bool) -> Got:
     case False{}:
       Replaced{}
 
-# the worker after one event
 def step(w: W, e: Ev) -> W:
   match w:
     case NoWorker{}:
@@ -117,7 +88,6 @@ def step(w: W, e: Ev) -> W:
         case Need{+p, +tag}:
           need.w(Nat.is_eq(t, tag), p, tag, Worker{o, t})
 
-# what one event's need got (none for an exit)
 def got(w: W, e: Ev) -> List<&2, Got>:
   match w:
     case NoWorker{}:
@@ -133,7 +103,6 @@ def got(w: W, e: Ev) -> List<&2, Got>:
         case Need{p, tag}:
           [need.g(Nat.is_eq(t, tag))]
 
-# the worker after events
 def run(es: List<&2, Ev>, w: W) -> W:
   match es:
     case Nil{}:
@@ -141,7 +110,6 @@ def run(es: List<&2, Ev>, w: W) -> W:
     case e <> rest:
       run(rest, step(w, e))
 
-# what each need got, in order
 def gots(es: List<&2, Ev>, +w: W) -> List<&2, Got>:
   match es:
     case Nil{}:
@@ -149,7 +117,6 @@ def gots(es: List<&2, Ev>, +w: W) -> List<&2, Got>:
     case +e <> rest:
       List.append(&2, Got, got(w, e), gots(rest, step(w, e)))
 
-# the tag of the last need among es, if any
 def last_tag(es: List<&2, Ev>, t: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match es:
     case Nil{}:
@@ -161,7 +128,6 @@ def last_tag(es: List<&2, Ev>, t: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
         case Gone{}:
           last_tag(rest, None{})
 
-# the number of needs among es
 def needs(es: List<&2, Ev>) -> Nat:
   match es:
     case Nil{}:
@@ -173,30 +139,20 @@ def needs(es: List<&2, Ev>) -> Nat:
         case Gone{}:
           needs(rest)
 
-# 3. One process's election
-# -------------------------
-# The worker of section 2 as one process meets it (crates/eukhe-tiny
-# election.rs): the process pings the worker's socket and decides from
-# what answers alone (it never sees the owner). Each choice below is a
-# step of the run of section 4.
-
-# what a ping of the worker's socket met
 type Probe is Data:
-  Missing{}          # no socket, or a refused one: no worker
-  Unreachable{}      # the connect failed otherwise
-  Pong{tag: String}  # a worker answered with its launch tag
-  Odd{}              # a worker answered the ping with another reply
-  Garbled{}          # the answer is no line of the protocol
-  Hung{}             # the connection closed or failed on the ping
+  Missing{}
+  Unreachable{}
+  Pong{tag: String}
+  Odd{}
+  Garbled{}
+  Hung{}
 
-# what the process does after its first ping
 type Act is Data:
-  Join{}     # a live worker has its tag: use it
-  Replace{}  # a live worker has another tag: shut it down, start one
-  Start{}    # no live worker: start one
-  Broken{}   # the socket failed or spoke out of protocol: an IO error
+  Join{}
+  Replace{}
+  Start{}
+  Broken{}
 
-# a and b are the same text, char by char
 def same(a: String, b: String) -> Bool:
   match a b:
     case SNil{} SNil{}:
@@ -215,7 +171,6 @@ def elect.pong(s: Bool) -> Act:
     case False{}:
       Replace{}
 
-# the first choice of a process with launch tag mine
 def elect(p: Probe, mine: String) -> Act:
   match p:
     case Missing{}:
@@ -231,17 +186,16 @@ def elect(p: Probe, mine: String) -> Act:
     case Hung{}:
       Start{}
 
-# what the shutdown of a worker of another tag heard
 type Heard is Data:
-  Bye{}      # the worker said bye
-  Other{}    # it answered with something else
-  Eof{}      # it closed first: it exited on its own meanwhile
-  Dropped{}  # the connection failed otherwise
+  Bye{}
+  Other{}
+  Eof{}
+  Dropped{}
 
 type Shut is Data:
-  Down{}   # the worker is gone: start one
-  Spoke{}  # out of protocol
-  Cut{}    # an IO error
+  Down{}
+  Spoke{}
+  Cut{}
 
 def shut(h: Heard) -> Shut:
   match h:
@@ -254,17 +208,14 @@ def shut(h: Heard) -> Shut:
     case Dropped{}:
       Cut{}
 
-# a start the process made: of a first worker, or of a replacement
 type Fresh is Data:
   First{}
   Again{}
 
-# how a started worker came up
 type Launch is Data:
-  Bound{}    # it bound the socket and serves
-  Adopted{}  # another worker took the socket first; the started one left
+  Bound{}
+  Adopted{}
 
-# what a need that started a worker got
 def launched(f: Fresh, l: Launch) -> Got:
   match f:
     case First{}:
@@ -280,12 +231,11 @@ def launched(f: Fresh, l: Launch) -> Got:
         case Adopted{}:
           Joined{}
 
-# what the ping after a start met, for the process
 type Check is Data:
-  Serving{}    # a worker with its tag answers: use it
-  Mistagged{}  # a worker of another tag answers: the start failed
-  Vacant{}     # no worker answers: the start failed
-  Faulty{}     # the socket failed or spoke out of protocol: an IO error
+  Serving{}
+  Mistagged{}
+  Vacant{}
+  Faulty{}
 
 def confirm.pong(s: Bool) -> Check:
   match s:
@@ -294,7 +244,6 @@ def confirm.pong(s: Bool) -> Check:
     case False{}:
       Mistagged{}
 
-# the check after a start, of a process with launch tag mine
 def confirm(p: Probe, mine: String) -> Check:
   match p:
     case Missing{}:
@@ -310,12 +259,10 @@ def confirm(p: Probe, mine: String) -> Check:
     case Hung{}:
       Vacant{}
 
-# what a started worker does with the socket (crates/eukhe-tiny
-# worker.rs `bind`), after its own ping of it
 type Seat is Data:
-  Adopt{}  # a live worker answers (any tag): leave it in place and exit
-  Take{}   # no live worker: remove a stale socket and bind it
-  Fault{}  # the socket failed or spoke out of protocol: an IO error
+  Adopt{}
+  Take{}
+  Fault{}
 
 def bind(p: Probe) -> Seat:
   match p:
@@ -332,64 +279,47 @@ def bind(p: Probe) -> Seat:
     case Hung{}:
       Take{}
 
-# 4. The run of one process
-# -------------------------
-# The election of section 3 as the compiled core runs it
-# (bend/ffi_tiny_run.bend, a stepper; crates/eukhe-tiny election.rs and
-# worker.rs): Rust waits for what it was told to do to finish (a ping
-# answered, a shutdown answered, a launch ended, the bind lock taken)
-# and sends each outcome as it arrives; the run decides what it means
-# and what Rust does next. A need opens a run with the process's launch
-# tag; a started worker opens a seat run.
-
-# what Rust saw: the outcome of the last thing it did
 type Seen is Data:
-  Pinged{p: Probe}     # a ping of the socket met p
-  ShutHeard{h: Heard}  # a shutdown was answered so
-  Came{l: Launch}      # a launch ended: the started worker came up so
-  NoSpawn{}            # a launch failed before the worker came up
-  Locked{}             # the bind lock is held
+  Pinged{p: Probe}
+  ShutHeard{h: Heard}
+  Came{l: Launch}
+  NoSpawn{}
+  Locked{}
 
-# why a run failed
 type Why is Data:
-  WhyIo{}         # the socket failed or spoke out of protocol
-  WhyProtocol{}   # a shutdown was answered out of protocol
-  WhyMistagged{}  # after a start, a worker of another tag answers
-  WhyVacant{}     # after a start, no worker answers
-  WhySpawn{}      # the launch failed
+  WhyIo{}
+  WhyProtocol{}
+  WhyMistagged{}
+  WhyVacant{}
+  WhySpawn{}
 
-# what Rust does next
 type Do is Data:
-  DoPing{}          # connect to the socket and ping it
-  DoShutdown{}      # send a shutdown on the connection the ping opened
-  DoLaunch{}        # launch a worker
-  DoUse{g: Got}     # done: serve the need on the connection the ping opened
-  DoFail{why: Why}  # done: the need fails so
-  DoLock{}          # take the bind lock (a seat run)
-  DoAdopt{}         # done: leave the live worker in place, release the lock
-  DoTake{}          # done: remove a stale socket, bind it, release the lock
-  DoFault{}         # done: the socket failed, release the lock
-  DoNothing{}       # the run awaits no such outcome: nothing to do
+  DoPing{}
+  DoShutdown{}
+  DoLaunch{}
+  DoUse{g: Got}
+  DoFail{why: Why}
+  DoLock{}
+  DoAdopt{}
+  DoTake{}
+  DoFault{}
+  DoNothing{}
 
-# what the run waits for
 type Phase is Data:
-  Probing{}            # the first ping
-  Shutting{}           # the shutdown of a worker of another tag
-  Launching{f: Fresh}  # a start of a first worker or a replacement
-  Checking{g: Got}     # the ping after a start that got g
-  Locking{}            # the bind lock (a seat run)
-  Seating{}            # the ping under the bind lock (a seat run)
-  Over{}               # nothing: the run ended
+  Probing{}
+  Shutting{}
+  Launching{f: Fresh}
+  Checking{g: Got}
+  Locking{}
+  Seating{}
+  Over{}
 
-# a run: the process's launch tag (empty in a seat run) and its phase
 type Run is Data:
   Run{mine: String, ph: Phase}
 
-# a need of a process with launch tag mine: its first ping
 def need(mine: String) -> Run & Do:
   (Run{mine, Probing{}}, DoPing{})
 
-# a started worker's seat: the bind lock first
 def seat() -> Run & Do:
   (Run{"", Locking{}}, DoLock{})
 
@@ -528,7 +458,6 @@ def run.at(+mine: String, ph: Phase, s: Seen) -> Run & Do:
     case Over{}:
       (Run{mine, Over{}}, DoNothing{})
 
-# one outcome: the run after it, and what Rust does next
 def step_run(r: Run, s: Seen) -> Run & Do:
   match r:
     case Run{mine, ph}:

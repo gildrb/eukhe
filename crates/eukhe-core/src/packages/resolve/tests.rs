@@ -7,9 +7,6 @@ use crate::packages::{PackageManager, PackageManagerOptions};
 use crate::settings::SettingsManager;
 use crate::skills::diagnostics::ResourceDiagnostic;
 
-/// Environment mutations (HOME, `EUKHE_OFFLINE`) are process-wide: tests that
-/// touch them, and tests that read the env-sensitive update flows,
-/// serialize through the shared packages lock.
 use crate::packages::test_support::ENV_MUTEX;
 
 struct Fixture {
@@ -84,8 +81,6 @@ impl Fixture {
     self.reload();
   }
 
-  /// Trust the fixture's project (global `trustedProjects`), so its
-  /// project `packages` apply.
   fn trust_project(&mut self) {
     let cwd = self.manager.cwd().display().to_string();
     self.set_user_array("trustedProjects", serde_json::json!([cwd]));
@@ -129,8 +124,6 @@ fn has_path(resources: &[ResolvedResource], suffix: &str) -> bool {
     .iter()
     .any(|r| r.path.to_string_lossy().ends_with(suffix))
 }
-
-// -- resolve: settings entries and auto-discovery --------------------------------
 
 #[test]
 fn resolve_without_configured_sources_returns_only_auto_resources() {
@@ -220,7 +213,6 @@ fn auto_discovers_project_prompts_with_overrides() {
     .any(|r| r.path == prompt_path && !r.enabled));
 }
 
-/// Symlinked user and project resources resolve once.
 #[test]
 fn resolves_symlinked_user_and_project_resources_once() {
   use std::os::unix::fs::symlink;
@@ -256,8 +248,6 @@ fn resolves_symlinked_user_and_project_resources_once() {
     None => std::env::remove_var("HOME"),
   }
 }
-
-// -- .agents/skills ancestor scan -----------------------------------------------
 
 #[test]
 fn agents_skills_scan_stops_at_git_repo_root() {
@@ -376,7 +366,6 @@ fn home_agents_skills_stays_user_scoped_when_cwd_is_under_home() {
   }
 }
 
-/// Symlink layout (see `resolves_symlinked_user_and_project_resources_once`).
 #[test]
 fn user_skill_entries_dedupe_when_agent_skills_symlinks_agents_skills() {
   use std::os::unix::fs::symlink;
@@ -403,8 +392,6 @@ fn user_skill_entries_dedupe_when_agent_skills_symlinks_agents_skills() {
     None => std::env::remove_var("HOME"),
   }
 }
-
-// -- ignore files ---------------------------------------------------------------
 
 #[test]
 fn skill_directories_respect_gitignore() {
@@ -436,8 +423,6 @@ fn parent_gitignore_does_not_apply_to_auto_discovery() {
     .iter()
     .any(|r| r.path == skill_path && r.enabled));
 }
-
-// -- pattern filtering: top-level arrays ----------------------------------------
 
 #[test]
 fn top_level_filters_themes_with_glob_patterns() {
@@ -485,8 +470,6 @@ fn top_level_filters_skills_with_exclusion_pattern() {
     .iter()
     .any(|r| r.path.to_string_lossy().contains("bad-skill") && !r.enabled));
 }
-
-// -- pattern filtering: pi manifest ----------------------------------------------
 
 #[test]
 fn manifest_supports_glob_patterns_for_skills() {
@@ -545,8 +528,6 @@ fn manifest_expands_positive_glob_entries_before_collecting_skills() {
     .contains("document-processor-api")
     && r.enabled));
 }
-
-// -- pattern filtering: package filters ------------------------------------------
 
 #[test]
 fn omitted_and_empty_manifest_lists_have_distinct_filter_fallbacks() {
@@ -655,8 +636,6 @@ fn package_filters_work_with_direct_paths() {
   assert!(is_enabled(&result.prompts, "one.md"));
   assert!(is_disabled(&result.prompts, "two.md"));
 }
-
-// -- force-include / force-exclude ---------------------------------------------
 
 #[test]
 fn force_include_overrides_exclude_in_package_filters() {
@@ -812,8 +791,6 @@ fn force_exclude_in_package_filters() {
   assert!(is_enabled(&result.prompts, "beta.md"));
 }
 
-// -- package deduplication -------------------------------------------------------
-
 #[test]
 fn same_local_package_in_both_scopes_resolves_once_with_project_scope() {
   let mut fixture = Fixture::new();
@@ -871,8 +848,6 @@ fn different_packages_in_both_scopes_both_resolve() {
     .any(|r| r.path.to_string_lossy().contains("pkg2")));
 }
 
-// -- missing sources ------------------------------------------------------------
-
 #[test]
 fn missing_sources_are_reported_project_first_and_left_out() {
   let _guard = ENV_MUTEX.lock().unwrap();
@@ -905,8 +880,6 @@ fn missing_sources_are_reported_project_first_and_left_out() {
     .chain(&result.themes)
     .any(|r| r.metadata.origin == ResourceOrigin::Package));
 }
-
-// -- bundled skills -------------------------------------------------------------
 
 #[test]
 fn bundled_skills_collect_with_the_extra_overrides_applied() {
@@ -986,9 +959,6 @@ fn disabled_builtin_skills_are_not_collected() {
     .any(|r| r.path.to_string_lossy().contains("some-skill")));
 }
 
-// -- broken manifests and ignore rules ------------------------------------------
-
-/// The paths that packages contribute, of every kind.
 fn package_paths(result: &ResolvedPaths) -> Vec<PathBuf> {
   result
     .skills
@@ -1000,8 +970,6 @@ fn package_paths(result: &ResolvedPaths) -> Vec<PathBuf> {
     .collect()
 }
 
-/// The diagnostics with a path under `dir`. The scans of the real home and
-/// of the ancestors of the fixture cannot add to them.
 fn diagnostics_under(result: &ResolvedPaths, dir: &Path) -> Vec<ResourceDiagnostic> {
   result
     .diagnostics
@@ -1279,7 +1247,6 @@ fn invalid_ignore_rule_is_reported_and_ignores_its_whole_directory() {
   let good = skill_md(&skills_dir, "good-skill", "Good");
   skill_md(&skills_dir.join("team"), "secret-skill", "Secret");
   skill_md(&skills_dir.join("team"), "other-skill", "Other");
-  // The rule is meant to ignore `secret-skill`, but its class is not closed.
   let ignore_file = skills_dir.join("team").join(".gitignore");
   write(&ignore_file, "secret-skill[\n");
   fixture.set_user_packages(serde_json::json!([pkg_dir.display().to_string()]));
@@ -1311,7 +1278,6 @@ fn unreadable_ignore_file_is_reported_and_ignores_its_whole_directory() {
   let kept = prompts_dir.join("kept.md");
   write(&kept, "A prompt");
   write(&prompts_dir.join("team").join("hidden.md"), "A prompt");
-  // A directory in the place of an ignore file cannot be read as text.
   let ignore_file = prompts_dir.join("team").join(".ignore");
   std::fs::create_dir_all(&ignore_file).unwrap();
   fixture.set_user_packages(serde_json::json!([pkg_dir.display().to_string()]));

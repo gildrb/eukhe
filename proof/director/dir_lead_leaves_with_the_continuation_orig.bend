@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW dir_lead_leaves_with_the_continuation
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# a settle that goes on does not read the verdicts again
 def pd.goon_on(n: Nat, +t: List<&2, Dr.Layer>, +s: List<&2, Dr.Layer>, +vs1: List<&2, Dr.Verdict>, +vs2: List<&2, Dr.Verdict>, +cap: Nat, on: {Dr.ended(Dr.go.on(n, t, s, vs2, cap)) == False{} : Bool}) -> {Dr.go.on(n, t, s, vs1, cap) == Dr.go.on(n, t, s, vs2, cap) : Dr.Loop}:
   match n:
     case 0n:

@@ -8,8 +8,6 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
     out.finish_row(/*trim*/ false);
     return;
   }
-  // TS `wrapSingleLine` returns a fitting line UNCHANGED (`visibleLength
-  // <= width`), so its spacing never re-tokenizes.
   let joined_width: usize = spans.iter().map(|s| str_width(&s.content)).sum();
   if joined_width <= width {
     for span in spans {
@@ -47,14 +45,11 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
     if col + w > width && out.has_content {
       out.finish_row(/*trim*/ true);
       col = 0;
-      // drop leading whitespace at the new line start
       if text.trim().is_empty() {
         i += 1;
         continue;
       }
     }
-    // break overlong words; escape sequences copy through atomically
-    // at zero width (OSC 8 sequences must never split mid-sequence)
     let mut rest = text.clone();
     let style = *style;
     while str_width(&rest) + col > width {
@@ -110,12 +105,10 @@ fn assert_wrap_parity(spans: &[Span], widths: &[usize]) {
 
 #[test]
 fn wrap_parity_ascii_monowords_bounded() {
-  // the catastrophic class, bounded for the O(n^2) oracle
   for len in [81usize, 160, 1024, 4096] {
     let spans = vec![Span::styled("x".repeat(len), Style::default())];
     assert_wrap_parity(&spans, &[1, 2, 3, 7, 79, 80, 81, 200]);
   }
-  // a monoword behind an ordinary word (a mid-row break: col > 0)
   let spans = vec![Span::styled(
     format!("lead {}", "b".repeat(4000)),
     Style::default(),
@@ -160,7 +153,6 @@ fn wrap_parity_mixed_unicode_escapes_tabs() {
     let spans = vec![Span::styled(body, Style::default())];
     assert_wrap_parity(&spans, &[1, 2, 3, 4, 5, 7, 9, 12, 40, 80]);
   }
-  // multispan: distinct styles and a monoword at a span boundary
   let spans = vec![
     Span::styled(
       "intro ".to_string(),
@@ -177,7 +169,6 @@ fn wrap_parity_mixed_unicode_escapes_tabs() {
 
 #[test]
 fn wrap_parity_fits_exactly_and_edges() {
-  // rows that fit whole, exactly-width tokens, and width 0 (no wrap)
   let spans = vec![Span::styled("abcdefgh".to_string(), Style::default())];
   assert_wrap_parity(&spans, &[0, 1, 7, 8, 9, 100]);
   let spans = vec![Span::styled(String::new(), Style::default())];
@@ -191,8 +182,6 @@ fn wrap_stress_megabyte_monoword_candidate_only() {
   let width = 80usize;
   let mut current: Vec<Line> = Vec::new();
   wrap_spans(&spans, width, Style::default(), &mut current);
-  // 1048576 chars at 80 columns: CEIL rows (a floor here fails the
-  // 16-char remainder)
   assert_eq!(
     current.len(),
     token.len().div_ceil(width),
@@ -209,14 +198,11 @@ fn wrap_stress_megabyte_monoword_candidate_only() {
 fn heading_and_paragraph() {
   let style = MarkdownStyle::default();
   let lines = render_markdown("# Title\n\nBody text here", 40, &style);
-  // Blank line between blocks: the TS `space` token renders one empty
-  // row between them (markdown.ts `case "space"`).
   assert_eq!(lines.len(), 3);
   assert_eq!(lines[0][0].content, "Title");
   assert!(lines[1].is_empty(), "the space row is empty");
   let joined: String = lines[2].iter().map(|s| s.content.as_str()).collect();
   assert_eq!(joined, "Body text here");
-  // Adjacent heading + paragraph: heading pushes a blank line.
   let adjacent = render_markdown("# Title\nBody text here", 40, &style);
   assert_eq!(adjacent.len(), 3);
 }
@@ -225,8 +211,6 @@ fn heading_and_paragraph() {
 fn heading_link_wraps_keeps_the_affordance_and_counts() {
   crate::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
-  // A heading that fits: one row, the label underlined in the
-  // heading color, the bracket in the dim `link_url` slot.
   let lines = render_markdown("# [docs](https://x.dev/a)", 40, &style);
   assert_eq!(lines.len(), 1);
   let label = &lines[0][0];
@@ -253,7 +237,6 @@ fn heading_link_wraps_keeps_the_affordance_and_counts() {
     visible,
     vec!["docs".to_string(), "[https://x.dev/a]".to_string()]
   );
-  // The clickable region survives the wrap: the label cells only.
   let ranges = crate::hyperlinks::frame_link_ranges(&rows);
   assert_eq!(ranges.len(), 1, "one clickable region: {ranges:?}");
   assert_eq!(
@@ -292,7 +275,6 @@ fn paragraph_keeps_final_line_trailing_whitespace() {
     .map(|line| line.iter().map(|s| s.content.as_str()).collect())
     .collect();
   assert_eq!(flat, vec!["the story".to_string(), "tail end ".to_string()]);
-  // Single-line paragraph: the trailing whitespace stays in the span.
   let joined = render_markdown("a\nb ", 40, &style);
   let last: String = joined[1].iter().map(|s| s.content.as_str()).collect();
   assert_eq!(last, "b ");
@@ -312,7 +294,6 @@ fn paragraph_blank_lines_render_space_rows() {
 #[test]
 fn consecutive_blank_lines_render_one_space_row() {
   let style = MarkdownStyle::default();
-  // marked collapses a blank-line run into one `space` token.
   let lines = render_markdown("a\n\n\n\nb", 40, &style);
   assert_eq!(lines.len(), 3);
   assert_eq!(lines[1].len(), 0);
@@ -352,13 +333,10 @@ fn code_block_keeps_space_rows_around_it() {
 #[test]
 fn code_block_indented_no_borders() {
   let style = MarkdownStyle::default();
-  // TS `renderCodeBlock`: `codeBlockIndent` (default "  ") outside the
-  // styled code line, no border rows in the chat markdown.
   let lines = render_markdown("```rust\nfn main() {}\n```", 40, &style);
   assert_eq!(lines.len(), 1);
   assert_eq!(lines[0][0].content, "  ");
   assert_eq!(lines[0][1].content, "fn main() {}");
-  // An empty block still renders one indented empty line.
   let empty = render_markdown("```\n```", 40, &style);
   assert_eq!(empty.len(), 1);
   assert_eq!(empty[0][0].content, "  ");
@@ -374,14 +352,12 @@ fn python_fence_renders_the_ts_token_colors() {
   let lines = render_markdown("```python\nx = 1\nflag = 'yes'\n```", 40, &style);
   assert_eq!(lines.len(), 2);
   assert_eq!(lines[0][0].content, "  ");
-  // `x = 1`: plain identifier and punctuation, then the number.
   assert_eq!(lines[0][1].content, "x = ");
   assert_eq!(lines[0][1].style, Style::default());
   assert_eq!(lines[0][2].content, "1");
   assert_eq!(lines[0][2].style, number);
   assert_eq!(lines[1][2].content, "'yes'");
   assert_eq!(lines[1][2].style, string);
-  // The keyword scope lands on a reserved word.
   let keyword_lines = render_markdown("```python\nreturn x\n```", 40, &style);
   assert_eq!(keyword_lines[0][1].content, "return");
   assert_eq!(keyword_lines[0][1].style, keyword);
@@ -406,8 +382,6 @@ fn python_fence_lang_matches_the_hljs_aliases() {
 
 #[test]
 fn quiet_style_renders_python_fences_uniform() {
-  // The thinking theme replaces TS `highlightCode` with dim lines:
-  // with no palette the block keeps the uniform code_block color.
   let style = MarkdownStyle {
     syntax: None,
     ..MarkdownStyle::default()
@@ -453,8 +427,6 @@ fn block_cache_key_covers_every_render_input() {
 
 #[test]
 fn python_fence_multiline_string_carries_across_rows() {
-  // One highlight.js pass over the whole block: a triple-quoted
-  // string keeps the string color on every row it spans.
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
   let style = MarkdownStyle::from_theme(&theme);
   let string = theme.fg_style(crate::theme::ThemeColor::SyntaxString);
@@ -468,8 +440,6 @@ fn python_fence_multiline_string_carries_across_rows() {
 
 #[test]
 fn long_code_rows_wrap_at_the_width() {
-  // TS renderBlock wraps every code row (wrapTextWithAnsi): the indent
-  // leads the first row only and no code text is lost.
   let style = MarkdownStyle::default();
   let code = (0..50)
     .map(|i| format!("f({i}, 'x')"))
@@ -502,8 +472,6 @@ fn list_render() {
 
 #[test]
 fn inline_bold_code_link() {
-  // Pin the terminal-capability gate: without OSC 8 support the link
-  // renders the legacy `label [url]` observability form (no wrap).
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
   let spans = render_inline("a **b** `c` [d](http://e)", &style);
@@ -526,13 +494,9 @@ fn legacy_link_row_is_underlined_and_shows_the_url() {
       " [https://x.dev/a]".to_string()
     ]
   );
-  // The label underlines on every link render and keeps the body
-  // color; the bracket rides in the dim `link_url` slot.
   assert!(spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
   assert_eq!(spans[1].style.fg, style.body.fg);
   assert_eq!(spans[2].style.fg, style.link_url.fg);
-  // The URL is not repeated when the label is the URL, and mailto
-  // labels compare with the prefix stripped (autolinked emails).
   let bare = render_inline("[https://x.dev](https://x.dev)", &style);
   let joined: String = bare.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(joined, "https://x.dev");
@@ -561,8 +525,6 @@ fn osc8_gated_link_row_wraps_the_label_in_a_hyperlink_and_shows_the_url() {
     "the label underlines: {joined}"
   );
   assert_eq!(spans[2].style.fg, style.link_url.fg);
-  // The sequences are zero-width: the row measures like the plain
-  // text plus the bracketed URL.
   assert_eq!(str_width(&joined), str_width("see docs [https://x.dev/a]"));
   crate::hyperlinks::set_hyperlinks_override(None);
 }
@@ -641,8 +603,6 @@ fn link_url_bracket_wraps_like_text() {
   crate::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
   let text = "see [docs](https://x.dev/a) tail";
-  // At width 18 the bracket cannot share the row with "see docs"
-  // (8 + 17 > 18), so it wraps onto its own row; the tail follows it.
   let rows = render_markdown(text, 18, &style);
   let visible: Vec<String> = rows
     .iter()
@@ -670,8 +630,6 @@ fn long_link_url_wraps_without_breaking_the_clickable_region() {
   let style = MarkdownStyle::default();
   let url = format!("https://x.dev/{}", "a".repeat(40));
   let rows = render_markdown(&format!("[docs]({url})"), 12, &style);
-  // The bracket word is far over the wrap width: it breaks across
-  // rows at the width, every row within it.
   assert!(rows.len() >= 4, "rows: {rows:?}");
   for row in &rows {
     let joined: String = row.iter().map(|s| s.content.as_str()).collect();
@@ -683,7 +641,6 @@ fn long_link_url_wraps_without_breaking_the_clickable_region() {
   assert_eq!(ranges[0].start_col, 0);
   assert_eq!(ranges[0].end_col, str_width("docs"));
   assert_eq!(ranges[0].url, url);
-  // The full URL shows beside the label, across the wrapped rows.
   let visible: String = rows
     .iter()
     .flat_map(|l| l.iter())
@@ -707,12 +664,8 @@ fn bare_url_autolinks_osc8() {
       crate::hyperlinks::OSC8_CLOSE
     )
   );
-  // The label is one zero-width-wrapped run; the URL never prints
-  // twice and no bracket follows it (the label already is the URL).
   assert_eq!(str_width(&joined), str_width("see https://x.dev/a?b=1 now"));
   assert!(!joined.contains(" ["), "no bracket on a bare url: {joined}");
-  // The clickable bare label underlines (the observability ruling's
-  // standard link affordance; the bracket part is redundant here).
   assert!(
     spans[1].style.add_modifier.contains(Modifier::UNDERLINED),
     "the bare autolink label underlines: {joined}"
@@ -724,17 +677,12 @@ fn bare_url_autolinks_osc8() {
 fn bare_url_autolink_trims_trailing_punctuation() {
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
-  // Trailing punctuation is backpedaled out of the link and stays in
-  // the text stream.
   let spans = render_inline("go to https://x.dev/pull/182. now", &style);
   let texts: Vec<&str> = spans.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(texts, vec!["go to ", "https://x.dev/pull/182", ". now"]);
-  // Balanced paren groups survive; the peeled trailing run re-renders
-  // so the visible row is unchanged.
   let spans = render_inline("(see https://x.dev/a(b)) ok", &style);
   let joined: String = spans.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(joined, "(see https://x.dev/a(b)) ok");
-  // A comma separates the link from the sentence tail.
   let spans = render_inline("(visit https://x.dev/page, thanks)", &style);
   let texts: Vec<&str> = spans.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(texts, vec!["(visit ", "https://x.dev/page", ", thanks)"]);
@@ -751,25 +699,18 @@ fn bare_url_autolink_forms() {
       .map(|s| s.content.as_str())
       .collect()
   };
-  // ftp and case-insensitive schemes link; uppercase targets pass
-  // through unresolved (target == token href, like TS).
   assert_eq!(joined("ftp://files.x.io/x"), "ftp://files.x.io/x");
   assert_eq!(joined("HTTPS://UPPER.COM/PATH"), "HTTPS://UPPER.COM/PATH");
-  // A bare url starts mid-word, like marked's text-rule break.
   assert_eq!(
     joined("midhttps://word.com/break"),
     "midhttps://word.com/break"
   );
-  // Entity-ish runs survive the backpedal.
   assert_eq!(joined("https://x.dev/a&#39;b"), "https://x.dev/a&#39;b");
-  // Explicit links win over the bare rule at the same position.
   assert_eq!(joined("[https://x.dev](https://x.dev)"), "https://x.dev");
-  // Two links in one line tokenize independently.
   assert_eq!(
     joined("https://x.dev, and https://y.dev; done"),
     "https://x.dev, and https://y.dev; done"
   );
-  // Not an email: only the domain-shaped tail links.
   assert_eq!(
     joined("not an email: @host, a@b, x@y.z"),
     "not an email: @host, a@b, x@y.z"
@@ -779,8 +720,6 @@ fn bare_url_autolink_forms() {
 
 #[test]
 fn www_autolink_gains_scheme_and_shows_the_url_in_both_forms() {
-  // A www autolink's href gains the scheme, so the target differs
-  // from the label and the bracket shows in BOTH capability forms.
   let style = MarkdownStyle::default();
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let spans = render_inline("www.example.com/path", &style);
@@ -816,14 +755,11 @@ fn www_autolink_gains_scheme_and_shows_the_url_in_both_forms() {
 
 #[test]
 fn email_autolinks_with_mailto_href() {
-  // Legacy form: the mailto-stripped href equals the label, so no
-  // suffix prints (autolinked emails).
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
   let spans = render_inline("mail foo.bar+baz@example.com ok", &style);
   let joined: String = spans.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(joined, "mail foo.bar+baz@example.com ok");
-  // OSC 8 form: the href carries mailto:.
   crate::hyperlinks::set_hyperlinks_override(Some(true));
   let spans = render_inline("mail foo@example.com ok", &style);
   let joined: String = spans.iter().map(|s| s.content.as_str()).collect();
@@ -842,7 +778,6 @@ fn email_autolinks_with_mailto_href() {
 fn angle_autolinks_become_links() {
   crate::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
-  // The brackets are consumed; the label is the inner target.
   let spans = render_inline("x <https://angle.dev/a> y", &style);
   let joined: String = spans.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(
@@ -853,7 +788,6 @@ fn angle_autolinks_become_links() {
       crate::hyperlinks::OSC8_CLOSE
     )
   );
-  // Angle email: href gains mailto:.
   let spans = render_inline("<foo.bar@example.org>", &style);
   let joined: String = spans.iter().map(|s| s.content.as_str()).collect();
   assert_eq!(
@@ -869,8 +803,6 @@ fn angle_autolinks_become_links() {
 
 #[test]
 fn bare_url_is_not_autolinked_inside_a_link_label() {
-  // marked's state.inLink guard: the gfm url rule does not run while
-  // a link label is tokenized, so the inner url stays plain text.
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
   let spans = render_inline("[see https://in.dev/x](https://out.dev/y)", &style);
@@ -929,7 +861,6 @@ fn table_block_renders_boxed_rows() {
 
 #[test]
 fn styled_span_boundaries_keep_their_spaces() {
-  // A gap starting a new span must not be swallowed by the wrap pass.
   let style = MarkdownStyle::default();
   let lines = render_markdown("**Hello.** I can render", 80, &style);
   let joined: String = lines[0].iter().map(|s| s.content.as_str()).collect();

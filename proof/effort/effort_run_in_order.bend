@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW effort_run_in_order
-# A run of one action is that action; a run of xs ++ ys by induction on xs.
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort

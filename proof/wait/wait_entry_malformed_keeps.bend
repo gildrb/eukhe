@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW wait_entry_malformed_keeps
-# A poll read whole answers a spelled list of ends, never an error form
-# (LA.wr.ends_ok); nothing read, or a rest that is not empty, keeps the
-# wait and answers the malformed-poll error.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt

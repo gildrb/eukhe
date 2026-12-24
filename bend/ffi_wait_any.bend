@@ -1,34 +1,11 @@
-# ffi_wait_any: the entry of the compiled Bend core for `jobs.wait`
-# (bend/wait_any.bend; Rust: eukhe-bend rules/wait_any.rs).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  a question, its tag then its fields:
-#            0 poll: named (Bool), the cancel fired (Bool), the cap passed
-#              (Bool), the targets (List<Nat>: 0 running, 1 ready, 2 gone)
-#            1 step: the session has a wake path (Bool), the job's
-#              watchers (Nat), its phase (Nat: 0 live, 1 kept, 2 sent),
-#              the event (Nat: 0 watch, 1 unwatch, 2 settles, 3 taken)
-#            2 timeout: the asked seconds (Maybe<Nat>: 0 | 1, the seconds)
-#   reply    poll: 0 wait | 1, the index taken | 2 nothing to wait for |
-#            3 capped | 4 cancelled; step: the watchers, the phase, the
-#            deliveries made (Nat each); timeout: the seconds (Nat)
-#
-# Malformed input, or input left after the request, answers
-# `E wait_any: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./wait_any.bend as M
 
-# A request of the entry
 type Req is Data:
   QPoll{named: Bool, cancel: Bool, late: Bool, ts: List<&2, M.Tgt>}
   QStep{wake: Bool, d: M.D, e: M.Ev}
   QTimeout{asked: Maybe<&2, Nat>}
-
-# Codes
-# -----
 
 def tgt_of(n: Nat) -> Maybe<&2, M.Tgt>:
   match n:
@@ -52,7 +29,6 @@ def tgts.cons(t: Maybe<&2, M.Tgt>, r: Maybe<&2, List<&2, M.Tgt>>) -> Maybe<&2, L
     case None{}:
       None{}
 
-# the targets the codes ns name, when each is a target's code
 def tgts(ns: List<&2, Nat>) -> Maybe<&2, List<&2, M.Tgt>>:
   match ns:
     case Nil{}:
@@ -92,9 +68,6 @@ def phase_code(p: M.Phase) -> Nat:
       1n
     case M.Sent{}:
       2n
-
-# Requests
-# --------
 
 def get_poll.ok(n: Bool, c: Bool, l: Bool, ts: Maybe<&2, List<&2, M.Tgt>>, s: String) -> W.Dec<Req>:
   match ts:
@@ -211,12 +184,8 @@ def get_req.start(x: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
-
-# Replies
-# -------
 
 def put_pick(p: M.Pick) -> String:
   match p:
@@ -238,7 +207,6 @@ def put_step(r: M.Out) -> String:
         case M.D{w, p}:
           W.put_nat(w, W.put_nat(phase_code(p), W.put_nat(k, "")))
 
-# the reply of a request: the model's decision, encoded
 def answer(q: Req) -> String:
   match q:
     case QPoll{n, c, l, ts}:
@@ -262,6 +230,5 @@ def ffi.got(x: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("wait_any: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

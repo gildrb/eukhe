@@ -1,7 +1,3 @@
-# eukhe: the split of one piece that reads no inner pieces (laws/shape/match.bend
-# R6) reaches exactly that piece's readings (R4): each leaf's part, both
-# ways; and a split from no place reaches no place.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
@@ -10,9 +6,6 @@ import ../base.bend as LA
 import ./has.bend as LH
 import ./fuel.bend as LU
 import ./chars.bend as LQ
-
-# Maybe
-# -----
 
 def shp.MIf(m: Maybe<&2, S.St>, G: Type) -> Type:
   match m:
@@ -92,7 +85,6 @@ def shp.if_true(-b: Bool, -xs: List<&2, S.St>, e: {b == True{} : Bool}) -> {Shap
   %Equal.sym(Bool, b, True{}, e) : {Shape.sp_if(_, xs) == xs : List<&2, S.St>}
   {==}
 
-# the head of a list is one of its places
 def shp.head_has(xs: List<&2, S.St>, -z: S.St, h: {Shape.sp_head(xs) == Some{z} : Maybe<&2, S.St>}) -> Shape.sp_has(z, xs):
   match xs:
     case Nil{}:
@@ -100,7 +92,6 @@ def shp.head_has(xs: List<&2, S.St>, -z: S.St, h: {Shape.sp_head(xs) == Some{z} 
     case +x <> t:
       Inl{shp.some_inj(x, z, h)}
 
-# Lit, Fold: reading chars gives at most one place
 def shp.eat_head(u: String, +ci: Bool, s: S.St, -z: S.St, +h: Shape.sp_has(z, Shape.sp_eat(u, ci, s))) -> {Shape.sp_head(Shape.sp_eat(u, ci, s)) == Some{z} : Maybe<&2, S.St>}:
   match u:
     case SNil{}:
@@ -118,7 +109,6 @@ def shp.eat_head(u: String, +ci: Bool, s: S.St, -z: S.St, +h: Shape.sp_has(z, Sh
               %Equal.sym(List<&2, S.St>, Shape.sp_if(b, Shape.sp_eat(v, ci, s2)), Shape.sp_eat(v, ci, s2), shp.if_true(b, Shape.sp_eat(v, ci, s2), e)) : {Shape.sp_head(_) == Some{z} : Maybe<&2, S.St>}
               shp.eat_head(v, ci, s2, z, shp.if_has(b, Shape.sp_eat(v, ci, s2), z, h))
 
-# Lit: a part equal to the text is the place after it
 def shp.lit_c(+u: String, +v: String, +s: S.St, -z: S.St, +h: {Shape.sp_when(Shape.sp_text_eq(False{}, u, v), Shape.sp_go_on(u, Some{s})) == Some{z} : Maybe<&2, S.St>}) -> Shape.sp_has(z, Shape.sp_eat(v, False{}, s)):
   +b = {Shape.sp_text_eq(False{}, u, v) : Bool}
   +e = {LQ.shq.text_sound(u, v, shp.when_t(b, Shape.sp_go_on(u, Some{s}), z, h)) : {u == v : String}}
@@ -130,8 +120,6 @@ def shp.lit_s(+v: String, +s: S.St, -z: S.St, h: Shape.sp_has(z, Shape.sp_eat(v,
   %Equal.sym(Maybe<&2, S.St>, Shape.sp_when(Shape.sp_text_eq(False{}, v, v), Shape.sp_go_on(v, Some{s})), Shape.sp_go_on(v, Some{s}), shp.when_true(Shape.sp_text_eq(False{}, v, v), Shape.sp_go_on(v, Some{s}), LQ.shq.text_refl(False{}, v))) : {_ == Some{z} : Maybe<&2, S.St>}
   shp.eat_head(v, False{}, s, z, h)
 
-# Fold: a part equal to the pattern once capitals are read as small, the
-# text going on with it, reaches the Fold's reading
 def shp.fold_c(u: String, v: String, s: S.St, -z: S.St, +h1: {Shape.sp_text_eq(True{}, u, v) == True{} : Bool}, +h2: {Shape.sp_head(Shape.sp_eat(u, False{}, s)) == Some{z} : Maybe<&2, S.St>}) -> Shape.sp_has(z, Shape.sp_eat(v, True{}, s)):
   match u v:
     case SNil{} SNil{}:
@@ -154,7 +142,6 @@ def shp.fold_c(u: String, v: String, s: S.St, -z: S.St, +h1: {Shape.sp_text_eq(T
               %Equal.sym(List<&2, S.St>, Shape.sp_if(Shape.sp_ch_eq(True{}, x, y), Shape.sp_eat(b, True{}, s2)), Shape.sp_eat(b, True{}, s2), shp.if_true(Shape.sp_ch_eq(True{}, x, y), Shape.sp_eat(b, True{}, s2), c1)) : Shape.sp_has(z, _)
               shp.fold_c(a, b, s2, z, LU.shu.and_r(Shape.sp_ch_eq(True{}, x2, y), Shape.sp_text_eq(True{}, a, b), h1), shp.if_head(Shape.sp_ch_eq(False{}, x, x2), Shape.sp_eat(a, False{}, s2), z, h2))
 
-# Fold, the other way: the chars the text goes on with are such a part
 def shp.fold_s.fin(+x: Char, -y: Char, -v: String, +t: String, +pos: Nat, +left: Nat, +word: Bool, +caps: List<&2, Maybe<&2, S.Got>>, -z: S.St, +c: {Shape.sp_ch_eq(True{}, x, y) == True{} : Bool}, w: &u: String -> ({Shape.sp_text_eq(True{}, u, v) == True{} : Bool} & {Shape.sp_head(Shape.sp_eat(u, False{}, S.St{1n+pos, Shape.sp_dec(left), Shape.sp_word(x), t, caps})) == Some{z} : Maybe<&2, S.St>})) -> &u: String -> ({Shape.sp_text_eq(True{}, u, SCon{y, v}) == True{} : Bool} & {Shape.sp_head(Shape.sp_eat(u, False{}, S.St{pos, left, word, SCon{x, t}, caps})) == Some{z} : Maybe<&2, S.St>}):
   (+u, hp) = w
   (e1, e2) = hp
@@ -176,9 +163,6 @@ def shp.fold_s(v: String, s: S.St, -z: S.St, +h: Shape.sp_has(z, Shape.sp_eat(v,
               +s2 = {S.St{1n+pos, Shape.sp_dec(left), Shape.sp_word(x), t, caps} : S.St}
               +c = {Shape.sp_ch_eq(True{}, x, y) : Bool}
               shp.fold_s.fin(x, y, b, t, pos, left, word, caps, z, shp.if_t(c, Shape.sp_eat(b, True{}, s2), z, h), shp.fold_s(b, s2, z, shp.if_has(c, Shape.sp_eat(b, True{}, s2), z, h)))
-
-# Nat bounds of a run
-# -------------------
 
 def shp.le_dec(a: Nat, -b: Nat, h: {Nat.is_le(Shape.sp_dec(a), b) == True{} : Bool}) -> {Nat.is_le(a, 1n+b) == True{} : Bool}:
   match a:
@@ -263,8 +247,6 @@ def shp.zero_is(min: Nat, -x: S.St, -z: S.St, h: Shape.sp_has(z, Shape.sp_zero(m
     case 1n+m:
       match h:
 
-# Run: a run read from the place is a part of at least min and at most max
-# chars of the class
 def shp.run_s.empty(+c: S.Cls, +min: Nat, +max: Maybe<&2, Nat>, +x: S.St, -z: S.St, +h: Shape.sp_has(z, Shape.sp_zero(min, x))) -> {Shape.sp_part_run(c, min, max, SNil{}, Some{x}) == Some{z} : Maybe<&2, S.St>}:
   %Equal.sym(Nat, min, 0n, shp.zero_min(min, x, z, h)) : {Shape.sp_part_run(c, _, max, SNil{}, Some{x}) == Some{z} : Maybe<&2, S.St>}
   %Equal.sym(Bool, Shape.sp_at_most(0n, max), True{}, shp.am0(max)) : {Shape.sp_when(Bool.and(True{}, Bool.and(True{}, _)), Some{x}) == Some{z} : Maybe<&2, S.St>}
@@ -312,8 +294,6 @@ def shp.run_c.zero(min: Nat, +x: S.St, -z: S.St, e: {min == 0n : Nat}, ex: {x ==
   %Equal.sym(Nat, min, 0n, e) : Shape.sp_has(z, Shape.sp_zero(_, x))
   Inl{ex}
 
-# Run, the other way: a part of at least min and at most max chars of the
-# class is one of the run's readings
 def shp.run_c(rest: String, +c: S.Cls, +min: Nat, +max: Maybe<&2, Nat>, +pos: Nat, +left: Nat, +word: Bool, +caps: List<&2, Maybe<&2, S.Got>>, u: String, -z: S.St, +h: {Shape.sp_part_run(c, min, max, u, Some{S.St{pos, left, word, rest, caps}}) == Some{z} : Maybe<&2, S.St>}) -> Shape.sp_has(z, Shape.sp_run.go(rest, c, min, max, pos, left, word, caps)):
   match rest:
     case SNil{}:

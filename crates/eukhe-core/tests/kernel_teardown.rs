@@ -17,9 +17,6 @@ use process_watch::await_process_gone;
 mod kernel_runtime;
 use kernel_runtime::kernel_python;
 
-/// The tests share one process (the process-table scans must see only the
-/// current test's kernel), so this std lock serializes them; they are the
-/// only contenders, so holding it across awaits is safe.
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn test_lock() -> MutexGuard<'static, ()> {
@@ -28,8 +25,6 @@ fn test_lock() -> MutexGuard<'static, ()> {
     .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Start a manager and run the RLM bootstrap, mirroring the TS provisioner
-/// contract (start, then the bootstrap cell must be `ok`).
 async fn started_manager(
   options: eukhe_core::kernel::shared::KernelManagerOptions,
 ) -> eukhe_core::kernel::manager::ReplKernelManager {
@@ -76,8 +71,6 @@ fn test_options() -> eukhe_core::kernel::shared::KernelManagerOptions {
   }
 }
 
-/// Dropping the last manager handle tears the kernel process down: no
-/// explicit shutdown call, no reliance on the runtime's owner watchdog.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn manager_drop_kills_the_kernel_process() {
@@ -89,8 +82,6 @@ async fn manager_drop_kills_the_kernel_process() {
   await_process_gone(pid).await;
 }
 
-/// The session-level seam: dropping the provisioner drops the memoized
-/// manager and the kernel goes with it.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn provisioner_drop_kills_the_kernel_process() {

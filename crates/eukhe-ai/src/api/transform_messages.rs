@@ -9,9 +9,7 @@ const NON_VISION_USER_IMAGE_PLACEHOLDER: &str = "(image omitted: model does not 
 const NON_VISION_TOOL_IMAGE_PLACEHOLDER: &str =
   "(tool image omitted: model does not support images)";
 
-/// TS `normalizeToolCallId?: (id, model, source) => string`.
 pub type NormalizeToolCallId<'a> = &'a dyn Fn(&str, &Model, &AssistantMessage) -> String;
-/// Replace characters outside the tool-call ID alphabet with `_`, up to 64 UTF-16 units.
 pub(crate) fn normalize_tool_call_id(id: &str) -> String {
   let mut sanitized = String::with_capacity(id.len().min(64));
   for unit in id.encode_utf16().take(64) {
@@ -24,7 +22,6 @@ pub(crate) fn normalize_tool_call_id(id: &str) -> String {
   sanitized
 }
 
-/// In a transformed transcript every remaining image is supported by the target.
 pub(super) fn images(content: &[UserContentBlock]) -> impl Iterator<Item = &ImageContent> {
   content.iter().filter_map(|block| match block {
     UserContentBlock::Image(image) => Some(image),
@@ -69,7 +66,6 @@ fn transform_assistant(
   transformed.content.retain_mut(|block| {
     match block {
       AssistantContentBlock::Thinking(thinking) => {
-        // Redacted thinking is opaque encrypted content, only valid for the same model.
         if thinking.redacted == Some(true) {
           return is_same_model;
         }
@@ -98,7 +94,6 @@ fn transform_assistant(
       }
       AssistantContentBlock::ToolCall(tool_call) => {
         if !is_same_model {
-          // A thought signature names the source model; keep none.
           tool_call.thought_signature = tool_call.thought_signature.take().filter(String::is_empty);
           if let Some(normalize) = normalize_tool_call_id {
             let normalized_id = normalize(&tool_call.id, model, assistant);
@@ -115,17 +110,6 @@ fn transform_assistant(
   transformed
 }
 
-/// Normalize a transcript for replay to `model`: downgrade images for
-/// non-vision models, convert or drop cross-model thinking, normalize tool
-/// call IDs, skip errored/aborted assistant turns, and synthesize
-/// `"No result provided"` results for orphaned tool calls.
-///
-/// `OpenAI` Responses generates IDs that are 450+ chars with special
-/// characters like `|`; Anthropic requires `^[a-zA-Z0-9_-]+$` (max 64
-/// chars), hence `normalize_tool_call_id`.
-///
-/// TS also maps `null` content to `[]` here; in Rust lax deserialization of
-/// the message types already does that.
 #[must_use]
 pub fn transform_messages(
   messages: &[Message],
@@ -135,7 +119,6 @@ pub fn transform_messages(
   let mut tool_call_id_map: HashMap<String, String> = HashMap::new();
   let supports_images = model.input.contains(&Modality::Image);
 
-  // Complete all ID callbacks before generating any timed synthetic results.
   let transformed: Vec<Message> = messages
     .iter()
     .map(|message| match message {
@@ -181,7 +164,6 @@ pub fn transform_messages(
     match message {
       Message::Assistant(assistant) => {
         pass.close_pending_tool_calls();
-        // Skip errored/aborted turns: incomplete and unsafe to replay.
         if matches!(
           assistant.stop_reason,
           StopReason::Error | StopReason::Aborted
@@ -260,8 +242,6 @@ mod tests {
 
   use super::*;
 
-  /// Text-only model so the image downgrade path runs (the primary crash
-  /// site for null tool result content).
   fn make_text_only_model() -> Model {
     serde_json::from_value(json!({
         "id": "test-model",
@@ -278,8 +258,6 @@ mod tests {
     .expect("model")
   }
 
-  /// Port of `lax-message-content.test.ts` (the transform half; lax
-  /// deserialization itself is tested in `eukhe_types::pi_ai`).
   #[test]
   fn normalizes_null_missing_content_to_an_empty_array_instead_of_crashing() {
     let messages: Vec<Message> = serde_json::from_value(json!([

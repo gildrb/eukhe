@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_note_opens_with_attempt
-# The model's text is the opening, then the cause's body (Rn.body), the
-# same for every attempt; the opening's list ends the body with "".
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote

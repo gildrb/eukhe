@@ -18,15 +18,11 @@ use super::ownership::{parent_of, Node, Walk};
 use super::state::{FailedMigration, State};
 use super::{Inner, SchedulerOutcome, TaskScheduler};
 
-/// A definition that can take the task. Only a migration replaces the
-/// stored record before reservation.
 pub(super) struct Resolution {
   task: AnyTask,
   migrated: Option<AnyTaskRecord>,
 }
 
-/// A definition that can take a record, or why none can; deciding it runs no
-/// task code.
 enum Fit {
   Task {
     task: AnyTask,
@@ -38,14 +34,12 @@ enum Fit {
   },
 }
 
-/// One reserved invocation and the definition and snapshot it starts with.
 pub(super) struct Reservation {
   pub(super) invocation: Arc<Invocation>,
   pub(super) task: AnyTask,
   pub(super) snapshot: RegistrySnapshot,
 }
 
-/// Scheduling state and every live task with its derived state.
 #[derive(Clone, Debug)]
 pub(crate) struct SchedulerInspection {
   pub(crate) scheduling: SchedulingState,
@@ -53,14 +47,7 @@ pub(crate) struct SchedulerInspection {
 }
 
 impl TaskScheduler {
-  /// Scheduling state and every live task with its derived state; call it on
-  /// the Session line. Runs no task code: a pending migration shows as
-  /// `ready` with `migrates`, and only a migration the scheduler already
-  /// tried, or one that cannot exist, shows as failed.
-  ///
   /// # Errors
-  ///
-  /// Loading owner chains from Storage failed.
   pub(crate) async fn inspect(
     &self,
     snapshot: &RegistrySnapshot,
@@ -113,7 +100,6 @@ fn inspect_task(
 }
 
 impl State {
-  /// An invocation takes precedence even if its task already holds an outcome.
   fn busy(&self, record: &AnyTaskRecord) -> Option<TaskInspectionState> {
     if self.invocations.contains_key(&record.id) {
       return Some(TaskInspectionState::Running);
@@ -121,9 +107,6 @@ impl State {
     (record.state.status() == TaskStatus::Completing).then_some(TaskInspectionState::Completing)
   }
 
-  /// Live tasks a task waits for before its next invocation: its live
-  /// ordinary owned work when abort-marked, since abort runs bottom-up,
-  /// otherwise the live part of the `on` of a wait.
   fn waiting_on<'a>(&'a self, record: &'a AnyTaskRecord) -> impl Iterator<Item = TaskId> + 'a {
     let (owned, on): (_, &[TaskId]) = if record.abort_requested {
       (
@@ -138,7 +121,6 @@ impl State {
   }
 }
 
-/// The explicit edges of a wait, including tasks that have already ended.
 pub(super) fn wait_members(record: &AnyTaskRecord) -> &[TaskId] {
   if let TaskState::Waiting { on, .. } = &record.state {
     on
@@ -181,7 +163,6 @@ fn fit(state: &State, record: &AnyTaskRecord, task: Option<&AnyTask>) -> Fit {
   }
 }
 
-/// `Task {kind} version {version} has no migration from {stored}`.
 fn missing_migration(record: &AnyTaskRecord, task: &AnyTask) -> SessionError {
   SessionError::error(format!(
     "Task {} version {} has no migration from {}",
@@ -191,16 +172,12 @@ fn missing_migration(record: &AnyTaskRecord, task: &AnyTask) -> SessionError {
   ))
 }
 
-/// Whether a definition can take the task at reservation: same version, or
-/// newer with a migration.
 pub(super) fn can_reserve(task: &AnyTask, record: &AnyTaskRecord) -> bool {
   task.version() == record.version
     || (task.version() > record.version && task.definition().has_migrate())
 }
 
 impl Inner {
-  /// Work below an owner with cancellation intent waits for its cascade
-  /// mark instead of running a phase, even before the cascade has run.
   pub(super) fn defer_for_cascade(&self, record: &AnyTaskRecord) -> bool {
     if record.background || !self.lock().below_cancelled(parent_of(record)) {
       return false;
@@ -218,7 +195,6 @@ impl Inner {
         return;
       }
       state.draining = true;
-      // The drain loop's first pass.
       state.dirty = false;
     }
     let first = self.reserve();
@@ -247,7 +223,6 @@ impl Inner {
     }
     .await;
     if let Err(error) = result {
-      // As in `reconcile()`: the reservation commit runs no extension code.
       self.fail_session(error);
     }
     let dirty = {
@@ -255,16 +230,11 @@ impl Inner {
       state.draining = false;
       state.dirty
     };
-    // A wakeup that arrived during a failed pass still needs its pass.
     if dirty {
       self.kick();
     }
   }
 
-  /// Reserve every eligible task in one commit; orphan abort-marked tasks no
-  /// definition can take, unless abandoned after a restart. The first pass
-  /// after open only abort-marks the abandoned tasks, so later passes see
-  /// the marks. The commit is enqueued now.
   #[expect(
     clippy::too_many_lines,
     reason = "one TS method: the reservation commit and its bookkeeping share state"
@@ -300,7 +270,6 @@ impl Inner {
         }
         inner.load_scopes(Queued::Skip).await?;
         let candidates: Vec<TaskId> = inner.lock().runnable.iter().copied().collect();
-        // Taken once per pass, and only when some task is a candidate.
         let mut snapshot: Option<RegistrySnapshot> = None;
         for id in candidates {
           let record = {
@@ -327,8 +296,6 @@ impl Inner {
             .clone();
           match inner.resolve(&record, &snapshot) {
             Err(reason) => {
-              // An abandoned task waits for its definition, so its abort handler can
-              // clean up.
               if mode == InvocationMode::Abort && record.abort_reason.is_none() {
                 let reason = reason.as_str().to_owned();
                 inner
@@ -383,8 +350,6 @@ impl Inner {
         }
         return Err(error);
       }
-      // Marked, or already marked or gone: done with them. Reserve again, now seeing the
-      // marks.
       let abandoned =
         std::mem::take(&mut *abandoned.lock().unwrap_or_else(PoisonError::into_inner));
       if !abandoned.is_empty() {
@@ -398,8 +363,6 @@ impl Inner {
     }
   }
 
-  /// Resolve the record's definition by kind, migrating an older stored
-  /// version. A failed migration is remembered and reported.
   pub(super) fn resolve(
     &self,
     record: &AnyTaskRecord,

@@ -1,10 +1,3 @@
-# eukhe: lemmas the proofs of area cron_file share: the file as the store
-# holds it (laws/cron_file/view.bend `file_of`), read job by job. The first job
-# record of id x (`cfd.first`) decides what the file holds of x: its row,
-# and (when no two jobs share an id) the claim records naming x. The
-# model's `recs` keeps every id, so the first job of id x after a step is
-# the step of the first job of id x before it.
-
 import Base
 import ../../../bend/cron.bend as Cr
 import ../../../bend/cron_store.bend as CS
@@ -16,9 +9,6 @@ import ../../../laws/cron_file/view.bend as CronFileView
 import ../../cron/base/cron.bend as LACron
 import ./logic.bend as LCfl
 
-# The first job of an id
-# ----------------------
-
 def cfd.first.pick(b: Bool, j: Cr.Job, rest: Maybe<&2, Cr.Job>) -> Maybe<&2, Cr.Job>:
   match b:
     case True{}:
@@ -26,7 +16,6 @@ def cfd.first.pick(b: Bool, j: Cr.Job, rest: Maybe<&2, Cr.Job>) -> Maybe<&2, Cr.
     case False{}:
       rest
 
-# the first job record of id x
 def cfd.first(+x: Nat, rs: List<&2, Cr.Rec>) -> Maybe<&2, Cr.Job>:
   match rs:
     case Nil{}:
@@ -52,7 +41,6 @@ def cfd.mrow(m: Maybe<&2, Cr.Job>, +u: Nat) -> Maybe<&2, CronFileView.FRow>:
     case Some{j}:
       Some{CronFileView.row_of(j, u)}
 
-# a claim on record, as the claims of the records naming its job
 def cfd.own_cl(cl: Maybe<&2, Cr.Claim>, +u: Nat) -> List<&2, Cr.Claim>:
   match cl:
     case None{}:
@@ -74,22 +62,15 @@ def cfd.mclaims(m: Maybe<&2, Cr.Job>, +u: Nat) -> List<&2, Cr.Claim>:
     case Some{j}:
       cfd.own(j, u)
 
-# Ids
-# ---
-
 def cfd.id_eq(j: Cr.Job) -> {CronFileView.id_of(j) == Cr.Job.id(j) : Nat}:
   match j:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
       {==}
 
-# a step keeps a job's id
 def cfd.id_job(+e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +j: Cr.Job) -> {CronFileView.id_of(Cr.job(e, c, dead, j)) == CronFileView.id_of(j) : Nat}:
   %Equal.sym(Nat, CronFileView.id_of(Cr.job(e, c, dead, j)), Cr.Job.id(Cr.job(e, c, dead, j)), cfd.id_eq(Cr.job(e, c, dead, j))) : {_ == CronFileView.id_of(j) : Nat}
   %Equal.sym(Nat, CronFileView.id_of(j), Cr.Job.id(j), cfd.id_eq(j)) : {Cr.Job.id(Cr.job(e, c, dead, j)) == _ : Nat}
   LACron.pc.id_job(e, c, dead, j)
-
-# Splitting Bools
-# ---------------
 
 def cfd.distinct_head(+j: Cr.Job, +t: List<&2, Cr.Rec>, d: {CronFileView.distinct(Cr.Known{j} <> t) == True{} : Bool}) -> {CronFileView.has_id(CronFileView.id_of(j), t) == False{} : Bool}:
   LCfl.cfl.not_true(CronFileView.has_id(CronFileView.id_of(j), t), LCfl.cfl.and_l(Bool.not(CronFileView.has_id(CronFileView.id_of(j), t)), CronFileView.distinct(t), d))
@@ -103,9 +84,6 @@ def cfd.has_head(+j: Cr.Job, +t: List<&2, Cr.Rec>, +x: Nat, h: {CronFileView.has
 def cfd.has_tail(+j: Cr.Job, +t: List<&2, Cr.Rec>, +x: Nat, h: {CronFileView.has_id(x, Cr.Known{j} <> t) == False{} : Bool}) -> {CronFileView.has_id(x, t) == False{} : Bool}:
   LCfl.cfl.or_false_r(Nat.is_eq(CronFileView.id_of(j), x), CronFileView.has_id(x, t), h)
 
-# A file's rows
-# -------------
-
 def cfd.rows_pick(b: Bool, +j: Cr.Job, +t: List<&2, Cr.Rec>, +x: Nat, +u: Nat, ih: {CronFileView.row_at(x, CronFileView.rows_of(t, u)) == cfd.mrow(cfd.first(x, t), u) : Maybe<&2, CronFileView.FRow>}) -> {CronFileView.row_at.pick(b, CronFileView.row_of(j, u), CronFileView.row_at(x, CronFileView.rows_of(t, u))) == cfd.mrow(cfd.first.pick(b, j, cfd.first(x, t)), u) : Maybe<&2, CronFileView.FRow>}:
   match b:
     case True{}:
@@ -118,7 +96,6 @@ def cfd.row_at_head(+j: Cr.Job, +x: Nat, +u: Nat, +rest: List<&2, CronFileView.F
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
       {==}
 
-# the file holds the first job of id x as its row
 def cfd.rows_at(+x: Nat, rs: List<&2, Cr.Rec>, +u: Nat) -> {CronFileView.row_at(x, CronFileView.rows_of(rs, u)) == cfd.mrow(cfd.first(x, rs), u) : Maybe<&2, CronFileView.FRow>}:
   match rs:
     case Nil{}:
@@ -131,7 +108,6 @@ def cfd.rows_at(+x: Nat, rs: List<&2, Cr.Rec>, +u: Nat) -> {CronFileView.row_at(
         case Cr.Raw{y}:
           cfd.rows_at(x, t, u)
 
-# the job records this build cannot read are the file's
 def cfd.raw_head(+j: Cr.Job, +u: Nat, rest: List<&2, CronFileView.FRow>) -> {CronFileView.raw_rows(CronFileView.row_of(j, u) <> rest) == CronFileView.raw_rows(rest) : List<&2, Nat>}:
   match j:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -151,9 +127,6 @@ def cfd.raws_recs(+e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, rs: List<&2, Cr.Rec>
           %cfd.raws_recs(e, c, dead, t, u) : {y <> CronFileView.raw_rows(CronFileView.rows_of(Cr.recs(e, c, dead, t), u)) == y <> _ : List<&2, Nat>}
           {==}
 
-# A file's claim records
-# ----------------------
-
 def cfd.marks_none_one(+i: Nat, cl: Maybe<&2, Cr.Claim>, +u: Nat, +x: Nat, +rest: List<&2, CronFileView.FClaim>, ne: {Nat.is_eq(i, x) == False{} : Bool}, ih: {CronFileView.marks_at(x, rest) == Nil{} : List<&2, Cr.Claim>}) -> {CronFileView.marks_at(x, CronFileView.marks_one(i, cl, u, rest)) == Nil{} : List<&2, Cr.Claim>}:
   match cl:
     case None{}:
@@ -164,7 +137,6 @@ def cfd.marks_none_one(+i: Nat, cl: Maybe<&2, Cr.Claim>, +u: Nat, +x: Nat, +rest
           %Equal.sym(Bool, Nat.is_eq(i, x), False{}, ne) : {CronFileView.marks_at.pick(_, Cr.Claim{Nat.mul(o, u), w}, CronFileView.marks_at(x, rest)) == Nil{} : List<&2, Cr.Claim>}
           ih
 
-# no job of id x: no claim record names x
 def cfd.marks_none(+x: Nat, rs: List<&2, Cr.Rec>, +u: Nat, +h: {CronFileView.has_id(x, rs) == False{} : Bool}) -> {CronFileView.marks_at(x, CronFileView.marks_of(rs, u)) == Nil{} : List<&2, Cr.Claim>}:
   match rs:
     case Nil{}:
@@ -201,7 +173,6 @@ def cfd.marks_skip(+i: Nat, cl: Maybe<&2, Cr.Claim>, +u: Nat, +x: Nat, +rest: Li
           %Equal.sym(Bool, Nat.is_eq(i, x), False{}, ne) : {CronFileView.marks_at.pick(_, Cr.Claim{Nat.mul(o, u), w}, CronFileView.marks_at(x, rest)) == CronFileView.marks_at(x, rest) : List<&2, Cr.Claim>}
           {==}
 
-# an id equal to x carries what is known of x
 def cfd.has_move(+i: Nat, +x: Nat, +t: List<&2, Cr.Rec>, ix: {i == x : Nat}, nt: {CronFileView.has_id(i, t) == False{} : Bool}) -> {CronFileView.has_id(x, t) == False{} : Bool}:
   Equal.trans(Bool, CronFileView.has_id(x, t), CronFileView.has_id(i, t), False{}, Equal.sym(Bool, CronFileView.has_id(i, t), CronFileView.has_id(x, t), Equal.cong(Nat, Bool, y => CronFileView.has_id(y, t), i, x, ix)), nt)
 
@@ -213,7 +184,6 @@ def cfd.marks_pick(b: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2
       %Equal.sym(List<&2, Cr.Claim>, CronFileView.marks_at(x, CronFileView.marks_one(i, cl, u, CronFileView.marks_of(t, u))), CronFileView.marks_at(x, CronFileView.marks_of(t, u)), cfd.marks_skip(i, cl, u, x, CronFileView.marks_of(t, u), eq)) : {_ == cfd.mclaims(cfd.first(x, t), u) : List<&2, Cr.Claim>}
       ih
 
-# no two jobs share an id: the claim records naming x are the first job's
 def cfd.marks_at(+x: Nat, rs: List<&2, Cr.Rec>, +u: Nat, +d: {CronFileView.distinct(rs) == True{} : Bool}) -> {CronFileView.marks_at(x, CronFileView.marks_of(rs, u)) == cfd.mclaims(cfd.first(x, rs), u) : List<&2, Cr.Claim>}:
   match rs:
     case Nil{}:
@@ -227,7 +197,6 @@ def cfd.marks_at(+x: Nat, rs: List<&2, Cr.Rec>, +u: Nat, +d: {CronFileView.disti
         case Cr.Raw{y}:
           cfd.marks_at(x, t, u, d)
 
-# a step keeps every id
 def cfd.first_pick(b: Bool, +e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +j: Cr.Job, +t: List<&2, Cr.Rec>, +x: Nat, ih: {cfd.first(x, Cr.recs(e, c, dead, t)) == cfd.mapj(e, c, dead, cfd.first(x, t)) : Maybe<&2, Cr.Job>}) -> {cfd.first.pick(b, Cr.job(e, c, dead, j), cfd.first(x, Cr.recs(e, c, dead, t))) == cfd.mapj(e, c, dead, cfd.first.pick(b, j, cfd.first(x, t))) : Maybe<&2, Cr.Job>}:
   match b:
     case True{}:
@@ -291,9 +260,6 @@ def cfd.marks_app(+x: Nat, a: List<&2, CronFileView.FClaim>, +b: List<&2, CronFi
         case CronFileView.FClaim{i, +cl}:
           cfd.marks_app_pick(Nat.is_eq(i, x), cl, x, t, b, cfd.marks_app(x, t, b))
 
-# The model's view, projected
-# ---------------------------
-
 def cfd.mlist(m: Maybe<&2, Cr.Claim>) -> List<&2, Cr.Claim>:
   match m:
     case None{}:
@@ -329,7 +295,6 @@ def cfd.own_view(j: Cr.Job, +u: Nat) -> {cfd.own(j, u) == cfd.pcl(Cron.view(j, u
             case Cr.Claim{o, w}:
               {==}
 
-# The first job of id x has id x
 def cfd.IdIs(m: Maybe<&2, Cr.Job>, +x: Nat) -> Type:
   match m:
     case None{}:

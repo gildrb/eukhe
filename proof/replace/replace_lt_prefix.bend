@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW replace_lt_prefix
-#
-# PROOF of LAW replace_lt_prefix: by induction on the prefix (rlp.go): an
-# empty prefix is below the nonempty rest, and each shared first number
-# passes the question to the rest (LAReplace.pr.lex_same).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

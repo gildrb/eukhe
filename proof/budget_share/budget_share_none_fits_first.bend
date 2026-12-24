@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_share_none_fits_first
-#
-# PROOF: an offer either scan finds fits (bsm.first_ok, bsm.last_ok,
-# bsm.mok_mfits), and none does (bsm.no_mfits): both find none and the
-# start is 0 (bsm.nf0).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

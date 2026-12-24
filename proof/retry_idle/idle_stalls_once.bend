@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW idle_stalls_once
-# A reply `1,0,` comes only from a live deadline's fire whose decision is
-# the stall (so.st: a shut stepper, garbage, an ended deadline, a life, a
-# hold and a sleep all answer otherwise), and leaves the deadline ended.
-# An ended deadline stays ended whatever input comes (so.over_any), and
-# answers every spelled event `0,`.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
@@ -13,7 +6,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/retry_idle.bend as RetryIdle
 import ./base.bend as LA
 
-# a reply String.eq tells apart from a stall is not a stall
 def so.ne(+x: String, -G: Type, h: {x == "1,0," : String}, ne: {String.eq(x, "1,0,") == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, String.eq(x, "1,0,"), True{}, Equal.sym(Bool, String.eq(x, "1,0,"), False{}, ne), Equal.cong(String, Bool, y => String.eq(y, "1,0,"), x, "1,0,", h)))
 
@@ -31,7 +23,6 @@ def so.ev(+d: Nat, +l: Nat, +h: Nat, r: Wr.Dec<R.IdleEv>) -> {Fi.Live{R.IdleSt{d
     case Wr.Bad{}:
       {==}
 
-# an ended deadline stays ended, whatever input comes
 def so.over_any(+d: Nat, +l: Nat, +h: Nat, i: String) -> {Fi.Live{R.IdleSt{d, l, h, True{}}} == RetryIdle.ri_state(Fi.step(Fi.Live{R.IdleSt{d, l, h, True{}}}, i)) : Fi.St}:
   so.ev(d, l, h, Fi.get_ev(i))
 
@@ -43,7 +34,6 @@ def so.feed_over(mid: List<&2, R.IdleEv>, +d: Nat, +l: Nat, +h: Nat) -> {Fi.Live
       %so.over_any(d, l, h, RetryIdle.spell_ev(x)) : {Fi.Live{R.IdleSt{d, l, h, True{}}} == RetryIdle.ri_feed(rest, _) : Fi.St}
       so.feed_over(rest, d, l, h)
 
-# an ended deadline answers every spelled event nothing
 def so.last(+d: Nat, +l: Nat, +h: Nat, mid: List<&2, R.IdleEv>, +e2: R.IdleEv, fits: {RetryIdle.ev_fits(e2) == True{} : Bool}) -> {RetryIdle.ri_reply(Fi.step(RetryIdle.ri_feed(mid, Fi.Live{R.IdleSt{d, l, h, True{}}}), RetryIdle.spell_ev(e2))) == "0," : String}:
   %so.feed_over(mid, d, l, h) : {RetryIdle.ri_reply(Fi.step(_, RetryIdle.spell_ev(e2))) == "0," : String}
   %Equal.sym(Fi.St & String, Fi.step(Fi.Live{R.IdleSt{d, l, h, True{}}}, RetryIdle.spell_ev(e2)), Fi.reply(R.idle.step(R.IdleSt{d, l, h, True{}}, e2)), LA.ri.ev(R.IdleSt{d, l, h, True{}}, e2, fits)) : {RetryIdle.ri_reply(_) == "0," : String}
@@ -84,8 +74,6 @@ def so.r(s: R.IdleSt, r: Wr.Dec<R.IdleEv>, mid: List<&2, R.IdleEv>, +e2: R.IdleE
     case Wr.Bad{}:
       so.ne(Fi.fail(), {RetryIdle.ri_reply(Fi.step(RetryIdle.ri_feed(mid, Fi.Live{s}), RetryIdle.spell_ev(e2))) == "0," : String}, hs, {==})
 
-# a reply `1,0,` leaves an ended deadline, which answers every later
-# spelled event nothing
 def so.st(st: Fi.St, i: String, mid: List<&2, R.IdleEv>, +e2: R.IdleEv, fits: {RetryIdle.ev_fits(e2) == True{} : Bool}, hs: {RetryIdle.ri_reply(Fi.step(st, i)) == "1,0," : String}) -> {RetryIdle.ri_reply(Fi.step(RetryIdle.ri_feed(mid, RetryIdle.ri_state(Fi.step(st, i))), RetryIdle.spell_ev(e2))) == "0," : String}:
   match st:
     case Fi.Live{s}:
@@ -93,7 +81,6 @@ def so.st(st: Fi.St, i: String, mid: List<&2, R.IdleEv>, +e2: R.IdleEv, fits: {R
     case Fi.Shut{}:
       so.ne(SCon{'E', SCon{' ', "retry_idle: no deadline"}}, {RetryIdle.ri_reply(Fi.step(RetryIdle.ri_feed(mid, Fi.Shut{}), RetryIdle.spell_ev(e2))) == "0," : String}, hs, {==})
 
-# the events pre then ys, fed one list at a time
 def so.feed_app(pre: List<&2, R.IdleEv>, +ys: List<&2, R.IdleEv>, st: Fi.St) -> {RetryIdle.ri_feed(ys, RetryIdle.ri_feed(pre, st)) == RetryIdle.ri_feed(List.append(&2, R.IdleEv, pre, ys), st) : Fi.St}:
   match pre:
     case Nil{}:

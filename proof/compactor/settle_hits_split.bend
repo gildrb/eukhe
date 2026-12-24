@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW settle_hits_split
-# Induction on a, over the view: each outcome of a adds its bit on the
-# lines before it, then the rest of a and b go on from the lines after
-# it; the sums regroup (associativity).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/bits.bend as OBits

@@ -27,9 +27,6 @@ mod legacy_fixture;
 
 use legacy_fixture::write_fixture;
 
-/// The interactive options for one fixture session; `restore_dock_focus`
-/// rides the scope-back reopen exactly the way the agents-view flow
-/// passes it.
 fn session_options(
   socket: &Path,
   session_dir: &Path,
@@ -73,12 +70,6 @@ fn session_options(
   }
 }
 
-/// One full scope-back cycle: the parent's chat opens with the dock's
-/// Subagents group selectable (one ledger-seeded child), the scoped
-/// agents view is entered from the dock and left with `exit_key`, and
-/// the reopened chat proves its dock holds the focus — the next bare
-/// Enter re-opens the scoped view (an Enter on the empty prompt bar
-/// submits nothing).
 async fn scope_exit_keeps_the_subagents_item(exit_key: &'static str) {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");

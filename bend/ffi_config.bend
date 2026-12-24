@@ -1,39 +1,6 @@
-# ffi_config: the entry of the compiled Bend core for the config rules
-# (the model bend/config.bend runs; crates/eukhe-bend/src/rules/config.rs
-# is the Rust side). The Rust reads and writes the files and
-# turns their bytes into the facts below; this entry decides. The wire
-# format is bend/wire.bend; malformed input, or input left over, answers
-# the error form "config: malformed request". A request is a tag and its
-# body:
-#
-#   0 rmw     Read Edit                     -> Write
-#   1 leaves  List<Leaf>                    -> List<Nat> applied,
-#                                              List<Nat> reported
-#   2 limits  InFlight List<Nat> providers  -> List<Lim>, one per provider
-#   3 trust   Trust List<PKey>              -> List<Entry> applied,
-#                                              List<String> withheld names
-#   4 merge   List<Named> global, List<Named> project, List<Nat> names
-#                                           -> List<Maybe<List<Entry>>>
-#
-#   Entry     Nat key, Nat value
-#   Read      0 missing | 1 List<Entry> (parsed) | 2 broken
-#   Edit      0 set Nat key, Nat value | 1 delete Nat key
-#   Write     0 refused | 1 List<Entry> (written)
-#   Leaf      Nat path, outcome: 0 good | 1 bad type | 2 undeclared
-#   InFlight  0 unset | 1 List<Slot> (a map) | 2 not a map
-#   Slot      Nat provider, Val: 0 Nat (a whole number) | 1 (malformed)
-#   Lim       0 unlimited | 1 Nat cap
-#   Trust     0 trusted | 1 untrusted
-#   PKey      Nat key, List<String> path, Nat value
-#   Named     Nat name, List<Entry> fields
-#   Maybe     0 none | 1 the value
-
 import Base
 import ./wire.bend as W
 import ./config.bend as Cf
-
-# Requests
-# --------
 
 type Ask is Data:
   AskRmw{r: Cf.Read, e: Cf.Edit}
@@ -42,7 +9,6 @@ type Ask is Data:
   AskTrust{t: Cf.Trust, ks: List<&2, Cf.PKey>}
   AskMerge{g: List<&2, Cf.Named>, p: List<&2, Cf.Named>, qs: List<&2, Nat>}
 
-# an entry: its key, then its value
 def get_entry.v(k: Nat, r: W.Dec<Nat>) -> W.Dec<Cf.Entry>:
   match r:
     case W.Got{v, s}:
@@ -67,7 +33,6 @@ def get_entries.cons(e: Cf.Entry, r: W.Dec<List<&2, Cf.Entry>>) -> W.Dec<List<&2
     case W.Bad{}:
       W.Bad{}
 
-# n more entries after the one cur answers
 def get_entries.go(n: Nat, cur: W.Dec<Cf.Entry>) -> W.Dec<List<&2, Cf.Entry>>:
   match n:
     case 0n:
@@ -97,7 +62,6 @@ def get_entries.start(r: W.Dec<Nat>) -> W.Dec<List<&2, Cf.Entry>>:
 def get_entries(s: String) -> W.Dec<List<&2, Cf.Entry>>:
   get_entries.start(W.get_nat(s))
 
-# a read: missing, parsed (its entries) or broken
 def get_read.parsed(r: W.Dec<List<&2, Cf.Entry>>) -> W.Dec<Cf.Read>:
   match r:
     case W.Got{d, s}:
@@ -123,7 +87,6 @@ def get_read(r: W.Dec<Nat>) -> W.Dec<Cf.Read>:
     case W.Bad{}:
       W.Bad{}
 
-# an edit: a set of a key to a value, or a delete of a key
 def get_edit.set(k: Nat, r: W.Dec<Nat>) -> W.Dec<Cf.Edit>:
   match r:
     case W.Got{v, s}:
@@ -161,7 +124,6 @@ def get_edit(r: W.Dec<Nat>) -> W.Dec<Cf.Edit>:
     case W.Bad{}:
       W.Bad{}
 
-# a leaf: its path, then its outcome
 def get_leaf.tag(p: Nat, t: Nat, s: String) -> W.Dec<Cf.Leaf>:
   match t:
     case 0n:
@@ -197,7 +159,6 @@ def get_leaves.cons(l: Cf.Leaf, r: W.Dec<List<&2, Cf.Leaf>>) -> W.Dec<List<&2, C
     case W.Bad{}:
       W.Bad{}
 
-# n more leaves after the one cur answers
 def get_leaves.go(n: Nat, cur: W.Dec<Cf.Leaf>) -> W.Dec<List<&2, Cf.Leaf>>:
   match n:
     case 0n:
@@ -224,8 +185,6 @@ def get_leaves.start(r: W.Dec<Nat>) -> W.Dec<List<&2, Cf.Leaf>>:
     case W.Bad{}:
       W.Bad{}
 
-# a slot of providerMaxInFlight: its provider, then a whole number or a
-# malformed value
 def get_slot.num(p: Nat, r: W.Dec<Nat>) -> W.Dec<Cf.Slot>:
   match r:
     case W.Got{n, s}:
@@ -266,7 +225,6 @@ def get_slots.cons(x: Cf.Slot, r: W.Dec<List<&2, Cf.Slot>>) -> W.Dec<List<&2, Cf
     case W.Bad{}:
       W.Bad{}
 
-# n more slots after the one cur answers
 def get_slots.go(n: Nat, cur: W.Dec<Cf.Slot>) -> W.Dec<List<&2, Cf.Slot>>:
   match n:
     case 0n:
@@ -293,7 +251,6 @@ def get_slots.start(r: W.Dec<Nat>) -> W.Dec<List<&2, Cf.Slot>>:
     case W.Bad{}:
       W.Bad{}
 
-# providerMaxInFlight: unset, a map (its slots) or not a map
 def get_inflight.map(r: W.Dec<List<&2, Cf.Slot>>) -> W.Dec<Cf.InFlight>:
   match r:
     case W.Got{es, s}:
@@ -319,7 +276,6 @@ def get_inflight(r: W.Dec<Nat>) -> W.Dec<Cf.InFlight>:
     case W.Bad{}:
       W.Bad{}
 
-# a key of a project document: its place, its path, its value's place
 def get_pkey.v(k: Nat, p: List<&2, String>, r: W.Dec<Nat>) -> W.Dec<Cf.PKey>:
   match r:
     case W.Got{v, s}:
@@ -351,7 +307,6 @@ def get_pkeys.cons(x: Cf.PKey, r: W.Dec<List<&2, Cf.PKey>>) -> W.Dec<List<&2, Cf
     case W.Bad{}:
       W.Bad{}
 
-# n more keys after the one cur answers
 def get_pkeys.go(n: Nat, cur: W.Dec<Cf.PKey>) -> W.Dec<List<&2, Cf.PKey>>:
   match n:
     case 0n:
@@ -378,7 +333,6 @@ def get_pkeys.start(r: W.Dec<Nat>) -> W.Dec<List<&2, Cf.PKey>>:
     case W.Bad{}:
       W.Bad{}
 
-# a named entry: its name, then its fields
 def get_named.fs(n: Nat, r: W.Dec<List<&2, Cf.Entry>>) -> W.Dec<Cf.Named>:
   match r:
     case W.Got{fs, s}:
@@ -403,7 +357,6 @@ def get_nameds.cons(x: Cf.Named, r: W.Dec<List<&2, Cf.Named>>) -> W.Dec<List<&2,
     case W.Bad{}:
       W.Bad{}
 
-# n more named entries after the one cur answers
 def get_nameds.go(n: Nat, cur: W.Dec<Cf.Named>) -> W.Dec<List<&2, Cf.Named>>:
   match n:
     case 0n:
@@ -430,7 +383,6 @@ def get_nameds.start(r: W.Dec<Nat>) -> W.Dec<List<&2, Cf.Named>>:
     case W.Bad{}:
       W.Bad{}
 
-# the bodies of the requests
 def get_rmw.e(r: Cf.Read, d: W.Dec<Cf.Edit>) -> W.Dec<Ask>:
   match d:
     case W.Got{e, s}:
@@ -532,9 +484,6 @@ def get_ask(r: W.Dec<Nat>) -> W.Dec<Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# Replies
-# -------
-
 def put_entry(e: Cf.Entry, rest: String) -> String:
   match e:
     case Cf.Entry{k, v}:
@@ -547,7 +496,6 @@ def put_entries.items(d: List<&2, Cf.Entry>, rest: String) -> String:
     case e <> t:
       put_entry(e, put_entries.items(t, rest))
 
-# a list of entries: its count, then each entry
 def put_entries(+d: List<&2, Cf.Entry>, rest: String) -> String:
   W.put_nat(List.length(&2, Cf.Entry, d), put_entries.items(d, rest))
 
@@ -592,7 +540,6 @@ def put_limits(+ls: List<&2, Cf.Lim>) -> String:
 def put_merged(+ms: List<&2, Maybe<&2, List<&2, Cf.Entry>>>) -> String:
   W.put_nat(List.length(&2, Maybe<&2, List<&2, Cf.Entry>>, ms), put_founds.items(ms, ""))
 
-# the reply to a request: the model's decision
 def answer(a: Ask) -> String:
   match a:
     case AskRmw{r, e}:
@@ -606,7 +553,6 @@ def answer(a: Ask) -> String:
     case AskMerge{g, p, qs}:
       put_merged(Cf.finds(Cf.merge(g, p), qs))
 
-# the error form of every input that is not exactly one request
 def refused() -> String:
   W.err("config: malformed request")
 

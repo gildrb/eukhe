@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW job_wait_open_exact
-# The open reads one Nat with the wire's decoder: a Nat decoded is its
-# spelling (wire_nat_exact) and fits (wire_nat_decoded_fits); input left
-# after it, or no Nat, opens the refused state, whose reply is the error
-# form, against the premise.
-
 import Base
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M

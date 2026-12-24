@@ -1,14 +1,7 @@
-# eukhe: lemmas about the text helpers of bend/staging.bend (`same`,
-# `has_name`, `unsuffix`) and their specs (laws/base.bend, section staging
-# and listing), shared by proof/staging/ and proof/listing/
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/base.bend as LawsBase
 import ../wire/wire_bool_exact.bend as PWireBoolExact
-
-# Logic
-# -----
 
 def stg.BD(b: Bool, t: Type, f: Type) -> Type:
   match b:
@@ -17,7 +10,6 @@ def stg.BD(b: Bool, t: Type, f: Type) -> Type:
     case False{}:
       f
 
-# True is not False
 def stg.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
   %e : stg.BD(_, Unit, A)
   Unit{}
@@ -60,16 +52,12 @@ def stg.and_true(a: Bool) -> {Bool.and(a, True{}) == a : Bool}:
     case False{}:
       {==}
 
-# a Bool and its value
 def stg.which(b: Bool) -> (&v: Bool -> {b == v : Bool}):
   match b:
     case True{}:
       (True{}, {==})
     case False{}:
       (False{}, {==})
-
-# Chars
-# -----
 
 def stg.bool_cmp_refl(b: Bool) -> {Bool.cmp(b, b) == EQ{} : Cmp}:
   match b:
@@ -88,7 +76,6 @@ def stg.word_cmp_refl(n: Nat, w: Word(n)) -> {Word.cmp(n, w, w) == EQ{} : Cmp}:
           %Equal.sym(Cmp, Word.cmp(p, t, t), EQ{}, stg.word_cmp_refl(p, t)) : {Word.cmp.fin(b, b, _) == EQ{} : Cmp}
           stg.bool_cmp_refl(b)
 
-# a char is the char it is
 def stg.char_refl(c: Char) -> {Char.is_eq(c, c) == True{} : Bool}:
   match c:
     case Chr{x}:
@@ -97,14 +84,10 @@ def stg.char_refl(c: Char) -> {Char.is_eq(c, c) == True{} : Bool}:
           %Equal.sym(Cmp, Word.cmp(32n, w, w), EQ{}, stg.word_cmp_refl(32n, w)) : {Cmp.is_eq(_) == True{} : Bool}
           {==}
 
-# Char.is_eq is equality
 def stg.char_sound(+c: Char, +d: Char, e: {Char.is_eq(c, d) == True{} : Bool}) -> {c == d : Char}:
   match c d:
     case Chr{+x} Chr{+y}:
       Equal.cong(U32, Char, u => Chr{u}, x, y, PWireBoolExact.wr_eq_sound(x, y, e))
-
-# Texts: the code is its spec
-# ---------------------------
 
 def stg.same(a: String, b: String) -> {Sg.same(a, b) == LawsBase.text_same(a, b) : Bool}:
   match a b:
@@ -161,10 +144,6 @@ def stg.unsuffix(+p: String, +s: String) -> {Sg.unsuffix(p, s) == LawsBase.text_
       %stg.cons(c, Sg.unsuffix(p, t)) : {Sg.unsuffix.here(Sg.same(SCon{c, t}, p), Sg.unsuffix.cons(c, Sg.unsuffix(p, t))) == LawsBase.text_found(Sg.same(SCon{c, t}, p), _) : Maybe<&2, String>}
       stg.here(Sg.same(SCon{c, t}, p), Sg.unsuffix.cons(c, Sg.unsuffix(p, t)))
 
-# Texts: what the specs say
-# -------------------------
-
-# text_same is equality
 def stg.same_eq(+a: String, +b: String, +e: {LawsBase.text_same(a, b) == True{} : Bool}) -> {a == b : String}:
   match a b:
     case SNil{} SNil{}:
@@ -180,7 +159,6 @@ def stg.same_eq(+a: String, +b: String, +e: {LawsBase.text_same(a, b) == True{} 
       %eu : {SCon{x, u} == SCon{x, _} : String}
       {==}
 
-# a text is the same as itself
 def stg.same_refl(a: String) -> {LawsBase.text_same(a, a) == True{} : Bool}:
   match a:
     case SNil{}:
@@ -189,7 +167,6 @@ def stg.same_refl(a: String) -> {LawsBase.text_same(a, a) == True{} : Bool}:
       %Equal.sym(Bool, Char.is_eq(x, x), True{}, stg.char_refl(x)) : {Bool.and(_, LawsBase.text_same(u, u)) == True{} : Bool}
       stg.same_refl(u)
 
-# texts of other lengths are not the same
 def stg.same_len(a: String, b: String, e: {Nat.is_eq(String.length(a), String.length(b)) == False{} : Bool}) -> {LawsBase.text_same(a, b) == False{} : Bool}:
   match a b:
     case SNil{} SNil{}:
@@ -210,7 +187,6 @@ def stg.add_succ_r(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : N
       %stg.add_succ_r(p, b) : {1n+Nat.add(p, 1n+b) == 1n+_ : Nat}
       {==}
 
-# n + k + 1 is not n
 def stg.ne_grow(+k: Nat, n: Nat) -> {Nat.is_eq(1n+Nat.add(k, n), n) == False{} : Bool}:
   match n:
     case 0n:
@@ -227,7 +203,6 @@ def stg.len_app(a: String, +b: String) -> {String.length(String.append(a, b)) ==
       %stg.len_app(u, b) : {1n+String.length(String.append(u, b)) == 1n+_ : Nat}
       {==}
 
-# p ends with itself: nothing is before it
 def stg.unsuffix_self(+p: String) -> {LawsBase.text_unsuffix(p, p) == Some{SNil{}} : Maybe<&2, String>}:
   match p:
     case SNil{}:
@@ -236,7 +211,6 @@ def stg.unsuffix_self(+p: String) -> {LawsBase.text_unsuffix(p, p) == Some{SNil{
       %Equal.sym(Bool, LawsBase.text_same(SCon{c, t}, SCon{c, t}), True{}, stg.same_refl(SCon{c, t})) : {LawsBase.text_found(_, LawsBase.text_cons(c, LawsBase.text_unsuffix(SCon{c, t}, t))) == Some{SNil{}} : Maybe<&2, String>}
       {==}
 
-# s, then p, ends with p, and s is before it
 def stg.unsuffix_app(+s: String, +p: String) -> {LawsBase.text_unsuffix(p, String.append(s, p)) == Some{s} : Maybe<&2, String>}:
   match s:
     case SNil{}:

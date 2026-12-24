@@ -12,7 +12,6 @@ use crate::store::EditStore;
 use crate::url::{Located, Url};
 use crate::write::{self, LockedWriter, Unwitnessed, Witness, WriteError, WriteOutcome};
 
-/// Reads, writes, and edits of one session.
 #[derive(Clone)]
 pub struct Documents {
   store: EditStore,
@@ -21,8 +20,6 @@ pub struct Documents {
 }
 
 impl Documents {
-  /// `lock_dir` is shared by every session of one eukhe home; `home`
-  /// expands `~` and shortens display paths.
   #[must_use]
   pub fn new(lock_dir: PathBuf, home: Option<PathBuf>) -> Self {
     Self {
@@ -32,9 +29,6 @@ impl Documents {
     }
   }
 
-  /// [`Documents::new`] with the seen lines kept in `journal`: an edit
-  /// anchors to the lines an earlier process of the session saw of the
-  /// text the file still holds ([`EditStore::restore`]).
   #[must_use]
   pub fn journaled(
     lock_dir: PathBuf,
@@ -53,34 +47,18 @@ impl Documents {
     &self.store
   }
 
-  /// Record `lines` of the version tagged `tag` of `absolute` as seen:
-  /// the rows of a read or grep result that reached the model, after its
-  /// output was bounded. Only seen lines are edit anchors.
   pub fn mark_seen(&self, absolute: &Path, tag: &str, lines: &[u32]) {
     self
       .store
       .record_seen_lines(&eukhe_types::path_policy::real_path(absolute), tag, lines);
   }
 
-  /// Read `path` (with an optional `:selector`) relative to `cwd`.
-  ///
   /// # Errors
-  ///
-  /// See [`ReadError`].
   pub fn read(&self, cwd: &Path, path: &str, gate: &dyn AccessGate) -> Result<ReadView, ReadError> {
     read::read(&self.store, cwd, self.home.as_deref(), path, gate)
   }
 
-  /// Read the file-backed internal URL `url` (`repo://`, `skill://`;
-  /// its path may carry a `:selector`): `locate` turns the names the
-  /// path reaches under its scheme's root into the file or directory to
-  /// read and that root. Display paths stay relative to `cwd`.
-  ///
   /// # Errors
-  ///
-  /// [`ReadError::Url`] when the path goes above its root, as written or
-  /// through a symlink, [`ReadError::NotFound`] when `locate` finds
-  /// nothing; else see [`ReadError`].
   pub fn read_under(
     &self,
     cwd: &Path,
@@ -91,14 +69,7 @@ impl Documents {
     read::read_under(&self.store, cwd, self.home.as_deref(), url, locate, gate)
   }
 
-  /// Create `path` relative to `cwd`, or overwrite it when its bytes on
-  /// disk are a version this session saw (a read, a grep, or its own
-  /// write or edit). `witness` records the change before it can land.
-  ///
   /// # Errors
-  ///
-  /// [`WriteError::Unseen`] when the file holds bytes this session never
-  /// saw (nothing is written); otherwise see [`WriteError`].
   pub fn write(
     &self,
     cwd: &Path,
@@ -121,16 +92,7 @@ impl Documents {
     )
   }
 
-  /// Replace `path` (relative to `cwd`) with `content` only if its bytes
-  /// on disk are still `expected`, under its path lock: the
-  /// compare-and-swap write for callers that computed `content` from a
-  /// read of their own (LSP renames and code actions). The file keeps its
-  /// BOM, line endings, and mode, and the store records the new text.
-  ///
   /// # Errors
-  ///
-  /// [`WriteError::Changed`] when the file is missing or its bytes differ
-  /// from `expected` (nothing is written); otherwise see [`WriteError`].
   pub fn replace_if(
     &self,
     cwd: &Path,
@@ -153,17 +115,7 @@ impl Documents {
     )
   }
 
-  /// Apply a hashline payload (`[path#TAG]` sections) relative to `cwd`.
-  /// The seen-line guard is on: an anchor on a line no read or grep
-  /// showed is rejected with that line revealed, so a straight retry
-  /// works. The writes of one call are all checked against the bytes the
-  /// edit was applied to, under their path locks, and recorded by
-  /// `witness`, before any is written.
-  ///
   /// # Errors
-  ///
-  /// The model-facing parse, anchor, stale-tag, seen-line, no-op loop, or
-  /// write error; see [`apply_hashline`].
   pub fn edit(
     &self,
     cwd: &Path,
@@ -185,11 +137,7 @@ impl Documents {
     apply_hashline(input, &options, &self.store, &writer)
   }
 
-  /// Search under `cwd`; shown lines become editable anchors.
-  ///
   /// # Errors
-  ///
-  /// See [`GrepError`].
   pub fn grep(
     &self,
     cwd: &Path,
@@ -199,11 +147,7 @@ impl Documents {
     crate::grep::grep(&self.store, cwd, request, gate)
   }
 
-  /// Match paths under `cwd`, newest first.
-  ///
   /// # Errors
-  ///
-  /// See [`GlobError`].
   pub fn glob(
     &self,
     cwd: &Path,
@@ -256,8 +200,6 @@ mod tests {
     );
   }
 
-  /// The rows a read showed, marked seen as the documents tools do once
-  /// the output reached the model.
   fn show(docs: &Documents, view: &ReadView) {
     if let crate::read::ReadContent::File(file) = &view.content {
       let lines: Vec<u32> = file.rows.iter().map(|row| row.line).collect();
@@ -265,8 +207,6 @@ mod tests {
     }
   }
 
-  /// The seen-line guard is on: an anchor outside the rows a read showed
-  /// is refused with the line revealed, and the same edit then applies.
   #[test]
   fn an_edit_outside_the_shown_rows_is_refused_then_applies() {
     let dir = tempfile::tempdir().unwrap();
@@ -296,8 +236,6 @@ mod tests {
     );
   }
 
-  /// After an edit lands, the lines the model saw before it (and the
-  /// lines it wrote) stay seen under the new tag; the others do not.
   #[test]
   fn seen_lines_carry_across_a_landed_edit() {
     let dir = tempfile::tempdir().unwrap();
@@ -379,9 +317,6 @@ mod tests {
     );
   }
 
-  /// The write tool replaces a file only from a version this session saw:
-  /// a file it never read, or one another program changed after its read,
-  /// is refused; after a read, or for a new file, the write lands.
   #[test]
   fn write_replaces_only_a_version_this_session_saw() {
     let dir = tempfile::tempdir().unwrap();
@@ -427,14 +362,11 @@ mod tests {
         "mine 2\n".to_owned()
       )
     );
-    // Each refusal names the one-step fix: read this path, then retry.
     for refusal in [never_read, changed_after_read] {
       assert!(refusal.contains(r#"read("a.txt")"#), "{refusal}");
     }
   }
 
-  /// Sessions editing one file at once never lose an update: a write
-  /// whose staged bytes went stale is refused, and the retry recovers.
   #[test]
   fn concurrent_sessions_keep_every_edit() {
     let dir = tempfile::tempdir().unwrap();

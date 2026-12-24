@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW restart_window_outside
-# The one age, g ms older, is tested against the window; the premise says
-# it reached it, so only the new failure stays.
-
 import Base
 import ../../bend/supervise.bend as Su
 import ../../laws/supervise.bend as Supervise

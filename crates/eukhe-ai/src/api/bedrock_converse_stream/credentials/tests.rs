@@ -14,7 +14,6 @@ use super::{default_provider, default_region, CallerClientConfig, CredentialEnv,
 use crate::api::bedrock_converse_stream::client_config::{AwsCredentials, BedrockRequestHandler};
 use crate::utils::diagnostics::{error_name, ErrorObject, Thrown};
 
-/// One canned HTTP response.
 #[derive(Clone)]
 struct MockResponse {
   status: u16,
@@ -30,7 +29,6 @@ fn reply(status: u16, body: &str) -> MockResponse {
   }
 }
 
-/// One request the mock server received.
 #[derive(Debug, Clone)]
 struct RecordedRequest {
   method: String,
@@ -39,8 +37,6 @@ struct RecordedRequest {
   body: String,
 }
 
-/// A local HTTP/1.1 server answering requests with `responses` in order
-/// (the last one repeats).
 struct MockServer {
   base_url: String,
   requests: Arc<Mutex<Vec<RecordedRequest>>>,
@@ -137,8 +133,6 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<RecordedRequ
   })
 }
 
-/// An isolated environment: variables, a temp home with `.aws` files, and
-/// fresh process state.
 struct TestEnv {
   vars: HashMap<String, String>,
   home: tempfile::TempDir,
@@ -153,7 +147,6 @@ impl TestEnv {
       "HOME".to_owned(),
       home.path().to_string_lossy().into_owned(),
     );
-    // No test may reach the real metadata service.
     vars.insert("AWS_EC2_METADATA_DISABLED".to_owned(), "true".to_owned());
     Self {
       vars,
@@ -243,7 +236,6 @@ fn keys(access: &str, secret: &str, token: Option<&str>) -> AwsCredentials {
   }
 }
 
-/// `(name, message)` of a thrown error.
 fn described(error: &Thrown) -> (String, String) {
   (error_name(error.as_ref()), error.to_string())
 }
@@ -291,7 +283,6 @@ fn parse_ini_handles_comments_sub_sections_and_prefixes() {
       ("2", IniSection::from_pairs(&[("z", "1")])),
     ])
   );
-  // Same result as the SDK's loadSharedConfigFiles for this file.
   assert_eq!(
     get_config_data(&parsed),
     IniFile::from_sections(vec![
@@ -359,7 +350,6 @@ fn merge_config_files_prefers_credentials_values() {
 
 #[test]
 fn js_dates_parse_and_format_like_v8() {
-  // Exact JS time values (integral milliseconds) compare bit-for-bit.
   let time = |text: &str| js_date_parse(text).to_bits();
   assert_eq!(
     time("2030-01-01T00:00:00Z"),
@@ -776,7 +766,6 @@ async fn sso_profiles_exchange_the_cached_token() {
   let mut env = TestEnv::new();
   env.set("AWS_ENDPOINT_URL_SSO", &sso.base_url);
   env.config("[profile sso]\nsso_start_url = https://x.awsapps.com/start\nsso_region = eu-west-1\nsso_account_id = 1234\nsso_role_name = Role Name\n");
-  // sha1("https://x.awsapps.com/start")
   let cache_name = hex::encode(<sha1::Sha1 as sha2::Digest>::digest(
     b"https://x.awsapps.com/start",
   ));
@@ -869,7 +858,6 @@ async fn sso_session_tokens_refresh_through_oidc() {
   );
 }
 
-/// A P-256 SEC1 key (with its public point), as `aws login` caches it.
 const DPOP_KEY: &str = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBpNafBRH4IQ3YnTklf8pnFmgv5CTMRBtUohp7ET6qSaoAoGCCqGSM49\nAwEHoUQDQgAESlOJYP2KIyw+KRnpYZH7NFAxX8tiSJpSc4NDzp1yIlp/BiVJW7Nx\nUGXaYc5qDBDViW0mRu678QM2L0xSRV8owA==\n-----END EC PRIVATE KEY-----\n";
 
 #[tokio::test]

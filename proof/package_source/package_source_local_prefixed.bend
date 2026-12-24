@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW package_source_local_prefixed
-#
-# PROOF: trimmed, the value is the prefix then the rest of x
-# (LA.psb.trim_pre: the prefix starts and ends with a char that is not
-# White_Space), so it starts with the prefix.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga

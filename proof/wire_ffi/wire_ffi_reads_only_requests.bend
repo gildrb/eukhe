@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW wire_ffi_reads_only_requests
-#
-# PROOF: each field the entry reads is exactly its spelling, then its rest
-# (the wire's exactness laws), and the numbers and lengths read fit
-# (decoded_fits; a decoded list: LA.wrb.nats_fit); the stages carry the
-# input spelled up to their field (`pre`), so an answer that is no error
-# comes from a request read whole, nothing left, and is its spelling
-# written again (LA.wrb.spell).
-
 import Base
 import ../../bend/ffi_wire.bend as FWi
 import ../../bend/wire.bend as Wr
@@ -27,15 +18,12 @@ import ./base.bend as LA
 def ro.G(s: String, ans: String) -> Type:
   Sigma<&1, &1, WireFfi.wr.Req, q => {(s, (WireFfi.wr_fits(q), ans)) == (WireFfi.wr_spell(q, ""), (True{}, WireFfi.wr_spell(q, ""))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def ro.top(+s: String, +q: WireFfi.wr.Req, +ans: String, e: {s == WireFfi.wr_spell(q, "") : String}, f: {WireFfi.wr_fits(q) == True{} : Bool}, ea: {ans == WireFfi.wr_spell(q, "") : String}) -> {(s, (WireFfi.wr_fits(q), ans)) == (WireFfi.wr_spell(q, ""), (True{}, WireFfi.wr_spell(q, ""))) : String & (Bool & String)}:
   %Equal.sym(String, s, WireFfi.wr_spell(q, ""), e) : {(_, (WireFfi.wr_fits(q), ans)) == (WireFfi.wr_spell(q, ""), (True{}, WireFfi.wr_spell(q, ""))) : String & (Bool & String)}
   %Equal.sym(Bool, WireFfi.wr_fits(q), True{}, f) : {(WireFfi.wr_spell(q, ""), (_, ans)) == (WireFfi.wr_spell(q, ""), (True{}, WireFfi.wr_spell(q, ""))) : String & (Bool & String)}
   %Equal.sym(String, ans, WireFfi.wr_spell(q, ""), ea) : {(WireFfi.wr_spell(q, ""), (True{}, _)) == (WireFfi.wr_spell(q, ""), (True{}, WireFfi.wr_spell(q, ""))) : String & (Bool & String)}
   {==}
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def ro.fin(r: String, +s: String, +n: Nat, +x: U32, +b: Bool, +a: String, +xs: List<&2, Nat>, pre: {s == Wr.put_nat(n, Wr.put_u32(x, Wr.put_bool(b, Wr.put_str(a, LawsBase.wire_spell_nats(xs, r))))) : String}, f: {WireFfi.wr_fits(WireFfi.wr.Req{n, x, b, a, xs}) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FWi.at.end(Wr.Got{xs, r}, n, x, b, a)) == False{} : Bool}) -> ro.G(s, FWi.at.end(Wr.Got{xs, r}, n, x, b, a)):
   match r:
     case SNil{}:

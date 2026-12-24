@@ -7,38 +7,29 @@ use tokio::io::AsyncWriteExt;
 use crate::catalog::{files_state, CatalogModel, InstallState, ModelFile, RepoKind};
 use crate::paths::TinyHome;
 
-/// The production download host.
 pub const HUGGING_FACE: &str = "https://huggingface.co";
 
-/// The longest wait for the next bytes of a response.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Download progress, reported per file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
-  /// `received` of `total` bytes of `file` are written.
   Receiving {
     file: &'static str,
     received: u64,
     total: u64,
   },
-  /// `file` matched its pinned size and sha256.
   Verified {
     file: &'static str,
     sha256: &'static str,
   },
 }
 
-/// What a download did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Downloaded {
-  /// Fetched, verified and installed.
   Installed,
-  /// Every file was already present with its pinned size; nothing fetched.
   AlreadyInstalled,
 }
 
-/// Why a download failed. Nothing is installed after any of them.
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
   #[error("cannot build the HTTP client: {0}")]
@@ -71,13 +62,7 @@ pub enum DownloadError {
   },
 }
 
-/// Fetches every file of `model` from `base_url` (production:
-/// [`HUGGING_FACE`]), verifies each against its pin, and installs the set
-/// atomically under [`TinyHome::model_dir`]. An installed model is skipped.
-///
 /// # Errors
-/// A transfer, HTTP status, size, checksum or file-system failure; nothing
-/// is installed then and an earlier install dir stays as it was.
 #[tracing::instrument(skip_all, fields(model = model.id, base_url))]
 pub async fn download(
   home: &TinyHome,
@@ -88,7 +73,6 @@ pub async fn download(
   download_files(home, model.id, model.files, base_url, progress).await
 }
 
-/// [`download`] of the model `id` made of `files`.
 #[tracing::instrument(skip_all, fields(model = id, base_url))]
 pub(crate) async fn download_files(
   home: &TinyHome,
@@ -105,7 +89,6 @@ pub(crate) async fn download_files(
   create_dir_all(&home.models).await?;
   let pid = std::process::id();
   let staging = home.models.join(format!(".staging-{id}-{pid}"));
-  // A staging dir of this pid can only be the leftover of a crashed run.
   remove_dir_all_if_present(&staging).await?;
   create_dir_all(&staging).await?;
   let fetched = fetch_all(&staging, files, base_url.trim_end_matches('/'), progress).await;
@@ -116,8 +99,6 @@ pub(crate) async fn download_files(
   match installed {
     Ok(outcome) => Ok(outcome),
     Err(error) => {
-      // The download's own error is the one to report; the warning
-      // names the staging dir left behind.
       if let Err(cleanup) = remove_dir_all_if_present(&staging).await {
         tracing::warn!(
           "cannot remove the staging dir {}: {cleanup}",
@@ -129,7 +110,6 @@ pub(crate) async fn download_files(
   }
 }
 
-/// The Hugging Face URL of `file` under `base_url` (no trailing `/`).
 fn file_url(base_url: &str, file: &ModelFile) -> String {
   let prefix = match file.repo_kind {
     RepoKind::Model => "",
@@ -141,8 +121,6 @@ fn file_url(base_url: &str, file: &ModelFile) -> String {
   )
 }
 
-/// The directories `files` need under `staging`, `staging` first, each once
-/// in the order the files reach it.
 fn staging_dirs(staging: &Path, files: &[ModelFile]) -> Vec<PathBuf> {
   let mut dirs = vec![staging.to_path_buf()];
   for file in files {
@@ -156,8 +134,6 @@ fn staging_dirs(staging: &Path, files: &[ModelFile]) -> Vec<PathBuf> {
   dirs
 }
 
-/// Fetches and verifies every file into `staging`, fsyncing files and the
-/// directories that hold them.
 async fn fetch_all(
   staging: &Path,
   files: &[ModelFile],
@@ -187,7 +163,6 @@ async fn fetch_all(
   Ok(())
 }
 
-/// `received` bytes of `file` against its pinned size.
 fn check_size(file: &ModelFile, received: u64) -> Result<(), DownloadError> {
   if received == file.size {
     Ok(())
@@ -200,7 +175,6 @@ fn check_size(file: &ModelFile, received: u64) -> Result<(), DownloadError> {
   }
 }
 
-/// The sha256 (lowercase hex) of `file`'s bytes against its pin.
 fn check_digest(file: &ModelFile, actual: String) -> Result<(), DownloadError> {
   if actual == file.sha256 {
     Ok(())
@@ -213,8 +187,6 @@ fn check_digest(file: &ModelFile, actual: String) -> Result<(), DownloadError> {
   }
 }
 
-/// Streams one file to `target`, hashing as it writes; rejects a size or
-/// sha256 other than the pin.
 #[tracing::instrument(skip_all, fields(file = file.path))]
 async fn fetch(
   client: &reqwest::Client,
@@ -265,10 +237,6 @@ async fn fetch(
   out.sync_all().await.map_err(io)
 }
 
-/// Renames the verified `staging` dir to the model's install dir. An
-/// existing install dir is moved aside first and removed once the new one
-/// is in place; one that became complete meanwhile (a concurrent download)
-/// is kept and `staging` is dropped.
 async fn install(
   home: &TinyHome,
   id: &str,
@@ -338,7 +306,6 @@ async fn remove_dir_all_if_present(path: &Path) -> Result<(), DownloadError> {
   }
 }
 
-/// Makes the entries of `dir` durable.
 async fn sync_dir(dir: &Path) -> Result<(), DownloadError> {
   let io = |source| DownloadError::Io {
     path: dir.to_path_buf(),

@@ -34,7 +34,6 @@ async fn releases_its_registry_subscription_and_closes_the_session_when_open_fai
     )
     .erase()
   };
-  // Leave a running task behind so open has a reconciliation commit to fail.
   let first = open_tasks(
     Arc::clone(&storage) as Arc<dyn Storage>,
     std::slice::from_ref(&stuck),

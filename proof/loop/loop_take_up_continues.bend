@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW loop_take_up_continues
-#
-# PROOF: the restart of a loop in its turn computes to the same state, so
-# each settle after it is the settle of the turn itself, the loop's own
-# (lb.turn_mine). With no condition, no count and no deadline, a turn that
-# ran computes to the next turn; a failed one does too once
-# Lp.tired(1 + f) is replaced by False, from f < 2 (lb.errored_fresh).
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

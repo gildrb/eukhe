@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW cron_fires_once
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron
 import ./base/cron.bend as LACron
 import ./base/logic.bend as LALogic
-
-# What the invariant gives
-# ------------------------
 
 def pc.once_once(s: Cr.Sched, ss: List<&2, Nat>, +nx: Maybe<&2, Nat>, o: LALogic.pc.OnceG(s, ss, nx)) -> Cr.OnceOnce(s, ss):
   match s:
@@ -48,13 +43,8 @@ def pc.fires_of(s: Cr.S, inv: LALogic.pc.Inv(s)) -> Cr.FiresAll(Cr.S.recs(s)):
     case Cr.S{b, rs, rd, +dead, +c, n, a}:
       pc.all_fires(c, dead, rs, inv)
 
-# The laws
-# --------
-
 def pc.cron_fires_once(+evs: List<&2, Cr.Ev>) -> Cr.FiresAll(Cr.S.recs(Cr.run(evs))):
   pc.fires_of(Cr.run(evs), LACron.pc.inv_run(evs))
-
-# Cron
 
 def Cron.cron_fires_once(evs):
   pc.cron_fires_once(evs)

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cow_same_means_equal
-#
-# PROOF: by cases on both contents: two absent ones are equal; an absent
-# and a present one are never the same; two ids the same are equal ids
-# (LA.px.eq_true).
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

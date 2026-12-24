@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW task_life_cascade_request
-#
-# PROOF: case on the owner, its outcome and its mark: where the premises
-# hold, the owner has intent and passes a request (it computes); the
-# reached row i takes merge(k, request) (tlc.hit), which is a request
-# for every k (tlc.req_merge). Every other case contradicts a premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

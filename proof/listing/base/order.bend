@@ -1,23 +1,8 @@
-# eukhe: lemmas of area listing: the order of the rows
-#
-# A row is before another by three compares, read in turn: the times
-# (newer first), the ids (char codes, item by item), the places. Each
-# compare is a Cmp (lo.lcmp on Nat lists, Nat.cmp on places); lo.F reads
-# the three. The code's Ls.before and the spec's sp_before are both lo.F
-# (lo.before_code, lo.before_spec), and lo.F is a strict order: never both
-# ways (lo.F_asym), one way when the places differ (lo.F_total), and
-# transitive (lo.F_trans) because each compare is: EQ only on equal
-# items (lo.leq, lo.neq), LT transitive (lo.llt, lo.nlt), flipped when
-# read the other way (lo.lflip, lo.nflip).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/staging.bend as Sg
 import ../../../bend/listing.bend as Ls
 import ../../../laws/listing.bend as Listing
-
-# Cmp
-# ---
 
 def lo.flip(c: Cmp) -> Cmp:
   match c:
@@ -79,9 +64,6 @@ def lo.eq_gt(-G: Type, e: {EQ{} == GT{} : Cmp}) -> G:
   %e : lo.WhenGt(_, G)
   Unit{}
 
-# Nat.cmp
-# -------
-
 def lo.nrefl(x: Nat) -> {Nat.cmp(x, x) == EQ{} : Cmp}:
   match x:
     case 0n:
@@ -126,9 +108,6 @@ def lo.nlt(x: Nat, y: Nat, z: Nat, e1: {Nat.cmp(x, y) == LT{} : Cmp}, e2: {Nat.c
     case 1n+p 1n+q 1n+r:
       lo.nlt(p, q, r, e1, e2)
 
-# Nat lists
-# ---------
-
 def lo.pick(c: Cmp, r: Cmp) -> Cmp:
   match c:
     case LT{}:
@@ -138,7 +117,6 @@ def lo.pick(c: Cmp, r: Cmp) -> Cmp:
     case GT{}:
       GT{}
 
-# two Nat lists, item by item, a prefix first
 def lo.lcmp(a: List<&2, Nat>, b: List<&2, Nat>) -> Cmp:
   match a b:
     case Nil{} Nil{}:
@@ -192,7 +170,6 @@ def lo.leq.at(c: Cmp, +x: Nat, +y: Nat, -u: List<&2, Nat>, -v: List<&2, Nat>, ec
     case GT{}:
       lo.gt_eq({Con{x, u} == Con{y, v} : List<&2, Nat>}, e)
 
-# lists that compare EQ are equal
 def lo.leq(a: List<&2, Nat>, b: List<&2, Nat>, e: {lo.lcmp(a, b) == EQ{} : Cmp}) -> {a == b : List<&2, Nat>}:
   match a b:
     case Nil{} Nil{}:
@@ -236,7 +213,6 @@ def lo.llt.at(c1: Cmp, c2: Cmp, +x: Nat, +y: Nat, +z: Nat, -u: List<&2, Nat>, -v
     case GT{} _:
       lo.gt_lt({lo.pick(Nat.cmp(x, z), lo.lcmp(u, w)) == LT{} : Cmp}, e1)
 
-# LT on lists is transitive
 def lo.llt(a: List<&2, Nat>, b: List<&2, Nat>, c: List<&2, Nat>, e1: {lo.lcmp(a, b) == LT{} : Cmp}, e2: {lo.lcmp(b, c) == LT{} : Cmp}) -> {lo.lcmp(a, c) == LT{} : Cmp}:
   match a b c:
     case Nil{} Nil{} _:
@@ -252,7 +228,6 @@ def lo.llt(a: List<&2, Nat>, b: List<&2, Nat>, c: List<&2, Nat>, e1: {lo.lcmp(a,
     case Con{+x, +u} Con{+y, +v} Con{+z, +w}:
       lo.llt.at(Nat.cmp(x, y), Nat.cmp(y, z), x, y, z, u, v, w, {==}, {==}, e1, e2, h1 => h2 => lo.llt(u, v, w, h1, h2))
 
-# The code's and the spec's list order are lcmp's LT, equality its EQ
 def lo.lex.at(c: Cmp, -u: List<&2, Nat>, -v: List<&2, Nat>, ih: {Ls.lex(u, v) == Cmp.is_lt(lo.lcmp(u, v)) : Bool}) -> {Bool.or(Cmp.is_lt(c), Bool.and(Cmp.is_eq(c), Ls.lex(u, v))) == Cmp.is_lt(lo.pick(c, lo.lcmp(u, v))) : Bool}:
   match c:
     case LT{}:
@@ -332,9 +307,6 @@ def lo.id(p: Ls.Pick) -> {Listing.sp_id(p) == Ls.Pick.id(p) : String}:
     case Ls.PLegacy{s}:
       {==}
 
-# The order of rows
-# -----------------
-
 def lo.F2(c2: Cmp, c3: Cmp) -> Bool:
   match c2:
     case LT{}:
@@ -344,8 +316,6 @@ def lo.F2(c2: Cmp, c3: Cmp) -> Bool:
     case GT{}:
       False{}
 
-# before, from the compares of the times (c1), the ids (c2), the places
-# (c3): a newer time first, then a smaller id, then a smaller place
 def lo.F(c1: Cmp, c2: Cmp, c3: Cmp) -> Bool:
   match c1:
     case LT{}:
@@ -386,7 +356,6 @@ def lo.bgo(c1: Cmp, +pa: Ls.Pick, +pb: Ls.Pick, +ia: Nat, +ib: Nat) -> {Ls.befor
     case GT{}:
       {==}
 
-# the code's order is lo.Fr
 def lo.before_code(a: Ls.Row, b: Ls.Row) -> {Ls.before(a, b) == lo.Fr(a, b) : Bool}:
   match a b:
     case Ls.Row{+ia, +pa, ta} Ls.Row{+ib, +pb, tb}:
@@ -433,16 +402,12 @@ def lo.kid_spec(p: Ls.Pick) -> {Listing.sp_codes(Listing.sp_id(p)) == lo.kid(p) 
     case Ls.PLegacy{s}:
       lo.codes(s)
 
-# the spec's order is lo.Fr
 def lo.before_spec(a: Ls.Row, b: Ls.Row) -> {Listing.sp_before(a, b) == lo.Fr(a, b) : Bool}:
   match a b:
     case Ls.Row{+ia, +pa, Sg.Time{+sa, +na}} Ls.Row{+ib, +pb, Sg.Time{+sb, +nb}}:
           %lo.kid_spec(pa) : {Listing.sp_before(Ls.Row{ia, pa, Sg.Time{sa, na}}, Ls.Row{ib, pb, Sg.Time{sb, nb}}) == lo.F(lo.lcmp([sa, na], [sb, nb]), lo.lcmp(_, lo.kid(pb)), Nat.cmp(ia, ib)) : Bool}
           %lo.kid_spec(pb) : {Listing.sp_before(Ls.Row{ia, pa, Sg.Time{sa, na}}, Ls.Row{ib, pb, Sg.Time{sb, nb}}) == lo.F(lo.lcmp([sa, na], [sb, nb]), lo.lcmp(Listing.sp_codes(Listing.sp_id(pa)), _), Nat.cmp(ia, ib)) : Bool}
           lo.sgen([sa, na], [sb, nb], Listing.sp_codes(Listing.sp_id(pa)), Listing.sp_codes(Listing.sp_id(pb)), ia, ib)
-
-# The order is strict
-# -------------------
 
 def lo.F2_asym(c2: Cmp, c3: Cmp) -> {Bool.and(lo.F2(c2, c3), lo.F2(lo.flip(c2), lo.flip(c3))) == False{} : Bool}:
   match c2:
@@ -492,14 +457,12 @@ def lo.F_total(c1: Cmp, c2: Cmp, c3: Cmp, n: {c3 == EQ{} : Cmp} -> Empty) -> {Bo
     case GT{}:
       {==}
 
-# b before a, read the other way: each compare flipped
 def lo.Fr_flip(+ia: Nat, +pa: Ls.Pick, +ta: Sg.Time, +ib: Nat, +pb: Ls.Pick, +tb: Sg.Time) -> {lo.F(lo.flip(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb))), lo.flip(lo.lcmp(lo.kid(pa), lo.kid(pb))), lo.flip(Nat.cmp(ia, ib))) == lo.Fr(Ls.Row{ib, pb, tb}, Ls.Row{ia, pa, ta}) : Bool}:
   %lo.lflip(Ls.tkey(ta), Ls.tkey(tb)) : {lo.F(lo.flip(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb))), lo.flip(lo.lcmp(lo.kid(pa), lo.kid(pb))), lo.flip(Nat.cmp(ia, ib))) == lo.F(_, lo.lcmp(lo.kid(pb), lo.kid(pa)), Nat.cmp(ib, ia)) : Bool}
   %lo.lflip(lo.kid(pa), lo.kid(pb)) : {lo.F(lo.flip(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb))), lo.flip(lo.lcmp(lo.kid(pa), lo.kid(pb))), lo.flip(Nat.cmp(ia, ib))) == lo.F(lo.flip(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb))), _, Nat.cmp(ib, ia)) : Bool}
   %lo.nflip(ia, ib) : {lo.F(lo.flip(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb))), lo.flip(lo.lcmp(lo.kid(pa), lo.kid(pb))), lo.flip(Nat.cmp(ia, ib))) == lo.F(lo.flip(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb))), lo.flip(lo.lcmp(lo.kid(pa), lo.kid(pb))), _) : Bool}
   {==}
 
-# never both ways
 def lo.Fr_asym(a: Ls.Row, b: Ls.Row) -> {Bool.and(lo.Fr(a, b), lo.Fr(b, a)) == False{} : Bool}:
   match a b:
     case Ls.Row{+ia, +pa, +ta} Ls.Row{+ib, +pb, +tb}:
@@ -514,21 +477,15 @@ def lo.at(r: Ls.Row) -> Nat:
 def lo.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
   Logic.absurd_true(G, Equal.sym(Bool, False{}, True{}, e))
 
-# places that are not equal do not compare EQ
 def lo.ne_cmp(+x: Nat, +y: Nat, n: {Nat.is_eq(x, y) == False{} : Bool}, e: {Nat.cmp(x, y) == EQ{} : Cmp}) -> Empty:
   Logic.absurd_true(Empty, Equal.trans(Bool, True{}, Cmp.is_eq(Nat.cmp(x, y)), False{}, Equal.sym(Bool, Cmp.is_eq(Nat.cmp(x, y)), True{}, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), Nat.cmp(x, y), EQ{}, e)), n))
 
-# one way, when the places differ
 def lo.Fr_total(a: Ls.Row, b: Ls.Row, n: {Nat.is_eq(lo.at(a), lo.at(b)) == False{} : Bool}) -> {Bool.or(lo.Fr(a, b), lo.Fr(b, a)) == True{} : Bool}:
   match a b:
     case Ls.Row{+ia, +pa, +ta} Ls.Row{+ib, +pb, +tb}:
       %lo.Fr_flip(ia, pa, ta, ib, pb, tb) : {Bool.or(lo.Fr(Ls.Row{ia, pa, ta}, Ls.Row{ib, pb, tb}), _) == True{} : Bool}
       lo.F_total(lo.lcmp(Ls.tkey(ta), Ls.tkey(tb)), lo.lcmp(lo.kid(pa), lo.kid(pb)), Nat.cmp(ia, ib), e => lo.ne_cmp(ia, ib, n, e))
 
-# The order is transitive
-# -----------------------
-
-# what the compares x (a with b) and y (b with c) say of z (a with c)
 def lo.Rel(x: Cmp, y: Cmp, z: Cmp) -> Type:
   match x:
     case LT{}:
@@ -672,7 +629,6 @@ def lo.F_trans(x1: Cmp, y1: Cmp, +x2: Cmp, +y2: Cmp, +x3: Cmp, +y3: Cmp, -z1: Cm
       %Equal.sym(Cmp, z1, GT{}, r1) : {lo.F(_, z2, z3) == True{} : Bool}
       {==}
 
-# before is transitive
 def lo.Fr_trans(a: Ls.Row, b: Ls.Row, c: Ls.Row, hab: {lo.Fr(a, b) == True{} : Bool}, hbc: {lo.Fr(b, c) == True{} : Bool}) -> {lo.Fr(a, c) == True{} : Bool}:
   match a b c:
     case Ls.Row{+ia, +pa, +ta} Ls.Row{+ib, +pb, +tb} Ls.Row{+ic, +pc, +tc}:

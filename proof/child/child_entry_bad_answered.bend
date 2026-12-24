@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_answered
-#
-# PROOF: the request tag, settings, clock, elapsed ms and poll tag 2
-# read back; the flag does not read, so the poll is Bad and the verdict
-# answers the poll error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

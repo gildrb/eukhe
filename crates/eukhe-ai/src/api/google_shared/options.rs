@@ -19,12 +19,10 @@ use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 
-/// TS `GoogleOptions.thinking` / `GoogleVertexOptions.thinking`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GoogleThinkingOptions {
   pub enabled: bool,
-  /// -1 for dynamic, 0 to disable.
   #[serde(default)]
   pub budget_tokens: Option<i64>,
   #[serde(default)]
@@ -32,7 +30,6 @@ pub(crate) struct GoogleThinkingOptions {
 }
 
 impl GoogleThinkingOptions {
-  /// Full options may supply both controls. A level wins over a budget.
   pub(super) fn config(&self, model: &Model) -> Result<JsonValue, Thrown> {
     if !self.enabled {
       return get_disabled_google_thinking_config(model);
@@ -48,20 +45,13 @@ impl GoogleThinkingOptions {
   }
 }
 
-/// TS `GoogleOptions` / `GoogleVertexOptions`: the shared stream options
-/// plus the API-specific keys of [`ProviderStreamOptions::extra`].
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GoogleRequestOptions {
   pub stream: StreamOptions,
-  /// `"auto" | "none" | "any"`.
   pub tool_choice: Option<String>,
-  /// eukhe addition (`allowedFunctionNames`): the functions a `"any"`
-  /// tool choice may call; one name forces that function.
   pub allowed_function_names: Option<Vec<String>>,
   pub thinking: Option<GoogleThinkingOptions>,
-  /// Vertex only.
   pub project: Option<String>,
-  /// Vertex only.
   pub location: Option<String>,
 }
 
@@ -74,12 +64,7 @@ fn extra_option<T: serde::de::DeserializeOwned>(
 }
 
 impl GoogleRequestOptions {
-  /// Read the API-specific keys (`toolChoice`, `allowedFunctionNames`,
-  /// `thinking`, `project`, `location`) from `extra`.
-  ///
   /// # Errors
-  ///
-  /// When a key holds a value of the wrong shape.
   pub(crate) fn from_provider_options(options: ProviderStreamOptions) -> Result<Self, Thrown> {
     let ProviderStreamOptions { stream, mut extra } = options;
     Ok(Self {
@@ -97,12 +82,7 @@ impl GoogleRequestOptions {
   }
 }
 
-/// The `streamSimple` body shared by both TS modules: base options plus
-/// `toolChoice`, and `thinking` disabled, level-based, or budget-based.
-///
 /// # Errors
-///
-/// An unsupported thinking-level mapping (a synchronous throw in TS).
 pub(crate) fn simple_request_options(
   model: &Model,
   context: &TranscriptContext,
@@ -116,8 +96,6 @@ pub(crate) fn simple_request_options(
     thinking_budgets,
     ..
   } = options;
-  // A forced call is Gemini's `ANY` mode; a named tool also narrows the
-  // allowed functions to it.
   let (tool_choice, allowed_function_names) = match tool_choice {
     None => (None, None),
     Some(ToolChoice::Auto) => (Some("auto"), None),
@@ -151,13 +129,10 @@ pub(crate) fn simple_request_options(
   })
 }
 
-/// `providerHeadersToRecord({ "User-Agent": getPiUserAgent(),
-/// ...model.headers, ...optionsHeaders })`.
 pub(crate) fn pi_headers(
   model: &Model,
   options_headers: Option<&ProviderHeaders>,
 ) -> Option<IndexMap<String, String>> {
-  // Object spread: a repeated key keeps its first position.
   let mut spread = ProviderHeaders::new();
   spread.insert(
     "User-Agent".to_owned(),
@@ -179,19 +154,7 @@ pub(crate) fn pi_headers(
   provider_headers_to_record(&[Some(&spread)])
 }
 
-/// The `thinkingBudget` of `level` (S10.3; model
-/// `bend/facts.bend` `gbudget`): the user's custom budget of the level,
-/// else the quirks rulebook's budget of the model (`thinking_budgets`),
-/// held inside the model's range (the rule's `minimal` to its `high`). A
-/// model that the rulebook gives no budgets takes the custom budget, else
-/// `-1` (dynamic: the server decides).
-///
 /// # Errors
-///
-/// A budget rule that is not ordered (`minimal <= low <= medium <= high`)
-/// has no range to hold a budget in (`laws/facts.bend`
-/// `facts_google_unordered_refused`; the rulebook compiler refuses such a
-/// rule, so a shipped or loaded rulebook never has one).
 pub fn google_thinking_budget(
   model: &Model,
   level: ResolvedGoogleThinkingLevel,
@@ -209,7 +172,6 @@ pub fn google_thinking_budget(
       writer.tag(level as u32);
     },
     |reader| {
-      // `tag_of` answers 0, 1 or 2.
       let tag = reader.tag_of(3, "a Google budget")?;
       Ok(if tag == 0 {
         GoogleBudget::Dynamic
@@ -236,11 +198,8 @@ pub fn google_thinking_budget(
   }
 }
 
-/// The reply of the compiled Google budget rule (model `Fx.GB`).
 enum GoogleBudget {
-  /// `-1`: the server decides.
   Dynamic,
   Tokens(u64),
-  /// The model's budget rule is not ordered.
   Unordered,
 }

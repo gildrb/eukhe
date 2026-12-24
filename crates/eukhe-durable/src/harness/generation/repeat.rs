@@ -4,12 +4,8 @@ use std::num::NonZeroU32;
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue, Message, ToolCall, UserContentBlock};
 
-/// The intent parameter of every tool schema: it
-/// says why, not what, so two calls that differ only in it are the same.
 const INTENT: &str = "i";
 
-/// The canonical JSON of a call's arguments: object keys sorted at every
-/// depth, the top-level intent `i` left out.
 pub(crate) fn canonical_arguments(arguments: &JsonObject) -> String {
   let mut out = String::new();
   write_object(
@@ -24,7 +20,6 @@ pub(crate) fn canonical_arguments(arguments: &JsonObject) -> String {
   out
 }
 
-/// `object` with only `keys`, in sorted order.
 fn write_object(object: &JsonObject, mut keys: Vec<&str>, out: &mut String) {
   keys.sort_unstable();
   out.push('{');
@@ -59,7 +54,6 @@ fn write_canonical(value: &JsonValue, out: &mut String) {
   }
 }
 
-/// The calls as a set: each call's name and canonical arguments, sorted.
 fn call_set<'a>(calls: impl Iterator<Item = &'a ToolCall>) -> Vec<(&'a str, String)> {
   let mut set: Vec<(&str, String)> = calls
     .map(|call| (call.name.as_str(), canonical_arguments(&call.arguments)))
@@ -68,18 +62,8 @@ fn call_set<'a>(calls: impl Iterator<Item = &'a ToolCall>) -> Vec<(&'a str, Stri
   set
 }
 
-/// One round at the end of a context: its calls as a set, and its results
-/// (content and error flag), in context order.
 type Round<'a> = (Vec<(&'a str, String)>, Vec<(&'a [UserContentBlock], bool)>);
 
-/// The rounds in a row that `calls` would make: 1 and the rounds at the
-/// end of `messages` with the same calls (names and canonical arguments,
-/// in any order) and the same results as the last round. A round is a
-/// reply with tool calls (whatever its stop reason) and the results after
-/// it. When the results change (a call polls a job that makes progress),
-/// a new row starts: it is no repeat. A user message (a steer, the user's
-/// next turn) ends the row: the user changed the context. System messages
-/// do not; a reply without tool calls does.
 pub(crate) fn rounds_in_a_row<M: Borrow<Message>>(
   messages: &[M],
   calls: &[ToolCall],
@@ -141,8 +125,6 @@ mod tests {
     }
   }
 
-  /// A reply with `calls` and stop reason `stop_reason`, then a result
-  /// with `result` for each call.
   fn round(stop_reason: StopReason, calls: &[ToolCall], result: &str) -> Vec<Message> {
     let mut round = vec![Message::Assistant(faux_assistant_message(
       calls
@@ -178,7 +160,6 @@ mod tests {
         json!({"i": "first look", "path": "a.rs", "range": {"to": 9, "from": 1}}),
         json!({"range": {"from": 1, "to": 9}, "path": "a.rs", "i": "look again"}),
         json!({"range": {"from": 1, "to": 9}, "path": "a.rs"}),
-        // Only the top-level intent is left out.
         json!({"path": "a.rs", "range": {"i": 1}}),
       ]
       .map(|arguments| canonical_arguments(&object(arguments))),
@@ -198,7 +179,6 @@ mod tests {
     let other = [call("c2", json!({"path": "b.rs"}))];
     let same: Vec<Message> = [
       round(StopReason::ToolUse, &calls, "one"),
-      // A reply with stop reason `stop` and tool calls is a round.
       round(StopReason::Stop, &calls, "one"),
     ]
     .concat();

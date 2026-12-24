@@ -248,10 +248,6 @@ async fn lets_a_tool_that_owns_live_work_finish_its_call_at_the_hold_while_the_g
   harness.close(context()).await.unwrap();
 }
 
-/// TS returns details holding a function, which is not strict JSON. Rust
-/// `JsonValue` cannot hold one; a usage count beyond
-/// `Number.MAX_SAFE_INTEGER` is the closest value whose result commit throws
-/// the same way (as in the tool task tests).
 #[tokio::test]
 async fn holds_a_faulted_tools_slot_and_task_failed_until_the_work_it_owns_drained() {
   let script = Script::new();

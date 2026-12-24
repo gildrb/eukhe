@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_missing
-#
-# PROOF: after an on word the first option word's step comes first
-# (LAA.saa.opts); its flag and name are R7's (LAA.saa.flag), a budget flag
-# (smi.idx8); its value is R7's (smi.val: LAA.saa.after), none or empty,
-# so the step answers the missing-value error.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (rpe.req_rt), so the entry answers the model's answer, spelled by encoders that are the reply spellers (rpe.*).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../bend/ffi_refine_plan.bend as FRp

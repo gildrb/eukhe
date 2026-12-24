@@ -2,8 +2,6 @@ use std::io::Write;
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
-/// Where the trace lines go (resolved once from `EUKHE_COMPACTION_TRACE`,
-/// at the first trace line).
 enum Sink {
   Off,
   Stderr,
@@ -20,12 +18,8 @@ static SINK: LazyLock<Sink> = LazyLock::new(|| match std::env::var("EUKHE_COMPAC
     .map_or(Sink::Off, |file| Sink::File(Mutex::new(file))),
 });
 
-/// The elapsed clock, started by the first trace line of the process.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// One phase boundary. `phase` names the boundary (dotted
-/// `surface.stage[.what]`); `detail` carries phase-specific numbers
-/// (counts, byte sizes, entry ids).
 pub fn trace(phase: &str, detail: &serde_json::Value) {
   let sink = &*SINK;
   if matches!(sink, Sink::Off) {

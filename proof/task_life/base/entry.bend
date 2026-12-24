@@ -1,9 +1,3 @@
-# eukhe: lemmas of the entry proofs of area task_life: a spelled request
-# reads back with the rest untouched (tle.*: wire_nat_round_trip for the
-# handles, the Bool-list round trip of area log for the join's flags, a
-# round trip of the cascade's rows written here), and the reply encoders
-# are the spec spellers (tlr.*)
-
 import Base
 import ../../../bend/task_life.bend as Tl
 import ../../../bend/ffi_task_life.bend as FTl
@@ -14,9 +8,6 @@ import ../../../spec/durable/task_life_wire.bend as SpW
 import ../../base/wire.bend as LWire
 import ../../log/base.bend as LLog
 import ../../base/logic/bool.bend as LLogicBool
-
-# Round trips: the value, then the rest, reads back from its spelling
-# -------------------------------------------------------------------
 
 def tle.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -121,10 +112,6 @@ def tle.ev(e: Tl.Ev, +rest: String, h: {SpW.fit_ev(e) == True{} : Bool}) -> {Wr.
         case False{}:
           {==}
 
-# Rows
-# ----
-
-# the items of a list of rows, then rest
 def tle.items(rs: List<&2, Tl.Row>, rest: String) -> String:
   match rs:
     case Nil{}:
@@ -144,7 +131,6 @@ def tle.put_rows(+rs: List<&2, Tl.Row>, -rest: String) -> {Wr.put_list(~Tl.Row, 
   %Equal.sym(Nat & String, Wr.put_list.go(~Tl.Row, ~SpW.w_row, rs, rest), (List.length(&2, Tl.Row, rs), tle.items(rs, rest)), tle.put_go(rs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Tl.Row, rs), tle.items(rs, rest)) : String}
   {==}
 
-# a spelled row reads back
 def tle.row(r: Tl.Row, rest: String) -> {FTl.get_row(SpW.w_row(r, rest)) == Wr.Got{r, rest} : Wr.Dec<Tl.Row>}:
   match r:
     case Tl.Row{l, b, m}:
@@ -186,7 +172,6 @@ def tle.row(r: Tl.Row, rest: String) -> {FTl.get_row(SpW.w_row(r, rest)) == Wr.G
                 case Tl.Request{}:
                   {==}
 
-# the item loop reads back x, then t
 def tle.go_rt(+t: List<&2, Tl.Row>, +x: Tl.Row, +rest: String) -> {Wr.get_list.go(~Tl.Row, ~FTl.get_row, List.length(&2, Tl.Row, t), FTl.get_row(SpW.w_row(x, tle.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Tl.Row>>}:
   match t:
     case Nil{}:
@@ -198,7 +183,6 @@ def tle.go_rt(+t: List<&2, Tl.Row>, +x: Tl.Row, +rest: String) -> {Wr.get_list.g
       %Equal.sym(Wr.Dec<List<&2, Tl.Row>>, Wr.get_list.go(~Tl.Row, ~FTl.get_row, List.length(&2, Tl.Row, u), FTl.get_row(r2)), Wr.Got{y <> u, rest}, tle.go_rt(u, y, rest)) : {Wr.get_list.cons(Tl.Row, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Tl.Row>>}
       {==}
 
-# a list of rows whose count fits reads back
 def tle.rows(rs: List<&2, Tl.Row>, +rest: String, h: {LawsBase.wire_fits(List.length(&2, Tl.Row, rs)) == True{} : Bool}) -> {Wr.Got{rs, rest} == Wr.get_list(~Tl.Row, ~FTl.get_row, Wr.put_list(~Tl.Row, ~SpW.w_row, rs, rest)) : Wr.Dec<List<&2, Tl.Row>>}:
   match rs:
     case Nil{}:
@@ -208,10 +192,6 @@ def tle.rows(rs: List<&2, Tl.Row>, +rest: String, h: {LawsBase.wire_fits(List.le
       %tle.nat(1n+List.length(&2, Tl.Row, t), tle.items(x <> t, rest), h) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~Tl.Row, ~FTl.get_row, _) : Wr.Dec<List<&2, Tl.Row>>}
       Equal.sym(Wr.Dec<List<&2, Tl.Row>>, Wr.get_list.go(~Tl.Row, ~FTl.get_row, List.length(&2, Tl.Row, t), FTl.get_row(SpW.w_row(x, tle.items(t, rest)))), Wr.Got{x <> t, rest}, tle.go_rt(t, x, rest))
 
-# Requests
-# --------
-
-# a spelled request that fits reads back, and the rest is untouched
 def tle.req(q: FTl.Req, +rest: String, h: {SpW.fit_req(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FTl.get_req(Wr.get_nat(SpW.w_req(q, rest))) : Wr.Dec<FTl.Req>}:
   match q:
     case FTl.QStep{+x, +e}:
@@ -245,9 +225,6 @@ def tle.req(q: FTl.Req, +rest: String, h: {SpW.fit_req(q) == True{} : Bool}) -> 
       %tle.mark(m, l) : {Wr.Got{FTl.QCascade{x, m, rs}, rest} == FTl.get_req.cascade_m(x, _) : Wr.Dec<FTl.Req>}
       %tle.rows(rs, rest, hr) : {Wr.Got{FTl.QCascade{x, m, rs}, rest} == FTl.get_req.cascade_r(x, m, _) : Wr.Dec<FTl.Req>}
       {==}
-
-# Replies: the encoders are the spec spellers
-# ------------------------------------------
 
 def tlr.st(x: Tl.St, rest: String) -> {FTl.put_st(x, rest) == SpW.w_st(x, rest) : String}:
   match x:
@@ -344,7 +321,6 @@ def tlr.marks_go(ms: List<&2, Tl.Mark>, +rest: String) -> {Wr.put_list.go(~Tl.Ma
       %tlr.marks_go(t, rest) : {Wr.put_list.step(~Tl.Mark, ~FTl.put_mark, m, Wr.put_list.go(~Tl.Mark, ~FTl.put_mark, t, rest)) == Wr.put_list.step(~Tl.Mark, ~SpW.w_mark, m, _) : Nat & String}
       tlr.mstep(m, Wr.put_list.go(~Tl.Mark, ~FTl.put_mark, t, rest))
 
-# the reply of a request is the spec's spelling of the rules' decision
 def tlr.answer(q: FTl.Req) -> {FTl.answer(q) == SpW.w_reply(q) : String}:
   match q:
     case FTl.QStep{x, e}:

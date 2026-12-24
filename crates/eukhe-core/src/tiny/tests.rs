@@ -154,13 +154,8 @@ fn a_pick_never_leaves_the_chain() {
   let unset = settings("", FallbackChain::Unset);
   assert_eq!(
     (
-      // A remote that is not the session's model is never available;
-      // an id outside the catalog never is either.
       resolve_with(Role::Judge, &other_remote, SESSION, |_| true),
-      // Speech takes no provider model: the session model is not in
-      // its chain.
       resolve_with(Role::Speech, &unset, SESSION, |_| false),
-      // No session model: nothing remote at all.
       resolve_with(Role::Tiny, &unset, "", |_| false),
     ),
     (Pick::Unavailable, Pick::Unavailable, Pick::Unavailable)
@@ -218,8 +213,6 @@ fn a_replaced_executable_still_spawns_its_tiny_worker() {
   const CHILD: &str = "EUKHE_TINY_REPLACED_EXE_CHILD";
   const NAME: &str = "tiny::tests::a_replaced_executable_still_spawns_its_tiny_worker";
   if std::env::var_os(CHILD).is_some() {
-    // A FUSE filesystem can refuse reopening a deleted, still-mapped
-    // executable with ESTALE; the spawn behavior cannot be observed there.
     const ESTALE: i32 = 116;
     std::fs::remove_file(std::env::current_exe().unwrap()).unwrap();
     let worker = worker_exe().unwrap();
@@ -239,7 +232,6 @@ fn a_replaced_executable_still_spawns_its_tiny_worker() {
     return;
   }
   let own = std::env::current_exe().unwrap();
-  // Next to the harness: a tmpfs /tmp may be mounted noexec.
   let dir = tempfile::Builder::new()
     .prefix("replaced-exe")
     .tempdir_in(own.parent().unwrap())

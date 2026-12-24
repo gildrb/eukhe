@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tokens_find_first
-# Induction on the entries before t's: each has another tone, so the
-# code's tone test (Tone.eq, equal to tone_same by cases: tff.eq) misses
-# it; at t's entry the test hits (tff.here, by cases).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tokens.bend as Tk

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW autonomous_entry_reads_only_requests
-#
-# PROOF: each decoder stage of bend/ffi_autonomous.bend answers Got{x,
-# rest} only for an input that spells x before rest (auo.*: a predicate
-# per stage, carried with wire_bool_exact, wire_nat_exact and the tags
-# each stage accepts); a step is answered only for a request read whole,
-# with nothing left (auo.top).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/autonomous.bend as Au
@@ -20,9 +12,6 @@ import ../../spec/agents/work_left.bend as SpL
 import ../base/staging.bend as LStg
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
-
-# The answer, the label, the checks, the budget, the reading
-# ---------------------------------------------
 
 def auo.AT(s: String, x: Wr.Dec<Au.Answer>) -> Type:
   match x:
@@ -161,9 +150,6 @@ def auo.reading(+s: String, x: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == x : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# The request
-# -----------
-
 def auo.RP(s: String, x: Wr.Dec<Au.Facts>) -> Type:
   match x:
     case Wr.Got{f, rr}:
@@ -210,14 +196,12 @@ def auo.after_on(+s: String, x: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == x : Wr.Dec<
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled
 def auo.req(+s: String) -> auo.RP(s, FAu.get_facts(s)):
   auo.after_on(s, Wr.get_bool(s), {==})
 
 def auo.T(s: String) -> Type:
   Sigma<&1, &1, Au.Facts, f => {s == SpA.w_req(f, "") : String}>
 
-# a step answered: a request read whole, nothing left
 def auo.top(-s: String, x: Wr.Dec<Au.Facts>, rp: auo.RP(s, x), ok: {LawsBase.wire_opens_err(FAu.ffi.got(x)) == False{} : Bool}) -> auo.T(s):
   match x:
     case Wr.Got{+f, rest}:

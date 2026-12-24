@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW catalog_union_ffi_rejects_malformed
-
 import Base
 import ../../bend/ffi_catalog_union.bend as FCu
 import ../../bend/wire.bend as Wr

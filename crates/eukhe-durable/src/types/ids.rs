@@ -5,22 +5,13 @@ use std::marker::PhantomData;
 use eukhe_chord::json::JsonValue;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A typed number identifying one durable record kind (TS `Id<Kind>`).
-///
-/// Implemented by every ID newtype; [`crate::ids::id_from_number`] and
-/// [`crate::ids::mint`] use it to brand a raw allocation.
 pub trait DurableId:
   Copy + Eq + Ord + Hash + fmt::Debug + fmt::Display + Send + Sync + 'static
 {
-  /// The record kind of the brand: `"conversation"`, `"entry"`, `"task"`,
-  /// `"submission"`, or `"document"`.
   const KIND: &'static str;
 
-  /// Apply the brand to a raw number at a trusted allocation or decoding
-  /// boundary.
   fn from_number(value: u64) -> Self;
 
-  /// The raw number.
   fn get(self) -> u64;
 }
 
@@ -32,13 +23,11 @@ macro_rules! durable_id {
         pub struct $name(u64);
 
         impl $name {
-            /// Apply the brand to a raw number (TS `idFromNumber`).
             #[must_use]
             pub const fn from_number(value: u64) -> Self {
                 Self(value)
             }
 
-            /// The raw number.
             #[must_use]
             pub const fn get(self) -> u64 {
                 self.0
@@ -63,7 +52,6 @@ macro_rules! durable_id {
             }
         }
 
-        /// Prints the bare number, as JS string interpolation does.
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 fmt::Display::fmt(&self.0, f)
@@ -72,42 +60,17 @@ macro_rules! durable_id {
     };
 }
 
-durable_id!(
-  /// Identity of one conversation (TS `ConversationId`).
-  ConversationId,
-  "conversation"
-);
-durable_id!(
-  /// Identity of one transcript entry (TS `EntryId`). Entry IDs are
-  /// Session-global and ordered.
-  EntryId,
-  "entry"
-);
-durable_id!(
-  /// Identity of one admitted submission (TS `SubmissionId`).
-  SubmissionId,
-  "submission"
-);
-durable_id!(
-  /// Identity of one document incarnation (TS `DocumentId`); never reused.
-  DocumentId,
-  "document"
-);
+durable_id!(ConversationId, "conversation");
+durable_id!(EntryId, "entry");
+durable_id!(SubmissionId, "submission");
+durable_id!(DocumentId, "document");
 
-/// Identity of one durable task, carrying its result type `R` (TS
-/// `TaskId<Result>`). `TaskId` without a parameter is the erased ID whose
-/// result is untyped JSON, the TS `TaskId<unknown>`.
-///
-/// A typed ID widens with [`TaskId::erase`]; an erased ID cannot be narrowed
-/// again, except by branding a raw number with [`TaskId::from_number`] at a
-/// trusted typed source.
 pub struct TaskId<R = JsonValue> {
   value: u64,
   result: PhantomData<fn() -> R>,
 }
 
 impl<R> TaskId<R> {
-  /// Apply the brand to a raw number (TS `idFromNumber`).
   #[must_use]
   pub const fn from_number(value: u64) -> Self {
     Self {
@@ -116,13 +79,11 @@ impl<R> TaskId<R> {
     }
   }
 
-  /// The raw number.
   #[must_use]
   pub const fn get(self) -> u64 {
     self.value
   }
 
-  /// The same ID with its result type erased (TS widening `TaskId<R>` to `TaskId`).
   #[must_use]
   pub const fn erase(self) -> TaskId {
     TaskId::from_number(self.value)
@@ -169,7 +130,6 @@ impl<R> fmt::Debug for TaskId<R> {
   }
 }
 
-/// Prints the bare number, as JS string interpolation does.
 impl<R> fmt::Display for TaskId<R> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     fmt::Display::fmt(&self.value, f)
@@ -200,21 +160,16 @@ impl<R: 'static> DurableId for TaskId<R> {
   }
 }
 
-/// Strictly increasing sequence assigned to one atomic storage commit; gaps
-/// are permitted (TS `Seq`). A distinct type, so an entity ID cannot be used
-/// as a document commit point.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Seq(u64);
 
 impl Seq {
-  /// Apply the sequence brand at a trusted storage boundary (TS `seqFromNumber`).
   #[must_use]
   pub const fn from_number(value: u64) -> Self {
     Self(value)
   }
 
-  /// The raw number.
   #[must_use]
   pub const fn get(self) -> u64 {
     self.0
@@ -227,12 +182,10 @@ impl fmt::Debug for Seq {
   }
 }
 
-/// Prints the bare number, as JS string interpolation does.
 impl fmt::Display for Seq {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     fmt::Display::fmt(&self.0, f)
   }
 }
 
-/// The root conversation always uses this reserved ID.
 pub const ROOT_CONVERSATION_ID: ConversationId = ConversationId::from_number(1);

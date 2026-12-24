@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW worker_ffi_unknown_req
-#
-# PROOF of LAW worker_ffi_unknown_req: the tag 2 + n reads as itself or as
-# Bad (ws_nat_read); both ways the request is Bad (wu_req), so malformed.
-
 import Base
 import ../../bend/ffi_worker.bend as FWk
 import ../../bend/wire.bend as Wr

@@ -1,7 +1,3 @@
-//! Pure steps of a session's local crown: units refined by a split's
-//! paths, scopes as masks over the units, bounds derived from the requested
-//! structure, the default hold, and the budget dimension the tree's amounts count.
-
 use std::path::Path;
 
 use eukhe_bend::rules::agent_tree::{Bounds, Crown, CrownEvent, Event, Lim, Node, Scope};
@@ -10,12 +6,8 @@ use eukhe_types::pi_ai::Usage;
 
 use crate::child_workspace::unit_of;
 
-/// What a child's deadline keeps before its parent's, per level, under a
-/// deadline (for the parent to integrate).
 pub(crate) const MARGIN_MS: u64 = 120_000;
 
-/// A path as the tree stores it: relative, `/`-separated, no trailing
-/// separator; `""` (or `.`) is the whole workspace.
 #[must_use]
 pub(crate) fn unit_path(path: &str) -> String {
   let trimmed = path.trim().trim_start_matches("./").trim_end_matches('/');
@@ -26,10 +18,6 @@ pub(crate) fn unit_path(path: &str) -> String {
   }
 }
 
-/// `crown` and `units` with `path` a unit: a path already a unit changes
-/// nothing; a new unit goes last, and in every scope of the crown it is
-/// owned exactly where the unit enclosing it is (a path no unit encloses
-/// is owned nowhere).
 #[must_use]
 pub(crate) fn refine(mut crown: Crown, mut units: Vec<String>, path: &str) -> (Crown, Vec<String>) {
   if units.iter().any(|unit| unit == path) {
@@ -65,7 +53,6 @@ fn refine_node(node: &mut Node, before: usize, column: &impl Fn(&Scope) -> bool)
   }
 }
 
-/// The scope `paths` name over `units`: each unit inside one of them.
 #[must_use]
 pub(crate) fn mask(units: &[String], paths: &[String]) -> Scope {
   units
@@ -78,7 +65,6 @@ pub(crate) fn mask(units: &[String], paths: &[String]) -> Scope {
     .collect()
 }
 
-/// What `scope` owns that neither `left` nor `right` does.
 #[must_use]
 pub(crate) fn rest(scope: &[bool], left: &[bool], right: &[bool]) -> Scope {
   scope
@@ -88,7 +74,6 @@ pub(crate) fn rest(scope: &[bool], left: &[bool], right: &[bool]) -> Scope {
     .collect()
 }
 
-/// The paths of the units `scope` owns.
 #[must_use]
 pub(crate) fn paths(units: &[String], scope: &[bool]) -> Vec<String> {
   units
@@ -99,8 +84,6 @@ pub(crate) fn paths(units: &[String], scope: &[bool]) -> Vec<String> {
     .collect()
 }
 
-/// Bounds covering exactly the current crown and the structure `event`
-/// requests. These are mathematical inputs to the core, not delegation quotas.
 #[must_use]
 pub(crate) fn bounds(crown: &Crown, event: &CrownEvent) -> Bounds {
   fn shape(node: &Node) -> (u64, u64) {
@@ -136,8 +119,6 @@ pub(crate) fn bounds(crown: &Crown, event: &CrownEvent) -> Bounds {
   }
 }
 
-/// The default hold of a split: two worst-case requests or a tenth of
-/// the room, whichever is more; nothing under an unlimited room.
 #[must_use]
 pub(crate) fn hold(room: Lim, worst_request: u64) -> u64 {
   match room {
@@ -146,8 +127,6 @@ pub(crate) fn hold(room: Lim, worst_request: u64) -> u64 {
   }
 }
 
-/// Tree amounts and proportional shares use the same dimensions, in
-/// priority order. Time is bounded separately by the deadline.
 const TREE_DIMENSIONS: [BudgetDimension; 4] = [
   BudgetDimension::Cost,
   BudgetDimension::Tokens,
@@ -155,9 +134,6 @@ const TREE_DIMENSIONS: [BudgetDimension; 4] = [
   BudgetDimension::ToolCalls,
 ];
 
-/// The budget dimension the tree's amounts count: the first one the
-/// budget limits of cost, tokens, requests and tool calls; `None` when it
-/// limits none of them (the tree is unlimited).
 #[must_use]
 pub(crate) fn dimension(limits: &BudgetLimits) -> Option<BudgetDimension> {
   TREE_DIMENSIONS
@@ -165,8 +141,6 @@ pub(crate) fn dimension(limits: &BudgetLimits) -> Option<BudgetDimension> {
     .find(|dimension| limits.get(*dimension).is_some())
 }
 
-/// What `usage` spent in `dimension` (a usage counts no requests or tool
-/// calls: those count zero).
 #[must_use]
 #[expect(
   clippy::cast_possible_truncation,
@@ -181,9 +155,6 @@ pub(crate) fn spent(usage: &Usage, dimension: BudgetDimension) -> u64 {
   }
 }
 
-/// The limits carved for a child the core gave `amount` in `dimension`:
-/// every other limited dimension but time in the same share of what is
-/// free, and time up to the child's deadline (`time_left_ms`).
 #[must_use]
 pub(crate) fn child_limits(
   report: &BudgetReport,

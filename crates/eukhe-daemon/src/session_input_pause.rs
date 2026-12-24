@@ -10,9 +10,6 @@ use crate::worker::durable_host::bridge::{inbox_previews, QueuedInput};
 use crate::worker::durable_host::suspended::WithdrawnInput;
 use crate::worker::{mutate_withdrawn, CommandResult, HostedSession, Worker};
 
-/// One held pause: the session it gates, the owning client identity, and
-/// the lease key (the supervisor embeds `[connectionId, ownerClientId,
-/// leaseKey]`, so a reacquire from the same connection deduplicates).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InputPauseEntry {
   active_session_id: String,
@@ -20,19 +17,14 @@ struct InputPauseEntry {
   lease_key: String,
 }
 
-/// The worker's pause table: pause id -> entry. Cheap to clone: the
-/// table is one allocation shared by the worker and its turn runner.
 #[derive(Default, Clone)]
 pub(crate) struct InputPauseTable {
   pauses: std::sync::Arc<Mutex<HashMap<String, InputPauseEntry>>>,
 }
 
-/// The release outcome (TS error strings surface through the arm).
 enum ReleaseOutcome {
   Released,
   Unknown,
-  /// A foreign owner or session (the TS arm answers the same ownership
-  /// error for both).
   OwnedByAnotherClient,
 }
 
@@ -41,7 +33,6 @@ impl InputPauseTable {
     Self::default()
   }
 
-  /// Whether any pause is held (the runner's admission gate).
   pub(crate) fn paused(&self) -> bool {
     !self
       .pauses
@@ -50,10 +41,6 @@ impl InputPauseTable {
       .is_empty()
   }
 
-  /// `acquire_session_input_pause`: dedupe on (owner, session, lease
-  /// key) - an identical lease answers its existing pause id (TS
-  /// `existing[0]`), otherwise a fresh id is minted and the admission
-  /// gate engages.
   fn acquire(&self, active_session_id: &str, owner_client_id: &str, lease_key: &str) -> String {
     let mut pauses = self
       .pauses
@@ -79,9 +66,6 @@ impl InputPauseTable {
     pause_id
   }
 
-  /// `release_session_input_pause`: `Unknown` answers the plain TS
-  /// success (an idempotent release), a foreign owner or session
-  /// answers the TS ownership error, `Released` lifts the gate.
   fn release(
     &self,
     pause_id: &str,
@@ -102,8 +86,6 @@ impl InputPauseTable {
     ReleaseOutcome::Released
   }
 
-  /// `detach` (and worker shutdown) drops every pause this owner holds
-  /// (TS `detach` releases the client's pauses before detaching).
   fn release_all_for_owner(&self, owner_client_id: &str) -> bool {
     let mut pauses = self
       .pauses
@@ -116,7 +98,6 @@ impl InputPauseTable {
 }
 
 impl HostedSession {
-  /// Withdraw only inputs the run has not already placed.
   pub(crate) async fn withdraw_inbox(
     &self,
     inbox: Vec<QueuedInput>,
@@ -137,8 +118,6 @@ impl HostedSession {
 }
 
 impl Worker {
-  /// `acquire_session_input_pause`: the pause id wire object `{ pauseId
-  /// }`, with the dedupe on the identical lease.
   pub(crate) async fn handle_acquire_session_input_pause(&self, payload: &Value) -> CommandResult {
     self.ready()?;
     let lease_key = payload
@@ -165,11 +144,6 @@ impl Worker {
     (active_session_id, owner_client_id)
   }
 
-  /// Move the main conversation's queued inputs into the pause-held list:
-  /// the pause gates input that was queued before it too (TS keeps the
-  /// queue behind the admission gate), and a durable steer left in the
-  /// inbox would otherwise enter the running turn at its next boundary.
-  /// An input a run already placed is no longer queued and stays put.
   async fn hold_queued_inputs(&self) -> SessionResult<()> {
     let Some(hosted) = self.session.get() else {
       return Ok(());
@@ -187,14 +161,9 @@ impl Worker {
       (state, ())
     })
     .await?;
-    // A release that raced the withdrawal found nothing held yet.
     self.admit_held_inputs().await
   }
 
-  /// `release_session_input_pause`: the TS outcome ladder - an unknown
-  /// pause id answers the plain success, a foreign owner answers the
-  /// ownership error, a correct release lifts the admission gate and
-  /// admits the held inputs before it answers.
   pub(crate) async fn handle_release_session_input_pause(&self, payload: &Value) -> CommandResult {
     self.ready()?;
     let pause_id = payload
@@ -206,7 +175,6 @@ impl Worker {
       .input_pauses
       .release(pause_id, owner_client_id, active_session_id)
     {
-      // The gate lifted: inputs held while paused admit now.
       ReleaseOutcome::Released => self.admit_held_inputs().await?,
       ReleaseOutcome::Unknown => {}
       ReleaseOutcome::OwnedByAnotherClient => {
@@ -218,10 +186,7 @@ impl Worker {
     Ok(None)
   }
 
-  /// `detach` (TS worker arm): every pause this client holds on the
-  /// detaching session goes with the detach.
   pub(crate) fn release_input_pauses_for_detach(&self, owner_client_id: &str) {
-    // Admit the durable held list in the background once no pause remains.
     if !self.input_pauses.release_all_for_owner(owner_client_id) || self.input_pauses.paused() {
       return;
     }
@@ -240,7 +205,6 @@ impl Worker {
     });
   }
 
-  /// Admit the held inputs now, once no pause remains.
   async fn admit_held_inputs(&self) -> SessionResult<()> {
     if self.input_pauses.paused() {
       return Ok(());
@@ -289,8 +253,6 @@ mod tests {
     worker
   }
 
-  /// Wire shape: acquire answers `{ pauseId }`, the same lease
-  /// deduplicates to the same id, a different lease mints a new one.
   #[tokio::test]
   async fn acquire_dedupes_on_the_lease_key() {
     let worker = created_worker().await;
@@ -333,9 +295,6 @@ mod tests {
     assert_ne!(other.data.unwrap()["pauseId"], pause_id);
   }
 
-  /// Wire shape: release answers the plain TS success for an unknown
-  /// id, the ownership error for a foreign client, and lifts the gate
-  /// for the owner.
   #[tokio::test]
   async fn release_answers_the_ts_outcome_ladder() {
     let worker = created_worker().await;
@@ -351,7 +310,6 @@ mod tests {
       .to_string();
     assert!(worker.input_pauses.paused());
 
-    // Unknown id: the plain TS success.
     let unknown = worker
       .dispatch(
         "release_session_input_pause",
@@ -361,7 +319,6 @@ mod tests {
     assert!(unknown.success);
     assert_eq!(unknown.data, None);
 
-    // Foreign owner: the TS ownership error.
     let foreign = worker
       .dispatch(
         "release_session_input_pause",
@@ -374,7 +331,6 @@ mod tests {
       Some(format!("Session input pause is owned by another client: {pause_id}").as_str())
     );
 
-    // Owner release lifts the gate.
     let released = worker
       .dispatch(
         "release_session_input_pause",
@@ -385,8 +341,6 @@ mod tests {
     assert!(!worker.input_pauses.paused());
   }
 
-  /// The admission gate: held pauses keep queued input queued, a release
-  /// admits it again.
   #[tokio::test]
   async fn the_gate_holds_queued_input_until_released() {
     let worker = created_worker().await;
@@ -399,7 +353,6 @@ mod tests {
     assert!(worker.input_pauses.paused());
     worker.release_input_pauses_for_detach("conn-1");
     assert!(!worker.input_pauses.paused());
-    // A foreign client's detach release does not lift the gate.
     worker
       .dispatch(
         "acquire_session_input_pause",

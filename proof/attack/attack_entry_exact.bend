@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW attack_entry_exact
-#
-# PROOF: the decoder answers Got{q, rest} only for an input that is the
-# spelling of q before rest, every number and count within the wire
-# (LX.axe.req, stage by stage); the entry answers a decision only for a
-# request read whole with nothing left (axe.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

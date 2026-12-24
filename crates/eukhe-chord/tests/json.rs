@@ -141,7 +141,6 @@ fn displays_like_json_stringify() {
 
 #[test]
 fn round_trips_js_number_formatting() {
-  // `JSON.stringify` of random finite doubles, extremes, and edge cases.
   let corpus = include_str!("fixtures/js_numbers.json");
   let value = parse(corpus);
   let expected: Vec<&str> = corpus.trim_matches(['[', ']']).split(',').collect();

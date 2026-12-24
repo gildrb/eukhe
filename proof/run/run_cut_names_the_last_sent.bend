@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW run_cut_names_the_last_sent
-#
-# PROOF: an invariant of the requests, by induction on the inputs (ct.run): every cut names the request sent last before it, and in the call phase the request sent last is the one the requests name (ct.Inv). Preparation that ends in a call sends that request; a noted reply cuts it; only a deferred reply stays in the call phase, with the requests unchanged.
-
 import Base
 import ../../bend/run/request.bend as RnRequest
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep
 import ../../laws/run/model.bend as Run
-
-# Equality
-# --------
 
 def ct.eq_refl(+n: Nat) -> {Nat.is_eq(n, n) == True{} : Bool}:
   match n:
@@ -22,12 +15,6 @@ def ct.same_refl(+ctx: Nat, +note: Nat) -> {Run.same_req(RnRequest.Req{ctx, note
   %Equal.sym(Bool, Nat.is_eq(ctx, ctx), True{}, ct.eq_refl(ctx)) : {Bool.and(_, Nat.is_eq(note, note)) == True{} : Bool}
   %Equal.sym(Bool, Nat.is_eq(note, note), True{}, ct.eq_refl(note)) : {Bool.and(True{}, _) == True{} : Bool}
   {==}
-
-# The invariant
-# -------------
-# Every cut of the log names the request sent before it, and while a
-# request is out (the call phase) the newest request sent is the one the
-# requests name (their context and note).
 
 def ct.Head(ph: RnState.Ph, t: RnRequest.Reqs) -> Type:
   match ph:
@@ -49,15 +36,10 @@ def ct.Head(ph: RnState.Ph, t: RnRequest.Reqs) -> Type:
 def ct.Inv(ph: RnState.Ph, t: RnRequest.Reqs) -> Type:
   {Run.cuts_name_sends(RnRequest.Reqs.log(t)) == True{} : Bool} & ct.Head(ph, t)
 
-# a cut of the request sent last keeps every cut named
 def ct.cut_ok(+q: RnRequest.Req, +log: List<&2, RnRequest.Sent>, hd: {Run.sent_last_is(q, log) == True{} : Bool}, cu: {Run.cuts_name_sends(log) == True{} : Bool}) -> {Run.cuts_name_sends(RnRequest.Cut{q} <> log) == True{} : Bool}:
   %Equal.sym(Bool, Run.sent_last_is(q, log), True{}, hd) : {Bool.and(_, Run.cuts_name_sends(log)) == True{} : Bool}
   cu
 
-# Each input
-# ----------
-
-# preparation that ends in a call sends the request the requests name
 def ct.prepared(pa: RnState.Ph, +ctx: Nat, n: Nat, +note: Nat, log: List<&2, RnRequest.Sent>, cu: {Run.cuts_name_sends(log) == True{} : Bool}) -> ct.Inv(pa, RnRequest.Reqs.prepared(pa, ctx, n, note, log)):
   match pa:
     case RnState.Call{}:
@@ -75,15 +57,10 @@ def ct.prepared(pa: RnState.Ph, +ctx: Nat, n: Nat, +note: Nat, log: List<&2, RnR
     case RnState.Failed{why}:
       (cu, Unit{})
 
-# a reply to the request out: a noted error cuts the request sent last;
-# only a deferred reply stays in the call phase, with the requests as
-# they were
-# the requests a reply leaves outside the call phase keep every cut named
 def ct.unit(-ctx: Nat, -k: Nat, -note: Nat, -log: List<&2, RnRequest.Sent>, i: ct.Inv(RnState.Call{}, RnRequest.Reqs{ctx, k, note, log})) -> {Run.cuts_name_sends(log) == True{} : Bool} & Unit:
   (cu, hd) = i
   (cu, Unit{})
 
-# a noted reply cuts the request sent last
 def ct.noted(+ctx: Nat, -k: Nat, +note: Nat, +log: List<&2, RnRequest.Sent>, i: ct.Inv(RnState.Call{}, RnRequest.Reqs{ctx, k, note, log})) -> {Run.cuts_name_sends(RnRequest.Cut{RnRequest.Req{ctx, note}} <> log) == True{} : Bool} & Unit:
   (cu, hd) = i
   (ct.cut_ok(RnRequest.Req{ctx, note}, log, hd, cu), Unit{})
@@ -125,7 +102,6 @@ def ct.call(+cfg: RnState.Cfg, reply: RnState.Reply, +r: Nat, c: Nat, a: Nat, n:
         case False{} c:
           ct.unit(ctx, k, note, log, i)
 
-# a compaction's end leaves the log as it was
 def ct.compact(+cfg: RnState.Cfg, over: Bool, got: RnState.Got, +r: Nat, +c: Nat, +a: Nat, +n: Nat, +p: Nat, +ctx: Nat, +k: Nat, +note: Nat, +log: List<&2, RnRequest.Sent>, cu: {Run.cuts_name_sends(log) == True{} : Bool}) -> ct.Inv(RnState.St.ph(RnStep.compact(cfg, over, got, r, c, a, n, p)), RnRequest.Reqs.compacted(got, ctx, k, note, log)):
   match over got:
     case True{} RnState.Built{}:
@@ -141,7 +117,6 @@ def ct.compact(+cfg: RnState.Cfg, over: Bool, got: RnState.Got, +r: Nat, +c: Nat
     case False{} RnState.Broke{}:
       (cu, Unit{})
 
-# a round's end leaves the log as it was
 def ct.tools(+cfg: RnState.Cfg, fin: RnState.Fin, r: Nat, +c: Nat, +a: Nat, +n: Nat, +p: Nat, +ctx: Nat, +k: Nat, +note: Nat, +log: List<&2, RnRequest.Sent>, cu: {Run.cuts_name_sends(log) == True{} : Bool}) -> ct.Inv(RnState.St.ph(RnStep.tools(cfg, fin, r, c, a, n, p)), RnRequest.Reqs.rounded(RnState.St.ph(RnStep.tools(cfg, fin, r, c, a, n, p)), ctx, k, note, log)):
   match fin:
     case RnState.Stops{}:
@@ -159,12 +134,10 @@ def ct.tools(+cfg: RnState.Cfg, fin: RnState.Fin, r: Nat, +c: Nat, +a: Nat, +n: 
         case 1n+s:
           (cu, Unit{})
 
-# the cuts of an invariant
 def ct.cuts(-ph: RnState.Ph, -t: RnRequest.Reqs, i: ct.Inv(ph, t)) -> {Run.cuts_name_sends(RnRequest.Reqs.log(t)) == True{} : Bool}:
   (cu, hd) = i
   cu
 
-# one input keeps the invariant
 def ct.step(+cfg: RnState.Cfg, s: RnState.St, e: RnState.Ev, t: RnRequest.Reqs, i: ct.Inv(RnState.St.ph(s), t)) -> ct.Inv(RnState.St.ph(RnStep.step(cfg, s, e)), RnRequest.Reqs.step(RnState.St.ph(s), e, RnState.St.ph(RnStep.step(cfg, s, e)), t)):
   match s:
     case RnState.St{ph, r, c, a, n, p}:
@@ -222,7 +195,6 @@ def ct.step(+cfg: RnState.Cfg, s: RnState.St, e: RnState.Ev, t: RnRequest.Reqs, 
             case RnRequest.Reqs{ctx, k, note, log}:
               i
 
-# by induction on the inputs
 def ct.run(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, +s: RnState.St, +t: RnRequest.Reqs, i: ct.Inv(RnState.St.ph(s), t)) -> {Run.cuts_name_sends(RnRequest.Reqs.log(RnRequest.reqs.go(evs, cfg, s, t))) == True{} : Bool}:
   match evs:
     case Nil{}:

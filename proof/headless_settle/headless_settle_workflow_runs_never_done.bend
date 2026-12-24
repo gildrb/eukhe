@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW headless_settle_workflow_runs_never_done
-#
-# PROOF: whatever comes before it, an unsettled workflow run makes the
-# run pending (hs.stays).
-
 import Base
 import ../../laws/headless_settle.bend as HeadlessSettle
 import ./base.bend as LAHeadlessSettle

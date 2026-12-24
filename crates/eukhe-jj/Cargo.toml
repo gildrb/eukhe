@@ -9,12 +9,7 @@ description = "jj-lib workspaces (worktrees) for one repository: a checkout per 
 [dependencies]
 anyhow.workspace = true
 futures.workspace = true
-# The Jujutsu library: shared-repo workspaces, snapshotting, tree merge and the
-# operation log. Apache-2.0. Its Git backend pulls `uluru` (MPL-2.0), allowed
-# in .config/deny.toml.
 jj-lib = "0.48.0"
-# The Git object hash kind `Workspace::init_internal_git` takes (`Sha1`). MIT OR
-# Apache-2.0, already in the graph through jj-lib.
 gix = { version = "0.90", default-features = false }
 tracing.workspace = true
 

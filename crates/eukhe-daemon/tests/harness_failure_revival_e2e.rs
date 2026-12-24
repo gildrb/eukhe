@@ -25,7 +25,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
       agent_dir,
     )
     .env_remove("EUKHE_CODING_AGENT_DIR")
-    // A supervisor killed at teardown must not leak its workers.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "15000",
@@ -81,7 +80,6 @@ impl Client {
     }
   }
 
-  /// Send `command` and return its response (events are skipped).
   fn request(&mut self, command: Value) -> Value {
     self.next_id += 1;
     let id = format!("r{}", self.next_id);
@@ -106,7 +104,6 @@ impl Client {
   }
 }
 
-/// The text of a wire message (string content or text parts).
 fn text(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -118,7 +115,6 @@ fn text(message: &Value) -> String {
   }
 }
 
-/// Make `dir`'s tree unwritable (or writable again).
 fn set_writable(dir: &Path, writable: bool) {
   let (dir_mode, file_mode) = if writable {
     (0o755, 0o644)
@@ -153,7 +149,6 @@ fn a_failed_harness_exits_the_worker_and_the_revival_drains_the_steer() {
   std::fs::create_dir_all(&sessions).expect("sessions dir");
   let socket = dir.path().join("daemon.sock");
   let script = dir.path().join("faux.json");
-  // A tool round, then a generation that holds the run open.
   std::fs::write(
         &script,
         json!({ "engine": "faux", "responses": [
@@ -212,14 +207,12 @@ fn a_failed_harness_exits_the_worker_and_the_revival_drains_the_steer() {
       .as_str()
       .expect("session storage"),
   );
-  // The revived worker reads the script anew: it answers at once.
   std::fs::write(
     &script,
     json!({ "engine": "faux", "responses": ["done"], "repeatLastResponse": true }).to_string(),
   )
   .expect("rewrite faux script");
 
-  // The disk refuses writes: the next commit fails the Harness.
   set_writable(&storage, false);
   let refused = client.request(json!({
       "type": "follow_up", "activeSessionId": session, "message": "refused",
@@ -236,7 +229,6 @@ fn a_failed_harness_exits_the_worker_and_the_revival_drains_the_steer() {
   set_writable(&storage, true);
   assert!(!process_alive(worker_pid), "the failed worker exited");
 
-  // The revival resumes the run, and the queued steer is answered.
   wait_until("the steer's answer after the revival", || {
     messages(&mut client).is_some_and(|messages| {
       messages

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW adw_step_malformed
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/above
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/bool.bend as LBool
@@ -7,9 +5,6 @@ import ../../../base/logic/bool.bend as LLogicBool
 import ../../../base/nat.bend as LNat
 import ../logic.bend as LALogic
 import ../nat.bend as LANat
-
-# Order
-# -----
 
 def pt.above_set_go(t: List<&2, Tr.Ent>, +e: Tr.Ent, c: Cmp, +l: Nat, al: {Tr.above(l, t) == True{} : Bool}, le: {Nat.is_lt(l, Tr.Ent.k(e)) == True{} : Bool}) -> {Tr.above(l, Tr.set.go(t, e, c)) == True{} : Bool}:
   match t:
@@ -41,9 +36,6 @@ def pt.above_unset_go(t: List<&2, Tr.Ent>, +x: Nat, hit: Bool, +l: Nat, al: {Tr.
           pt.above_unset_go(r, x, Tr.key.at(r, x), l, pt.above_tail(l, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st))
         case False{}:
           al
-
-# A delete
-# --------
 
 def pt.above_prune_go(t: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +l: Nat, al: {Tr.above(l, t) == True{} : Bool}, +st: {Tr.sorted(t) == True{} : Bool}) -> {Tr.above(l, Tr.prune.go(t, gone, hit)) == True{} : Bool}:
   match t:

@@ -11,17 +11,11 @@ use super::types::{
 use crate::session::{SessionError, SessionResult, Unsubscribe};
 use crate::tasks::AnyTask;
 
-/// What would change a fixed roster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RosterChange {
-  /// [`Registry::install`] of the extension with this name.
   Install(String),
-  /// [`Registry::uninstall`] of the extension with this name.
   Uninstall(String),
-  /// A conversation's `configure` of this `pi.agent` field (`tools`,
-  /// `modelTools` or `extensions`).
   Configure(&'static str),
-  /// A tool round's `add_tools` of these tools.
   AddTools(Vec<String>),
 }
 
@@ -36,8 +30,6 @@ impl fmt::Display for RosterChange {
   }
 }
 
-/// A change of a fixed roster, rejected. It reaches
-/// callers as [`SessionError::Other`]; downcast to read the change.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
   "The tool roster of this session is fixed: {change} would change it. \
@@ -53,9 +45,6 @@ impl From<RosterFixed> for SessionError {
   }
 }
 
-/// The tools of `extensions` the model may call, as declared, in install
-/// order; a later tool with a name replaces the earlier one in place, as
-/// agent resolution composes them.
 fn model_roster(extensions: &[Arc<Extension>]) -> Vec<Tool> {
   let mut roster: IndexMap<&str, Tool> = IndexMap::new();
   for tool in extensions
@@ -73,8 +62,6 @@ fn model_roster(extensions: &[Arc<Extension>]) -> Vec<Tool> {
   roster.into_values().collect()
 }
 
-/// Fails with [`RosterFixed`] when `roster` is fixed and `extensions` would
-/// offer the model other tools.
 fn keep_roster(
   roster: Option<&Arc<[Tool]>>,
   extensions: &[Arc<Extension>],
@@ -88,7 +75,6 @@ fn keep_roster(
   }
 }
 
-/// TS `/^[a-z][a-z0-9_-]*$/`.
 const SECTION_KEY_PATTERN: &str = "/^[a-z][a-z0-9_-]*$/";
 
 fn is_section_key(key: &str) -> bool {
@@ -102,26 +88,18 @@ fn is_section_key(key: &str) -> bool {
 struct RegistryState {
   extensions: Vec<Arc<Extension>>,
   by_name: HashMap<String, Arc<Extension>>,
-  /// Built-ins first, then extension tasks in install order.
   tasks: Vec<AnyTask>,
   task_index: HashMap<String, usize>,
   builtins: BuiltinTasks,
-  /// The model-facing tools [`Registry::fix_roster`] fixed; `None` while
-  /// the roster is open.
   roster: Option<Arc<[Tool]>>,
 }
 
-/// Immutable view of one published registry state (TS `RegistrySnapshot`).
-/// Clones share the state; snapshots stay as they were after later
-/// publications.
 #[derive(Clone)]
 pub struct RegistrySnapshot {
   state: Arc<RegistryState>,
 }
 
 impl RegistrySnapshot {
-  /// The state holding only the built-in tasks (TS `Map.set` per
-  /// built-in: a repeated name replaces the value in its first position).
   fn builtins_only(builtins: BuiltinTasks) -> RegistryState {
     let mut tasks: Vec<AnyTask> = Vec::new();
     let mut task_index = HashMap::new();
@@ -143,8 +121,6 @@ impl RegistrySnapshot {
     }
   }
 
-  /// Build and validate the state of `extensions`, with the roster
-  /// `roster`.
   fn new(
     extensions: Vec<Arc<Extension>>,
     builtins: BuiltinTasks,
@@ -175,27 +151,21 @@ impl RegistrySnapshot {
     })
   }
 
-  /// The model-facing tools [`Registry::fix_roster`] fixed, as declared;
-  /// `None` while the roster is open.
   #[must_use]
   pub fn roster(&self) -> Option<&[Tool]> {
     self.state.roster.as_deref()
   }
 
-  /// Installed extensions, in install order.
   #[must_use]
   pub fn installed(&self) -> &[Arc<Extension>] {
     &self.state.extensions
   }
 
-  /// The installed extension named `name`.
   #[must_use]
   pub fn extension(&self, name: &str) -> Option<&Arc<Extension>> {
     self.state.by_name.get(name)
   }
 
-  /// Every installed tool with its extension, in install order. Names may
-  /// repeat across extensions.
   #[must_use]
   pub fn tools(&self) -> Vec<InstalledTool> {
     self
@@ -211,7 +181,6 @@ impl RegistrySnapshot {
       .collect()
   }
 
-  /// Every installed section with its extension, in install order.
   #[must_use]
   pub fn sections(&self) -> Vec<InstalledSection> {
     self
@@ -227,13 +196,11 @@ impl RegistrySnapshot {
       .collect()
   }
 
-  /// Built-in and installed task definitions.
   #[must_use]
   pub fn tasks(&self) -> Vec<AnyTask> {
     self.state.tasks.clone()
   }
 
-  /// The task definition named `name`.
   #[must_use]
   pub fn task(&self, name: &str) -> Option<&AnyTask> {
     self
@@ -243,12 +210,10 @@ impl RegistrySnapshot {
       .map(|&index| &self.state.tasks[index])
   }
 
-  /// The built-in task definitions.
   pub(crate) fn builtins(&self) -> &BuiltinTasks {
     &self.state.builtins
   }
 
-  /// Whether both are the same published state.
   #[must_use]
   pub fn ptr_eq(a: &Self, b: &Self) -> bool {
     Arc::ptr_eq(&a.state, &b.state)
@@ -289,8 +254,6 @@ struct RegistryInner {
   next_listener: Mutex<u64>,
 }
 
-/// Application-owned registry of extensions (TS `Registry`). Clones share
-/// the registry.
 #[derive(Clone)]
 pub struct Registry {
   inner: Arc<RegistryInner>,
@@ -305,7 +268,6 @@ impl fmt::Debug for Registry {
   }
 }
 
-/// Create an application-owned registry holding only the built-in tasks.
 #[must_use]
 pub fn create_registry() -> Registry {
   let initial = RegistrySnapshot {
@@ -329,15 +291,7 @@ impl Registry {
       .unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Install `extension`, or replace the installed extension with its name
-  /// in place. Publishes at once.
-  ///
   /// # Errors
-  ///
-  /// The extension has two tools with one name, two sections with one key,
-  /// an invalid or reserved section key, or a task whose name is already
-  /// installed; the roster is fixed and the install would change it
-  /// ([`RosterFixed`]). Nothing is published then.
   pub fn install(&self, extension: Arc<Extension>) -> SessionResult<()> {
     validate_extension(&extension)?;
     let (next, builtins, roster) = {
@@ -359,13 +313,7 @@ impl Registry {
     self.publish(next, builtins, roster)
   }
 
-  /// Remove the installed extension with `extension.name`, whichever object
-  /// it is. A later install appends.
-  ///
   /// # Errors
-  ///
-  /// The roster is fixed and the extension offers the model a tool
-  /// ([`RosterFixed`]); nothing is published then.
   pub fn uninstall(&self, extension: &Extension) -> SessionResult<()> {
     let (next, builtins, roster) = {
       let current = self.current();
@@ -390,26 +338,17 @@ impl Registry {
     self.publish(next, builtins, roster)
   }
 
-  /// Fix the model-facing roster at the tools the installed extensions
-  /// offer the model. From then on every request
-  /// sends that roster: an install or uninstall that would change it fails
-  /// with [`RosterFixed`], and so do a conversation's `configure` of its
-  /// tools or extensions and a tool round's `add_tools`. A tool that comes
-  /// later goes behind the application's dynamic tool.
   pub fn fix_roster(&self) {
     let (installed, builtins) = {
       let current = self.current();
       (current.installed().to_vec(), current.builtins().clone())
     };
     let roster = model_roster(&installed).into();
-    // The same extensions cannot introduce a task name collision.
     if let Err(error) = self.publish(installed, builtins, Some(roster)) {
       unreachable!("fixing the roster cannot make the registry invalid: {error}");
     }
   }
 
-  /// Build and validate the next state, which fails on a task name
-  /// collision, then publish it synchronously.
   fn publish(
     &self,
     extensions: Vec<Arc<Extension>>,
@@ -470,8 +409,6 @@ impl RegistryReader for Registry {
   }
 }
 
-/// Unique tool names and section keys within one extension; valid,
-/// unreserved section keys.
 fn validate_extension(extension: &Extension) -> SessionResult<()> {
   let mut tools = HashSet::new();
   for tool in &extension.tools {
@@ -506,7 +443,6 @@ fn validate_extension(extension: &Extension) -> SessionResult<()> {
   Ok(())
 }
 
-/// TS `JSON.stringify(key)` of a string.
 fn json_string(key: &str) -> String {
   eukhe_chord::json::JsonValue::from(key).to_string()
 }

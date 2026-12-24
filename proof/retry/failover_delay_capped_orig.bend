@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW failover_delay_capped
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

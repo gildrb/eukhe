@@ -24,14 +24,6 @@ use super::{
 };
 use crate::timeouts;
 
-/// Resolve the child model with the daemon `allowedModels` allowlist
-/// enforced (the parent's cwd scopes the settings read), refusing a model
-/// outside the allowlist loudly with the typed error; `unpinned` picks
-/// what a request without `model` resolves (a subagent reads
-/// `subagentDefaultModel`, main's worker runs on main's model). The
-/// settings read (a synchronous file lock under `with_lock`) runs on the
-/// blocking pool, so a contended settings lock never stalls this async
-/// spawn path's Tokio worker.
 async fn resolve_child_model_allowlisted(
   this: &SupervisorChildSessionsInner,
   reference: Option<&str>,
@@ -56,7 +48,6 @@ async fn resolve_child_model_allowlisted(
   .context("the child model resolution task join failed")?
 }
 
-/// The supervisor's error for a selector no resident worker answers.
 const UNKNOWN_SESSION: &str = "Unknown active session:";
 
 fn unknown_session(error: &anyhow::Error) -> bool {
@@ -71,9 +62,6 @@ fn kill_child(selector: &str, rest: Map<String, Value>) -> DaemonCommand {
   }
 }
 
-/// The claims owner a child's hand-back acts for: its parent session, so
-/// the parent's own live claims do not refuse it. Without a persisted
-/// parent session id no claims exist to share.
 fn handback_claim_owner(this: &SupervisorChildSessionsInner) -> String {
   this
     .identity
@@ -84,26 +72,17 @@ fn handback_claim_owner(this: &SupervisorChildSessionsInner) -> String {
     .unwrap_or_else(|| "child hand-back".to_owned())
 }
 
-/// The `rlm.rename` refusal for a selector outside this session's family.
 const NOT_OWN_FAMILY: &str =
   "rlm.rename can only rename the current session or one of its direct children";
 
-/// The settle error of a child whose run ended while its parent was down.
 const INTERRUPTED_ERROR: &str =
   "RLM child run was interrupted: the child stopped mid-run while its parent session was down";
 
-/// The settle error of a child whose worker process is gone while its
-/// probes were failing (no worker hosts it and none is coming).
 const WORKER_EXITED_ERROR: &str = "Child worker exited: no live worker process hosts the child";
 
-/// The first pause before a child prompt retries a supervisor that refused
-/// its connect (a restart); each retry doubles it up to
-/// [`SUPERVISOR_RETRY_MAX`].
 const SUPERVISOR_RETRY_BASE: Duration = Duration::from_millis(100);
 const SUPERVISOR_RETRY_MAX: Duration = Duration::from_secs(2);
 
-/// Whether `child_dir`'s display entry names `child_id` and still says
-/// `running` (no settle completed it); a missing entry reads `false`.
 async fn display_running(child_dir: &Path, child_id: &str) -> Result<bool> {
   let child_dir = child_dir.to_path_buf();
   let child_id = child_id.to_owned();
@@ -114,20 +93,12 @@ async fn display_running(child_dir: &Path, child_id: &str) -> Result<bool> {
   Ok(display)
 }
 
-/// Keyed calls this process already served, and the children it spawned.
 #[derive(Default)]
 pub(super) struct DurableCalls {
-  /// Spawned children by durable session id.
   spawned: HashMap<String, durable::RlmChildSession>,
-  /// Served prompt/cancel/delete keys.
   done: HashSet<String>,
-  /// Durable ids of children whose run this process saw in flight: a
-  /// resumed watch that later finds such a child idle saw it settle.
   seen_running: HashSet<String>,
-  /// The cohort of each child this process created and has not prompted
-  /// yet (its first prompt takes a turn in [`Self::first_prompts`]).
   cohorts: HashMap<String, Cohort>,
-  /// The first-prompt gate of this host's children.
   first_prompts: FirstPromptGate,
 }
 
@@ -139,8 +110,6 @@ impl SupervisorChildSessionsInner {
       .unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Refresh the inherited model from the parent's live model reader (a
-  /// parent that switched models since `create` spawns on the new one).
   async fn refresh_parent_model(&self) {
     let source = self
       .parent_model
@@ -159,9 +128,6 @@ impl SupervisorChildSessionsInner {
     }
   }
 
-  /// The selector that reaches child `session_id`: its routing id when
-  /// this process spawned it, else the durable session id (the supervisor
-  /// wakes a passivated child by it).
   fn durable_selector(&self, session_id: &str) -> String {
     self.durable_calls().spawned.get(session_id).map_or_else(
       || session_id.to_owned(),
@@ -169,8 +135,6 @@ impl SupervisorChildSessionsInner {
     )
   }
 
-  /// Send `make(selector)`; an unknown routing id retries once by the
-  /// durable session id.
   async fn durable_command(
     &self,
     session_id: &str,
@@ -186,8 +150,6 @@ impl SupervisorChildSessionsInner {
     }
   }
 
-  /// Abort and kill share one deadline and one terminal outcome: a
-  /// missing worker has already stopped. Other failures stay errors.
   async fn end_child(&self, session_id: &str, make: impl Fn(&str) -> DaemonCommand) -> Result<()> {
     match self
       .durable_command(
@@ -209,14 +171,11 @@ impl SupervisorChildSessionsInner {
       .map(ChildWorkspace::at)
   }
 
-  /// The child workspace, when its copies were created (not deleted).
   fn created_child_workspace(&self, child_id: &str) -> Result<Option<ChildWorkspace>> {
     let workspace = self.child_workspace(child_id)?;
     Ok(workspace.is_created().then_some(workspace))
   }
 
-  /// Send `make(selector)` for keyed request `request` once; a child no
-  /// worker answers has no run to `verb` (it is a no-op).
   async fn keyed_child_command(
     &self,
     request: durable::RlmChildCancelRequest,
@@ -234,7 +193,6 @@ impl SupervisorChildSessionsInner {
     Ok(())
   }
 
-  /// The resident session persisted under `session_id`, if any.
   async fn resident_child(&self, session_id: &str) -> Result<Option<Value>> {
     let listed = self
       .command(
@@ -261,8 +219,6 @@ impl SupervisorChildSessionsInner {
     }))
   }
 
-  /// The child's cumulative usage from its `get_session_stats` (`tokens`
-  /// and `cost`); `None` when the child reports none.
   async fn child_usage(&self, session_id: &str) -> Result<Option<Usage>> {
     let stats = self
       .durable_command(session_id, STATE_TIMEOUT_MS, |selector| {
@@ -276,15 +232,6 @@ impl SupervisorChildSessionsInner {
     Ok(stats_usage(&stats))
   }
 
-  /// The parent's message to a child (TS `spawnMessage`): the text
-  /// labeled by its kind (`[task from parent]`, `[context from user via
-  /// main]`, `[redirect from user via main]`: the model context, the
-  /// labels the child system prompt names) and the parent's
-  /// `agent_message` row carrying it (`details.id` the request's row id,
-  /// the raw text as `details.message`, `details.deliveryKind`, the
-  /// request's further details, the parent endpoint as `from`, no
-  /// `target`), so the child renders a parent message instead of an
-  /// unlabeled user row.
   fn kickoff(&self, request: &durable::RlmChildPromptRequest) -> (String, Value) {
     let content = format!("{}\n\n{}", request.kind.label(), request.prompt);
     let mut from = json!({ "activeSessionId": self.parent_active_session_id });
@@ -324,7 +271,6 @@ impl SupervisorChildSessionsInner {
   }
 }
 
-/// A `get_session_stats` reply's usage (TS `SessionStats.tokens` + `cost`).
 pub(super) fn stats_usage(stats: &Value) -> Option<Usage> {
   let tokens = stats.get("tokens")?;
   let count = |key: &str| tokens.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -364,8 +310,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         return Ok(child.clone());
       }
       this.refresh_parent_model().await;
-      // A worker without a pinned model (`workerModel` unset) runs on
-      // main's model, never on `subagentDefaultModel`.
       let unpinned = if request.worker {
         UnpinnedChildModel::Parent
       } else {
@@ -378,7 +322,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       let identity = this.identity.lock().expect("identity lock").clone();
       let child_dir = this.child_session_dir(&request.child.rlm_child_id, &identity)?;
       let endpoint = if let Some(summary) = this.resident_child(&session_id).await? {
-        // A rerun after a parent restart: the child is still resident.
         super::lifecycle::CreatedChild {
           active_session_id: summary_str(&summary, "activeSessionId")
             .unwrap_or_else(|| session_id.clone()),
@@ -444,8 +387,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         message: content.clone(),
         input: PromptInput {
           content: None,
-          // The images of a hand-over's user messages, in order:
-          // the child's input is the labeled text, then them.
           images: (!request.images.is_empty()).then(|| json!(request.images)),
           streaming_behavior: request.kind.steers().then_some(StreamingBehavior::Steer),
           queue_if_busy: None,
@@ -455,8 +396,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           custom_message: Some(kickoff.clone()),
           queue_key: None,
           prefix_messages: None,
-          // The child's submission dedupes by it: a rerun
-          // after a parent crash admits nothing twice.
           admission_id: Some(key.clone()),
           rlm_notice_nonce: None,
           reply_to: None,
@@ -581,14 +520,11 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         let outcome = this.child_outcome(&selector).await?;
         if outcome.state == durable::RlmChildRunState::Running {
           seen_running();
-          // A paused child's wait is not its stall clock's.
           return Ok(durable::RlmChildObservation {
             paused: outcome.paused,
             ..observe(outcome.state, outcome.progress, None).await
           });
         }
-        // Stability re-check: a prompt admitted to an idle worker
-        // can read idle once before its run starts.
         tokio::time::sleep(Duration::from_millis(WATCH_SETTLE_GRACE_MS)).await;
         let outcome = this.child_outcome(&selector).await?;
         let state = match outcome.state {
@@ -654,8 +590,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     })
   }
 
-  /// Abort the child's run and kill its background jobs (`rlmCancel`): a
-  /// cancelled subagent's own jobs end with it.
   fn cancel(&self, request: durable::RlmChildCancelRequest) -> durable::RlmHostFuture<'_, ()> {
     let this = Arc::clone(&self.inner);
     Box::pin(async move {
@@ -669,8 +603,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     })
   }
 
-  /// The `rlm` kill path (`kill_child` with `ChildCloseReason::Killed`):
-  /// a plain kill, no ledger delete, so the session stays.
   fn stop(&self, request: durable::RlmChildCancelRequest) -> durable::RlmHostFuture<'_, ()> {
     let this = Arc::clone(&self.inner);
     Box::pin(async move {
@@ -680,9 +612,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     })
   }
 
-  /// `pause_workers` / `resume_workers` with `ownRun` on the child: its
-  /// own run and its tree pause or resume (a passivated child wakes for
-  /// it, keyed by its durable session id).
   fn pause(&self, request: durable::RlmChildPauseRequest) -> durable::RlmHostFuture<'_, ()> {
     let this = Arc::clone(&self.inner);
     Box::pin(async move {
@@ -711,9 +640,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     })
   }
 
-  /// A typed session command on the child, as if typed there: a prompt
-  /// the child's prompt path classifies and runs on its session (a
-  /// stopped child wakes for it, keyed by its durable session id).
   fn session_command(
     &self,
     request: durable::RlmChildCommandRequest,
@@ -756,8 +682,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       if this.durable_calls().done.contains(&request.idempotency_key) {
         return Ok(());
       }
-      // The `rlmLedgerDelete` marker tells the supervisor this kill is
-      // a delete (a plain stop must not tombstone the child).
       this
         .end_child(&request.session_id, |selector| {
           kill_child(
@@ -769,8 +693,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           )
         })
         .await?;
-      // A deleted child's workspace stays as it is: its partial work
-      // applies only when the parent absorbs it.
       {
         let mut calls = this.durable_calls();
         calls.done.insert(request.idempotency_key);
@@ -795,8 +717,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       let mut listings = Vec::with_capacity(children.len());
       for session_id in children {
         let selector = this.durable_selector(&session_id);
-        // A roster read is a snapshot: an unreachable child keeps
-        // its durable row without live facts.
         let facts = this.child_facts(&selector).await.ok();
         let activity = facts.as_ref().map(|facts| {
           if facts.busy {
@@ -819,12 +739,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     })
   }
 
-  /// The rename is daemon-owned: the supervisor's live rename route
-  /// reserves the name across the agent family, wakes a passivated
-  /// target, and appends a child's RLM ledger rename. A parent-directed
-  /// rename carries `renamedBy: "parent"` so the child's transcript
-  /// notice names it; a self rename routes through the supervisor to this
-  /// very worker.
   fn rename(&self, request: durable::RlmRenameRequest) -> durable::RlmHostFuture<'_, ()> {
     let this = Arc::clone(&self.inner);
     Box::pin(async move {
@@ -892,8 +806,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             )
           })?;
       }
-      // The integration waits for no check: the checks run after it
-      // (`check`), in the copies it leaves.
       let handback = workspace
         .hand_back_scoped_for(
           &this.agent_dir,
@@ -942,7 +854,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       let report = |place| {
         let (child, progress) = (request.rlm_child_id.clone(), progress.clone());
         move |report: CheckReport| {
-          // No frontend listening is no error.
           let _heard = progress.send(CheckProgress {
             child: child.clone(),
             place,
@@ -952,7 +863,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           });
         }
       };
-      // The hand-back's record (a repeat returns it, taking nothing).
       let handback = workspace
         .hand_back_scoped_for(
           &this.agent_dir,
@@ -967,8 +877,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             request.rlm_child_id, request.session_id
           )
         })?;
-      // The child's own check runs in its checkout over what it
-      // changed (a rerun after the checkout closed has none left).
       let child_check = if workspace.has_copies() {
         let changed = workspace.changed().await?;
         run_check(
@@ -981,7 +889,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       } else {
         CheckRun::None
       };
-      // The parent's check runs over what was taken.
       let taken: Vec<std::path::PathBuf> = handback
         .taken
         .iter()
@@ -1046,17 +953,8 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
   }
 }
 
-// The kill cascade (TS `closeSessionOnce(reason)` closes the session's
-// resident children with the same reason before the session's own close).
 impl SupervisorChildSessions {
-  /// Close the durable child sessions `session_ids` names with `reason`
-  /// (the `rlmCloseReason` marker rides the `kill`). A child no worker
-  /// answers is already closed; the first other failure is returned after
-  /// every child was tried.
-  ///
   /// # Errors
-  ///
-  /// A child's `kill` failed.
   pub(crate) async fn close_durable_children(
     &self,
     session_ids: &[String],
@@ -1089,14 +987,7 @@ impl SupervisorChildSessions {
 }
 
 impl crate::worker::Worker {
-  /// The kill cascade of the hosted session: close every live child of
-  /// its main conversation (spawned ones, by their durable session id)
-  /// with `reason`.
-  ///
   /// # Errors
-  ///
-  /// The children could not be listed or a child's close failed; the
-  /// caller decides whether the session close may proceed.
   pub(crate) async fn close_rlm_children(
     &self,
     hosted: &crate::worker::HostedSession,

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rec_quit_fails
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/state.bend as RnState

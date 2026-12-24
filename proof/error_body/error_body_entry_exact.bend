@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW error_body_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_error_body.bend answers Got{x,
-# rest} only for an input that is the spec's spelling of what it read so
-# far before rest, every number and length within the wire (ebx.*: per
-# field kind a predicate on its decoder's answer: wire_nat_exact,
-# wire_nat_decoded_fits, wire_bool_exact, the string lemmas of LE.dcw.str,
-# and ebx.mstr, ebx.probe built from them; each stage carries `pre`, the
-# input spelled up to its field). The entry answers a value only for a
-# request read whole with nothing left: that input is the spelled request
-# (ebx.top).
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../bend/ffi_error_body.bend as FEb
@@ -28,7 +16,6 @@ def ebx.RP(s: String, d: Wr.Dec<FEb.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# Maybe<String>
 def ebx.MSP(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -60,7 +47,6 @@ def ebx.mstr.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def ebx.mstr(+s: String) -> ebx.MSP(s, FEb.get_mstr(s)):
   ebx.mstr.at(s, Wr.get_nat(s), {==})
 
-# a probe
 def ebx.PP(s: String, d: Wr.Dec<Eb.Probe>) -> Type:
   match d:
     case Wr.Got{p, r}:
@@ -102,7 +88,6 @@ def ebx.probe.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
 def ebx.probe(+s: String) -> ebx.PP(s, FEb.get_probe(s)):
   ebx.probe.at(s, Wr.get_nat(s), {==})
 
-# the body's question
 def ebx.body.r(-s: String, +b: Eb.Probe, +e: Eb.Probe, +s2: String, pre: {s == Wr.put_nat(0n, ErrorBody.sp_w_probe(b, ErrorBody.sp_w_probe(e, s2))) : String}, fb: {ErrorBody.sp_fit_probe(b) == True{} : Bool}, fe: {ErrorBody.sp_fit_probe(e) == True{} : Bool}, dd: Wr.Dec<Eb.Probe>, pp: ebx.PP(s2, dd)) -> ebx.RP(s, FEb.get_body.r(b, e, dd)):
   match dd:
     case Wr.Got{+r, +rr}:
@@ -127,7 +112,6 @@ def ebx.body.b(-s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String},
     case Wr.Bad{}:
       Unit{}
 
-# the display question
 def ebx.show.m(-s: String, +c: Bool, +st: Maybe<&2, String>, +b: Maybe<&2, String>, +p: Maybe<&2, String>, +s4: String, pre: {s == Wr.put_nat(1n, Wr.put_bool(c, ErrorBody.sp_w_mstr(st, ErrorBody.sp_w_mstr(b, ErrorBody.sp_w_mstr(p, s4))))) : String}, fst: {ErrorBody.sp_fit_mstr(st) == True{} : Bool}, fb: {ErrorBody.sp_fit_mstr(b) == True{} : Bool}, fp: {ErrorBody.sp_fit_mstr(p) == True{} : Bool}, dd: Wr.Dec<String>, pp: LE.dcw.SP(s4, dd)) -> ebx.RP(s, FEb.get_show.m(c, st, b, p, dd)):
   match dd:
     case Wr.Got{+m, +rr}:
@@ -168,7 +152,6 @@ def ebx.show.c(-s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String},
     case Wr.Bad{}:
       Unit{}
 
-# the cut question
 def ebx.cut.max(-s: String, +t: String, +s1: String, pre: {s == Wr.put_nat(2n, Wr.put_str(t, s1)) : String}, ft: {LawsBase.wire_fits(String.length(t)) == True{} : Bool}, dd: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == dd : Wr.Dec<Nat>}) -> ebx.RP(s, FEb.get_cut.max(t, dd)):
   match dd:
     case Wr.Got{+n, +rr}:
@@ -200,7 +183,6 @@ def ebx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def ebx.top(-s: String, d: Wr.Dec<FEb.Req>, rp: ebx.RP(s, d), ok: {LawsBase.wire_opens_err(FEb.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FEb.Req, r => {s == ErrorBody.sp_w_req(r, "") : String} & {ErrorBody.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

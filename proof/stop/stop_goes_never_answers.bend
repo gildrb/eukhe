@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_goes_never_answers
-#
-# PROOF: the walk's Goes{d} reads the reply of d's recovery, which retries (LS.sts.go); a reply that retries never answers the run (LS.sts.never).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep

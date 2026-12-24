@@ -15,12 +15,6 @@ impl Drop for IsolatedAgentDir {
   }
 }
 
-/// Run only on a disposable PTY with output capture disabled. The real
-/// terminal renderer prints each surface after its `PTY_SURFACE` marker.
-/// All daemon/session/log paths are temporary. Type @worker-1 refresh,
-/// wait for worker-latest/nav-latest, exercise Alt+A Right Right Right Up,
-/// then Left Left. In the agents view, Down Up then Escape returns to the
-/// chat; verify the fresh worker/tool there, then Ctrl+D finishes.
 #[test]
 #[ignore = "requires an isolated PTY and interactive navigation"]
 fn navigation_pty_smoke() {

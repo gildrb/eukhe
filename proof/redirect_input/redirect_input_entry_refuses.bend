@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_entry_refuses
-#
-# PROOF: every answer opens with a Nat, never 'E' (rie.reply_ok); so an answer that opens with 'E' is the one error form.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

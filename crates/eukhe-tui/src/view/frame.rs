@@ -3,8 +3,6 @@ use crate::inline_term::LiveCursor;
 use crate::style::Modifier;
 use crate::Line;
 
-/// The inputs the fullscreen window's cached rows were rendered at. A
-/// fullscreen frame at another shape renders them again and repaints.
 pub(super) struct RenderShape {
   width: usize,
   detail: crate::chat::Detail,
@@ -13,68 +11,42 @@ pub(super) struct RenderShape {
   show_images: bool,
 }
 
-/// What the inline terminal holds of the current transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scrollback {
-  /// Nothing: the next inline frame is the first paint.
   Empty,
-  /// The rows of a transcript the chat replaced: they stay as written.
-  /// The next inline frame writes one separator row that names the
-  /// break, and the new transcript's history goes below it.
   Replaced(TranscriptBreak),
-  /// The committed rows of this transcript.
   Written,
 }
 
-/// Why the chat holds a new transcript; the separator row names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranscriptBreak {
-  /// Another session: a switch, `/new`, a resume, a rebind.
   Session,
-  /// The same session, fetched again after a reconnect.
   Resync,
-  /// The same session, rebuilt: a fork or tree move, `/reload`, a
-  /// refetch after a compaction.
   Rebuild,
 }
 
-/// One composed chat frame for [`crate::inline_term::InlineTerminal`].
 #[derive(Debug)]
 pub struct ChatFrame {
-  /// How this frame relates to what the terminal shows.
   pub start: FrameStart,
-  /// Rows that move into scrollback with this frame.
   pub history: Vec<Line>,
-  /// The live area, top to bottom.
   pub live: Vec<Line>,
-  /// The caret within `live`, when the editor has focus.
   pub(crate) cursor: Option<LiveCursor>,
 }
 
-/// How a composed frame relates to the frames before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameStart {
-  /// The surface's first frame: the splash, then the history so far.
   First,
-  /// Fullscreen only: the size, a render setting, or the transcript
-  /// changed, so the alternate screen is painted again in full. An
-  /// inline frame never has it: the inline terminal redraws its live
-  /// area on a width change and keeps the scrollback.
   Reshaped,
-  /// The rows composed before still hold.
   Continue,
 }
 
 impl AgentView {
-  /// Refresh the loader's elapsed time for this frame.
   pub(super) fn refresh_loader(&mut self) {
     if let (Some(working), Some(since)) = (&mut self.working, self.working_since) {
       working.elapsed_secs = since.elapsed().as_secs();
     }
   }
 
-  /// Compare the render inputs with the fullscreen window's last shape
-  /// and keep the new one. Returns how the fullscreen frame starts.
   pub(super) fn begin_fullscreen_frame(&mut self, width: usize) -> FrameStart {
     let layout_holds = |shape: &RenderShape| {
       shape.width == width
@@ -86,8 +58,6 @@ impl AgentView {
       .fullscreen_shape
       .as_ref()
       .filter(|shape| layout_holds(shape));
-    // The theme compares by generation first: an unchanged theme costs
-    // one integer compare, a re-resolved one its tables.
     let start = match (&self.fullscreen_shape, held) {
       (None, _) => FrameStart::First,
       (Some(_), Some(shape)) if !self.viewport.stale && shape.theme == self.theme => {
@@ -96,7 +66,6 @@ impl AgentView {
       (Some(_), _) => FrameStart::Reshaped,
     };
     self.viewport.stale = false;
-    // The shape is rebuilt only when something in it changed.
     let rebuild = held.is_none_or(|shape| shape.theme.generation() != self.theme.generation());
     if rebuild {
       self.fullscreen_shape = Some(RenderShape {
@@ -110,17 +79,8 @@ impl AgentView {
     start
   }
 
-  /// Compose the next frame for a `width` x `height` terminal. One
-  /// frame is one step of the transcript protocol: the streamed text
-  /// reveals one more paced step, the ledger opens a block for each new
-  /// entry and finishes each settled one up to the first that is not,
-  /// and the flush commits the final prefix: those entries' rows become
-  /// history, written once at the current width. Then the live area is
-  /// laid out.
   pub fn compose(&mut self, width: usize, height: usize) -> ChatFrame {
     self.refresh_loader();
-    // The splash goes into scrollback once, with the first frame; a
-    // new transcript starts below one separator row.
     let (start, mut history) = match self.scrollback {
       Scrollback::Empty => (FrameStart::First, self.splash_rows(width)),
       Scrollback::Replaced(why) => (
@@ -156,8 +116,6 @@ impl AgentView {
     }
   }
 
-  /// The separator row above a new transcript: a dim rule that names
-  /// the break and the session, cut to `width`.
   fn transcript_break_row(&self, why: TranscriptBreak, width: usize) -> Line {
     let label = match why {
       TranscriptBreak::Session => "new session",
@@ -177,11 +135,6 @@ impl AgentView {
     )]
   }
 
-  /// The live area: the dock (or the open panel) at the bottom, and
-  /// above it a vertical stack (`stack::stack_rows`, model `vstack`) of the unsettled
-  /// entries, the transcript tail, and the toasts, in the rows the dock
-  /// leaves free. The children are cut from their top, newest first, so
-  /// they fit: the stack then draws each one whole.
   fn compose_live(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<LiveCursor>) {
     let (dock, editor_focused) = self.compose_dock(width);
     let budget = height.saturating_sub(dock.len());
@@ -221,14 +174,11 @@ impl AgentView {
     (rows, cursor)
   }
 
-  /// The active action toasts as rows.
   pub(super) fn toast_rows(&self, width: usize) -> Vec<Line> {
     let toasts = self.toasts.active(std::time::Instant::now());
     if toasts.is_empty() {
       return Vec::new();
     }
-    // The action ack renders as the accent pill: the theme's Accent
-    // token flipped onto the pill's background.
     let style = self
       .theme
       .fg_style(crate::theme::ThemeColor::Accent)
@@ -236,17 +186,9 @@ impl AgentView {
     crate::toast::render_toasts(&toasts, width, style)
   }
 
-  /// The dock rows and whether the editor holds the focus: the docked
-  /// pickers and panels replace the composer and the status line (TS
-  /// `showConfigurationMenu`/`showSelector` replace the editor
-  /// container).
   pub(super) fn compose_dock(&mut self, width: usize) -> (Vec<Line>, bool) {
     let kb = self.editor.keybindings().clone();
     match self.compose_overlay(width, self.terminal_rows(), &kb) {
-      // The replacement surfaces swap only the editor part of the
-      // dock; the `/speed` footer stays the dock's last row under
-      // them (TS `footerSlot` renders while `showSelector`/the
-      // pickers own the frame).
       Some(mut dock) => {
         dock.extend(self.speed_footer(width));
         (dock, false)
@@ -255,19 +197,12 @@ impl AgentView {
     }
   }
 
-  /// The open docked picker, panel or selector's rows at `width`
-  /// columns and `dock_height` rows: the assembly the chat mounts over
-  /// the editor dock, or the selector surface. `None` when the composer
-  /// owns the dock.
   pub(super) fn compose_overlay(
     &mut self,
     width: usize,
     dock_height: u16,
     kb: &crate::keybindings::KeybindingsManager,
   ) -> Option<Vec<Line>> {
-    // The read-only info panel's CURRENT row budget (a terminal resize
-    // re-budgets an open panel every frame, never a stale open-time
-    // value): read before the panel borrow below.
     let info_viewport_rows = crate::session_ui::picker_viewport_rows(dock_height);
     let picker_dock: Option<Vec<Line>> = if let Some(hub) = self.model_hub.as_mut() {
       Some(hub.render(&self.theme, width, kb))
@@ -320,9 +255,6 @@ impl AgentView {
     selector_dock
   }
 
-  /// The active overlay's rows at `width` x `viewport_rows` for a
-  /// fixed-geometry surface; mutates the panel's viewport the same way
-  /// the docked frame does.
   pub fn render_overlay_rows(&mut self, width: usize, viewport_rows: usize) -> Option<Vec<Line>> {
     let kb = self.editor.keybindings().clone();
     self.compose_overlay(width, viewport_rows.min(usize::from(u16::MAX)) as u16, &kb)

@@ -1,10 +1,6 @@
 use super::*;
 use crate::durable::children::registry::HandbackOutcome;
 
-/// A split child that ends without a reply hands back the writes inside
-/// its scope: the host gets the child's units and scope, the no-reply
-/// report names the taken paths and the writes outside the scope, and the
-/// registry row and `rlm.collect` keep the outcome.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_finished_split_child_hands_back_its_scope() {
   let setup = setup();
@@ -84,10 +80,6 @@ async fn a_finished_split_child_hands_back_its_scope() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A writer's work reaches its parent as it arrives: while the writer's
-/// checks still wait (a check queued for a slot), its row and
-/// `rlm.collect` already show the hand-back, its checks to come; the
-/// checks' results land on the row when they end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_writers_hand_back_shows_before_its_checks_end() {
   let setup = setup();
@@ -178,10 +170,6 @@ async fn a_writers_hand_back_shows_before_its_checks_end() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// An abort that meets a writer after its integration, while its checks
-/// wait, records what landed: the tree's node finished with the
-/// integrated patch, the row done with its hand-back and its checks not
-/// run, and the checkout closed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abort_during_the_checks_keeps_the_integration() {
   let setup = setup();
@@ -272,9 +260,6 @@ async fn an_abort_during_the_checks_keeps_the_integration() {
   opened.root.wait_for_idle(cx()).await.unwrap();
   opened.harness.close(cx()).await.unwrap();
 }
-/// A worker started by an older binary answers `get_run_outcome` without
-/// a progress token: the outcome still decodes (the watch then has no
-/// token to judge a stall by), so an adopted worker is not polled to death.
 #[test]
 fn a_run_outcome_without_progress_decodes() {
   let outcome: crate::durable::children::host::RlmChildOutcome =
@@ -292,7 +277,6 @@ fn a_run_outcome_without_progress_decodes() {
   );
 }
 
-/// A check runner that answers every check with exit 0.
 #[derive(Default)]
 struct PassingChecks {
   commands: Mutex<Vec<String>>,
@@ -317,7 +301,6 @@ impl crate::autonomous::GateCommandRunner for PassingChecks {
   }
 }
 
-/// A judge with no answer (the child's checks here are commands only).
 struct NoJudge;
 
 impl crate::durable::acceptance::Judge for NoJudge {
@@ -330,7 +313,6 @@ impl crate::durable::acceptance::Judge for NoJudge {
   }
 }
 
-/// A breaker that finds every break caught: the child's check is strong.
 struct StrongBreaker;
 
 impl crate::durable::acceptance::Breaker for StrongBreaker {
@@ -353,7 +335,6 @@ impl crate::durable::acceptance::Breaker for StrongBreaker {
   }
 }
 
-/// An attacker whose every attack could not run: it changes nothing.
 struct UnrunAttacker;
 
 impl crate::durable::acceptance::Attacker for UnrunAttacker {
@@ -378,9 +359,6 @@ impl crate::durable::acceptance::Attacker for UnrunAttacker {
   }
 }
 
-/// A child tool: `drop_checks` asks `acceptance.set` with no checks (the
-/// worker's attempt to drop its parent's checks) and records the reply;
-/// `work` is an effect.
 fn child_tools(requests: HostRequestRegistry, replies: Arc<Mutex<Vec<String>>>) -> Arc<Extension> {
   let parameters = || -> TSchema { Type::object(Vec::<(String, TSchema)>::new()) };
   let drop_checks = define_tool(ToolRegistration::new(
@@ -439,14 +417,6 @@ fn call_tool(name: &str) -> FauxResponseStep {
   )))
 }
 
-/// V-child: a parent's `accept` gives its child acceptance checks with
-/// the parent as their owner. The spawn hands them to the host for the
-/// child's create config, which sets them (`seed_acceptance`, as the
-/// daemon's worker create does) before the child's first run; the
-/// child's worker cannot drop them; the child's harness reads the verdict
-/// from the child's acceptance, and the parent's `children_verdicts`, its
-/// report and `rlm.collect` carry that verdict. A bad check fails the
-/// spawn with an error naming the kwarg.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   use eukhe_types::acceptance::{AcceptanceLabel, AcceptanceSeed, CheckSpec};
@@ -455,7 +425,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   let host = FakeHost::new();
   let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
 
-  // A check of no known shape fails the spawn, naming the kwarg.
   let refused = spawn_turn(
     &opened,
     &setup,
@@ -483,8 +452,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   );
   assert_eq!(host.spawn_keys().len(), 0);
 
-  // The parent spawns a child with one command check and no intent
-  // check; the host gets them for the child's create config.
   let spawned = spawn_turn(
     &opened,
     &setup,
@@ -526,8 +493,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
     ["child fixer: unverified (0/1 checks confirmed on its final state); it has not ended yet"]
   );
 
-  // The child's session: the create config's checks are set before its
-  // first run, with the parent as their owner.
   let config: AcceptanceSeed =
     serde_json::from_value(serde_json::to_value(&spawn.acceptance).unwrap()).unwrap();
   let child_faux = faux_provider(RegisterFauxProviderOptions::default());
@@ -605,7 +570,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
     (vec![check.clone()], 1, 1)
   );
 
-  // The child's worker tries to drop its checks, works, and claims done.
   child_faux.set_responses(vec![
     call_tool("drop_checks"),
     call_tool("work"),
@@ -640,7 +604,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
     (1, 1, AcceptanceLabel::ChecksPassedUnconfined)
   );
   assert_eq!(lock(&checks.commands).clone(), ["pytest -q"]);
-  // The child's harness reads the verdict from its acceptance.
   let verdict = RlmChildVerdict::of(&judged).expect("the child has checks");
   assert_eq!(
     verdict,
@@ -653,7 +616,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   );
   child.close(cx()).await.unwrap();
 
-  // The child settles with that verdict: the parent reads it.
   lock(&host.state)
     .verdicts
     .insert(row.session_id.clone(), verdict);

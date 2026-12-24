@@ -12,8 +12,6 @@ pub(super) struct CreatedChild {
 }
 
 impl CreatedChild {
-  /// The created session's live id (`activeSessionId`, the supervisor
-  /// rows' `id` fallback) and name, from its summary.
   fn from_summary(summary: &Value) -> Result<Self> {
     let active_session_id = summary
       .get("activeSessionId")
@@ -31,18 +29,12 @@ impl CreatedChild {
   }
 }
 
-/// A child's live facts from its `get_state`.
 pub(super) struct ChildFacts {
-  /// Work in flight: a run, queued input, or running descendants.
   pub(super) busy: bool,
-  /// Its tree is paused.
   pub(super) paused: bool,
 }
 
 impl SupervisorChildSessionsInner {
-  /// Create one child session over the supervisor link (no prompt yet).
-  /// A create naming an existing storage reopens it, so a passivated
-  /// child is found again by the durable task's session id.
   pub(super) async fn create_child(
     &self,
     request: &durable::RlmChildSpawnRequest,
@@ -57,12 +49,8 @@ impl SupervisorChildSessionsInner {
         "parentActiveSessionId": self.parent_active_session_id,
         "rlmDepth": request.depth,
         "createdAt": now_ms(),
-        // Main's worker: its own chat and the worker doctrine.
         "worker": request.worker,
     });
-    // The child's place in the agent tree (`treeRole`, `treeScope`,
-    // `treePath`, `treeDeadline`): the child session
-    // reads it back, the roster shows it.
     if let (Some(place), Some(fields)) = (&request.tree, metadata.as_object_mut()) {
       if let Value::Object(keys) = serde_json::to_value(place)? {
         fields.extend(keys);
@@ -87,8 +75,6 @@ impl SupervisorChildSessionsInner {
     if let Some((provider, id)) = model.split_once('/') {
       config["provider"] = json!(provider);
       config["model"] = json!(id);
-      // The supervisor's display entry carries the resolved model
-      // for passive hydration.
       metadata["model"] = json!({ "provider": provider, "modelId": id });
     } else {
       config["model"] = json!(model);
@@ -99,7 +85,6 @@ impl SupervisorChildSessionsInner {
     if let Some(parent_file) = &identity.session_file {
       config["parentSessionPath"] = json!(parent_file);
     }
-    // The anchor rides the session options, never the runtime metadata.
     if let Some(request_id) = &request.spawned_by_request_id {
       config["spawnedByRequestId"] = json!(request_id);
     }
@@ -110,8 +95,6 @@ impl SupervisorChildSessionsInner {
       config["script"] = json!(script);
       config["childScript"] = json!(script);
     }
-    // The child starts from the family its parent has now (its
-    // inherited layers, under its own profile and sets).
     let family = self
       .parent_cvar_family
       .lock()
@@ -140,17 +123,10 @@ impl SupervisorChildSessionsInner {
     CreatedChild::from_summary(&summary)
   }
 
-  /// Whether the child worker still has work in flight (streaming,
-  /// queued, or its own children still running - so a child stays
-  /// running while any descendant does). `Err` means the child cannot be
-  /// reached right now.
   pub(super) async fn child_busy(&self, active_session_id: &str) -> Result<bool> {
     Ok(self.child_facts(active_session_id).await?.busy)
   }
 
-  /// The child's live facts from its `get_state`: busy (see
-  /// [`Self::child_busy`]) and paused (its tree is paused). `Err` means
-  /// the child cannot be reached right now.
   pub(super) async fn child_facts(&self, active_session_id: &str) -> Result<ChildFacts> {
     let command = DaemonCommand::GetState {
       id: None,
@@ -172,10 +148,6 @@ impl SupervisorChildSessionsInner {
     })
   }
 
-  /// The child's run outcome (`get_run_outcome`), read from its own
-  /// durable state: its run in flight, its last run's terminal, the
-  /// background jobs it still owns, and its progress token. `Err` means
-  /// the child cannot be reached right now.
   pub(super) async fn child_outcome(
     &self,
     active_session_id: &str,
@@ -190,17 +162,10 @@ impl SupervisorChildSessionsInner {
       .with_context(|| format!("read RLM child {active_session_id}'s run outcome"))
   }
 
-  /// Best-effort bounded wait for one child, its descendants, and its
-  /// background jobs to settle. The wait is a
-  /// snapshot helper, not a gate: its timeout is not an error, and the
-  /// caller re-reads the child's state afterwards (TS collect: "a
-  /// timeout returns current snapshots, never an error").
   pub(super) async fn wait_for_child(&self, active_session_id: &str, budget: Duration) {
     if budget.is_zero() {
       return;
     }
-    // The child's own descendants and background jobs keep it unsettled
-    // (`child_outcome`), so the wait holds until they settle too.
     let command = DaemonCommand::WaitForIdle {
       id: None,
       active_session_id: active_session_id.to_string(),
@@ -213,8 +178,6 @@ impl SupervisorChildSessionsInner {
   }
 }
 
-/// Both a restart probe and display completion must see a running entry
-/// belonging to this child, not a stale entry in a reused directory.
 pub(super) fn running_display(
   session_dir: &Path,
   child_id: &str,
@@ -224,12 +187,6 @@ pub(super) fn running_display(
   })
 }
 
-/// Complete a settled child's display entry (TS
-/// `completeRlmSubagentRuntime`): `rlm-subagent.json` in the per-child
-/// `session_dir` flips from `running` to `completed`, so a restarted parent
-/// relists the child as completed rather than interrupted. Only a
-/// successful run completes it; an entry naming another child or already
-/// past `running` is left alone. Failures are logged, never the settle's.
 pub(super) async fn complete_child_display(session_dir: PathBuf, child_id: String) {
   let completed = tokio::task::spawn_blocking(move || {
     let Some(mut display) = running_display(&session_dir, &child_id) else {

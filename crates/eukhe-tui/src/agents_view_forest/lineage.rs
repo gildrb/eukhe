@@ -38,9 +38,6 @@ impl Hierarchy {
   }
 }
 
-/// TS `buildUnifiedSessionIndex`: aliases resolve in catalog order (last
-/// writer wins). Try daemon keys first, then the saved parent path. A
-/// self-reference stops lookup without creating an edge.
 pub(crate) fn record_parents(records: &[UnifiedRecord]) -> Vec<Option<usize>> {
   let by_key = alias_indices(records);
   records
@@ -101,9 +98,6 @@ pub(super) fn is_subagent_descendant(child: &UnifiedRecord, parent: &UnifiedReco
   record_depth(child).unwrap_or(0) > record_depth(parent).unwrap_or(0)
 }
 
-/// Roll costs and descendant counts over the whole hierarchy (TS
-/// `computeRecursiveRollups`), keyed by record identity so filters never
-/// change a row's totals.
 #[must_use]
 pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
   let index = Hierarchy::new(record_parents(records));
@@ -150,10 +144,6 @@ fn find_record(records: &[UnifiedRecord], field: &str, value: Option<&str>) -> O
     .position(|record| record.summary.get(field).and_then(Value::as_str) == Some(value))
 }
 
-/// Restrict records to the scoped root and every descendant (TS
-/// `scopeToSessionSubtree`; the root itself is included -- row building
-/// excludes it from the visible roots). `None` when the scope root is not
-/// in the record set.
 #[must_use]
 pub fn scope_to_subtree(
   records: &[UnifiedRecord],
@@ -163,8 +153,6 @@ pub fn scope_to_subtree(
 }
 
 fn subtree(records: &[UnifiedRecord], root: usize) -> Vec<UnifiedRecord> {
-  // Each node has at most one parent. Cutting the root's incoming edge
-  // breaks any reachable cycle, so the ordinary forest walk visits once.
   let mut parents = record_parents(records);
   parents[root] = None;
   let order = Hierarchy::new(parents).walk(vec![root]);
@@ -180,8 +168,6 @@ fn subtree(records: &[UnifiedRecord], root: usize) -> Vec<UnifiedRecord> {
     .collect()
 }
 
-/// Session ids of the scope root's own ancestors, root-most first (TS
-/// `getUnifiedSessionAncestorSessionIds`).
 pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Vec<String> {
   let Some(mut current) = scope_root_index(records, scope) else {
     return Vec::new();
@@ -207,12 +193,8 @@ pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Ve
   ancestors
 }
 
-/// Whether the session has direct children on the record set (TS
-/// `hasUnifiedSessionChildren`).
 #[must_use]
 pub fn has_session_children(records: &[UnifiedRecord], key: &SelectionKey) -> bool {
-  // Unlike scope lookup, a supplied active id never falls back to a
-  // different runtime of the same session.
   let root = match key.active_session_id.as_deref() {
     Some(active) => find_record(records, "activeSessionId", Some(active)),
     None => find_record(records, "sessionId", key.session_id.as_deref()),
@@ -234,8 +216,6 @@ pub(crate) fn resolve_scope(
   let root = scope_root_index(records, scope)?;
   let scoped = subtree(records, root);
   let summary = &records[root].summary;
-  // `rlmDepth` rides the wire as a u32 (the create check enforces
-  // it); an out-of-range value falls back to the root's 0.
   let root_depth = summary
     .get("rlmDepth")
     .and_then(Value::as_u64)

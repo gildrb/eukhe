@@ -12,39 +12,28 @@ use tokio::sync::oneshot;
 use crate::protocol::{response_failure, response_success, DaemonOutbound, DaemonResponse};
 use crate::worker::{lock_core, EventPump, OutboundFrame, SessionCore};
 
-/// The client capability that receives the questions.
 pub(crate) const EDITOR_PERMISSION_CAPABILITY: &str = "editor_permission";
 
 const ANSWER_COMMAND: &str = "answer_editor_permission";
 
 const RELAY_COMMAND: &str = "relay_editor_permission";
 
-/// Sends one `relay_editor_permission` command and answers its response:
-/// the worker's supervisor link (the supervisor routes the command to the
-/// parent session's worker).
 pub(crate) type Relay =
   Arc<dyn Fn(Value) -> BoxFuture<'static, anyhow::Result<DaemonResponse>> + Send + Sync>;
 
-/// Who answers one question, as the session stands when it is asked.
 enum Route {
-  /// A subagent session: its parent, with the subagent named.
   Parent(String, EditorPermissionRequest),
-  /// The root's editors: their answer arrives here.
   Editors(oneshot::Receiver<EditorVerdict>),
-  /// No one: the effect runs.
   Nobody,
 }
 
-/// The session's open questions to its editors.
 #[derive(Clone)]
 pub(crate) struct EditorPermissions {
   core: Arc<Mutex<SessionCore>>,
   events: Arc<EventPump>,
   active_session_id: String,
   relay: Relay,
-  /// The open questions by request id: each answer's way back.
   open: Arc<Mutex<HashMap<String, oneshot::Sender<EditorVerdict>>>>,
-  /// An editor answered `unsupported`: nothing is asked again.
   unsupported: Arc<AtomicBool>,
 }
 
@@ -69,17 +58,12 @@ impl EditorPermissions {
     self.open.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// The editor's verdict on one irreversible effect of this session or
-  /// of a subagent below it (the session's sink, and the answer of
-  /// `relay_editor_permission`). [`EditorVerdict::Allow`] when no editor
-  /// is asked or none answers.
   #[tracing::instrument(skip_all, fields(request_id = %request.request_id))]
   pub(crate) async fn ask(&self, request: EditorPermissionRequest) -> EditorVerdict {
     let route = self.route(request);
     let verdict = match route {
       Route::Parent(parent, request) => return self.relay_up(parent, request).await,
       Route::Nobody => return EditorVerdict::Allow,
-      // A sender dropped unanswered: the last editor left.
       Route::Editors(answer) => answer.await.unwrap_or(EditorVerdict::Allow),
     };
     if verdict == EditorVerdict::Unsupported {
@@ -88,10 +72,6 @@ impl EditorPermissions {
     verdict
   }
 
-  /// Who answers `request`; a question to the root's editors is open and
-  /// sent when this returns. Who answers is read under the core lock,
-  /// the lock the detach paths hold while they release the questions: a
-  /// question asked before the last editor's detach is released by it.
   fn route(&self, mut request: EditorPermissionRequest) -> Route {
     let core = lock_core(&self.core);
     if let Some(parent) = core.parent() {
@@ -115,9 +95,6 @@ impl EditorPermissions {
     Route::Editors(receiver)
   }
 
-  /// `relay_editor_permission`: a subagent's question, handed up by a
-  /// child session; answered like [`Self::ask`]. The data is
-  /// `{"verdict": <EditorVerdict>}`.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn relay(&self, payload: &Value) -> DaemonResponse {
     let Some(request) = payload
@@ -130,9 +107,6 @@ impl EditorPermissions {
     response_success(None, RELAY_COMMAND, Some(json!({ "verdict": verdict })))
   }
 
-  /// Hand the question to the parent session and answer its verdict:
-  /// [`EditorVerdict::Allow`] when the relay fails (logged), as with no
-  /// editor.
   async fn relay_up(&self, parent: String, request: EditorPermissionRequest) -> EditorVerdict {
     let command = DaemonCommand::RelayEditorPermission {
       id: None,
@@ -181,9 +155,6 @@ impl EditorPermissions {
     }
   }
 
-  /// `answer_editor_permission`: an editor's verdict on the question its
-  /// frame named. An id no question is open under (answered already, or
-  /// never asked) fails.
   pub(crate) fn answer(&self, payload: &Value) -> DaemonResponse {
     let request_id = payload
       .get("requestId")
@@ -202,8 +173,6 @@ impl EditorPermissions {
     };
     match self.lock_open().remove(request_id) {
       Some(answer) => {
-        // The asking effect may have stopped waiting (its call
-        // ended): the answer then reaches no one.
         let _ = answer.send(verdict);
         response_success(None, ANSWER_COMMAND, None)
       }
@@ -216,16 +185,12 @@ impl EditorPermissions {
     }
   }
 
-  /// A client detached (the detach paths call this with the core lock
-  /// held, after the release): when no editor is left, every open
-  /// question is released unanswered, and its effect runs.
   pub(crate) fn detached(&self, core: &SessionCore) {
     if core.editor_client_ids.is_empty() {
       self.lock_open().clear();
     }
   }
 
-  /// Send one question to the session's editors.
   fn send(&self, request: &EditorPermissionRequest) {
     let outbound = DaemonOutbound::EditorPermission {
       active_session_id: self.active_session_id.clone(),
@@ -246,8 +211,6 @@ mod tests {
   use super::*;
   use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 
-  /// A root session's editor questions: no parent, so the relay never
-  /// runs.
   fn permissions(editors: &[&str]) -> EditorPermissions {
     let mut core = SessionCore::test_core("/tmp".to_string());
     core.editor_client_ids = editors.iter().map(ToString::to_string).collect();
@@ -269,7 +232,6 @@ mod tests {
     }
   }
 
-  /// The question's frame (the asking task runs concurrently).
   async fn next_frame(receiver: &mut Receiver<Arc<OutboundFrame>>) -> Value {
     let frame = tokio::time::timeout(std::time::Duration::from_secs(5), receiver.recv())
       .await
@@ -282,8 +244,6 @@ mod tests {
     serde_json::from_slice(&frame.payload).unwrap()
   }
 
-  /// An editor's answer decides; `unsupported` runs the effect and
-  /// nothing is asked again in the session.
   #[tokio::test]
   async fn the_editors_answer_decides_and_unsupported_asks_no_more() {
     let permissions = permissions(&["editor"]);
@@ -328,7 +288,6 @@ mod tests {
     );
   }
 
-  /// With no editor attached nothing is asked: the effect runs.
   #[tokio::test]
   async fn with_no_editor_the_effect_runs_unasked() {
     let permissions = permissions(&[]);
@@ -342,8 +301,6 @@ mod tests {
     );
   }
 
-  /// The last editor detaches unanswered: the effect runs, and a late
-  /// answer finds no question.
   #[tokio::test]
   async fn the_last_editor_detaching_unanswered_runs_the_effect() {
     let permissions = permissions(&["editor"]);

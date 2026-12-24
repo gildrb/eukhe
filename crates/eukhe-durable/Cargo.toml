@@ -10,55 +10,30 @@ description = "Rust port of @earendil-works/pi-durable 1.0.4 with parts of 1.1 a
 eukhe-chord.workspace = true
 eukhe-ai.workspace = true
 eukhe-types.workspace = true
-# The reading model's tokenizer: compaction thresholds and cuts, the code
-# mode output budget and tool catalog budget count real tokens.
 eukhe-tokens.workspace = true
-# The compiled Bend core: the run's decisions (`decide.rs`, `entry.rs`),
-# the idle deadline after a stall (`deferred.rs`) and the session tree's
-# rule as a stepper (`tree/`, bend/ffi_tree.bend).
 eukhe-bend.workspace = true
 futures.workspace = true
-# rc: `SnapshotEvent.entries` are shared `Arc`s.
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-# harness/generation: the provider token count's fallback to the local
-# count is logged. MIT.
 tracing.workspace = true
-# env/native: process-group kill, statfs magic, inotify (Linux) and kqueue
-# (macOS) watches through safe wrappers (rustix's kevent is unsafe). MIT.
 nix = { version = "0.29", features = ["signal", "fs", "inotify", "event"] }
-# env/native: `file://` path arguments, like Node's `fileURLToPath`. MIT OR Apache-2.0.
 url = "2"
 percent-encoding = "2"
-# env/native: `createTempFile` names, like Node's `randomUUID()`. Apache-2.0 OR MIT.
 uuid = { version = "1", features = ["v4"] }
-# env/native_watch: content hashes of recently modified files in polling mode. MIT OR Apache-2.0.
 sha2 = "0.10"
-# harness/scheduler: the live task mirror and other scheduler maps keep JS
-# `Map`/`Set` insertion order. Apache-2.0 OR MIT.
 indexmap = "2"
-# codemode/sandbox: the QuickJS VM code mode scripts run in, as upstream's
-# pi-codemode: deterministic (it runs only when the host delivers a result,
-# with no I/O or timers), so a script replays after a restart. Bundles and
-# builds QuickJS-ng with `cc`. MIT.
 rquickjs = "0.15"
-# codemode/output: decode `image()` data to save it (TS `atob`). Already in the
-# graph through eukhe-ai. MIT OR Apache-2.0.
 base64 = "0.22"
 
 [features]
-# `eukhe_durable::testing`: the storage and environment conformance suites
-# and the randomized tests' generator, for the crate's own tests.
 testing = []
 
 [dev-dependencies]
 eukhe-durable = { path = ".", features = ["testing"] }
 tempfile = "3"
-# Paused tokio time for the task sleep tests (TS real timers against an
-# injected Harness clock). MIT.
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

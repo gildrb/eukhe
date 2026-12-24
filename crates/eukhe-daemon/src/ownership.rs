@@ -9,7 +9,6 @@ use crate::descriptor::persist_worker;
 use crate::registry::ResidentWorker;
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
-/// No resident session answers to the selector.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Unknown active session: {selector}")]
 pub(crate) struct UnknownActiveSession {
@@ -17,18 +16,6 @@ pub(crate) struct UnknownActiveSession {
 }
 
 impl Supervisor {
-  /// Resolve the resident a `retry_worker` targets: the direct match on
-  /// the root active session id or the root persisted session id (TS
-  /// `direct`), then the generic selector resolution. This is the ONE
-  /// descriptor-scan primitive behind the owned-session arms
-  /// (`complete_owned_session`, `promote_owned_session`,
-  /// `retry_worker`), so the boot-reconciliation quarantine fences
-  /// HERE, by construction: a quarantined resident's descriptor never
-  /// matches — a `retry_worker` with a superseded durable id must not
-  /// reach the live-but-unreconciled worker (its summary would name the
-  /// wrong session, and a disconnected one would RELAUNCH the stale
-  /// persisted create path). The refusal reads as the unknown session —
-  /// the conservative miss, never a route on the unreconciled identity.
   async fn resolve_retry_target(
     &self,
     selector: &str,
@@ -46,8 +33,6 @@ impl Supervisor {
         return Ok(resident);
       }
     }
-    // The registry's miss is this refusal: the selector names no
-    // resident the owned-session arms may reach.
     self
       .registry
       .resolve(selector)
@@ -57,8 +42,6 @@ impl Supervisor {
       })
   }
 
-  /// `complete_owned_session`: the owner stops its session worker (the
-  /// TS ownership check, then `stopWorker`).
   pub(crate) async fn handle_complete_owned_session(
     self: &Arc<Self>,
     active_session_id: &str,
@@ -79,9 +62,6 @@ impl Supervisor {
     Ok(None)
   }
 
-  /// `promote_owned_session`: the owner clears the ownership so the
-  /// session outlives its creating client (TS `promoteOwnedWorker`).
-  /// The response carries the session's public summary.
   pub(crate) async fn handle_promote_owned_session(
     self: &Arc<Self>,
     active_session_id: &str,
@@ -91,22 +71,15 @@ impl Supervisor {
     self
       .promote_owned_worker(&resident, effective_client_id)
       .await?;
-    // The fresh public summary (TS `publicSummary`).
     Ok(self.retry_summary(&resident).await)
   }
 
-  /// `retry_worker`: the supervisor's manual recovery trigger (TS
-  /// supervisor arm - the worker never sees it): clear the stop
-  /// markers, reconnect or relaunch the worker, and answer the
-  /// session's summary (`data: null` when none can be read).
   pub(crate) async fn handle_retry_worker(
     self: &Arc<Self>,
     active_session_id: &str,
     effective_client_id: &str,
   ) -> anyhow::Result<Option<Value>> {
     let resident = self.resolve_retry_target(active_session_id).await?;
-    // The client access gate (TS `assertWorkerAccessibleToClient`): a
-    // worker another client owns is invisible through this selector.
     {
       let descriptor = resident.descriptor.lock().await;
       if descriptor
@@ -141,7 +114,6 @@ impl Supervisor {
         descriptor.lifecycle = old_lifecycle;
         anyhow::bail!("Failed to persist worker recovery: {error:#}");
       }
-      // Relaunch may replace the diagnostic that led to this retry.
       descriptor.last_error.clone()
     };
     resident
@@ -176,8 +148,6 @@ impl Supervisor {
     Ok(self.retry_summary(&resident).await)
   }
 
-  /// The worker's current summary via `get_state` (`None` when the
-  /// worker cannot answer - the TS arm answers `data: null` then).
   async fn retry_summary(&self, resident: &Arc<ResidentWorker>) -> Option<Value> {
     match self
       .route_command_typed(
@@ -206,8 +176,6 @@ mod tests {
   use crate::supervisor::Supervisor;
   use crate::supervisor_roster::WorkerRosterDelta;
 
-  /// One supervisor with one registered resident whose persisted identity
-  /// (`s0` / `s0.jsonl`) the quarantine fence must never serve.
   async fn supervisor_with_stale_identity(dir: &std::path::Path) -> Arc<Supervisor> {
     let supervisor = Arc::new(
       Supervisor::new(crate::supervisor::SupervisorOptions {
@@ -245,13 +213,6 @@ mod tests {
     supervisor
   }
 
-  /// The boot-reconciliation quarantine fences the owned-session scan:
-  /// a `retry_worker`/`complete`/`promote` selector — the address OR the
-  /// OLD durable id — never reaches a live-but-unreconciled worker
-  /// (whose summary would name the wrong session, or whose relaunch
-  /// would replay the stale persisted create path). The live word
-  /// (the worker's own roster push) reconciles the identity and the
-  /// scan serves again — on the reconciled identity only.
   #[tokio::test]
   async fn the_owned_session_scan_refuses_a_quarantined_identity() {
     let dir = std::env::temp_dir().join(format!("pa-own-{}", uuid::Uuid::new_v4()));
@@ -259,8 +220,6 @@ mod tests {
     let supervisor = supervisor_with_stale_identity(&dir).await;
     let resident = supervisor.registry.get("w-a").await.expect("resident");
 
-    // The quarantined boot outcome: every owned-session selector
-    // refuses — the address AND the stale persisted durable id.
     resident.mark_identity_quarantined();
     assert!(
       supervisor.resolve_retry_target("w-a").await.is_err(),
@@ -271,8 +230,6 @@ mod tests {
       "the stale persisted durable id never reaches the worker"
     );
 
-    // The live word: the worker's own roster push (no command
-    // channel involved) reconciles the identity onto sA.
     let summary = json!({
         "id": "w-a",
         "lifecycle": "live",
@@ -321,9 +278,6 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
   }
 
-  /// A dropped worker connection leaves the writer channel installed, but
-  /// routing already knows the connection is gone. `retry_worker` must
-  /// relaunch the worker instead of reporting the stale channel ready.
   #[tokio::test]
   async fn a_disconnected_retry_relaunches_instead_of_trusting_the_installed_channel() {
     let dir = std::env::temp_dir().join(format!("pa-retry-{}", uuid::Uuid::new_v4()));

@@ -2,7 +2,6 @@ use std::path::Path;
 
 use super::*;
 
-/// The first scripted answer: long enough to stream in several paced chunks.
 const ANSWER: &str = "hello from scripted, streamed in several small pieces";
 
 #[test]
@@ -27,7 +26,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     Some("protocol-7-schema-33-683bc1f7dffc".to_string())
   );
   assert!(hello["supervisorOwnerToken"].is_string());
-  // The platform's pid-reuse identity (`proc:` on Linux, `ps:` on macOS).
   let start_id = eukhe_types::platform::process::process_start_id(daemon.child.id())
     .expect("the supervisor's start id");
   assert_eq!(
@@ -72,8 +70,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     ])
   );
 
-  // Bare commands are rejected exactly like the TS supervisor: the
-  // client-facing protocol requires the command envelope.
   client.send(&serde_json::json!({ "type": "list", "id": "bare" }));
   let rejected = client.read_response("bare");
   assert_eq!(rejected["command"], "parse");
@@ -83,7 +79,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     "Daemon commands require protocol 7 or newer"
   );
 
-  // Empty list: no live sessions.
   client.send_command("l1", &serde_json::json!({ "type": "list" }));
   let list = client.read_response("l1");
   assert_eq!(list["success"], true, "list failed: {list}");
@@ -118,7 +113,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     .expect("session id in create response")
     .to_string();
 
-  // Attach and stream the first turn.
   client.send_command(
     "a1",
     &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
@@ -151,8 +145,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     .keys()
     .map(String::as_str)
     .collect();
-  // TS `createSessionSnapshot` key order: activeSessionId, summary,
-  // state, messages, lastEventSequence, lastEventCursor, children.
   assert_eq!(
     snapshot_keys,
     vec![
@@ -189,8 +181,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
       Some("message_start") => saw_start = true,
       Some("message_update") => updates += 1,
       Some("message_end") if event["message"]["role"] == "assistant" => {
-        // pi-ai assistant content is a block array (the old scripted
-        // engine emitted a plain string).
         final_text = event["message"]["content"][0]["text"]
           .as_str()
           .expect("final text")
@@ -204,7 +194,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   assert!(updates > 0, "assistant updates streamed ({updates} seen)");
   assert_eq!(final_text, ANSWER);
 
-  // The final answer is queryable.
   client.send_command(
     "g1",
     &serde_json::json!({
@@ -219,13 +208,11 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   );
   assert_eq!(final_answer["data"]["text"], ANSWER);
 
-  // The session appears in list.
   client.send_command("l2", &serde_json::json!({ "type": "list" }));
   let list = client.read_response("l2");
   let sessions = list["data"]["sessions"].as_array().expect("sessions");
   assert_eq!(sessions.len(), 1);
   assert_eq!(sessions[0]["id"], session_id.as_str());
-  // Session-summary fields match the TS `SessionSummary` wire shape.
   assert_eq!(sessions[0]["runtimeKind"], "top-level");
   assert_eq!(sessions[0]["rlmDepth"], 0);
   assert_eq!(sessions[0]["unfinishedActionCount"], 0);
@@ -235,14 +222,11 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   assert!(sessions[0]["lastActivityAt"]
     .as_str()
     .is_some_and(|v| v.ends_with('Z')));
-  // Usage from the scripted turn: input tokens and cost, zero total absent.
   let usage = &sessions[0]["usage"];
   assert!(usage["inputTokens"].as_u64().unwrap_or_default() > 0);
   assert!(usage["outputTokens"].as_u64().unwrap_or_default() > 0);
   assert!(usage["cost"].as_f64().unwrap_or_default() >= 0.0);
 
-  // Saved-session listing: item + progress events, then the final response
-  // (differential shape from the TS supervisor's `handleSavedSessionList`).
   client.send_command("e1", &serde_json::json!({ "type": "list_saved_sessions" }));
   let rejected = client.read_response("e1");
   assert_eq!(rejected["success"], false);
@@ -268,8 +252,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
       Some("session_list_item") => {
         items += 1;
         let session = line["session"].clone();
-        // Durable sessions are directories holding the `main.jsonl`
-        // commit log, not `<id>.jsonl` files.
         assert!(session["path"]
           .as_str()
           .is_some_and(|path| Path::new(path).join("main.jsonl").is_file()));
@@ -317,7 +299,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     "Unknown active session: no-such-session"
   );
 
-  // Second turn of the script replays the next response.
   client.send_command(
     "p2",
     &serde_json::json!({

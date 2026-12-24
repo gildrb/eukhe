@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW kernel_fetching_finds_a_fetch
-#
-# Induction on the actions before the fetch: each passes the test on to
-# the rest, and a fetch (of the uv or of the CPython) answers True; an
-# action that is no fetch at that place contradicts the premise.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

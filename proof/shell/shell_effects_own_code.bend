@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW shell_effects_own_code
-# A code that is not 6 is kept (Tl.plain.add with drop False).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

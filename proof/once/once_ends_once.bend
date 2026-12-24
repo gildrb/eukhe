@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_ends_once
-#
-# PROOF: the invariant LW.on.inv holds of the first world and after every
-# event, for every policy (LW.on.run); a world it holds of journaled at
-# most one end (LW.on.outw).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

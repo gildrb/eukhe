@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW dir_step_undecided
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director
 import ../base/list.bend as LList
 import ./base.bend as LA
 
-# no layer decides: the decision hands back with the layers that stay
 def pu.none(+s: List<&2, Dr.Layer>, +va: List<&2, Dr.Verdict>, +vr: List<&2, Dr.Verdict>, +r: Bool, +st: Bool, one: {Nat.is_eq(List.length(&2, Dr.Layer, s), List.length(&2, Dr.Verdict, va)) == True{} : Bool}, pass: {Director.dir_all_pass(va) == True{} : Bool}) -> {Dr.decide.go(s, List.append(&2, Dr.Verdict, va, vr), r, st) == Dr.Dec{Dr.Hand{}, Director.dir_stayers(s, va)} : Dr.Dec}:
   +St = Director.dir_stayers(s, va)
   +vs = List.append(&2, Dr.Verdict, va, vr)

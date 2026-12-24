@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW gateway_answer_blank
-#
-# PROOF: the code joins the blocks as Base's join does (gab.join); that text is blank (blank, gab.blank), so nothing is sent. Other stops contradict st.
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../laws/gateway_answer.bend as GatewayAnswer
 import ./base.bend as LA
 
-# the joined blocks answered, given whether they are blank
 def gab2.pick(+ts: List<&2, String>, +bb: Bool, +hb: {Ga.blank(String.join(ts, "\n\n")) == bb : Bool}) -> {Ga.text(ts) == Ga.text.of(String.join(ts, "\n\n"), bb) : Ga.Answer}:
   +j = Ga.join("\n\n", ts)
   +J = String.join(ts, "\n\n")

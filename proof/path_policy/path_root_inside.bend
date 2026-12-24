@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW path_root_inside
-#
-# PROOF: the root q is at or above k ++ q (pcc.under_app), so some root is
-# (pri.any): the model's root test; with no loop, not Secret and not
-# Protected, the class picked is Inside (pri.pick).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./base.bend as LA
 import ./base/class.bend as LAC
 
-# a root at or above the path is among the roots
 def pri.any(ro1: List<&2, List<&2, Nat>>, +q: List<&2, Nat>, +ro2: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, h: {Pp.under(q, at) == True{} : Bool}) -> {Pp.any_under(List.append(&2, List<&2, Nat>, ro1, q <> ro2), at) == True{} : Bool}:
   match ro1:
     case Nil{}:
@@ -19,7 +12,6 @@ def pri.any(ro1: List<&2, List<&2, Nat>>, +q: List<&2, Nat>, +ro2: List<&2, List
     case +p <> +rest:
       LA.pp.or_tr(Pp.under(p, at), Pp.any_under(List.append(&2, List<&2, Nat>, rest, q <> ro2), at), pri.any(rest, q, ro2, at, h))
 
-# held by a root, no loop, not Protected, not Secret: Inside
 def pri.pick(s: Bool, p: Bool, np: {Pp.demote(Pp.cls.pick(s, p, True{}), False{}) != Pp.Protected{} : Pp.Cls}, ns: {Pp.demote(Pp.cls.pick(s, p, True{}), False{}) != Pp.Secret{} : Pp.Cls}) -> {Pp.demote(Pp.cls.pick(s, p, True{}), False{}) == Pp.Inside{} : Pp.Cls}:
   match s:
     case True{}:

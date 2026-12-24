@@ -46,7 +46,6 @@ fn provider_options(stream: StreamOptions, extra: JsonValue) -> ProviderStreamOp
   }
 }
 
-/// A fetch answering every call with a complete SSE body.
 fn completed_fetch() -> (FetchFunction, Arc<super::support::FetchRecorder>) {
   mock_fetch(|_, _| {
     Box::pin(async { Ok(sse_response(&build_sse_payload("completed", false, None))) })
@@ -147,7 +146,6 @@ async fn streams_sse_responses_and_forwards_raw_provider_events() {
   assert!(seen.iter().all(|(_, event_model)| *event_model == model));
 }
 
-// Regression test for https://github.com/earendil-works/pi/issues/9047
 #[tokio::test]
 async fn processes_a_terminal_sse_event_without_a_trailing_blank_line() {
   let _isolation = isolate().await;
@@ -612,11 +610,6 @@ async fn clamps_minimal_reasoning_effort_to_low() {
   }
 }
 
-/// Thinking off (the caller turns reasoning off) on Codex sends the lowest
-/// offered effort with its summary (the lowest-effort disable mode; the
-/// Codex models never send `none` as the off effort), also for a map whose
-/// `off` is `none`. A request that names no effort and does not turn
-/// reasoning off sends no `reasoning`.
 #[tokio::test]
 async fn sends_the_lowest_effort_with_its_summary_when_thinking_is_off() {
   let cases = [
@@ -746,8 +739,6 @@ async fn does_not_set_session_id_x_client_request_id_headers_when_session_id_is_
   assert!(!call.headers.contains_key("x-client-request-id"));
 }
 
-/// A fetch answering 429 `rate_limit_exceeded` with `headers` for the first
-/// `failures` calls and a completed stream afterwards.
 fn rate_limited_fetch(
   failures: usize,
   headers: Vec<(String, String)>,
@@ -802,11 +793,8 @@ async fn uses_retry_after_headers_for_sse_retries() {
       60_000.0,
     ),
     (
-      // The HTTP date has whole-second precision and the clock is real:
-      // the delay lands within the second before the 45s target.
       "retry-after HTTP date",
       || {
-        // `new Date(Date.now() + 45_000).toUTCString()`.
         let target = super::super::clock_ms() + 45_000.0;
         vec![
           ("content-type".into(), "application/json".into()),
@@ -830,7 +818,6 @@ async fn uses_retry_after_headers_for_sse_retries() {
     assert_eq!(first_text(&result).as_deref(), Some("Hello"), "{name}");
     let calls = calls.calls();
     assert_eq!(calls.len(), 2, "{name}");
-    // TS asserts `setTimeout(_, expectedDelay)`; paused time measures the wait.
     let waited = calls[1].at.duration_since(calls[0].at).as_secs_f64() * 1000.0;
     assert!(
       waited >= min_delay && waited <= max_delay,
@@ -839,7 +826,6 @@ async fn uses_retry_after_headers_for_sse_retries() {
   }
 }
 
-/// `Date.prototype.toUTCString()` of a Unix-ms timestamp.
 fn format_http_date(ms: f64) -> String {
   const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
   const MONTHS: [&str; 12] = [
@@ -850,7 +836,6 @@ fn format_http_date(ms: f64) -> String {
   let seconds = (ms / 1000.0).floor() as i64;
   let days = seconds.div_euclid(86_400);
   let secs_of_day = seconds.rem_euclid(86_400);
-  // Howard Hinnant's civil_from_days.
   let z = days + 719_468;
   let era = z.div_euclid(146_097);
   let doe = z - era * 146_097;
@@ -980,7 +965,6 @@ async fn uses_exponential_backoff_across_repeated_sse_retries_without_retry_head
   assert_eq!(delays, [1000, 2000, 4000]);
 }
 
-/// `max-thinking.test.ts`: "sends max to the Codex Responses API for %s".
 #[tokio::test]
 async fn sends_max_to_the_codex_responses_api() {
   for model_id in [

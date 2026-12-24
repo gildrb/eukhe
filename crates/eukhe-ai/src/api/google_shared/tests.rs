@@ -8,8 +8,6 @@ use super::test_support::{assistant, context, model};
 use super::*;
 use crate::api::constrained_sampling::{StrictPlan, StrictSupport};
 
-/// The strict plan of `tools` on a provider that takes strict schemas,
-/// with no cap.
 fn strict_capable(tools: &[Tool]) -> StrictPlan {
   let support = StrictSupport {
     supported: true,
@@ -194,8 +192,6 @@ fn returns_undefined_for_empty_tool_list() {
   );
 }
 
-/// eukhe: a forced choice is Gemini's `ANY` mode; a named tool also narrows
-/// the allowed functions to it.
 #[test]
 fn forced_tool_choices_use_any_mode_and_name_the_tool() {
   use crate::types::{SimpleStreamOptions, ToolChoice};
@@ -484,7 +480,6 @@ fn nests_image_tool_results_for_gemini_3_google_api_models() {
   assert!(image_response["parts"][0].get("inlineData").is_some());
 }
 
-/// Shaped like `@google/genai`'s `ApiError`: has `status`, but no `headers`.
 fn google_api_error(status: u16) -> Thrown {
   ErrorObject {
     status: Some(Some(JsonValue::from(status))),

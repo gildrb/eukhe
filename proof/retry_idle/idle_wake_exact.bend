@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW idle_wake_exact
-# d above since is since below d; the two selectors pick alike.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry_idle.bend as RetryIdle

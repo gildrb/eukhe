@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW effect_once
-# Every history from w0 is a shape (LA.ep.from_w0); every shape ran at
-# most once or recorded a safe intent (LA.ep.once).
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc

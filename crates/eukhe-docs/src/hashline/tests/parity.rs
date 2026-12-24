@@ -18,11 +18,6 @@ const FIXTURES: &[&str] = &[
   "parity_recovery_session_chain.json",
 ];
 
-/// Cases whose expected result comes from omp's tree-sitter parse probe
-/// (boundary repair, annotation echoes, opener escapes, broken-parse
-/// warnings). Every one targets a `.ts`/`.tsx`/`.rs` path; without grammars
-/// eukhe behaves as omp does for a path without one. They need tree-sitter
-/// (Phase 5).
 const NEEDS_TREE_SITTER: &[(&str, &str)] = &[
   (
     "parity_boundary_repair.json",

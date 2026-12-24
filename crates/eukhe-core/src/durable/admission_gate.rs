@@ -21,21 +21,15 @@ use crate::admission::{
   AdmissionError, AdmissionHandle, AdmissionRequest, QueuedNotice, ADMISSION_CAPACITY_DIAGNOSTIC,
 };
 
-/// Receives the session's admission state whenever it changes (`None`: no
-/// request waits for or holds a slot). Called synchronously in change
-/// order; it must not block.
 pub type AdmissionStateSink = Arc<dyn Fn(Option<ModelAdmission>) + Send + Sync>;
 
-/// Where one gated request stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-  /// Asking for a slot, not (yet) known to wait.
   Asking,
   Queued,
   Generating,
 }
 
-/// The phases of the session's gated requests, folded into one state.
 struct Tracker {
   requests: Mutex<TrackerState>,
   sink: Option<AdmissionStateSink>,
@@ -49,9 +43,6 @@ struct TrackerState {
 }
 
 impl Tracker {
-  /// Move request `id` to `phase` (`None` removes it) and report the
-  /// session state when it changed. The sink runs under the lock so the
-  /// reports keep their order.
   fn set(&self, id: u64, phase: Option<Phase>) {
     let mut state = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
     match phase {
@@ -80,7 +71,6 @@ impl Tracker {
   }
 }
 
-/// One gated request's place in the tracker; dropping it removes it.
 struct Tracked {
   tracker: Arc<Tracker>,
   id: u64,
@@ -123,8 +113,6 @@ fn abort_stream(sink: &WeakAssistantMessageEventStream, model: &Model) {
   }
 }
 
-/// No strong output handle may cross an await here: ownership belongs to the
-/// caller's handles, iterators and result futures, never to this forwarding task.
 async fn forward(
   inner: AssistantMessageEventStream,
   sink: &WeakAssistantMessageEventStream,
@@ -157,7 +145,6 @@ async fn forward(
   }
 }
 
-/// The admission gate of one session.
 pub(crate) struct AdmissionGate {
   admission: AdmissionHandle,
   settings: Arc<EukheSettings>,
@@ -181,8 +168,6 @@ impl AdmissionGate {
     })
   }
 
-  /// Whether requests to `provider_id` are limited (the current global
-  /// settings; a changed file applies to the next request).
   fn limited(&self, provider_id: &str) -> bool {
     self
       .settings
@@ -192,11 +177,6 @@ impl AdmissionGate {
       .is_some()
   }
 
-  /// The stream of one gated request: an abortable slot acquisition, then
-  /// `start`'s stream forwarded until completion, abort or the last consumer drops.
-  /// The stream's idle `clock` is held while the request waits for its
-  /// slot: a queue is not a stall (H6.3). Must be called inside a tokio
-  /// runtime (the provider contract runs every request on one).
   fn admitted(
     self: &Arc<Self>,
     provider_id: &str,
@@ -265,12 +245,6 @@ impl AdmissionGate {
     outer
   }
 
-  /// The stream of a request to an unlimited provider: it goes out at
-  /// once, as an ungated request does, while an interactive slot is
-  /// taken alongside it, only so the chat-memory compactor's background
-  /// requests stand aside. The slot (or its pending acquire) is let go
-  /// when the stream ends; when the authority cannot be asked, the
-  /// request runs without one.
   fn alongside(
     self: &Arc<Self>,
     provider_id: &str,
@@ -311,7 +285,6 @@ impl AdmissionGate {
   }
 }
 
-/// A request that never reached its provider.
 fn failure(model: &Model, stop_reason: StopReason, error_message: String) -> AssistantMessage {
   let timestamp = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
@@ -340,7 +313,6 @@ fn failure(model: &Model, stop_reason: StopReason, error_message: String) -> Ass
   }
 }
 
-/// Gate every provider row of `models` (re-wrapped in place).
 pub(crate) fn wrap_models_with_admission(models: &Models, gate: &Arc<AdmissionGate>) {
   for provider in models.get_providers() {
     let mut provider = (*provider).clone();

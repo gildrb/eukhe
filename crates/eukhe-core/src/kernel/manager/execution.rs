@@ -5,8 +5,6 @@ use super::{
   MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS,
 };
 
-/// An absent pipe slot is an in-progress frame, never a reusable stream.
-/// Only a complete write returns the pipe to its slot.
 struct IncompleteFrame<'a, W> {
   inner: &'a Inner,
   slot: &'a mut Option<W>,
@@ -33,14 +31,12 @@ impl ActiveExecution {
 }
 
 impl Inner {
-  /// Write one JSON-lines request frame; completes when the OS accepted the bytes.
   pub(crate) async fn write_line(&self, frame: &Value) -> anyhow::Result<()> {
     let mut line = frame.to_string();
     line.push('\n');
     self.write_line_with(|| Ok(line)).await
   }
 
-  /// Prepare deadline-sensitive frames only after stdin admission.
   pub(super) async fn write_line_with(
     &self,
     line: impl FnOnce() -> anyhow::Result<String>,
@@ -55,9 +51,6 @@ impl Inner {
     self.write_frame(&stdin, line).await
   }
 
-  /// Mutex admission is cancellation-safe. Once writing starts, cancellation
-  /// or an IO error closes the pipe and ends this kernel, never splicing a
-  /// later request into an incomplete JSON frame.
   pub(super) async fn write_frame<W: tokio::io::AsyncWrite + Unpin, L: AsRef<[u8]>>(
     &self,
     stdin: &tokio::sync::Mutex<Option<W>>,
@@ -88,10 +81,6 @@ impl Inner {
     self.write_line(&frame).await
   }
 
-  /// The abort's interrupt went unanswered past the grace: settle the
-  /// request as killed with the output so far, then kill the kernel's
-  /// process group. The manager turns defunct; the next start revives the
-  /// last namespace snapshot.
   pub(crate) fn kill_after_abort_grace(&self, execution: &Arc<ActiveExecution>) {
     let Some((mut buffers, background)) = self.settle(execution) else {
       return;
@@ -120,7 +109,6 @@ impl Inner {
     }
   }
 
-  /// Publish the late handler and claim both outputs before another event can route.
   fn settle(&self, execution: &Arc<ActiveExecution>) -> Option<(ExecBuffers, Background)> {
     let mut slot = lock(&execution.buffers);
     let mut g = lock(&self.guarded);
@@ -175,7 +163,6 @@ impl ActiveExecution {
 }
 
 impl Guarded {
-  /// A stale writer or timer cannot consume a newer request's output.
   pub(super) fn clear_execution(&mut self, execution: &Arc<ActiveExecution>) -> Option<Background> {
     self
       .active_execution
@@ -222,7 +209,6 @@ impl Inner {
       };
       let entry = g.late_handlers.remove(position).expect("position checked");
       let callback = entry.1.clone();
-      // Refresh recency, matching the TS map delete+set.
       g.late_handlers.push_back(entry);
       callback
     };

@@ -27,50 +27,36 @@ pub(super) fn thrown(message: String) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// The abort check every store operation makes: an absent signal never
-/// aborts; an aborted one throws its reason.
 fn check_abort(signal: Option<&AbortSignal>) -> Result<(), Thrown> {
   signal.map_or(Ok(()), AbortSignal::throw_if_aborted)
 }
 
-/// Why the `auth.json` document could not be read or updated.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum AuthDocumentError {
-  /// The document could not be read (the whole cause chain renders).
   #[error("Failed to read {0:#}")]
   Read(#[source] anyhow::Error),
-  /// The document is not a JSON object document.
   #[error("Failed to parse the document: {0:#}")]
   Parse(#[source] anyhow::Error),
-  /// The locked read-modify-write failed.
   #[error("{0:#}")]
   Update(#[source] anyhow::Error),
-  /// The lock ran without running the update.
   #[error("the locked update did not run")]
   UpdateNotRun,
 }
 
-/// Why the `auth.json` credential store failed. pi-ai's store contract
-/// throws a JS-shaped error: the [`Thrown`] conversion renders this text
-/// once, as the error object's message.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum AuthJsonError {
   #[error("auth.json: {0}")]
   Document(#[from] AuthDocumentError),
-  /// A stored entry does not have the credential shape.
   #[error("Invalid auth.json credential for provider \"{provider}\"")]
   InvalidCredential { provider: String },
-  /// A stored entry's field does not decode.
   #[error("Invalid auth.json credential for provider \"{provider}\": {source}")]
   InvalidCredentialField {
     provider: String,
     #[source]
     source: serde_json::Error,
   },
-  /// A credential did not serialize into its entry.
   #[error("{0}")]
   Serialize(#[source] serde_json::Error),
-  /// The blocking file task was cancelled.
   #[error("file access task stopped: {0}")]
   TaskStopped(#[source] tokio::task::JoinError),
 }
@@ -81,8 +67,6 @@ impl From<AuthJsonError> for Thrown {
   }
 }
 
-/// Runs eukhe's synchronous file protocol (and `!command` key resolution)
-/// off the async workers.
 pub(super) async fn blocking<T, F>(task: F) -> Result<T, Thrown>
 where
   T: Send + 'static,
@@ -95,7 +79,6 @@ where
   }
 }
 
-/// The parsed JSON object document behind `backend` (`{}` when empty).
 fn read_document(
   backend: &FileAuthStorageBackend,
 ) -> Result<Map<String, Value>, AuthDocumentError> {
@@ -105,10 +88,6 @@ fn read_document(
     .map_err(AuthDocumentError::Parse)
 }
 
-/// Locked read-modify-write of the document. `update` sees the parsed
-/// document (an empty one when the file is missing or does not parse) and
-/// returns the edit of one entry it makes, if any; the compiled core
-/// decides what to write ([`edit_storage_data`]).
 fn update_document<T>(
   backend: &FileAuthStorageBackend,
   mut update: impl FnMut(&Map<String, Value>) -> (Option<config::Edit<String, Value>>, T),
@@ -130,10 +109,6 @@ fn update_document<T>(
   outcome.ok_or(AuthDocumentError::UpdateNotRun)
 }
 
-/// pi-ai [`CredentialStore`] over eukhe's `auth.json`, for one session: a
-/// provider's credential is the account the session sticks to
-/// ([`AccountBook`]), else its first. Writes are serialized per provider
-/// in-process; the file protocol serializes them across processes.
 pub(super) struct AuthJsonCredentialStore {
   book: Arc<AccountBook>,
   chains: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -164,9 +139,6 @@ impl AuthJsonCredentialStore {
   }
 }
 
-/// The credential this session reads for `provider_id` from its entry
-/// (the pinned account's, else the first account's; an MCP server's own),
-/// with the account's identity.
 fn session_credential(
   book: &AccountBook,
   provider_id: &str,
@@ -176,9 +148,6 @@ fn session_credential(
     .map(|(identity, credential)| (identity, Value::Object(credential)))
 }
 
-/// The provider's entry with the credential of the account `identity`
-/// replaced by `next` (the entry itself for an MCP server; a new account
-/// when the provider has none).
 fn entry_with(provider_id: &str, entry: Option<&Value>, identity: &str, next: Value) -> Value {
   let object = match next {
     Value::Object(object) if keeps_accounts(provider_id) => object,
@@ -198,8 +167,6 @@ fn invalid_credential(provider_id: &str) -> AuthJsonError {
   }
 }
 
-/// An auth.json entry as a pi-ai credential (format mapping only). `None`
-/// for eukhe-only credential types.
 fn stored_credential(
   provider_id: &str,
   value: &Value,
@@ -245,8 +212,6 @@ fn stored_credential(
   }
 }
 
-/// The credential type an auth.json entry stores; `None` for eukhe-only
-/// types (`mcp_static_token`, ...) and entries without one.
 #[derive(Clone, Copy)]
 enum StoredType {
   ApiKey,
@@ -261,8 +226,6 @@ fn stored_type(entry: &Value) -> Option<StoredType> {
   }
 }
 
-/// eukhe's read-time resolution of a stored credential: the
-/// configured-value resolution of the key.
 fn resolve_stored_credential(credential: Credential) -> Credential {
   let Credential::ApiKey(mut credential) = credential else {
     return credential;
@@ -271,7 +234,6 @@ fn resolve_stored_credential(credential: Credential) -> Credential {
   Credential::ApiKey(credential)
 }
 
-/// A pi-ai credential as its auth.json entry.
 fn credential_entry(credential: &Credential) -> Result<Value, AuthJsonError> {
   match credential {
     Credential::OAuth(credential) => {
@@ -311,7 +273,6 @@ impl CredentialStore for AuthJsonCredentialStore {
       let Some(credential) = stored_credential(provider_id, &entry)? else {
         return Ok(None);
       };
-      // A `!command` key runs a process: off the async workers.
       blocking(move || Ok(Some(resolve_stored_credential(credential)))).await
     })
   }
@@ -367,22 +328,17 @@ impl CredentialStore for AuthJsonCredentialStore {
       task_signal.throw_if_aborted()?;
       let read_backend = Arc::clone(book.backend());
       let document = blocking(move || Ok(read_document(&read_backend)?)).await?;
-      // The account this session reads: a refresh rewrites only it.
       let previous = session_credential(&book, &id, document.get(&id));
       let current = previous
         .as_ref()
         .map(|(_, entry)| stored_credential(&id, entry))
         .transpose()?
         .flatten();
-      // `f` (an OAuth refresh: a network round trip) runs outside the
-      // document lock, like eukhe's load-then-lock refresh.
       let Some(next) = f(current.clone()).await? else {
         return Ok(current);
       };
       task_signal.throw_if_aborted()?;
       let entry = credential_entry(&next)?;
-      // An entry that stays as stored (a failed refresh that keeps
-      // the stored login) is not written back.
       if previous
         .as_ref()
         .is_some_and(|(_, stored)| *stored == entry)
@@ -400,8 +356,6 @@ impl CredentialStore for AuthJsonCredentialStore {
           let unchanged =
             now.as_ref().map(|(_, entry)| entry) == previous.as_ref().map(|(_, entry)| entry);
           if !unchanged {
-            // Another writer changed the account while `f` ran
-            // (a peer's refresh): its newer credential stands.
             return (None, Some(now.map(|(_, entry)| entry)));
           }
           let written = entry_with(&write_id, document.get(&write_id), &identity, entry.clone());
@@ -433,8 +387,6 @@ impl CredentialStore for AuthJsonCredentialStore {
       task_signal.throw_if_aborted()?;
       blocking(move || {
         Ok(update_document(book.backend(), |document| {
-          // The session's account goes; the entry goes with its
-          // last account.
           let Some(entry) = document.get(&id) else {
             return (None, ());
           };
@@ -487,8 +439,6 @@ mod tests {
             "expires": 4_102_444_800_000_u64, "accountId": "acct-1"
         },
         "openai": { "type": "api_key", "key": "sk-openai" },
-        // An earlier release's entry with a field this build does not
-        // read.
         "retired": {
             "type": "api_key", "key": "pit-key",
             "team": { "teamId": "team-1", "name": "Team One" }
@@ -574,7 +524,6 @@ mod tests {
       })
     );
 
-    // An OAuth refresh rewrites only its entry, as its one account.
     let refreshed = OAuthCredential::new("rt-new", "sk-ant-oat-new", 1_800_000_000_000.0);
     assert_eq!(
       store
@@ -613,7 +562,6 @@ mod tests {
       })
     );
 
-    // Re-saving that key drops the field this build does not read.
     let retired = store.read("retired", options()).await.unwrap();
     store
       .modify("retired", replace_with(retired), options())
@@ -624,7 +572,6 @@ mod tests {
       json!({ "accounts": [{ "type": "api_key", "key": "pit-key", "identity": "key" }] })
     );
 
-    // `None` leaves the entry and resolves the current credential.
     assert_eq!(
       store
         .modify("openai", replace_with(None), options())
@@ -648,7 +595,6 @@ mod tests {
     let peer_path = path.clone();
     let modify: ModifyFn = Box::new(move |_current| {
       Box::pin(async move {
-        // A peer process refreshes while this refresh runs.
         update_document(&FileAuthStorageBackend::new(&peer_path), |_| {
           let peer = json!({
               "type": "oauth", "access": "peer-access", "refresh": "peer-refresh",
@@ -675,11 +621,6 @@ mod tests {
     );
   }
 
-  /// Regression (`AttentionMeasure` re-measure, six processes on one
-  /// auth.json): stores over one document, one per process, that find
-  /// its OAuth credential expired at once refresh it once. Each other
-  /// store waits for the refresh lock, re-reads the document, finds the
-  /// fresh token and serves it.
   #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
   async fn concurrent_refreshers_of_one_document_refresh_once() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -703,7 +644,6 @@ mod tests {
                 return Ok(None);
               }
               refreshes.fetch_add(1, Ordering::SeqCst);
-              // The token fetch's network round trip.
               tokio::time::sleep(std::time::Duration::from_millis(100)).await;
               Ok(Some(Credential::OAuth(fresh)))
             })
@@ -721,10 +661,6 @@ mod tests {
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
   }
 
-  /// A refresh that failed keeps the stored login (the provider
-  /// runtime's login watch answers the stored credential): nothing is
-  /// written, so a shared document is not rewritten by every request of
-  /// a run whose login expired.
   #[tokio::test]
   async fn an_unchanged_credential_is_not_written_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -769,7 +705,6 @@ mod tests {
       let entry = json!({ "type": "api_key", "key": "kb" });
       (Some(config::Edit::Set("b".to_owned(), entry)), ())
     };
-    // Invalid JSON: refused, the file is unchanged.
     let broken = r#"{ "a": { "type": "api_key", "key": "ka" },"#;
     std::fs::write(&path, broken).unwrap();
     assert_eq!(
@@ -779,8 +714,6 @@ mod tests {
       ),
       (true, broken.to_owned())
     );
-    // An unreadable file: refused with the read error, the file is
-    // unchanged.
     let document = r#"{ "a": { "type": "api_key", "key": "ka" } }"#;
     std::fs::write(&path, document).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();

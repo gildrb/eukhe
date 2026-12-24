@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_ffi_ask_fits_witness
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/run/state.bend as RnState

@@ -27,15 +27,12 @@ use crate::utils::json_parse::{
 use crate::utils::text::join_with;
 use crate::utils::wire_type::{wire_tag, wire_type};
 
-/// TS `resolveServiceTier(responseServiceTier, requestServiceTier)`.
 pub type ResolveServiceTierFn =
   Arc<dyn Fn(Option<&str>, Option<&str>) -> Option<String> + Send + Sync>;
 
-/// TS `OpenAIResponsesStreamOptions`.
 #[derive(Clone, Default)]
 pub struct OpenAIResponsesStreamOptions {
   pub on_provider_stream_event: Option<OnProviderStreamEvent>,
-  /// The requested `service_tier` wire value.
   pub service_tier: Option<String>,
   pub grammar_tool_input_properties: Option<GrammarToolInputProperties>,
   pub resolve_service_tier: Option<ResolveServiceTierFn>,
@@ -68,17 +65,14 @@ impl fmt::Debug for OpenAIResponsesStreamOptions {
   }
 }
 
-/// `new Error(message)`.
 fn error(message: impl Into<String>) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// A JS template-literal interpolation of an optional JSON value.
 fn template(value: Option<&JsonValue>) -> String {
   value.map_or_else(|| "undefined".to_owned(), js_to_string)
 }
 
-/// The truthy `key` field of `response_error`, stringified, or `fallback`.
 fn error_detail(response_error: Option<&JsonValue>, key: &str, fallback: &str) -> String {
   response_error
     .and_then(|error| error.get(key))
@@ -86,7 +80,6 @@ fn error_detail(response_error: Option<&JsonValue>, key: &str, fallback: &str) -
     .map_or_else(|| fallback.to_owned(), js_to_string)
 }
 
-/// `array?.map(...).join(sep)`: `undefined`/`null` join as "".
 fn join_parts(
   value: Option<&JsonValue>,
   separator: &str,
@@ -104,7 +97,6 @@ fn join_parts(
   )
 }
 
-/// TS `customInput` scratch of a grammar tool call.
 #[derive(Debug, Clone)]
 struct CustomInput {
   property: String,
@@ -135,16 +127,12 @@ impl CustomInput {
   }
 }
 
-/// Whether the call holds a final parse of its buffered text. A
-/// streaming preview may have auto-closed truncated JSON.
 #[derive(PartialEq, Eq)]
 enum ArgumentParse {
   Pending,
   Final,
 }
 
-/// One buffer per unfinished tool call, even when a later item reuses
-/// its output index. Only the matching kind of event can update it.
 enum ToolScratch {
   Function {
     partial: String,
@@ -153,14 +141,12 @@ enum ToolScratch {
   Custom(CustomInput),
 }
 
-/// A JS `Map` key for `event.output_index` (which may be absent).
 fn slot_key(event: &JsonValue) -> String {
   event
     .get("output_index")
     .map_or_else(|| "undefined".to_owned(), json_stringify)
 }
 
-/// TS `encodeTextSignatureV1(id, phase)`: `{ v: 1, id, phase? }`.
 fn encode_text_signature(id: Option<&JsonValue>, phase: Option<&JsonValue>) -> String {
   let mut payload = JsonObject::new();
   payload.insert("v".to_owned(), json!(1));
@@ -203,7 +189,6 @@ impl<'a> Processor<'a> {
     }
   }
 
-  /// Push the non-terminal event built around the live partial.
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
     self.stream.push_partial(self.output, event);
   }
@@ -311,7 +296,6 @@ impl<'a> Processor<'a> {
     Some(content_index)
   }
 
-  /// TS `backfillReasoningSignatures`.
   fn backfill_reasoning_signatures(&mut self, response_output: &[JsonValue]) -> Result<(), Thrown> {
     for item in response_output {
       if wire_type(item) != Some(ItemType::Reasoning)
@@ -351,7 +335,6 @@ impl<'a> Processor<'a> {
     Ok(())
   }
 
-  /// TS `finalizeResponse`.
   fn finalize_response(&mut self, response: Option<&JsonValue>) -> Result<(), Thrown> {
     self.saw_terminal_response_event = true;
     let Some(response) = response.filter(|response| !response.is_null()) else {
@@ -383,7 +366,6 @@ impl<'a> Processor<'a> {
       let cached_tokens = number(input_details.and_then(|details| details.get("cached_tokens")));
       let cache_write_tokens =
         number(input_details.and_then(|details| details.get("cache_write_tokens")));
-      // OpenAI includes cached and cache-write tokens in input_tokens, so subtract both.
       let input = (number(usage.get("input_tokens")) - cached_tokens - cache_write_tokens).max(0.0);
       self.output.usage = Usage {
         input: to_count(input),
@@ -529,7 +511,6 @@ impl<'a> Processor<'a> {
               let delta = delta.to_owned();
               self.push_tool_call_delta(index, Some(delta));
             }
-            // Rewritten arguments have no delta event: the live partial still takes them.
             None => self.stream.publish_partial(self.output),
           }
         }
@@ -645,8 +626,6 @@ impl<'a> Processor<'a> {
         match (kind, self.scratch.get_mut(&content_index)) {
           (ItemType::FunctionCall, Some(ToolScratch::Function { partial, parse })) => {
             let source = item.get("arguments").filter(|value| js_truthy(value));
-            // A final parse already represents the same text. A delta,
-            // even an empty one, leaves a streaming preview instead.
             if *parse == ArgumentParse::Pending
               || source.is_some_and(|value| value.as_str() != Some(partial.as_str()))
             {
@@ -665,7 +644,6 @@ impl<'a> Processor<'a> {
           }
           _ => return Ok(()),
         }
-        // Emit a custom tool's closing delta before applying its final namespace.
         self.scratch.remove(&content_index);
         let AssistantContentBlock::ToolCall(block) = &mut self.output.content[content_index] else {
           return Ok(());
@@ -710,7 +688,6 @@ impl<'a> Processor<'a> {
   }
 }
 
-/// A token count from a JS number (non-negative integers in practice).
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Saturating JS-number → count.
 fn to_count(value: f64) -> u64 {
   if value.is_finite() && value > 0.0 {
@@ -725,7 +702,6 @@ struct MappedStop {
   error_message: Option<String>,
 }
 
-/// TS `mapStopReason`.
 fn map_stop_reason(
   status: Option<&str>,
   incomplete_reason: Option<&str>,
@@ -738,7 +714,6 @@ fn map_stop_reason(
     return Ok(stop(StopReason::Stop));
   };
   Ok(match status {
-    // "in_progress" and "queued" are wonky ...
     "completed" | "in_progress" | "queued" => stop(StopReason::Stop),
     "incomplete" => {
       if incomplete_reason == Some("max_output_tokens") {
@@ -758,13 +733,7 @@ fn map_stop_reason(
   })
 }
 
-/// TS `processResponsesStream`. Errors of `events` propagate unchanged.
-///
 /// # Errors
-///
-/// What TS throws: stream errors, `error` / `response.failed` events, a
-/// stream without terminal response event, unfinished tool calls, callback
-/// failures.
 pub async fn process_responses_stream<S>(
   events: S,
   output: &mut AssistantMessage,

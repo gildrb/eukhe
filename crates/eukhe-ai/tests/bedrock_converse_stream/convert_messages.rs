@@ -159,7 +159,6 @@ async fn preserves_empty_property_names_in_streamed_tool_arguments() {
 
 #[test]
 fn rejects_unknown_user_and_assistant_content_blocks_at_the_transcript_boundary() {
-  // TS skips `{ type: "unknown" }` blocks; Rust transcripts cannot hold them.
   let user_message = serde_json::from_value::<Message>(json!({
       "role": "user",
       "content": [{ "type": "text", "text": "hello" }, { "type": "unknown", "data": "foo" }],

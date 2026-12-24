@@ -15,7 +15,6 @@ use super::error::RpcCommandError;
 use super::protocol::ResponseData;
 use super::reads::{agent_model, main_agent, rpc_context};
 
-/// The models whose providers have credentials (TS `getAvailable`).
 async fn available_models(session: &EukheSession) -> Result<Vec<Model>, RpcCommandError> {
   session
     .deps()
@@ -25,9 +24,6 @@ async fn available_models(session: &EukheSession) -> Result<Vec<Model>, RpcComma
     .map_err(RpcCommandError::Models)
 }
 
-/// `set_model` (TS `session.setModel`): resolve through the available
-/// catalog, switch the main conversation's model (clamping the thinking
-/// level), and persist the settings default.
 pub(crate) async fn set_model(
   state: &Arc<RpcState>,
   payload: &Value,
@@ -55,10 +51,6 @@ pub(crate) async fn set_model(
   ResponseData::serialized(&model)
 }
 
-/// Apply one model selection (the shared `set_model`/`cycle_model`
-/// tail): the model and the level [`carried_thinking_level`] carries,
-/// clamped to the new model, in one `configure` commit, then the settings
-/// default.
 async fn apply_model_selection(
   session: &EukheSession,
   model: &Model,
@@ -84,8 +76,6 @@ async fn apply_model_selection(
       cx,
     )
     .await?;
-  // The manual override resets the `model.backups` failover state (the
-  // sticky serving choice and every parked model go).
   if let Some(runtime) = session.deps().provider_runtime.get() {
     runtime.reset_model_failover();
   }
@@ -95,9 +85,6 @@ async fn apply_model_selection(
     .map_err(|source| RpcCommandError::Settings { source })
 }
 
-/// `cycle_model` (TS `session.cycleModel`, forward only on this wire):
-/// cycle within the available catalog; fewer than two candidates answer
-/// `null` like TS.
 pub(crate) async fn cycle_model(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
   let _ops = state.model_ops.lock().await;
   let handle = state.session.handle().await;
@@ -125,9 +112,6 @@ pub(crate) async fn cycle_model(state: &Arc<RpcState>) -> Result<ResponseData, R
   })))
 }
 
-/// `get_available_models` (TS `refreshAvailableModels`): the available
-/// catalog (the session's model collection refreshes its catalogs in the
-/// background from open).
 pub(crate) async fn get_available_models(
   state: &Arc<RpcState>,
 ) -> Result<ResponseData, RpcCommandError> {
@@ -136,8 +120,6 @@ pub(crate) async fn get_available_models(
   Ok(ResponseData::Present(json!({ "models": models })))
 }
 
-/// `set_thinking_level` (TS `session.setThinkingLevel`): clamp to what
-/// the model supports, switch on a change, and persist the default.
 pub(crate) async fn set_thinking_level(
   state: &Arc<RpcState>,
   payload: &Value,
@@ -156,10 +138,6 @@ pub(crate) async fn set_thinking_level(
   Ok(ResponseData::Absent)
 }
 
-/// Apply one thinking level (the shared `set`/`cycle` tail): an effective
-/// change configures the main conversation, persists the settings
-/// default (when the model can think or the level is a real reasoning
-/// request, TS parity), and publishes `thinking_level_changed`.
 async fn apply_thinking_level(
   state: &Arc<RpcState>,
   level: ModelThinkingLevel,
@@ -198,9 +176,6 @@ async fn apply_thinking_level(
   Ok(())
 }
 
-/// `cycle_thinking_level` (TS `session.cycleThinkingLevel`): one forward
-/// step through the levels the model offers (`cycle_thinking_level`); a
-/// ladder of fewer than two levels answers `null`.
 pub(crate) async fn cycle_thinking_level(
   state: &Arc<RpcState>,
 ) -> Result<ResponseData, RpcCommandError> {
@@ -219,9 +194,6 @@ pub(crate) async fn cycle_thinking_level(
   Ok(ResponseData::Present(json!({ "level": next.as_str() })))
 }
 
-/// `set_steering_mode` / `set_follow_up_mode` (TS
-/// `session.setSteeringMode`/`setFollowUpMode`): the session's own queue
-/// mode, which its inbox placement reads.
 pub(crate) async fn set_queue_mode(
   state: &Arc<RpcState>,
   payload: &Value,

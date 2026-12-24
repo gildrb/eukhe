@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW budget_share_smallest_fit
-#
-# PROOF: none is within the share, so the first scan finds none
-# (bsm.first_ok, bsm.no_mok) and the start is what the last scan finds,
-# the last offer that fits (bsm.last_ok); some fits, so it finds one
-# (bsm.sf).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

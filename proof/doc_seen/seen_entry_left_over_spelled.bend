@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW seen_entry_left_over_spelled
-#
-# PROOF: the spec's request is the entry's put_req (spell.bend); its seen
-# runs and anchors read back with the rest untouched (the round trips of
-# seen_entry_refines), whose end check sees the char left and answers the
-# error form.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../bend/ffi_doc_seen.bend as Fds

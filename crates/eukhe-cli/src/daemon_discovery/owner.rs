@@ -4,49 +4,30 @@ use std::time::{Duration, Instant};
 use eukhe_core::platform::process::{kill_pid, Signal};
 use eukhe_types::platform::process::{is_process_alive, process_start_id};
 
-/// The executable name of the product: `eukhe`, or `eukhe-<suffix>` for a
-/// renamed build whose supervisor may still hold the socket after an
-/// upgrade.
 const FAMILY_NAME: &str = "eukhe";
 
-/// How long a holder gets to exit after SIGTERM (a supervisor stops its
-/// workers first) before SIGKILL.
 const TERM_GRACE: Duration = Duration::from_secs(5);
-/// How long the SIGKILL may take to land.
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
-/// One process holding the socket's listener.
 #[derive(Debug, Clone)]
 pub(crate) struct SocketOwner {
   pub pid: u32,
-  /// The command line, for the family check and the error messages.
   pub argv: Vec<String>,
-  /// Whether the process runs as this user.
   pub same_user: bool,
-  /// The process identity at lookup time: a signal is sent only while
-  /// the pid still names this process.
   pub start_id: Option<String>,
 }
 
-/// Who holds a socket.
 #[derive(Debug, Clone)]
 pub(crate) enum SocketHolder {
-  /// This user's eukhe-family supervisor launched on this socket: safe to
-  /// stop.
   Daemon(SocketOwner),
-  /// Anything else; never signaled. `reason` says why.
   Other { owner: SocketOwner, reason: String },
 }
 
 impl SocketOwner {
-  /// The command line as one string, for messages.
   pub(crate) fn command(&self) -> String {
     self.argv.join(" ")
   }
 
-  /// Stop the holder: SIGTERM, a bounded grace, then SIGKILL. True once
-  /// the process is gone (a zombie counts as gone). Every signal is gated
-  /// on the start id seen at lookup, so a recycled pid is never hit.
   pub(crate) fn terminate(&self) -> bool {
     let still_same = || {
       is_process_alive(self.pid).unwrap_or(false)
@@ -81,8 +62,6 @@ impl SocketOwner {
     wait_gone(KILL_GRACE)
   }
 
-  /// Why this holder must not be stopped; `None` when it is this user's
-  /// eukhe-family supervisor on `socket_path`.
   fn refusal(&self, socket_path: &Path) -> Option<String> {
     if !self.same_user {
       return Some("it belongs to another user".to_string());
@@ -144,13 +123,8 @@ impl SocketOwner {
   }
 }
 
-/// The process listening on `socket_path`, classified. `None` when no
-/// holder is visible (nothing listens, the platform cannot tell, or the
-/// holder's process table entry is unreadable).
 pub(crate) fn socket_holder(socket_path: &Path) -> Option<SocketHolder> {
   let owners = listening_owners(socket_path);
-  // One listener can be shared by several processes (an inherited fd):
-  // any verified supervisor among them is the daemon.
   let mut first_other: Option<(SocketOwner, String)> = None;
   for owner in owners {
     match owner.refusal(socket_path) {
@@ -165,8 +139,6 @@ pub(crate) fn socket_holder(socket_path: &Path) -> Option<SocketHolder> {
   first_other.map(|(owner, reason)| SocketHolder::Other { owner, reason })
 }
 
-/// Every process holding the listening socket at `socket_path` (Linux:
-/// `/proc/net/unix` inode -> `/proc/<pid>/fd`).
 #[cfg(target_os = "linux")]
 fn listening_owners(socket_path: &Path) -> Vec<SocketOwner> {
   use std::os::unix::fs::MetadataExt as _;
@@ -199,8 +171,6 @@ fn listening_owners(socket_path: &Path) -> Vec<SocketOwner> {
     .collect()
 }
 
-/// macOS: the `lsof -U` census for the pid, `ps` for the uid and command
-/// line (best effort, see the module docs).
 #[cfg(target_os = "macos")]
 fn listening_owners(socket_path: &Path) -> Vec<SocketOwner> {
   let Some(stdout) = super::scan::capture_stdout("lsof", &["-nP", "-F", "pn", "-U"]) else {
@@ -234,8 +204,6 @@ mod tests {
 
   fn owner(argv: &[&str], same_user: bool) -> SocketOwner {
     SocketOwner {
-      // No live process: the executable lookup answers None, so the
-      // family check runs on argv0.
       pid: u32::MAX,
       argv: argv.iter().map(|arg| (*arg).to_string()).collect(),
       same_user,
@@ -322,7 +290,6 @@ mod tests {
         true,
         Some("its command line does not name --daemon-socket /run/test/daemon.sock"),
       ),
-      // No socket flag: only the default socket is this daemon's.
       (
         &["/opt/eukhe", "--mode", "daemon"],
         true,

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_loaded_publishes_its_write
-
 import Base
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
@@ -15,8 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_loaded_publishes_its_write: by the two comparisons of the versions (dp.not_lt_up, dp.lt_up) the content is nothing, so not published, or a base, so published.
 
 def dpl.quiet(+version: Nat, +d: Nat) -> {Dp.publishes(False{}, Dp.OfLoaded{}, DocPlan.writes(Dp.content(Nat.add(version, d), version, False{}))) == False{} : Bool}:
   %LADocPlan.dp.not_lt_up(version, d) : {Dp.publishes(False{}, Dp.OfLoaded{}, DocPlan.writes(Dp.content.pick(_, False{}))) == False{} : Bool}

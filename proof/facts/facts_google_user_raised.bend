@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW facts_google_user_raised
-#
-# PROOF: the clamp of a budget below the minimal takes its first branch.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

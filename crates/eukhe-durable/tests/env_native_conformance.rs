@@ -72,8 +72,6 @@ async fn native_execution_env_conformance_with_polling_watches() {
   .await;
 }
 
-// NativeExecutionEnv watch limits
-
 #[tokio::test(flavor = "multi_thread")]
 async fn refuses_a_tree_over_the_directory_budget_and_stops_with_an_error_when_one_grows_past_it() {
   let (_dir, cwd) = temp_dir("pi-durable-env-watch-");
@@ -156,8 +154,6 @@ async fn refuses_a_tree_over_the_directory_budget_and_stops_with_an_error_when_o
   );
   watcher.close(cx()).await;
 }
-
-// NativeExecutionEnv readers
 
 #[tokio::test]
 async fn reads_ranges_spanning_several_internal_chunks_exactly() {

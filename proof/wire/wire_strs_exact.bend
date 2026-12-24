@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW wire_strs_exact
-#
-# PROOF of LAW wire_strs_exact: the pattern of wire_list_exact over
-# strings. A predicate says what each decoder answer means about its
-# input (an encoding, or nothing for Bad); the count is a Nat encoding
-# (wire_nat_exact), each item a string encoding (wire_str_exact), so the
-# input is the count, then the spelled items.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/wire.bend as Wire
@@ -13,7 +5,6 @@ import ../../laws/base.bend as LawsBase
 import ./wire_nat_exact.bend as PWireNatExact
 import ./wire_str_exact.bend as PWireStrExact
 
-# what the item loop's answer says about its input s (m + 1 items)
 def ws_pl(s: String, m: Nat, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -32,7 +23,6 @@ def ws_list_step(-s: String, +x: String, +s3: String, -k: Nat, ex: {s == Wr.put_
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only items that are encodings
 def ws_list_spec(m: Nat, cur: Wr.Dec<String>, +s: String, er: {Wr.get_str(s) == cur : Wr.Dec<String>}) ->
   ws_pl(s, m, Wr.get_list.go(~String, ~Wr.get_str, m, cur)):
   match m cur:
@@ -46,7 +36,6 @@ def ws_list_spec(m: Nat, cur: Wr.Dec<String>, +s: String, er: {Wr.get_str(s) == 
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder answer says about its input s
 def ws_pls(s: String, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{xs, r}:

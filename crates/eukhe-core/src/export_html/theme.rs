@@ -1,20 +1,13 @@
 use eukhe_theme::{ExportSurface, Palette, Rgb, Token};
 
-/// The CSS variables plus the three background colors the export template
-/// substitutes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExportTheme {
-  /// The `:root` custom-property block (`--token: #rrggbb;` per line).
   pub(crate) theme_vars: String,
   pub(crate) body_bg: Rgb,
   pub(crate) container_bg: Rgb,
   pub(crate) info_bg: Rgb,
 }
 
-/// The page, card and info backgrounds a theme without an `export`
-/// section gets, derived from its user-message surface: a light surface
-/// darkens the page slightly, a dark one darkens page and card more, and
-/// the info row shifts toward a warm tint.
 fn derived_backgrounds(base: Rgb) -> [Rgb; 3] {
   let shifted = |r: u8, g: u8, b: u8| {
     Rgb::new(
@@ -30,8 +23,6 @@ fn derived_backgrounds(base: Rgb) -> [Rgb; 3] {
   }
 }
 
-/// The export theme of `palette`: every token as a `--token` line, and
-/// the export backgrounds (the theme's `export` section, else derived).
 pub(crate) fn export_theme(palette: &Palette) -> ExportTheme {
   let theme_vars = Token::ALL
     .iter()
@@ -57,9 +48,6 @@ mod tests {
     Palette::parse(raw, crate::theme_rules::THEME_RULES).expect("a valid theme")
   }
 
-  /// The bundled forge theme: `--accent` through the `accent` variable,
-  /// its `paper` text, and, its export section empty, the backgrounds
-  /// derived from its user-message surface.
   #[test]
   fn the_default_theme_exports_its_variables_and_backgrounds() {
     let theme = export_theme(&Palette::default_theme(crate::theme_rules::THEME_RULES));
@@ -83,10 +71,6 @@ mod tests {
     );
   }
 
-  /// Without an `export` section the backgrounds derive from the
-  /// user-message surface: a dark one at 0.7/0.85, the info row shifted
-  /// +20/+15/+0; a light one at 0.96, the info row +10/+5/-20; the
-  /// terminal default on that surface is the theme's background.
   #[test]
   fn backgrounds_derive_from_the_user_message_surface() {
     let dusk = palette(include_str!(
@@ -120,8 +104,6 @@ mod tests {
           Rgb::new(238, 238, 238),
           Rgb::new(248, 243, 218)
         ),
-        // dusk-apple's surface is the terminal default: the default
-        // theme's background, #1e1711.
         (
           Rgb::new(21, 16, 12),
           Rgb::new(26, 20, 14),

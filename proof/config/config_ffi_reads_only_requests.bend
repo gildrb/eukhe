@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW config_ffi_reads_only_requests
-# The entry answers what the reader reads (LFT.pto.ffi). The reader
-# refusing gives the error form, which the premise excludes; the reader
-# reading a request whole means the input is that request spelled
-# (LFX.pxe.read_exact), answered with its decision.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../bend/ffi_config.bend as FC

@@ -25,8 +25,6 @@ enum Request {
 }
 
 impl AcceptanceHost {
-  /// The conversation a host request targets: the executing tool call's
-  /// conversation, else the root.
   fn target(&self, call: &HostCall) -> anyhow::Result<ConversationId> {
     match &call.call {
       Some(api) => Ok(api.conversation_id()),
@@ -65,7 +63,6 @@ impl AcceptanceHost {
   }
 }
 
-/// Register `acceptance.get` and `acceptance.set`.
 pub(crate) fn register_host_requests(
   harness: &HarnessCell,
   cwd: PathBuf,

@@ -15,7 +15,6 @@ mod tests;
 
 mod append;
 
-// The entry index (by-id and label maps rebuilt from the entry chain).
 mod index;
 
 mod queries;
@@ -38,7 +37,6 @@ pub use git::capture_git_context;
 mod load;
 pub use load::load_entries_from_file;
 
-/// Options for creating a new session.
 #[derive(Default)]
 pub struct NewSessionOptions {
   pub id: Option<String>,
@@ -46,9 +44,6 @@ pub struct NewSessionOptions {
   pub rlm_depth: Option<u64>,
 }
 
-/// The in-memory session model over a legacy session file: the loader the
-/// legacy export reads through, plus the in-memory entry chain. It never
-/// writes the session file; sessions persist through durable storage.
 pub struct SessionManager {
   session_id: String,
   session_file: Option<PathBuf>,

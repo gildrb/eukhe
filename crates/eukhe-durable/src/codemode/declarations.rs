@@ -8,14 +8,8 @@ use serde_json::{Map, Value};
 use super::identifier::{is_codemode_identifier, to_codemode_identifier};
 
 const INDENT: &str = "  ";
-/// Largest rendered input type, in characters (UTF-16 units), before it
-/// becomes `unknown`.
 pub const DEFAULT_INPUT_SCHEMA_MAX_CHARS: usize = 16_000;
-/// Local `$ref` expansions per rendered schema, so shared definitions cannot
-/// blow up the output.
 const MAX_REF_EXPANSIONS: usize = 32;
-/// JSON Schema keywords with a number or string value shown as
-/// `@keyword value` property tags.
 const TAG_KEYWORDS: [&str; 11] = [
   "minimum",
   "exclusiveMinimum",
@@ -29,25 +23,15 @@ const TAG_KEYWORDS: [&str; 11] = [
   "minItems",
   "maxItems",
 ];
-/// Tag keywords whose values all hold at once, so only the largest matters.
 const LOWER_BOUNDS: [&str; 4] = ["minimum", "exclusiveMinimum", "minLength", "minItems"];
-/// Tag keywords whose values all hold at once, so only the smallest matters.
 const UPPER_BOUNDS: [&str; 4] = ["maximum", "exclusiveMaximum", "maxLength", "maxItems"];
-/// Longest property tag; longer ones (large defaults, long patterns) are
-/// left out.
 const MAX_TAG_CHARS: usize = 80;
 
-/// A tool as its declaration renders it (pi-codemode
-/// `CodemodeToolDeclaration`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodemodeToolDeclaration {
-  /// The tool's name; scripts use [`to_codemode_identifier`] of it.
   pub name: String,
-  /// The tool's description.
   pub description: Option<String>,
-  /// JSON Schema of the arguments; `None` renders `unknown`.
   pub input_schema: Option<Value>,
-  /// JSON Schema of the result; `None` renders `unknown`.
   pub output_schema: Option<Value>,
 }
 
@@ -55,25 +39,18 @@ fn utf16_len(text: &str) -> usize {
   text.encode_utf16().count()
 }
 
-/// JS `JSON.stringify(value)`. Values parsed from JSON always stringify; a
-/// failure renders `unknown`, as the TS does for `undefined`.
 fn stringify(value: &Value) -> String {
   to_json(value).map_or_else(|_| "unknown".to_owned(), |json| json.to_string())
 }
 
-/// JS `String(n)` of a number.
 fn number_text(number: f64) -> String {
   to_json(&number).map_or_else(|_| number.to_string(), |json| json.to_string())
 }
 
-/// Whether a line terminator ends a `//` comment here.
 fn is_line_terminator(c: char) -> bool {
   matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}')
 }
 
-/// One tool as a member of the `tools` object: `name(args: T): Promise<R>;`
-/// with the name as the identifier scripts use. Input types longer than
-/// `input_max_chars` render as `unknown`.
 #[must_use]
 pub fn render_tool_signature(tool: &CodemodeToolDeclaration, input_max_chars: usize) -> String {
   let input = tool.input_schema.as_ref().map_or_else(
@@ -87,8 +64,6 @@ pub fn render_tool_signature(tool: &CodemodeToolDeclaration, input_max_chars: us
   )
 }
 
-/// A tool's sample: the description followed by the tool's declaration.
-/// Used for tool listings and `ALL_TOOLS` entries.
 #[must_use]
 pub fn render_tool_sample(tool: &CodemodeToolDeclaration) -> String {
   let declaration = format!(
@@ -99,8 +74,6 @@ pub fn render_tool_sample(tool: &CodemodeToolDeclaration) -> String {
   format!("{description}\n\ncodemode tool declaration:\n```ts\n{declaration}\n```")
 }
 
-/// The type a tool call resolves to: the output schema's type, and
-/// `unknown` without a schema.
 #[must_use]
 pub fn render_tool_output_type(schema: Option<&Value>) -> String {
   schema.map_or_else(|| "unknown".to_owned(), schema_to_type)
@@ -125,7 +98,6 @@ fn union(types: Vec<String>) -> String {
   unique.into_iter().collect::<Vec<_>>().join(" | ")
 }
 
-/// Whether tags render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tags {
   Shown,
@@ -151,21 +123,11 @@ fn render(schema: &Value, tags: Tags) -> String {
   )
 }
 
-/// Convert a JSON Schema to a TypeScript type expression: objects on one
-/// line (`{ a: string; b?: number; }`) with properties sorted by name, or
-/// one property per line with `//` comments when a property has a
-/// description or constraints the type cannot express
-/// (`// @integer @minimum 1 @default 20`); `Array<T>` for arrays. Local
-/// references (`#/$defs/...`, `#/definitions/...`) resolve against
-/// `schema`; recursive and remote references render as `unknown`.
 #[must_use]
 pub fn schema_to_type(schema: &Value) -> String {
   render(schema, Tags::Shown)
 }
 
-/// [`schema_to_type`] bounded by `max_chars` (UTF-16 units): a longer
-/// result is rendered again without the constraint tags, and renders as
-/// `unknown` if it is still too long.
 #[must_use]
 pub fn schema_to_type_within(schema: &Value, max_chars: usize) -> String {
   let tagged = render(schema, Tags::Shown);
@@ -180,8 +142,6 @@ pub fn schema_to_type_within(schema: &Value, max_chars: usize) -> String {
   }
 }
 
-/// JS `decodeURIComponent`; `None` where it throws (malformed escapes or
-/// UTF-8).
 fn decode_uri_component(segment: &str) -> Option<String> {
   let bytes = segment.as_bytes();
   let mut decoded = Vec::with_capacity(bytes.len());
@@ -226,7 +186,6 @@ fn resolve_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
   }
 }
 
-/// The first of `first` or `second` that holds a JSON array.
 fn first_array<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Option<&'a [Value]> {
   match (first, second) {
     (Some(Value::Array(values)), _) | (_, Some(Value::Array(values))) => Some(values),
@@ -348,16 +307,12 @@ fn description_of(property: &Value) -> &str {
   }
 }
 
-/// A tag value deduplicated like a JS `Set` of numbers and strings.
 #[derive(Debug, Clone, PartialEq)]
 enum TagValue<'a> {
   Number(f64),
   Text(&'a str),
 }
 
-/// Constraints of a property that its TypeScript type cannot express, as
-/// JSDoc-style tags: `@integer @minimum 1 @maximum 100 @default 20`. Empty
-/// when there are none.
 fn constraint_tags(schema: &Value) -> String {
   let Value::Object(property) = schema else {
     return String::new();
@@ -373,8 +328,6 @@ fn constraint_tags(schema: &Value) -> String {
   if let [Value::Object(branch)] = non_null.as_slice() {
     branches.push(branch);
   }
-  // Draft-04 and OpenAPI 3.0 make `minimum`/`maximum` exclusive with a
-  // boolean `exclusiveMinimum`/`exclusiveMaximum`.
   let schemas: Vec<Map<String, Value>> = branches
     .into_iter()
     .map(|branch| {
@@ -444,7 +397,6 @@ fn constraint_tags(schema: &Value) -> String {
   {
     tags.push("@uniqueItems".to_owned());
   }
-  // Annotations, unlike constraints, come from the property itself.
   if let Some(default) = property.get("default").filter(|default| !default.is_null()) {
     tags.push(format!("@default {}", stringify(default)));
   }
@@ -459,7 +411,6 @@ fn constraint_tags(schema: &Value) -> String {
     .join(" ")
 }
 
-/// Line terminators as `\uXXXX`, so a tag stays on its comment line.
 fn escape_line_terminators(tag: &str) -> String {
   let mut escaped = String::with_capacity(tag.len());
   for c in tag.chars() {
@@ -483,7 +434,6 @@ fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String
     _ => &[],
   };
   let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
-  // JS `sort()` compares UTF-16 code units.
   names.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
   let mut members: Vec<String> = names
     .iter()
@@ -500,8 +450,6 @@ fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String
       )
     })
     .collect();
-  // An absent additionalProperties allows unknown keys when the object has
-  // no properties.
   let unknown = Value::Bool(true);
   match schema.get("additionalProperties") {
     Some(Value::Bool(false)) => {}

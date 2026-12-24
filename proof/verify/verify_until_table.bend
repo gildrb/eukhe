@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_until_table
-#
-# PROOF: the eight rows; an exit 1+p computes to the test of 126 and 127,
-# which the premises rewrite to False: refuted; every other row computes.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../laws/verify.bend as Verify

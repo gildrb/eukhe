@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_outcome_move_removed_is_update
-#
-# PROOF: both placements compute.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

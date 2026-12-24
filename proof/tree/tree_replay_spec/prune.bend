@@ -1,16 +1,3 @@
-# eukhe: lemmas of LAW tree_replay_spec: on a valid tree the model's delete
-# of a key x > 0 (Tr.prune) is the spec's (TS.del.keep: the nodes that are
-# not x or below it, walking up their parents).
-#
-# PROOF: write R for the model's result. The delete laws give: R lacks x
-# (tree_delete_removes), keeps its nodes unchanged (tree_delete_within),
-# and drops a node only when it is x or its parent is dropped
-# (tree_delete_only_below); R is valid (pt.del_sound). So a node below x is
-# dropped (tp.l1, up its parents: a kept node would hang under a dropped
-# parent), and a dropped node is below x (tp.l2, down to x). R and the
-# spec's result then agree at every key (tp.p, tp.f), and two sorted
-# lists that agree at every key are equal (pt.ext).
-
 import Base
 import ../../../bend/tree.bend as Tr
 import ../../../laws/tree.bend as Tree
@@ -28,10 +15,6 @@ import ./basic.bend as LB
 import ./member.bend as LM
 import ./set.bend as LS
 
-# Small facts
-# -----------
-
-# a lookup that is_some says is not there is none
 def tp.none_at(m: Maybe<&2, Tr.Ent>, h: {Maybe.is_some(&2, Tr.Ent, m) == False{} : Bool}) -> {m == None{} : Maybe<&2, Tr.Ent>}:
   match m:
     case None{}:
@@ -55,7 +38,6 @@ def tp.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
     case False{}:
       {==}
 
-# nothing is below 0
 def tp.lt0(-A: Type, x: Nat, h: {Nat.is_lt(x, 0n) == True{} : Bool}) -> A:
   match x:
     case 0n:
@@ -63,7 +45,6 @@ def tp.lt0(-A: Type, x: Nat, h: {Nat.is_lt(x, 0n) == True{} : Bool}) -> A:
     case 1n+p:
       LM.tm.ft(A, h)
 
-# a < b <= 1 + c gives a <= c
 def tp.lt_le(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, 1n+c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b:
     case 0n b:
@@ -85,7 +66,6 @@ def tp.lt_le(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2:
             case 1n+cp:
               tp.lt_le(ap, 1n+bq, cp, h1, h2)
 
-# a < b <= 0 is impossible
 def tp.lt_le0(-A: Type, a: Nat, b: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, 0n) == True{} : Bool}) -> A:
   match a b:
     case 0n 0n:
@@ -102,12 +82,8 @@ def tp.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
     case 1n+p:
       tp.le_refl(p)
 
-# a lookup of the model is the spec's, turned
 def tp.get_ts(+l: List<&2, Tr.Ent>, +y: Nat, -m: Maybe<&2, Tr.Ent>, h: {TS.get(l, y) == m : Maybe<&2, Tr.Ent>}) -> {Tr.get(l, y) == m : Maybe<&2, Tr.Ent>}:
   Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(l, y), TS.get(l, y), m, LB.ts.get(l, y), h)
-
-# The spec's result at a key
-# --------------------------
 
 def tp.kp(c: Bool, e: Tr.Ent) -> Maybe<&2, Tr.Ent>:
   match c:
@@ -116,7 +92,6 @@ def tp.kp(c: Bool, e: Tr.Ent) -> Maybe<&2, Tr.Ent>:
     case False{}:
       None{}
 
-# the node a delete of x from t keeps at a key where t has m
 def tp.filt(m: Maybe<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat) -> Maybe<&2, Tr.Ent>:
   match m:
     case None{}:
@@ -146,7 +121,6 @@ def tp.f.at(b: Bool, c: Bool, +kh: Nat, +ph: Nat, +vh: Nat, +r: List<&2, Tr.Ent>
     case False{} False{}:
       ih
 
-# the spec's result at a key, on a sorted list s
 def tp.f(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +y: Nat, +st: {Tr.sorted(s) == True{} : Bool}) -> {TS.get(TS.del.keep(s, t, x), y) == tp.filt(TS.get(s, y), t, x) : Maybe<&2, Tr.Ent>}:
   match s:
     case Nil{}:
@@ -164,7 +138,6 @@ def tp.above_at(c: Bool, +k: Nat, +h: Tr.Ent, +d: List<&2, Tr.Ent>, ah: {Tr.abov
     case False{}:
       ad
 
-# a delete keeps a sorted list's lower bound
 def tp.above_keep(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +k: Nat, +al: {Tr.above(k, s) == True{} : Bool}, +st: {Tr.sorted(s) == True{} : Bool}) -> {Tr.above(k, TS.del.keep(s, t, x)) == True{} : Bool}:
   match s:
     case Nil{}:
@@ -181,7 +154,6 @@ def tp.sorted_at(c: Bool, +h: Tr.Ent, +d: List<&2, Tr.Ent>, +ah: {Tr.above(Tr.En
     case False{}:
       sd
 
-# a delete keeps a list sorted
 def tp.sorted_keep(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +st: {Tr.sorted(s) == True{} : Bool}) -> {Tr.sorted(TS.del.keep(s, t, x)) == True{} : Bool}:
   match s:
     case Nil{}:
@@ -191,16 +163,10 @@ def tp.sorted_keep(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +st: {Tr.
       +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
       tp.sorted_at(Bool.not(TS.gone(t, x, TS.key(h))), h, TS.del.keep(r, t, x), tp.above_keep(r, t, x, Tr.Ent.k(h), al, sr), tp.sorted_keep(r, t, x, sr))
 
-# Dropped below x (tp.l1)
-# -----------------------
-
-# the node x is dropped
 def tp.at_x(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +rm: {Tr.has(Tr.prune(t, 1n+q), 1n+q) == False{} : Bool}, eh: {Nat.is_eq(y, 1n+q) == True{} : Bool}) -> {Tr.get(Tr.prune(t, 1n+q), y) == None{} : Maybe<&2, Tr.Ent>}:
   %Equal.sym(Nat, y, 1n+q, LALogic.pt.eq_true(y, 1n+q, eh)) : {Tr.get(Tr.prune(t, 1n+q), _) == None{} : Maybe<&2, Tr.Ent>}
   tp.none_at(Tr.get(Tr.prune(t, 1n+q), 1n+q), rm)
 
-# a node whose parent is dropped is dropped: R would hold it under a
-# parent R lacks
 def tp.l1c(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +k: Nat, +pp: Nat, +v: Nat, +wi: {Tr.within(Tr.prune(t, 1n+q), t) == True{} : Bool}, +rR: {Tr.rooted.go(Tr.prune(t, 1n+q), Tr.prune(t, 1n+q)) == True{} : Bool}, +em: {TS.get(t, y) == Some{Tr.Ent{k, 1n+pp, v}} : Maybe<&2, Tr.Ent>}, ih: {Tr.get(Tr.prune(t, 1n+q), 1n+pp) == None{} : Maybe<&2, Tr.Ent>}, m2: Maybe<&2, Tr.Ent>, +e2m: {Tr.get(Tr.prune(t, 1n+q), y) == m2 : Maybe<&2, Tr.Ent>}) -> {m2 == None{} : Maybe<&2, Tr.Ent>}:
   match m2:
     case None{}:
@@ -215,7 +181,6 @@ def tp.l1c(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +k: Nat, +pp: Nat, +v: Nat, +
       +hn = Equal.cong(Maybe<&2, Tr.Ent>, Bool, z => Maybe.is_some(&2, Tr.Ent, z), Tr.get(Tr.prune(t, 1n+q), 1n+pp), None{}, ih)
       LM.tm.tf({Some{e2} == None{} : Maybe<&2, Tr.Ent>}, Equal.trans(Bool, True{}, Tr.has(Tr.prune(t, 1n+q), 1n+pp), False{}, Equal.sym(Bool, Tr.has(Tr.prune(t, 1n+q), 1n+pp), True{}, hr), hn))
 
-# a node the spec finds below x is dropped
 def tp.l1(f: Nat, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, hit: Bool, m: Maybe<&2, Tr.Ent>, +rm: {Tr.has(Tr.prune(t, 1n+q), 1n+q) == False{} : Bool}, +wi: {Tr.within(Tr.prune(t, 1n+q), t) == True{} : Bool}, +rR: {Tr.rooted.go(Tr.prune(t, 1n+q), Tr.prune(t, 1n+q)) == True{} : Bool}, +eh: {Nat.is_eq(y, 1n+q) == hit : Bool}, +em: {TS.get(t, y) == m : Maybe<&2, Tr.Ent>}, hb: {TS.below(f, t, 1n+q, hit, m) == True{} : Bool}) -> {Tr.get(Tr.prune(t, 1n+q), y) == None{} : Maybe<&2, Tr.Ent>}:
   match f:
     case 0n:
@@ -238,10 +203,6 @@ def tp.l1(f: Nat, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, hit: Bool, m: Maybe<&2
                       +ih = tp.l1(g, t, q, 1n+pp, Nat.is_eq(1n+pp, 1n+q), TS.get(t, 1n+pp), rm, wi, rR, {==}, {==}, hb)
                       tp.l1c(t, q, y, k, pp, v, wi, rR, em, ih, Tr.get(Tr.prune(t, 1n+q), y), {==})
 
-# Below x when dropped (tp.l2)
-# ----------------------------
-
-# a dropped node that is not x: its parent is not 0 and is dropped
 def tp.l2_ob(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +k: Nat, +p: Nat, +v: Nat, +ob: {Tr.only_below(t, 1n+q, Tr.prune(t, 1n+q)) == True{} : Bool}, eh: {Nat.is_eq(y, 1n+q) == False{} : Bool}, +gt: {Tr.get(t, y) == Some{Tr.Ent{k, p, v}} : Maybe<&2, Tr.Ent>}, gr: {Tr.get(Tr.prune(t, 1n+q), y) == None{} : Maybe<&2, Tr.Ent>}) -> {Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(Tr.prune(t, 1n+q), p))) == True{} : Bool}:
   +E = {Tr.Ent{k, p, v} : Tr.Ent}
   +o = LM.tm.om(t, 1n+q, Tr.prune(t, 1n+q), y, E, ob, gt)
@@ -250,7 +211,6 @@ def tp.l2_ob(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +k: Nat, +p: Nat, +v: Nat, 
   +nb = Equal.trans(Bool, Nat.is_eq(k, 1n+q), Nat.is_eq(y, 1n+q), False{}, Equal.cong(Nat, Bool, z => Nat.is_eq(z, 1n+q), k, y, ky), eh)
   tp.or3(Tr.has(Tr.prune(t, 1n+q), k), Nat.is_eq(k, 1n+q), Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(Tr.prune(t, 1n+q), p))), o, na, nb)
 
-# a dropped node of t is below x, for the spec, with fuel f >= y
 def tp.l2(f: Nat, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, hit: Bool, m: Maybe<&2, Tr.Ent>, +ob: {Tr.only_below(t, 1n+q, Tr.prune(t, 1n+q)) == True{} : Bool}, +rt: {Tr.rooted.go(t, t) == True{} : Bool}, +eh: {Nat.is_eq(y, 1n+q) == hit : Bool}, +em: {TS.get(t, y) == m : Maybe<&2, Tr.Ent>}, hm: {Maybe.is_some(&2, Tr.Ent, m) == True{} : Bool}, +gr: {Tr.get(Tr.prune(t, 1n+q), y) == None{} : Maybe<&2, Tr.Ent>}, +yf: {Nat.is_le(y, f) == True{} : Bool}) -> {TS.below(f, t, 1n+q, hit, m) == True{} : Bool}:
   match f:
     case 0n:
@@ -303,10 +263,6 @@ def tp.l2(f: Nat, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, hit: Bool, m: Maybe<&2
                       +hm2 = Equal.trans(Bool, TS.has(t, 1n+pp), Tr.has(t, 1n+pp), True{}, Equal.sym(Bool, Tr.has(t, 1n+pp), TS.has(t, 1n+pp), LB.ts.has(t, 1n+pp)), ht)
                       tp.l2(g, t, q, 1n+pp, Nat.is_eq(1n+pp, 1n+q), TS.get(t, 1n+pp), ob, rt, {==}, {==}, hm2, tp.none_at(Tr.get(Tr.prune(t, 1n+q), 1n+pp), hr), tp.lt_le(1n+pp, y, g, lty, yf))
 
-# The model's result at every key
-# -------------------------------
-
-# no node of t at y: none of R either
 def tp.p_none(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +wi: {Tr.within(Tr.prune(t, 1n+q), t) == True{} : Bool}, em: {TS.get(t, y) == None{} : Maybe<&2, Tr.Ent>}, m2: Maybe<&2, Tr.Ent>, +e2m: {Tr.get(Tr.prune(t, 1n+q), y) == m2 : Maybe<&2, Tr.Ent>}) -> {m2 == None{} : Maybe<&2, Tr.Ent>}:
   match m2:
     case None{}:
@@ -316,7 +272,6 @@ def tp.p_none(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +wi: {Tr.within(Tr.prune(t
       +gn = tp.get_ts(t, y, None{}, em)
       LALogic.tree.pt.none_some({Some{e2} == None{} : Maybe<&2, Tr.Ent>}, e2, Equal.trans(Maybe<&2, Tr.Ent>, None{}, Tr.get(t, y), Some{e2}, Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(t, y), None{}, gn), gt))
 
-# a node of t at y the spec keeps: R holds it
 def tp.p_kept(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +E: Tr.Ent, +ob: {Tr.only_below(t, 1n+q, Tr.prune(t, 1n+q)) == True{} : Bool}, +rt: {Tr.rooted.go(t, t) == True{} : Bool}, +wi: {Tr.within(Tr.prune(t, 1n+q), t) == True{} : Bool}, +em: {TS.get(t, y) == Some{E} : Maybe<&2, Tr.Ent>}, eg: {TS.gone(t, 1n+q, y) == False{} : Bool}, m2: Maybe<&2, Tr.Ent>, +e2m: {Tr.get(Tr.prune(t, 1n+q), y) == m2 : Maybe<&2, Tr.Ent>}) -> {m2 == Some{E} : Maybe<&2, Tr.Ent>}:
   match m2:
     case None{}:
@@ -334,7 +289,6 @@ def tp.p_some(g: Bool, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +E: Tr.Ent, +rm: 
     case False{}:
       tp.p_kept(t, q, y, E, ob, rt, wi, em, eg, Tr.get(Tr.prune(t, 1n+q), y), {==})
 
-# R at y is the spec's result at y
 def tp.p(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, m: Maybe<&2, Tr.Ent>, +rm: {Tr.has(Tr.prune(t, 1n+q), 1n+q) == False{} : Bool}, +ob: {Tr.only_below(t, 1n+q, Tr.prune(t, 1n+q)) == True{} : Bool}, +rt: {Tr.rooted.go(t, t) == True{} : Bool}, +wi: {Tr.within(Tr.prune(t, 1n+q), t) == True{} : Bool}, +rR: {Tr.rooted.go(Tr.prune(t, 1n+q), Tr.prune(t, 1n+q)) == True{} : Bool}, +em: {TS.get(t, y) == m : Maybe<&2, Tr.Ent>}) -> {Tr.get(Tr.prune(t, 1n+q), y) == tp.filt(m, t, 1n+q) : Maybe<&2, Tr.Ent>}:
   match m:
     case None{}:
@@ -347,7 +301,6 @@ def tp.p(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, m: Maybe<&2, Tr.Ent>, +rm: {Tr.
           %Equal.sym(Bool, TS.gone(t, 1n+q, k), TS.gone(t, 1n+q, y), Equal.cong(Nat, Bool, z => TS.gone(t, 1n+q, z), k, y, ky)) : {Tr.get(Tr.prune(t, 1n+q), y) == tp.kp(Bool.not(_), E) : Maybe<&2, Tr.Ent>}
           tp.p_some(TS.gone(t, 1n+q, y), t, q, y, E, rm, ob, rt, wi, rR, em, {==})
 
-# R and the spec's result agree at every key
 def tp.eq(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +st: {Tr.sorted(t) == True{} : Bool}, +rm: {Tr.has(Tr.prune(t, 1n+q), 1n+q) == False{} : Bool}, +ob: {Tr.only_below(t, 1n+q, Tr.prune(t, 1n+q)) == True{} : Bool}, +rt: {Tr.rooted.go(t, t) == True{} : Bool}, +wi: {Tr.within(Tr.prune(t, 1n+q), t) == True{} : Bool}, +rR: {Tr.rooted.go(Tr.prune(t, 1n+q), Tr.prune(t, 1n+q)) == True{} : Bool}) -> {Tr.get(Tr.prune(t, 1n+q), y) == Tr.get(TS.del.keep(t, t, 1n+q), y) : Maybe<&2, Tr.Ent>}:
   +D = TS.del.keep(t, t, 1n+q)
   +a = tp.p(t, q, y, TS.get(t, y), rm, ob, rt, wi, rR, {==})
@@ -361,7 +314,6 @@ def tp.ag(es: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +q: Nat, +st: {Tr.sorted(t
     case +e <> rest:
       (tp.eq(t, q, Tr.Ent.k(e), st, rm, ob, rt, wi, rR), tp.ag(rest, t, q, st, rm, ob, rt, wi, rR))
 
-# on a valid tree the model's delete of a key x > 0 is the spec's
 def tp.prune(+t: List<&2, Tr.Ent>, +q: Nat, +good: {Tr.sound(t) == True{} : Bool}) -> {Tr.prune(t, 1n+q) == TS.del.keep(t, t, 1n+q) : List<&2, Tr.Ent>}:
   +st = LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good)
   +rt = LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), good)

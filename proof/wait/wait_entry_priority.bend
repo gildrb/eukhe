@@ -1,15 +1,9 @@
-# eukhe: the proof of LAW wait_entry_priority
-# A poll spelled from three Bools is read whole; for each state and each
-# of the eight polls the stepper's state and reply compute to the table's
-# (a tick of an open wait on each of the three shapes of its deadline).
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt
 import ../../bend/wire.bend as Wr
 import ../../laws/wait.bend as WaitLaws
 
-# the deadline's timer alone fired at an open wait
 def pr.tick(left: Maybe<&2, Nat>) -> {FWt.step(FWt.Live{Wt.Open{left}}, WaitLaws.ww_spell(Wt.Polled{False{}, False{}, True{}})) == WaitLaws.ww_poll_spec(Wt.Open{left}, Wt.Polled{False{}, False{}, True{}}) : FWt.St & String}:
   match left:
     case None{}:

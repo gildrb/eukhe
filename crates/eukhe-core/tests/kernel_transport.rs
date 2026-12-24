@@ -29,9 +29,6 @@ use kernel_runtime::kernel_python;
 mod process_watch;
 use process_watch::await_process_gone;
 
-/// The fake wrapper, run by the kernel's Python: `setsid -w` (which macOS
-/// does not ship) - fork, start a new session in the child, exec the
-/// kernel command there, and wait for it.
 const SESSION_WRAPPER: &str = "import os, sys
 pid = os.fork()
 if pid == 0:
@@ -40,8 +37,6 @@ if pid == 0:
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 ";
 
-/// A host `fs.read` that reads the host file the request names and records
-/// each request it served.
 fn fs_read_handler(served: Arc<Mutex<Vec<Value>>>) -> HostRequestHandlers {
   let mut handlers = HostRequestHandlers::new();
   handlers.register(
@@ -131,8 +126,6 @@ async fn the_stub_runs_unchanged_under_a_wrapper_and_fs_paths_map_through_the_mo
     .expect("the wrapped kernel starts");
   cell(&manager, &bootstrap).await;
 
-  // The unchanged stub serves cells in the sandbox's cwd, owned by its
-  // stdin, with the kernel env the launch set and no host journal.
   let seen = cell(
         &manager,
         "import os\nprint(os.getcwd())\nprint(os.environ.get('EUKHE_KERNEL_OWNER'), \
@@ -151,8 +144,6 @@ async fn the_stub_runs_unchanged_under_a_wrapper_and_fs_paths_map_through_the_mo
     ]
   );
 
-  // fs.* goes through the host with host paths; the reply's paths come
-  // back as the sandbox's.
   let read_code =
     "from rlm.fs import read\ndoc = read('note.txt')\nprint(doc.text.strip())\nprint(doc.absolute)";
   assert_eq!(
@@ -162,7 +153,6 @@ async fn the_stub_runs_unchanged_under_a_wrapper_and_fs_paths_map_through_the_mo
       sandbox.join("note.txt").display()
     )
   );
-  // A path outside every mount is the typed rejection; no handler runs.
   let refused = cell(
         &manager,
         "from rlm.fs import read, FsError\ntry:\n    read('/etc/hostname')\nexcept FsError as error:\n    print(error.reason, error.version)\n    print(error)",
@@ -182,8 +172,6 @@ async fn the_stub_runs_unchanged_under_a_wrapper_and_fs_paths_map_through_the_mo
     })]
   );
 
-  // The kill signals the wrapper's group; the stub, in its own session,
-  // ends through its closed stdin.
   let wrapper_pid = manager.process_id().expect("wrapper pid");
   assert_ne!(wrapper_pid, stub_pid);
   manager.kill();

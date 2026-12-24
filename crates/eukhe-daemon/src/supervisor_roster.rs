@@ -13,13 +13,6 @@ use crate::registry::ResidentWorker;
 use crate::supervisor::{ClientRouting, Supervisor, ROUTE_TIMEOUT_MS};
 use crate::supervisor_roster_seed::family_descends_from;
 
-/// `worker_roster_delta`'s parsed frame (worker.rs `push_roster_delta`):
-/// the summary, the removals, the sending worker's per-connection sequence
-/// counter (the stale-delta gate's input: the roster's per-worker watermark
-/// drops a delayed older snapshot, matching the TS worker's ordered socket
-/// delivery), and the sending worker process instance (the generation the
-/// roster's stale-delta slot names; a replacement process restarts the
-/// counter under a new instance and the registration flips the slot to it).
 pub(crate) struct WorkerRosterDelta {
   pub worker_token: String,
   pub summary: Value,
@@ -29,20 +22,11 @@ pub(crate) struct WorkerRosterDelta {
 }
 
 impl Supervisor {
-  /// `roster_subscribe` (TS: sets the client flag and answers with the
-  /// full roster snapshot; the caller stores the flag). Pure in-memory:
-  /// the boot seed and the create path's family seed
-  /// (`supervisor_roster_seed.rs`) publish `roster_update` for rows
-  /// that land between subscribes, so the answer itself never reads
-  /// the ledger or a transcript.
   pub(crate) async fn handle_roster_subscribe(
     self: &Arc<Self>,
     command_id: &str,
     type_name: &str,
   ) -> DaemonResponse {
-    // Await membership publication, not detached transcript hydration. The
-    // connection writer refreshes this snapshot at the ordered response handoff;
-    // queued pushes are identity-filtered there before delivery.
     let pending = std::mem::take(&mut *self.pending_registration_seeds.lock().unwrap());
     for handle in pending {
       let _ = handle.await;
@@ -55,9 +39,6 @@ impl Supervisor {
     )
   }
 
-  /// The seed roots (TS: every worker's `sessionFile` with the durable
-  /// create's `sessionPath` as fallback), as family keys (a legacy path
-  /// names its imported storage).
   pub(crate) async fn roster_seed_roots(self: &Arc<Self>) -> HashSet<PathBuf> {
     let mut roots = HashSet::new();
     for resident in self.registry.list().await {
@@ -73,7 +54,6 @@ impl Supervisor {
     roots
   }
 
-  /// `roster_unsubscribe`.
   pub(crate) fn handle_roster_unsubscribe(command_id: &str, type_name: &str) -> DaemonResponse {
     response_success(Some(command_id), type_name, None)
   }
@@ -143,12 +123,6 @@ impl Supervisor {
     }
   }
 
-  /// Write one summary into the roster and push the change to
-  /// subscribers. Returns the classified entry. Test-support arm: the
-  /// production paths write through the sequence-gated
-  /// [`Self::write_roster_summary_for_resident`] (the authoritative
-  /// pull write); the plain write remains for the roster tests that
-  /// place rows directly.
   #[cfg(test)]
   pub(crate) fn write_roster_summary(
     &self,
@@ -204,12 +178,6 @@ impl Supervisor {
     Some(entry)
   }
 
-  /// Refresh one resident worker's entry from its live `get_state`
-  /// (registration, adoption, and create flows). Returns whether the
-  /// live state landed: the write carries the root-identity follow, so
-  /// a `false` answer means the reconciliation did not run — the caller
-  /// logs it and the persisted identity keeps serving until the next
-  /// roster write.
   pub(crate) async fn refresh_roster_entry(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -237,21 +205,6 @@ impl Supervisor {
       .is_some()
   }
 
-  /// TS `flipWorkerRosterEntriesInactive` (the Rust form: one pass in
-  /// place, no ledger reseed, no transcript read): a stopped worker's
-  /// rows settle where they are. An ephemeral (client-owned) worker's
-  /// rows and queued children die with the registration; the TOP-LEVEL
-  /// row passivates, exactly like TS (TS
-  /// `passivatedWorkerRosterEntry` keeps every durable display field -
-  /// model, thinking level, cwd - and `lifecycle` stays `"live"`), so a
-  /// stopped session's row stays visible in the agents view instead of
-  /// vanishing until the next catalog scan re-lists it from disk; a
-  /// subagent row keeps the family walk (the live edge and a surviving
-  /// resident root anchor it; the tombstoned edge of a deleted child
-  /// dies with the deletion). The roster's growth with passivated
-  /// top-level rows is daemon-lifetime bounded (TS accepts the same),
-  /// and the unowned sweep below still settles the dead seeded
-  /// families (the #2716 flash).
   pub(crate) async fn passivate_roster_worker(self: &Arc<Self>, worker_id: &str, ephemeral: bool) {
     let (owned, unowned_at_start) = {
       let mut roster = self.roster.lock().unwrap();
@@ -335,20 +288,12 @@ impl Supervisor {
     self.push_roster_update(changed, removed);
   }
 
-  /// Push one `roster_update` to subscribed clients. The TS supervisor
-  /// batches pending mutations into one push and content-diffs each
-  /// entry against what it last published (TS #2481): an identical
-  /// rewrite is dropped from the push (an update whose entries all
-  /// match their last published forms broadcasts nothing), so the wire
-  /// never re-ships an unchanged row. The diff is per entry, not per
-  /// frame: a changed row still reaches subscribers alongside an
-  /// unchanged sibling in one push.
   pub(crate) fn push_roster_update(&self, changed: Vec<AgentRosterEntry>, removed: Vec<String>) {
     let mut last = self.last_published_roster.lock().unwrap();
     let mut changed = changed;
     changed.retain(|entry| {
       let Some(published) = serde_json::to_value(entry).ok() else {
-        return true; // an unserializable entry always ships
+        return true;
       };
       let is_new = last.get(&entry.agent_id) != Some(&published);
       if is_new {
@@ -364,15 +309,6 @@ impl Supervisor {
     self.broadcast_roster_update(&changed, removed);
   }
 
-  /// Broadcast one `roster_update` WITHOUT the content-diff guard: the
-  /// seeded-row publish's replay contract (a row the roster still holds
-  /// verbatim re-ships to make sure subscribers have it — see
-  /// [`Self::push_seeded_rows`]'s own identity gate, which is that
-  /// path's unchanged-row filter). Every mutation-driven push goes
-  /// through the guarded [`Self::push_roster_update`] instead. The
-  /// shipped content still REBASES the last-published map — the replay
-  /// did publish, so a later identical mutation is correctly dropped
-  /// and a later removal of the row correctly passes the guard.
   pub(crate) fn push_roster_update_unguarded(
     &self,
     changed: &[AgentRosterEntry],
@@ -393,7 +329,6 @@ impl Supervisor {
     self.broadcast_roster_update(changed, removed);
   }
 
-  /// Both publication paths hold the baseline lock through this send.
   fn broadcast_roster_update(&self, changed: &[AgentRosterEntry], removed: Vec<String>) {
     let update = DaemonOutbound::RosterUpdate {
       changed: serde_json::to_value(changed).unwrap_or(Value::Null),
@@ -421,10 +356,6 @@ impl crate::agent_roster::AgentRoster {
   }
 }
 
-/// TS `passivatedWorkerRosterEntry`: the stop keeps every durable display
-/// field - the model selector, the thinking level, the cwd, the session
-/// identity rows - and strips only the live-runtime fields; the heartbeat
-/// and cron registration marks survive when they were true.
 fn passivated_summary(summary: Value) -> Value {
   let mut summary = summary;
   let Some(object) = summary.as_object_mut() else {
@@ -463,14 +394,6 @@ fn passivated_summary(summary: Value) -> Value {
   summary
 }
 
-/// The passivated row's `model` is the DURABLE pair
-/// `{provider, modelId}` - the same row shape the ledger-seed hydrate
-/// writes (`hydrate_summary_display`) and the TS `SessionSummary.model`
-/// the agents view reads. A live worker's `get_state` summary carries the
-/// fuller live-catalog descriptor `{id, name, provider, reasoning}` (the
-/// #2631 reasoning-controls metadata); the stop keeps the durable
-/// display field, so the live descriptor collapses to the pair - the id
-/// IS the durable model id.
 fn normalize_model_to_durable_pair(object: &mut serde_json::Map<String, Value>) {
   let Some(model) = object.get("model") else {
     return;
@@ -490,7 +413,6 @@ fn normalize_model_to_durable_pair(object: &mut serde_json::Map<String, Value>) 
   );
 }
 
-// The roster tests and the seed's share one drain (`supervisor_roster_seed::tests`).
 #[cfg(test)]
 use crate::supervisor_roster_seed::tests::drain_roster_pushes;
 

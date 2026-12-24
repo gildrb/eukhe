@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW semver_ffi_left_over_spelled
-#
-# PROOF: a spelled request that fits reads back whole, the rest after it
-# untouched (slo.dec: the strings and the tag list round trip); the end
-# check then sees the char left and answers the left-over error.
-
 import Base
 import ../../bend/ffi_semver.bend as FSv
 import ../../bend/wire.bend as Wr
@@ -13,7 +7,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ./base.bend as LASemver
 
-# a spelled request that fits reads back, rest untouched
 def slo.dec(+q: FSv.Req, +rest: String, +h: {Semver.req_fits(q) == True{} : Bool}) -> {FSv.get_req(Semver.spell_req_then(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FSv.Req>}:
   match q:
     case FSv.QRelease{+c, +ts}:

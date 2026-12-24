@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW privacy_ipv6_exact
-#
-# PROOF: every answer of the reader is a shaped address the spec writes,
-# then the rest of the text (pri.rd: by induction on the text left, with
-# what the reader has read so far as the spec's text, pri.Inv); the reader
-# takes it only when no word char, `:` or `.` follows, so the rest stops
-# an IPv6 (pv6x.after); the reader decides on that text as the spec does
-# (pdc.decides), so the spec takes it with the reader's length.
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../spec/harness/privacy.bend as S
@@ -17,7 +8,6 @@ import ./base/rinv.bend as LRi
 import ./base/rstep.bend as LRs
 import ../../laws/privacy/ip.bend as PrivacyIp
 
-# what the law asks for
 def pv6x.G(before: String, s: String, n: Nat) -> Type:
   Sigma<&1, &1, Ip.Addr, a => Sigma<&1, &1, String, t => {s == S.text6(a, t) : String} & ({S.shaped(a) == True{} : Bool} & ({S.stops6(t) == True{} : Bool} & {S.take6(a, before, t) == Some{n} : Maybe<&2, Nat>}))>>
 
@@ -32,7 +22,6 @@ def pv6x.none_some(-n: Nat, -G: Type, e: {None{} == Some{n} : Maybe<&2, Nat>}) -
   %e : pv6x.IfS(_, G)
   Unit{}
 
-# an answer: its test holds
 def pv6x.ans_true(b: Bool, -k: Nat, -n: Nat, e: {Ip.ans(b, k) == Some{n} : Maybe<&2, Nat>}) -> {b == True{} : Bool}:
   match b:
     case True{}:
@@ -40,7 +29,6 @@ def pv6x.ans_true(b: Bool, -k: Nat, -n: Nat, e: {Ip.ans(b, k) == Some{n} : Maybe
     case False{}:
       pv6x.none_some(n, {False{} == True{} : Bool}, e)
 
-# what follows an answer stops an IPv6
 def pv6x.after(+t: String, -rest: List<&2, Ip.Sym>, +e2: {rest == Ip.Sym.list(t) : List<&2, Ip.Sym>}, +h: {Ip.after6(rest) == True{} : Bool}) -> {S.stops6(t) == True{} : Bool}:
   LNn.pnn.free_stop(t, Equal.trans(Bool, S.free(S.first(t)), Ip.after6(Ip.Sym.list(t)), True{}, Equal.sym(Bool, Ip.after6(Ip.Sym.list(t)), S.free(S.first(t)), LDc.pdc.after6(t)), Equal.trans(Bool, Ip.after6(Ip.Sym.list(t)), Ip.after6(rest), True{}, Equal.cong(List<&2, Ip.Sym>, Bool, z => Ip.after6(z), Ip.Sym.list(t), rest, Equal.sym(List<&2, Ip.Sym>, rest, Ip.Sym.list(t), e2)), h)))
 

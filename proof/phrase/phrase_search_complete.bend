@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW phrase_search_complete
-#
-# PROOF: the part and the text after pass the prefix test
-# (phrase_prefix_complete); the flag after the text before is the spec's
-# start edge (LA.phb.start), so True; the search walks the text before and
-# finds the part there (LA.phb.oc).
-
 import Base
 import ../../bend/phrase.bend as P
 import ../../laws/phrase.bend as Phrase

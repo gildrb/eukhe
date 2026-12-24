@@ -9,7 +9,6 @@ use crate::types::{
   StreamOptions, ThinkingLevel, TranscriptContext,
 };
 
-/// `{ ...getModel("openai", "gpt-4o-mini") minus compat, api: "openai-completions", ...overrides }`.
 fn gpt_4o_mini_completions(overrides: &JsonValue) -> Model {
   let base = get_builtin_model("openai", "gpt-4o-mini").expect("openai/gpt-4o-mini in catalog");
   let mut value = serde_json::to_value(&base).expect("serialize model");
@@ -26,8 +25,6 @@ fn model_json(model: &Model) -> JsonValue {
   serde_json::to_value(model).expect("serialize model")
 }
 
-/// `streamSimple(model, context, { apiKey: "test", maxTokens? }).result()`;
-/// returns the request body the SDK sent.
 async fn simple_payload(
   model: &Model,
   context: &TranscriptContext,
@@ -58,8 +55,6 @@ fn hi_context() -> TranscriptContext {
   context(json!({ "messages": [{ "role": "user", "content": "hi", "timestamp": 1 }] }))
 }
 
-/// TS sets `process.env.CLOUDFLARE_*`; here the same values go through the
-/// request `env` option.
 fn cloudflare_env() -> ProviderEnv {
   ProviderEnv::from([
     ("CLOUDFLARE_API_KEY".to_owned(), "cf-token".to_owned()),
@@ -73,8 +68,6 @@ fn cloudflare_model(id: &str) -> Model {
     .unwrap_or_else(|| panic!("cloudflare-ai-gateway/{id} in catalog"))
 }
 
-/// The top-level `streamSimple` (provider auth resolution included) with
-/// `options` plus the cloudflare env and a recording `fetch`.
 async fn cloudflare_request(
   model: &Model,
   context: JsonValue,
@@ -142,9 +135,6 @@ async fn sends_explicit_max_tokens() {
   assert_eq!(params.get("max_completion_tokens"), Some(&json!(1234)));
 }
 
-/// The prompt is 8,000 `x`: 1,000 `o200k_base` tokens, padded by a tenth
-/// and one message's 16 framing tokens to 1,116; the cap is the room under
-/// the 8,900-token window after it and 64 tokens of headway.
 #[tokio::test]
 async fn clamps_default_max_tokens_to_remaining_context() {
   let model = gpt_4o_mini_completions(&json!({ "contextWindow": 8900, "maxTokens": 8000 }));
@@ -169,9 +159,6 @@ async fn clamps_explicit_max_tokens_to_remaining_context() {
   assert_eq!(params.get("max_completion_tokens"), Some(&json!(7720)));
 }
 
-/// eukhe addition: a custom model on a loopback OpenAI-compatible server
-/// (`llama.cpp`, vLLM, `SGLang`) must not receive `store` — those servers reject
-/// unknown fields with a 400 ("Unsupported chat request field: store").
 #[tokio::test]
 async fn loopback_custom_models_omit_the_store_field() {
   let model = gpt_4o_mini_completions(&json!({
@@ -188,7 +175,6 @@ async fn loopback_custom_models_omit_the_store_field() {
   let params = simple_payload(&localhost, &hi_context(), None).await;
   assert_eq!(params.get("store"), None);
 
-  // A non-loopback custom endpoint keeps the detected default.
   let remote = gpt_4o_mini_completions(&json!({
       "provider": "local",
       "baseUrl": "http://10.0.0.7:18020/v1",
@@ -197,9 +183,6 @@ async fn loopback_custom_models_omit_the_store_field() {
   assert_eq!(params.get("store"), Some(&json!(false)));
 }
 
-/// A Qwen-family model sends no `store` on any host (a Qwen model counts as
-/// a non-standard host): a self-hosted server with a strict request schema
-/// rejects the field with a 400.
 #[tokio::test]
 async fn qwen_models_omit_the_store_field_on_any_host() {
   let qwen = gpt_4o_mini_completions(&json!({
@@ -229,10 +212,6 @@ async fn qwen_models_omit_the_store_field_on_any_host() {
   );
 }
 
-/// A reasoning model on a self-hosted server sends its system prompt as
-/// `system`, on any address: vLLM/SGLang reject the `developer` role with
-/// a 400 ("Supported message roles: system, user, assistant, tool"), and
-/// only the `OpenAI` host takes it.
 #[tokio::test]
 async fn self_hosted_reasoning_models_send_the_system_role() {
   let system_role = |base_url: &str| {
@@ -289,10 +268,8 @@ async fn uses_conservative_openai_compatible_fields_for_cloudflare_ai_gateway_co
 
   let params = request.json();
   assert_eq!(params["messages"][0]["role"], json!("system"));
-  // Cloudflare is not a `max_tokens` host.
   assert_eq!(params.get("max_completion_tokens"), Some(&json!(1234)));
   assert_eq!(params.get("max_tokens"), None);
-  // Workers AI takes `reasoning_effort`.
   assert_eq!(params.get("reasoning_effort"), Some(&json!("high")));
   assert_eq!(params.get("store"), None);
 
@@ -300,7 +277,6 @@ async fn uses_conservative_openai_compatible_fields_for_cloudflare_ai_gateway_co
     request.url,
     format!("{CLOUDFLARE_COMPAT_BASE_URL}/chat/completions")
   );
-  // TS: `defaultHeaders.Authorization === null` suppresses the SDK header.
   assert_eq!(request.header("authorization"), None);
   assert_eq!(
     request.header("cf-aig-authorization"),

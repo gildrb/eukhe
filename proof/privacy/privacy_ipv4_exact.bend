@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW privacy_ipv4_exact
-#
-# PROOF: what the IPv4 grammar reads is four octets the spec writes,
-# followed by a text t that starts with no decimal digit (pqi.quad: each
-# char's symbol says what the char is, LCl.pcl.of); the grammar decides on
-# that text as the spec does (pd4.decides), so the spec takes it with the
-# grammar's length.
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../bend/privacy/context.bend as Cx
@@ -15,7 +7,6 @@ import ./base/v4.bend as LV4
 import ./base/qinv.bend as LQi
 import ../../laws/privacy/ip.bend as PrivacyIp
 
-# what the law asks for
 def pv4x.G(before: String, s: String, n: Nat) -> Type:
   Sigma<&1, &1, Ip.Quad, q => Sigma<&1, &1, String, t => {s == S.quad_text(q, t) : String} & ({S.quad_ok(q) == True{} : Bool} & ({S.stops4(t) == True{} : Bool} & {S.take4(q, before, t, Cx.vctx(before)) == Some{n} : Maybe<&2, Nat>}))>>
 
@@ -26,7 +17,6 @@ def pv4x.IfS(m: Maybe<&2, Nat>, G: Type) -> Type:
     case Some{x}:
       G
 
-# none is no answer
 def pv4x.none_some(-n: Nat, -G: Type, e: {None{} == Some{n} : Maybe<&2, Nat>}) -> G:
   %e : pv4x.IfS(_, G)
   Unit{}

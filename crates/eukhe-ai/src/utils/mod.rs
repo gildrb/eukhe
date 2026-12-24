@@ -33,7 +33,6 @@ pub mod uuid;
 pub mod validation;
 pub(crate) mod wire_type;
 
-/// `Date.now()`: Unix time in milliseconds.
 pub(crate) fn now_ms() -> u64 {
   let elapsed = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)

@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW tiny_run_entry_refused_stays
-#
-# PROOF: a refused open opens the refused state with the malformed-open
-# error (tiny_run_entry_open_refuses); from the refused state every step,
-# whatever its input, keeps it and answers the refused error, so by
-# induction on the inputs each later answer is that error.
-
 import Base
 import ../../bend/ffi_tiny_run.bend as FTr
 import ../../bend/wire.bend as Wr
 import ../../laws/tiny/run.bend as TinyRun
 import ./tiny_run_entry_open_refuses.bend as PTinyRunEntryOpenRefuses
 
-# from the refused state answering o, the answers to ins
 def trr.go(ins: List<&2, String>, +o: String) -> {TinyRun.tr_raw(ins, (FTr.Refused{}, o)) == o <> TinyRun.tr_each(ins, Wr.err("tiny_run: the open was refused")) : List<&2, String>}:
   match ins:
     case Nil{}:

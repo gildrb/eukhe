@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW task_life_entry_refuses
-#
-# PROOF: the entry answers either a reply, which opens with a Nat (a tag,
-# a state's tag, a count: wire_nat_not_err) or a Bool (the join's flag:
-# wire_bool_not_err), never with 'E', or the one error form; so an answer
-# that opens with 'E' is that error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
@@ -58,7 +51,6 @@ def tef.marks_ok(p: Nat & String) -> {LawsBase.wire_opens_err(Wr.put_list.fin(p)
   (n, s) = p
   Wire.wire_nat_not_err(n, s)
 
-# no reply opens with 'E'
 def tef.answer_ok(q: FTl.Req) -> {LawsBase.wire_opens_err(FTl.answer(q)) == False{} : Bool}:
   match q:
     case FTl.QStep{x, e}:

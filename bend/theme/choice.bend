@@ -1,22 +1,10 @@
-# theme: the theme a name picks over the files read: candidates, clashes, the warning's cause, the broken files
-
 import Base
 import ./name.bend as TName
 
-# The theme a name picks
-# ----------------------
-# Rust reads every theme file the sources reach (the registered files,
-# then the custom directory's), in that order; `pick` decides the rest.
-
-# a theme file the sources reach: a valid one, by the name it advertises,
-# from the custom directory or not; or one that did not load, with the
-# name it advertises (when it is a theme object) and its file stem (when
-# that is text)
 type Ld is Data:
   Fine{name: String, custom: Bool}
   Broke{name: Maybe<&2, String>, stem: Maybe<&2, String>}
 
-# the candidate id of the file at index at: after the builtins
 def file.id(at: Nat) -> U32:
   U32.from_nat(Nat.add(3n, at))
 
@@ -41,8 +29,6 @@ def cands.of(l: Ld, +custom: Bool, +at: Nat, rest: List<&2, TName.Cand>) -> List
     case Broke{nm, st}:
       rest
 
-# the valid files of one source (custom or registered), in order, as
-# candidates; the first is at index at
 def cands(ls: List<&2, Ld>, +custom: Bool, +at: Nat) -> List<&2, TName.Cand>:
   match ls:
     case Nil{}:
@@ -50,13 +36,8 @@ def cands(ls: List<&2, Ld>, +custom: Bool, +at: Nat) -> List<&2, TName.Cand>:
     case Con{l, rest}:
       cands.of(l, custom, at, cands(rest, custom, 1n+at))
 
-# the theme name n resolves to over the files ls
 def pick.res(+ls: List<&2, Ld>, +n: String) -> TName.Res:
   TName.resolve.name(TName.sources(cands(ls, False{}, 0n), cands(ls, True{}, 0n)), n)
-
-# A valid file whose name an earlier valid file advertises clashes with
-# the first of them (it is never picked). There are few theme files: a
-# lookup per file is cheap.
 
 type Clash is Data:
   Clash{at: Nat, winner: Nat}
@@ -75,7 +56,6 @@ def fine.named(l: Ld, +n: String) -> Bool:
     case Broke{nm, st}:
       False{}
 
-# the index of the first valid file named n (the first is at index at)
 def fine.first(ls: List<&2, Ld>, +n: String, +at: Nat) -> Maybe<&2, Nat>:
   match ls:
     case Nil{}:
@@ -118,13 +98,8 @@ def clashes.go(+all: List<&2, Ld>, ls: List<&2, Ld>, +at: Nat) -> List<&2, Clash
     case Con{l, rest}:
       clash.cons(clash.at(all, l, at), clashes.go(all, rest, 1n+at))
 
-# every clash, in file order
 def clashes(+ls: List<&2, Ld>) -> List<&2, Clash>:
   clashes.go(ls, ls, 0n)
-
-# A name that resolves to no theme warns, with its cause: the first file
-# that did not load and advertises the name (or, when it is no theme
-# object, is named after it), else none.
 
 def blames.name(m: Maybe<&2, String>, st: Maybe<&2, String>, +n: String) -> Bool:
   match m:
@@ -183,7 +158,6 @@ def broken.of(l: Ld, +skip: Maybe<&2, Nat>, +at: Nat, rest: List<&2, Nat>) -> Li
     case Broke{nm, st}:
       broken.keep(Bool.not(skip.is(skip, at)), at, rest)
 
-# the files that did not load, in order, but the one at skip
 def broken(ls: List<&2, Ld>, +skip: Maybe<&2, Nat>, +at: Nat) -> List<&2, Nat>:
   match ls:
     case Nil{}:
@@ -191,9 +165,6 @@ def broken(ls: List<&2, Ld>, +skip: Maybe<&2, Nat>, +at: Nat) -> List<&2, Nat>:
     case Con{l, rest}:
       broken.of(l, skip, at, broken(rest, skip, 1n+at))
 
-# what a name picks: the theme (the candidate id: 0..2 the builtins, 3 + i
-# the file at index i), the cause of its warning (none when it does not
-# warn), the clashes, and the other files that did not load (each warns)
 type Pick is Data:
   Pick{res: TName.Res, cause: Maybe<&2, Cause>, clashes: List<&2, Clash>, broken: List<&2, Nat>}
 
@@ -210,6 +181,5 @@ def pick.go(r: TName.Res, +ls: List<&2, Ld>, +n: String) -> Pick:
     case TName.Res{id, warned}:
       pick.warn(warned, id, ls, n)
 
-# resolve name n over the files ls
 def pick(+ls: List<&2, Ld>, +n: String) -> Pick:
   pick.go(pick.res(ls, n), ls, n)

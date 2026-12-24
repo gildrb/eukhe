@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW reject_one_long
-#
-# PROOF: the anchor is the one unseen anchor; its width is past 512, so it
-# is shown cut to 512 and the verdict is not whole.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

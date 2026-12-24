@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_failure_spares_siblings
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow

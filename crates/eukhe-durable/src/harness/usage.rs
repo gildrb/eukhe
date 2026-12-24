@@ -7,32 +7,19 @@ use crate::documents::{ConversationDoc, DocDefinition};
 use crate::session::{SessionError, SessionResult, Tx};
 use crate::types::{ConversationId, LatestFork};
 
-/// Ledger of one conversation's own spend: its entries, and compaction
-/// summarization attempts, which have none.
-///
-/// TS keeps each bucket as a JSON object whose key order the document
-/// preserves; the sum [`add_usage_state`] builds keeps first-seen key order,
-/// and its `Usage` values serialize in the struct's field order.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsageState {
-  /// Assistant entries and summarization attempts, keyed
-  /// `provider/modelId`.
   pub models: IndexMap<String, Usage>,
-  /// Tool results, keyed by tool name; their usage has no model identity.
   pub tools: IndexMap<String, Usage>,
 }
 
-/// One bucket of [`UsageState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UsageBucket {
-  /// `models`.
   Models,
-  /// `tools`.
   Tools,
 }
 
 impl UsageBucket {
-  /// The document key.
   #[must_use]
   pub fn key(self) -> &'static str {
     match self {
@@ -56,12 +43,7 @@ pub static USAGE_DOC: ConversationDoc<UsageState> = match ConversationDoc::defin
   Err(_) => panic!("pi.usage has a valid version"),
 };
 
-/// Add `usage` to one bucket of the conversation's `pi.usage`, in the commit
-/// that records the response.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn record_usage(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -73,9 +55,7 @@ pub async fn record_usage(
     .doc(&USAGE_DOC, conversation_id)
     .await?
     .child(bucket.key())?;
-  // Own keys only: a tool may be called `toString`.
   match totals.get(key)?.and_then(DraftItem::into_draft) {
-    // Optional counters are omitted; drafts take strict JSON.
     None => totals.set(key, to_json(usage)?)?,
     Some(total) => add_usage_to_draft(&total, usage)?,
   }
@@ -103,8 +83,6 @@ fn tokens(count: u64) -> f64 {
   count as f64
 }
 
-/// `addUsage` over a draft total: every counter of `usage` added; optional
-/// counters added once either side reports them.
 fn add_usage_to_draft(total: &Draft, usage: &Usage) -> SessionResult<()> {
   add_counter(total, "input", tokens(usage.input))?;
   add_counter(total, "output", tokens(usage.output))?;
@@ -126,8 +104,6 @@ fn add_usage_to_draft(total: &Draft, usage: &Usage) -> SessionResult<()> {
   Ok(())
 }
 
-/// Add every counter of `usage` to `total`; counters saturate at `u64::MAX`,
-/// and optional counters are added once either side reports them.
 pub fn add_usage(total: &mut Usage, usage: &Usage) {
   let add_optional = |current: Option<u64>, next: Option<u64>| {
     next.map_or(current, |n| {
@@ -149,7 +125,6 @@ pub fn add_usage(total: &mut Usage, usage: &Usage) {
   total.cost.total += usage.cost.total;
 }
 
-/// Add every bucket of `state` into `sum`.
 pub fn add_usage_state(sum: &mut UsageState, state: &UsageState) {
   for (totals, bucket) in [
     (&mut sum.models, &state.models),

@@ -8,21 +8,14 @@ use super::regexp::RegExpCache;
 use super::resolve::Resolved;
 use super::stack::Stack;
 
-/// Which `TypeBox` evaluator a check follows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-  /// The JIT-compiled `Validator.Check` (Node's default).
   Compiled,
-  /// The interpreted `Schema.Check` / `Schema.Errors` engine.
   Interpreted,
 }
 
-/// Nesting limit standing in for V8's call stack: schema recursion that never
-/// consumes the value (`{"$ref": "#"}`) throws `RangeError` like the TS.
-/// The validation thread's stack (`VALIDATION_STACK_BYTES`) is sized for it.
 const MAX_DEPTH: usize = 512;
 
-/// The state of one `Check` or `Errors` run.
 pub(crate) struct Engine<'v, 's> {
   pub(crate) regexps: &'v RegExpCache,
   pub(crate) stack: Stack<'s>,
@@ -52,15 +45,9 @@ impl<'v, 's> Engine<'v, 's> {
   }
 }
 
-/// A `$ref`-family target after `?? false`.
 pub(crate) enum RefTarget<'s> {
-  /// A schema object or boolean schema.
   Schema(&'s JsValue),
-  /// An array or function: no keywords, so the compiled check passes while
-  /// the interpreter rejects it (`Schema.IsSchema` fails).
   Keywordless,
-  /// A primitive: compiling it throws `'type' in <value>`; the interpreter
-  /// rejects it.
   Primitive(JsError),
 }
 
@@ -82,7 +69,6 @@ pub(crate) fn ref_target(resolved: Option<Resolved<'_>>) -> RefTarget<'_> {
   }
 }
 
-/// The `TypeError` of `'type' in value` on a primitive schema.
 pub(crate) fn in_operator_error(value: &JsValue) -> JsError {
   JsError::type_error(format!(
     "Cannot use 'in' operator to search for 'type' in {}",
@@ -90,13 +76,10 @@ pub(crate) fn in_operator_error(value: &JsValue) -> JsError {
   ))
 }
 
-/// `Object.entries(value)` of an object or array instance.
 pub(crate) fn instance_entries(value: &JsValue) -> impl Iterator<Item = (Cow<'_, str>, &JsValue)> {
   Members::of(value).into_iter().flat_map(Members::entries)
 }
 
-/// `GetPropertiesPattern(schema)`: the pattern matching every key covered by
-/// `patternProperties` or `properties`.
 pub(crate) fn properties_pattern(schema: &JsValue) -> String {
   let mut pattern = String::from("(");
   for key in keywords::pattern_properties(schema)
@@ -122,7 +105,6 @@ pub(crate) fn properties_pattern(schema: &JsValue) -> String {
   pattern
 }
 
-/// `key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')`.
 fn escape_pattern(key: &str) -> impl Iterator<Item = char> + '_ {
   key
     .chars()
@@ -136,7 +118,6 @@ fn escape_pattern(key: &str) -> impl Iterator<Item = char> + '_ {
     .flatten()
 }
 
-/// `CanAdditionalPropertiesFast`: the compiled check counts own keys instead.
 pub(crate) fn can_additional_properties_fast(schema: &JsValue) -> Option<usize> {
   let required = keywords::required(schema)?;
   let properties = keywords::properties(schema)?;
@@ -149,7 +130,6 @@ pub(crate) fn can_additional_properties_fast(schema: &JsValue) -> Option<usize> 
   fast.then_some(required.len())
 }
 
-/// `Schema.IsType` value checks (`CheckTypeName`).
 fn check_type_name(name: &str, value: &JsValue) -> bool {
   match name {
     "object" => matches!(value, JsValue::Object(_)),
@@ -159,7 +139,6 @@ fn check_type_name(name: &str, value: &JsValue) -> bool {
     "number" => matches!(value, JsValue::Number(number) if number.is_finite()),
     "null" => matches!(value, JsValue::Null),
     "string" => matches!(value, JsValue::String(_)),
-    // Native functions are constructors per `Guard.IsConstructor` (`[native code]`).
     "constructor" | "function" => matches!(value, JsValue::Function(_)),
     "bigint" | "symbol" | "undefined" | "void" => false,
     _ => true,
@@ -171,8 +150,6 @@ pub(super) enum TypeMismatch<'s> {
   Alternatives(&'s [JsValue]),
 }
 
-/// One matching name admits the value. One non-string invalidates the
-/// keyword, so only an array of mismatches (including an empty one) fails.
 pub(super) fn type_mismatch<'s>(schema: &'s JsValue, value: &JsValue) -> Option<TypeMismatch<'s>> {
   match keywords::get(schema, "type")? {
     JsValue::String(name) => (!check_type_name(name, value)).then_some(TypeMismatch::Name(name)),
@@ -188,12 +165,10 @@ pub(super) fn type_mismatch<'s>(schema: &'s JsValue, value: &JsValue) -> Option<
   }
 }
 
-/// `Guard.IsValueLike(value) ? value === constant : Guard.IsDeepEqual(value, constant)`.
 pub(crate) fn const_matches(value: &JsValue, constant: &JsValue) -> bool {
   deep_equal(value, constant)
 }
 
-/// `Guard.IsDeepEqual(left, right)`.
 fn deep_equal(left: &JsValue, right: &JsValue) -> bool {
   match (left, right) {
     (JsValue::Array(left_items), JsValue::Array(right_items)) => {
@@ -206,7 +181,6 @@ fn deep_equal(left: &JsValue, right: &JsValue) -> bool {
     (JsValue::Object(left_object), JsValue::Object(right_object)) => {
       deep_equal_object(left_object, right_object.len(), |key| right_object.get(key))
     }
-    // `Object.getOwnPropertyNames(array)` lists the indices and `length`.
     (JsValue::Object(left_object), JsValue::Array(right_items)) => {
       deep_equal_object(left_object, right_items.len() + 1, |key| match key {
         "length" => Some(Cow::Owned(JsValue::Number(super::js_value::usize_to_f64(
@@ -230,9 +204,6 @@ fn deep_equal(left: &JsValue, right: &JsValue) -> bool {
   }
 }
 
-/// The object case of `Guard.IsDeepEqual`: the same key count, and for every
-/// key of `left` a deep-equal value on the right (`right_value` derives the
-/// right side's value for a key; `None`: the key is absent there).
 fn deep_equal_object<'a>(
   left: &JsObject,
   right_count: usize,
@@ -244,7 +215,6 @@ fn deep_equal_object<'a>(
       .all(|(key, value)| right_value(key).is_some_and(|right| deep_equal(value, &right)))
 }
 
-/// `Guard.IsMultipleOf(dividend, divisor)` for a finite dividend.
 pub(crate) fn is_multiple_of(dividend: f64, divisor: f64) -> bool {
   if is_integer(dividend) && (1.0 / divisor) % 1.0 == 0.0 {
     return true;
@@ -266,8 +236,6 @@ fn is_regional_indicator(point: char) -> bool {
   ('\u{1F1E6}'..='\u{1F1FF}').contains(&point)
 }
 
-/// `TypeBox` groups modifiers, joined points, then one regional pair.
-/// Rust strings contain whole scalars, so no UTF-16 surrogate walk is needed.
 fn count_reaches(mut value: &str, reached: impl Fn(f64) -> bool) -> bool {
   if value.is_ascii() {
     return reached(super::js_value::usize_to_f64(value.len()));
@@ -279,7 +247,6 @@ fn count_reaches(mut value: &str, reached: impl Fn(f64) -> bool) -> bool {
       return true;
     }
     value = value[first.len_utf8()..].trim_start_matches(is_modifier);
-    // A trailing joiner has no following point and starts its own cluster.
     while let Some(rest) = value.strip_prefix('\u{200D}') {
       let Some(next) = rest.chars().next() else {
         break;
@@ -293,12 +260,10 @@ fn count_reaches(mut value: &str, reached: impl Fn(f64) -> bool) -> bool {
   false
 }
 
-/// `Guard.IsMinLength(value, minLength)`: at least `minLength` graphemes.
 pub(crate) fn is_min_length(value: &str, min_length: f64) -> bool {
   min_length <= 0.0 || count_reaches(value, |count| count >= min_length)
 }
 
-/// `Guard.IsMaxLength(value, maxLength)`: at most `maxLength` graphemes.
 pub(crate) fn is_max_length(value: &str, max_length: f64) -> bool {
   !count_reaches(value, |count| count > max_length)
 }
@@ -357,14 +322,12 @@ impl Fnv {
   }
 }
 
-/// `Hashing.Hash(value)`.
 pub(crate) fn hash(value: &JsValue) -> u64 {
   let mut fnv = Fnv(14_695_981_039_346_656_037);
   fnv.value(value);
   fnv.0
 }
 
-/// Whether `items` has no duplicate `hash` under the active `uniqueItems`.
 pub(crate) fn unique_items_pass(schema: &JsValue, items: &[JsValue]) -> bool {
   if keywords::unique_items(schema) != Some(true) {
     return true;
@@ -381,10 +344,8 @@ mod tests {
   fn grapheme_lengths_follow_typebox() {
     assert!(is_max_length("abc", 3.0));
     assert!(!is_max_length("abcd", 3.0));
-    // "e" + combining acute counts as one grapheme.
     assert!(is_max_length("e\u{301}", 1.0));
     assert!(!is_min_length("e\u{301}", 2.0));
-    // Astral characters count once.
     assert!(is_max_length("😀😀", 2.0));
     assert!(is_min_length("ab", -1.0));
     assert!(is_max_length("a\u{200d}b\u{301}", 1.0));

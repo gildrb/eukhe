@@ -59,53 +59,35 @@ struct PathTreeNode {
   subdirs: Vec<Directory>,
 }
 
-/// A directory tree built from flat paths in first-seen order.
 #[derive(Debug)]
 pub(crate) struct PathTree {
   root: PathTreeNode,
 }
 
-/// The kind of item emitted by [`walk_path_tree`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GroupedTreeEventKind {
-  /// A prefix-folded directory chain.
   Directory,
-  /// A direct file leaf.
   File,
 }
 
-/// One prefix-folded directory or file emitted by [`walk_path_tree`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GroupedTreeEvent<'a> {
   pub(crate) kind: GroupedTreeEventKind,
-  /// Zero-based nesting depth; root children have depth zero.
   pub(crate) depth: usize,
-  /// A folded chain without a trailing slash for directories, or a basename
-  /// for files.
   pub(crate) name: &'a str,
-  /// The original path of a file, or an empty string for directories.
   pub(crate) key: &'a str,
 }
 
 impl GroupedTreeEvent<'_> {
-  /// Whether grouped file output starts a blank-line-delimited section here:
-  /// every directory and every root-level file does.
   pub(crate) const fn starts_group(self) -> bool {
     matches!(self.kind, GroupedTreeEventKind::Directory) || self.depth == 0
   }
 
-  /// The number of `#` characters in this event's grouped header.
   pub(crate) const fn heading_level(self) -> usize {
     self.depth + 1
   }
 }
 
-/// Builds a path tree while preserving first-seen directory and file order.
-///
-/// Backslashes are normalized to slashes. Absolute paths retain their leading
-/// empty segment, so the common `/` prefix folds naturally. Duplicate file
-/// basenames under the same node keep the first key. Directory-only inputs
-/// remain visible as leaf headers.
 pub(crate) fn build_path_tree<'a>(entries: impl IntoIterator<Item = (&'a str, bool)>) -> PathTree {
   let mut root = BuilderNode::default();
   for (path, is_dir) in entries {
@@ -159,8 +141,6 @@ struct WalkFrame<'a> {
   next_dir: usize,
 }
 
-/// Depth-first iterator returned by [`walk_path_tree`]. A node's direct files
-/// are emitted before its child directories.
 #[derive(Debug)]
 pub(crate) struct PathTreeIter<'a> {
   stack: Vec<WalkFrame<'a>>,
@@ -202,7 +182,6 @@ impl<'a> Iterator for PathTreeIter<'a> {
   }
 }
 
-/// Walks `tree` depth-first with single-child directory chains already folded.
 pub(crate) fn walk_path_tree(tree: &PathTree) -> PathTreeIter<'_> {
   PathTreeIter {
     stack: vec![WalkFrame {
@@ -214,9 +193,6 @@ pub(crate) fn walk_path_tree(tree: &PathTree) -> PathTreeIter<'_> {
   }
 }
 
-/// Renders paths as a prefix-folded listing: directory headers carry one `#`
-/// per depth and a trailing slash, file leaves are bare, and no blank lines
-/// separate groups.
 pub(crate) fn format_grouped_paths(paths: &[&str]) -> String {
   let tree = build_path_tree(paths.iter().map(|path| (*path, path.ends_with('/'))));
   let mut output = String::new();

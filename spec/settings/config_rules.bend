@@ -1,14 +1,5 @@
-# config (spec): independent restatements of the helpers of the config
-# model (bend/config.bend) the laws of area config (laws/config.bend) read:
-# lookups, membership, the leaf premises, slots, the trust filter and the
-# named entries. Each says what the helper answers without calling it. A
-# spec: the shipped code never calls it.
-
 import Base
 import ../../bend/config.bend as Cf
-
-# Documents
-# ---------
 
 def cr_first(here: Bool, v: Nat, later: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match here:
@@ -17,7 +8,6 @@ def cr_first(here: Bool, v: Nat, later: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case False{}:
       later
 
-# the value of the first entry of d whose key is j; none when no entry has it
 def cr_lookup(d: List<&2, Cf.Entry>, +j: Nat) -> Maybe<&2, Nat>:
   match d:
     case Nil{}:
@@ -27,7 +17,6 @@ def cr_lookup(d: List<&2, Cf.Entry>, +j: Nat) -> Maybe<&2, Nat>:
         case Cf.Entry{k, v}:
           cr_first(Nat.is_eq(k, j), v, cr_lookup(t, j))
 
-# the value of key j in what a writer wrote; none when it refused
 def cr_kept(w: Cf.Write, +j: Nat) -> Maybe<&2, Nat>:
   match w:
     case Cf.Refused{}:
@@ -35,7 +24,6 @@ def cr_kept(w: Cf.Write, +j: Nat) -> Maybe<&2, Nat>:
     case Cf.Wrote{d}:
       cr_lookup(d, j)
 
-# the key an edit names
 def cr_edit_key(e: Cf.Edit) -> Nat:
   match e:
     case Cf.Set{k, v}:
@@ -43,7 +31,6 @@ def cr_edit_key(e: Cf.Edit) -> Nat:
     case Cf.Del{k}:
       k
 
-# l is one of ls (a proof names which)
 def cr_in(+l: Cf.Leaf, ls: List<&2, Cf.Leaf>) -> Type:
   match ls:
     case Nil{}:
@@ -58,7 +45,6 @@ def cr_slot.pick(here: Bool, v: Cf.Val, later: Maybe<&2, Cf.Val>) -> Maybe<&2, C
     case False{}:
       later
 
-# the value of the first slot of provider p
 def cr_slot(es: List<&2, Cf.Slot>, +p: Nat) -> Maybe<&2, Cf.Val>:
   match es:
     case Nil{}:
@@ -81,7 +67,6 @@ def cr_pref(c: Cf.Class) -> Bool:
     case Cf.Code{}:
       False{}
 
-# a trusted project keeps every item, an untrusted one its preferences
 def cr_admits(t: Cf.Trust, c: Cf.Class) -> Bool:
   match t:
     case Cf.Trusted{}:
@@ -96,7 +81,6 @@ def cr_put(ok: Bool, k: Nat, v: Nat, rest: List<&2, Cf.Entry>) -> List<&2, Cf.En
     case False{}:
       rest
 
-# the items trust t keeps, in order, as entries, before g
 def cr_effective(+t: Cf.Trust, g: List<&2, Cf.Entry>, items: List<&2, Cf.Item>) -> List<&2, Cf.Entry>:
   match items:
     case Nil{}:
@@ -106,7 +90,6 @@ def cr_effective(+t: Cf.Trust, g: List<&2, Cf.Entry>, items: List<&2, Cf.Item>) 
         case Cf.Item{k, c, v}:
           cr_put(cr_admits(t, c), k, v, cr_effective(t, g, rest))
 
-# no item of items is a preference of key k
 def cr_only_guarded(items: List<&2, Cf.Item>, +k: Nat) -> Bool:
   match items:
     case Nil{}:

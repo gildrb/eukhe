@@ -1,6 +1,5 @@
 use std::fmt::{self, Write as _};
 
-/// Append one `<diag>` line per notice.
 pub(crate) fn with_notices(mut rendered: String, notices: &[Notice]) -> String {
   for notice in notices {
     if !rendered.is_empty() {
@@ -11,12 +10,9 @@ pub(crate) fn with_notices(mut rendered: String, notices: &[Notice]) -> String {
   rendered
 }
 
-/// How much a notice matters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Severity {
-  /// Expected and complete; informs the next call.
   Info,
-  /// Something was skipped or cut.
   Warn,
 }
 
@@ -29,24 +25,15 @@ impl Severity {
   }
 }
 
-/// What a notice reports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoticeKind {
-  /// The result is one page of a larger set; `continuation` fetches the next.
   Pagination,
-  /// A requested offset lies beyond the end of the result.
   RangeOutOfBounds,
-  /// A fixed result cap was hit; `omitted` counts what was dropped.
   LimitReached,
-  /// Work stopped at a deadline with partial results.
   Timeout,
-  /// Requested paths did not exist and were skipped.
   MissingPaths,
-  /// Inputs were skipped because the tool cannot process them.
   Skipped,
-  /// Only a prefix of the input was examined.
   PartialScan,
-  /// A shown file has no tag, so `edit` cannot change it.
   NotEditable,
 }
 
@@ -65,14 +52,10 @@ impl NoticeKind {
   }
 }
 
-/// Unit of content counted by [`Omitted`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unit {
-  /// Files.
   Files,
-  /// Lines.
   Lines,
-  /// Directory entries.
   Entries,
 }
 
@@ -86,30 +69,18 @@ impl Unit {
   }
 }
 
-/// Count of content left out of the result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Omitted {
-  /// Number of units not shown.
   pub count: u64,
-  /// What was counted.
   pub unit: Unit,
 }
 
-/// One notice: a sentence plus the typed facts a caller acts on.
-///
-/// `Display` is the model-facing line:
-/// `<diag severity="info" kind="pagination" continuation="skip=20" omitted="3 files">files 1-20 of 23</diag>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Notice {
-  /// How much the notice matters.
   pub severity: Severity,
-  /// What the notice reports.
   pub kind: NoticeKind,
-  /// The sentence shown to the model.
   pub text: String,
-  /// The argument that continues the result, such as `skip=20`.
   pub continuation: Option<String>,
-  /// Content left out.
   pub omitted: Option<Omitted>,
 }
 
@@ -136,21 +107,15 @@ impl Notice {
   }
 }
 
-/// Examples a notice names for one class of skipped inputs.
 pub(crate) const NOTICE_EXAMPLES: usize = 3;
 
-/// One class of skipped or cut inputs: how many there were and the first
-/// few of them, for one notice.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Tally {
-  /// Inputs in the class.
   pub(crate) count: u64,
-  /// The first [`NOTICE_EXAMPLES`] of them, in the order found.
   pub(crate) examples: Vec<String>,
 }
 
 impl Tally {
-  /// Count one more input; `example` names it while there is room.
   pub(crate) fn add(&mut self, example: impl FnOnce() -> String) {
     self.count = self.count.saturating_add(1);
     if self.examples.len() < NOTICE_EXAMPLES {
@@ -158,15 +123,12 @@ impl Tally {
     }
   }
 
-  /// Add every input of `other` to this class.
   pub(crate) fn absorb(&mut self, other: Self) {
     self.count = self.count.saturating_add(other.count);
     let room = NOTICE_EXAMPLES.saturating_sub(self.examples.len());
     self.examples.extend(other.examples.into_iter().take(room));
   }
 
-  /// `{count} {what}: a, b, c` (with `, ...` when more were counted than
-  /// named); `None` when the class is empty.
   pub(crate) fn warning(&self, kind: NoticeKind, what: impl fmt::Display) -> Option<Notice> {
     if self.count == 0 {
       return None;

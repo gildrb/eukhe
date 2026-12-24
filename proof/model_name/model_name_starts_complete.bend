@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW model_name_starts_complete
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName

@@ -55,14 +55,8 @@ fn cl100k_fixtures() {
   );
 }
 
-// ── differential vs tiktoken-rs ─────────────────────────────────────────
-
 use super::support::{Rng, random_strings};
 
-/// Texts whose pre-tokenized pieces are longer than the linear merge
-/// handles, so they take the heap merge: long runs of one character class
-/// (whitespace, letters, CJK, punctuation), repetitive and random, starting
-/// just past the length limit.
 fn long_pieces(seed: u64) -> Vec<String> {
   let mut rng = Rng(seed ^ 0x10e9);
   let mut out = vec![
@@ -100,23 +94,21 @@ fn long_pieces(seed: u64) -> Vec<String> {
   out
 }
 
-/// Scanner-torture strings: class-overlap backtracking, contraction case
-/// folds, whitespace-trio boundaries, o200k slash tails.
 const TRICKY: &[&str] = &[
-  "ʰAB",              // upper-run backtracks to shared Lm codepoint
-  "XYʰZ",             // alt1 wins with "XYʰ" although alt2 would take "XYʰZ"
-  "ʰ",                // single shared-class codepoint matches alt1 via backtrack
-  "\u{301}a\u{301}",  // mark-initial: prefix-vs-body ambiguity
-  "'ſ 'S 'ſt",        // U+017F long s in (?i:'s)
-  "'Re'VE'lL'd",      // two-letter contraction folds
-  "'r 'v 'l",         // near-miss contractions
-  "\u{c}\n\u{fffd}G", // \s*[\r\n]+ vs \s+(?!\S) (the historical cl100k bug)
+  "ʰAB",
+  "XYʰZ",
+  "ʰ",
+  "\u{301}a\u{301}",
+  "'ſ 'S 'ſt",
+  "'Re'VE'lL'd",
+  "'r 'v 'l",
+  "\u{c}\n\u{fffd}G",
   "x \t\u{b}\r\n \n\t y",
-  "ǅungla ǅ Ǆ", // titlecase letters
-  "a/b//\n/",   // o200k punct slash tail
+  "ǅungla ǅ Ǆ",
+  "a/b//\n/",
   " /",
-  "१२३४ ٣٢١",        // non-ASCII digits, {1,3} grouping
-  "?\u{17f}\u{17f}", // prefix + long-s run
+  "१२३४ ٣٢١",
+  "?\u{17f}\u{17f}",
   "  ",
   " x",
   "\r",
@@ -126,8 +118,6 @@ const TRICKY: &[&str] = &[
 fn check_differential(enc: Encoding, reference: &tiktoken_rs::CoreBPE, seed: u64) {
   let corpus: Vec<String> =
     serde_json::from_str(include_str!("../../../fixtures/corpus.json")).unwrap();
-  // Multi-seed sweep: broader codepoint coverage against Unicode-table
-  // skew between the scanner's class tables and the reference engine.
   let texts: Vec<String> = corpus
     .into_iter()
     .chain(TRICKY.iter().map(ToString::to_string))
@@ -144,7 +134,6 @@ fn check_differential(enc: Encoding, reference: &tiktoken_rs::CoreBPE, seed: u64
       "{enc:?} differential count mismatch on {text:?}"
     );
 
-    // UTF flavor parity: same ids/counts from native u16/u32 scans.
     let u16s: Vec<u16> = text.encode_utf16().collect();
     let u32s: Vec<u32> = text.chars().map(|c| c as u32).collect();
     assert_eq!(
@@ -169,14 +158,12 @@ fn check_differential(enc: Encoding, reference: &tiktoken_rs::CoreBPE, seed: u64
     );
   }
 
-  // Ill-formed UTF-16 (lone surrogates) must behave like a lossy JS
-  // crossing: identical to the replacement-char string, never panic.
   let mut rng = Rng(seed ^ 0x5107);
   for _ in 0..100 {
     let len = (rng.next() % 40 + 1) as usize;
     let raw: Vec<u16> = (0..len)
       .map(|_| match rng.next() % 4 {
-        0 => 0xd800 + (rng.next() % 0x800) as u16, // surrogate soup
+        0 => 0xd800 + (rng.next() % 0x800) as u16,
         1 => (rng.next() % 0x80) as u16,
         _ => rng.next() as u16,
       })

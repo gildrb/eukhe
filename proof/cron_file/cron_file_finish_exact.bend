@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cron_file_finish_exact
-# The first claim record of the dispatch is dropped (once it is passed,
-# every record stays); the key it names is the spec's; the first job of
-# that key takes CronStore.finish_spec (LCs.cx.finish) and every
-# other job is untouched.
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
@@ -35,7 +30,6 @@ def cff.and_true(h: Bool) -> {Bool.and(h, True{}) == h : Bool}:
     case False{}:
       {==}
 
-# once the dispatch's record is passed, every record stays
 def cff.found(cs: List<&2, CF.Pin>) -> {CF.drops(cs, True{}) == CronFile.stays_spec(cs) : List<&2, Bool>}:
   match cs:
     case Nil{}:
@@ -87,7 +81,6 @@ def cff.hit(cs: List<&2, CF.Pin>) -> {CF.hit(cs) == CronFile.hit_spec(cs) : Mayb
         case CF.Unpinned{}:
           cff.hit(t)
 
-# with no key left, every job is untouched
 def cff.none(js: List<&2, CF.Slot>, +u: Nat, +r: Bool, +b: Bool, +n: Nat) -> {CF.finish.js(js, None{}, u, r, b, n) == CronFile.untouched_spec(js) : List<&2, CS.Fin>}:
   match js:
     case Nil{}:

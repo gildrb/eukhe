@@ -1,28 +1,7 @@
-# ffi_log: the rules of the commit log of JsonlStorage (bend/log.bend)
-# behind the compiled Bend core (crates/eukhe-bend/WIRE.md is the grammar):
-#
-#   ffi    the open of a file: its length (Nat), then its last
-#          newline (Maybe<Nat>: 0 none | 1 the index)      -> a Tail
-#   open   the storage's stepper: fsync (Bool)            -> the open's acts
-#   step   a commit: the durability of the directory entries
-#          of its sidecar files, in order (List<Bool>)     -> the commit's acts
-#
-# A Tail is 0 (whole), 1 then the length to cut to (torn), or 2 (odd). An
-# act is its tag in declaration order (FlushParent 0 .. Ack 6), then the
-# sidecar's index for AppendSide (1) and FlushSide (2); a plan answers its
-# acts as a list. Malformed input answers the wire's error form, never a
-# default; a step with malformed input keeps the state. laws/log.bend
-# states the laws of this entry; PROOF.bend proves them. Pure: no IO, no
-# @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./log.bend as M
 
-# The open of a file
-# ------------------
-
-# a request: the file's length and its last newline
 type Req is Data:
   Req{len: Nat, last: Maybe<&2, Nat>}
 
@@ -91,12 +70,8 @@ def ffi.go(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("log: malformed request")
 
-# the open of a file: its facts in, what the open does with it out
 def ffi(input: String) -> String:
   ffi.go(get_req(input))
-
-# The plan
-# --------
 
 def put_act(a: M.Act, rest: String) -> String:
   match a:
@@ -115,12 +90,10 @@ def put_act(a: M.Act, rest: String) -> String:
     case M.Ack{}:
       W.put_nat(6n, rest)
 
-# the stepper's state: the storage, or a refused open
 type St is Data:
   Running{s: M.Store}
   Shut{}
 
-# a plan's storage and its acts
 def reply(p: M.Plan) -> St & String:
   match p:
     case M.Plan{s, acts}:
@@ -140,7 +113,6 @@ def open.go(r: W.Dec<Bool>) -> St & String:
     case W.Bad{}:
       (Shut{}, W.err("log: malformed open"))
 
-# open: fsync in; the storage and the open's acts out
 def open(input: String) -> St & String:
   open.go(W.get_bool(input))
 
@@ -158,8 +130,6 @@ def step.go(s: M.Store, r: W.Dec<List<&2, Bool>>) -> St & String:
     case W.Bad{}:
       (Running{s}, W.err("log: malformed commit"))
 
-# step: a commit's sidecar entries in; the storage after it and the
-# commit's acts out
 def step(st: St, input: String) -> St & String:
   match st:
     case Running{s}:

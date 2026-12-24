@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW shape_entry_reads_only_requests
-#
-# PROOF: whatever the decoder reads is the spelling of a request that fits,
-# then its rest (LE.she.rp_all); an answer that is not the error form comes
-# from a request read with nothing left, answered with the spelled spec
-# answer (LE.she.answer); the Bad and left-over arms answer the error.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/ffi_shape.bend as FS

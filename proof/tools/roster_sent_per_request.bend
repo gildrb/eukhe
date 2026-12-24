@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW roster_sent_per_request
-# By induction on the events: a join or a quit records nothing and keeps
-# the roster; a request records the roster in front, which is the copies
-# of it with one more (prp.shift: every copy is the roster).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 
-# the copies of r before r <> x are r before the copies before x
 def prp.shift(n: Nat, +r: List<&2, Nat>, -x: List<&2, List<&2, Nat>>) -> {List.append(&2, List<&2, Nat>, Tools.tr_copies(n, r), r <> x) == r <> List.append(&2, List<&2, Nat>, Tools.tr_copies(n, r), x) : List<&2, List<&2, Nat>>}:
   match n:
     case 0n:

@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW arg_repair_alias_rejects
-#
-# PROOF: by induction over the arguments, the names taken generalized
-# (ba.go): when the bad alias is this argument's, its key read (decoded or
-# not) is refused, or its canonical name is refused or unknown
-# (ba.named), so its step refuses the call (ba.no); else the rest of the
-# call is refused (the hypothesis), and a refusal of the rest refuses the
-# call (ba.rest).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
@@ -24,9 +15,6 @@ def ba.is_no(n: Ar.Named) -> Bool:
     case Ar.NAs{c}:
       False{}
 
-# Lookups as the spec's
-# ---------------------
-
 def ba.bt_eq(+ps: List<&2, Ar.Prop>, +cl: Bool, +rs: List<&2, Ar.KV>, +a: String) -> {Bool.or(Maybe.is_some(&2, String, Ar.lookup(a, rs)), Bool.and(cl, Bool.not(Ar.found(Ar.prop(a, ps))))) == ArgRepair.ar_bad_target(ps, cl, rs, Some{a}) : Bool}:
   %PSpec.rs.lookup(a, rs) : {Bool.or(Maybe.is_some(&2, String, Ar.lookup(a, rs)), Bool.and(cl, Bool.not(Ar.found(Ar.prop(a, ps))))) == Bool.or(Maybe.is_some(&2, String, _), Bool.and(cl, Bool.not(ArgSpec.is_some(ArgSpec.declared(a, ps))))) : Bool}
   %PSpec.rs.prop(a, ps) : {Bool.or(Maybe.is_some(&2, String, Ar.lookup(a, rs)), Bool.and(cl, Bool.not(Ar.found(Ar.prop(a, ps))))) == Bool.or(Maybe.is_some(&2, String, Ar.lookup(a, rs)), Bool.and(cl, Bool.not(ArgSpec.is_some(_)))) : Bool}
@@ -41,10 +29,6 @@ def ba.head_eq(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: Li
   %PSpec.rs.lookup(cur, als) : {Bool.and(Bool.not(Ar.found(Ar.prop(cur, ps))), ArgRepair.ar_bad_target(ps, cl, rs, Ar.lookup(cur, als))) == Bool.and(Bool.not(Ar.found(Ar.prop(cur, ps))), ArgRepair.ar_bad_target(ps, cl, rs, _)) : Bool}
   {==}
 
-# Names
-# -----
-
-# a canonical name refused, or undeclared by a closed schema, is no name
 def ba.target(h: Maybe<&2, String>, dec: Bool, cl: Bool, al: Maybe<&2, String>, -a: String, -ps: List<&2, Ar.Prop>, bad: {Bool.or(Maybe.is_some(&2, String, h), Bool.and(cl, Bool.not(dec))) == True{} : Bool}) -> {ba.is_no(Ar.named.target(h, dec, cl, al, a, ps)) == True{} : Bool}:
   match h:
     case Some{x}:
@@ -86,14 +70,9 @@ def ba.hint(hr: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List
     case None{}:
       ba.alias(Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, ps, als, rs, k, bad)
 
-# a key read that is an undeclared alias of a bad name is no name
 def ba.named(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +k: String, bad: {Bool.and(Bool.not(Ar.found(Ar.prop(k, ps))), ArgRepair.ar_bad_target(ps, cl, rs, Ar.lookup(k, als))) == True{} : Bool}) -> {ba.is_no(Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, k)) == True{} : Bool}:
   ba.hint(Ar.lookup(k, rs), ps, cl, als, rs, k, bad)
 
-# Steps
-# -----
-
-# a step on no name refuses the call
 def ba.no(n: Ar.Named, -ps: List<&2, Ar.Prop>, -ss: List<&2, Ar.Seen>, -r0: List<&2, Ar.Record>, -k: String, -v: Ar.Val, -rest: Ar.Verdict, e: {ba.is_no(n) == True{} : Bool}) -> {ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(n, ps, ss, r0, k, v), rest)) == True{} : Bool}:
   match n:
     case Ar.NRefused{j, x}:
@@ -110,7 +89,6 @@ def ba.read(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List
     case Some{+p}:
       ba.no(Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, p), ps, ss, [Ar.RAlias{k, p}], p, v, rest, ba.named(ps, cl, als, rs, p, bad))
 
-# a refused rest refuses the call
 def ba.rest(st: Ar.Step, rest: Ar.Verdict, ih: {ArgRepair.ar_rejected(rest) == True{} : Bool}) -> {ArgRepair.ar_rejected(Ar.go.cons(st, rest)) == True{} : Bool}:
   match st:
     case Ar.StepNo{x}:

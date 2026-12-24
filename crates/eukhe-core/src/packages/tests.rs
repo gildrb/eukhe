@@ -8,8 +8,6 @@ use crate::resources::{load_resources, ResourceLoaderOptions};
 use crate::settings::SettingsManager;
 use crate::skills::ResourceDiagnostic;
 
-/// Minimal npm replacement: bash script with the fixture paths embedded, so
-/// parallel tests never share state. Logs every call to `<root>/npm.log`.
 fn write_npm_shim(dir: &Path) -> PathBuf {
   let global_root = dir.join("global-root").display().to_string();
   let fixtures = dir.join("fixtures").display().to_string();
@@ -66,8 +64,6 @@ esac
   shim
 }
 
-/// A bare repo with one commit on `main`, plus a work clone for follow-up
-/// commits.
 fn make_bare_repo(dir: &Path) -> (PathBuf, PathBuf) {
   let bare = dir.join("bare").join("fixtures").join("repo.git");
   let work = dir.join("work");
@@ -89,9 +85,6 @@ fn make_bare_repo(dir: &Path) -> (PathBuf, PathBuf) {
   (bare, work)
 }
 
-/// git for the fixture repos, without the user's git config: a global
-/// `tag.gpgsign` would make `git tag v1` ask for a message, a global
-/// `commit.gpgsign` would sign the fixture commits.
 fn run_git(cwd: &Path, args: &[&str]) {
   let status = Command::new("git")
     .args(args)
@@ -120,7 +113,6 @@ impl Sandbox {
     std::fs::create_dir_all(&agent_dir).unwrap();
     let root = dir.path().to_path_buf();
     let npm_shim = write_npm_shim(&root);
-    // Configure the settings file with the shim as the npm command.
     std::fs::write(
       agent_dir.join("settings.json"),
       serde_json::to_string_pretty(&serde_json::json!({
@@ -143,7 +135,6 @@ impl Sandbox {
     PackageManager::new(&self.cwd, &self.agent_dir, settings)
   }
 
-  /// Rewrite the user settings with the shim npm command and `packages`.
   fn set_user_packages(&self, packages: &[&str]) {
     std::fs::write(
       self.agent_dir.join("settings.json"),
@@ -156,9 +147,6 @@ impl Sandbox {
     .unwrap();
   }
 
-  /// Session resource loading (the session path) for this sandbox, and
-  /// its diagnostics without a path: the package warnings. Diagnostics of
-  /// skill files (in the user's `~/.agents/skills` too) have a path.
   fn session_package_warnings(&self) -> Vec<ResourceDiagnostic> {
     load_resources(ResourceLoaderOptions {
       bundled_skills_dir: BundledSkillsDir::Disabled,
@@ -177,13 +165,8 @@ impl Sandbox {
   }
 }
 
-/// A git source that is never installed: a clone attempt would go to a
-/// closed loopback port, so the tests never reach a real host.
 const MISSING_GIT_SOURCE: &str = "https://127.0.0.1:1/eukhe/missing-repo";
 
-/// Regression (`eukhe config` path): resolution installed missing configured
-/// packages with `npm install` and `git clone`. Now it reports them and
-/// spawns no install (`npm root -g` only finds the global install path).
 #[test]
 fn resolve_reports_missing_sources_without_installing() {
   let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
@@ -203,8 +186,6 @@ fn resolve_reports_missing_sources_without_installing() {
   assert!(!sandbox.agent_dir.join("git").exists());
 }
 
-/// Regression (session path): session resource loading installed missing
-/// configured packages. Now each one is a warning with the install command.
 #[test]
 fn session_resources_report_missing_sources_without_installing() {
   let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
@@ -282,7 +263,6 @@ fn npm_install_list_remove_flow() {
     .expect("shim installs into its global root");
   assert!(installed.join("package.json").exists());
 
-  // Duplicate install is a settings no-op.
   assert!(!manager
     .add_source_to_settings("npm:fake-pkg@2.0.0", UserOrProject::User)
     .unwrap());
@@ -343,7 +323,6 @@ fn npm_update_skips_matching_versions() {
     .unwrap();
   let log_before = sandbox.log();
   manager.update(None).unwrap();
-  // Version matches (1.0.0 == 1.0.0): view ran, reinstall did not.
   let log = sandbox.log();
   assert!(log.len() > log_before.len());
   assert!(log.contains("npm view fake-pkg version --json\n"), "{log}");
@@ -358,7 +337,6 @@ fn npm_update_reinstalls_moved_versions() {
   manager
     .install_and_persist("npm:fake-pkg", UserOrProject::User)
     .unwrap();
-  // Bump the latest version the shim reports.
   let version_file = sandbox
     .npm_shim
     .with_file_name("fixtures")
@@ -419,7 +397,6 @@ fn git_clone_update_remove_flow() {
   assert!(installed.join("package.json").exists());
   assert!(sandbox.agent_dir.join("git").join(".gitignore").exists());
 
-  // Move main in the work clone, then update: fetch + reset land the change.
   std::fs::write(work.join("skills.md"), "v2 content").unwrap();
   run_git(&work, &["add", "."]);
   run_git(&work, &["commit", "-qm", "v2"]);
@@ -434,7 +411,6 @@ fn git_clone_update_remove_flow() {
   .unwrap();
   assert!(installed.join("skills.md").exists());
 
-  // A second update with no upstream movement is a no-op.
   super::git::update_git(
     &source,
     SourceScope::User,
@@ -444,7 +420,6 @@ fn git_clone_update_remove_flow() {
   )
   .unwrap();
 
-  // Remove prunes the checkout and the now-empty parents, keeping .gitignore.
   super::git::remove_git(&source, SourceScope::User, &sandbox.cwd, &sandbox.agent_dir).unwrap();
   assert!(!installed.exists());
   assert!(!installed.parent().unwrap().exists());
@@ -456,7 +431,6 @@ fn git_ref_checkout_installs_the_pinned_revision() {
   let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
   let sandbox = Sandbox::new("git-ref");
   let (bare, work) = make_bare_repo(&sandbox.root);
-  // Tag the initial commit, then move main.
   run_git(&work, &["tag", "v1"]);
   std::fs::write(work.join("skills.md"), "moved").unwrap();
   run_git(&work, &["add", "."]);

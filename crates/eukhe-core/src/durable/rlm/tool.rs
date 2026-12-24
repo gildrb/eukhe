@@ -36,27 +36,19 @@ use crate::kernel::state_snapshot::snapshot_path_in;
 use crate::kernel::KernelBootstrapProgressHandler;
 use crate::kernel::ReplKernelManager;
 
-/// The tool name.
 pub const PYTHON_TOOL_NAME: &str = "python";
 
-/// The tool description.
 const PYTHON_TOOL_DESCRIPTION: &str = "Run Python in a persistent REPL (not IPython): top-level `await` works; the last expression is shown. `%pip install <pkg>` installs its locked version; no `!cmd`: shell is `bash('cmd')`/`await bash('cmd')`. State persists across calls and is revived best-effort on resume. A cell runs at once. Prefer `read` for files (`edit` needs its header) and the `bash` tool for read-only commands. The REPL has its own venv: run the project's imports, tests and CLIs through `bash()`. A cell past the blocking budget continues as a job holding the kernel; its end arrives as `[job-settled ...]`.";
 
-/// Mime types the model context accepts as images.
 const IMAGE_MIME_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
-/// The durable identity of the tool's contract.
 const PYTHON_VERSION: &str = "python@1";
 
-/// The `python` tool schema: the shared `i`, then `code`.
 #[must_use]
 pub fn python_parameters() -> TSchema {
   crate::durable::tool_contract::parameters(1, [("code", Type::string())])
 }
 
-/// The `python` registration: sequential (the kernel is single-threaded),
-/// never replayed after a crash (a cell may have partially run), and a
-/// [`Runner`] of `exec`.
 pub(crate) fn python_tool(runtime: &Arc<RlmRuntime>) -> Arc<ToolRegistration> {
   let runtime = Arc::clone(runtime);
   let runner = Runner {
@@ -86,14 +78,12 @@ fn session_error(error: &anyhow::Error) -> SessionError {
   SessionError::error(format!("{error:#}"))
 }
 
-/// The call's abort as the error the Harness treats as an abort.
 pub(crate) fn aborted(cx: &Context) -> Option<SessionError> {
   cx.abort_signal()
     .and_then(|signal| signal.reason())
     .map(SessionError::Aborted)
 }
 
-/// A model-facing error result (the old agent loop's `AgentToolResult::error`).
 fn error_result(message: String) -> ToolExecutionResult {
   ToolExecutionResult {
     output: Some(vec![UserContentBlock::Text(TextContent::new(message))]),
@@ -102,7 +92,6 @@ fn error_result(message: String) -> ToolExecutionResult {
   }
 }
 
-/// A failed boot and a failed execution both defer to the call's abort.
 fn kernel_failure(cx: &Context, error: &anyhow::Error) -> SessionResult<ToolExecutionResult> {
   match aborted(cx) {
     Some(abort) => Err(abort),
@@ -110,7 +99,6 @@ fn kernel_failure(cx: &Context, error: &anyhow::Error) -> SessionResult<ToolExec
   }
 }
 
-/// Resolves when the call aborts; never for a call without an abort signal.
 pub(crate) async fn call_aborted(cx: &Context) {
   match cx.abort_signal() {
     Some(signal) => {
@@ -120,9 +108,6 @@ pub(crate) async fn call_aborted(cx: &Context) {
   }
 }
 
-/// What a detached cell's job is called where it is listed (`jobs.list`,
-/// the pending work the TUI shows): the call's intent, else the cell's
-/// first code line.
 fn cell_label(args: &PiJsonValue, code: &str) -> String {
   args
     .get("i")
@@ -182,19 +167,14 @@ async fn execute(
   let job_id = JobId::new(format!("cell-{}", uuid::Uuid::new_v4().simple()))
     .map_err(|error| SessionError::error(error.to_string()))?;
   let job = CellJob::new(job_id);
-  // The cell's own stop: the call's abort while it blocks the turn, a
-  // `jobs.cancel` once it detached.
   let job_signal = KernelAbortSignal::new();
   let cell_output = Arc::new(BoundedOutput::in_session(
     runtime.deps.storage_dir.as_deref(),
     &api.task_id().to_string(),
     api.truncation(),
   ));
-  // Job accounting is independent of artifact admission. Detach never has
-  // to acquire the IO-order gate while a producer awaits storage capacity.
   let accounted_output = Arc::new(Mutex::new(0u64));
   let output_failure: Arc<Mutex<Option<SessionError>>> = Arc::default();
-  // The session job of this cell, once its call detached.
   let detached_job: Arc<OnceLock<Job>> = Arc::default();
   let on_stream: StreamCallback = {
     let api = Arc::clone(&api);
@@ -251,19 +231,14 @@ async fn execute(
   let waited = loop {
     let waited = tokio::select! {
         waited = jobs::wait_until(deadline, &mut execution) => waited,
-        // The abort stops the cell (interrupt, then the kill after the
-        // grace); the call settles when the cell does.
         () = call_aborted(cx) => {
             job_signal.abort();
             Wait::Settled((&mut execution).await)
         }
     };
     if matches!(waited, Wait::Detached) && *holds.borrow_and_update() > 0 {
-      // The cell is in a blocking wait: the agent waits on purpose.
-      // The budget starts again once its last wait ends.
       tokio::select! {
           joined = &mut execution => break Wait::Settled(joined),
-          // The guard the wait answers is dropped at once: it is not Send.
           () = holds.wait_for(|held| *held == 0).map(drop) => {
               deadline = tokio::time::Instant::now() + budget;
           }
@@ -285,8 +260,6 @@ async fn execute(
         .record_start(job.id().clone(), JobKind::Cell, label)
         .await
         .inspect_err(|_| job_signal.abort())?;
-      // Under the accounting lock: a chunk counts in the job's start
-      // or, once detached, on the job; never wait for storage here.
       let cell_job = {
         let written = accounted_output
           .lock()
@@ -313,8 +286,6 @@ async fn execute(
       let sink = runtime.deps.job_settled.clone();
       let job_id = job.id().clone();
       tokio::spawn(async move {
-        // Own execution and its job before the caller awaits storage.
-        // Caller cancellation drops the sender and still releases settlement.
         let _ = snapshot_ready.await;
         let joined = execution.await;
         let (status, output) = settle_detached(joined, &cell_output, &kernel).await;
@@ -344,9 +315,6 @@ async fn execute(
   Ok(settled)
 }
 
-/// The settled cell's whole projection: the streamed output, then its
-/// result value, traceback, and background output, bounded once, with the
-/// diagnostics naming what the bound and a kill dropped.
 async fn settled_projection(
   result: &ExecuteResult,
   cell_output: &BoundedOutput,
@@ -418,9 +386,6 @@ fn task_failure(error: &tokio::task::JoinError) -> String {
   format!("the cell's task failed: {error}")
 }
 
-/// A detached cell's end as its job's status and model-facing output: the
-/// same projection a foreground call settles with, its diagnostics rendered
-/// after it.
 async fn settle_detached(
   joined: Result<anyhow::Result<ExecuteResult>, tokio::task::JoinError>,
   cell_output: &BoundedOutput,
@@ -442,7 +407,6 @@ async fn settle_detached(
   )
 }
 
-/// `text`, then one line per diagnostic (its message and what it bounded).
 pub(crate) fn with_diagnostics(mut text: String, diagnostics: &[ToolDiagnostic]) -> String {
   for diagnostic in diagnostics {
     let severity = match diagnostic.severity {
@@ -456,8 +420,6 @@ pub(crate) fn with_diagnostics(mut text: String, diagnostics: &[ToolDiagnostic])
   text
 }
 
-/// The call of a cell that outlived the blocking budget: the output so
-/// far, and the job its cell became.
 fn detached_result(
   job: &JobId,
   budget: Duration,
@@ -495,8 +457,6 @@ fn detached_result(
   }
 }
 
-/// A call that found the kernel held by a detached cell: its code did not
-/// run.
 fn busy_result(running: &Job) -> ToolExecutionResult {
   let job = running.id();
   let label = running.label();
@@ -519,10 +479,6 @@ fn busy_result(running: &Job) -> ToolExecutionResult {
   }
 }
 
-/// A cell whose whole code is one `jobs.wait`, run without the kernel the
-/// detached cell `holder` holds ([`wait::served`]). While it waits, the
-/// call's details name the job holding the kernel (`status: "waiting"`),
-/// so live clients show what the agent waits on and since when.
 async fn serve_wait(
   runtime: &RlmRuntime,
   holder: &Job,
@@ -561,7 +517,6 @@ async fn serve_wait(
   }
 }
 
-/// Progress is best effort. A client failing to observe it must not stop the cell.
 async fn publish_details(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
@@ -573,11 +528,6 @@ async fn publish_details(
   }
 }
 
-/// Start (or reuse) the kernel; startup stages reach the call's details as
-/// `{status: "starting", message}` (the old partial update's text and
-/// `status`). Once the kernel is up, a call that showed a stage moves its
-/// details to `{status: "running"}`, so live clients show the cell's output
-/// instead of the last stage.
 async fn ensure_kernel(
   kernel: &ConversationKernel,
   api: &Arc<dyn ToolExecutionApi>,
@@ -586,8 +536,6 @@ async fn ensure_kernel(
 ) -> anyhow::Result<ReplKernelManager> {
   let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
   let on_progress: KernelBootstrapProgressHandler = Arc::new(move |message: &str| {
-    // The receiver lives until the startup settles; a stage reported
-    // after that has nobody to show it to.
     let _unobserved = progress_tx.send(message.to_owned());
   });
   let ensure = kernel.provisioner.ensure(Some(on_progress), signal);
@@ -613,8 +561,6 @@ async fn ensure_kernel(
   manager
 }
 
-/// Commit the notices the kernel boot owes the model (a revived snapshot,
-/// failed skill imports) into the conversation, in this call's commit.
 async fn deliver_boot_notices(
   kernel: &ConversationKernel,
   api: &Arc<dyn ToolExecutionApi>,
@@ -648,11 +594,6 @@ fn image_block(attachment: &KernelAttachment) -> Option<UserContentBlock> {
     })
 }
 
-/// The `python` tool result: the bounded text plus image attachments, and
-/// the TUI card details (status, timing, bash summary, error name, sent
-/// messages; never a copy of the text). The busy-kernel restart choice
-/// needs a UI the durable host does not have, so `kernelRestarted` is always
-/// `false` (as in every headless session).
 pub(crate) fn tool_result(result: &ExecuteResult, text: String) -> ToolExecutionResult {
   let mut content = vec![UserContentBlock::Text(TextContent::new(text))];
   content.extend(result.attachments.iter().flatten().filter_map(image_block));

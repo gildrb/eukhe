@@ -3,40 +3,15 @@ use std::sync::Arc;
 use crate::types::FetchFunction;
 use crate::utils::diagnostics::{type_error, Thrown};
 
-/// The Workers AI binding (`env.AI`), described structurally.
-///
-/// Implementations expose the binding's `aiGatewayLogId` and, when the
-/// runtime provides it, its `fetch` passthrough. `fetch` returns `None` only
-/// for bindings that predate `Ai#fetch`; every real binding has it.
 pub trait AiBinding: Send + Sync {
-  /// `aiGatewayLogId`: the member unique to the AI binding.
   fn ai_gateway_log_id(&self) -> Option<String>;
-  /// The binding's `fetch`, bound to the binding; `None` when the runtime
-  /// does not expose it.
   fn fetch(&self) -> Option<FetchFunction>;
 }
 
-/// Placeholder value for auth headers on binding-routed requests. API
-/// implementations require an API key or a recognized auth header before
-/// dispatch; binding calls are pre-authenticated, so pass
-/// `cf-aig-authorization: Bearer {CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL}`
-/// to satisfy the check. The gateway ignores (and strips)
-/// `cf-aig-authorization` on binding-routed requests. Pair it with
-/// `Authorization: None` / `x-api-key: None` so SDK placeholder auth headers
-/// never reach the gateway, which would treat them as BYOK provider keys.
 pub const CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL: &str = "cloudflare-gateway-binding";
 
-/// Create a `fetch` backed by the AI binding, for models whose `baseUrl`
-/// already names a route the binding serves. Requests pass through
-/// untouched.
-///
 /// # Errors
-///
-/// `TypeError: createAiBindingFetch: the AI binding does not expose fetch()`
-/// when the binding has no `fetch`: checked here, early, rather than as a
-/// confusing failure on the first inference request.
 pub fn create_ai_binding_fetch(binding: &dyn AiBinding) -> Result<FetchFunction, Thrown> {
-  // Bound eagerly, as TS binds `binding.fetch` at construction.
   let Some(binding_fetch) = binding.fetch() else {
     return Err(type_error(
       "createAiBindingFetch: the AI binding does not expose fetch()",

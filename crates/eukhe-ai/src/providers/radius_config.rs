@@ -6,21 +6,16 @@ use crate::auth::OAuthCredential;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{js_trim, utf16_len};
 
-/// Default Radius gateway.
 pub const DEFAULT_RADIUS_GATEWAY: &str = "https://radius.pi.dev";
 
-/// A gateway model entry (TS `RadiusGatewayModel`), kept as its JSON object:
-/// the TS sanitizer copies every key of a valid entry (`{ ...model }`).
 pub type RadiusGatewayModel = JsonObject;
 
-/// The gateway's model configuration: TS `RadiusGatewayConfig`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadiusGatewayConfig {
   pub base_url: String,
   pub models: Vec<RadiusGatewayModel>,
 }
 
-/// Field checks of TS `isRadiusGatewayModel`.
 fn is_radius_gateway_model(value: &JsonValue) -> bool {
   let Some(model) = value.as_object() else {
     return false;
@@ -48,8 +43,6 @@ fn sanitize_radius_gateway_config(config: Option<&JsonValue>) -> Option<RadiusGa
   })
 }
 
-/// Adds `https://` when the value has no `http://`/`https://` scheme
-/// (case-insensitive) and strips trailing slashes.
 #[must_use]
 pub fn normalize_radius_gateway_url(value: &str) -> String {
   let has_scheme = starts_with_ignore_ascii_case(value, "https://")
@@ -69,7 +62,6 @@ fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
     .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
-/// The sanitized `gatewayConfig` stored on a Radius OAuth credential.
 #[must_use]
 pub fn get_radius_credential_config(
   credential: Option<&OAuthCredential>,
@@ -77,9 +69,6 @@ pub fn get_radius_credential_config(
   sanitize_radius_gateway_config(credential?.extra.get("gatewayConfig"))
 }
 
-/// Chat models of a gateway config: `{ ...model, api: "pi-messages",
-/// provider, baseUrl }`. Entries that do not form a chat model (for example
-/// an unknown input modality) are skipped.
 #[must_use]
 pub fn get_radius_models_from_config(
   provider_id: &str,
@@ -101,7 +90,6 @@ pub fn get_radius_models_from_config(
     .collect()
 }
 
-/// Models of the gateway config stored on `credential`, or none.
 #[must_use]
 pub fn get_radius_models(provider_id: &str, credential: Option<&OAuthCredential>) -> Vec<Model> {
   get_radius_credential_config(credential)
@@ -155,13 +143,7 @@ async fn fetch_config(gateway: &str, api_key: Option<&str>) -> Result<RadiusGate
     .ok_or_else(|| error(format!("Invalid Radius config from {gateway}")))
 }
 
-/// Fetches `GET <gateway>/v1/config` (with a bearer key when given) and
-/// sanitizes it.
-///
 /// # Errors
-///
-/// Network or HTTP failures, invalid JSON or config, or the abort reason
-/// when `signal` aborts.
 pub async fn load_radius_gateway_config(
   gateway: &str,
   api_key: Option<&str>,

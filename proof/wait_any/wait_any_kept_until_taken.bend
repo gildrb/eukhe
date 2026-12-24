@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW wait_any_kept_until_taken
-#
-# PROOF: closed in the event and the phase: each step computes.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

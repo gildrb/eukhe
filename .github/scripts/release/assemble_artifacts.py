@@ -48,40 +48,21 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-# The bundled-catalog validation gate (same release-scripts directory).
 from bundle_catalog import BUNDLED_CATALOG_FILES, validate_bundled_catalog_dir
 from runtime_lock import LockError, read_runtime_lock
 
-# Tarball-root payload: the exe-adjacent layout the binary resolves at
-# runtime, and the one `nix/package.nix` copies into its payload directory.
 BINARY_NAME = "eukhe"
 STAGED_ENTRIES = [
   BINARY_NAME,
   "rlm",
   "skills",
   "LICENSE",
-  # The notices the licenses of the ported code and data require in every
-  # copy of the binary.
   "THIRD-PARTY-NOTICES",
   "README.md",
-  # The bundled catalog asset (spec §3.2 layer 2): staged at the tarball
-  # root beside the binary — the runtime resolves <packageDir>/<name>.
   "models.bundled.json",
 ]
 
 
-# Shipped-content policy: what the installed tree carries beyond the binary.
-#
-# The runtime sidecar ships only what the kernel consumes. The kernel
-# runs the runtime from `<payload>/rlm/src` (on its
-# `PYTHONPATH`; nothing is installed) and installs packages on demand from
-# `<payload>/rlm/requirements-kernel.txt` (`uv pip install
-# --require-hashes --only-binary :all:`, the hash-locked export of
-# `uv.lock`; runtime_lock.py gates it at staging) — so the test suite
-# (`test/`) and the development `uv.lock` (already exported into the
-# requirements lock) are dead weight in every installed tree. The cache
-# names and suffixes mirror package_release.py's EXCLUDED_* so a stale
-# `.venv` or `__pycache__` cannot ride the payload either.
 RUNTIME_EXCLUDED_NAMES = frozenset(
   {
     "test",
@@ -98,8 +79,6 @@ RUNTIME_EXCLUDED_NAMES = frozenset(
 )
 RUNTIME_EXCLUDED_SUFFIXES = (".pyc", ".egg-info")
 
-# Rust target triple -> release platform alias (the archive-name suffix and
-# the manifest's `platform` field). Exactly the eukhe-release.yml matrix.
 TARGET_ALIASES = {
   "x86_64-unknown-linux-gnu": "linux-x64",
   "aarch64-unknown-linux-gnu": "linux-arm64",
@@ -108,14 +87,6 @@ TARGET_ALIASES = {
 
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 
-# Split-debug decoder sidecars (eukhe-*.debug / *.debug.gz) are release
-# assets for offline symbolication, NEVER install payload: consumers (the
-# Nix flake's package.nix) extract the tarball verbatim, so a decoder inside
-# it would ship DWARF bytes to every install. eukhe-release.yml uploads the
-# decoder as a separate release asset; this assembly hard-fails if one
-# appears in the staging tree or the packed archive (guards the future, not
-# just today: a later staging mistake must fail the release step, not ride
-# the tarball).
 DECODER_SUFFIXES = (".debug", ".debug.gz")
 
 
@@ -246,7 +217,6 @@ def stage_tree(staging: Path, args: argparse.Namespace) -> dict:
       f"{runtime_dir} (expected rlm with pyproject.toml); "
       "pass --runtime-dir or merge the kernel-packaging lane"
     )
-  # The bootstrap installs nothing that is not an exact, hashed pin.
   try:
     read_runtime_lock(runtime_dir)
   except LockError as error:
@@ -273,12 +243,7 @@ def stage_tree(staging: Path, args: argparse.Namespace) -> dict:
         shutil.copytree(source, target_path)
     else:
       shutil.copy2(source, target_path)
-  # Executable for the `--version` probes (the tar member filter re-pins
-  # the mode in the archive).
   os.chmod(staging / BINARY_NAME, 0o755)
-  # The bundled catalog asset gate (spec §3.9): the release packer FAILS
-  # without a validated asset — generate it first via
-  # .github/scripts/release/bundle_catalog.py.
   if args.catalog_assets is None:
     fail(
       "missing bundled catalog assets: run "
@@ -290,8 +255,6 @@ def stage_tree(staging: Path, args: argparse.Namespace) -> dict:
   for name in BUNDLED_CATALOG_FILES:
     shutil.copyfile(catalog_assets / name, staging / name)
   payload = list(STAGED_ENTRIES)
-  # The payload guard runs on the staged tree BEFORE packing: a decoder
-  # sidecar staged by a later change fails here, not in the field.
   fail_if_decoder_in_tree(staging)
   return {
     "executable_sha256": sha256_file(staging / BINARY_NAME),
@@ -333,8 +296,6 @@ def pack_tarball(staging: Path, out_path: Path, entries: list[str]) -> None:
   """
   staging_abs = staging.resolve()
   try:
-    # Gzip mtime is pinned so two assemblies of identical input produce
-    # byte-identical archives (the tar member metadata is pinned below).
     with (
       open(out_path, "wb") as raw,
       gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
@@ -428,15 +389,11 @@ def main() -> int:
     archive_name = f"eukhe-{args.version}-{TARGET_ALIASES[args.target]}.tar.gz"
     archive_path = out_dir / archive_name
     pack_tarball(staging, archive_path, facts["payload"])
-    # The packed archive is the published artifact: assert it carries
-    # no decoder sidecar before anything records its hash.
     fail_if_decoder_in_archive(archive_path)
     archive_sha256 = sha256_file(archive_path)
   finally:
     shutil.rmtree(staging, ignore_errors=True)
 
-  # The validated asset counts (models / transport tuples / services) ride
-  # the build log, not the manifest entry.
   print(f"bundled catalog assets: {json.dumps(facts['catalog_assets'])}")
 
   entry = {
@@ -448,9 +405,6 @@ def main() -> int:
     "executableSha256": facts["executable_sha256"],
   }
 
-  # Merge-or-write semantics: several per-target runs into one out-dir
-  # combine their entries (eukhe-release.yml's publish job reads each
-  # build job's manifest.json).
   manifest_path = out_dir / "manifest.json"
   manifest = {"version": f"v{args.version}", "binaries": []}
   if manifest_path.exists():

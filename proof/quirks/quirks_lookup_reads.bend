@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW quirks_lookup_reads
-#
-# PROOF: the list a lookup's decoder reads is the spelling of that list,
-# within the wire (Wire.wire_list_exact, WireFfi.wrb.nats_fit); a reply
-# other than the error form comes only from a list read whole, nothing
-# left, of exactly four Nats (qlr.ask), which is the lookup Rust writes.
-
 import Base
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If

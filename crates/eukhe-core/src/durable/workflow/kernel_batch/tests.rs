@@ -1,6 +1,3 @@
-//! Background factory batches use the session's durable conversation, not
-//! the Python tool invocation that happened to be active at dispatch.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -133,8 +130,6 @@ fn ending(key: &str) -> Value {
   })
 }
 
-/// The durable tool call belongs to a different open session. Kernel
-/// dispatch may attach such an incidental API to background factory work.
 fn unrelated_call(requests: HostRequestRegistry) -> Arc<Extension> {
   let tool = define_tool(ToolRegistration::new(
     "unrelated",
@@ -277,7 +272,6 @@ async fn dependent_writers_admit_and_settle_while_the_kernel_is_idle() {
   assert_eq!(first.ends[0].patch, vec![Some(1)]);
   assert_eq!(first.ends.len(), 1);
 
-  // The dependent stage owns the same file only after actual settlement.
   invoke(&opened, "tree.batch", request("dependent"))
     .await
     .unwrap();
@@ -431,9 +425,6 @@ fn spawn_owned(requests: HostRequestRegistry, staged: Arc<Mutex<Vec<Value>>>) ->
 
 static NO_RUNTIME: NoRlmChildren = NoRlmChildren;
 
-/// The real child task owns lifecycle and registry transitions. This host
-/// controls only the supervisor boundary, including delayed cancellation
-/// acknowledgement; it never edits child rows or task states.
 struct ControlledHost {
   states: tokio::sync::watch::Sender<BTreeMap<String, RlmChildRunState>>,
   prompted: tokio::sync::watch::Sender<BTreeSet<String>>,
@@ -718,10 +709,6 @@ async fn failed_workflow_rows_cancel_real_original_and_retry_tasks_before_scope_
     .unwrap()
     .unwrap();
 
-  // Reproduce the persisted state an older cleanup left behind: the host
-  // collection failed, so the workflow row says Failed, but both owned
-  // children are still live. The terminal workflow row is not evidence
-  // that either real durable child task stopped.
   opened.requests.register(
     "rlm.collect",
     Arc::new(|_| Box::pin(async { anyhow::bail!("collection transport unavailable") })),

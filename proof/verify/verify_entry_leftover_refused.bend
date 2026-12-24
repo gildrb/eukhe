@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_entry_leftover_refused
-#
-# PROOF: the entry's decoder reads the spelled request back with the input
-# after it untouched (LE.ve.req); that input is not empty, so the entry
-# answers its error form.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV

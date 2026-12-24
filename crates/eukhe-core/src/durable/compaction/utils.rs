@@ -6,7 +6,6 @@ use eukhe_types::session::AgentMessage;
 
 use crate::durable::documents::EDIT_TOOL_NAME;
 
-/// File operations extracted from tool calls and results.
 #[derive(Debug, Default, Clone)]
 pub struct FileOperations {
   pub read: BTreeSet<String>,
@@ -14,17 +13,10 @@ pub struct FileOperations {
   pub edited: BTreeSet<String>,
 }
 
-/// Maximum files kept per summary block.
 const FILE_LIST_MAX_ENTRIES: usize = 200;
-/// Maximum combined characters the two file blocks may add to a summary
-/// (TS #2385 `FILE_LIST_MAX_COMBINED_CHARS`): repeated compactions merge
-/// the lists carried in the previous entry's details, so without a
-/// character cap the appended block grows without bound.
 const FILE_LIST_MAX_COMBINED_CHARS: usize = 6_000;
 
 #[cfg(test)]
-/// Combined characters the two lists occupy (TS `fileListChars`: each
-/// path plus its newline in the block).
 fn file_list_chars(read_files: &[String], modified_files: &[String]) -> usize {
   read_files
     .iter()
@@ -32,12 +24,9 @@ fn file_list_chars(read_files: &[String], modified_files: &[String]) -> usize {
     .map(|file| file.chars().count() + 1)
     .sum()
 }
-/// Maximum characters for a serialized tool result.
 const TOOL_RESULT_MAX_CHARS: usize = 2_000;
-/// Characters kept from the end of a truncated tool result.
 const TOOL_RESULT_TAIL_CHARS: usize = 500;
 
-/// Extract file ops from an assistant `edit` tool call (its section paths).
 pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut FileOperations) {
   let AgentMessage::Assistant(assistant) = message else {
     return;
@@ -52,19 +41,12 @@ pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut File
     let Some(input) = call.arguments.get("input").and_then(|p| p.as_str()) else {
       continue;
     };
-    // A payload whose headers do not parse edited nothing.
     if let Ok(paths) = eukhe_docs::section_paths(input) {
       file_ops.edited.extend(paths);
     }
   }
 }
 
-/// Final file lists: read-only files and modified files, sorted and
-/// capped. Both lists cap at [`FILE_LIST_MAX_ENTRIES`] (sorted, then
-/// truncated) and at [`FILE_LIST_MAX_COMBINED_CHARS`] combined characters
-/// (TS #2385): read-only entries are the least valuable and drop first,
-/// from the alphabetical end; modified entries drop only after the
-/// read-only list is empty.
 #[must_use]
 pub fn compute_file_lists(file_ops: &FileOperations) -> (Vec<String>, Vec<String>) {
   let mut used = 0;
@@ -90,7 +72,6 @@ pub fn compute_file_lists(file_ops: &FileOperations) -> (Vec<String>, Vec<String
   (read_files, modified_files)
 }
 
-/// Format file lists as XML tags (empty when no files).
 #[must_use]
 pub fn format_file_operations(read_files: &[String], modified_files: &[String]) -> String {
   let mut result = String::new();
@@ -109,25 +90,11 @@ pub fn format_file_operations(read_files: &[String], modified_files: &[String]) 
   result
 }
 
-/// Remove `<read-files>`/`<modified-files>` blocks from a stored summary
-/// (TS #2385 `stripFileListBlocks`). The blocks are re-appended
-/// mechanically after every summarization (`compute_file_lists` +
-/// [`format_file_operations`]) and the lists live on in the compaction
-/// entry's details; feeding the stale blocks back into the update prompt
-/// makes the model re-summarize them, so the lists compound and drift
-/// across repeated compactions. Strip them before a previous summary
-/// reaches the summarizer — the details plus the fresh append remain the
-/// single source of truth. Blocks mid-summary (hook- or handwritten
-/// summaries) strip too; the newlines introducing a block strip with it,
-/// and an open tag without its close never matched the TS regex, so it
-/// stays — and the scan resumes after it so later complete blocks still
-/// strip, exactly like the regex's global scan.
 #[must_use]
 pub fn strip_file_list_blocks(summary: &str) -> String {
   let mut result = String::with_capacity(summary.len());
   let mut rest = summary;
   loop {
-    // The earliest open tag wins, mirroring the TS regex's scan.
     let next = ["read-files", "modified-files"]
       .iter()
       .filter_map(|tag| rest.find(&format!("<{tag}>")).map(|pos| (pos, *tag)))
@@ -144,8 +111,6 @@ pub fn strip_file_list_blocks(summary: &str) -> String {
       continue;
     };
     let end = after_open + close_offset + close.len();
-    // The block's introducing newlines strip with it (the regex's
-    // leading `(?:\n*)`).
     let before = &rest[..pos];
     result.push_str(before.trim_end_matches('\n'));
     rest = &rest[end..];
@@ -153,7 +118,6 @@ pub fn strip_file_list_blocks(summary: &str) -> String {
   result.trim_end().to_string()
 }
 
-/// Truncate keeping head and tail within the budget, marking the elision.
 fn truncate_for_summary(text: &str, max_chars: usize) -> String {
   let char_count = text.chars().count();
   if char_count <= max_chars {
@@ -192,12 +156,6 @@ fn message_line(label: &str, content: &UserContent) -> Option<String> {
   (!text.is_empty()).then(|| format!("[{label}]: {text}"))
 }
 
-/// Serialize conversation messages to text so the model summarizes rather
-/// than continues. Tool results are truncated.
-///
-/// Tool calls are serialized with a sequential `#N` prefix and results
-/// repeat the matching index, so repeated calls of the same tool pair
-/// unambiguously (TS #2424).
 #[must_use]
 pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
   let mut parts: Vec<String> = Vec::new();
@@ -270,7 +228,6 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
   parts.join("\n\n")
 }
 
-/// The summarizer's system prompt.
 pub const SUMMARIZATION_SYSTEM_PROMPT: &str = "You are a context summarization assistant. Your task is to read a conversation between a user and an AI coding assistant, then produce a structured summary following the exact format specified.\n\nDo NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.";
 
 #[cfg(test)]
@@ -345,8 +302,6 @@ mod tests {
     assert!(text.contains("[Assistant tool calls]: #1 edit(input="));
   }
 
-  /// Thinking stays out of the summarizer's transcript: replayed thinking
-  /// could make the request larger than the context it summarizes.
   #[test]
   fn serialization_omits_thinking() {
     let mut message = assistant_with_tool_call();
@@ -415,9 +370,6 @@ mod tests {
     })
   }
 
-  /// Short success results label with the tool name (TS #2424:
-  /// `[Tool result (bash)]`), and error results mark the failure
-  /// (`[Tool result (edit, error)]`).
   #[test]
   fn tool_result_labels_carry_the_tool_name_and_error_marker() {
     assert_eq!(
@@ -440,10 +392,6 @@ mod tests {
     );
   }
 
-  /// Repeated calls of the same tool pair with their results through the
-  /// sequential `#N` index on both the call and the result label, so the
-  /// summarizer can match each result to its call by position (TS
-  /// #2424's pairing fix).
   #[test]
   fn repeated_same_tool_calls_pair_by_index() {
     let messages = vec![
@@ -460,9 +408,6 @@ mod tests {
     assert_eq!(serialize_conversation(&messages), expected);
   }
 
-  /// A result whose call was not serialized (a partial message list)
-  /// falls back to the name-only label (TS #2424's
-  /// orphan arm).
   #[test]
   fn orphan_tool_result_falls_back_to_the_name_only_label() {
     let messages = vec![
@@ -477,14 +422,8 @@ mod tests {
     assert_eq!(serialize_conversation(&messages), expected);
   }
 
-  /// The combined character cap (TS #2385): the two file blocks may add
-  /// at most 6000 characters to a summary. Read-only entries are the
-  /// least valuable and drop first, from the alphabetical end; modified
-  /// entries drop only after the read-only list is empty.
   #[test]
   fn file_lists_cap_combined_chars_dropping_read_only_first() {
-    // 37-char entries: each contributes 38 chars, so the cap keeps
-    // 157 (157*38 = 5966; 158*38 = 6004).
     let long: Vec<String> = (0..250).map(|i| format!("read-{i:032}")).collect();
     let file_ops = FileOperations {
       read: long.iter().cloned().collect(),
@@ -494,8 +433,6 @@ mod tests {
     assert_eq!(read_files, long[..157].to_vec());
     assert!(file_list_chars(&read_files, &modified_files) <= FILE_LIST_MAX_COMBINED_CHARS);
 
-    // Read-only entries still present: modified entries never shed,
-    // even over the combined budget.
     let file_ops = FileOperations {
       read: long.iter().cloned().collect(),
       edited: BTreeSet::from(["modified.rs".to_string()]),
@@ -514,12 +451,9 @@ mod tests {
     assert_eq!(read_files.len(), 0);
     assert_eq!(modified_files, modified_all[..162].to_vec());
 
-    // A shorter read-only path cannot backfill the six characters
-    // left when a modified path had to be dropped.
     file_ops.read.insert("a.rs".to_string());
     assert_eq!(compute_file_lists(&file_ops), (read_files, modified_files));
 
-    // Under the cap nothing drops.
     let file_ops = FileOperations {
       read: BTreeSet::from(["a.rs".to_string()]),
       ..Default::default()
@@ -529,34 +463,25 @@ mod tests {
     assert_eq!(modified_files.len(), 0);
   }
 
-  /// The stored summary's file blocks strip before the update prompt (TS
-  /// #2385 `stripFileListBlocks`): end blocks, mid-summary blocks, and
-  /// blocks-only summaries; an open tag without its close never matched
-  /// the TS regex, so it stays.
   #[test]
   fn strip_file_list_blocks_removes_read_and_modified_blocks() {
-    // Blocks riding the end of a stored summary.
     assert_eq!(
             strip_file_list_blocks(
                 "the summary\n\n<read-files>\na.rs\nb.rs\n</read-files>\n\n<modified-files>\nc.rs\n</modified-files>"
             ),
             "the summary"
         );
-    // Blocks mid-summary (hook- or handwritten summaries).
     assert_eq!(
       strip_file_list_blocks("before\n\n<modified-files>m.rs</modified-files>\n\nafter"),
       "before\n\nafter"
     );
-    // A summary that contained only file blocks leaves nothing.
     assert_eq!(
       strip_file_list_blocks(
         "<read-files>\na.rs\n</read-files>\n\n<modified-files>\nb.rs\n</modified-files>"
       ),
       ""
     );
-    // No blocks: unchanged except the trailing trim (TS `.trimEnd()`).
     assert_eq!(strip_file_list_blocks("plain summary\n\n"), "plain summary");
-    // An open tag without its close stays.
     assert_eq!(
       strip_file_list_blocks("a <read-files> b"),
       "a <read-files> b"
@@ -567,8 +492,6 @@ mod tests {
       ),
       "alpha\n\n<read-files> unclosed\nend"
     );
-    // The outer close makes one block either way: the regex's lazy
-    // span swallows the inner complete block with the outer tag.
     assert_eq!(
       strip_file_list_blocks(
         "<read-files> x <modified-files>a</modified-files> y </read-files> tail"
@@ -599,7 +522,6 @@ mod tests {
     let text = serialize_conversation(std::slice::from_ref(&result));
     assert!(text.contains("characters truncated; first"));
     assert!(text.contains("last 500 kept"));
-    // The serialized result stays within the budget (plus markers).
     assert!(text.chars().count() < TOOL_RESULT_MAX_CHARS + 200);
   }
 }

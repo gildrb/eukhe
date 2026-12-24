@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of the config entry share (bend/ffi_config.bend),
-# its replies: the entry's reply writers write what the laws' spellers
-# write (each list by induction on its items).
-
 import Base
 import ../../../bend/config.bend as Cf
 import ../../../bend/ffi_config.bend as FC
@@ -18,7 +14,6 @@ def pfr.entries_items(d: List<&2, Cf.Entry>, +rest: String) -> {FC.put_entries.i
           %pfr.entries_items(t, rest) : {Wr.put_nat(k, Wr.put_nat(v, FC.put_entries.items(t, rest))) == Wr.put_nat(k, Wr.put_nat(v, _)) : String}
           {==}
 
-# a list of entries is written as the laws spell it
 def pfr.entries(+d: List<&2, Cf.Entry>, +rest: String) -> {FC.put_entries(d, rest) == CS.cf_w_entries(d, rest) : String}:
   %pfr.entries_items(d, rest) : {Wr.put_nat(List.length(&2, Cf.Entry, d), FC.put_entries.items(d, rest)) == Wr.put_nat(List.length(&2, Cf.Entry, d), _) : String}
   {==}
@@ -58,7 +53,6 @@ def pfr.founds(ms: List<&2, Maybe<&2, List<&2, Cf.Entry>>>, +rest: String) -> {F
           %pfr.entries(fs, FC.put_founds.items(t, rest)) : {Wr.put_nat(1n, FC.put_entries(fs, FC.put_founds.items(t, rest))) == Wr.put_nat(1n, _) : String}
           {==}
 
-# the entry answers each request with what the laws spell
 def pfr.answer(a: FC.Ask) -> {FC.answer(a) == CS.cf_w_reply(a) : String}:
   match a:
     case FC.AskRmw{r, e}:

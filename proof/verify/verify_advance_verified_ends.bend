@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW verify_advance_verified_ends
-#
-# PROOF: LA.va.advance_ok: the label settles the claim with itself
-# (LA.va.settle_ok); a spec label that reports every check confirmed has
-# every check confirmed on the state now, so none is due (LA.va.ok_none);
-# the label is the spec's (LAW verify_label_is_spec).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

@@ -11,7 +11,6 @@ use eukhe_docs::{
 };
 use serde_json::Value;
 
-/// One recorded write: source path and the operation kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedWrite {
   pub absolute: PathBuf,
@@ -19,12 +18,9 @@ pub struct RecordedWrite {
   pub before_raw: Option<String>,
 }
 
-/// Writes to disk and records every request.
 #[derive(Default)]
 pub struct DiskWriter {
   pub requests: Mutex<Vec<RecordedWrite>>,
-  /// Text the writer reports (and persists) instead of the sent content,
-  /// like an editor that formats on save.
   pub rewrite: Option<String>,
 }
 
@@ -43,7 +39,6 @@ fn io_error(path: &Path, source: std::io::Error) -> EditError {
 }
 
 impl DiskWriter {
-  /// Record and perform one request; the text that landed.
   fn write(&self, request: &WriteRequest<'_>) -> Result<String, EditError> {
     let (op, before_raw, target, content) = match request.op {
       WriteOp::Update {
@@ -103,7 +98,6 @@ impl EditWriter for DiskWriter {
   }
 }
 
-/// Temp workspace + store for one case.
 pub struct Workspace {
   _dir: tempfile::TempDir,
   pub cwd: PathBuf,
@@ -136,7 +130,6 @@ impl Workspace {
     std::fs::read_to_string(self.cwd.join(rel)).ok()
   }
 
-  /// Record a snapshot (LF-normalized) as a read would, and return its tag.
   pub fn snapshot(&self, rel: &str, text: &str, seen: Option<&[u32]>) -> String {
     let key = eukhe_types::path_policy::real_path(&self.cwd.join(rel));
     self.store.record(&key, &lf_text(text), seen)
@@ -170,7 +163,6 @@ fn substitute_tags(input: &str, tags: &[(String, String)]) -> String {
   input
 }
 
-/// Run every case of a session-level fixture file.
 pub fn run_fixture(name: &str) {
   let path = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("tests/fixtures/hashline")

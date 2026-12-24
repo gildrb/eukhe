@@ -1,7 +1,3 @@
-# eukhe: lemmas of the theme entry's proofs: the entry's reply writers
-# write what the laws' spellers (spec/theme/wire.bend) write, and each
-# token paints the color the laws state
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../bend/color.bend as Co
@@ -11,9 +7,6 @@ import ../../../bend/theme/palette.bend as TPalette
 import ../../../bend/theme/choice.bend as TChoice
 import ../../../bend/ffi_theme.bend as FTh
 import ../../../spec/theme/wire.bend as Tw
-
-# Colors and values
-# -----------------
 
 def tw.rgb(c: Co.Rgb, rest: String) -> {FTh.put_rgb(c, rest) == Tw.rgb(c, rest) : String}:
   match c:
@@ -55,9 +48,6 @@ def tw.vals(vs: List<&2, TFile.Val>, +rest: String) -> {FTh.put_vals.items(vs, r
     case +v <> +t:
       %tw.vals(t, rest) : {FTh.put_val(v, FTh.put_vals.items(t, rest)) == Tw.val(v, _) : String}
       tw.val(v, FTh.put_vals.items(t, rest))
-
-# Why a file is invalid
-# ---------------------
 
 def tw.why(w: TFile.Why, rest: String) -> {FTh.put_why(w, rest) == Tw.why(w, rest) : String}:
   match w:
@@ -102,10 +92,6 @@ def tw.fault(f: TFile.Fault, +rest: String) -> {FTh.put_fault(f, rest) == Tw.fau
       %tw.surf(a, FTh.put_why(w, rest)) : {Wr.put_nat(3n, FTh.put_surf(a, FTh.put_why(w, rest))) == Wr.put_nat(3n, _) : String}
       {==}
 
-# The color each token paints
-# ---------------------------
-
-# a value of the palette as somes holds it
 def tw.lift(m: Maybe<&2, TFile.Val>) -> Maybe<&2, Maybe<&2, TFile.Val>>:
   match m:
     case None{}:
@@ -113,7 +99,6 @@ def tw.lift(m: Maybe<&2, TFile.Val>) -> Maybe<&2, Maybe<&2, TFile.Val>>:
     case Some{v}:
       Some{Some{v}}
 
-# token k of somes(vs) is token k of vs, lifted
 def tw.get(vs: List<&2, TFile.Val>, k: Nat) -> {tw.lift(List.get(&2, TFile.Val, vs, k)) == List.get(&2, Maybe<&2, TFile.Val>, FTh.somes(vs), k) : Maybe<&2, Maybe<&2, TFile.Val>>}:
   match vs k:
     case Nil{} _:
@@ -158,7 +143,6 @@ def tw.paint_of(+vs: List<&2, TFile.Val>, +t: U32, m: Maybe<&2, TFile.Val>) -> {
         case TFile.Hex{c}:
           {==}
 
-# token t paints in the entry what the laws say it paints
 def tw.paint(+vs: List<&2, TFile.Val>, +t: U32) -> {TPalette.paint(FTh.somes(vs), t) == Tw.paint(vs, t) : Co.Rgb}:
   %tw.get(vs, U32.to_nat(t)) : {TPalette.paint.val(FTh.somes(vs), t, TPalette.or_else(TFile.Val, TPalette.or_else(Maybe<&2, TFile.Val>, _, None{}), TFile.Dflt{})) == Tw.paint(vs, t) : Co.Rgb}
   tw.paint_of(vs, t, List.get(&2, TFile.Val, vs, U32.to_nat(t)))
@@ -171,9 +155,6 @@ def tw.paints(+vs: List<&2, TFile.Val>, ts: List<&2, U32>, +rest: String) -> {FT
       %tw.paints(vs, u, rest) : {FTh.put_rgb(TPalette.paint(FTh.somes(vs), t), FTh.put_rgbs.items(FTh.paints(FTh.somes(vs), u), rest)) == Tw.rgb(Tw.paint(vs, t), _) : String}
       %tw.paint(vs, t) : {FTh.put_rgb(TPalette.paint(FTh.somes(vs), t), FTh.put_rgbs.items(FTh.paints(FTh.somes(vs), u), rest)) == Tw.rgb(_, FTh.put_rgbs.items(FTh.paints(FTh.somes(vs), u), rest)) : String}
       tw.rgb(TPalette.paint(FTh.somes(vs), t), FTh.put_rgbs.items(FTh.paints(FTh.somes(vs), u), rest))
-
-# Parses
-# ------
 
 def tw.parsed(p: TPalette.Parsed, +rest: String) -> {FTh.put_parsed(p, rest) == Tw.parsed(p, rest) : String}:
   match p:
@@ -200,9 +181,6 @@ def tw.mparsed(m: Maybe<&2, TPalette.Parsed>, +rest: String) -> {FTh.put_mparsed
     case Some{+p}:
       %tw.parsed(p, rest) : {Wr.put_nat(1n, FTh.put_parsed(p, rest)) == Wr.put_nat(1n, _) : String}
       {==}
-
-# The pick
-# --------
 
 def tw.mcause(m: Maybe<&2, TChoice.Cause>, rest: String) -> {FTh.put_mcause(m, rest) == Tw.mcause(m, rest) : String}:
   match m:

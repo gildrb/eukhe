@@ -11,18 +11,12 @@ use super::ops::direction_name;
 use crate::durable::autonomous::autonomous_state;
 use crate::durable::HostDeps;
 
-/// The section's key (its tag in the prompt).
 pub(crate) const SECTION: &str = "autoresearch";
 
-/// The Lab could not be read for the section.
 #[derive(Debug, thiserror::Error)]
 #[error("autoresearch prompt: {0:#}")]
 struct SectionError(anyhow::Error);
 
-/// The `autoresearch` section of a session's requests: present only in a
-/// conversation the loop runs in (its autonomous run on with the loop's
-/// continuation), so a session that never used autoresearch reads one
-/// document per request and touches neither git nor the Lab's store.
 pub(crate) fn section(deps: &Arc<HostDeps>) -> Arc<PromptSection> {
   let deps = Arc::downgrade(deps);
   define_section(
@@ -51,9 +45,6 @@ pub(crate) fn section(deps: &Arc<HostDeps>) -> Arc<PromptSection> {
   )
 }
 
-/// The section's text for the Lab's `snapshot` on `branch`: `None` while
-/// the mode is off. It holds nothing that changes between runs, so the
-/// loop's requests keep one recorded section.
 pub(crate) fn text(snapshot: &Snapshot, branch: Option<&str>) -> Option<String> {
   if snapshot.mode != Mode::On {
     return None;

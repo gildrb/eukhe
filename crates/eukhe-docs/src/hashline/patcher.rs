@@ -28,14 +28,11 @@ use crate::{
   text::{self, encoding_name, LineEnding, Projection},
 };
 
-/// Where authored paths resolve.
 pub(crate) struct Workspace<'a> {
   pub(crate) cwd: &'a Path,
   pub(crate) home: Option<&'a Path>,
 }
 
-/// An edit target: the absolute path and the display path the model
-/// authored (after tag path recovery).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Resolved {
   pub(crate) absolute: PathBuf,
@@ -43,8 +40,6 @@ pub(crate) struct Resolved {
 }
 
 impl Workspace<'_> {
-  /// Resolve an authored path; a strict `[path]` / `[path#TAG]` wrapper
-  /// is unwrapped first.
   fn resolve(&self, authored: &str) -> Resolved {
     let display = unwrap_hashline_header_path(authored).to_owned();
     let absolute = self.absolute(&display);
@@ -56,7 +51,6 @@ impl Workspace<'_> {
   }
 }
 
-/// Strip a strict `[path]` / `[path#XXXX]` hashline header wrapper.
 fn unwrap_hashline_header_path(target: &str) -> &str {
   let trimmed = target.trim_end();
   let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
@@ -74,25 +68,16 @@ fn unwrap_hashline_header_path(target: &str) -> &str {
   }
 }
 
-/// One target file as read from disk plus its editable form.
 pub(crate) struct FileRead {
-  /// Snapshot-store key.
   pub(crate) canonical: PathBuf,
-  /// Text as read: BOM and line endings intact.
   pub(crate) raw: String,
   bom: &'static str,
-  /// The ending of each line that has one: one item for each `\n` of `text`.
   endings: Vec<LineEnding>,
-  /// The separator before a new line that follows no line of the file
-  /// ([`text::carry`]).
   carry: LineEnding,
-  /// BOM-stripped editable text with each CRLF made LF.
   pub(crate) text: String,
 }
 
 impl FileRead {
-  /// Read `absolute`; `None` when it does not exist. `display` names the
-  /// file in errors.
   pub(crate) fn load(absolute: &Path, display: &str) -> Result<Option<Self>, EditError> {
     let bytes = match std::fs::read(absolute) {
       Ok(bytes) => bytes,
@@ -129,12 +114,6 @@ impl FileRead {
     }))
   }
 
-  /// Encode post-edit text back to the bytes this file persists with: the
-  /// BOM, then each line with the separator [`endings::plan`] answers.
-  /// `origins[j]` is the index of the original line that line `j` of
-  /// `after` came from. A line from the file keeps its own ending; a new
-  /// line takes the ending written before it (at the start: the file's
-  /// first ending, else LF).
   pub(crate) fn persist(&self, after: &str, origins: &[Option<usize>]) -> String {
     let separators = after.bytes().filter(|&byte| byte == b'\n').count();
     let runs = endings::runs((0..separators).map(|index| {
@@ -162,41 +141,28 @@ impl FileRead {
   }
 }
 
-/// What staging decided for one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StagedOp {
-  /// Write `persisted` (to `move_to` when set).
   Update { persisted: String },
-  /// `REM`: delete the file.
   Delete,
-  /// The edit changed nothing; nothing is written and `diagnostic` is the
-  /// whole result text.
   Noop { diagnostic: String },
 }
 
-/// One file's computed post-edit state, ready to be written.
 #[derive(Debug, Clone)]
 pub(crate) struct StagedFile {
   pub(crate) display: String,
   pub(crate) absolute: PathBuf,
-  /// Snapshot-store key of `absolute`.
   pub(crate) canonical: PathBuf,
   pub(crate) op: StagedOp,
-  /// Destination of `MV`.
   pub(crate) move_to: Option<Resolved>,
-  /// Text as read, for the writer's compare-and-swap.
   pub(crate) before_raw: String,
-  /// LF-normalized post-edit text.
   pub(crate) after: String,
-  /// Numbered diff (`+N|`, `-N|`, ` N|` rows).
   pub(crate) diff: String,
   pub(crate) first_changed_line: Option<u32>,
   pub(crate) warnings: Vec<String>,
-  /// Clipboard to publish once this file's write lands.
   pub(crate) clipboard_after: Clipboard,
 }
 
-/// Diagnostic for a clean, byte-identical hashline apply.
 fn no_change_diagnostic(path: &str) -> String {
   format!(
         "Edits to {path} parsed and applied cleanly, but produced no change: your body row(s) are \
@@ -206,7 +172,6 @@ fn no_change_diagnostic(path: &str) -> String {
     )
 }
 
-/// Escalated diagnostic for a repeated identical no-op payload.
 fn no_change_loop_diagnostic(path: &str, count: u32) -> String {
   format!(
         "STOP. Edits to {path} have been a byte-identical no-op {count} times in a row — the patch \
@@ -218,9 +183,6 @@ fn no_change_loop_diagnostic(path: &str, count: u32) -> String {
     )
 }
 
-/// Reject a section whose tag does not name the live text. Records the
-/// live text so a later tag from it is recognized; the lines the error
-/// prints are recorded as seen.
 fn mismatch(
   display: &str,
   anchor_lines: Vec<u32>,
@@ -248,11 +210,6 @@ fn mismatch(
   })
 }
 
-/// Reject anchors on lines the tagged read never displayed, revealing their
-/// content so a straight retry can succeed. With no snapshot of `text`, or
-/// one with no seen lines, no line counts as seen. [`seen::check`] decides;
-/// this reads the store and the line widths, records the reveal and renders
-/// the message.
 fn assert_seen_lines(
   display: &str,
   anchor_lines: &[u32],
@@ -314,19 +271,12 @@ fn assert_seen_lines(
   )))
 }
 
-/// What the seen-line guard needs to check anchors against a snapshot.
 #[derive(Clone, Copy)]
 struct SeenGuard<'a> {
   display: &'a str,
   anchor_lines: &'a [u32],
 }
 
-/// Apply a section whose tag names an older snapshot onto the live text,
-/// or `Ok(None)` to reject it as stale.
-///
-/// Tries omp's anchor remap ([`try_recover`]), then the line-level
-/// three-way rebase ([`rebase_stale`]), each on a clipboard fork, so a
-/// failed attempt leaves `clipboard` untouched.
 fn recover_stale(
   store: &EditStore,
   canonical: &Path,
@@ -358,16 +308,6 @@ fn recover_stale(
   Ok(Some(rebased))
 }
 
-/// The three-way rebase (after omp envd `docserver/rebase.rs`; the decision
-/// is the compiled core's, `crate::rebase`): apply the section to the
-/// snapshot it was written against, then carry that change onto the live
-/// text where the live text still holds the lines it replaces, each found
-/// once. `Ok(None)` when there is no snapshot, the section does not apply
-/// to it, or the core refuses the rebase (the change overlaps what moved on
-/// disk, or its place is ambiguous).
-///
-/// Like omp's document server, anchors are checked against the snapshot's
-/// seen lines before rebasing when `seen_guard` is set.
 fn rebase_stale(
   store: &EditStore,
   canonical: &Path,
@@ -413,21 +353,6 @@ fn rebase_stale(
   }))
 }
 
-/// Apply one section's edits to the live text `normalized`.
-///
-/// A tag addresses only the path it was read from: the live text matches
-/// the section when this session recorded it for `canonical` under the
-/// section tag (the 16-bit tag is a content hash, so another file's tag,
-/// or a colliding one, can equal it), or, for a section that anchors a
-/// line, when the live text hashes to a tag this path holds no other
-/// snapshot under: the seen-line guard then admits only lines this path
-/// displayed, so an evicted snapshot or an earlier process's read still
-/// edits, and another file's tag does not. A matching section applies
-/// directly; a stale one (its tag names an older snapshot of this path)
-/// with only head/tail inserts applies with a warning; any other stale
-/// section goes through [`recover_stale`] or is rejected, as is a
-/// head/tail-only section under a tag this path never had. Block locators
-/// (`N*`) are rejected up front: there is no block resolver.
 #[allow(
   clippy::too_many_arguments,
   reason = "omp's apply_with_recovery contract: section identity, live text, edits, batch clipboard, store, policy"
@@ -463,8 +388,6 @@ fn apply_with_recovery(
     return apply_edits(normalized, edits, clipboard);
   }
   if let (false, Some(base)) = (anchored, stored) {
-    // A retry of a head/tail insert that already landed: the edits
-    // applied to the tagged snapshot give the live text.
     let landed = apply_edits(&base.text, edits, &mut clipboard.fork())
       .is_ok_and(|ours| ours.text == normalized && ours.text != *base.text);
     if landed {
@@ -506,8 +429,6 @@ fn apply_with_recovery(
   ))
 }
 
-/// Rebind a section whose path does not exist to the one retained snapshot
-/// with the same file name and tag, when it lies under the workspace.
 fn recover_target(
   tag: &str,
   initial: Resolved,
@@ -540,11 +461,6 @@ fn recover_target(
   }
 }
 
-/// Refuse a `REM` or `MV` unless `tag` names the live text of `canonical`
-/// as this session recorded it. These ops anchor no line, so neither the
-/// seen-line guard nor the stale-tag recovery checks them: without this, a
-/// stale tag, another file's tag or an invented one deletes or moves the
-/// file as it is now. Nothing is recorded: the error hands out no tag.
 fn require_live_tag(
   display: &str,
   tag: &str,
@@ -569,7 +485,6 @@ fn require_live_tag(
   )))
 }
 
-/// Stage every section atomically, in payload order.
 #[allow(
   clippy::too_many_lines,
   reason = "omp's per-section staging sequence, ported as one function"
@@ -597,8 +512,6 @@ pub(crate) fn stage_patch(
         size,
       )));
     };
-    // The source is reported as authored, even if its path was wrapped
-    // in a second header. Only a recovered path replaces the spelling.
     let initial = Resolved {
       absolute,
       display: original.path.clone(),
@@ -630,7 +543,6 @@ pub(crate) fn stage_patch(
       }
       Some(FileOp::Rem) | None => None,
     };
-    // The lines an earlier process of the session saw of this text.
     store.restore(&read.canonical, &read.text);
     if let Some(op) = &parsed.file_op {
       require_live_tag(
@@ -700,8 +612,6 @@ pub(crate) fn stage_patch(
       clipboard_after: clipboard.fork(),
     });
   }
-  // Only fresh byte-identical edits count. A multi-file call must finish
-  // staging before its first no-op can reject the batch.
   if let Some(at) = first_noop {
     let item = &staged[at];
     let (count, escalate) = store.record_noop(&item.canonical, payload_hash(raw_input));

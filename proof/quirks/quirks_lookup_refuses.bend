@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW quirks_lookup_refuses
-#
-# PROOF: a lookup read whole answers its answer, a Nat first (0 or 1,
-# Wire.wire_nat_not_err), never 'E'; every other branch of the lookup's
-# decoder keeps the rulebook with the one error text.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_quirks.bend as FQ
@@ -17,7 +11,6 @@ import ./base/verdicts.bend as QV
 def qlf.R(rs: List<&2, If.Rule>, p: FQ.St & String) -> Type:
   {p == (FQ.Book{rs}, SCon{'E', SCon{' ', "quirks: malformed lookup"}}) : FQ.St & String}
 
-# a Nat spelled first never opens with 'E'
 def qlf.nat(-G: Type, n: Nat, rest: String, bad: {LawsBase.wire_opens_err(Wr.put_nat(n, rest)) == True{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Wire.wire_nat_not_err(n, rest)), bad))
 

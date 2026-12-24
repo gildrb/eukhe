@@ -7,14 +7,7 @@ pub(crate) use eukhe_core::platform::socket_dir::SocketDir;
 
 use crate::paths::hash_key;
 
-/// The socket-dir check a supervisor runs before it binds `socket_path`
-/// ([`prepare_socket_dir`] on its parent), for a launcher to run before
-/// it spawns one: the spawned supervisor's stderr goes nowhere, so a
-/// refused dir would otherwise surface only as a startup timeout.
-///
 /// # Errors
-///
-/// The refusal [`prepare_socket_dir`] gives the supervisor.
 pub fn check_daemon_socket_dir(socket_path: &Path) -> Result<()> {
   match socket_path.parent() {
     Some(parent) if !parent.as_os_str().is_empty() => prepare_socket_dir(parent).map(|_| ()),
@@ -22,11 +15,6 @@ pub fn check_daemon_socket_dir(socket_path: &Path) -> Result<()> {
   }
 }
 
-/// Worker endpoint next to the supervisor's: in the supervisor socket's own
-/// directory (never the per-user default dir, so a daemon on a custom
-/// socket keeps every endpoint it mints under that socket's dir), named by
-/// [`worker_socket_prefix`] plus the worker id prefix (TS
-/// `workerSocketPath`).
 #[must_use]
 pub fn worker_socket_path(supervisor_socket_path: &Path, worker_id: &str) -> PathBuf {
   supervisor_socket_path
@@ -39,9 +27,6 @@ pub fn worker_socket_path(supervisor_socket_path: &Path, worker_id: &str) -> Pat
     ))
 }
 
-/// The file-name prefix every worker endpoint of one supervisor shares:
-/// `worker-<hash12(supervisor socket)>-`. The hashed key keeps the workers
-/// of several supervisors that share one directory apart.
 #[must_use]
 pub(crate) fn worker_socket_prefix(supervisor_socket_path: &Path) -> String {
   let key = hash_key(&supervisor_socket_path.to_string_lossy(), 12);
@@ -60,13 +45,9 @@ mod tests {
     let a = worker_socket_path(supervisor, "0123456789abcdef");
     let b = worker_socket_path(supervisor, "fedcba9876543210");
     assert_ne!(a, b);
-    // Only the first 12 id characters key the name.
     assert_eq!(a, worker_socket_path(supervisor, "0123456789abffff"));
   }
 
-  /// A supervisor's worker endpoints live in ITS socket's directory,
-  /// never the per-user default socket dir: a daemon on a temp socket
-  /// keeps every endpoint under that temp dir.
   #[test]
   fn worker_sockets_sit_beside_the_supervisor_socket() {
     let supervisor = Path::new("/fixture/custom/d.sock");

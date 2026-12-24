@@ -1,4 +1,3 @@
-/// Image pixel dimensions (TS `ImageDimensions`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageDimensions {
   pub width_px: u32,
@@ -8,8 +7,6 @@ pub struct ImageDimensions {
 const KITTY_PREFIX: &str = "\x1b_G";
 const ITERM2_PREFIX: &str = "\x1b]1337;File=";
 
-/// Whether a rendered row carries an image placement sequence (TS
-/// `isImageLine`; multi-row images carry a cursor-up prefix first).
 pub fn is_image_line(line: &str) -> bool {
   line.contains(KITTY_PREFIX) || line.contains(ITERM2_PREFIX)
 }
@@ -119,19 +116,8 @@ fn webp_dimensions(bytes: &[u8]) -> Option<ImageDimensions> {
   }
 }
 
-/// The bounded-prefix decode budget for [`get_image_dimensions_prefix`]
-/// (the image-heavy session-open fix): every supported format's dimension
-/// header lives in the first bytes, and a payload whose header spills past
-/// the budget reports `None` (its row renders the payload size instead).
 pub const IMAGE_DIMENSIONS_PREFIX_BYTES: usize = 1024;
 
-/// Read an image's pixel dimensions from a BOUNDED PREFIX of its base64
-/// payload (the render-path skip: image-heavy tool results carry megabytes
-/// of base64, and the transcript's image rows must never decode the whole
-/// string to draw their metadata). `None` for unsupported mime types,
-/// payloads that do not decode at the quantum-aligned prefix, or headers
-/// that spill past [`IMAGE_DIMENSIONS_PREFIX_BYTES`]; the caller renders
-/// the size-only placeholder then.
 pub fn get_image_dimensions_prefix(
   base64_data: &str,
   mime_type: &str,
@@ -155,8 +141,6 @@ pub fn get_image_dimensions_prefix(
   }
 }
 
-/// The textual fallback for an image that cannot be displayed (TS
-/// `imageFallback`): `[Image: filename? [mime] WxH?]`.
 pub fn image_fallback(
   mime_type: &str,
   dimensions: Option<ImageDimensions>,
@@ -180,7 +164,7 @@ mod tests {
 
   fn tiny_png(width: u32, height: u32) -> String {
     let mut bytes = vec![0x89, b'P', b'N', b'G'];
-    bytes.extend(vec![0u8; 12]); // length + IHDR tag
+    bytes.extend(vec![0u8; 12]);
     bytes.extend(width.to_be_bytes());
     bytes.extend(height.to_be_bytes());
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -210,13 +194,11 @@ mod tests {
   fn jpeg_dimensions_parse_from_sof_marker() {
     let mut bytes = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10];
     bytes.extend(*b"JFIF");
-    bytes.extend(vec![0u8; 12]); // APP0 body
-    bytes.extend([0xff, 0xc0, 0x00, 0x11, 0x08]); // SOF0
-    bytes.extend(720u16.to_be_bytes()); // height
-    bytes.extend(1080u16.to_be_bytes()); // width
-    bytes.extend(vec![0u8; 8]); // SOF payload tail: the scan needs
-                                // `offset + 9 < len`, so the frame must
-                                // not end right after the width
+    bytes.extend(vec![0u8; 12]);
+    bytes.extend([0xff, 0xc0, 0x00, 0x11, 0x08]);
+    bytes.extend(720u16.to_be_bytes());
+    bytes.extend(1080u16.to_be_bytes());
+    bytes.extend(vec![0u8; 8]);
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
     assert_eq!(
       get_image_dimensions_prefix(&data, "image/jpeg", IMAGE_DIMENSIONS_PREFIX_BYTES),
@@ -242,11 +224,11 @@ mod tests {
     );
 
     let mut webp = b"RIFF".to_vec();
-    webp.extend([0x24, 0x00, 0x00, 0x00]); // size
+    webp.extend([0x24, 0x00, 0x00, 0x00]);
     webp.extend(b"WEBPVP8X");
-    webp.extend(vec![0u8; 14]); // VP8X size + flags + canvas minus-1
-    webp[24] = 0x63; // width - 1 = 99
-    webp[27] = 0x4f; // height - 1 = 79
+    webp.extend(vec![0u8; 14]);
+    webp[24] = 0x63;
+    webp[27] = 0x4f;
     let data = base64::engine::general_purpose::STANDARD.encode(webp);
     assert_eq!(
       get_image_dimensions_prefix(&data, "image/webp", IMAGE_DIMENSIONS_PREFIX_BYTES),
@@ -267,8 +249,6 @@ mod tests {
         height_px: 32
       })
     );
-    // A small payload with a trailing line return: the window's own
-    // trim drops it and the decode still succeeds.
     let newline = format!("{}\n", tiny_png(64, 32));
     assert_eq!(
       get_image_dimensions_prefix(&newline, "image/png", IMAGE_DIMENSIONS_PREFIX_BYTES),
@@ -277,7 +257,6 @@ mod tests {
         height_px: 32
       })
     );
-    // Whitespace-only payloads report no dimensions.
     assert_eq!(
       get_image_dimensions_prefix(
         &" ".repeat(4096),

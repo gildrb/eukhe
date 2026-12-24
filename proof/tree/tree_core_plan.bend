@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW tree_core_plan
-#
-# PROOF: the core's merge (diff.m) over its key maps read back is the
-# model's diff of the live tree and the tree after n records (tc.diff_m,
-# both sorted), which is the spec's rewind (TD.td.diff); the core's work of
-# its ops (effects over KMap.has) is the spec's work over the live tree
-# (tc.effects); and the spec's work of the spec's rewind is the plan R3
-# states (PL.pl.plan).
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -24,8 +15,6 @@ import ./base/tree/unset.bend as LATreeUnset
 import ./tree_replay_spec/basic.bend as LB
 import ./tree_core_plan/diff.bend as TD
 import ./tree_core_plan/plan.bend as PL
-
-# The plan: the merge is diff
 
 def tc.from_sorted(s: List<&2, Tr.Ent>, +k: Nat, lo: Bool, +st: {Tr.sorted(s) == True{} : Bool}) -> {Tr.sorted(Tr.from.go(s, k, lo)) == True{} : Bool}:
   match s:
@@ -53,7 +42,6 @@ def tc.from_get(s: List<&2, Tr.Ent>, +k: Nat, lo: Bool, +elo: {Tr.below.at(s, k)
 def tc.from_has(+s: List<&2, Tr.Ent>, +k: Nat, +y: Nat, +yk: {Nat.is_lt(y, k) == False{} : Bool}) -> {Tr.has(Tr.from.k(s, k), y) == Tr.has(s, y) : Bool}:
   Equal.cong(Maybe<&2, Tr.Ent>, Bool, z => Maybe.is_some(&2, Tr.Ent, z), Tr.get(Tr.from.k(s, k), y), Tr.get(s, y), tc.from_get(s, k, Tr.below.at(s, k), {==}, y, yk))
 
-# the first key of c is k or more
 def tc.headge(c: List<&2, Tr.Ent>, +k: Nat) -> Bool:
   match c:
     case Nil{}:
@@ -81,7 +69,6 @@ def tc.hh_at(+f: Tr.Ent, +r: List<&2, Tr.Ent>, +k: Nat, b: Bool, +eb: {Nat.is_eq
       +ar = LATreeAbove.pt.above_lt(k, Tr.Ent.k(f), r, lt, LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
       LATreeHas.pt.has_below(r, k, ar, LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
 
-# in a sorted list whose first key is k or more, k is held only at the head
 def tc.has_head(c: List<&2, Tr.Ent>, +k: Nat, +hg: {tc.headge(c, k) == True{} : Bool}, +sc: {Tr.sorted(c) == True{} : Bool}) -> {Tr.has(c, k) == Tr.key.at(c, k) : Bool}:
   match c:
     case Nil{}:
@@ -107,7 +94,6 @@ def tc.hs_at(+f: Tr.Ent, +r: List<&2, Tr.Ent>, +e: Tr.Ent, b: Bool, +eb: {Nat.is
       %Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(r, Tr.Ent.k(e)), None{}, gn) : {Tr.Ent.eq(f, e) == Tr.same(_, Some{e}) : Bool}
       tc.ent_eq_ne(f, e, eb)
 
-# in a sorted list whose first key is e's or more, e is held only at the head
 def tc.head_same(c: List<&2, Tr.Ent>, +e: Tr.Ent, +hg: {tc.headge(c, Tr.Ent.k(e)) == True{} : Bool}, +sc: {Tr.sorted(c) == True{} : Bool}) -> {Tr.head.same(c, e) == Tr.same(Tr.get(c, Tr.Ent.k(e)), Some{e}) : Bool}:
   match c:
     case Nil{}:
@@ -131,7 +117,6 @@ def tc.dc_at(hit: Bool, +f: Tr.Ent, +s2: List<&2, Tr.Ent>, +c: List<&2, Tr.Ent>,
     case False{}:
       Equal.cong(List<&2, Tr.Op>, List<&2, Tr.Op>, ys => Tr.Del{Tr.Ent.k(f)} <> ys, Tr.dels.go(s2, c, Tr.held.at(s2, c)), Tr.dels.go(s2, b, Tr.held.at(s2, b)), ih)
 
-# dels reads b only at the keys of s, all k or more
 def tc.dels_cong(s: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +k: Nat, +gs: {LLogicBool.tc.ge(s, k) == True{} : Bool}) -> {Tr.dels.go(s, Tr.from.k(b, k), Tr.held.at(s, Tr.from.k(b, k))) == Tr.dels.go(s, b, Tr.held.at(s, b)) : List<&2, Tr.Op>}:
   match s:
     case Nil{}:
@@ -173,7 +158,6 @@ def tc.pc_at(hit: Bool, +a: List<&2, Tr.Ent>, +c: List<&2, Tr.Ent>, +f: Tr.Ent, 
     case False{}:
       Equal.cong(List<&2, Tr.Op>, List<&2, Tr.Op>, ys => Tr.Put{Tr.Ent.k(f), Tr.Ent.p(f), Tr.Ent.v(f)} <> ys, Tr.puts.go(c, s2, Tr.kept.at(c, s2)), Tr.puts.go(a, s2, Tr.kept.at(a, s2)), ih)
 
-# puts reads a only at the keys of s, all k or more
 def tc.puts_cong(s: List<&2, Tr.Ent>, +a: List<&2, Tr.Ent>, +k: Nat, +gs: {LLogicBool.tc.ge(s, k) == True{} : Bool}) -> {Tr.puts.go(Tr.from.k(a, k), s, Tr.kept.at(Tr.from.k(a, k), s)) == Tr.puts.go(a, s, Tr.kept.at(a, s)) : List<&2, Tr.Op>}:
   match s:
     case Nil{}:
@@ -222,7 +206,6 @@ def tc.eff_cons(h: Bool, +k: Nat, -X: List<&2, Tr.Eff>, -Y: List<&2, Tr.Eff>, e:
     case False{}:
       Equal.cong(List<&2, Tr.Eff>, List<&2, Tr.Eff>, ys => Tr.Start{k} <> ys, X, Y, e)
 
-# the core's work of ops over its key map is the spec's over the tree it holds
 def tc.effects(ops: List<&2, Tr.Op>, +m: Tr.KMap, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {Tr.effects(ops, m) == TS.effects(ops, Tr.KMap.read(m)) : List<&2, Tr.Eff>}:
   match ops:
     case Nil{}:

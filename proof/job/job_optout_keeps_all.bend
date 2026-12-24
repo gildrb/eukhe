@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW job_optout_keeps_all
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
 import ./base.bend as LA
 
-# with the opt-out, nothing is dropped
 def pj.optout(es: List<&2, Jb.JEv>, +k: Nat) -> {Jb.J.dropped(Jb.go(es, None{}, Jb.Live{k, 0n})) == 0n : Nat}:
   match es:
     case Nil{}:

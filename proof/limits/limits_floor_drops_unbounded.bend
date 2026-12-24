@@ -1,14 +1,9 @@
-# eukhe: the proof of LAW limits_floor_drops_unbounded
-#
-# PROOF: the floor reads each dimension through bound and cap; a closed dimension's bound is the asked number kept only where the limits give one, and its cap the number, so each of the fifteen places rewrites to the floor of the limits as given (lfd.k, lfd.n).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 
-# a number asked of a dimension counts as the closed dimension keeps it
 def lfd.k(v: L.Val, x: Nat) -> {L.bound(v, x) == S.keep_if(S.is_at(v), x) : Nat}:
   match v:
     case L.Unset{}:
@@ -18,7 +13,6 @@ def lfd.k(v: L.Val, x: Nat) -> {L.bound(v, x) == S.keep_if(S.is_at(v), x) : Nat}
     case L.Unlimited{}:
       {==}
 
-# a dimension's cap is its number, 0 without one
 def lfd.n(v: L.Val) -> {L.cap(v) == S.num(v) : Nat}:
   match v:
     case L.Unset{}:

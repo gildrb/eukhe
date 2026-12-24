@@ -2,25 +2,6 @@ import Base
 import ./wire.bend as W
 import ./fsmode.bend as M
 
-# ffi_fsmode: who reaches eukhe's own state (bend/fsmode.bend `socket_dir`
-# of `look`, `why`, `peer`, `made_mode`, `open` of `cwd.of`) as an entry
-# of the compiled Bend core. Request: a tag, then
-#   0  a socket dir: what symlink_metadata found (0 missing, 1 a dir,
-#      2 a link, 3 another file), its owner's uid, this process's uid, its
-#      permission bits (mode & 0o7777)
-#   1  a socket peer: its uid, this process's uid
-#   2  what eukhe creates: 0 a dir, 1 a file
-#   3  a create's working dir: 0 none | 1 and the path; then what metadata
-#      finds there (0 nothing, 1 a file, 2 a dir)
-# Reply: a socket dir: 0 create, then the mode's user, group and other
-# digits | 1 use | 2 refuse, then why (0 a link, 1 not a dir, 2 another
-# owner, 3 a mode others may write); a peer: T accept | F drop; a
-# creation: the mode's three digits; a working dir: 0 opened | 1 none
-# named | 2 gone | 3 not a dir. Any other input: the error form.
-
-# Decoding
-# --------
-
 def get_node.tag(t: Nat, s: String) -> W.Dec<M.Node>:
   match t:
     case 0n:
@@ -160,12 +141,8 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<M.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<M.Ask>:
   get_ask.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_mode(m: M.Mode, rest: String) -> String:
   match m:
@@ -210,13 +187,9 @@ def put_open(o: M.Open) -> String:
     case M.NotDir{p}:
       W.put_nat(3n, "")
 
-# The entry
-# ---------
-
 def answer.dir(+d: M.Seen) -> String:
   put_verdict(M.socket_dir(d), d)
 
-# the answer to a request
 def answer(a: M.Ask) -> String:
   match a:
     case M.AskDir{k, u, o, m}:

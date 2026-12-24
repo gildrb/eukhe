@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW grep_rows_exact: grep's split, terminator strip
-# and last-row cut step alike with the spec's rows, byte by byte
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
@@ -15,7 +12,6 @@ def glr.push(+b: Dl.B, rs: List<&2, List<&2, Dl.B>>) -> {DocLines.lines.Push(b, 
     case q <> m:
       {==}
 
-# the lines of one piece at least are one line at least
 def glr.lines_ne(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.lines(ps)) == False{} : Bool}:
   match ps:
     case Nil{}:
@@ -27,7 +23,6 @@ def glr.lines_ne(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl
         case q2 <> m2:
           {==}
 
-# a `\r` that a `\n` ends is stripped with it
 def glr.drop_r(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {Dl.lines(Nil{} <> ps) == Dl.lines([Dl.R{}] <> ps) : List<&2, List<&2, Dl.B>>}:
   match ps:
     case Nil{}:
@@ -35,7 +30,6 @@ def glr.drop_r(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B
     case q <> m:
       {==}
 
-# rs, grep's rows of c <> more, give grep's rows of `\r` <> c <> more
 def glr.after_r(+c: Dl.B, +more: List<&2, Dl.B>, rs: List<&2, List<&2, Dl.B>>, ih: {rs == Dl.lastrow(Dl.lines(Dl.splitN(c <> more))) : List<&2, List<&2, Dl.B>>}) -> {DocLines.lines.AfterR(c, rs) == Dl.lastrow(Dl.lines(Dl.splitN(Dl.R{} <> c <> more))) : List<&2, List<&2, Dl.B>>}:
   match c:
     case Dl.N{}:
@@ -52,7 +46,6 @@ def glr.after_r(+c: Dl.B, +more: List<&2, Dl.B>, rs: List<&2, List<&2, Dl.B>>, i
       %ih : {DocLines.lines.Push(Dl.R{}, rs) == Dl.pushN(Dl.R{}, _) : List<&2, List<&2, Dl.B>>}
       glr.push(Dl.R{}, rs)
 
-# the spec's rows of y <> t are grep's
 def glr.rows(t: List<&2, Dl.B>, +y: Dl.B) -> {DocLines.lines.Rows(t, y) == Dl.lastrow(Dl.lines(Dl.splitN(y <> t))) : List<&2, List<&2, Dl.B>>}:
   match t:
     case Nil{}:

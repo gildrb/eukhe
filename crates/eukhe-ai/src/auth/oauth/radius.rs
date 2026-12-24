@@ -39,7 +39,6 @@ struct DeviceAuthorizationResponse {
   interval: Option<f64>,
 }
 
-/// `new URL(path, gateway).toString()`.
 fn gateway_url(gateway: &str, path: &str) -> Result<String, Thrown> {
   url::Url::parse(gateway)
     .and_then(|base| base.join(path))
@@ -73,7 +72,6 @@ async fn load_radius_oauth_discovery(
   }
 }
 
-/// An OAuth error response (`error` / `error_description`).
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
 struct OAuthResponseError {
@@ -343,7 +341,6 @@ async fn login_with_device_code(
   .await
 }
 
-/// Options of [`create_radius_oauth`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadiusOAuthOptions {
   pub name: String,
@@ -414,7 +411,6 @@ impl OAuthAuth for RadiusOAuth {
   }
 }
 
-/// The Radius gateway OAuth flow for one gateway (`createRadiusOAuth`).
 #[must_use]
 pub fn create_radius_oauth(options: &RadiusOAuthOptions) -> Arc<dyn OAuthAuth> {
   Arc::new(RadiusOAuth {

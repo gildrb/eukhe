@@ -1,6 +1,3 @@
-// The macOS live tests' fixture: one window with a button, a text field and
-// a status label, and a Fixture menu, in an accessory app that never takes
-// the front. The tests build it, launch it, and kill it when done.
 #import <AppKit/AppKit.h>
 
 @interface Fixture : NSObject <NSApplicationDelegate>
@@ -46,7 +43,6 @@
     [bar addItem:fixtureItem];
     NSApp.mainMenu = bar;
 
-    // Behind the user's windows; it never asks to become key or active.
     [self.window orderBack:nil];
     printf("ready %d\n", (int)self.window.windowNumber);
     fflush(stdout);
@@ -69,7 +65,6 @@ int main(void) {
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         Fixture *fixture = [Fixture new];
         app.delegate = fixture;
-        // Quits on its own should the test never kill it.
         [NSTimer scheduledTimerWithTimeInterval:120 repeats:NO block:^(NSTimer *timer) {
             [NSApp terminate:nil];
         }];

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_legible_sound: the test is a conjunction
-# over the pairs, so it holding holds each pair's contrast (pl.go); the
-# code's table lookup is the laws' (pl.at)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/bundled.bend as TBundled

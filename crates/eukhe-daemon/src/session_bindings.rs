@@ -4,22 +4,13 @@ use std::sync::Arc;
 
 use std::sync::Mutex;
 
-/// One session's durable identity plus its latest known active id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionBinding {
-  /// The active session id of the worker that produced this binding.
   pub(crate) active_session_id: String,
-  /// The durable session id (the session file's UUID).
   pub(crate) session_id: Option<String>,
-  /// The session file path (canonicalized when it exists).
   pub(crate) session_file: Option<String>,
 }
 
-/// The remembered bindings, keyed by every file-backed active id ever
-/// seen and by the canonical session file. Two maps, one shared binding
-/// per session: a supersede (a new worker taking over a session file)
-/// repoints the old active id at the new binding, so lookups by either id
-/// converge.
 #[derive(Default)]
 pub(crate) struct SessionBindingTable {
   by_active_id: Mutex<HashMap<String, Arc<SessionBinding>>>,
@@ -31,18 +22,6 @@ impl SessionBindingTable {
     Self::default()
   }
 
-  /// Record one binding. Returns every superseded active id (all older
-  /// ids of the session, sorted) with the new binding when the SAME
-  /// durable session (matching session file AND session id) was already
-  /// bound to a different worker - the old->new binding events'
-  /// trigger. A different session at a reused file path never
-  /// supersedes: the old ids must keep their own session's identity
-  /// (and keep its unknown-session refusal) instead of silently
-  /// rebinding into a foreign session. All older ids repoint at the new
-  /// binding, so a client holding any of them converges on the current
-  /// identity. A record without a session id (a boot registration
-  /// racing the create) carries no identity to match and supersedes
-  /// nothing - the create-completion record does.
   pub(crate) fn record(
     &self,
     active_session_id: &str,
@@ -74,29 +53,18 @@ impl SessionBindingTable {
       .collect();
     superseded_ids.sort();
     by_session_file.insert(file.to_string(), Arc::clone(&binding));
-    // The superseded ids keep addressing the session through the new
-    // binding: `by_active_id[old] = new`.
     for previous in &superseded_ids {
       by_active_id.insert(previous.clone(), Arc::clone(&binding));
     }
     (!superseded_ids.is_empty()).then_some((superseded_ids, binding))
   }
 
-  /// The binding one active id addresses (the latest binding for its
-  /// session when the id was superseded).
   pub(crate) fn binding_for(&self, active_session_id: &str) -> Option<Arc<SessionBinding>> {
     Self::locked(&self.by_active_id)
       .get(active_session_id)
       .cloned()
   }
 
-  /// Forget a session file's binding (the session-delete prune): a file
-  /// that no longer exists can never take a successor worker, so every
-  /// id still addressing it stays at the unknown-session failure and the
-  /// entries drop. The argument is the canonical key `record` stores -
-  /// the delete path computes it while the file still exists. Bindings
-  /// of live files stay (a stopped worker's session can be re-opened -
-  /// that rebind is this table's purpose).
   pub(crate) fn forget_file(&self, session_file: &str) {
     let mut by_active_id = Self::locked(&self.by_active_id);
     let mut by_session_file = Self::locked(&self.by_session_file);
@@ -106,8 +74,6 @@ impl SessionBindingTable {
 }
 
 impl SessionBindingTable {
-  /// Poisoning-tolerant lock (the supervisor's std-Mutex pattern): the
-  /// tables' invariants survive a panic between lock and unlock.
   fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
       .lock()
@@ -115,8 +81,6 @@ impl SessionBindingTable {
   }
 }
 
-/// The canonical key for a session file (the registry's comparison rule:
-/// canonicalize when the path exists, keep the raw path otherwise).
 fn canonical_binding_path(path: &str) -> String {
   Path::new(path).canonicalize().map_or_else(
     |_| path.to_string(),
@@ -148,14 +112,10 @@ mod tests {
       .record("worker-2", Some("sess-uuid"), Some("/tmp/sess.jsonl"))
       .expect("supersede reported");
     assert_eq!(superseded.0, vec!["worker-1".to_string()]);
-    // The pair carries the NEW binding - what the supersede event
-    // advertises as the rebind target.
     assert_eq!(superseded.1.active_session_id, "worker-2");
-    // The old id addresses the session's CURRENT binding.
     let through_old = table.binding_for("worker-1").expect("old id still bound");
     assert_eq!(through_old.active_session_id, "worker-2");
     assert_eq!(through_old.session_file.as_deref(), Some("/tmp/sess.jsonl"));
-    // The new id works directly.
     assert_eq!(
       table
         .binding_for("worker-2")
@@ -173,8 +133,6 @@ mod tests {
     let superseded = table
       .record("worker-3", Some("sess-uuid"), Some("/tmp/sess.jsonl"))
       .expect("supersede reported");
-    // BOTH older ids are reported (sorted) - each gets its own
-    // supersede event - and both converge on the current binding.
     assert_eq!(
       superseded.0,
       vec!["worker-1".to_string(), "worker-2".to_string()]
@@ -199,7 +157,6 @@ mod tests {
   fn rebinding_the_same_id_is_not_a_supersede() {
     let table = SessionBindingTable::new();
     table.record("worker-1", Some("sess-uuid"), Some("/tmp/sess.jsonl"));
-    // A relaunch re-records the same identity: no supersede, no event.
     assert!(table
       .record("worker-1", Some("sess-uuid"), Some("/tmp/sess.jsonl"))
       .is_none());
@@ -210,7 +167,6 @@ mod tests {
     let table = SessionBindingTable::new();
     assert!(table.binding_for("never-seen").is_none());
     assert!(table.binding_for("").is_none());
-    // Empty ids are never recorded, even with a file.
     assert!(table.record("", None, Some("/tmp/x.jsonl")).is_none());
     assert!(table.binding_for("").is_none());
   }
@@ -218,8 +174,6 @@ mod tests {
   #[test]
   fn a_binding_without_a_session_file_never_supersedes() {
     let table = SessionBindingTable::new();
-    // A no-session worker (in-memory) has no durable identity to bind
-    // and can never serve a rebind: nothing is retained for it.
     assert!(table.record("worker-1", None, None).is_none());
     assert!(table.record("worker-2", None, None).is_none());
     assert!(table.binding_for("worker-1").is_none());
@@ -231,13 +185,9 @@ mod tests {
     let table = SessionBindingTable::new();
     table.record("worker-1", Some("sess-uuid"), Some("/tmp/sess.jsonl"));
     table.record("worker-2", Some("sess-uuid"), Some("/tmp/sess.jsonl"));
-    // The file leaves disk (a client delete): no successor worker can
-    // ever take it over, so every id addressing it drops with it.
     table.forget_file("/tmp/sess.jsonl");
     assert!(table.binding_for("worker-1").is_none());
     assert!(table.binding_for("worker-2").is_none());
-    // A re-record after the prune rebuilds the binding (the delete
-    // pruned the old state, not the session's future).
     assert!(table
       .record("worker-3", Some("sess-uuid"), Some("/tmp/sess.jsonl"))
       .is_none());
@@ -256,7 +206,6 @@ mod tests {
     table.record("worker-1", Some("a"), Some("/tmp/a.jsonl"));
     table.record("worker-2", Some("b"), Some("/tmp/b.jsonl"));
     table.forget_file("/tmp/a.jsonl");
-    // The untouched file's ids stay rebindable through their binding.
     assert_eq!(
       table
         .binding_for("worker-2")

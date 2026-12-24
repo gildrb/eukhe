@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_reports_once
-#
-# PROOF: at every event but Enter a report leaves the loop off, and an
-# off loop stays off without a report (lh.rep_step); so by induction on
-# the history (lh.rep_hist) the reports are at most one from a loop that
-# is on and none from one that is off.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

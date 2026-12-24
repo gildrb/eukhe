@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW irreversible_report_last
-#
-# PROOF: by induction on the ledger, counting ids from at: the entry
-# appended last has id |es| + 1 + at (LA.irb.add_succ), and picking an
-# entry in front commutes with appending after (irr.add_app).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible

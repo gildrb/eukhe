@@ -1,20 +1,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Reverse-domain namespace for every eukhe `_meta` payload.
 pub const EUKHE_META_NAMESPACE: &str = "com.eukhe";
 
-/// A client-requested cwd that differs from the agent's actual startup cwd.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EukheCwdMeta {
   pub requested: String,
   pub actual: String,
 }
 
-/// Observed subagent and autonomous-continuation counts at a completion
-/// point, and the work whose end wakes the session (absent when nothing
-/// runs): a completion that names any is not quiescent, and the prompt
-/// holds until a terminal names none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheQuiescenceMeta {
@@ -24,23 +18,16 @@ pub struct EukheQuiescenceMeta {
   pub waiting_on: Option<eukhe_types::daemon::WaitingOn>,
 }
 
-/// Producer-side ordering of an update inside its prompt turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EukheEventPhase {
-  /// Ordinary streamed work.
   #[serde(rename = "event")]
   Event,
-  /// The correlated boundary in front of a prompt response.
   #[serde(rename = "responseBoundary")]
   ResponseBoundary,
-  /// The final settled state after the response boundary.
   #[serde(rename = "terminalQuiescence")]
   TerminalQuiescence,
 }
 
-/// The outcome carried by a response boundary and terminal envelope. ACP
-/// transport stop reasons (including `end_turn`) are never a causal
-/// completion signal, so this is deliberately only `result` and `error`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EukheOutcome {
   #[serde(rename = "result")]
@@ -49,12 +36,6 @@ pub enum EukheOutcome {
   Error,
 }
 
-/// The eukhe payload under the `_meta` namespace key.
-///
-/// `prompt_turn_id` is allocated when ACP accepts a prompt, never inferred
-/// from whichever prompt happens to be running when an update is delivered;
-/// `0` means a session-scoped event with no prompt origin. `event_sequence`
-/// is connection-wide and strictly increases for every published update.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheSessionMeta {
@@ -72,19 +53,12 @@ pub struct EukheSessionMeta {
   pub cwd: Option<EukheCwdMeta>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub quiescence: Option<EukheQuiescenceMeta>,
-  /// Rich kernel output reported by the python tool (attachments the cell
-  /// loaded into context).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub python: Option<Value>,
-  /// Set when the session's heartbeat or cron schedule changed.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub heartbeats_changed: Option<bool>,
-  /// The session's `/loop`: its whole status, after every change.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub r#loop: Option<eukhe_types::loop_mode::LoopStatus>,
-  /// The session's budget as its `budget_update` carried it (the whole
-  /// report: limits, free, held, spent, lent, the agent's phase, the
-  /// deadline).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub budget: Option<eukhe_types::budget::BudgetReport>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,7 +73,6 @@ pub struct EukheSessionMeta {
   pub autonomous: Option<EukheAutonomousMeta>,
 }
 
-/// The outcome of one continual-harness refinement run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheRefinementMeta {
@@ -112,7 +85,6 @@ pub struct EukheRefinementMeta {
   pub error: Option<String>,
 }
 
-/// An agent-to-agent message sent from inside a kernel cell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheAgentMessageMeta {
@@ -123,7 +95,6 @@ pub struct EukheAgentMessageMeta {
   pub delivery_status: Option<String>,
 }
 
-/// One compaction that ran during the session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheCompactionMeta {
@@ -133,7 +104,6 @@ pub struct EukheCompactionMeta {
   pub summary: Option<String>,
 }
 
-/// One RLM subagent roster row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheSubagentMeta {
@@ -151,8 +121,6 @@ pub struct EukheSubagentMeta {
   pub error: Option<String>,
 }
 
-/// Autonomous-mode accounting surfaced with a turn's completion: whether
-/// the run is on, the continuations it made, and why it stopped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheAutonomousMeta {
@@ -162,8 +130,6 @@ pub struct EukheAutonomousMeta {
   pub limit_reason: Option<String>,
 }
 
-/// The `_meta.autonomous` accounting for a completion update. The
-/// daemon-attached settlement's accounting.
 pub fn autonomous_meta(
   status: &eukhe_core::autonomous::AgentAutonomousStatus,
 ) -> EukheAutonomousMeta {
@@ -176,16 +142,6 @@ pub fn autonomous_meta(
   }
 }
 
-/// Map a finished turn onto an ACP stop reason. Precedence: an explicit
-/// cancel, then an enabled autonomous run the budget stopped (the budget
-/// short in tokens maps to `max_tokens`, in anything else to
-/// `max_turn_requests`), then the turn's final assistant stop reason
-/// (#3363): a per-call output-token truncation (`StopReason::Length`) is
-/// an honest `max_tokens`, so `end_turn` stays reserved for a finished
-/// answer; a final request that failed while the session's budget admits
-/// no more work was the budget's refusal, and ends at that limit
-/// ([`budget_stop_reason`]); every other final reason (and none) keeps
-/// `end_turn`.
 pub fn acp_stop_reason_for_status(
   cancelled: bool,
   status: Option<&eukhe_core::autonomous::AgentAutonomousStatus>,
@@ -216,10 +172,6 @@ pub fn acp_stop_reason_for_status(
   }
 }
 
-/// The stop reason of a turn that failed because the session's budget
-/// admits no more work (its phase left `Working`, `budget` is its report):
-/// the limit of the dimension that ran short. `None` while the budget
-/// admits work, or without one.
 pub fn budget_stop_reason(
   budget: Option<&eukhe_types::budget::BudgetReport>,
 ) -> Option<super::types::AcpStopReason> {
@@ -230,9 +182,6 @@ pub fn budget_stop_reason(
   }
 }
 
-/// The ACP stop reason of a budget that ran short in `short`: tokens are
-/// `max_tokens`; every other dimension (or none recorded)
-/// `max_turn_requests`.
 fn limit_stop_reason(
   short: Option<eukhe_types::budget::BudgetDimension>,
 ) -> super::types::AcpStopReason {
@@ -249,7 +198,6 @@ fn limit_stop_reason(
   }
 }
 
-/// Wrap a eukhe payload in its reverse-domain `_meta` envelope.
 pub fn eukhe_meta(payload: &EukheSessionMeta) -> Value {
   json!({ EUKHE_META_NAMESPACE: payload })
 }
@@ -284,8 +232,6 @@ mod tests {
     use eukhe_core::autonomous::{AgentAutonomousStatus, AutonomousStop};
     use eukhe_types::ai::StopReason;
     use eukhe_types::budget::{BudgetDimension, BudgetPhase, BudgetReport};
-    // An enabled run whose session budget ran short in `short` (and
-    // stopped it then).
     let status = |enabled: bool, short: Option<BudgetDimension>| AgentAutonomousStatus {
       enabled,
       continuations_used: 0,

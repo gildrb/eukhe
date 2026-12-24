@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_assign_needs_owner
-#
-# PROOF: every actor: the worker's and the verifier's Assign compute to the
-# refusal; the owner refutes the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

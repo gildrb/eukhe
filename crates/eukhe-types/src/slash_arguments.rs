@@ -1,51 +1,34 @@
-/// The argument text below one place: a command path, or a word of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grammar {
-  /// The words the text may open with, each with the text after it.
   pub words: &'static [Word],
-  /// The options the text may hold, each once, before its free text.
   pub options: &'static [Opt],
-  /// The value that comes before the options (`/loop 7 --until`,
-  /// `/force bash --tries 2`).
   pub lead: Lead,
-  /// The interface's live values the text may open with.
   pub live: Option<LiveValues>,
-  /// What the text holds, shown when nothing is offered.
   pub usage: Option<&'static str>,
 }
 
-/// One word that may open the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Word {
   pub name: &'static str,
   pub description: &'static str,
-  /// The text after the word.
   pub then: &'static Grammar,
 }
 
-/// One option: a flag (`--stop`), a flag with the next token as its
-/// value (`--until <cmd>`), or a key with its value attached (`cost=`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opt {
   pub name: &'static str,
   pub description: &'static str,
-  /// The value it takes; none for a flag.
   pub value: Option<&'static str>,
 }
 
-/// The value before a text's options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lead {
-  /// The options come first.
   None,
-  /// One value may come before them (`/loop 7 --until`).
   Optional,
-  /// One value comes before them (`/force bash --tries 2`).
   Required,
 }
 
 impl Lead {
-  /// The fewest values before the options.
   fn least(self) -> usize {
     match self {
       Lead::None | Lead::Optional => 0,
@@ -53,7 +36,6 @@ impl Lead {
     }
   }
 
-  /// The most values before the options.
   fn most(self) -> usize {
     match self {
       Lead::None => 0,
@@ -62,35 +44,26 @@ impl Lead {
   }
 }
 
-/// The live values an interface supplies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LiveValues {
-  /// The ids of the session's steps treated as not run that nobody
-  /// corrected.
   OpenEffects,
 }
 
-/// One menu row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
   Word(&'static Word),
   Opt(&'static Opt),
-  /// The live values matching the token (the interface filters them).
   Live(LiveValues),
 }
 
-/// The menu of a typed argument text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArgumentMenu<'a> {
-  /// The token at the cursor: what a completion replaces.
   pub token: &'a str,
   pub rows: Vec<Row>,
-  /// What the cursor's place expects, when no row is offered.
   pub hint: Option<&'static str>,
 }
 
 impl Opt {
-  /// The key form (`cost=`): its value is in the same token.
   #[must_use]
   pub fn is_key(&self) -> bool {
     self.name.ends_with('=')
@@ -104,14 +77,11 @@ impl Opt {
     }
   }
 
-  /// The flag takes the next token as its value.
   fn takes_next(&self) -> bool {
     !self.is_key() && self.value.is_some()
   }
 }
 
-/// `name` starts with the typed `token`, in any ASCII case: a row the
-/// token may complete to.
 #[must_use]
 pub fn starts(name: &str, token: &str) -> bool {
   name
@@ -119,9 +89,6 @@ pub fn starts(name: &str, token: &str) -> bool {
     .is_some_and(|head| head.eq_ignore_ascii_case(token))
 }
 
-/// The text split into its completed tokens and the token at its end
-/// (empty after whitespace; none inside an open quote). A quoted run is
-/// one token (`--until 'bun test'`).
 fn tokens(text: &str) -> (Vec<&str>, Option<&str>) {
   enum At {
     Gap,
@@ -152,14 +119,11 @@ fn tokens(text: &str) -> (Vec<&str>, Option<&str>) {
   (done, last)
 }
 
-/// Where the completed tokens left the text.
 #[derive(Debug, Clone)]
 struct Place {
   grammar: &'static Grammar,
   used: Vec<&'static str>,
-  /// The tokens of free text so far.
   values: usize,
-  /// The flag whose value is the next token.
   awaiting: Option<&'static Opt>,
 }
 
@@ -248,8 +212,6 @@ impl Place {
   }
 }
 
-/// The menu of `text`, the argument text up to the cursor below a place
-/// of `grammar`.
 #[must_use]
 pub fn menu<'a>(grammar: &'static Grammar, text: &'a str) -> ArgumentMenu<'a> {
   let (done, last) = tokens(text);
@@ -265,8 +227,6 @@ pub fn menu<'a>(grammar: &'static Grammar, text: &'a str) -> ArgumentMenu<'a> {
   ArgumentMenu { token, rows, hint }
 }
 
-/// The argument text of a command path (its names with one space
-/// between: `"budget"`, `"effects ran"`).
 #[must_use]
 pub fn grammar(path: &str) -> Option<&'static Grammar> {
   GRAMMARS
@@ -275,7 +235,6 @@ pub fn grammar(path: &str) -> Option<&'static Grammar> {
     .map(|(_, grammar)| *grammar)
 }
 
-/// Every path with an argument text, for the table's own checks.
 pub fn paths() -> impl Iterator<Item = &'static str> {
   GRAMMARS.iter().map(|(path, _)| *path)
 }
@@ -481,7 +440,6 @@ const EFFECT_ID: Grammar = Grammar {
   usage: Some("<id>"),
 };
 
-/// The argument texts, by command path.
 const GRAMMARS: &[(&str, &Grammar)] = &[
   ("budget", &BUDGET),
   ("accept", &ACCEPT),

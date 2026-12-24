@@ -9,47 +9,31 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT: &str = "No human input is available in autonomous mode. Continue the task. If you were asking the user a question, make a reasonable assumption and verify it. A failed command is something to fix. When every part is done, give your final answer: the run's checks judge it, and a refuted claim comes back with its evidence.";
 
-/// JSON-safe sentinel the removed own limits used for "no cap".
 pub const UNLIMITED_AUTONOMOUS_LIMIT: u64 = 9_007_199_254_740_991;
 
-/// The durable autonomous status row's custom type (`/auto` output and
-/// the driver's stop rows share it).
 pub const AUTONOMOUS_STATUS_CUSTOM_TYPE: &str = "autonomous_status";
 
-/// User-facing configuration (`/auto` options, a client's create config).
-/// `enabled` and `continuation_prompt` configure the run; every other
-/// field is a removed own limit or gate kept as an alias.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentAutonomousConfig {
   pub enabled: Option<bool>,
-  /// Alias of the checks' return cap (`--accept-returns`).
   pub max_continuations: Option<u64>,
-  /// Alias of the run's model-request limit (`--budget-requests`).
   pub max_turns: Option<u64>,
-  /// Alias of the run's token limit (`--budget-tokens`).
   pub max_tokens: Option<u64>,
-  /// Alias of the run's time limit in ms (`--budget-time`).
   pub timeout_ms: Option<u64>,
   pub continuation_prompt: Option<String>,
-  /// Alias of command checks (`--accept-cmd`).
   pub gates: Option<AgentAutonomousGateConfig>,
-  /// Removed: no keep-alive continuation exists; read and ignored.
   pub subagent_keep_alive_ms: Option<u64>,
 }
 
-/// The removed gates: each command is a command check that must exit 0.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentAutonomousGateConfig {
   pub commands: Option<Vec<String>>,
-  /// Alias of the checks' return cap (`--accept-returns`).
   pub max_retries: Option<u64>,
-  /// The time limit of each command check.
   pub timeout_ms: Option<u64>,
 }
 
-/// A removed limit as a budget limit: the sentinel is unlimited.
 fn limit_value(value: u64) -> LimitValue {
   if value >= UNLIMITED_AUTONOMOUS_LIMIT {
     LimitValue::Unlimited
@@ -59,8 +43,6 @@ fn limit_value(value: u64) -> LimitValue {
 }
 
 impl AgentAutonomousConfig {
-  /// The run limits the removed own limits ask: turns are model
-  /// requests, tokens are tokens, the timeout is the time limit.
   #[must_use]
   pub fn limits(&self) -> RunLimits {
     RunLimits::default()
@@ -69,7 +51,6 @@ impl AgentAutonomousConfig {
       .with(BudgetDimension::Time, self.timeout_ms.map(limit_value))
   }
 
-  /// The command checks the removed gates ask.
   #[must_use]
   pub fn gate_checks(&self) -> Vec<CheckSpec> {
     let Some(gates) = &self.gates else {
@@ -89,8 +70,6 @@ impl AgentAutonomousConfig {
       .collect()
   }
 
-  /// The checks' return cap the removed continuation or gate-retry
-  /// limits ask (the gate retries first).
   #[must_use]
   pub fn max_returns(&self) -> Option<u64> {
     self
@@ -100,8 +79,6 @@ impl AgentAutonomousConfig {
       .or(self.max_continuations)
   }
 
-  /// One line naming the replacement of each removed field given; `None`
-  /// when none is.
   #[must_use]
   pub fn deprecation_note(&self) -> Option<String> {
     let mut moved = Vec::new();
@@ -118,23 +95,18 @@ impl AgentAutonomousConfig {
   }
 }
 
-/// Why an autonomous run stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutonomousStop {
-  /// The checks ended the claim with this label.
   Checks(AcceptanceLabel),
-  /// The run's budget admits no more work.
   Budget,
-  /// This many continuations in a row made no progress (no tool call
-  /// with a new result), also after the harness asked for another
-  /// approach: the run ended, not done.
   #[serde(rename_all = "camelCase")]
-  NoProgress { stalls: u64 },
+  NoProgress {
+    stalls: u64,
+  },
 }
 
 impl AutonomousStop {
-  /// The stop as the status and a headless run's stderr show it.
   #[must_use]
   pub fn describe(self, budget: Option<&BudgetReport>) -> String {
     match self {
@@ -150,8 +122,6 @@ impl AutonomousStop {
   }
 }
 
-/// Why an autonomous run ended for want of progress after `stalls`
-/// continuations in a row with no new work.
 #[must_use]
 pub fn no_progress_reason(stalls: u64) -> String {
   format!(
@@ -159,19 +129,13 @@ pub fn no_progress_reason(stalls: u64) -> String {
     )
 }
 
-/// What the session's budget admits for this agent, as its ledger report
-/// shows it: an autonomous run stops once it admits no more work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionBudget {
-  /// No budget, or one that admits work.
   Working,
-  /// The budget's phase left `Working`: the dimension that ran short
-  /// (`None`: not recorded).
   Short(Option<BudgetDimension>),
 }
 
 impl SessionBudget {
-  /// The standing of the budget `report` shows (`None`: no budget).
   #[must_use]
   pub fn of(report: Option<&BudgetReport>) -> Self {
     match report {
@@ -183,7 +147,6 @@ impl SessionBudget {
     }
   }
 
-  /// The standing as the autonomous rule reads it.
   #[must_use]
   pub fn rule(self) -> eukhe_bend::rules::autonomous::Budget {
     match self {
@@ -193,24 +156,19 @@ impl SessionBudget {
   }
 }
 
-/// The `/auto` status of a conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAutonomousStatus {
   pub enabled: bool,
-  /// The continuations the run made with its prompt.
   pub continuations_used: u64,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub started_at: Option<u64>,
-  /// Why the last run stopped.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_stop: Option<AutonomousStop>,
-  /// The session's budget when the status was read. `None`: no budget.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub budget: Option<BudgetReport>,
 }
 
-/// The plain `[autonomous-continuation]` message body.
 #[must_use]
 pub fn autonomous_continuation_text(prompt: &str) -> String {
   format!("[autonomous-continuation]\n\n{prompt}")
@@ -227,8 +185,6 @@ pub fn now_millis() -> u64 {
 mod tests {
   use super::*;
 
-  /// The removed own limits and gates map onto the budget and the
-  /// checks, and name their replacement.
   #[test]
   fn removed_options_map_onto_the_budget_and_the_checks() {
     let config = AgentAutonomousConfig {
@@ -271,7 +227,6 @@ mod tests {
         );
   }
 
-  /// A plain `on` names nothing deprecated.
   #[test]
   fn a_plain_config_has_no_note() {
     let config = AgentAutonomousConfig {

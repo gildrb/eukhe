@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW arg_repair_coerce_object
-#
-# PROOF: by cases on the value (and on a string's shape).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair/coerce.bend as ArgRepairCoerce

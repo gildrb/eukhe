@@ -5,17 +5,12 @@ const STOP_WORDS: [&str; 21] = [
   "or", "that", "the", "this", "to", "with",
 ];
 
-/// A document to rank: its `name` is returned, its `text` is searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchDocument {
-  /// What [`rank_documents`] returns for a match.
   pub name: String,
-  /// The searched text.
   pub text: String,
 }
 
-/// Naive singular form, so `issues` matches `issue` and `searches` matches
-/// `search`. Terms are ASCII, so byte lengths are JS lengths.
 fn stem(term: &str) -> String {
   if term.len() > 4 && term.ends_with("ies") {
     return format!("{}y", &term[..term.len() - 3]);
@@ -33,7 +28,6 @@ fn stem(term: &str) -> String {
   term.to_owned()
 }
 
-/// JS `text.replace(/([a-z0-9])([A-Z])/g, "$1 $2")`.
 fn split_lower_upper(chars: &[char]) -> Vec<char> {
   let mut out = Vec::with_capacity(chars.len());
   let mut index = 0;
@@ -52,8 +46,6 @@ fn split_lower_upper(chars: &[char]) -> Vec<char> {
   out
 }
 
-/// JS `text.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")`: a run of two or more
-/// capitals followed by a lowercase letter splits before its last capital.
 fn split_acronym(chars: &[char]) -> Vec<char> {
   let mut out = Vec::with_capacity(chars.len());
   let mut index = 0;
@@ -72,7 +64,6 @@ fn split_acronym(chars: &[char]) -> Vec<char> {
       out.extend([' ', chars[end - 1], chars[end]]);
       index = end + 1;
     } else {
-      // No later start inside the run can match either.
       out.extend_from_slice(&chars[index..end]);
       index = end;
     }
@@ -80,8 +71,6 @@ fn split_acronym(chars: &[char]) -> Vec<char> {
   out
 }
 
-/// Lowercase terms, split at camelCase boundaries and non-alphanumerics,
-/// without stop words.
 #[must_use]
 pub fn tokenize(text: &str) -> Vec<String> {
   let chars: Vec<char> = text.chars().collect();
@@ -96,7 +85,6 @@ pub fn tokenize(text: &str) -> Vec<String> {
     .collect()
 }
 
-/// A count as a JS number.
 #[expect(
   clippy::cast_precision_loss,
   reason = "term and document counts stay far below 2^52, where `f64` is exact"
@@ -105,8 +93,6 @@ fn as_f64(count: usize) -> f64 {
   count as f64
 }
 
-/// Okapi BM25 (k1 1.2, b 0.75): the names of the best matches, best first;
-/// ties keep document order.
 #[must_use]
 pub fn rank_documents(query: &str, documents: &[SearchDocument], limit: usize) -> Vec<String> {
   const K1: f64 = 1.2;

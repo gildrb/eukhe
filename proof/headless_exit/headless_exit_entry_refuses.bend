@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW headless_exit_entry_refuses
-#
-# PROOF: the entry answers either an exit, which opens with its code (a
-# Nat, never 'E': wire_nat_not_err), or the one error form; so an answer
-# that opens with 'E' is that error form.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/ffi_headless_exit.bend as FHx

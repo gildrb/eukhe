@@ -1,18 +1,7 @@
-# eukhe: lemmas the proofs of area loop, section model, share (topic
-# judged: the verdict, the start and the stop, what is sent again). A law
-# with a Bool premise is proven as lj.If(premise, claim): a case where the
-# premise computes to False has nothing to prove (Unit), and the fill
-# rewrites its goal with the premise. Where Lp.step tests Nat.is_eq(k, i)
-# the lemma takes that Bool as a parameter m and matches on it.
-
 import Base
 import ../../../bend/loop.bend as Lp
 import ../../../spec/loop/loop.bend as S
 
-# Logic
-# -----
-
-# G when b is True; nothing to prove when it is False
 def lj.If(b: Bool, G: Type) -> Type:
   match b:
     case True{}:
@@ -20,7 +9,6 @@ def lj.If(b: Bool, G: Type) -> Type:
     case False{}:
       Unit
 
-# G when b is False; nothing to prove when it is True
 def lj.IfN(b: Bool, G: Type) -> Type:
   match b:
     case True{}:
@@ -28,7 +16,6 @@ def lj.IfN(b: Bool, G: Type) -> Type:
     case False{}:
       G
 
-# a proven claim holds under any premise
 def lj.if_any(b: Bool, -G: Type, g: G) -> lj.If(b, G):
   match b:
     case True{}:
@@ -36,7 +23,6 @@ def lj.if_any(b: Bool, -G: Type, g: G) -> lj.If(b, G):
     case False{}:
       Unit{}
 
-# a premise not(a) and a never holds
 def lj.if_not_self(a: Bool, -G: Type) -> lj.If(Bool.and(Bool.not(a), a), G):
   match a:
     case True{}:
@@ -44,7 +30,6 @@ def lj.if_not_self(a: Bool, -G: Type) -> lj.If(Bool.and(Bool.not(a), a), G):
     case False{}:
       Unit{}
 
-# a premise a and False never holds
 def lj.if_and_f(a: Bool, -G: Type) -> lj.If(Bool.and(a, False{}), G):
   match a:
     case True{}:
@@ -52,7 +37,6 @@ def lj.if_and_f(a: Bool, -G: Type) -> lj.If(Bool.and(a, False{}), G):
     case False{}:
       Unit{}
 
-# a claim under b, itself under a, holds under a and b
 def lj.if_and(a: Bool, -b: Bool, -G: Type, x: lj.If(b, lj.If(a, G))) -> lj.If(Bool.and(a, b), G):
   match a:
     case True{}:
@@ -75,23 +59,14 @@ def lj.eq_refl(i: Nat) -> {True{} == Nat.is_eq(i, i) : Bool}:
     case 1n+p:
       lj.eq_refl(p)
 
-# The loop's own events
-# ---------------------
-
-# a settled turn of the iteration in flight is the loop's own
 def lj.settled_own(i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -o: Lp.Out, -bl: Bool, -now: Nat, -fu: Bool) -> {Lp.settled.mine(bl, o, i, l, d, c, b, f, x, now, fu) == Lp.step(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Settled{i, o, bl, now, fu}) : Lp.St & Lp.Act}:
   %lj.eq_refl(i) : {Lp.settled.mine(bl, o, i, l, d, c, b, f, x, now, fu) == Lp.settled(_, Lp.Turn{}, i, l, d, c, b, f, x, o, bl, now, fu) : Lp.St & Lp.Act}
   {==}
 
-# a judged check of the iteration judged is the loop's own
 def lj.judged_own(i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -ev: Lp.Evid, -bl: Bool, -now: Nat, -fu: Bool) -> {Lp.judged.mine(bl, i, l, d, c, b, f, x, ev, now, fu) == Lp.step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Judged{i, ev, bl, now, fu}) : Lp.St & Lp.Act}:
   %lj.eq_refl(i) : {Lp.judged.mine(bl, i, l, d, c, b, f, x, ev, now, fu) == Lp.judged(_, Lp.Judging{}, i, l, d, c, b, f, x, ev, bl, now, fu) : Lp.St & Lp.Act}
   {==}
 
-# The verdict (L3)
-# ----------------
-
-# loop_settled_turn_is_judged, once the turn is the loop's own
 def lj.settled_judged(c: Lp.Cond, o: Lp.Out, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(S.has_cond(c), {(S.act(Lp.settled.mine(False{}, o, i, l, d, c, b, f, x, now, fu)), S.phase(S.state(Lp.settled.mine(False{}, o, i, l, d, c, b, f, x, now, fu)))) == (Lp.Judge{i}, Lp.Judging{}) : Lp.Act & Lp.Phase}):
   match c o:
     case Lp.NoCond{} _:
@@ -109,7 +84,6 @@ def lj.settled_judged(c: Lp.Cond, o: Lp.Out, -i: Nat, -l: Maybe<&2, Nat>, -d: Ma
     case Lp.Stated{u, t} Lp.Errored{}:
       {==}
 
-# loop_confirmed_ends for a ruling of a stated condition
 def lj.confirmed_said(u: Bool, met: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(S.shows_stop(Lp.Stated{u, t}, Lp.Ruled{met}), {Lp.judged.mine(False{}, i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, now, fu) == (Lp.St{Lp.Ended{Lp.Satisfied{}}, i, l, d, Lp.Stated{u, t}, b, f, Lp.Check{i, Lp.Ruled{met}}}, Lp.Report{Lp.Satisfied{}}) : Lp.St & Lp.Act}):
   match u met:
     case True{} True{}:
@@ -121,8 +95,6 @@ def lj.confirmed_said(u: Bool, met: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat
     case False{} False{}:
       {==}
 
-# a nonzero exit of a `--while` condition, neither 126 nor 127 (bb, the
-# test of those two, False), ends the loop satisfied
 def lj.confirmed_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(Bool.not(bb), {Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Confirmed{}), i, l, d, Lp.While{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu) == (Lp.St{Lp.Ended{Lp.Satisfied{}}, i, l, d, Lp.While{cmd}, b, f, Lp.Check{i, Lp.Exited{1n+k}}}, Lp.Report{Lp.Satisfied{}}) : Lp.St & Lp.Act}):
   match bb:
     case True{}:
@@ -130,7 +102,6 @@ def lj.confirmed_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>,
     case False{}:
       {==}
 
-# loop_confirmed_ends, once the check is the loop's own
 def lj.confirmed(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(S.shows_stop(c, ev), {Lp.judged.mine(False{}, i, l, d, c, b, f, x, ev, now, fu) == (Lp.St{Lp.Ended{Lp.Satisfied{}}, i, l, d, c, b, f, Lp.Check{i, ev}}, Lp.Report{Lp.Satisfied{}}) : Lp.St & Lp.Act}):
   match c ev:
     case Lp.NoCond{} _:
@@ -182,12 +153,9 @@ def lj.confirmed(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe
     case Lp.Stated{u, t} Lp.Ruled{met}:
       lj.confirmed_said(u, met, t, i, l, d, b, f, x, now, fu)
 
-# the four premises of loop_broken_check_ends, as one
 def lj.broken_if(-c: Lp.Cond, -ev: Lp.Evid, hc: {S.has_cond(c) == True{} : Bool}, hd: {S.decides(ev) == True{} : Bool}, hs: {S.shows_stop(c, ev) == False{} : Bool}, hg: {S.shows_go(c, ev) == False{} : Bool}) -> {Bool.and(S.has_cond(c), Bool.and(S.decides(ev), Bool.and(Bool.not(S.shows_stop(c, ev)), Bool.not(S.shows_go(c, ev))))) == True{} : Bool}:
   lj.and2(S.has_cond(c), Bool.and(S.decides(ev), Bool.and(Bool.not(S.shows_stop(c, ev)), Bool.not(S.shows_go(c, ev)))), hc, lj.and2(S.decides(ev), Bool.and(Bool.not(S.shows_stop(c, ev)), Bool.not(S.shows_go(c, ev))), hd, lj.and2(Bool.not(S.shows_stop(c, ev)), Bool.not(S.shows_go(c, ev)), lj.not_t(S.shows_stop(c, ev), hs), lj.not_t(S.shows_go(c, ev), hg))))
 
-# a nonzero exit of a condition is a broken check exactly when it is 126
-# or 127 (bb, the test of those two, True)
 def lj.broken_u(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(Bool.not(Bool.not(bb)), {(S.act(Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Refuted{}), i, l, d, Lp.Until{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu)), S.phase(S.state(Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Refuted{}), i, l, d, Lp.Until{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu)))) == (Lp.Report{Lp.CheckBroke{}}, Lp.Ended{Lp.CheckBroke{}}) : Lp.Act & Lp.Phase}):
   match bb:
     case True{}:
@@ -202,8 +170,6 @@ def lj.broken_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d
     case False{}:
       Unit{}
 
-# loop_broken_check_ends for a ruling of a stated condition: a ruling
-# shows the stop condition or its absence, never neither
 def lj.broken_said(u: Bool, met: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(Bool.and(S.has_cond(Lp.Stated{u, t}), Bool.and(S.decides(Lp.Ruled{met}), Bool.and(Bool.not(S.shows_stop(Lp.Stated{u, t}, Lp.Ruled{met})), Bool.not(S.shows_go(Lp.Stated{u, t}, Lp.Ruled{met}))))), {(S.act(Lp.judged.mine(False{}, i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, now, fu)), S.phase(S.state(Lp.judged.mine(False{}, i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, now, fu)))) == (Lp.Report{Lp.CheckBroke{}}, Lp.Ended{Lp.CheckBroke{}}) : Lp.Act & Lp.Phase}):
   match u met:
     case True{} True{}:
@@ -215,7 +181,6 @@ def lj.broken_said(u: Bool, met: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat>, 
     case False{} False{}:
       Unit{}
 
-# loop_broken_check_ends, once the check is the loop's own
 def lj.broken(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(Bool.and(S.has_cond(c), Bool.and(S.decides(ev), Bool.and(Bool.not(S.shows_stop(c, ev)), Bool.not(S.shows_go(c, ev))))), {(S.act(Lp.judged.mine(False{}, i, l, d, c, b, f, x, ev, now, fu)), S.phase(S.state(Lp.judged.mine(False{}, i, l, d, c, b, f, x, ev, now, fu)))) == (Lp.Report{Lp.CheckBroke{}}, Lp.Ended{Lp.CheckBroke{}}) : Lp.Act & Lp.Phase}):
   match c ev:
     case Lp.NoCond{} _:
@@ -267,7 +232,6 @@ def lj.broken(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2
     case Lp.Stated{u, t} Lp.Ruled{met}:
       lj.broken_said(u, met, t, i, l, d, b, f, x, now, fu)
 
-# loop_cancelled_check_waits, once the check is the loop's own
 def lj.cancelled(c: Lp.Cond, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(S.has_cond(c), {Lp.judged.mine(False{}, i, l, d, c, b, f, x, Lp.Cancelled{}, now, fu) == (Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Rest{}) : Lp.St & Lp.Act}):
   match c:
     case Lp.NoCond{}:
@@ -279,7 +243,6 @@ def lj.cancelled(c: Lp.Cond, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b
     case Lp.Stated{u, t}:
       {==}
 
-# a bound never ends the loop satisfied
 def lj.halt_unsat(t: Bool, fu: Bool, sp: Bool, la: Bool, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -G: Type) -> lj.If(S.is_satisfied(S.phase(S.state(Lp.advance.on(Lp.halt.fails(t, fu, sp, la), i, l, d, c, b, f, x)))), G):
   match t fu sp la:
     case True{} _ _ _:
@@ -293,7 +256,6 @@ def lj.halt_unsat(t: Bool, fu: Bool, sp: Bool, la: Bool, -i: Nat, -l: Maybe<&2, 
     case False{} True{} False{} False{}:
       Unit{}
 
-# a settled turn never ends the loop satisfied (m: it is the loop's own)
 def lj.settled_sat(m: Bool, bl: Bool, o: Lp.Out, c: Lp.Cond, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_satisfied(S.phase(S.state(Lp.settled(m, Lp.Turn{}, i, l, d, c, b, f, x, o, bl, now, fu)))), {False{} == True{} : Bool}):
   match m bl o c:
     case False{} _ _ _:
@@ -317,8 +279,6 @@ def lj.settled_sat(m: Bool, bl: Bool, o: Lp.Out, c: Lp.Cond, +i: Nat, +l: Maybe<
     case True{} False{} Lp.Errored{} Lp.Stated{u, t}:
       Unit{}
 
-# a nonzero exit of an `--until` condition never ends the loop satisfied:
-# a broken check (bb: 126 or 127) or "not yet"
 def lj.sat_u(bb: Bool, cmd: String, k: Nat, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_satisfied(S.phase(S.state(Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Refuted{}), i, l, d, Lp.Until{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu)))), {False{} == True{} : Bool}):
   match bb:
     case True{}:
@@ -326,8 +286,6 @@ def lj.sat_u(bb: Bool, cmd: String, k: Nat, +i: Nat, +l: Maybe<&2, Nat>, +d: May
     case False{}:
       lj.halt_unsat(Lp.tired(f), fu, Lp.spent(l), Lp.late(d, now), i, l, d, Lp.Until{cmd}, b, f, Lp.Check{i, Lp.Exited{1n+k}}, {False{} == True{} : Bool})
 
-# a nonzero exit of a `--while` condition ends the loop satisfied only
-# when it is neither 126 nor 127 (bb False)
 def lj.sat_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(S.is_satisfied(S.phase(S.state(Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Confirmed{}), i, l, d, Lp.While{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu)))), {Bool.not(bb) == True{} : Bool}):
   match bb:
     case True{}:
@@ -335,8 +293,6 @@ def lj.sat_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: M
     case False{}:
       {==}
 
-# a ruling of a stated condition ends the loop satisfied only if it shows
-# the stop condition
 def lj.judged_sat_said(u: Bool, met: Bool, +t: String, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_satisfied(S.phase(S.state(Lp.judged(True{}, Lp.Judging{}, i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, False{}, now, fu)))), {Bool.and(True{}, Bool.and(Bool.not(False{}), S.shows_stop(Lp.Stated{u, t}, Lp.Ruled{met}))) == True{} : Bool}):
   match u met:
     case True{} True{}:
@@ -348,8 +304,6 @@ def lj.judged_sat_said(u: Bool, met: Bool, +t: String, +i: Nat, +l: Maybe<&2, Na
     case False{} False{}:
       {==}
 
-# a judged check ends the loop satisfied only if it is the loop's own (m),
-# in an idle session, and shows the stop condition
 def lj.judged_sat(m: Bool, bl: Bool, c: Lp.Cond, ev: Lp.Evid, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_satisfied(S.phase(S.state(Lp.judged(m, Lp.Judging{}, i, l, d, c, b, f, x, ev, bl, now, fu)))), {Bool.and(m, Bool.and(Bool.not(bl), S.shows_stop(c, ev))) == True{} : Bool}):
   match m bl c ev:
     case False{} _ _ _:
@@ -405,7 +359,6 @@ def lj.judged_sat(m: Bool, bl: Bool, c: Lp.Cond, ev: Lp.Evid, +i: Nat, +l: Maybe
     case True{} False{} Lp.Stated{u, t} Lp.Ruled{met}:
       lj.judged_sat_said(u, met, t, i, l, d, b, f, x, now, fu)
 
-# loop_satisfied_needs_confirmation, by the event and the phase
 def lj.sat(+e: Lp.Ev, +s: Lp.St) -> lj.If(S.newly_satisfied(s, e), {S.confirms(s, e) == True{} : Bool}):
   match e s:
     case Lp.Enter{lim, c2, None{}, now} Lp.St{Lp.Off{}, i, l, d, c, b, f, x}:
@@ -505,7 +458,6 @@ def lj.sat(+e: Lp.Ev, +s: Lp.St) -> lj.If(S.newly_satisfied(s, e), {S.confirms(s
     case Lp.Restart{} Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}:
       lj.if_not_self(S.end_is_satisfied(w), {False{} == True{} : Bool})
 
-# a settled turn starts no iteration of a loop with a condition
 def lj.settled_auto(m: Bool, bl: Bool, o: Lp.Out, c: Lp.Cond, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_submit(S.act(Lp.settled(m, Lp.Turn{}, i, l, d, c, b, f, x, o, bl, now, fu))), lj.If(S.has_cond(c), {False{} == True{} : Bool})):
   match m bl o c:
     case False{} _ _ _:
@@ -529,8 +481,6 @@ def lj.settled_auto(m: Bool, bl: Bool, o: Lp.Out, c: Lp.Cond, +i: Nat, +l: Maybe
     case True{} False{} Lp.Errored{} Lp.Stated{u, t}:
       Unit{}
 
-# a nonzero exit of an `--until` condition starts an iteration only when
-# it is neither 126 nor 127 (bb False)
 def lj.auto_u(bb: Bool, cmd: String, k: Nat, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_submit(S.act(Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Refuted{}), i, l, d, Lp.Until{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu))), {Bool.not(bb) == True{} : Bool}):
   match bb:
     case True{}:
@@ -538,7 +488,6 @@ def lj.auto_u(bb: Bool, cmd: String, k: Nat, +i: Nat, +l: Maybe<&2, Nat>, +d: Ma
     case False{}:
       lj.if_any(S.is_submit(S.act(Lp.advance(i, l, d, Lp.Until{cmd}, b, f, Lp.Check{i, Lp.Exited{1n+k}}, now, fu))), {True{} == True{} : Bool}, {==})
 
-# a nonzero exit of a `--while` condition never starts an iteration
 def lj.auto_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lj.If(S.is_submit(S.act(Lp.judged.verdict(Lp.judge.nonzero(bb, Lp.Confirmed{}), i, l, d, Lp.While{cmd}, b, f, x, Lp.Exited{1n+k}, now, fu))), {False{} == True{} : Bool}):
   match bb:
     case True{}:
@@ -546,8 +495,6 @@ def lj.auto_w(bb: Bool, -cmd: String, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: 
     case False{}:
       Unit{}
 
-# a ruling of a stated condition starts an iteration only if it shows the
-# stop condition does not hold yet
 def lj.judged_auto_said(u: Bool, met: Bool, +t: String, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_submit(S.act(Lp.judged(True{}, Lp.Judging{}, i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, False{}, now, fu))), lj.If(S.has_cond(Lp.Stated{u, t}), {Bool.and(True{}, Bool.and(Bool.not(False{}), S.shows_go(Lp.Stated{u, t}, Lp.Ruled{met}))) == True{} : Bool})):
   match u met:
     case True{} True{}:
@@ -559,9 +506,6 @@ def lj.judged_auto_said(u: Bool, met: Bool, +t: String, +i: Nat, +l: Maybe<&2, N
     case False{} False{}:
       Unit{}
 
-# a judged check starts an iteration of a loop with a condition only if it
-# is the loop's own (m), in an idle session, and shows the stop condition
-# does not hold yet
 def lj.judged_auto(m: Bool, bl: Bool, c: Lp.Cond, ev: Lp.Evid, +i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, +b: String, +f: Nat, +x: Lp.Last, +now: Nat, +fu: Bool) -> lj.If(S.is_submit(S.act(Lp.judged(m, Lp.Judging{}, i, l, d, c, b, f, x, ev, bl, now, fu))), lj.If(S.has_cond(c), {Bool.and(m, Bool.and(Bool.not(bl), S.shows_go(c, ev))) == True{} : Bool})):
   match m bl c ev:
     case False{} _ _ _:
@@ -694,12 +638,8 @@ def lj.auto_tbl(+e: Lp.Ev, +s: Lp.St) -> lj.If(Bool.and(Bool.not(S.is_enter(e)),
     case Lp.Restart{} Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}:
       Unit{}
 
-# loop_auto_needs_refutation, by the event and the phase
 def lj.auto(+e: Lp.Ev, +s: Lp.St) -> lj.If(Bool.and(S.has_cond(S.cond(s)), Bool.and(Bool.not(S.is_enter(e)), S.is_submit(S.does(s, e)))), {S.refutes(s, e) == True{} : Bool}):
   lj.if_and(S.has_cond(S.cond(s)), Bool.and(Bool.not(S.is_enter(e)), S.is_submit(S.does(s, e))), {S.refutes(s, e) == True{} : Bool}, lj.auto_tbl(e, s))
-
-# The start and the stop (L1)
-# ---------------------------
 
 def lj.enter_first(s: Lp.St, -lim: Lp.Limit, -c: Lp.Cond, -t: String, -now: Nat) -> lj.IfN(S.is_on(S.phase(s)), {(S.does(s, Lp.Enter{lim, c, Some{t}, now}), (S.phase(S.next(s, Lp.Enter{lim, c, Some{t}, now})), (S.body(S.next(s, Lp.Enter{lim, c, Some{t}, now})), S.cond(S.next(s, Lp.Enter{lim, c, Some{t}, now}))))) == (Lp.Submit{1n, t}, (Lp.Turn{}, (t, c))) : Lp.Act & (Lp.Phase & (String & Lp.Cond))}):
   match s:
@@ -776,10 +716,6 @@ def lj.stop_idle(s: Lp.St) -> lj.IfN(S.is_on(S.phase(s)), {Lp.step(s, Lp.Stop{})
     case Lp.St{Lp.Ended{w}, i, l, d, c0, b, f, x}:
       {==}
 
-# What is sent again (L2)
-# -----------------------
-
-# an iteration the bounds allow sends the prompt, numbered one past
 def lj.adv_resends(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last) -> lj.If(S.is_submit(S.act(Lp.advance.on(h, i, l, d, c, b, f, x))), {S.act(Lp.advance.on(h, i, l, d, c, b, f, x)) == Lp.Submit{1n+i, b} : Lp.Act}):
   match h:
     case None{}:
@@ -836,7 +772,6 @@ def lj.judged_resends(m: Bool, bl: Bool, c: Lp.Cond, +ev: Lp.Evid, +i: Nat, +l: 
     case True{} False{} Lp.Stated{u, t}:
       lj.verdict_resends(Lp.said(u, ev), Lp.Stated{u, t}, ev, i, l, d, b, f, x, now, fu)
 
-# loop_resends_body, by the event and the phase
 def lj.resends(+e: Lp.Ev, +s: Lp.St) -> lj.If(Bool.and(Bool.not(S.is_enter(e)), S.is_submit(S.does(s, e))), {S.does(s, e) == Lp.Submit{1n+S.iter(s), S.body(s)} : Lp.Act}):
   match e s:
     case Lp.Enter{lim, c2, pr, now} _:

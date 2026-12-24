@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_recoverable_other
-#
-# PROOF: each stop is no length stop: its test computes false.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

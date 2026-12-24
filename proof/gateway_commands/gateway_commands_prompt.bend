@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_prompt
-#
-# PROOF: the code's words of the text are its words (gab.spelled); with no words, a first word that is not `/` (code: slash), or a name the code's name test refuses (gcb.shaped), the code answers a prompt.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

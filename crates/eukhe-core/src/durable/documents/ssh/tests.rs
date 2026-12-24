@@ -5,8 +5,6 @@ use eukhe_docs::Url;
 
 use super::*;
 
-/// A fake `ssh` under `dir`: it writes its arguments, NUL-separated, to
-/// `dir/args`, and plays the host after `--`.
 fn fake_ssh(dir: &Path) -> PathBuf {
   let script = dir.join("ssh");
   std::fs::create_dir_all(dir.join("home")).unwrap();
@@ -49,7 +47,6 @@ fn hosts() -> Vec<String> {
   HOSTS.iter().map(|host| (*host).to_owned()).collect()
 }
 
-/// Read `url` through `program` with a 5 s budget and `cap`.
 async fn read(program: &Path, url: &str, cap: Option<usize>) -> Result<String, SshError> {
   read_within(program, url, cap, Duration::from_secs(5)).await
 }

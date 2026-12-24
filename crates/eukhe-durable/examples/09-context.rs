@@ -1,6 +1,3 @@
-//! Transcript history and model context.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 09-context
 use std::borrow::Borrow;
 use std::io::Write;
 use std::sync::Arc;
@@ -30,15 +27,6 @@ async fn main() -> Result<(), BoxError> {
   let key = std::env::var("OPENAI_API_KEY").ok();
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
-
-// Entries are immutable. `model` holds the messages an entry contributes to
-// the next model request; `data` is for the app only. context() turns the
-// stored transcript into those request messages:
-//   - an entry with `head` starts a new context; older entries stay stored,
-//   - `edits` replace or omit what an earlier entry contributes,
-//   - aborted, error, and deferred assistant messages are not sent,
-//   - tool results are sent right after their call, in call order,
-//   - a call without a result gets a synthesized error result.
 
 fn user_message(text: &str, timestamp: u64) -> Message {
   Message::User(UserMessage {
@@ -104,7 +92,6 @@ fn show(message: &Message) -> Result<String, BoxError> {
   Ok(match message {
     Message::User(message) => match &message.content {
       UserContent::Text(text) => format!("user: {text}"),
-      // TS `message.content as string` of an array: its `String()`.
       UserContent::Blocks(_) => "user: [object Object]".to_owned(),
     },
     Message::System(message) => match &message.sections {
@@ -147,7 +134,6 @@ fn kinds<E: Borrow<EntryRecord>>(entries: &[E]) -> Result<String, BoxError> {
   Ok(serde_json::to_string(&kinds)?)
 }
 
-/// TS `say(kind, ...model)`: append one entry with these messages.
 fn say(
   transcript: &Conversation,
   kind: &str,
@@ -165,11 +151,7 @@ fn say(
   )
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 #[expect(
   clippy::too_many_lines,
   reason = "the TS example's steps, in order, in one function"
@@ -205,7 +187,6 @@ pub async fn run(
     context,
   )
   .await?;
-  // Stored, never sent.
   say(
     &transcript,
     "message",
@@ -224,7 +205,6 @@ pub async fn run(
     context,
   )
   .await?;
-  // Results finish out of order.
   say(
     &transcript,
     "message",
@@ -308,7 +288,6 @@ pub async fn run(
   writeln!(out, "raw active entries: {}", kinds(&view.entries)?)?;
   writeln!(out, "request messages: {}", show_all(&view.messages)?)?;
 
-  // A fork at the tool call has no results yet; context() fills them in.
   let cut = transcript
     .fork(
       calls.id,
@@ -330,9 +309,6 @@ pub async fn run(
     )?
   )?;
 
-  // A headed summary replaces everything before the entry it points at.
-  // `EntryHead::SelfEntry` ("self") points the head at the summary entry
-  // itself.
   transcript
     .commit(
       move |tx| async move {
@@ -365,8 +341,6 @@ pub async fn run(
     show_all(&view.messages)?
   )?;
 
-  // entries() pages the stored transcript, newest first, including
-  // inherited parent entries. Nothing is ever deleted by heads or edits.
   let history = transcript
     .entries(ConversationEntryQuery::default(), 3, None, context)
     .await?;

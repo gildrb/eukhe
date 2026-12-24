@@ -5,8 +5,6 @@ use super::{AgentCronJobStore, SESSION_SCHEDULED_JOBS_FILENAME};
 use crate::cron::AgentCronJob;
 
 impl AgentCronJobStore {
-  /// Register one session's artifact partition. Idempotent: re-registering
-  /// the same directory is a no-op, so call sites can bind on every read.
   pub fn register_session_artifact(&self, session_id: &str, artifact_dir: &Path) -> bool {
     if self.file_path.is_some() {
       return false;
@@ -23,7 +21,6 @@ impl AgentCronJobStore {
     true
   }
 
-  /// Every registered `(session id, artifact file)` pair.
   pub fn session_artifacts(&self) -> Vec<(String, PathBuf)> {
     let files = self
       .session_artifact_files
@@ -36,11 +33,6 @@ impl AgentCronJobStore {
   }
 }
 
-/// Read one scheduled-jobs artifact file's job rows: an unlocked read-only
-/// scan (the atomic rename means a reader never sees a torn file) shared by
-/// the update-flow roster projection (heartbeat rows are a projection of
-/// these files, never a separate write path) and the supervisor's boot
-/// re-arm. A missing or unparseable file reads as no jobs.
 #[must_use]
 pub fn read_scheduled_jobs_artifact(path: &Path) -> Vec<AgentCronJob> {
   read_jobs_state(path).jobs
@@ -60,7 +52,7 @@ mod tests {
     std::fs::create_dir_all(&artifacts_a).unwrap();
     std::fs::create_dir_all(&artifacts_b).unwrap();
     assert!(store.register_session_artifact("session-1", &artifacts_a));
-    assert!(!store.register_session_artifact("session-1", &artifacts_a)); // idempotent
+    assert!(!store.register_session_artifact("session-1", &artifacts_a));
     assert!(store.register_session_artifact("session-2", &artifacts_b));
     let now = 1_700_000_000_000;
     store.create(&input("job a", "every 10m", now)).unwrap();
@@ -69,7 +61,6 @@ mod tests {
     store.create(&job_b).unwrap();
     let jobs = store.list();
     assert_eq!(jobs.len(), 2);
-    // Each artifact file holds only its session's jobs.
     let state_a = read_jobs_state(&artifacts_a.join(SESSION_SCHEDULED_JOBS_FILENAME));
     assert_eq!(state_a.jobs.len(), 1);
     assert_eq!(state_a.jobs[0].prompt, "job a");
@@ -97,7 +88,6 @@ mod tests {
         now + 1,
       )
       .unwrap();
-    // Both jobs share the session file (the rebind moved both), so both cancel.
     assert_eq!(cancelled.len(), 2);
   }
 }

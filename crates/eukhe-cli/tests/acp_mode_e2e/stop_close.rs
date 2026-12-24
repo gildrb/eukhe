@@ -18,7 +18,6 @@ fn probe_acp_mcp_servers(socket: &std::path::Path, active_session_id: &str) -> V
   )
 }
 
-/// The first live daemon session, polled until the supervisor lists it.
 fn wait_live_session(socket: &std::path::Path) -> Value {
   let deadline = Instant::now() + TIMEOUT;
   loop {
@@ -36,8 +35,6 @@ fn wait_live_session(socket: &std::path::Path) -> Value {
   }
 }
 
-/// A saved, prompted session with one admitted MCP server: the session,
-/// its daemon id, and the client.
 fn spawn_prompted_with_server(name: &str) -> (AcpChild, String, String) {
   let script = json!({ "engine": "faux", "responses": ["first"] });
   let mut client = AcpChild::spawn(&["--mode", "acp"], &script);
@@ -71,7 +68,6 @@ fn spawn_prompted_with_server(name: &str) -> (AcpChild, String, String) {
   (client, session_id, active_session_id)
 }
 
-/// The ids `session/list` answers.
 fn listed_ids(client: &mut AcpChild) -> Vec<String> {
   let list = client.request("session/list", &json!({}));
   let (response, _) = client.wait_response(list, TIMEOUT);
@@ -83,8 +79,6 @@ fn listed_ids(client: &mut AcpChild) -> Vec<String> {
     .collect()
 }
 
-/// Close detaches a prompted saved session: the connection's servers are
-/// released, the session stays saved and listed.
 #[test]
 fn acp_daemon_attached_close_clears_the_connection_mcp_servers() {
   let (mut client, session_id, active_session_id) = spawn_prompted_with_server("close-clear");
@@ -116,9 +110,6 @@ fn acp_daemon_attached_eof_teardown_clears_the_connection_mcp_servers() {
   );
 }
 
-/// A saved session never prompted leaves nothing behind: close stops it
-/// and deletes its storage right after (the stop does not leave it
-/// "currently active" to the delete).
 #[test]
 fn acp_close_removes_a_never_prompted_session() {
   let script = json!({ "engine": "faux", "responses": ["unused"] });
@@ -146,8 +137,6 @@ fn acp_close_removes_a_never_prompted_session() {
   );
 }
 
-/// `session/delete` of the hosted, prompted session stops it and deletes
-/// its storage; a resume of the id is then not found.
 #[test]
 fn acp_delete_removes_the_hosted_session_right_after_its_stop() {
   let script = json!({ "engine": "faux", "responses": ["first"] });
@@ -212,8 +201,6 @@ fn acp_mode_daemon_unreachable_exits_1_without_fallback() {
     stderr.contains("Error: "),
     "the startup failure is an error line: {stderr}"
   );
-  // The supervisor refuses the path and exits before it serves: the
-  // start fails at once with the supervisor's own error.
   assert!(
     stderr.contains("The Eukhe daemon exited before it served")
       && stderr.contains("Daemon socket path exists and is not a socket"),
@@ -294,9 +281,6 @@ fn acp_daemon_attached_close_stop_failure_fences_the_session() {
   drop(client);
 }
 
-/// Close ends the attachment and its stop's input pause: another client's
-/// turn runs on the detached session, and `session/resume` of the same id
-/// on the same connection attaches it again with that turn in it.
 #[test]
 fn acp_daemon_attached_close_frees_the_session_for_other_clients_and_resume() {
   let mut client = AcpChild::spawn(

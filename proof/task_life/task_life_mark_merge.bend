@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW task_life_mark_merge
-#
-# PROOF: case on both marks: both sides compute.
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

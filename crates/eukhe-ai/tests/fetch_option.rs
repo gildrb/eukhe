@@ -24,7 +24,6 @@ fn context() -> TranscriptContext {
   normalize_context(context)
 }
 
-/// TS `createModel(api)`, with `baseUrl` on the fallback server.
 fn create_model(api: &str, fallback: &Fallback) -> Model {
   serde_json::from_value(json!({
       "id": "test-model",
@@ -41,7 +40,6 @@ fn create_model(api: &str, fallback: &Fallback) -> Model {
   .expect("model")
 }
 
-/// The TS `vi.fn` custom fetch: answers 401 `upstream rejected request`.
 struct CustomFetch {
   fetch: FetchFunction,
   calls: Arc<AtomicUsize>,
@@ -70,8 +68,6 @@ impl CustomFetch {
   }
 }
 
-/// The stand-in for the stubbed `globalThis.fetch`: a local server that
-/// counts requests and answers the same 401.
 struct Fallback {
   url: String,
   requests: Arc<AtomicUsize>,
@@ -100,7 +96,6 @@ impl Fallback {
   }
 }
 
-/// Reads one HTTP/1.1 request (headers and body) and answers the 401.
 async fn answer_rejected(mut socket: TcpStream, requests: Arc<AtomicUsize>) {
   let mut buffer = Vec::new();
   let mut chunk = [0_u8; 4096];
@@ -142,12 +137,10 @@ async fn answer_rejected(mut socket: TcpStream, requests: Arc<AtomicUsize>) {
   let _ = socket.shutdown().await;
 }
 
-/// TS `mockFetches()`.
 async fn mock_fetches() -> (CustomFetch, Fallback) {
   (CustomFetch::new(), Fallback::start().await)
 }
 
-/// `{ apiKey, fetch, maxRetries? }`.
 fn options(
   api_key: &str,
   fetch: Option<&FetchFunction>,
@@ -160,7 +153,6 @@ fn options(
   options
 }
 
-/// TS `expectOnlyCustomFetch(custom, fallback)`.
 #[track_caller]
 fn expect_only_custom_fetch(custom: &CustomFetch, fallback: &Fallback) {
   assert!(custom.calls() > 0, "custom fetch was not called");

@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW line_fits
-# Induction on the tries. A fitting reply is not empty, so it has 1 to
-# node bytes; every other end is the best reply (never empty) or the
-# input cut to at least 4 bytes, which keeps its first character.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 import ./base.bend as LA
 import ./cut_is_a_start_within.bend as Cut
 
-# a text that is not empty, cut to at least 4 bytes, keeps its first
-# character: 1 to 4+k bytes
 def pc.cut_fits(c: C.W, t: List<&2, C.W>, k: Nat) -> {Compactor.within(4n+k, Some{C.cut(c <> t, 4n+k)}) == True{} : Bool}:
   match c:
     case C.W1{}:
@@ -22,7 +15,6 @@ def pc.cut_fits(c: C.W, t: List<&2, C.W>, k: Nat) -> {Compactor.within(4n+k, Som
     case C.W4{}:
       Cut.ccs.le(t, k)
 
-# the best reply so far is never empty
 def pc.NE(m: Maybe<&2, List<&2, C.W>>) -> Type:
   match m:
     case None{}:

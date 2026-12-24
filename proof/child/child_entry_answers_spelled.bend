@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW child_entry_answers_spelled
-#
-# PROOF: the spelled request reads back stage by stage to its last stage
-# (LA.lo.run), which with nothing left answers the code's reply encoder on
-# the model's decision, the spec's spelling of it (LA.lo.answer, LA.sp.*).
-
 import Base
 import ../../bend/ffi_child.bend as FCh
 import ../../laws/child/entry.bend as Child

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_fit_full_keeps
-#
-# PROOF: the code's budget test is R8's (LFit.rpf.fits); within it or with no conversation, no trim.
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk

@@ -1,18 +1,9 @@
-# eukhe: the proof of LAW path_real_up_cancels_name
-#
-# PROOF: both paths walk p first, to one state (LAReal.prw.real_split),
-# whose directory is at (p resolves there: LAReal.prw.real_end); no link
-# sits at n/at (LAReal.prw.find_none), so from there n enters n/at and `..`
-# goes back to at, with no link met (ucn.back).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./base/real.bend as LAReal
 
-# from a state at at, a name n with no link at n/at, then `..`, then r
-# walks as r
 def ucn.back(t: Nat & Pp.Res, +n: Nat, +r: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, -l: Bool, e: {LAReal.prw.cont(t, Nil{}, ls) == Pp.Res{at, l} : Pp.Res}, fn: {Pp.link.find(ls, n <> at) == None{} : Maybe<&2, Pp.Link>}) -> {LAReal.prw.cont(t, Tl.Name{n} <> Tl.Up{} <> r, ls) == LAReal.prw.cont(t, r, ls) : Pp.Res}:
   match t:
     case (f, q):

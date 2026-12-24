@@ -10,8 +10,6 @@ use crate::api::system_one_shared::test_fetch::{json_response, mock_fetch, recor
 use crate::providers::all::get_builtin_image_model;
 use crate::types::{ImagesOptions, ProviderRequestOptions};
 
-/// The `openrouter-images` implementation `Models::generate_images`
-/// dispatches to.
 async fn generate_images(
   model: &ImageModel,
   context: &ImagesContext,
@@ -150,7 +148,6 @@ async fn generate_images_resolves_the_final_assistant_images_result() {
     .output
     .iter()
     .any(|item| matches!(item, UserContentBlock::Image(_))));
-  // Image-only models must not request text output.
   assert_eq!(
     recorded(&requests)[0].json()["modalities"],
     json!(["image"])

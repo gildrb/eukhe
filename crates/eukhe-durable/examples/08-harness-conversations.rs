@@ -1,6 +1,3 @@
-//! Conversation handles, typed entries, created conversations, and forks.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 08-harness-conversations
 use std::io::Write;
 use std::sync::Arc;
 
@@ -26,19 +23,16 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// The `data` of a `message` entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MessageData {
   from: String,
 }
 
-/// An entry token types an entry kind's `data`.
 static MESSAGE: Entry<MessageData> = match define_entry("message") {
   Ok(token) => token,
   Err(_) => panic!("`message` is a non-empty kind"),
 };
 
-/// The lowercase name TS prints for a thinking level.
 fn level_name(level: ModelThinkingLevel) -> Result<String, BoxError> {
   match serde_json::to_value(level)? {
     serde_json::Value::String(name) => Ok(name),
@@ -46,11 +40,7 @@ fn level_name(level: ModelThinkingLevel) -> Result<String, BoxError> {
   }
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -77,9 +67,6 @@ pub async fn run(
     )
     .await?;
 
-  // Conversation handles are stateless; compare them by id. They bind
-  // commits to their conversation. An entry token types an entry kind's
-  // `data`.
   let root_id = root.id();
   let hello = root
     .commit(
@@ -111,9 +98,6 @@ pub async fn run(
     hello.data().from
   )?;
 
-  // create_conversation() and fork() apply `agent` and run `init` in the
-  // creating commit. A fork starts with the agent the parent had at the fork
-  // entry.
   let helper = harness
     .create_conversation(
       ConversationCreateOptions {

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW context_is_prefix
-
 import Base
 import ../../bend/optchat/ctx.bend as OCtx
 import ../../bend/optchat/info.bend as OInfo
@@ -7,9 +5,6 @@ import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/state.bend as OState
 import ../../spec/memory/optchat.bend as S
 import ../../laws/optchat.bend as Optchat
-
-# A compaction's view
-# -------------------
 
 def pf.ctx_pre.keep(k: Bool, +h: ONode.Node, -rec: List<&2, ONode.Node>, -rest: List<&2, ONode.Node>, ih: S.Prefix(rec, rest)) -> S.Prefix(OCtx.ctx.keep(k, h, rec), h <> rest):
   match k:

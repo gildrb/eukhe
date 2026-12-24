@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW kernel_terms_exact
-# Each predicate by induction on its list, one case per action.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

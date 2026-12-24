@@ -10,38 +10,17 @@ use crate::backpressure::RouteAdmission;
 use crate::registry::ResidentWorker;
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS, WORKER_NOT_CONNECTED};
 
-/// How many settled teardown waits one open re-checks before it answers
-/// the typed `worker is {state}` error (a holder that never dies must
-/// not ping-pong the open).
 const SETTLED_WAIT_ROUNDS: usize = 2;
 
-/// How long an open waits for a stopping worker's teardown before it
-/// answers the `worker is stopping` error (the dying process still holds
-/// the session lease; a launch inside the window reproduces the bare
-/// lease rejection this seam exists to remove).
 const STOP_SETTLE_WAIT: Duration = Duration::from_secs(10);
-/// The stop-settle poll cadence.
 const STOP_SETTLE_POLL: Duration = Duration::from_millis(50);
-/// How long a concurrent open waits for the per-file single-flight
-/// before it answers the `worker is starting` shape (a sibling's whole
-/// launch — spawn, connect, create replay — holds the lock; the wait
-/// must cover it without parking a wedged client forever).
 const OPENING_LOCK_WAIT: Duration = Duration::from_mins(2);
 
-/// What reusing one resident answered: the live binding's summary, or a
-/// holder whose teardown frees the file (the caller settles it and
-/// re-checks the file's residents before launching).
 enum ReuseAnswer {
   Summary(Value),
   HolderGone,
 }
 
-/// The held per-file single-flight. Dropping it releases the mutex (the
-/// next opener unblocks) and then retires the map entry when no other
-/// opener is waiting on the file: without the retirement a history-heavy
-/// daemon leaks one entry per session file ever opened. The count check
-/// runs under the map lock, so a new opener either joined this entry
-/// before the removal or starts a fresh one after it.
 pub(crate) struct OpeningGuard<'a> {
   supervisor: &'a Supervisor,
   key: String,
@@ -55,35 +34,19 @@ impl Drop for OpeningGuard<'_> {
   }
 }
 
-/// The residents registered for one session file, by reuse class.
 #[derive(Default)]
 struct ReuseCandidates {
-  /// Connected, create completed, and not stopping: reused now.
   ready: Option<Arc<ResidentWorker>>,
-  /// Neither stopping nor retired: a replacement may still be coming
-  /// (crash backoff, create replay), so an open waits it out.
   waitable: Option<Arc<ResidentWorker>>,
-  /// Stopping or retired: the launch must wait out its teardown.
   stopping: Option<Arc<ResidentWorker>>,
 }
 
-/// The single-flight key for one session storage (the lease's comparison
-/// rule: the canonical path, or the canonical parent joined with the name
-/// while the storage directory does not exist yet — a legacy file's
-/// first open creates it mid-launch, and every opener must compute the
-/// same key before and after).
 fn canonical_opening_key(path: &Path) -> String {
   crate::lease::canonical_session_path(path)
     .to_string_lossy()
     .to_string()
 }
 
-/// Whether one resident's process is provably gone, identity-aware (the
-/// lease's stale-owner rule): a recycled pid is a DIFFERENT process, so
-/// the original holder is gone and its file is free — a pid-only check
-/// would wait the whole settle budget on an unrelated process. A pid the
-/// platform cannot answer for counts as alive: launching under an
-/// unverifiable-but-alive holder would surface the lease rejection again.
 async fn resident_process_alive(resident: &Arc<ResidentWorker>) -> bool {
   let (pid, start_id) = {
     let descriptor = resident.descriptor.lock().await;
@@ -101,14 +64,6 @@ async fn resident_process_alive(resident: &Arc<ResidentWorker>) -> bool {
   }
 }
 
-/// The create's target session storage, resolved once for the whole open:
-/// the single-flight key and the reuse lookup share one resolution. A
-/// legacy `<id>.jsonl` path names the `<id>/` storage it imports into —
-/// the session file its worker registers — so a reopen of the legacy path
-/// finds the worker serving the imported session. `Ok(None)` for every
-/// create that does not address an existing session (a no-session
-/// create, a `continueRecent` create — the TS session manager resolves
-/// those worker-side — or a path the worker will create).
 fn create_target_file(command: &DaemonCommand) -> Result<Option<PathBuf>> {
   let DaemonCommand::Create {
     session_path,
@@ -132,12 +87,6 @@ fn create_target_file(command: &DaemonCommand) -> Result<Option<PathBuf>> {
 }
 
 impl Supervisor {
-  /// The per-file open single-flight (TS `openingWorkers`'s join): one
-  /// create at a time per session file. A concurrent open waits here,
-  /// then its reuse classification finds the first open's freshly
-  /// registered worker and attaches — instead of both reaching the
-  /// launch and one losing the runtime session lease. `Ok(None)` for
-  /// creates that address no existing file (nothing to coordinate).
   pub(crate) async fn opening_guard(
     &self,
     command: &DaemonCommand,
@@ -166,13 +115,6 @@ impl Supervisor {
     }))
   }
 
-  /// Retire a released guard's map entry when no other opener is
-  /// waiting on the file: the Arc's strong count is the coordination
-  /// truth (the map itself plus every in-flight waiter each hold one).
-  /// Without this the map grows one entry per session file ever opened
-  /// — a history-heavy daemon would leak. A file with a live waiter
-  /// keeps its entry; the last release removes it, and the next open
-  /// starts a fresh one.
   fn retire_opening_entry(&self, key: &str) {
     let mut map = self
       .opening_files
@@ -185,17 +127,6 @@ impl Supervisor {
     }
   }
 
-  /// TS `createOrReuseWorker`'s reuse half: when a resident already
-  /// serves the create's session file, answer the LIVE binding (the
-  /// resident's root summary — the exact create response shape the
-  /// client's attach consumes) instead of launching a second worker
-  /// over the same file (a launch the runtime session lease would
-  /// reject). `Ok(None)` keeps the launch path (a fresh file, no live
-  /// resident, or a holder whose teardown freed the file).
-  ///
-  /// The caller holds the per-file opening lock across this seam and
-  /// the launch, so the classification a concurrent open runs is
-  /// serialized behind the first one's launch — never racing it.
   pub(crate) async fn reuse_live_worker_for_create(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -207,7 +138,6 @@ impl Supervisor {
     else {
       return Ok(None);
     };
-    // The budget the create names (its config's `budget`).
     let budget = config
       .as_ref()
       .and_then(|config| config.get("budget"))
@@ -301,12 +231,6 @@ impl Supervisor {
     }
   }
 
-  /// The summary a reused worker answers the create with: the live
-  /// binding's root state. The route is replacement-aware, so an open
-  /// landing mid-replay attaches once the replacement's create replay
-  /// completed. A worker that goes away with no successor answers
-  /// [`ReuseAnswer::HolderGone`] (its teardown settles at the caller);
-  /// the never-ready worker answers the TS `worker is {state}` shape.
   async fn reuse_summary_or_holder(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -346,13 +270,6 @@ impl Supervisor {
     }
   }
 
-  /// Wait until a holder that will not serve the create again is
-  /// confirmed gone: only the process death frees the session file (the
-  /// registry row leaves first — `stop_worker` drops it while the child
-  /// is still exiting, and a launch inside that window resurfaces the
-  /// lease rejection this seam exists to remove). Past the settle
-  /// budget the open answers the TS `Session "{path}" worker is
-  /// {state}` shape — never the lease rejection.
   async fn await_holder_gone(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -373,8 +290,6 @@ impl Supervisor {
     }
   }
 
-  /// TS `effectiveWorkerState` for a reuse answer (the peer-tickets
-  /// definition stays the one source).
   async fn effective_reuse_state(&self, resident: &Arc<ResidentWorker>) -> &'static str {
     let connected = resident.cmd_tx.lock().await.is_some();
     let lifecycle = resident.descriptor.lock().await.lifecycle;
@@ -382,11 +297,6 @@ impl Supervisor {
   }
 }
 
-/// TS `assertWorkerCreateOwner`: only an explicit client-owned create is
-/// exclusive. A client-owned open of a worker another client owns keeps
-/// the TS `SessionAlreadyActiveError` rejection — naming the LIVE
-/// binding's active id, never the stale lease id the bug surfaced. Every
-/// other create reuses the live worker (multi-client attach).
 async fn client_owned_conflict(
   resident: &Arc<ResidentWorker>,
   lifecycle: Option<DaemonSessionLifecycle>,
@@ -444,9 +354,6 @@ mod tests {
     )
   }
 
-  /// TS `assertWorkerCreateOwner`: a client-owned create over a worker
-  /// another client owns rejects with the LIVE binding's active id —
-  /// never a stale lease id.
   #[tokio::test]
   async fn a_client_owned_create_names_the_live_binding_on_owner_conflicts() {
     let resident = resident_with(Some("daemon-tui:1"), "live-id");
@@ -464,8 +371,6 @@ mod tests {
     );
   }
 
-  /// The plain open a pane sends (no `lifecycle`) is never exclusive:
-  /// the live worker answers it whatever client created it.
   #[tokio::test]
   async fn a_plain_create_never_conflicts_on_ownership() {
     let resident = resident_with(Some("daemon-tui:1"), "live-id");
@@ -476,8 +381,6 @@ mod tests {
     );
   }
 
-  /// The owning client's own re-open (TS: a client-owned create whose
-  /// owner matches) reuses the worker.
   #[tokio::test]
   async fn the_owning_clients_reopen_reuses() {
     let resident = resident_with(Some("daemon-tui:1"), "live-id");
@@ -491,8 +394,6 @@ mod tests {
     .is_none());
   }
 
-  /// A worker with no owner stamp (an adopted worker) is reusable by a
-  /// client-owned create too.
   #[tokio::test]
   async fn an_unowned_worker_is_reusable() {
     let resident = resident_with(None, "live-id");
@@ -506,8 +407,6 @@ mod tests {
     .is_none());
   }
 
-  /// An adopted worker (pid 0) is never "process alive": its file is
-  /// free for a launch even while its registration lingers.
   #[tokio::test]
   async fn an_unlaunched_registration_counts_as_dead() {
     let resident = resident_with(None, "live-id");
@@ -541,8 +440,6 @@ mod tests {
     )
   }
 
-  /// The spawn path's captured pair (pid + the holder's own start id,
-  /// `getProcessStartId(childPid)`) keeps a live holder alive.
   #[tokio::test]
   async fn the_spawned_identity_keeps_a_live_holder_alive() {
     let pid = std::process::id();
@@ -551,9 +448,6 @@ mod tests {
     assert!(resident_process_alive(&resident).await);
   }
 
-  /// A recycled pid is a DIFFERENT process: the descriptor still
-  /// answers with the original holder's start id, so the resident
-  /// counts as dead instead of waiting out the settle budget.
   #[tokio::test]
   async fn a_recycled_pid_counts_as_dead() {
     let pid = std::process::id();
@@ -561,8 +455,6 @@ mod tests {
     assert!(!resident_process_alive(&resident).await);
   }
 
-  /// A pid the platform cannot answer for (no stored identity) counts
-  /// as alive: a possibly-live worker is never orphaned.
   #[tokio::test]
   async fn an_unverifiable_identity_counts_as_alive() {
     let pid = std::process::id();

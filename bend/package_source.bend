@@ -1,19 +1,6 @@
-# package_source: the package sources of `eukhe package` (Rust: eukhe-bend
-# rules/package_source.rs; asked by eukhe-core packages/source.rs): what a
-# source string is (an `npm:` spec, a git URL, a local path), the parts a
-# git or npm source names, why such a part is refused, and the texts.
-#
-# Trim: Rust `str::trim` (whitespace = `char::is_whitespace`, gateway_answer's
-# `space`). Checks: an argument is non-empty, does not start with `-`, holds
-# no control char (U+0000-U+001F, U+007F-U+009F) and no backslash; a
-# relative path is an argument whose `/`-separated segments are all
-# non-empty, not `.` or `..`, and do not start with an ASCII letter then `:`.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./gateway_answer.bend as Ga
 
-# The part of a source a refusal names
 type Part is Data:
   PHost{}
   PPath{}
@@ -22,7 +9,6 @@ type Part is Data:
   PSpec{}
   PName{}
 
-# Why a part is refused
 type Defect is Data:
   DEmpty{}
   DEmptySeg{}
@@ -33,60 +19,43 @@ type Defect is Data:
   DDash{}
   DSlash{}
 
-# A refused part and why
 type Flaw is Data:
   Flaw{part: Part, defect: Defect}
 
-# An `npm:` source: the spec, its package name, whether it pins a version
 type NpmSrc is Data:
   NpmSrc{spec: String, name: String, pinned: Bool}
 
-# A git source: the clone URL, the host, the repository path, the ref,
-# whether a ref pins it
 type GitSrc is Data:
   GitSrc{repo: String, host: String, path: String, gref: Maybe<&2, String>, pinned: Bool}
 
-# A source's kind
 type Src is Data:
   SrcNpm{npm: NpmSrc}
   SrcGit{git: GitSrc}
   SrcLocal{path: String}
 
-# A source string's answer
 type Parsed is Data:
   Parsed{src: Src}
   Refused{flaw: Flaw}
 
-# A source string read as a git URL
 type GitAns is Data:
   NoGit{}
   IsGit{git: GitSrc}
   BadGit{flaw: Flaw}
 
-# An npm spec: the name, the pinned version
 type NpmSpec is Data:
   NpmSpec{name: String, version: Maybe<&2, String>}
 
-# Text before a separator, and the text after it
 type Cut is Data:
   Cut{head: String, tail: String}
 
-# A protocol URL: the scheme (before the first `://`), the authority (up to
-# the next `/`), the path after that `/`
 type Url is Data:
   Url{scheme: String, auth: String, path: String}
 
-# A URL and the ref split off it
 type Refd is Data:
   Refd{repo: String, gref: Maybe<&2, String>}
 
-# A hosted shortcut source: the domain, the user, the project, the
-# committish
 type Hosted is Data:
   Hosted{domain: String, user: String, project: String, committish: Maybe<&2, String>}
-
-# Text
-# ----
 
 def is_some(m: Maybe<&2, String>) -> Bool:
   match m:
@@ -95,7 +64,6 @@ def is_some(m: Maybe<&2, String>) -> Bool:
     case Some{x}:
       True{}
 
-# s holds the char x
 def has(s: String, +x: Char) -> Bool:
   match s:
     case SNil{}:
@@ -110,7 +78,6 @@ def lspace.at(b: Bool, c: Char, t: String, r: String) -> String:
     case False{}:
       SCon{c, t}
 
-# s without its leading whitespace
 def lspace(s: String) -> String:
   match s:
     case SNil{}:
@@ -118,7 +85,6 @@ def lspace(s: String) -> String:
     case SCon{+c, +t}:
       lspace.at(Ga.space(c), c, t, lspace(t))
 
-# s without whitespace at both ends (Rust `str::trim`)
 def trim(s: String) -> String:
   String.reverse(lspace(String.reverse(lspace(s))))
 
@@ -129,7 +95,6 @@ def lslash.at(b: Bool, c: Char, t: String, r: String) -> String:
     case False{}:
       SCon{c, t}
 
-# s without its leading `/`s
 def lslash(s: String) -> String:
   match s:
     case SNil{}:
@@ -144,7 +109,6 @@ def nogit.at(b: Bool, r: String, k: String) -> String:
     case False{}:
       r
 
-# a reversed text without its leading `tig.`s, at most n of them
 def nogit(n: Nat, +r: String) -> String:
   match n:
     case 0n:
@@ -152,7 +116,6 @@ def nogit(n: Nat, +r: String) -> String:
     case 1n+p:
       nogit.at(String.starts_with(r, "tig."), r, nogit(p, String.drop(r, 4n)))
 
-# s without its trailing `.git`s
 def unsuffix(+s: String) -> String:
   String.reverse(nogit(String.length(s), String.reverse(s)))
 
@@ -169,7 +132,6 @@ def cut.at(b: Bool, c: Char, t: String, r: Maybe<&2, Cut>) -> Maybe<&2, Cut>:
             case Cut{h, u}:
               Some{Cut{SCon{c, h}, u}}
 
-# s split at its first `sep` (none without one)
 def cut(s: String, +sep: Char) -> Maybe<&2, Cut>:
   match s:
     case SNil{}:
@@ -184,7 +146,6 @@ def before.at(b: Bool, c: Char, r: String) -> String:
     case False{}:
       SCon{c, r}
 
-# s up to its first `sep` (all of s without one)
 def before(s: String, +sep: Char) -> String:
   match s:
     case SNil{}:
@@ -205,7 +166,6 @@ def proto.at(b: Bool, c: Char, t: String, r: Maybe<&2, Cut>) -> Maybe<&2, Cut>:
             case Cut{h, u}:
               Some{Cut{SCon{c, h}, u}}
 
-# s split at its first `://` (none without one)
 def proto(s: String) -> Maybe<&2, Cut>:
   match s:
     case SNil{}:
@@ -231,22 +191,15 @@ def url.of(m: Maybe<&2, Cut>) -> Maybe<&2, Url>:
         case Cut{sc, rest}:
           url.at(sc, cut(rest, '/'))
 
-# s as a protocol URL: a `://`, then a `/` after it (none without both)
 def url(s: String) -> Maybe<&2, Url>:
   url.of(proto(s))
 
-# the host of an authority: after its last `@`, up to its first `:`
 def host_of(a: String) -> String:
   before(String.reverse(before(String.reverse(a), '@')), ':')
 
-# s starts with `https://`, `http://`, `ssh://` or `git://`, ASCII letters
-# in either case
 def proto_url(s: String) -> Bool:
   +l = String.to_lower(s)
   Bool.or(String.starts_with(l, "https://"), Bool.or(String.starts_with(l, "http://"), Bool.or(String.starts_with(l, "ssh://"), String.starts_with(l, "git://"))))
-
-# Checks
-# ------
 
 def control(c: Char) -> Bool:
   match c:
@@ -275,7 +228,6 @@ def arg.at(dash: Bool, ctl: Bool, bs: Bool) -> Maybe<&2, Defect>:
             case False{}:
               None{}
 
-# why a value git or npm could misread is refused (none: it is safe)
 def arg(s: String) -> Maybe<&2, Defect>:
   match s:
     case SNil{}:
@@ -294,7 +246,6 @@ def seg.at(dot: Bool, drive: Bool) -> Maybe<&2, Defect>:
         case False{}:
           None{}
 
-# why a path segment is refused (none: a plain name)
 def seg(s: String) -> Maybe<&2, Defect>:
   match s:
     case SNil{}:
@@ -309,7 +260,6 @@ def first.at(m: Maybe<&2, Defect>, r: Maybe<&2, Defect>) -> Maybe<&2, Defect>:
     case Some{d}:
       Some{d}
 
-# the first segment's defect
 def segs(xs: List<&2, String>) -> Maybe<&2, Defect>:
   match xs:
     case Nil{}:
@@ -317,12 +267,8 @@ def segs(xs: List<&2, String>) -> Maybe<&2, Defect>:
     case h <> t:
       first.at(seg(h), segs(t))
 
-# why a relative path is refused: as an argument, then segment by segment
 def rel(+s: String) -> Maybe<&2, Defect>:
   first.at(arg(s), segs(String.split(s, '/')))
-
-# Git URLs
-# --------
 
 def refcut.ok(e: Bool, a: String, b: String) -> Maybe<&2, Cut>:
   match e:
@@ -340,7 +286,6 @@ def refcut.at(m: Maybe<&2, Cut>) -> Maybe<&2, Cut>:
         case Cut{+a, +b}:
           refcut.ok(Bool.or(String.is_empty(a), String.is_empty(b)), a, b)
 
-# s split at its first `@` into a path and a ref, both non-empty
 def refcut(s: String) -> Maybe<&2, Cut>:
   refcut.at(cut(s, '@'))
 
@@ -405,8 +350,6 @@ def sref.at(b: Bool, +u: String) -> Refd:
     case False{}:
       sref.url(url(u), u)
 
-# a URL split into the clone URL and its ref: `git@host:path@ref`, a
-# protocol URL's path `@ref`, `host/path@ref`
 def sref(+u: String) -> Refd:
   sref.at(String.starts_with(u, "git@"), u)
 
@@ -429,7 +372,6 @@ def short.at(a: Bool, b: Bool, c: Bool, d: Bool, +u: String) -> Maybe<&2, Cut>:
                 case False{}:
                   None{}
 
-# a hosted shortcut's domain and the text after the shortcut
 def short(+u: String) -> Maybe<&2, Cut>:
   short.at(String.starts_with(u, "github:"), String.starts_with(u, "gitlab:"), String.starts_with(u, "bitbucket:"), String.starts_with(u, "gist:"), u)
 
@@ -467,7 +409,6 @@ def hosted.at(m: Maybe<&2, Cut>, c: String) -> Maybe<&2, Hosted>:
         case Cut{u, k}:
           hosted.short(short(u), Some{k})
 
-# a hosted shortcut candidate `<shortcut>user/project[#committish]`
 def hosted(+c: String) -> Maybe<&2, Hosted>:
   hosted.at(cut(c, '#'), c)
 
@@ -483,7 +424,6 @@ def keep.of(h: Hosted, +r: Bool) -> Maybe<&2, Hosted>:
     case Hosted{d, u, +p, k}:
       keep.at(Bool.and(r, has(p, '@')), Hosted{d, u, p, k})
 
-# a candidate, dropped when a ref was split off and its project holds `@`
 def keep(m: Maybe<&2, Hosted>, +r: Bool) -> Maybe<&2, Hosted>:
   match m:
     case None{}:
@@ -505,7 +445,6 @@ def cand.at(repo: String, m: Maybe<&2, String>) -> Maybe<&2, Hosted>:
     case Some{r}:
       keep(hosted(String.concat([repo, "#", r])), True{})
 
-# the first candidate: the clone URL `#` the split ref (none without a ref)
 def cand(rd: Refd) -> Maybe<&2, Hosted>:
   match rd:
     case Refd{repo, m}:
@@ -525,7 +464,6 @@ def https.at(b: Bool, r: String) -> String:
     case False{}:
       String.append("https://", r)
 
-# the clone URL: `https://` before one without a scheme or `git@`
 def https(+r: String) -> String:
   https.at(Bool.or(String.starts_with(r, "http://"), Bool.or(String.starts_with(r, "https://"), Bool.or(String.starts_with(r, "ssh://"), Bool.or(String.starts_with(r, "git://"), String.starts_with(r, "git@"))))), r)
 
@@ -534,7 +472,6 @@ def from_hosted.at(h: Hosted, repo: String, +r: Maybe<&2, String>) -> GitSrc:
     case Hosted{d, u, p, +k}:
       GitSrc{https(repo), d, String.concat([u, "/", p]), or_ref(k, r), Bool.or(is_some(k), is_some(r))}
 
-# a hosted candidate's git source
 def from_hosted(h: Hosted, rd: Refd) -> GitSrc:
   match rd:
     case Refd{repo, r}:
@@ -547,8 +484,6 @@ def shape.at(bad: Bool, h: String, q: String, clone: String, +r: Maybe<&2, Strin
     case False{}:
       Some{GitSrc{clone, h, q, r, is_some(r)}}
 
-# a generic source: the path without trailing `.git`s, then leading `/`s;
-# none for an empty host or path, or a path of one segment
 def shape(+h: String, p: String, clone: String, r: Maybe<&2, String>) -> Maybe<&2, GitSrc>:
   +q = lslash(unsuffix(p))
   shape.at(Bool.or(String.is_empty(h), Bool.or(String.is_empty(q), Bool.not(has(q, '/')))), h, q, clone, r)
@@ -598,8 +533,6 @@ def generic.at(scp: Bool, pu: Bool, +repo: String, r: Maybe<&2, String>) -> Mayb
         case False{}:
           generic.short(cut(repo, '/'), repo, r)
 
-# a generic git source: `git@host:path`, a protocol URL, or `host/path`
-# whose host holds a `.` or is `localhost`
 def generic(rd: Refd) -> Maybe<&2, GitSrc>:
   match rd:
     case Refd{+repo, r}:
@@ -617,8 +550,6 @@ def ref_some(rd: Refd) -> Bool:
     case Refd{repo, m}:
       is_some(m)
 
-# a git URL's source: a hosted candidate (the split one, then the URL),
-# else the generic forms
 def found(u: String, +rd: Refd) -> Maybe<&2, GitSrc>:
   found.at(pick(cand(rd), keep(hosted(u), ref_some(rd))), rd)
 
@@ -666,8 +597,6 @@ def flaw.or(m: Maybe<&2, Flaw>, r: Maybe<&2, Flaw>) -> Maybe<&2, Flaw>:
     case Some{f}:
       Some{f}
 
-# the first refused part: the host, the path, the ref, the clone URL, then
-# a clone URL whose authority starts with `-`
 def flaws(g: GitSrc) -> Maybe<&2, Flaw>:
   match g:
     case GitSrc{+repo, +h, p, r, n}:
@@ -701,16 +630,10 @@ def git.at(b: Bool, +t: String) -> GitAns:
     case False{}:
       git.gate(proto_url(t), t)
 
-# a source read as a git URL (Rust `parse_git_url`)
 def git(s: String) -> GitAns:
   +t = trim(s)
   git.at(String.starts_with(t, "git:"), t)
 
-# Sources
-# -------
-
-# a value that is no `npm:`/`git:`/`github:`/`http:`/`https:`/`ssh:`
-# source once trimmed (Rust `is_local_path`)
 def local(s: String) -> Bool:
   +t = trim(s)
   Bool.not(Bool.or(String.starts_with(t, "npm:"), Bool.or(String.starts_with(t, "git:"), Bool.or(String.starts_with(t, "github:"), Bool.or(String.starts_with(t, "http:"), Bool.or(String.starts_with(t, "https:"), String.starts_with(t, "ssh:")))))))
@@ -731,8 +654,6 @@ def npm_spec.at(m: Maybe<&2, Cut>, c: Char, t: String) -> NpmSpec:
         case Cut{h, +v}:
           npm_spec.ok(String.is_empty(v), c, h, v, t)
 
-# an npm spec's name and pinned version: split at the first `@` after the
-# first char, when the version is not empty (Rust `parse_npm_spec`)
 def npm_spec(s: String) -> NpmSpec:
   match s:
     case SNil{}:
@@ -759,7 +680,6 @@ def npm.at(m: Maybe<&2, Defect>, +spec: String) -> Parsed:
     case Some{d}:
       Refused{Flaw{PSpec{}, d}}
 
-# an `npm:` source: the spec (trimmed) and its package name checked
 def npm(+spec: String) -> Parsed:
   npm.at(arg(spec), spec)
 
@@ -786,14 +706,9 @@ def source.at(b: Bool, +s: String) -> Parsed:
     case False{}:
       source.local(local(s), s)
 
-# a package source string's answer (Rust `parse_source`)
 def source(+s: String) -> Parsed:
   source.at(String.starts_with(s, "npm:"), s)
 
-# Texts
-# -----
-
-# a part's name (Rust `SourcePart` Display)
 def part_text(p: Part) -> String:
   match p:
     case PHost{}:
@@ -809,7 +724,6 @@ def part_text(p: Part) -> String:
     case PName{}:
       "npm package name"
 
-# a defect's words (Rust `SourceDefect` Display)
 def defect_text(d: Defect) -> String:
   match d:
     case DEmpty{}:
@@ -829,7 +743,6 @@ def defect_text(d: Defect) -> String:
     case DSlash{}:
       "contains '/'"
 
-# a refused source's text (Rust `SourceParseError` Display)
 def error_text(s: String, f: Flaw) -> String:
   match f:
     case Flaw{p, d}:

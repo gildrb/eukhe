@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW task_life_cascade_keeps_others
-#
-# PROOF: by induction on the reached tasks: the row at i is not a live
-# foreground task (the premise), so whatever the owner's intent the
-# cascade keeps its mark (tlc.row_keep, case on the row's flags); past
-# the last row both sides are None.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

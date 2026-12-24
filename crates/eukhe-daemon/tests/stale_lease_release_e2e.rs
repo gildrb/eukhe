@@ -16,10 +16,6 @@ mod process;
 use daemon::{daemon_command, supervisor_command};
 use process::Daemon;
 
-/// A supervisor with a LONG supervisor-lost window: an orphaned worker
-/// must survive every other exit path so only the code under test can be
-/// what stopped it (the harness default 15s window would let a worker
-/// self-exit against a dead socket on its own).
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir).env(
@@ -31,8 +27,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Liveness that ignores zombies (a re-parented child nobody reaps keeps its
-/// /proc entry until the status is collected).
 fn process_alive(pid: u32) -> bool {
   let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
     return false;
@@ -44,8 +38,6 @@ fn process_alive(pid: u32) -> bool {
   !state.starts_with('Z') && !state.starts_with('X')
 }
 
-/// SIGKILL by pid (the tree's e2e pattern: the target is a worker process
-/// the test does not own as a `std` child).
 fn kill_hard(pid: u32) {
   let status = std::process::Command::new("kill")
     .arg("-9")
@@ -80,7 +72,6 @@ fn child_pids_of(ppid: u32) -> Vec<u32> {
   pids
 }
 
-/// The daemon's rotating log for one socket (the incident's evidence file).
 fn daemon_log(socket: &Path, agent_dir: &Path) -> PathBuf {
   eukhe_daemon::paths::daemon_log_path(socket, agent_dir)
 }
@@ -89,7 +80,6 @@ fn log_contains(socket: &Path, agent_dir: &Path, needle: &str) -> bool {
   std::fs::read_to_string(daemon_log(socket, agent_dir)).is_ok_and(|log| log.contains(needle))
 }
 
-/// Wait until the daemon log names `needle`, or panic past `budget`.
 #[track_caller]
 fn await_log_line(socket: &Path, agent_dir: &Path, needle: &str, budget: Duration) {
   let deadline = Instant::now() + budget;
@@ -102,9 +92,6 @@ fn await_log_line(socket: &Path, agent_dir: &Path, needle: &str, budget: Duratio
   }
 }
 
-/// Wait `budget` for the log to STOP gaining `needle` (the give-up storm
-/// window: a fixed sleep makes the test observe the failure cascade
-/// without depending on its exact pacing).
 fn log_settles_without(socket: &Path, agent_dir: &Path, needle: &str, budget: Duration) {
   std::thread::sleep(budget);
   assert!(
@@ -196,8 +183,6 @@ fn write_script(dir: &Path, name: &str, responses: &[&str]) -> PathBuf {
   script_path
 }
 
-/// One scripted session: create + attach, returning the active session id
-/// (the worker id), its durable file, and the live worker pid.
 fn create_session(
   client: &mut Client,
   dir: &Path,
@@ -244,14 +229,10 @@ fn create_session(
   (session_id, worker_pid)
 }
 
-/// The worker descriptor path for one session on one socket.
 fn descriptor_path(agent_dir: &Path, socket: &Path, session_id: &str) -> PathBuf {
   eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket).join(format!("{session_id}.json"))
 }
 
-/// One session's durable file path, from its worker descriptor (the create
-/// response's `id` is the ACTIVE session id; the file on disk is named by
-/// the durable session UUID).
 fn session_file_of(agent_dir: &Path, socket: &Path, session_id: &str) -> PathBuf {
   let descriptor =
     std::fs::read_to_string(descriptor_path(agent_dir, socket, session_id)).expect("descriptor");
@@ -264,8 +245,6 @@ fn session_file_of(agent_dir: &Path, socket: &Path, session_id: &str) -> PathBuf
   )
 }
 
-/// The worker's own socket path from its descriptor (every relaunched
-/// epoch of one id binds the same path).
 fn worker_socket_of(agent_dir: &Path, socket: &Path, session_id: &str) -> PathBuf {
   let descriptor =
     std::fs::read_to_string(descriptor_path(agent_dir, socket, session_id)).expect("descriptor");
@@ -278,16 +257,10 @@ fn worker_socket_of(agent_dir: &Path, socket: &Path, session_id: &str) -> PathBu
   )
 }
 
-/// Whether the worker's socket is serving: a relaunched worker counts as
-/// up only once its endpoint accepts connections. A kill fired mid-boot
-/// would burn the daemon's whole 30s connect budget per cycle (the probe
-/// waits out a socket that never comes up), so the crash loop paces its
-/// kills on this probe instead.
 fn worker_serving(socket_path: &Path) -> bool {
   eukhe_types::platform::transport::connect_std(socket_path).is_ok()
 }
 
-/// The operator's open: a create that targets an existing session file.
 fn open_session_command(
   id: &str,
   session_file: &Path,
@@ -309,11 +282,6 @@ fn open_session_command(
   )
 }
 
-/// The incident's precondition, end to end: a supervisor dies (kill -9)
-/// leaving its worker alive with a fresh `busy` journal record (the
-/// create's - only a hard kill skips the settle), then the worker dies the
-/// same way. The next boot finds a dead worker with interrupted-work
-/// evidence: the boot-revival path's exact entry.
 fn crash_daemon_and_worker(daemon: &mut Daemon, worker_pid: u32) {
   daemon.child.kill().expect("kill -9 supervisor");
   let _ = daemon.child.wait();
@@ -325,15 +293,6 @@ fn crash_daemon_and_worker(daemon: &mut Daemon, worker_pid: u32) {
   }
 }
 
-/// The zombie-holder incident, end to end: a daemon dies with its worker
-/// mid-flight, a new daemon boots on the SAME socket and revives the dead
-/// worker - and the revived worker must stay supervised through the
-/// process the revival spawned. The buggy monitor watched the descriptor's
-/// dead pre-restart pid instead: the first poll read as a phantom exit,
-/// the failure loop spawned duplicates until the cap gave up on the id,
-/// and the healthy revived worker was left orphaned - alive, holding the
-/// session's runtime lease, forgotten by the registry, refusing every
-/// create for the file with the "already active in <id>" hold refusal.
 #[test]
 fn the_revived_worker_stays_supervised_and_the_session_reopens() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -351,8 +310,6 @@ fn the_revived_worker_stays_supervised_and_the_session_reopens() {
 
   crash_daemon_and_worker(&mut daemon, worker_pid);
 
-  // The new daemon on the SAME socket: its adoption revives the dead
-  // worker (journal-proven interrupted work, fresh).
   let _daemon2 = spawn_supervisor(&socket, &agent_dir);
   await_log_line(
     &socket,
@@ -391,9 +348,6 @@ fn the_revived_worker_stays_supervised_and_the_session_reopens() {
   );
 }
 
-/// The exhausted-failure state releases the session hold: a worker that
-/// genuinely crash-loops to the give-up cap leaves the session re-openable
-/// through the very next client create - no refusal, no manual pid kill.
 #[test]
 fn a_worker_that_fails_to_death_releases_the_session_hold() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -492,10 +446,6 @@ fn spawn_fake_worker(
     .expect("spawn the leftover worker role")
 }
 
-/// The give-up belt: when the supervisor abandons a worker id, no live
-/// process of this daemon may keep carrying that id - a leftover holding
-/// the abandoned identity is reaped identity-gated at the give-up, so the
-/// id (and the session hold its processes took) actually releases.
 #[test]
 fn the_give_up_sweep_reaps_a_live_leftover_of_the_abandoned_id() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -520,8 +470,6 @@ fn the_give_up_sweep_reaps_a_live_leftover_of_the_abandoned_id() {
     );
     std::thread::sleep(Duration::from_millis(20));
   }
-  // Set apart from the supervisor's own children: the leftover is not
-  // the live session worker.
   assert!(
     !child_pids_of(supervisor_pid).contains(&fake_pid),
     "the leftover must not be a child the supervisor watches"

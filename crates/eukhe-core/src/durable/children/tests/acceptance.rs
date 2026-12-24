@@ -165,7 +165,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   let host = FakeHost::new();
   let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
 
-  // A check of no known shape fails the spawn, naming the kwarg.
   let refused = spawn_turn(
     &opened,
     &setup,
@@ -193,8 +192,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   );
   assert_eq!(host.spawn_keys().len(), 0);
 
-  // The parent spawns a child with one command check and no intent
-  // check; the host gets them for the child's create config.
   let spawned = spawn_turn(
     &opened,
     &setup,
@@ -236,8 +233,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
     ["child fixer: unverified (0/1 checks confirmed on its final state); it has not ended yet"]
   );
 
-  // The child's session: the create config's checks are set before its
-  // first run, with the parent as their owner.
   let config: AcceptanceSeed =
     serde_json::from_value(serde_json::to_value(&spawn.acceptance).unwrap()).unwrap();
   let child_faux = faux_provider(RegisterFauxProviderOptions::default());
@@ -315,7 +310,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
     (vec![check.clone()], 1, 1)
   );
 
-  // The child's worker tries to drop its checks, works, and claims done.
   child_faux.set_responses(vec![
     call_tool("drop_checks"),
     call_tool("work"),
@@ -350,7 +344,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
     (1, 1, AcceptanceLabel::ChecksPassedUnconfined)
   );
   assert_eq!(lock(&checks.commands).clone(), ["pytest -q"]);
-  // The child's harness reads the verdict from its acceptance.
   let verdict = RlmChildVerdict::of(&judged).expect("the child has checks");
   assert_eq!(
     verdict,
@@ -363,7 +356,6 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   );
   child.close(cx()).await.unwrap();
 
-  // The child settles with that verdict: the parent reads it.
   lock(&host.state)
     .verdicts
     .insert(row.session_id.clone(), verdict);

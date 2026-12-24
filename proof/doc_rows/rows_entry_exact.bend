@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rows_entry_exact
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr
@@ -11,13 +9,9 @@ import ../../laws/base.bend as LawsBase
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../base/ffi_doc_lines/exact.bend as Fdx
 
-# the law's claim on s: s spells a request whose numbers fit
 def fre_Ex(s: String) -> Type:
   &r: DocRows.rows.Req -> ({s == DocRows.rows.spell_req(r) : String} & {DocRows.rows.ReqFits(r) == True{} : Bool})
 
-# ==== Maybe<Nat> ====
-
-# what a Maybe<Nat> decoder's answer says about its input s
 def fre_pmn(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+m, r}:
@@ -25,7 +19,6 @@ def fre_pmn(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# tag 1, then a spelled Nat that fits
 def fre_mnat_some(-s: String, -s2: String, en: {s == Wr.put_nat(1n, s2) : String}, d: Wr.Dec<Nat>,
   pn: Fdx.fdx_pn(s2, d)) -> fre_pmn(s, Fdr.get_mnat.some(d)):
   match d:
@@ -36,7 +29,6 @@ def fre_mnat_some(-s: String, -s2: String, en: {s == Wr.put_nat(1n, s2) : String
     case Wr.Bad{}:
       Unit{}
 
-# the Maybe tag is 0 or 1 (then a Nat)
 def fre_mnat_tag(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_pmn(s, Fdr.get_mnat.tag(d)):
   match d:
     case Wr.Got{t, +r}:
@@ -52,13 +44,9 @@ def fre_mnat_tag(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_pmn(s,
     case Wr.Bad{}:
       Unit{}
 
-# every Maybe<Nat> the decoder reads is spelled and fits
 def fre_mnat(+s: String) -> fre_pmn(s, Fdr.get_mnat(s)):
   fre_mnat_tag(s, Wr.get_nat(s), Fdx.fdx_nat(s))
 
-# ==== a range ====
-
-# what a range decoder's answer says about its input s
 def fre_pr(s: String, d: Wr.Dec<Dr.Range>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -68,7 +56,6 @@ def fre_pr(s: String, d: Wr.Dec<Dr.Range>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a spelled start, then a spelled end
 def fre_range_end(-s: String, -st: Nat, -s2: String, en: {s == Wr.put_nat(st, s2) : String},
   fn: {LawsBase.wire_fits(st) == True{} : Bool}, d: Wr.Dec<Maybe<&2, Nat>>, pm: fre_pmn(s2, d))
   -> fre_pr(s, Fdr.get_range.end(st, d)):
@@ -81,7 +68,6 @@ def fre_range_end(-s: String, -st: Nat, -s2: String, en: {s == Wr.put_nat(st, s2
     case Wr.Bad{}:
       Unit{}
 
-# a spelled start that fits, then the end
 def fre_range_start(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_pr(s, Fdr.get_range.start(d)):
   match d:
     case Wr.Got{+st, +r}:
@@ -90,13 +76,9 @@ def fre_range_start(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_pr(
     case Wr.Bad{}:
       Unit{}
 
-# every range the decoder reads is spelled and fits
 def fre_range(+s: String) -> fre_pr(s, Fdr.get_range(s)):
   fre_range_start(s, Wr.get_nat(s), Fdx.fdx_nat(s))
 
-# ==== a list of ranges ====
-
-# the spellings of the ranges xs, then rest
 def fre_ranges_items(xs: List<&2, Dr.Range>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -104,7 +86,6 @@ def fre_ranges_items(xs: List<&2, Dr.Range>, rest: String) -> String:
     case Con{x, t}:
       DocRows.rows.spell_range(x, fre_ranges_items(t, rest))
 
-# the list encoder's loop: the count and the items
 def fre_ranges_go(xs: List<&2, Dr.Range>, -rest: String) -> {Wr.put_list.go(~Dr.Range, ~DocRows.rows.spell_range, xs, rest) == (List.length(&2, Dr.Range, xs), fre_ranges_items(xs, rest)) : Nat & String}:
   match xs:
     case Nil{}:
@@ -113,12 +94,10 @@ def fre_ranges_go(xs: List<&2, Dr.Range>, -rest: String) -> {Wr.put_list.go(~Dr.
       %Equal.sym(Nat & String, Wr.put_list.go(~Dr.Range, ~DocRows.rows.spell_range, t, rest), (List.length(&2, Dr.Range, t), fre_ranges_items(t, rest)), fre_ranges_go(t, rest)) : {Wr.put_list.step(~Dr.Range, ~DocRows.rows.spell_range, x, _) == (1n+List.length(&2, Dr.Range, t), DocRows.rows.spell_range(x, fre_ranges_items(t, rest))) : Nat & String}
       {==}
 
-# a list of ranges is its count, then its items
 def fre_ranges_put(+xs: List<&2, Dr.Range>, -rest: String) -> {Wr.put_list(~Dr.Range, ~DocRows.rows.spell_range, xs, rest) == Wr.put_nat(List.length(&2, Dr.Range, xs), fre_ranges_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Dr.Range, ~DocRows.rows.spell_range, xs, rest), (List.length(&2, Dr.Range, xs), fre_ranges_items(xs, rest)), fre_ranges_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Dr.Range, xs), fre_ranges_items(xs, rest)) : String}
   {==}
 
-# what the item loop's answer says about its input s (m + 1 items)
 def fre_pll(s: String, m: Nat, d: Wr.Dec<List<&2, Dr.Range>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -126,7 +105,6 @@ def fre_pll(s: String, m: Nat, d: Wr.Dec<List<&2, Dr.Range>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# one more spelled range before the rest of the loop
 def fre_ranges_step(-s: String, x: Dr.Range, -s3: String, -k: Nat, d: Wr.Dec<List<&2, Dr.Range>>,
   ih: fre_pll(s3, k, d), px: fre_pr(s, Wr.Got{x, s3})) -> fre_pll(s, 1n+k, Wr.get_list.cons(Dr.Range, x, d)):
   match x:
@@ -142,7 +120,6 @@ def fre_ranges_step(-s: String, x: Dr.Range, -s3: String, -k: Nat, d: Wr.Dec<Lis
         case Wr.Bad{}:
           Unit{}
 
-# the item loop accepts only spelled ranges that fit
 def fre_ranges_loop(m: Nat, cur: Wr.Dec<Dr.Range>, +s: String, pc: fre_pr(s, cur)) ->
   fre_pll(s, m, Wr.get_list.go(~Dr.Range, ~Fdr.get_range, m, cur)):
   match m cur:
@@ -159,7 +136,6 @@ def fre_ranges_loop(m: Nat, cur: Wr.Dec<Dr.Range>, +s: String, pc: fre_pr(s, cur
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list-of-ranges decoder's answer says about its input s
 def fre_pls(s: String, d: Wr.Dec<List<&2, Dr.Range>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -167,7 +143,6 @@ def fre_pls(s: String, d: Wr.Dec<List<&2, Dr.Range>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the count spelled before the items is the list's length
 def fre_ranges_eq(-s: String, -s2: String, -m: Nat, +xs: List<&2, Dr.Range>, -r: String,
   en: {s == Wr.put_nat(1n+m, s2) : String}, e1: {s2 == fre_ranges_items(xs, r) : String},
   e2: {List.length(&2, Dr.Range, xs) == 1n+m : Nat}) -> {s == Wr.put_list(~Dr.Range, ~DocRows.rows.spell_range, xs, r) : String}:
@@ -176,7 +151,6 @@ def fre_ranges_eq(-s: String, -s2: String, -m: Nat, +xs: List<&2, Dr.Range>, -r:
   %e1 : {s == Wr.put_nat(1n+m, _) : String}
   en
 
-# m + 1 spelled ranges after their count: a spelled list that fits
 def fre_ranges_conv(-s: String, -s2: String, -m: Nat, en: {s == Wr.put_nat(1n+m, s2) : String},
   fn: {LawsBase.wire_fits(1n+m) == True{} : Bool}, d: Wr.Dec<List<&2, Dr.Range>>, pl: fre_pll(s2, m, d)) -> fre_pls(s, d):
   match d:
@@ -189,7 +163,6 @@ def fre_ranges_conv(-s: String, -s2: String, -m: Nat, en: {s == Wr.put_nat(1n+m,
     case Wr.Bad{}:
       Unit{}
 
-# the count 0 is the empty list; else the item loop runs
 def fre_ranges_nat(+s: String, n: Nat, +s2: String, en: {s == Wr.put_nat(n, s2) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool}) -> fre_pls(s, Wr.get_list.start(~Dr.Range, ~Fdr.get_range, Wr.Got{n, s2})):
   match n:
@@ -199,7 +172,6 @@ def fre_ranges_nat(+s: String, n: Nat, +s2: String, en: {s == Wr.put_nat(n, s2) 
       fre_ranges_conv(s, s2, m, en, fn, Wr.get_list.go(~Dr.Range, ~Fdr.get_range, m, Fdr.get_range(s2)),
         fre_ranges_loop(m, Fdr.get_range(s2), s2, fre_range(s2)))
 
-# a list starts with a spelled count that fits
 def fre_ranges_top(+s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_pls(s, Wr.get_list.start(~Dr.Range, ~Fdr.get_range, d)):
   match d:
     case Wr.Got{+n, +s2}:
@@ -208,13 +180,9 @@ def fre_ranges_top(+s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_pls(
     case Wr.Bad{}:
       Unit{}
 
-# every list of ranges the decoder reads is spelled and fits
 def fre_ranges(+s: String) -> fre_pls(s, Wr.get_list(~Dr.Range, ~Fdr.get_range, s)):
   fre_ranges_top(s, Wr.get_nat(s), Fdx.fdx_nat(s))
 
-# ==== a selector ====
-
-# what a selector decoder's answer says about its input s
 def fre_ps(s: String, d: Wr.Dec<Dr.Sel>) -> Type:
   match d:
     case Wr.Got{+sel, r}:
@@ -222,7 +190,6 @@ def fre_ps(s: String, d: Wr.Dec<Dr.Sel>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# tag 2, spelled ranges, then a spelled raw flag
 def fre_sel_raw(-s: String, -s2: String, +xs: List<&2, Dr.Range>, -s3: String, en: {s == Wr.put_nat(2n, s2) : String},
   el: {s2 == Wr.put_list(~Dr.Range, ~DocRows.rows.spell_range, xs, s3) : String},
   fl: {Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Range, xs)), DocRows.rows.RangesFit(xs)) == True{} : Bool},
@@ -236,7 +203,6 @@ def fre_sel_raw(-s: String, -s2: String, +xs: List<&2, Dr.Range>, -s3: String, e
     case Wr.Bad{}:
       Unit{}
 
-# tag 2, then spelled ranges that fit, then the raw flag
 def fre_sel_ranges(-s: String, -s2: String, en: {s == Wr.put_nat(2n, s2) : String},
   d: Wr.Dec<List<&2, Dr.Range>>, pl: fre_pls(s2, d)) -> fre_ps(s, Fdr.get_sel.ranges(d)):
   match d:
@@ -246,7 +212,6 @@ def fre_sel_ranges(-s: String, -s2: String, en: {s == Wr.put_nat(2n, s2) : Strin
     case Wr.Bad{}:
       Unit{}
 
-# the selector tag is 0, 1 or 2 (then ranges and a flag)
 def fre_sel_tag(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_ps(s, Fdr.get_sel.tag(d)):
   match d:
     case Wr.Got{t, +r}:
@@ -265,13 +230,9 @@ def fre_sel_tag(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d)) -> fre_ps(s, F
     case Wr.Bad{}:
       Unit{}
 
-# every selector the decoder reads is spelled and fits
 def fre_sel(+s: String) -> fre_ps(s, Fdr.get_sel(s)):
   fre_sel_tag(s, Wr.get_nat(s), Fdx.fdx_nat(s))
 
-# ==== a gate request ====
-
-# four flags with nothing left over
 def fre_gate_done(+s6: String, -s: String, +raw: Bool, +u8: Bool, +u16: Bool, +nul: Bool,
   e: {s == Wr.put_nat(0n, Wr.put_bool(raw, Wr.put_bool(u8, Wr.put_bool(u16, Wr.put_bool(nul, s6))))) : String},
   h: {LawsBase.wire_opens_err(Fdr.gate.done(raw, u8, u16, nul, Wr.end(s6))) == False{} : Bool}) -> fre_Ex(s):
@@ -281,7 +242,6 @@ def fre_gate_done(+s6: String, -s: String, +raw: Bool, +u8: Bool, +u16: Bool, +n
     case SCon{ch, t}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the fourth flag (nul)
 def fre_gate_nul(-s: String, +raw: Bool, +u8: Bool, +u16: Bool, -s5: String,
   e: {s == Wr.put_nat(0n, Wr.put_bool(raw, Wr.put_bool(u8, Wr.put_bool(u16, s5)))) : String},
   d: Wr.Dec<Bool>, pb: PWireBoolExact.wr_pb(s5, d),
@@ -294,7 +254,6 @@ def fre_gate_nul(-s: String, +raw: Bool, +u8: Bool, +u16: Bool, -s5: String,
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the third flag (utf16)
 def fre_gate_u16(-s: String, +raw: Bool, +u8: Bool, -s4: String,
   e: {s == Wr.put_nat(0n, Wr.put_bool(raw, Wr.put_bool(u8, s4))) : String},
   d: Wr.Dec<Bool>, pb: PWireBoolExact.wr_pb(s4, d),
@@ -308,7 +267,6 @@ def fre_gate_u16(-s: String, +raw: Bool, +u8: Bool, -s4: String,
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the second flag (utf8)
 def fre_gate_u8(-s: String, +raw: Bool, -s3: String, e: {s == Wr.put_nat(0n, Wr.put_bool(raw, s3)) : String},
   d: Wr.Dec<Bool>, pb: PWireBoolExact.wr_pb(s3, d),
   h: {LawsBase.wire_opens_err(Fdr.gate.u8(raw, d)) == False{} : Bool}) -> fre_Ex(s):
@@ -321,7 +279,6 @@ def fre_gate_u8(-s: String, +raw: Bool, -s3: String, e: {s == Wr.put_nat(0n, Wr.
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# tag 0, then four spelled flags
 def fre_gate_raw(-s: String, -s2: String, en: {s == Wr.put_nat(0n, s2) : String},
   d: Wr.Dec<Bool>, pb: PWireBoolExact.wr_pb(s2, d),
   h: {LawsBase.wire_opens_err(Fdr.gate.raw(d)) == False{} : Bool}) -> fre_Ex(s):
@@ -334,9 +291,6 @@ def fre_gate_raw(-s: String, -s2: String, en: {s == Wr.put_nat(0n, s2) : String}
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# ==== a view request ====
-
-# selector, flags and projection with nothing left over
 def fre_view_done(+s6: String, -s: String, +sel: Dr.Sel, +u8: Bool, +over: Bool, +p: Dl.Proj,
   e: {s == Wr.put_nat(1n, DocRows.rows.spell_sel(sel, Wr.put_bool(u8, Wr.put_bool(over, LawsBase.proj_spell(p, s6))))) : String},
   fs: {DocRows.rows.SelFits(sel) == True{} : Bool}, fp: {LawsBase.proj_fits(p) == True{} : Bool},
@@ -347,7 +301,6 @@ def fre_view_done(+s6: String, -s: String, +sel: Dr.Sel, +u8: Bool, +over: Bool,
     case SCon{ch, t}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the projection
 def fre_view_proj(-s: String, +sel: Dr.Sel, +u8: Bool, +over: Bool, -s5: String,
   e: {s == Wr.put_nat(1n, DocRows.rows.spell_sel(sel, Wr.put_bool(u8, Wr.put_bool(over, s5)))) : String},
   fs: {DocRows.rows.SelFits(sel) == True{} : Bool}, d: Wr.Dec<Dl.Proj>, pp: Fdx.fdx_pp(s5, d),
@@ -362,7 +315,6 @@ def fre_view_proj(-s: String, +sel: Dr.Sel, +u8: Bool, +over: Bool, -s5: String,
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the over flag
 def fre_view_over(-s: String, +sel: Dr.Sel, +u8: Bool, -s4: String,
   e: {s == Wr.put_nat(1n, DocRows.rows.spell_sel(sel, Wr.put_bool(u8, s4))) : String},
   fs: {DocRows.rows.SelFits(sel) == True{} : Bool}, d: Wr.Dec<Bool>, pb: PWireBoolExact.wr_pb(s4, d),
@@ -376,7 +328,6 @@ def fre_view_over(-s: String, +sel: Dr.Sel, +u8: Bool, -s4: String,
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the utf8 flag
 def fre_view_u8(-s: String, +sel: Dr.Sel, -s3: String,
   e: {s == Wr.put_nat(1n, DocRows.rows.spell_sel(sel, s3)) : String},
   fs: {DocRows.rows.SelFits(sel) == True{} : Bool}, d: Wr.Dec<Bool>, pb: PWireBoolExact.wr_pb(s3, d),
@@ -390,7 +341,6 @@ def fre_view_u8(-s: String, +sel: Dr.Sel, -s3: String,
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# tag 1, then a spelled selector that fits
 def fre_view_sel(-s: String, -s2: String, en: {s == Wr.put_nat(1n, s2) : String},
   d: Wr.Dec<Dr.Sel>, ps: fre_ps(s2, d),
   h: {LawsBase.wire_opens_err(Fdr.view.sel(d)) == False{} : Bool}) -> fre_Ex(s):
@@ -404,9 +354,6 @@ def fre_view_sel(-s: String, -s2: String, en: {s == Wr.put_nat(1n, s2) : String}
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# ==== the entry ====
-
-# the request tag is 0 (gate) or 1 (view), else an error
 def fre_entry(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d),
   h: {LawsBase.wire_opens_err(Fdr.run(d)) == False{} : Bool}) -> fre_Ex(s):
   match d:
@@ -423,6 +370,5 @@ def fre_entry(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d),
     case Wr.Bad{}:
       Fdx.fdx_absurd(fre_Ex(s), h)
 
-# the law: follow the entry's decoders on s
 def DocRows.rows_entry_exact(s, h):
   fre_entry(s, Wr.get_nat(s), Fdx.fdx_nat(s), h)

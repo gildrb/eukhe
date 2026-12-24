@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW best_is_best
-# An invariant of every state a history reaches from the empty one
-# (ah.Inv): without a configuration there are no runs and no pending run;
-# with one, the segment's kept metrics are in order, each better than
-# every earlier one (AO.ah.ord, in the direction of the configuration),
-# and no row is of a later segment (AO.ah.below). Every step keeps it: rows
-# that keep nothing keep the order, a keep beats every kept metric, a flag
-# only drops kept metrics, an init with a new segment leaves no row kept
-# in it, one on the same segment keeps the direction. In order, the last
-# kept metric is the segment's best (AB.ah.best).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
@@ -20,9 +9,6 @@ import ../../laws/autoresearch/history.bend as AutoresearchHistory
 import ./base/history.bend as AH
 import ./best_is_best/order.bend as AO
 import ./best_is_best/best.bend as AB
-
-# The invariant
-# -------------
 
 def ah.nilp(rs: List<&2, ArS.Row>) -> Bool:
   match rs:
@@ -50,12 +36,8 @@ def ah.Inv(s: ArS.St) -> Type:
     case ArS.St{cfg, +seg, mode, +runs, pend}:
       ah.I(cfg, seg, runs, pend)
 
-# the invariant after a step's answer r on state s
 def ah.IA(+s: ArS.St, r: ArS.Res) -> Type:
   ah.Inv(ArM.ar_after(r, s))
-
-# Without a configuration
-# -----------------------
 
 def ah.ib_none_init(er: Maybe<&2, String>, harness: Bool, -c: ArS.Cfg, -fresh: Bool, -seg: Nat, -mode: ArS.Mode) -> ah.IA(ArS.St{None{}, seg, mode, Nil{}, None{}}, ArP.init.check(er, None{}, c, fresh, harness, seg, Nil{}, None{})):
   match er:
@@ -91,9 +73,6 @@ def ah.ib_none(e: ArS.Ev, +seg: Nat, +mode: ArS.Mode) -> ah.IA(ArS.St{None{}, se
       ah.ib_none_flag(ArL.some(reason), n, seg, mode)
     case ArS.SetMode{m}:
       {==}
-
-# With a configuration
-# --------------------
 
 def ah.ib_same(ok: Bool, +c: ArS.Cfg, +c2: ArS.Cfg, +seg: Nat, -mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>, +ho: {AO.ah.ord(ArS.Cfg.dir(c), runs, seg) == True{} : Bool}, +hb: {AO.ah.below(runs, seg) == True{} : Bool}, eq: {ArP.same(c, c2) == ok : Bool}) -> ah.IA(ArS.St{Some{c}, seg, mode, runs, pend}, ArP.init.keep(ok, c2, ArS.Cfg.metric(c), seg, runs, pend)):
   match ok:
@@ -164,12 +143,10 @@ def ah.ib_fin0(pend: Maybe<&2, ArS.Pend>, -neg: Bool, -code: Nat, -timeout: Bool
             case None{}:
               (ho, hb)
 
-# a logged row that keeps nothing keeps the invariant
 def ah.ib_done(+c: ArS.Cfg, +seg: Nat, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +st: ArS.Status, +desc: String, h: {ArS.kept.st(Some{st}) == False{} : Bool}, +ho: {AO.ah.ord(ArS.Cfg.dir(c), runs, seg) == True{} : Bool}, +hb: {AO.ah.below(runs, seg) == True{} : Bool}) -> {AO.ah.ord(ArS.Cfg.dir(c), ArS.snoc(runs, [ArS.row(ArS.primary(Some{c}), seg, p, Some{st}, desc)]), seg) == True{} : Bool} & {AO.ah.below(ArS.snoc(runs, [ArS.row(ArS.primary(Some{c}), seg, p, Some{st}, desc)]), seg) == True{} : Bool}:
   +r = ArS.row(ArS.primary(Some{c}), seg, p, Some{st}, desc)
   (AO.ah.ord_snoc_nk(ArS.Cfg.dir(c), runs, [r], seg, ho, AO.ah.nk_row(ArS.primary(Some{c}), seg, p, st, desc, seg, h)), AO.ah.below_snoc(runs, [r], seg, hb, AO.ah.below_row(ArS.primary(Some{c}), seg, p, Some{st}, desc)))
 
-# a keep keeps the invariant
 def ah.ib_keep(+c: ArS.Cfg, +x: ArD.Dec, +seg: Nat, +runs: List<&2, ArS.Row>, +id: Nat, +kvs: List<&2, ArL.Kv>, +fin: Maybe<&2, Bool>, +desc: String, eqm: {ArS.lookup(kvs, ArS.Cfg.metric(c)) == Some{x} : Maybe<&2, ArD.Dec>}, +eqb: {ArS.beats(ArS.Cfg.dir(c), x, runs, seg) == True{} : Bool}, +ho: {AO.ah.ord(ArS.Cfg.dir(c), runs, seg) == True{} : Bool}, +hb: {AO.ah.below(runs, seg) == True{} : Bool}) -> {AO.ah.ord(ArS.Cfg.dir(c), ArS.snoc(runs, [ArS.row(ArS.primary(Some{c}), seg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)]), seg) == True{} : Bool} & {AO.ah.below(ArS.snoc(runs, [ArS.row(ArS.primary(Some{c}), seg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)]), seg) == True{} : Bool}:
   +eqm2 = Equal.trans(Maybe<&2, ArD.Dec>, ArS.lookup(kvs, ArS.primary(Some{c})), ArS.lookup(kvs, ArS.Cfg.metric(c)), Some{x}, Equal.cong(String, Maybe<&2, ArD.Dec>, k => ArS.lookup(kvs, k), ArS.primary(Some{c}), ArS.Cfg.metric(c), AH.ah.prim(c)), eqm)
   +r = ArS.row(ArS.primary(Some{c}), seg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)
@@ -265,9 +242,6 @@ def ah.ib_some(e: ArS.Ev, +c: ArS.Cfg, +seg: Nat, +mode: ArS.Mode, +runs: List<&
     case ArS.SetMode{m}:
       (ho, hb)
 
-# A step
-# ------
-
 def ah.ib0(cfg: Maybe<&2, ArS.Cfg>, runs: List<&2, ArS.Row>, pend: Maybe<&2, ArS.Pend>, e: ArS.Ev, +seg: Nat, +mode: ArS.Mode, inv: ah.I(cfg, seg, runs, pend)) -> ah.IA(ArS.St{cfg, seg, mode, runs, pend}, ArP.step(ArS.St{cfg, seg, mode, runs, pend}, e)):
   match cfg:
     case None{}:
@@ -295,9 +269,6 @@ def ah.ib_go(evs: List<&2, ArS.Ev>, +s: ArS.St, inv: ah.Inv(s)) -> ah.Inv(ArM.ar
       inv
     case +e <> t:
       ah.ib_go(t, ArM.ar_after(ArP.step(s, e), s), ah.ib(s, e, inv))
-
-# The best
-# --------
 
 def ah.ib_ok(cfg: Maybe<&2, ArS.Cfg>, runs: List<&2, ArS.Row>, +seg: Nat, -mode: ArS.Mode, -pend: Maybe<&2, ArS.Pend>, inv: ah.I(cfg, seg, runs, pend)) -> AutoresearchHistory.ar_best_ok(ArS.St{cfg, seg, mode, runs, pend}):
   match cfg:

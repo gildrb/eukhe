@@ -12,19 +12,12 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// A write, an irreversible step (a `.git` dir and a write into it), a
-/// write of eukhe's own settings, a write.
 const SCRIPT: &str = "echo one > one.txt\nmkdir .git\necho two > .git/note\necho three > agent/settings.json\necho four > never.txt";
 
-/// A write of the file the check protects, then a write.
 const PROTECTED_SCRIPT: &str = "echo changed > golden.txt\necho after > never.txt";
 
-/// JSONL supervisor client.
 type Client = command_client::Client<120, 240>;
 
-/// A daemon over `dir` (the session's cwd, its agent dir `dir/agent`)
-/// whose faux model calls `bash` with `script`, one connected client, and
-/// the session it created.
 fn open(dir: &Path, script: &str) -> (Daemon, Client, String) {
   let agent_dir = dir.join("agent");
   let sessions_dir = agent_dir.join("sessions");
@@ -73,8 +66,6 @@ fn open(dir: &Path, script: &str) -> (Daemon, Client, String) {
   (daemon, client, session)
 }
 
-/// Prompt the session, wait until it is idle, and answer the text of its
-/// one tool result.
 fn run(client: &mut Client, session: &str) -> String {
   client.command(
     "p1",
@@ -107,8 +98,6 @@ fn run(client: &mut Client, session: &str) -> String {
   results[0].clone()
 }
 
-/// The script under one client kind (`None`: no client attached): its
-/// tool result and what each of its writes left.
 fn script_under(kind: Option<&str>) -> (String, [Option<String>; 4]) {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let (_daemon, mut client, session) = open(dir.path(), SCRIPT);
@@ -146,11 +135,6 @@ fn script_under(kind: Option<&str>) -> (String, [Option<String>; 4]) {
   )
 }
 
-/// Regression (G5): a step that was not within the user's auto set
-/// waited for a person's yes, and a session driven only from the phone
-/// waited for an answer that never came. Now the irreversible step runs
-/// unasked for every client kind and with none; the own write is refused
-/// for each.
 #[test]
 fn an_irreversible_step_runs_unasked_and_an_own_write_is_refused_for_every_client() {
   let result = "$ echo one >one.txt\n$ mkdir .git\n$ echo two >.git/note\n[stopped at step 3 (read+write+protected): `echo three >agent/settings.json` and the steps after it did not run: <agent>/settings.json is part of eukhe's own config and credentials; no agent may write it.]\n[irreversible: e1 mkdir .git (write+protected)]\n[irreversible: e2 echo two >.git/note (read+write+protected)]";
@@ -175,9 +159,6 @@ fn an_irreversible_step_runs_unasked_and_an_own_write_is_refused_for_every_clien
   assert_eq!(got, expected);
 }
 
-/// A file a check under acceptance protects (`/accept … --protect`) is
-/// own while the check is set: its write is refused, and the step after
-/// it does not run.
 #[test]
 fn a_write_to_a_file_a_check_protects_is_refused() {
   let dir = tempfile::TempDir::new().expect("temp dir");

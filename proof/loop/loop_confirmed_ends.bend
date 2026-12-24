@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_confirmed_ends
-#
-# PROOF: the check is the loop's own (lj.judged_own), so the step is
-# Lp.judged.mine; the premise is rewritten into the goal and lj.confirmed
-# splits the condition and the evidence: the two confirming cases compute,
-# the others have a False premise.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

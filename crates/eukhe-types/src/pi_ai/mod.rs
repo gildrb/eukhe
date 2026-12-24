@@ -74,10 +74,8 @@ pub use tool::{
 pub use tool_schema::ToolSchema;
 pub use usage::{DoneReason, ErrorReason, StopReason, Usage, UsageCost};
 
-/// TS `JsonValue`.
 pub type JsonValue = serde_json::Value;
 
-/// TS `JsonObject = { [key: string]: JsonValue }`.
 pub type JsonObject = serde_json::Map<String, JsonValue>;
 
 #[cfg(test)]

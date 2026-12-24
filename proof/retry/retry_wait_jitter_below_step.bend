@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_wait_jitter_below_step
-# The model's step is R2's (LA.rx.wait_of); under a positive step the
-# remainder of a draw is below it (LA.rx.jit_below).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

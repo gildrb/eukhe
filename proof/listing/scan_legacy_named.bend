@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW scan_legacy_named
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls
@@ -9,7 +7,6 @@ import ../base/staging.bend as LStg
 import ./base/scan.bend as LA
 import ../staging/base.bend as LAStaging
 
-# a stem and its legacy file's name are not the same
 def ln.ne(+x: String) -> {LawsBase.text_same(String.append(x, ".jsonl"), x) == False{} : Bool}:
   +el = Equal.trans(Bool, Nat.is_eq(String.length(String.append(x, ".jsonl")), String.length(x)), Nat.is_eq(Nat.add(String.length(x), 6n), String.length(x)), False{},
     Equal.cong(Nat, Bool, z => Nat.is_eq(z, String.length(x)), String.length(String.append(x, ".jsonl")), Nat.add(String.length(x), 6n), LStg.stg.len_app(x, ".jsonl")),

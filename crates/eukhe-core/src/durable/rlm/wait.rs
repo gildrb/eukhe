@@ -15,7 +15,6 @@ use super::RlmRuntime;
 use crate::durable::jobs::Job;
 use crate::durable::JobSettledSink;
 
-/// Why a wait answers no end.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum WaitError {
   #[error(
@@ -28,34 +27,21 @@ pub(crate) enum WaitError {
   Malformed(&'static str),
 }
 
-/// What a wait was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
-  /// The job ids the caller named; `None`: all of its work.
   pub(crate) named: Option<Vec<String>>,
-  /// The calling kernel's `bash()` handles the wait covers, each settled
-  /// or not when the wait began.
   pub(crate) local: Vec<Target>,
-  /// The length asked, in seconds; `None`: the cap.
   pub(crate) timeout_secs: Option<u64>,
 }
 
-/// How a wait ended.
 pub(crate) enum Ended {
-  /// A job settled; its result is the job's ([`Job::result`]).
   Job(Job),
-  /// The kernel's `bash()` handle at this index settled.
   Local(usize),
-  /// An input for the conversation is queued: it follows the result.
   Message,
-  /// Its length passed with nothing settled.
   TimedOut,
-  /// The user's abort, or the kernel's cancel, ended it.
   Cancelled,
 }
 
-/// The events the kernel sends a wait in flight (`jobs.wait_event`): a
-/// `bash()` handle of the wait settled, or the cell's wait was cancelled.
 #[derive(Default)]
 struct Events {
   state: Mutex<EventState>,
@@ -68,7 +54,6 @@ struct EventState {
   cancelled: bool,
 }
 
-/// The waits in flight that the kernel named, by their id.
 #[derive(Default)]
 pub(crate) struct Waits {
   open: Arc<Mutex<HashMap<String, Arc<Events>>>>,
@@ -79,7 +64,6 @@ impl Waits {
     self.open.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Note one event for the wait `id`; nothing once it ended.
   pub(crate) fn event(&self, id: &str, local: Option<usize>, cancel: bool) {
     let Some(events) = self.open().get(id).cloned() else {
       return;
@@ -93,7 +77,6 @@ impl Waits {
   }
 }
 
-/// A wait's registration under its id, withdrawn when the wait ends.
 pub(super) struct Registered {
   open: Arc<Mutex<HashMap<String, Arc<Events>>>>,
   id: Option<String>,
@@ -121,7 +104,6 @@ impl Registered {
     }
   }
 
-  /// Cancellation must also interrupt target resolution, before polling work.
   async fn cancelled(&self) {
     loop {
       let notified = self.events.notify.notified();
@@ -153,8 +135,6 @@ impl Drop for Registered {
   }
 }
 
-/// The jobs a wait watches, unwatched when it ends however it ends: a
-/// result no wait watches any more goes to the notice.
 struct Watching {
   jobs: Vec<Job>,
   sink: Option<JobSettledSink>,
@@ -177,14 +157,7 @@ impl Drop for Watching {
   }
 }
 
-/// Wait as `ask` says on the work of `conversation` (the wait `id` the
-/// kernel gave it, if any) until the first of it settles, its length
-/// passes, or `abort` resolves.
-///
 /// # Errors
-///
-/// [`WaitError::Nothing`] with nothing to wait for, [`WaitError::UnknownJob`]
-/// for a named job the session does not hold.
 #[tracing::instrument(skip_all)]
 pub(crate) async fn wait(
   runtime: &RlmRuntime,
@@ -197,7 +170,6 @@ pub(crate) async fn wait(
   wait_registered(runtime, conversation, ask, registered, abort).await
 }
 
-/// Continue a kernel wait whose registration already owns its ingress events.
 pub(super) async fn wait_registered(
   runtime: &RlmRuntime,
   conversation: ConversationId,
@@ -220,7 +192,6 @@ pub(super) async fn wait_registered(
   let length = Duration::from_secs(wait_any::timeout_secs(ask.timeout_secs));
   let deadline = tokio::time::Instant::now() + length;
   let mut pulse = deps.jobs.pulse();
-  // The local prefix persists across polls. Rebuild only the jobs and children.
   let mut targets = ask.local;
   let local_count = targets.len();
   let mut aborted = false;
@@ -253,8 +224,6 @@ pub(super) async fn wait_registered(
       cancelled: cancelled || aborted,
       late: tokio::time::Instant::now() >= deadline,
     };
-    // A queued input comes first (T10): the agent tree's next action
-    // reads it before any settled work.
     let ready = targets
       .iter()
       .filter(|target| **target == Target::Ready)
@@ -273,8 +242,6 @@ pub(super) async fn wait_registered(
         return Ok(match index.checked_sub(local_count) {
           None => Ended::Local(index),
           Some(at) => {
-            // Running children are never taken: past the
-            // handles only the jobs are ever ready.
             let job = &watching.jobs[at];
             let _taken = job.take();
             Ended::Job(job.clone())
@@ -287,7 +254,6 @@ pub(super) async fn wait_registered(
       Pick::Wait => {}
     }
     tokio::select! {
-        // The table went away: the session closed.
         changed = pulse.changed() => aborted |= changed.is_err(),
         () = registered.events.notify.notified() => {}
         () = tokio::time::sleep_until(deadline) => {}
@@ -296,8 +262,6 @@ pub(super) async fn wait_registered(
   }
 }
 
-/// How many subagents of `conversation` still owe their run or report;
-/// none when the session closed.
 async fn running_children(runtime: &RlmRuntime, conversation: ConversationId) -> usize {
   let Some(harness) = runtime.deps.harness.get() else {
     return 0;
@@ -313,8 +277,6 @@ async fn running_children(runtime: &RlmRuntime, conversation: ConversationId) ->
   }
 }
 
-/// A job as `jobs.list` and `jobs.wait` answer it: `running` or how it
-/// settled, and its output once it did.
 pub(crate) fn job_json(job: &Job) -> Value {
   let mut entry = json!({
       "id": job.id().as_str(),
@@ -333,7 +295,6 @@ fn elapsed_ms(job: &Job) -> u64 {
   u64::try_from(job.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The kernel's reply for a wait's end.
 pub(crate) fn ended_json(ended: &Ended) -> Value {
   match ended {
     Ended::Job(job) => json!({ "end": "job", "job": job_json(job) }),
@@ -344,7 +305,6 @@ pub(crate) fn ended_json(ended: &Ended) -> Value {
   }
 }
 
-/// The text a wait served without the kernel settles its call with.
 pub(crate) fn served_text(ended: &Ended, holder: &Job) -> String {
   let note = format!(
     "[served without the kernel: job {} still holds it, so this cell ran as the wait alone]",
@@ -373,18 +333,11 @@ pub(crate) fn served_text(ended: &Ended, holder: &Job) -> String {
     Ended::TimedOut => {
       format!("{note}\nNone: nothing settled before the wait's length passed.")
     }
-    // A served wait has no kernel handles; the abort ends the call.
     Ended::Local(_) | Ended::Cancelled => format!("{note}\nNone: the wait was cancelled."),
   }
 }
 
-/// The ask of a `jobs.wait` host request: `targets` (null: all work; else
-/// the named job ids, none when only kernel handles are named), `local` (the kernel handles: `ready` or `running`),
-/// `timeout_s` (null or a non-negative integer).
-///
 /// # Errors
-///
-/// [`WaitError::Malformed`] for any other shape.
 pub(crate) fn ask_of(data: &Value) -> Result<Ask, WaitError> {
   let named = optional(data.get("targets"), Value::as_array, || {
     WaitError::Malformed("targets must be null or a list")
@@ -423,11 +376,6 @@ pub(crate) fn ask_of(data: &Value) -> Result<Ask, WaitError> {
   })
 }
 
-/// The wait a cell's whole code asks, when it is one `await jobs.wait(...)`
-/// (or `rlm.jobs.wait`, optionally inside `print(...)`) whose arguments are
-/// literals: a job id string or a list or tuple of them, and `timeout_s=`
-/// a number. Blank and comment lines around it are allowed. Anything else
-/// (a variable, an assignment, a second statement) needs the kernel.
 pub(crate) fn served(code: &str) -> Option<Ask> {
   let mut lines = code
     .lines()
@@ -478,8 +426,6 @@ fn keyword_value(after_name: &str) -> Option<&str> {
   Some(after_name.trim_start().strip_prefix('=')?.trim())
 }
 
-/// Nonempty items split at top-level commas, for both arguments and target
-/// lists; `None` when a bracket or quote does not close.
 fn split_top(args: &str) -> Option<impl Iterator<Item = &str>> {
   let mut parts = Vec::new();
   let mut depth = 0usize;
@@ -513,7 +459,6 @@ fn split_top(args: &str) -> Option<impl Iterator<Item = &str>> {
   )
 }
 
-/// The named targets: a literal job id string, or a list or tuple of them.
 fn targets(value: &str) -> Option<Vec<String>> {
   let inner = value
     .strip_prefix('[')
@@ -532,14 +477,12 @@ fn targets(value: &str) -> Option<Vec<String>> {
   (!ids.is_empty()).then_some(ids)
 }
 
-/// A quoted string literal without escapes.
 fn string(value: &str) -> Option<String> {
   let quote = value.chars().next().filter(|ch| matches!(ch, '\'' | '"'))?;
   let body = value.strip_prefix(quote)?.strip_suffix(quote)?;
   (!body.is_empty() && !body.contains(['\\', '\'', '"'])).then(|| body.to_owned())
 }
 
-/// A non-negative number literal as whole seconds, rounded up.
 fn seconds(value: &str) -> Option<u64> {
   let secs: f64 = value.parse().ok()?;
   (secs.is_finite() && secs >= 0.0).then(|| {
@@ -605,7 +548,6 @@ mod tests {
     if !cancel {
       release_tx.send(()).expect("release target");
     }
-    // Cancellation must not need target resolution to finish.
     let ended = tokio::time::timeout(bound, waiting)
       .await
       .expect("one early event settles the wait promptly")
@@ -714,7 +656,6 @@ mod tests {
     }
   }
 
-  /// Only a lone wait with literal arguments runs without the kernel.
   #[test]
   fn a_lone_literal_wait_is_served() {
     assert_eq!(

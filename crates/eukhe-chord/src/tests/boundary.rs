@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Dependency names of every `*dependencies` table in a Cargo manifest.
 fn dependency_names(manifest: &str) -> Vec<String> {
   let mut names = Vec::new();
   let mut in_dependencies = false;
@@ -40,7 +39,6 @@ fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
   }
 }
 
-/// Lexically resolve `relative` against `base` (`path.resolve`).
 fn resolve(base: &Path, relative: &str) -> PathBuf {
   let mut resolved = PathBuf::new();
   for component in base.join(relative).components() {
@@ -57,16 +55,12 @@ fn resolve(base: &Path, relative: &str) -> PathBuf {
   resolved
 }
 
-/// The first string literal at the start of `text` (after whitespace).
 fn string_literal(text: &str) -> Option<&str> {
   let rest = text.trim_start().strip_prefix('"')?;
   rest.split_once('"').map(|(literal, _)| literal)
 }
 
-/// Relative paths a source file names through `#[path = "..."]` or
-/// `include!("...")` / `include_str!("...")` / `include_bytes!("...")`.
 fn referenced_paths(source: &str) -> Vec<&str> {
-  // Built with `concat!` so this file does not match its own needles.
   let path_attribute = concat!("#[", "path");
   let includes = [
     concat!("include", "!("),

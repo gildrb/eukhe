@@ -1,12 +1,3 @@
-# eukhe: lemmas of the entry proofs of area rlm_query
-# (bend/ffi_rlm_query.bend): a spelled request reads back (re.req_rt), the
-# answer is the spec's decision spelled (re.reply), no answer opens with
-# 'E' (re.answer_ok), and each decoder stage answers Got only for the
-# spelling of what it read so far, every number, count and length within
-# the wire (re.x.*: the stage carries `pre`, the input spelled up to its
-# field, and extends it with the field's exactness law; a list of Nats
-# fits by re.nats_fit)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/rlm_query.bend as Rq
@@ -26,10 +17,6 @@ import ./nat.bend as LN
 import ./plan.bend as LP
 import ./cut.bend as LC
 
-# Round trip
-# ----------
-
-# a spelled request that fits reads back, the rest untouched
 def re.req_rt(q: FRq.Req, +rest: String, h: {RlmQuery.rq_fit_req(q) == True{} : Bool}) -> {FRq.get_req(RlmQuery.rq_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FRq.Req>}:
   match q:
     case FRq.QPlan{+r, +c, +w, +b, +u, +ss}:
@@ -63,10 +50,6 @@ def re.req_rt(q: FRq.Req, +rest: String, h: {RlmQuery.rq_fit_req(q) == True{} : 
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(t, rest)), Wr.Got{t, rest}, Wire.wire_str_round_trip(t, rest, ft)) : {FRq.get_cut.text(m, _) == Wr.Got{FRq.QCut{m, t}, rest} : Wr.Dec<FRq.Req>}
       {==}
 
-# Replies
-# -------
-
-# the model's refusal text is the laws' rq_text
 def re.text(f: Rq.Refusal) -> {Rq.text(f) == RlmQuery.rq_text(f) : String}:
   match f:
     case Rq.OverBudget{t, l, b}:
@@ -88,7 +71,6 @@ def re.trim(x: Rq.Trim) -> {FRq.put_trim(x) == RlmQuery.rq_w_trim(x) : String}:
     case Rq.CutAt{k}:
       {==}
 
-# the entry's answer is the spec's decision, spelled
 def re.reply(q: FRq.Req) -> {FRq.answer(q) == RlmQuery.rq_w_reply(q) : String}:
   match q:
     case FRq.QPlan{+r, +c, +w, +b, +u, +ss}:
@@ -113,16 +95,12 @@ def re.trim_ok(x: Rq.Trim) -> {LawsBase.wire_opens_err(FRq.put_trim(x)) == False
     case Rq.CutAt{k}:
       {==}
 
-# no answer opens with 'E'
 def re.answer_ok(q: FRq.Req) -> {LawsBase.wire_opens_err(FRq.answer(q)) == False{} : Bool}:
   match q:
     case FRq.QPlan{r, c, w, b, u, ss}:
       re.plan_ok(Rq.plan(r, c, w, b, u, ss))
     case FRq.QCut{m, t}:
       re.trim_ok(Rq.cut(m, t))
-
-# A decoded list of Nats fits
-# ---------------------------
 
 def re.GoP(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
@@ -184,13 +162,9 @@ def re.nf.start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of Nats fits the wire: its count and every item
 def re.nats_fit(+s: String, +xs: List<&2, Nat>, +r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}:
   %ed : re.NF(_)
   re.nf.start(s, Wr.get_nat(s), {==})
-
-# Decoded requests are spelled
-# ----------------------------
 
 def re.RP(s: String, x: Wr.Dec<FRq.Req>) -> Type:
   match x:
@@ -289,14 +263,12 @@ def re.x.tag(+s: String, x: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == x : Wr.Dec<Nat>})
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled, and fits
 def re.x.req(+s: String) -> re.RP(s, FRq.get_req(s)):
   re.x.tag(s, Wr.get_nat(s), {==})
 
 def re.T(s: String) -> Type:
   Sigma<&1, &1, FRq.Req, q => {s == RlmQuery.rq_w_req(q, "") : String} & {RlmQuery.rq_fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def re.top(-s: String, x: Wr.Dec<FRq.Req>, rp: re.RP(s, x), ok: {LawsBase.wire_opens_err(FRq.ffi.got(x)) == False{} : Bool}) -> re.T(s):
   match x:
     case Wr.Got{+q, rest}:
@@ -308,7 +280,6 @@ def re.top(-s: String, x: Wr.Dec<FRq.Req>, rp: re.RP(s, x), ok: {LawsBase.wire_o
     case Wr.Bad{}:
       Logic.absurd_true(re.T(s), ok)
 
-# an answer that opens with 'E' is the one error form
 def re.refuse(x: Wr.Dec<FRq.Req>, bad: {LawsBase.wire_opens_err(FRq.ffi.got(x)) == True{} : Bool}) -> {FRq.ffi.got(x) == Wr.err("rlm_query: malformed request") : String}:
   match x:
     case Wr.Got{+q, rest}:

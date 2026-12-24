@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_step_out: the text reads back whole; the reply is the decision's number
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

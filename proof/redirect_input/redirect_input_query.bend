@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_query
-#
-# PROOF: the paste cleans to the address cleaned, then `?` and the query (LC.rq.query); the query without its trailing slashes (LP.rp.unslash) holds the pieces code=c and state=s (LQ.qa.kv), whose values decode to themselves.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

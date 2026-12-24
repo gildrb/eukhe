@@ -1,8 +1,3 @@
-# eukhe: lemmas of the entry proofs of area undo (bend/ffi_undo.bend): a
-# spelled request that fits reads back whole (unq.req: the tag and each
-# Nat by wire_nat_round_trip, each list of Nats by wire_nats_spells and
-# wire_list_round_trip, the rows by LA.unb.rows_back)
-
 import Base
 import ../../../bend/undo.bend as U
 import ../../../bend/ffi_undo.bend as FU
@@ -35,7 +30,6 @@ def unq.step(+l: List<&2, Nat>, +b: Maybe<&2, Nat>, +e: U.Ev, +rest: String, h: 
   %Equal.sym(U.Ev, FU.ev_of(we), e, LA.unb.ew(e)) : {Wr.Got{FU.QStep{U.St{l, b}, _}, rest} == Wr.Got{FU.QStep{U.St{l, b}, e}, rest} : Wr.Dec<FU.Req>}
   {==}
 
-
 def unq.fix(+rows: List<&2, U.Row>, +rest: String, h: {Undo.sp_fit_nats(Undo.sp_flat(rows)) == True{} : Bool}) -> {FU.get_req(Undo.sp_w_req(FU.QFix{rows}, rest)) == Wr.Got{FU.QFix{rows}, rest} : Wr.Dec<FU.Req>}:
   +f = Undo.sp_flat(rows)
   +x = LawsBase.wire_spell_nats(f, rest)
@@ -54,7 +48,6 @@ def unq.seen(+rows: List<&2, U.Row>, +rest: String, h: {Undo.sp_fit_nats(Undo.sp
   %Equal.sym(Maybe<&2, List<&2, U.Row>>, FU.rows_of(f), Some{rows}, LA.unb.rows_back(rows)) : {FU.get_req.seen(_, rest) == Wr.Got{FU.QSeen{rows}, rest} : Wr.Dec<FU.Req>}
   {==}
 
-# a spelled request that fits reads back, the input after it untouched
 def unq.req(q: FU.Req, +rest: String, h: {Undo.sp_fit_req(q) == True{} : Bool}) -> {FU.get_req(Undo.sp_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FU.Req>}:
   match q:
     case FU.QStep{st, +e}:

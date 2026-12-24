@@ -7,17 +7,14 @@ use crate::delta::{
 };
 use crate::json::{copy_json, JsonObject, JsonValue};
 
-/// A shared `JsonValue` embedded in a `serde_json` literal.
 fn sj(value: &JsonValue) -> serde_json::Value {
   serde_json::Value::from(value)
 }
 
-/// An array sharing the given containers.
 fn array(items: &[JsonValue]) -> JsonValue {
   JsonValue::from(items.to_vec())
 }
 
-/// `{ values: items }` sharing the given containers.
 fn values(items: &[JsonValue]) -> JsonValue {
   JsonValue::from(
     [("values", array(items))]

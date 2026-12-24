@@ -30,12 +30,9 @@ struct Loaded {
   stamps: Vec<Option<FileStamp>>,
   manager: Arc<SettingsManager>,
   harness: Arc<HarnessSettings>,
-  /// The aliases a command of this session runs: config.cfg's, then its
-  /// profile's, then its own.
   aliases: Aliases,
 }
 
-/// The session's agent and its own state.
 #[derive(Clone)]
 struct Agent {
   agent: CvarAgent,
@@ -48,9 +45,6 @@ struct State {
   notices: Notices,
 }
 
-/// The settings errors this session queued for the user (each distinct
-/// error once), and the ones not shown yet; the same for the retired
-/// settings no session named yet.
 #[derive(Default)]
 struct Notices {
   queued: HashSet<(SettingsScope, String)>,
@@ -60,8 +54,6 @@ struct Notices {
 }
 
 impl Notices {
-  /// Queue `errors` for the session's settings-error row, each distinct
-  /// error once; `true` when one was new.
   fn report<I>(&mut self, errors: I, owned: impl Fn(I::Item) -> SettingsError) -> bool
   where
     I: IntoIterator,
@@ -78,8 +70,6 @@ impl Notices {
     self.unshown.len() > before
   }
 
-  /// Queue the errors and the unnamed retired settings of `manager` not
-  /// queued before; `true` when one is new.
   fn note(&mut self, manager: &SettingsManager) -> bool {
     let before = (self.unshown.len(), self.retired.len());
     self.report(manager.errors().iter(), SettingsError::clone);
@@ -92,42 +82,26 @@ impl Notices {
   }
 }
 
-/// eukhe settings of one session, re-read when a settings file changes
-/// (modification time or length). Every read is a `stat` of each file.
-/// Each load's errors (settings files, config.cfg, the profile, the
-/// agent's aliases) are queued once for the `eukhe.settings` service,
-/// which shows them as a row.
 pub struct EukheSettings {
   cwd: PathBuf,
   agent_dir: PathBuf,
   paths: Vec<PathBuf>,
-  /// Every queued follow-up joins the next run, whatever `followUpMode`
-  /// says ([`EukheSettings::chat_memory_root`]).
   follow_ups_at_once: bool,
   state: Mutex<State>,
-  /// Notified when a load queues a new error.
   unshown_ready: Arc<tokio::sync::Notify>,
 }
 
 impl EukheSettings {
-  /// Settings of a root session working in `cwd`.
   #[must_use]
   pub fn new(cwd: impl Into<PathBuf>, agent_dir: impl Into<PathBuf>) -> Self {
     Self::open(cwd.into(), agent_dir.into(), CvarAgent::Root, false)
   }
 
-  /// Settings of a root session with chat memory: a root call is a run,
-  /// and a fresh call takes every queued message at once, joined into its
-  /// one request (`OptChat` §6), so the follow-up queue mode is `all`
-  /// whatever `followUpMode` says. The steering mode stays the setting's:
-  /// it also decides the steers a running call takes at a tool boundary.
   #[must_use]
   pub fn chat_memory_root(cwd: impl Into<PathBuf>, agent_dir: impl Into<PathBuf>) -> Self {
     Self::open(cwd.into(), agent_dir.into(), CvarAgent::Root, true)
   }
 
-  /// Settings of a session that is `agent` (its inherited family and
-  /// profile files) working in `cwd`.
   #[must_use]
   pub fn with_agent(
     cwd: impl Into<PathBuf>,
@@ -181,41 +155,31 @@ impl EukheSettings {
     &self.agent_dir
   }
 
-  /// The settings files this session loads and re-reads when they
-  /// change: the global and project `settings.json` and `config.cfg`,
-  /// and the agent's profile files.
   #[must_use]
   pub(crate) fn watched(&self) -> &[PathBuf] {
     &self.paths
   }
 
-  /// The current settings (reloaded first when a file changed), with the
-  /// session's family applied.
   #[must_use]
   pub fn manager(&self) -> Arc<SettingsManager> {
     Arc::clone(&self.refresh().loaded.manager)
   }
 
-  /// The current settings as Harness settings.
   #[must_use]
   pub fn harness(&self) -> Arc<HarnessSettings> {
     Arc::clone(&self.refresh().loaded.harness)
   }
 
-  /// Which agent this session is.
   #[must_use]
   pub fn agent(&self) -> CvarAgent {
     self.lock().agent.agent.clone()
   }
 
-  /// The session's own sets and aliases.
   #[must_use]
   pub fn agent_state(&self) -> AgentState {
     self.lock().agent.state.clone()
   }
 
-  /// Install the session's own state (read from or committed to its
-  /// main conversation) and reload.
   pub fn set_agent_state(&self, state: AgentState) {
     let mut guard = self.lock();
     guard.agent.state = state;
@@ -229,18 +193,11 @@ impl EukheSettings {
     self.install(&mut guard, loaded);
   }
 
-  /// The agent state after `commands` run into the session's own sets
-  /// (with its aliases); `None` when they change nothing. Nothing is
-  /// installed: the caller commits the state first.
-  ///
   /// # Errors
-  ///
-  /// The first command that does not apply (then none applies).
   pub fn plan(&self, commands: &[Command]) -> Result<Option<AgentState>, CvarError> {
     let guard = self.refresh();
     let mut cvars = guard.loaded.manager.cvars().clone();
     let mut aliases = guard.loaded.aliases.clone();
-    // Binds belong to a client's binds.cfg: a session keeps none.
     let mut binds = Binds::default();
     if let Some(error) = cvars
       .execute(Target::Sets, commands, &mut aliases, &mut binds)
@@ -259,15 +216,7 @@ impl EukheSettings {
     Ok((state != guard.agent.state).then_some(state))
   }
 
-  /// Write each `set` / `toggle` of `commands` to the global config.cfg
-  /// (the explicit global command, [`SettingsManager::run_global`]),
-  /// then reload. The file I/O holds no lock of this session's state:
-  /// readers keep the loaded settings until the reload swaps them in.
-  ///
   /// # Errors
-  ///
-  /// The first command that does not apply (then none is written), or a
-  /// failed write.
   pub fn run_global(&self, commands: &[Command]) -> Result<(), CvarWriteError> {
     let written = SettingsManager::create(&self.cwd, &self.agent_dir).run_global(commands);
     let agent = self.lock().agent.clone();
@@ -279,23 +228,17 @@ impl EukheSettings {
       self.follow_ups_at_once,
     );
     let mut guard = self.lock();
-    // A state installed meanwhile loaded after the write: it stays.
     if guard.agent.state == agent.state {
       self.install(&mut guard, loaded);
     }
     written
   }
 
-  /// The settings errors queued since the last call (each distinct error
-  /// of this session once), for the user.
   #[must_use]
   pub fn take_unshown_errors(&self) -> Vec<SettingsError> {
     std::mem::take(&mut self.lock().notices.unshown)
   }
 
-  /// The retired settings queued since the last call that no session
-  /// named meanwhile, for the user. Name them, then
-  /// [`Self::note_retired_named`].
   #[must_use]
   pub fn take_unnamed_retired(&self) -> Vec<RetiredSetting> {
     let mut guard = self.lock();
@@ -307,22 +250,15 @@ impl EukheSettings {
       .collect()
   }
 
-  /// Record `settings` as named: no session names them again.
   pub fn note_retired_named(&self, settings: &[RetiredSetting]) {
     self.lock().loaded.manager.note_retired_named(settings);
   }
 
-  /// Notified when a load queues a new error
-  /// ([`Self::take_unshown_errors`]).
   #[must_use]
   pub fn unshown_ready(&self) -> Arc<tokio::sync::Notify> {
     Arc::clone(&self.unshown_ready)
   }
 
-  /// Queue `errors` for the session's settings-error row: each distinct
-  /// error once, like the errors of a load. Use it for a problem that a
-  /// settings consumer finds after the load (a setting that cannot be
-  /// saved, an entry of a settings file that cannot be used).
   pub fn report(&self, errors: impl IntoIterator<Item = SettingsError>) {
     let mut guard = self.lock();
     if guard.notices.report(errors, |error| error) {
@@ -330,7 +266,6 @@ impl EukheSettings {
     }
   }
 
-  /// Install `loaded`, queueing its new errors.
   fn install(&self, state: &mut State, loaded: Loaded) {
     if state.notices.note(&loaded.manager) {
       self.unshown_ready.notify_one();
@@ -365,26 +300,16 @@ impl HarnessSettingsSource for EukheSettings {
   }
 }
 
-/// The extension name.
 pub const SETTINGS_EXTENSION: &str = "eukhe.settings";
 
-/// The custom type of the rows that show settings errors and retired
-/// settings (display-only).
 pub const SETTINGS_ERROR_CUSTOM_TYPE: &str = "eukhe.settings_error";
 
-/// The `eukhe.settings` extension of a session: no hooks, only the service
-/// started at open that shows the session's settings errors (at open and
-/// after each reload that finds a new one) as a row of its main
-/// conversation.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   deps.add_service(Box::new(start));
   define_extension(Extension::named(SETTINGS_EXTENSION))
 }
 
-/// Start the error rows on the opened session; the stop ends the task.
-/// Rows are submitted from the task, never from the service start (a
-/// submission resumes scheduling, which a service start must not do).
 fn start(opened: OpenedSession) -> BoxFuture<'static, SessionResult<Option<ServiceStop>>> {
   async move {
     let settings = Arc::clone(&opened.deps.settings);
@@ -407,7 +332,6 @@ fn start(opened: OpenedSession) -> BoxFuture<'static, SessionResult<Option<Servi
   .boxed()
 }
 
-/// The scope of a row line.
 fn scope_name(scope: SettingsScope) -> &'static str {
   match scope {
     SettingsScope::Global => "global",
@@ -415,7 +339,6 @@ fn scope_name(scope: SettingsScope) -> &'static str {
   }
 }
 
-/// The row text of `errors`: one line each, with its scope.
 fn settings_error_text(errors: &[SettingsError]) -> String {
   let mut text = "Settings errors (the rest of the settings apply):".to_string();
   for error in errors {
@@ -424,7 +347,6 @@ fn settings_error_text(errors: &[SettingsError]) -> String {
   text
 }
 
-/// The row text of `retired`: one line each, with its scope.
 fn retired_text(retired: &[RetiredSetting]) -> String {
   let mut text = "Settings no longer used (ignored):".to_string();
   for setting in retired {
@@ -438,8 +360,6 @@ fn retired_text(retired: &[RetiredSetting]) -> String {
   text
 }
 
-/// Submit the row of `errors` to `main` (none when empty). A row that
-/// cannot be submitted is logged: it has no other place to go.
 #[tracing::instrument(skip_all, fields(errors = errors.len()))]
 async fn show_errors(main: &Conversation, errors: &[SettingsError]) {
   if !errors.is_empty() {
@@ -447,15 +367,11 @@ async fn show_errors(main: &Conversation, errors: &[SettingsError]) {
   }
 }
 
-/// Submit the row of `retired` to `main`; `true` when it was delivered
-/// (none when empty).
 #[tracing::instrument(skip_all, fields(retired = retired.len()))]
 async fn show_retired(main: &Conversation, retired: &[RetiredSetting]) -> bool {
   !retired.is_empty() && submit_row(main, retired_text(retired)).await
 }
 
-/// Submit a settings row with `text` to `main`; `true` when delivered. A
-/// row that cannot be submitted is logged: it has no other place to go.
 async fn submit_row(main: &Conversation, text: String) -> bool {
   let notice = CustomNotice::new(SETTINGS_ERROR_CUSTOM_TYPE, text, true, None);
   match notice.submit(main, &BACKGROUND_CONTEXT).await {
@@ -474,8 +390,6 @@ fn load(
   agent: &Agent,
   follow_ups_at_once: bool,
 ) -> Loaded {
-  // Stamps are taken before the read: a write racing the read changes
-  // the stamp again, and the next read reloads.
   let stamps = paths.iter().map(|path| stamp(path)).collect();
   let mut manager = SettingsManager::create(cwd, agent_dir);
   let (profile, profile_aliases, errors) = manager.read_profile(&agent.agent.profile_files());
@@ -504,32 +418,6 @@ fn load(
   }
 }
 
-/// eukhe settings in Harness terms, each through its getter (the cvar
-/// table holds the defaults, equal to the Harness's own):
-/// - `retry.{enabled, maxRetries, baseDelayMs}` -> the generation retry
-///   policy; `retry.provider.maxRetryDelayMs` caps a server-requested delay
-///   (`maxAgentDelayMs`). `model.streamRetries` -> the same-model stream
-///   retries one turn may spend on a transient cut of its provider stream.
-/// - `retry.provider.timeoutMs` -> the request timeout;
-///   `retry.provider.streamIdleTimeoutMs` -> the stream-idle deadline;
-///   `retry.provider.streamRepeatLimit` -> the repetition guard (unset or
-///   `0`: the pi-ai default, 64); `transport` -> the stream transport. A
-///   stream option no layer sets stays absent: it is pinned with each
-///   request, and the provider reads an absent transport differently from
-///   an explicit `auto`.
-/// - `compaction.{enabled, reserveTokens, keepRecentTokens}` -> the
-///   compaction policy; `compaction.providerTokenCount` -> where its
-///   window check gets the request's input tokens (the provider's own
-///   counter when on, else the session model's tokenizer, locally).
-/// - `steeringMode` / `followUpMode` -> the queue modes.
-/// - `maxToolRounds` -> the tool rounds one run may make (`0`: the
-///   Harness default).
-/// - `retry.maxResends` -> the times a model request a restart found sent
-///   and unanswered is sent again under its idempotency key, to a provider
-///   that declares lasting deduplication (models.json `requestDedup`).
-///
-/// eukhe has no tool-execution setting: the Harness default applies (each
-/// tool's own execution mode still serializes `python`).
 #[must_use]
 pub fn harness_settings(manager: &SettingsManager) -> HarnessSettings {
   let stream = ConversationStreamOptions {
@@ -596,9 +484,6 @@ fn transport(setting: TransportSetting) -> Transport {
   }
 }
 
-/// The level a session runs at when nothing requests one: the settings
-/// default, else `medium` (TS `DEFAULT_THINKING_LEVEL`). Callers clamp it
-/// to the model's ladder.
 #[must_use]
 pub fn default_thinking_level(manager: &SettingsManager) -> ModelThinkingLevel {
   manager
@@ -606,11 +491,6 @@ pub fn default_thinking_level(manager: &SettingsManager) -> ModelThinkingLevel {
     .unwrap_or(ModelThinkingLevel::Medium)
 }
 
-/// The level a model switch carries to the next model when the switch
-/// names none: the session's `level` while its current model can think,
-/// else the `default` (a model that cannot think runs at `off`, which
-/// records no choice of the user's), so leaving such a model restores the
-/// default. Callers clamp it to the next model's ladder.
 #[must_use]
 pub fn carried_thinking_level(
   current: Option<&Model>,
@@ -633,7 +513,6 @@ mod tests {
 
   use super::*;
 
-  /// Every retired setting found together is named in one row.
   #[test]
   fn retired_settings_share_one_row() {
     let retired = [
@@ -723,8 +602,6 @@ mod tests {
       }
     );
 
-    // A longer document is a different stamp even within the mtime
-    // granularity.
     write(
       &agent.join("settings.json"),
       r#"{"retry":{"enabled":false},  "steeringMode":"all"}"#,
@@ -733,7 +610,6 @@ mod tests {
     assert!(!resolved.retry.enabled);
     assert_eq!(resolved.steering_mode, QueueMode::All);
 
-    // The project scope is read too.
     write(
       &cwd.join(".eukhe").join("settings.json"),
       r#"{"followUpMode":"all"}"#,
@@ -742,9 +618,6 @@ mod tests {
     assert_eq!(resolved.follow_up_mode, QueueMode::All);
   }
 
-  /// A chat-memory root takes every queued follow-up into its next run
-  /// (`OptChat` §6) whatever `followUpMode` says, also after a reload;
-  /// the steering mode stays the setting's.
   #[test]
   fn a_chat_memory_root_takes_every_follow_up_at_once() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -777,9 +650,6 @@ mod tests {
     assert!(Arc::ptr_eq(&settings.manager(), &settings.manager()));
   }
 
-  /// Regression: a bad line of the agent's profile and an alias of its
-  /// state that does not parse were only logged (or dropped without a
-  /// word); they are now in the manager's errors with the config files'.
   #[test]
   fn profile_and_agent_alias_errors_reach_the_manager() {
     use crate::durable::cvar_agent::AliasEntry;

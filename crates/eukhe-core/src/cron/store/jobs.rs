@@ -73,7 +73,6 @@ impl CreateAgentCronJobInput {
 }
 
 impl AgentCronJob {
-  /// Missing runs sort last. Equal stored times need no parsing.
   pub(super) fn compare_next_run(&self, other: &Self) -> std::cmp::Ordering {
     let (Some(left), Some(right)) = (&self.next_run_at, &other.next_run_at) else {
       return other.next_run_at.cmp(&self.next_run_at);
@@ -94,7 +93,6 @@ impl AgentCronJob {
     self.active_session_id == active_session_id && self.source == JobSource::Heartbeat
   }
 
-  /// Only a cut changes the record; keep the stored text of an unchanged next run.
   pub(super) fn apply_cut(&mut self, cut: Cut) -> Option<&mut Self> {
     let Cut::Cut { status, next } = cut else {
       return None;
@@ -118,12 +116,7 @@ impl AgentCronJobStore {
     jobs
   }
 
-  /// Create a cron job from the input schedule and prompt.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the prompt is empty or the schedule text cannot
-  /// be parsed.
   pub fn create(&self, input: &CreateAgentCronJobInput) -> anyhow::Result<AgentCronJob> {
     let prompt = input.prompt.trim();
     if prompt.is_empty() {
@@ -143,17 +136,7 @@ impl AgentCronJobStore {
     Ok(job)
   }
 
-  /// Bind jobs stored for a session file to a live session id on restore, or
-  /// move a live session's jobs to a new file when it switches. A session
-  /// keeps one `/heartbeat` job: when the move brings the live session a
-  /// second active or paused one (a switch to a session file that kept its
-  /// own heartbeat), the newest stays and the compiled core stops the
-  /// others (`rule::halt` with [`Halt::Stop`]; laws/cron.bend
-  /// `cron_heartbeat_unique`). Returns the jobs it changed, as written.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn rebind_session_jobs(
     &self,
     input: &SessionBinding,
@@ -182,7 +165,6 @@ impl AgentCronJobStore {
         job.session_file.clone_from(&input.session_file);
         job.cwd.clone_from(&input.cwd);
       }
-      // The heartbeat `get_heartbeat` reads: the newest.
       let newest = heartbeat_of(jobs, &input.active_session_id).map(|(index, _)| index);
       for (index, job) in jobs.iter_mut().enumerate() {
         if Some(index) != newest
@@ -202,13 +184,7 @@ impl AgentCronJobStore {
       )
     })
   }
-  /// Stop the jobs of a session (the compiled core decides each:
-  /// `rule::halt` with [`Halt::Stop`]: an active or paused job is
-  /// cancelled, a completed or cancelled one stays).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn cancel_jobs_for_session(
     &self,
     input: &CancelJobsFilter,
@@ -248,8 +224,6 @@ impl AgentCronJobStore {
     })
   }
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn cancel(&self, id: &str, now: u64) -> anyhow::Result<Option<AgentCronJob>> {
     let now_iso = iso_from_millis(now);
     self.mutate_jobs(|jobs| {
@@ -273,14 +247,7 @@ impl AgentCronJobStore {
       .collect()
   }
 
-  /// Atomically claim due jobs: advance their schedule and record
-  /// dispatches owned by this process. Each claimed dispatch runs until
-  /// its [`RunningDispatch`] drops. A claim on record is a fire's intent
-  /// (kill point `fire:intended`).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn claim_due(&self, due_at: u64, claimed_at: u64) -> anyhow::Result<Vec<RunningDispatch>> {
     let dispatches =
       self.mutate_states(|state| claim_due_in_state(state, due_at, claimed_at, &self.owner))?;
@@ -310,21 +277,7 @@ impl AgentCronJobStore {
       .find(|job| job.id == id && job.status == JobStatus::Active)
   }
 
-  /// The finish step of a claimed dispatch, as the compiled core decides
-  /// it over the whole file (`rule::finish_all`): the claim record of the
-  /// dispatch goes, and the first job it names records the result (only
-  /// an active job counts one; a one-shot is completed; a failed run of
-  /// a repeating job counts one more failure in a row, pushes the next
-  /// run out by the backoff, never earlier than the schedule, or, at the
-  /// cap, pauses the job; a good run sets the count back to 0; a skip
-  /// leaves it). With no claim record of the dispatch (cleared by a
-  /// recovery), nothing changes. Returns the updated job, or `None` when
-  /// no job counted the result. A counted result on record ends the fire
-  /// (kill point `fire:finished`).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn record_dispatch_result(
     &self,
     dispatch_id: &str,
@@ -379,15 +332,7 @@ impl AgentCronJobStore {
     Ok(updated)
   }
 
-  /// Clear the claims this process may clear: its own claims with no live
-  /// run (their pass unwound), and the claims of dead processes. The live
-  /// claim of another process is never cleared. Returns the active jobs
-  /// whose run was interrupted (a one-shot among them is due again at its
-  /// cleared claim's occurrence, to fire under its original request id).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn recover_interrupted_dispatches(&self, now: u64) -> anyhow::Result<Vec<AgentCronJob>> {
     let mut recovered = Vec::new();
     self.mutate_states(|state| {
@@ -427,17 +372,12 @@ mod tests {
     assert_eq!(store.list().len(), 1);
     let due = store.due(now + 600_000);
     assert!(due.iter().any(|found| found.id == job.id));
-    // Cancel.
     let cancelled = store.cancel(&job.id, now + 1).unwrap().unwrap();
     assert_eq!(cancelled.status, JobStatus::Cancelled);
     assert_eq!(store.list()[0].status, JobStatus::Cancelled);
-    // Empty prompt rejected.
     assert!(store.create(&input("  ", "every 10m", now)).is_err());
   }
 
-  /// A switch to a session that kept its own heartbeat moves it onto the
-  /// live session beside the live session's own: the newest stays, the
-  /// other stops (regression: both stayed active and both fired).
   #[test]
   fn a_switch_keeps_one_heartbeat() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -515,7 +455,6 @@ mod tests {
     assert_eq!(writes.load(Ordering::SeqCst), 1, "create writes");
     assert!(store.cancel(&job.id, now + 1).unwrap().is_some());
     assert_eq!(writes.load(Ordering::SeqCst), 2, "cancel writes");
-    // A cancel of an unknown id changes no file.
     assert!(store.cancel("ghost", now + 2).unwrap().is_none());
     assert_eq!(writes.load(Ordering::SeqCst), 2, "no-op writes nothing");
   }
@@ -526,9 +465,7 @@ mod tests {
     let store = AgentCronJobStore::new(dir.path().join("jobs.json"));
     let now = 1_700_000_000_000;
     let job = store.create(&input("tick", "every 10m", now)).unwrap();
-    // Not due yet.
     assert!(store.claim_due(now, now).unwrap().is_empty());
-    // Due later: claim advances the schedule and records a dispatch.
     let dispatches = store.claim_due(now + 600_000, now + 600_000).unwrap();
     assert_eq!(dispatches.len(), 1);
     assert_eq!(dispatches[0].dispatch().job.id, job.id);
@@ -536,9 +473,7 @@ mod tests {
       dispatches[0].dispatch().job.next_run_at.as_deref(),
       Some(iso_from_millis(now + 1_200_000).as_str())
     );
-    // The claimed job is retrievable.
     assert!(store.get_claimed_job(&job.id).is_some());
-    // Record a run result: clears the dispatch, bumps counters.
     let updated = store
       .record_dispatch_result(
         &dispatches[0].dispatch().id,
@@ -552,8 +487,6 @@ mod tests {
       .unwrap();
     assert_eq!(updated.run_count, 1);
     assert!(store.get_claimed_job(&job.id).is_none());
-    // A claim whose run is live is not recovered; once its pass
-    // unwinds (the running dispatch drops), it is.
     let second = store.claim_due(now + 1_200_000, now + 1_200_000).unwrap();
     assert_eq!(second.len(), 1);
     assert_eq!(
@@ -574,11 +507,6 @@ mod tests {
     );
   }
 
-  /// A one-shot whose claim a recovery clears (its pass unwound before
-  /// its result was recorded) is fired again: it stays active, due at the
-  /// occurrence it was claimed for, its run count kept, so the next claim
-  /// pass fires it under the same request id; its recorded run completes
-  /// it, and no later pass fires it.
   #[test]
   fn a_recovered_one_shot_fires_again_under_its_request_id() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -651,9 +579,6 @@ mod tests {
     assert_eq!(dispatches[0].dispatch().job.id, job.id);
   }
 
-  /// Audit F6: a job record this build cannot read was dropped by the
-  /// next write. Now it, an unread claim and an unknown key stay as
-  /// they are.
   #[test]
   fn an_unread_job_survives_a_create() {
     let dir = tempfile::tempdir().unwrap();
@@ -683,8 +608,6 @@ mod tests {
     );
   }
 
-  /// Audit F6: a corrupt file read as empty and the next write replaced
-  /// it. Now a read leaves it, and the next update moves it aside first.
   #[test]
   fn a_corrupt_file_is_moved_aside() {
     let dir = tempfile::tempdir().unwrap();
@@ -706,14 +629,6 @@ mod tests {
     assert_eq!(store.list(), vec![job]);
   }
 
-  /// Three processes share one jobs file, each with its own store and
-  /// claim owner. Every decision on the file is the compiled core's
-  /// (`rules::cron` file passes): another process's live claim stays, a
-  /// second process only rolls a job that already has a claim, a process
-  /// clears its own claim once its run unwinds and a dead process's
-  /// claim, a finish step after the claim was cleared by another process
-  /// changes nothing, a claim record this build cannot read stays through
-  /// every update, and a corrupt file is moved aside.
   #[test]
   fn processes_share_one_jobs_file() {
     use super::super::owner::ClaimOwner;
@@ -733,7 +648,6 @@ mod tests {
     let now = 1_700_000_000_000;
     let a = p0.create(&input("a", "every 10m", now)).unwrap();
     let b = p1.create(&input("b", "every 10m", now)).unwrap();
-    // Another writer adds a claim record this build cannot read.
     let raw_claim = serde_json::json!({"rawClaim": 1});
     let mut file: serde_json::Value =
       serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -744,7 +658,6 @@ mod tests {
     std::fs::write(&path, file.to_string()).unwrap();
     let created = read_jobs_state(&path);
 
-    // p0 claims both due jobs: one claim record each, naming p0.
     let mut runs = p0.claim_due(now + 10 * MINUTE, now + 10 * MINUTE).unwrap();
     let claimed = read_jobs_state(&path);
     let at = |minutes: u64| iso_from_millis(now + minutes * MINUTE);
@@ -777,7 +690,6 @@ mod tests {
       }
     );
 
-    // p1's recovery keeps p0's live claims and the unread record.
     assert_eq!(
       p1.recover_interrupted_dispatches(now + 11 * MINUTE)
         .unwrap(),
@@ -785,8 +697,6 @@ mod tests {
     );
     assert_eq!(read_jobs_state(&path), claimed);
 
-    // p1's claim pass finds both jobs due and claimed: it only rolls
-    // their next runs.
     assert!(p1
       .claim_due(now + 20 * MINUTE, now + 20 * MINUTE)
       .unwrap()
@@ -809,8 +719,6 @@ mod tests {
       }
     );
 
-    // p0's run of a unwinds: p0's recovery clears its own claim, and a
-    // records the interruption.
     runs.retain(|run| run.dispatch().job.id != a.id);
     let interrupted = |state: &CronJobsState, id: &str, minutes: u64| -> Vec<AgentCronJob> {
       state
@@ -853,7 +761,6 @@ mod tests {
       }
     );
 
-    // p0 dies while it runs b: p2's recovery clears p0's claim.
     dead.lock().unwrap().insert(0);
     assert_eq!(
       p2.recover_interrupted_dispatches(now + 22 * MINUTE)
@@ -879,8 +786,6 @@ mod tests {
       }
     );
 
-    // p0's finish step of b, its claim cleared by p2, changes nothing;
-    // the unread claim record is still there.
     let run_b = runs.pop().unwrap();
     assert_eq!(
       p0.record_dispatch_result(
@@ -897,7 +802,6 @@ mod tests {
     assert_eq!(read_jobs_state(&path), dead_cleared);
     assert_eq!(dead_cleared.unread_dispatches, vec![raw_claim]);
 
-    // The next update of a corrupt file moves it aside.
     std::fs::write(&path, "{\"jobs\": [ torn").unwrap();
     assert!(p1
       .claim_due(now + 30 * MINUTE, now + 30 * MINUTE)

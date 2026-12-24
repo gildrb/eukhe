@@ -94,7 +94,6 @@ fn attributes_provider_failures_to_the_worker_owning_the_pid_at_that_time() {
   let entries = vec![
     worker_start_line("2026-09-10T20:00:00.000Z", worker_a, 53615),
     provider_failure_line("2026-09-10T20:01:00.000Z", 53615),
-    // The same pid is reused by a replacement worker an hour later.
     worker_start_line("2026-09-10T21:00:00.000Z", worker_b, 53615),
     provider_failure_line("2026-09-10T21:01:00.000Z", 53615),
   ];
@@ -157,8 +156,6 @@ fn a_same_component_restart_within_two_seconds_is_a_real_event() {
   ];
   let events = events_of(&entries, &pids_of(&entries));
   assert_eq!(events.len(), 2);
-  // The cross-component duplicate drops instead: the same crash is
-  // logged by the worker and forwarded over stderr.
   let crashed = vec![
     log_line(&[
       ("ts", serde_json::json!("2026-09-10T20:23:24.945Z")),
@@ -257,7 +254,6 @@ fn command_failures_classify_by_their_error_body() {
     assert_eq!(events[0].severity, severity, "{msg}");
     assert_eq!(events[0].summary, summary, "{msg}");
   }
-  // Quoted session names ride along as tokens.
   let events = events_of(
     &[entry(
       r#"Supervisor command set_session_name failed: Error: Agent name "Faerie" is unavailable"#,
@@ -269,8 +265,6 @@ fn command_failures_classify_by_their_error_body() {
 
 #[test]
 fn recovery_breakdown_ranks_and_caps_the_operations() {
-  // The motivating incident's held backlog: 533 uncertain operations
-  // across four kinds (TS `incident.test.ts`'s fixture).
   let operations = std::iter::repeat_n("tool_execution_start", 408)
     .chain(std::iter::repeat_n("auto_retry_end", 62))
     .chain(std::iter::repeat_n("agent_end", 47))
@@ -287,7 +281,6 @@ fn recovery_breakdown_ranks_and_caps_the_operations() {
             events[0].summary,
             "worker 5b1d3aeb91ee recovered; 533 uncertain operations not replayed (tool_execution_start x408, auto_retry_end x62, agent_end x47, message_start x16)"
         );
-  // The cap kicks in past the fourth kind.
   let five_kinds = supervisor_line(
     "2026-09-10T20:23:29.521Z",
     "Recovered worker 5b1d3aeb91ee without replaying uncertain operations: b, b, a, c, d, e",

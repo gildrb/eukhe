@@ -8,7 +8,6 @@ mod ex25_compaction;
 #[path = "../../examples/31-reload-and-restart.rs"]
 mod ex31_reload_and_restart;
 
-/// The printed text of an example's `run`.
 macro_rules! printed {
   ($example:ident) => {{
     let mut out = Vec::new();
@@ -19,9 +18,6 @@ macro_rules! printed {
   }};
 }
 
-/// `printed` with each run of consecutive `  payment ` lines sorted: sibling
-/// payments abort in parallel invocations on the multi-thread runtime, so
-/// their order varies (one JS event loop prints them in creation order).
 fn sort_payment_aborts(printed: &str) -> String {
   let mut lines: Vec<&str> = printed.lines().collect();
   let mut start = 0;
@@ -41,12 +37,6 @@ fn sort_payment_aborts(printed: &str) -> String {
   })
 }
 
-/// `printed` without `, refunded` in the declined-card block. `failFast`
-/// aborts the sibling payments when the expired card fails; whether a
-/// sibling's charge phase had already run (and so refunds) depends on how its
-/// invocation was scheduled against that failure. One JS event loop starts
-/// every charge first; parallel invocations and async storage I/O do not
-/// guarantee it.
 fn without_declined_refunds(printed: &str) -> String {
   let mut declined = false;
   printed.lines().fold(String::new(), |mut text, line| {
@@ -95,7 +85,6 @@ The process stops while the payments run, and a new one continues:
   );
 }
 
-// One thread, like the example's `main` and the JS event loop: the background compaction races the chat.
 #[tokio::test(flavor = "current_thread")]
 #[expect(
   clippy::too_many_lines,

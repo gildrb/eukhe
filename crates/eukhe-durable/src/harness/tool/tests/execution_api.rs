@@ -31,7 +31,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 type JsonTask = Task<JsonValue, JsonValue, JsonValue, ()>;
 type Targets = Arc<Mutex<Vec<(ConversationId, Option<String>)>>>;
 
-/// TS `test.child`: completes with twice its input `n`.
 fn child_task() -> JsonTask {
   define_task(
     TaskDefinition::<JsonValue, JsonValue, JsonValue, ()>::new(
@@ -52,8 +51,6 @@ fn child_task() -> JsonTask {
   )
 }
 
-/// TS `probe`: records its environment, agent, registry, commit, memos, and
-/// a child task's outcome.
 fn probe_tool(child: JsonTask, sink: Arc<Mutex<Vec<JsonValue>>>) -> Arc<ToolRegistration> {
   tool("probe", move |_, api, cx| {
     let (sink, child) = (Arc::clone(&sink), child.clone());
@@ -75,7 +72,6 @@ fn probe_tool(child: JsonTask, sink: Arc<Mutex<Vec<JsonValue>>>) -> Arc<ToolRegi
       let entry = api
         .commit(
           move |tx| async move {
-            // The next call runs in the new directory: its environment is built when it executes.
             configure(
               &tx,
               conversation,
@@ -209,7 +205,6 @@ async fn answers_a_throwing_environment_with_a_tool_error_result_and_reports_it_
     result_text(result),
     "<harness>\n[error] no sandbox\n</harness>"
   );
-  // Each preparation reports the failure and renders without an environment.
   assert_eq!(
     setup
       .reports()

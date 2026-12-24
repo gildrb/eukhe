@@ -17,11 +17,8 @@ use eukhe_core::agent_messaging::{
 use crate::worker::durable_host::bridge::content_preview;
 use crate::worker::{CommandResult, HostedSession, Worker};
 
-/// The request-id prefix of agent-message submissions.
 const AGENT_MESSAGE_REQUEST_PREFIX: &str = "agent-message:";
 
-/// The worker's agent-message ingestion state: the pause flag all four
-/// arms read and the delivery gate checks.
 pub(crate) struct AgentMessageIngest {
   paused: AtomicBool,
 }
@@ -48,25 +45,20 @@ impl Default for AgentMessageIngest {
   }
 }
 
-/// The inbox lane a withdrawn submission waited on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WithdrawnLane {
   Steer,
   FollowUp,
-  /// A passive entry write (a display row).
   Write,
 }
 
-/// One submission [`withdraw_queued`] took out of the inbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Withdrawn {
   pub(crate) request_id: String,
   pub(crate) lane: WithdrawnLane,
-  /// The input's preview text (empty for writes).
   pub(crate) text: String,
 }
 
-/// One submission waiting in `main`'s inbox, with its request id.
 struct QueuedSubmission {
   id: SubmissionId,
   lane: WithdrawnLane,
@@ -74,7 +66,6 @@ struct QueuedSubmission {
   request_id: String,
 }
 
-/// `main`'s queued submissions that carry a request id, in inbox order.
 async fn queued_submissions(
   harness: &Harness,
   main: &Conversation,
@@ -107,12 +98,7 @@ async fn queued_submissions(
   Ok(queued)
 }
 
-/// Whether `main`'s inbox still holds a submission whose request id
-/// `select` accepts.
-///
 /// # Errors
-///
-/// The `pi.inbox` document or a submission record cannot be read.
 pub(crate) async fn any_queued(
   harness: &Harness,
   main: &Conversation,
@@ -126,14 +112,7 @@ pub(crate) async fn any_queued(
   )
 }
 
-/// Withdraw `main`'s queued submissions whose request id `select`
-/// accepts, in inbox order. A submission a boundary placed in the
-/// meantime stays (it is no longer queued).
-///
 /// # Errors
-///
-/// The `pi.inbox` document or a submission record cannot be read, or an
-/// abort fails.
 pub(crate) async fn withdraw_queued(
   harness: &Harness,
   main: &Conversation,
@@ -162,9 +141,6 @@ pub(crate) async fn withdraw_queued(
 }
 
 impl Worker {
-  /// The TS `getAgentMessageSafetyStatus` wire object: the pause flag
-  /// plus the four ingestion limits (the TS constants; see the module
-  /// note for the rate-limiter deviation).
   fn agent_message_safety_status(&self) -> Value {
     json!({
         "paused": self.agent_messages.paused(),
@@ -175,15 +151,11 @@ impl Worker {
     })
   }
 
-  /// `agent_messages_status`: the safety status, no side effects.
   pub(crate) fn handle_agent_messages_status(&self) -> CommandResult {
     self.ready_session()?;
     Ok(Some(self.agent_message_safety_status()))
   }
 
-  /// `agent_messages_pause`: set the flag, then drop every queued
-  /// agent-message submission (TS also clears the rate limiter - see the
-  /// module note) and answer the safety status.
   pub(crate) async fn handle_agent_messages_pause(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     self.agent_messages.set_paused(true);
@@ -191,27 +163,18 @@ impl Worker {
     Ok(Some(self.agent_message_safety_status()))
   }
 
-  /// `agent_messages_resume`: clear the flag and answer the safety
-  /// status.
   pub(crate) fn handle_agent_messages_resume(&self) -> CommandResult {
     self.ready_session()?;
     self.agent_messages.set_paused(false);
     Ok(Some(self.agent_message_safety_status()))
   }
 
-  /// `agent_messages_clear`: drop this session's queued agent-message
-  /// submissions and answer the TS `clearQueuedAgentMessages` shape (the
-  /// removed prompts per lane).
   pub(crate) async fn handle_agent_messages_clear(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     Ok(Some(clear_queued_agent_messages(&hosted).await?))
   }
 }
 
-/// Withdraw the queued agent-message submissions (TS
-/// `clearQueuedAgentMessages`: only agent-message prompts and their cards,
-/// never client-queued prompts) and answer the removed prompts per lane,
-/// exactly the TS `{ steering, followUp }` shape.
 async fn clear_queued_agent_messages(hosted: &HostedSession) -> anyhow::Result<Value> {
   let withdrawn = withdraw_queued(hosted.harness(), &hosted.main()?, |request_id| {
     request_id.starts_with(AGENT_MESSAGE_REQUEST_PREFIX)

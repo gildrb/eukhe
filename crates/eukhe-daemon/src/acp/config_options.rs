@@ -7,15 +7,12 @@ use serde_json::Value;
 use super::producer::UpdateProducer;
 use super::types::AcpSessionUpdate;
 
-/// One selectable value (ACP `SessionConfigSelectOption`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SessionConfigSelectOption {
   pub value: String,
   pub name: String,
 }
 
-/// One session configuration option (ACP `SessionConfigOption`, the
-/// select form the product serves).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SessionConfigOption {
   pub id: String,
@@ -28,11 +25,6 @@ pub struct SessionConfigOption {
   pub options: Vec<SessionConfigSelectOption>,
 }
 
-/// The current model as the pickers present it (the TS `state.model`):
-/// identity plus the coarse `reasoning` flag (the no-registry-entry
-/// ladder's only capability signal on the agent-model shape, which
-/// carries no thinking-level map). The daemon-attached transport parses
-/// the same shape off the `get_connection_state` wire.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickerModel {
   pub id: String,
@@ -51,8 +43,6 @@ impl PickerModel {
     }
   }
 
-  /// Parse the `get_connection_state` `model` metadata (the daemon
-  /// engine's `{ id, name, provider, reasoning }`).
   pub fn from_connection_state(value: &Value) -> Option<PickerModel> {
     Some(PickerModel {
       id: value.get("id")?.as_str()?.to_string(),
@@ -70,17 +60,10 @@ impl PickerModel {
   }
 }
 
-/// The opaque model value the picker hands to clients: the serialized
-/// `[provider, model-id]` pair (TS `modelValue`).
 pub fn model_value(provider: &str, model_id: &str) -> String {
   serde_json::json!([provider, model_id]).to_string()
 }
 
-/// Build the session's configuration options (TS `sessionConfigOptions`):
-/// a `model` select over the discovered models (the current model always
-/// selectable), plus a `thought_level` select when the model has
-/// selectable levels (#2858's map-driven capability — see the gate below).
-/// No model resolves to no options, exactly like the TS builder.
 pub fn session_config_options(
   model: Option<PickerModel>,
   thinking_level: &str,
@@ -141,15 +124,10 @@ pub fn session_config_options(
   options
 }
 
-/// Serialize the options for a response payload (`configOptions`).
 pub fn config_options_value(options: &[SessionConfigOption]) -> Value {
   serde_json::json!({ "configOptions": options })
 }
 
-/// Publish the options as a `config_option_update` when they actually
-/// changed (TS `refreshConfig`'s JSON-compare gate), stamping the new
-/// set as the published state either way. Connection-scoped: the update
-/// rides origin turn 0, exactly like the TS publish call.
 pub async fn publish_config_options(
   producer: &Arc<UpdateProducer>,
   published: &tokio::sync::Mutex<Vec<SessionConfigOption>>,
@@ -208,7 +186,6 @@ mod tests {
 
   #[test]
   fn model_value_is_the_serialized_pair() {
-    // JSON.stringify shape, byte-identical: `["provider","model"]`.
     assert_eq!(model_value("faux", "faux-1"), r#"["faux","faux-1"]"#);
   }
 
@@ -220,11 +197,6 @@ mod tests {
     );
   }
 
-  /// #2858's map-driven capability: the effort picker follows the
-  /// model's addressable levels, not the coarse `reasoning` flag — a
-  /// `reasoning: false` model whose map addresses levels serves the
-  /// picker, and a list without a non-`off` entry (the `["off"]`-only
-  /// or empty shape) hides it.
   #[test]
   fn the_effort_picker_follows_the_map_driven_capability() {
     let flagged_false = PickerModel::from_model(&model("faux", "map-model", "Map Model", false));
@@ -237,12 +209,9 @@ mod tests {
     );
     assert_eq!(options[1].id, "thought_level");
     assert_eq!(options[1].options.len(), 5, "{options:?}");
-    // A model with no selectable surface (`off` only) hides the
-    // picker even when the list is non-empty.
     let off_only =
       session_config_options(Some(flagged_false.clone()), "off", &levels(&["off"]), &[]);
     assert_eq!(off_only.len(), 1, "no surface, no picker: {off_only:?}");
-    // An empty levels list hides it too.
     let none = session_config_options(Some(flagged_false), "off", &[], &[]);
     assert_eq!(none.len(), 1, "no levels, no picker: {none:?}");
   }
@@ -266,7 +235,6 @@ mod tests {
     assert_eq!(model_option.kind, "select");
     assert_eq!(model_option.category, "model");
     assert_eq!(model_option.current_value, model_value("faux", "faux-1"));
-    // Discovery order, the current model appended when undiscovered.
     let values: Vec<&str> = model_option
       .options
       .iter()
@@ -281,7 +249,6 @@ mod tests {
       ]
     );
     assert_eq!(model_option.options[0].name, "Plain (faux)");
-    // The effort option follows the current model's levels.
     let effort = &options[1];
     assert_eq!(effort.id, "thought_level");
     assert_eq!(effort.name, "Reasoning effort");
@@ -300,13 +267,10 @@ mod tests {
   #[test]
   fn duplicate_values_collapse_and_the_current_model_wins_its_slot() {
     let current = PickerModel::from_model(&model("faux", "shared", "Live Name", false));
-    // A discovered model with the same (provider, id): the current
-    // model replaces the discovered entry in place (TS `Map.set`).
     let models = vec![model("faux", "shared", "Discovered Name", false)];
     let options = session_config_options(Some(current), "off", &levels(&["off"]), &models);
     assert_eq!(options[0].options.len(), 1);
     assert_eq!(options[0].options[0].name, "Live Name (faux)");
-    // Non-reasoning current model: no effort option.
     assert_eq!(options.len(), 1);
   }
 

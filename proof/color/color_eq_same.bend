@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW color_eq_same: each channel equals itself (a walk
-# of its bits, LCw.cw.refl)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color

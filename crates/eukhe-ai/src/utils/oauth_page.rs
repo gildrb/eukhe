@@ -116,7 +116,6 @@ fn render_page(title: &str, heading: &str, message: &str, details: Option<&str>)
   page
 }
 
-/// The page shown when sign-in succeeded.
 #[must_use]
 pub fn oauth_success_html(message: &str) -> String {
   render_page(
@@ -127,7 +126,6 @@ pub fn oauth_success_html(message: &str) -> String {
   )
 }
 
-/// The page shown when sign-in failed, with optional `details`.
 #[must_use]
 pub fn oauth_error_html(message: &str, details: Option<&str>) -> String {
   render_page(

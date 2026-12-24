@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_check_fine
-# The one set alone in its layer is that layer (no family, or one agent
-# with no profile); its value is set exactly when it is a set of its own
-# id that counts (LR.rs.one), and the verdict is valid exactly when it
-# counts (LV.ck.fine_at).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

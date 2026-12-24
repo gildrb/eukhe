@@ -33,17 +33,14 @@ use serde_json::{json, Value};
 use crate::auth::manager::AuthStorage;
 use crate::kernel::shared::{host_handler, HostRequestHandlers};
 
-/// A built-in MCP integration we ship a skill package for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpCatalogEntry {
-  /// Matches the skill package import name and the `mcp:<server>` auth key.
   pub server: String,
   pub label: String,
   pub url: String,
 }
 
-/// The built-in MCP catalog (user servers go in `mcpServers` instead).
 pub const BUILTIN_MCP_CATALOG: &[(&str, &str, &str)] = &[
   ("linear", "Linear", "https://mcp.linear.app/mcp"),
   ("notion", "Notion", "https://mcp.notion.com/mcp"),
@@ -61,7 +58,6 @@ pub fn get_catalog_entry(server: &str) -> Option<McpCatalogEntry> {
     })
 }
 
-/// A user-declared MCP server config (the `mcpServers` setting).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum McpServerConfig {
@@ -70,17 +66,14 @@ pub enum McpServerConfig {
     url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     headers: Option<HashMap<String, String>>,
-    /// Env var holding a static bearer token (skips OAuth).
     #[serde(
       rename = "bearerTokenEnvVar",
       default,
       skip_serializing_if = "Option::is_none"
     )]
     bearer_token_env_var: Option<String>,
-    /// Use the generic OAuth login flow for this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     oauth: Option<bool>,
-    /// Force-disable even when credentials exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enabled: Option<bool>,
     #[serde(
@@ -115,7 +108,6 @@ pub enum McpServerConfig {
     args: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cwd: Option<String>,
-    /// Environment variables resolved from the kernel environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     env: Option<HashMap<String, EnvRef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,19 +167,15 @@ impl McpServerConfig {
   }
 }
 
-/// `{ "env": "<name>" }` stdio env reference.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvRef {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub env: Option<String>,
 }
 
-/// One `mcpServers` entry that does not parse as a [`McpServerConfig`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServerDiagnostic {
-  /// The server name: the key under `mcpServers`.
   pub name: String,
-  /// The parse error of the entry.
   pub error: String,
 }
 
@@ -197,9 +185,6 @@ impl std::fmt::Display for McpServerDiagnostic {
   }
 }
 
-/// Parse the user `mcpServers` map. Each entry that parses goes into the
-/// map. Each entry that does not parse gives one diagnostic. No entry is
-/// dropped without a diagnostic.
 #[must_use]
 pub fn parse_user_servers(
   map: &serde_json::Map<String, Value>,
@@ -220,9 +205,6 @@ pub fn parse_user_servers(
   (servers, diagnostics)
 }
 
-/// Session-scoped server supplied by the active ACP client. This is the
-/// TS `AcpMcpServerConfig` wire shape (core/mcp/acp-mcp-types.ts): literal
-/// environment values and headers, no settings-only fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AcpMcpServerConfig {
@@ -252,7 +234,6 @@ impl AcpMcpServerConfig {
   }
 }
 
-/// A resolved integration: catalog/user entry plus auth state.
 #[derive(Debug, Clone)]
 // The mirrored TS API shape is deliberate (the booleans are the
 // product's own surface, not a refactor target).
@@ -262,41 +243,21 @@ pub(crate) struct ResolvedIntegration {
   pub(crate) label: String,
   pub(crate) config: McpServerConfig,
   pub(crate) uses_oauth: bool,
-  /// True when this came from the `mcpServers` setting.
   pub(crate) user_declared: bool,
-  /// Catalog entries only: the parent service id (records keep it).
   pub(crate) catalog_service_id: Option<String>,
-  /// Catalog token services only: the entry collects exactly ONE
-  /// credential (alternative field names collapse to one prompt), so a
-  /// stored `mcp_static_token` credential under this exact id is a valid
-  /// credential source — bound to this endpoint.
   pub(crate) static_token_eligible: bool,
-  /// Catalog entries only: explicitly public no-auth AND setup-ready, so
-  /// credential-free dispatch is honest.
   pub(crate) credential_free_eligible: bool,
-  /// Ownership conflict / disabled hint for reserved names.
   pub(crate) blocked_reason: Option<String>,
 }
 
-/// Options for constructing an [`McpManager`].
 pub struct McpManagerOptions {
   pub auth_storage: AuthStorage,
-  /// Reads the current `mcpServers` setting; re-read on refresh.
   pub get_user_servers: Box<dyn Fn() -> Option<HashMap<String, McpServerConfig>> + Send + Sync>,
-  /// The agent dir: connection records (`mcp-connections.json`) and the
-  /// default local source (`mcp-services.json`) live here. `None` in
-  /// embedded hosts (in-memory records, no local source).
   pub agent_dir: Option<std::path::PathBuf>,
-  /// Declared local service-catalog sources (settings
-  /// `mcpCatalogSources`, ~-relative allowed); re-read on refresh.
   pub get_catalog_sources: Option<Box<dyn Fn() -> Vec<String> + Send + Sync>>,
-  /// Injectable verification probe (tests); the real streamable-HTTP
-  /// handshake by default.
   pub probe_override: Option<probe::McpEndpointProbe>,
 }
 
-/// Host-side MCP manager: auth gating, config resolution, `mcp.*` host
-/// requests, and ACP session servers.
 pub struct McpManager {
   auth_storage: Arc<tokio::sync::Mutex<AuthStorage>>,
   get_user_servers: Box<dyn Fn() -> Option<HashMap<String, McpServerConfig>> + Send + Sync>,
@@ -304,8 +265,6 @@ pub struct McpManager {
   get_catalog_sources: Option<Box<dyn Fn() -> Vec<String> + Send + Sync>>,
   probe_override: Option<probe::McpEndpointProbe>,
   integrations: HashMap<String, ResolvedIntegration>,
-  /// The resolved service catalog (the SAME resolution feeds integrations
-  /// and the `/mcp` view).
   service_catalog: service_catalog::McpCatalogResolution,
   connection_store: std::sync::Arc<std::sync::Mutex<connection_store::McpConnectionStore>>,
   acp_servers: std::sync::Arc<std::sync::Mutex<HashMap<String, AcpMcpServerConfig>>>,
@@ -341,27 +300,19 @@ impl McpManager {
     manager
   }
 
-  /// Re-read settings and re-resolve integrations; call after a reload.
   pub fn refresh(&mut self) {
     self.resolve_integrations();
   }
 
-  /// Reload the shared auth store (blocking lock, never on the async
-  /// runtime): a credential another process wrote — the interactive
-  /// client's `/mcp` key flow stores through its own storage instance —
-  /// becomes visible to the next view read, like the settings re-read
-  /// above.
   pub fn reload_auth_storage(&mut self) {
     let mut handle = self.auth_storage.blocking_lock();
     handle.reload();
   }
 
-  /// The resolved integrations (login resolution and status displays).
   pub(crate) fn integrations(&self) -> &HashMap<String, ResolvedIntegration> {
     &self.integrations
   }
 
-  /// The shared auth store the login flow persists into.
   pub(crate) fn auth_storage_handle(&self) -> Arc<tokio::sync::Mutex<AuthStorage>> {
     Arc::clone(&self.auth_storage)
   }
@@ -370,11 +321,7 @@ impl McpManager {
     self.resolve_integrations_over_catalog();
   }
 
-  /// Whether ACP server configs owned by `owner_id` may be released.
-  ///
   /// # Panics
-  ///
-  /// Panics if the ACP owner mutex is poisoned.
   pub fn can_release_acp_servers(&self, owner_id: &str) -> bool {
     self
       .acp_owner_id
@@ -384,18 +331,8 @@ impl McpManager {
       .is_none_or(|owner| owner == owner_id)
   }
 
-  /// Replace the ACP-supplied session servers, fenced by owner. Returns
-  /// `false` when nothing changed (or when clearing servers the owner does
-  /// not own), and `true` after a replacement.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when `owner_id` is empty, another client owns the
-  /// ACP server configuration, or two servers share a name.
-  ///
   /// # Panics
-  ///
-  /// Panics if the ACP owner or ACP server mutexes are poisoned.
   pub fn replace_acp_servers(
     &self,
     servers: &[AcpMcpServerConfig],
@@ -439,8 +376,6 @@ impl McpManager {
     Ok(true)
   }
 
-  /// True when valid credentials exist for the integration (drives
-  /// enablement; TS `isAuthed` over the resolved catalog).
   fn is_authed(&self, integration: &ResolvedIntegration) -> bool {
     if integration.blocked_reason.is_some() {
       return false;
@@ -482,7 +417,6 @@ impl McpManager {
   }
 
   fn auth_storage_blocking_snapshot(&self) -> serde_json::Map<String, Value> {
-    // The auth storage data map, read without refresh side effects.
     let handle = self.auth_storage.blocking_lock();
     let all = handle.get_all();
     match serde_json::to_value(&all) {
@@ -491,11 +425,6 @@ impl McpManager {
     }
   }
 
-  /// Auth gating the system prompt and resource loader need, as one shared
-  /// source: `-<server>/SKILL.md` overrides for built-in integrations the user
-  /// is not logged into, plus the enabled persistent generic servers (prompt
-  /// MCP guidance). Returns the manager the caller keeps for `mcp.*` host
-  /// requests.
   #[must_use]
   pub fn prompt_gating(
     user_servers: std::collections::HashMap<String, McpServerConfig>,
@@ -518,8 +447,6 @@ impl McpManager {
     )
   }
 
-  /// `-<server>/SKILL.md` overrides for every built-in integration the user
-  /// is not logged into.
   pub fn get_disabled_builtin_skill_overrides(&self) -> Vec<String> {
     BUILTIN_MCP_CATALOG
       .iter()
@@ -530,21 +457,7 @@ impl McpManager {
       .collect()
   }
 
-  /// Register the `mcp.*` host-request handlers onto a handler map
-  /// (TS `McpManager.hostHandlers`): `refresh`/`config` dispatch
-  /// plumbing, the refusal of `begin_login`, plus the bounded inventory
-  /// surface the kernel's generic `mcp` module reaches for
-  /// (`mcp.list_plugins`, `mcp.search_plugins`, `mcp.list_connections`).
-  ///
-  /// The inventory handlers capture this manager so each request serves
-  /// LIVE views (the same `pluginViews()` reads the TS handlers serve);
-  /// view computation reads the blocking auth-store snapshot, so it runs
-  /// on a blocking thread.
-  ///
   /// # Panics
-  ///
-  /// The registered handlers panic at request time if the manager or ACP
-  /// server mutex is poisoned.
   pub fn register_host_handlers(
     manager: &Arc<std::sync::Mutex<Self>>,
     handlers: &mut HostRequestHandlers,
@@ -566,8 +479,6 @@ impl McpManager {
         .transpose()
     }
 
-    // The views read the auth store through a blocking snapshot; keep that
-    // off the async runtime and report a failed read the same way for all three.
     async fn inventory<T: Send + 'static>(
       manager: Arc<std::sync::Mutex<McpManager>>,
       read: impl FnOnce(&McpManager) -> T + Send + 'static,
@@ -577,9 +488,6 @@ impl McpManager {
         .map_err(|error| anyhow::anyhow!("MCP inventory read failed: {error}"))
     }
 
-    /// The `credentialSource` marker a config carries: which credential
-    /// store the kernel's bearer comes from. A config that is not an
-    /// object carries none.
     fn with_credential_source(mut config: Value, source: &str) -> Value {
       if let Value::Object(map) = &mut config {
         map.insert("credentialSource".to_string(), json!(source));
@@ -587,8 +495,6 @@ impl McpManager {
       config
     }
 
-    /// The TS `boundedLimit`: the default when absent, a positive
-    /// integer check, then a clamp to the maximum.
     fn bounded_limit(
       value: Option<&Value>,
       default_limit: usize,
@@ -684,8 +590,6 @@ impl McpManager {
         })
       }),
     );
-    // -- the bounded inventory surface (TS `hostHandlers` list_plugins /
-    // search_plugins / list_connections) -------------------------------
 
     let manager = std::sync::Arc::clone(manager);
     let manager_for_plugins = std::sync::Arc::clone(&manager);
@@ -712,7 +616,6 @@ impl McpManager {
             payload.data.get("cursor"),
             "mcp.list_plugins received an invalid cursor",
           )?;
-          // The host reply renders the whole chain: the cursor's own text goes alone.
           let cursor = catalog_plugin_views::decode_plugin_cursor(cursor)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
           let mut views = inventory(manager, McpManager::service_catalog_views).await?;
@@ -764,19 +667,11 @@ impl McpManager {
     );
   }
 
-  /// Session-scoped servers supplied by the active ACP client.
-  ///
   /// # Panics
-  ///
-  /// Panics if the ACP server mutex is poisoned.
   pub fn get_acp_servers(&self) -> Vec<AcpMcpServerConfig> {
     self.acp_servers.lock().unwrap().values().cloned().collect()
   }
 
-  /// Enabled servers available through the generic kernel API: user-
-  /// declared servers plus connected catalog services (a pasted-token
-  /// install or an OAuth login) — legacy builtins surface through
-  /// integration skills instead.
   pub fn get_enabled_persistent_generic_servers(&self) -> Vec<String> {
     let mut servers: Vec<String> = self
       .integrations
@@ -786,8 +681,6 @@ impl McpManager {
           && if integration.user_declared {
             get_catalog_entry(&integration.server).is_none()
           } else {
-            // Catalog services: connected and not legacy
-            // builtins (their ids resolve through skills).
             integration.catalog_service_id.is_some()
               && self
                 .service_descriptor(&integration.server)
@@ -801,11 +694,6 @@ impl McpManager {
     servers
   }
 
-  /// The connections roster for the `/mcp` connections view: every
-  /// resolved integration (built-in catalog plus user-declared servers)
-  /// with its connected state, display kind, transport, and whether it
-  /// surfaces through the generic kernel API (whose tools the view can
-  /// list). Sorted by label.
   pub fn connection_roster(&self) -> Vec<McpConnectionEntry> {
     let generic: std::collections::HashSet<String> = self
       .get_enabled_persistent_generic_servers()
@@ -845,7 +733,6 @@ impl McpManager {
     entries
   }
 
-  /// Status for the `/mcp list` command.
   pub fn list_status(&self) -> Vec<McpServerStatus> {
     self
       .integrations
@@ -860,7 +747,6 @@ impl McpManager {
   }
 }
 
-/// One `/mcp list` row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerStatus {
@@ -870,9 +756,6 @@ pub struct McpServerStatus {
   pub uses_oauth: bool,
 }
 
-/// One `/mcp` connections-view row (the daemon's `get_mcp_connections`
-/// response): the roster entry with its connected state, display kind,
-/// transport, and whether it surfaces through the generic kernel API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 // The mirrored TS API shape is deliberate (the booleans are the
@@ -881,18 +764,11 @@ pub struct McpServerStatus {
 pub struct McpConnectionEntry {
   pub server: String,
   pub label: String,
-  /// Connected: credentials present and the server enabled.
   pub connected: bool,
   pub uses_oauth: bool,
-  /// The auth kind the view shows (`subscription` / `api key`), or the
-  /// transport for credential-less stdio/http servers.
   pub auth_kind: String,
-  /// The transport (`http` / `stdio`).
   pub transport: String,
-  /// True for a user-declared `mcpServers` entry (false: built-in).
   pub user_declared: bool,
-  /// True when the server surfaces through the generic kernel API (its
-  /// tools are listable through `mcp.list_tools`).
   pub generic: bool,
 }
 
@@ -938,8 +814,6 @@ mod tests {
     })
   }
 
-  /// One bad entry beside a good one: the good one parses and the bad
-  /// one gives one diagnostic that names it. No entry is lost.
   #[test]
   fn a_bad_user_server_gives_a_diagnostic_and_the_good_one_stays() {
     let map = json!({
@@ -990,8 +864,6 @@ mod tests {
 
   #[test]
   fn connection_roster_covers_builtins_and_user_servers() {
-    // The /mcp view's roster: built-ins with their catalog kind, user
-    // stdio servers with their transport, label-sorted.
     let mut user_servers = HashMap::new();
     user_servers.insert(
       "fixture-echo".to_string(),
@@ -1026,7 +898,6 @@ mod tests {
     assert!(!linear.user_declared);
     assert_eq!(linear.auth_kind, "subscription");
     assert_eq!(linear.transport, "http");
-    // An OAuth-bearing user server keeps the TS auth-kind cell.
     let mut oauth_servers = HashMap::new();
     oauth_servers.insert(
       "hooked".to_string(),
@@ -1040,7 +911,6 @@ mod tests {
       .expect("hooked");
     assert_eq!(hooked.auth_kind, "subscription");
     assert!(!hooked.connected, "no stored credentials yet");
-    // A bearer-token env server reports the TS api-key kind.
     let mut env_servers = HashMap::new();
     env_servers.insert(
       "search".to_string(),
@@ -1057,7 +927,6 @@ mod tests {
 
   #[test]
   fn builtin_catalog_and_skill_overrides() {
-    // Both built-ins start disabled without credentials.
     let manager = manager_with(None);
     let overrides = manager.get_disabled_builtin_skill_overrides();
     assert_eq!(
@@ -1072,7 +941,6 @@ mod tests {
     let linear = status.iter().find(|row| row.server == "linear").unwrap();
     assert!(!linear.enabled);
     assert!(linear.uses_oauth);
-    // No user servers -> no generic persistent servers.
     assert_eq!(manager.get_enabled_persistent_generic_servers().len(), 0);
   }
 
@@ -1100,10 +968,7 @@ mod tests {
     let manager = manager_with(Some(user_servers));
     let generic = manager.get_enabled_persistent_generic_servers();
     assert!(generic.contains(&"toolchain".to_string()));
-    // The env-var server stays disabled until SEARCH_TOKEN is set in the
-    // environment (bearer-token auth requires the token at hand).
     assert!(!generic.contains(&"search".to_string()));
-    // Catalog overrides by users are not enableable.
     let mut override_servers = HashMap::new();
     override_servers.insert(
       "linear".to_string(),
@@ -1119,7 +984,7 @@ mod tests {
   fn generic_name_pattern() {
     assert!(is_generic_server_name("a"));
     assert!(is_generic_server_name("Tool_2-go"));
-    assert!(!is_generic_server_name("")); // empty
+    assert!(!is_generic_server_name(""));
     assert!(!is_generic_server_name("-leading"));
     assert!(!is_generic_server_name("has space"));
     assert!(!is_generic_server_name(&"x".repeat(65)));
@@ -1137,19 +1002,14 @@ mod tests {
       env: HashMap::new(),
     }];
     assert!(manager.replace_acp_servers(&servers, "client-a").unwrap());
-    // Same owner, identical servers -> no change reported.
     assert!(!manager.replace_acp_servers(&servers, "client-a").unwrap());
-    // Another client cannot take ownership.
     assert!(manager.replace_acp_servers(&servers, "client-b").is_err());
     assert!(!manager.can_release_acp_servers("client-b"));
     assert!(manager.can_release_acp_servers("client-a"));
-    // Duplicates are rejected.
     let duplicate = vec![servers[0].clone(), servers[0].clone()];
     assert!(manager.replace_acp_servers(&duplicate, "client-a").is_err());
-    // Clearing requires the owner.
     assert!(manager.replace_acp_servers(&[], "client-a").unwrap());
     assert_eq!(manager.get_acp_servers().len(), 0);
-    // Owner id is required.
     assert!(manager.replace_acp_servers(&servers, "").is_err());
   }
 
@@ -1199,7 +1059,6 @@ mod tests {
     let mut handlers = HostRequestHandlers::default();
     McpManager::register_host_handlers(&manager, &mut handlers);
     let config = handlers.get("mcp.config").unwrap().clone();
-    // Unknown server -> empty object.
     let result = config(crate::kernel::shared::HostRequestPayload {
       data: json!({ "server": "nope" }),
       cell_source_code: None,
@@ -1207,7 +1066,6 @@ mod tests {
     .await
     .unwrap();
     assert!(result.as_object().unwrap().is_empty());
-    // ACP server -> config with credentialSource.
     let servers = vec![AcpMcpServerConfig::Stdio {
       name: "session-tool".to_string(),
       command: "run".to_string(),
@@ -1232,7 +1090,6 @@ mod tests {
     .unwrap();
     assert_eq!(result["type"], "stdio");
     assert_eq!(result["credentialSource"], "acp");
-    // Missing server argument errors.
     let error = config(crate::kernel::shared::HostRequestPayload {
       data: json!({}),
       cell_source_code: None,
@@ -1242,8 +1099,6 @@ mod tests {
     assert_eq!(error.to_string(), "mcp.config requires a server");
   }
 
-  /// A run's `mcp.begin_login` is refused at once (no browser, no
-  /// callback wait) with the text that names the user's `/mcp login`.
   #[tokio::test]
   async fn a_runs_login_request_is_refused_at_once() {
     let manager = std::sync::Arc::new(std::sync::Mutex::new(manager_with(None)));
@@ -1275,8 +1130,6 @@ mod tests {
     let mut handlers = HostRequestHandlers::default();
     McpManager::register_host_handlers(&manager, &mut handlers);
     let list_plugins = handlers.get("mcp.list_plugins").expect("wired").clone();
-    // Default page: the first 50 plugin cards, and the real catalog is
-    // present (the compiled builtins resolve).
     let page = list_plugins(crate::kernel::shared::HostRequestPayload {
       data: json!({}),
       cell_source_code: None,
@@ -1292,7 +1145,6 @@ mod tests {
         .any(|entry| entry["serviceId"] == json!("linear")),
       "the compiled builtin catalog services page"
     );
-    // The status filter reaches the host and validates.
     let filtered = list_plugins(crate::kernel::shared::HostRequestPayload {
       data: json!({ "connectionStatus": "connected" }),
       cell_source_code: None,
@@ -1327,7 +1179,6 @@ mod tests {
       error.to_string(),
       "mcp.list_plugins connectionStatus must be a string"
     );
-    // The cursor is digits-only; the limit clamps to the host maximum.
     let error = list_plugins(crate::kernel::shared::HostRequestPayload {
       data: json!({ "cursor": "not-digits" }),
       cell_source_code: None,
@@ -1358,8 +1209,6 @@ mod tests {
       clamped["plugins"].as_array().unwrap().len() <= 200,
       "the host clamps the page size to its maximum"
     );
-    // A limit under the catalog size pages with a cursor; following the
-    // cursor yields the rest.
     let total = page["plugins"].as_array().unwrap().len();
     if total > 2 {
       let first = list_plugins(crate::kernel::shared::HostRequestPayload {
@@ -1402,7 +1251,6 @@ mod tests {
       .iter()
       .any(|entry| entry["serviceId"] == json!("linear")));
     assert_eq!(result["nextCursor"], serde_json::Value::Null);
-    // The query is required to be a non-empty string.
     for bad in [json!(["query", ""]), json!({}), json!({ "query": "   " })] {
       let error = search(crate::kernel::shared::HostRequestPayload {
         data: bad,
@@ -1445,7 +1293,6 @@ mod tests {
       },
     );
     let manager = std::sync::Arc::new(std::sync::Mutex::new(manager_with(Some(user_servers))));
-    // A session ACP server surfaces as its own connected row.
     manager
       .lock()
       .unwrap()
@@ -1470,8 +1317,6 @@ mod tests {
     .await
     .unwrap();
     let connections = result["connections"].as_array().expect("connections");
-    // Every row carries the dispatch id, a status, and a transport; rows
-    // sort by connectionId.
     let mut ids = Vec::new();
     for entry in connections {
       assert!(entry["connectionId"]
@@ -1484,7 +1329,6 @@ mod tests {
     let mut sorted_ids = ids.clone();
     sorted_ids.sort();
     assert_eq!(ids, sorted_ids, "connection rows sort by connectionId");
-    // The user stdio server and the ACP server both have rows.
     assert!(ids.contains(&"fixture-echo".to_string()));
     assert!(ids.contains(&"session-tool".to_string()));
     let acp_row = connections
@@ -1494,7 +1338,6 @@ mod tests {
     assert_eq!(acp_row["status"], json!("connected"));
     assert_eq!(acp_row["transport"], json!("stdio"));
     assert_eq!(acp_row["source"], json!("acp"));
-    // No setup_required status ever leaks into the inventory rows.
     for entry in connections {
       assert_ne!(entry["status"], json!("setup_required"));
     }

@@ -1,6 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: the
-# decision the IPv4 grammar takes on the text four octets write
-
 import Base
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
@@ -9,9 +6,6 @@ import ./chars.bend as LIp
 import ./read.bend as LRd
 import ./quad.bend as LQd
 import ./decide.bend as LDc
-
-# Before the address
-# ------------------
 
 def pd4.alpha(m: Maybe<&2, Char>) -> {Ip.alpha(m) == S.mletter(m) : Bool}:
   match m:
@@ -31,7 +25,6 @@ def pd4.edge4_pair(q: Maybe<&2, Char>, +p: Maybe<&2, Char>) -> {Ip.edge4((p, q))
       %Equal.sym(Bool, Ip.alpha(p), S.mletter(p), pd4.alpha(p)) : {Bool.and(S.k_edge4(S.kind(c)), Bool.not(Bool.and(Char.is_eq(c, '/'), _))) == S.before4.of(Some{c}, p) : Bool}
       {==}
 
-# the last two chars of c, d, then s
 def pd4.last2_cc(s: String, +c: Char, +d: Char) -> {Ip.last2(s, Some{c}, Some{d}) == (S.before_last(SCon{c, SCon{d, s}}), S.last(SCon{c, SCon{d, s}})) : Maybe<&2, Char> & Maybe<&2, Char>}:
   match s:
     case SNil{}:
@@ -39,7 +32,6 @@ def pd4.last2_cc(s: String, +c: Char, +d: Char) -> {Ip.last2(s, Some{c}, Some{d}
     case SCon{+e, v}:
       pd4.last2_cc(v, d, e)
 
-# the reader's last two chars are the spec's
 def pd4.last2(s: String) -> {Ip.last2(s, None{}, None{}) == (S.before_last(s), S.last(s)) : Maybe<&2, Char> & Maybe<&2, Char>}:
   match s:
     case SNil{}:
@@ -55,9 +47,6 @@ def pd4.edge4(+b: String) -> {Ip.edge4(Ip.last2(b, None{}, None{})) == S.before4
   %Equal.sym(Maybe<&2, Char> & Maybe<&2, Char>, Ip.last2(b, None{}, None{}), (S.before_last(b), S.last(b)), pd4.last2(b)) : {Ip.edge4(_) == S.before4(b) : Bool}
   pd4.edge4_pair(S.last(b), S.before_last(b))
 
-# After the address
-# -----------------
-
 def pd4.sep(u: String) -> {Ip.after4.sep(Ip.Sym.list(u)) == S.after4.sep(u) : Bool}:
   match u:
     case SNil{}:
@@ -66,7 +55,6 @@ def pd4.sep(u: String) -> {Ip.after4.sep(Ip.Sym.list(u)) == S.after4.sep(u) : Bo
       %Equal.sym(Bool, Ip.Sym.alnum(Ip.Sym.of(d)), S.k_alnum(S.kind(d)), LIp.pip.alnum_of(d)) : {Bool.not(_) == Bool.not(S.k_alnum(S.kind(d))) : Bool}
       {==}
 
-# what the spec asks of the chars after an IPv4: k, then u
 def pd4.A4(+k: S.CKind, u: String) -> Bool:
   Bool.and(Bool.not(S.k_word(k)), Bool.or(Bool.not(S.k_sep(k)), S.after4.sep(u)))
 
@@ -96,15 +84,11 @@ def pd4.after4(t: String) -> {Ip.after4(Ip.Sym.list(t)) == S.after4(t) : Bool}:
     case SCon{+c, +u}:
       Equal.trans(Bool, Ip.after4(Ip.Sym.of(c) <> Ip.Sym.list(u)), pd4.A4(LIp.pip.kind(Ip.Sym.of(c)), u), pd4.A4(S.kind(c), u), pd4.after4_y(Ip.Sym.of(c), u), Equal.cong(S.CKind, Bool, k => pd4.A4(k, u), LIp.pip.kind(Ip.Sym.of(c)), S.kind(c), LIp.pip.kind_of(c)))
 
-# The decision
-# ------------
-
 def pd4.first_ok(q: Ip.Quad) -> {Ip.first_ok(q) == S.first_ok(q) : Bool}:
   match q:
     case Ip.Quad{a, b, c, d}:
       {==}
 
-# the length the grammar answers is the length of what s writes
 def pd4.len_app(+s: String, +t: String) -> {Nat.sub(List.length(&2, Ip.Sym, Ip.Sym.list(String.append(s, t))), List.length(&2, Ip.Sym, Ip.Sym.list(t))) == String.length(s) : Nat}:
   +ls = List.length(&2, Ip.Sym, Ip.Sym.list(s))
   +lt = List.length(&2, Ip.Sym, Ip.Sym.list(t))
@@ -117,7 +101,6 @@ def pd4.len4(+q: Ip.Quad, +t: String) -> {Nat.sub(List.length(&2, Ip.Sym, Ip.Sym
   %LQd.pqd.qt_app(q, t) : {Nat.sub(List.length(&2, Ip.Sym, Ip.Sym.list(_)), List.length(&2, Ip.Sym, Ip.Sym.list(t))) == String.length(S.quad_text(q, "")) : Nat}
   pd4.len_app(S.quad_text(q, ""), t)
 
-# the quad read, and what follows it
 def pd4.got(+q: Ip.Quad, +t: String, +h: {S.quad_ok(q) == True{} : Bool}, +ht: {S.stops4(t) == True{} : Bool}) -> {Ip.v4.go(True{}, S.quad_text(q, t)) == S.ans(Bool.and(S.first_ok(q), S.after4(t)), String.length(S.quad_text(q, ""))) : Maybe<&2, Nat>}:
   +hs = LRd.prd.drun_end4(t, ht)
   +L = String.length(S.quad_text(q, ""))
@@ -149,7 +132,6 @@ def pd4.go(g: Bool, v: Bool, +q: Ip.Quad, +t: String, +h: {S.quad_ok(q) == True{
       %Equal.sym(Bool, Bool.and(Bool.and(S.first_ok(q), S.after4(t)), True{}), Bool.and(S.first_ok(q), S.after4(t)), LIp.pip.and_true(Bool.and(S.first_ok(q), S.after4(t)))) : {Ip.v4.go(Bool.not(v), S.quad_text(q, t)) == S.ans(Bool.and(_, Bool.not(v)), String.length(S.quad_text(q, ""))) : Maybe<&2, Nat>}
       pd4.go_v(v, q, t, h, ht)
 
-# every four octets, then t, are decided as the spec decides
 def pd4.decides(+q: Ip.Quad, +before: String, +t: String, +ok: {S.quad_ok(q) == True{} : Bool}, +st: {S.stops4(t) == True{} : Bool}) -> {Ip.v4(before, S.quad_text(q, t)) == S.take4(q, before, t, Cx.vctx(before)) : Maybe<&2, Nat>}:
   %Equal.sym(Bool, Ip.edge4(Ip.last2(before, None{}, None{})), S.before4(before), pd4.edge4(before)) : {Ip.v4.go(Bool.and(_, Bool.not(Cx.vctx(before))), S.quad_text(q, t)) == S.take4(q, before, t, Cx.vctx(before)) : Maybe<&2, Nat>}
   pd4.go(S.before4(before), Cx.vctx(before), q, t, ok, st)

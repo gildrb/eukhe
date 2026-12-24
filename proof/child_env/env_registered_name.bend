@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW env_registered_name
-#
-# PROOF: the upper case of n is r (LN.pcn.up_of), and the registry lists r (LN.pcn.listed_name).
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv

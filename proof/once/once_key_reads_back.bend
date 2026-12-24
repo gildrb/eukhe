@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_key_reads_back
-#
-# PROOF: the entry answers each spelled request with its key
-# (LE.oe.key_answers): the scope spelled before the id spelled; the
-# wire reads a string that fits back (wire_str_round_trip), twice, and
-# nothing is left after the id.
-
 import Base
 import ../../bend/once.bend as O
 import ../../bend/ffi_once.bend as FO

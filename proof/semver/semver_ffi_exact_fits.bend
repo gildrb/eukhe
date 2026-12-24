@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW semver_ffi_exact_fits
-#
-# As semver_ffi_exact, carrying the fits: a decoded string's length fits
-# (an encoding whose length does not fit reads as no string:
-# wire_nat_too_long), and a decoded list's count is a decoded Nat
-# (wire_nat_decoded_fits) equal to its length (the item loop counts it).
-
 import Base
 import ../../bend/ffi_semver.bend as FSv
 import ../../bend/wire.bend as Wr
@@ -35,7 +28,6 @@ def sf.got_bad(-G: Type, -x: String, -r: String, e: {Wr.Got{x, r} == Wr.Bad{} : 
   %e : sf.DT(_, G)
   Unit{}
 
-# a decoded string's length fits
 def sf.str_fits.at(b: Bool, +s: String, +a: String, +r: String, eb: {LawsBase.wire_fits(String.length(a)) == b : Bool}, e1: {s == Wr.put_str(a, r) : String}, ed: {Wr.get_str(s) == Wr.Got{a, r} : Wr.Dec<String>}) -> {LawsBase.wire_fits(String.length(a)) == True{} : Bool}:
   match b:
     case True{}:
@@ -83,9 +75,6 @@ def sf.nat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 
 def sf.nat(+s: String) -> sf.NP(s, Wr.get_nat(s)):
   sf.nat.at(s, Wr.get_nat(s), {==})
-
-# Lists of strings
-# ----------------
 
 def sf.PL(s: String, m: Nat, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
@@ -166,10 +155,6 @@ def sf.ltop(-s: String, d: Wr.Dec<Nat>, np: sf.NP(s, d)) -> sf.TP(s, Wr.get_list
 def sf.tags(+s: String) -> sf.TP(s, Wr.get_list(~String, ~Wr.get_str, s)):
   sf.ltop(s, Wr.get_nat(s), sf.nat(s))
 
-# The request
-# -----------
-
-# a request spelled before rest
 def sf.spell(q: FSv.Req, rest: String) -> String:
   match q:
     case FSv.QRelease{c, ts}:

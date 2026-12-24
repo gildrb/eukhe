@@ -1,7 +1,5 @@
 use eukhe_types::pi_ai::{IndexMap, Message, UserContent, UserContentBlock};
 
-/// Copilot `X-Initiator`: `"agent"` when the last message is not a user
-/// message (a follow-up after assistant/tool messages), else `"user"`.
 #[must_use]
 pub fn infer_copilot_initiator(messages: &[Message]) -> &'static str {
   if messages
@@ -20,8 +18,6 @@ fn has_image(blocks: &[UserContentBlock]) -> bool {
     .any(|block| matches!(block, UserContentBlock::Image(_)))
 }
 
-/// Whether any user or tool-result message carries an image (Copilot
-/// requires `Copilot-Vision-Request` then).
 #[must_use]
 pub fn has_copilot_vision_input(messages: &[Message]) -> bool {
   messages.iter().any(|message| match message {
@@ -34,7 +30,6 @@ pub fn has_copilot_vision_input(messages: &[Message]) -> bool {
   })
 }
 
-/// Per-request Copilot headers, in TS insertion order.
 #[must_use]
 pub fn build_copilot_dynamic_headers(
   messages: &[Message],

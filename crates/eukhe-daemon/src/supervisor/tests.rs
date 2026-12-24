@@ -6,10 +6,6 @@ use crate::timeouts::{self, RESTART_GIVE_UP_AFTER};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
-/// Failures spaced wider than the restart window never give the worker
-/// up: each one is the only failure in its window. This pins the budget's
-/// clock (the laws pin the decision): a gap past the window saturates at
-/// the window before the core call, and drops every age.
 #[test]
 fn failures_wider_than_the_window_never_give_up() {
   let base = std::time::Instant::now();
@@ -25,8 +21,6 @@ fn failures_wider_than_the_window_never_give_up() {
   assert_eq!(verdicts, vec![first; 20]);
 }
 
-/// A relaunch that FAILS produced no worker: each failed relaunch counts
-/// against the restart budget, so the watch loop gives the worker up.
 #[tokio::test(start_paused = true)]
 async fn a_failed_relaunch_accumulates_to_the_give_up_cap() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -78,11 +72,6 @@ async fn a_failed_relaunch_accumulates_to_the_give_up_cap() {
   );
 }
 
-/// A stop that lands while the watch loop is on the give-up cap leaves
-/// the terminal state to the stop: the give-up arm returns without
-/// persisting `Failed` (the stop's tombstone already owns the next boot's
-/// verdict) and without removing the resident (the stop path owns the
-/// removal), so a cleanly stopped worker is not adopted as `GaveUp`.
 #[tokio::test(start_paused = true)]
 async fn a_stop_during_the_storm_leaves_the_terminal_state_to_the_stop() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -117,8 +106,6 @@ async fn a_stop_during_the_storm_leaves_the_terminal_state_to_the_stop() {
     descriptor,
     dir.path().join("w-storm-stop.descriptor.json"),
   ));
-  // The storm is at the cap and the stop already landed (the stop
-  // path sets the flag before it finalizes the worker).
   {
     let mut budget = resident.restart_budget.lock().await;
     for _ in 0..RESTART_GIVE_UP_AFTER {
@@ -144,12 +131,7 @@ async fn a_stop_during_the_storm_leaves_the_terminal_state_to_the_stop() {
   );
 }
 
-/// An adopted worker's watch parks on the kernel's exit notification and
-/// hands the exit to whoever owns the resident now - a stop that landed,
-/// or a relaunch elsewhere that took the resident's pid. Both cases return
-/// at the exit without entering the crash arm, and with no timer in the
-/// runtime the paused clock cannot advance.
-#[cfg(any(target_os = "linux", target_os = "macos"))] // the kernel-watch arms
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(start_paused = true)]
 async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -164,7 +146,6 @@ async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
     .expect("supervisor"),
   );
   {
-    // A stop that landed owns the exit's terminal state.
     let mut worker = std::process::Command::new("sleep")
       .arg("600")
       .spawn()
@@ -218,8 +199,6 @@ async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
   }
 }
 
-/// The watched adopted worker's resident, with the descriptor carrying the
-/// watched pid (the post-exit ownership check compares against it).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn adopted_watch_resident(dir: &std::path::Path, pid: u32) -> Arc<ResidentWorker> {
   let descriptor: DaemonWorkerDescriptor = serde_json::from_value(serde_json::json!({
@@ -245,15 +224,6 @@ fn adopted_watch_resident(dir: &std::path::Path, pid: u32) -> Arc<ResidentWorker
   )
 }
 
-/// The saved-session surfaces (the `list --all` summary row and the
-/// `list_saved_sessions` catalog row) carry the persisted thinking
-/// level: the agents-view Model column renders "model:level" for
-/// sessions without a live worker, top-level and subagent alike.
-/// TS #2506's `serializeSavedSessionInfo`: the listing arm's bucket
-/// attach publishes `deletedDescendantUsage` on the saved row - the
-/// agents-view recursive rollup's deleted-descendant term. Absent
-/// rows (no tombstoned descendants) carry no field, matching the
-/// optional wire shape.
 #[test]
 fn saved_session_rows_publish_deleted_descendant_usage() {
   let dir = std::env::temp_dir().join(format!("pa-saved-dd-{}", uuid::Uuid::new_v4()));
@@ -277,7 +247,6 @@ fn saved_session_rows_publish_deleted_descendant_usage() {
     row["deletedDescendantUsage"],
     json!({ "inputTokens": 1_100, "outputTokens": 110, "cost": 0.5 })
   );
-  // Absent again: the field never rides as a null.
   info.deleted_descendant_usage = None;
   let row = saved_session_row(&info);
   assert!(row.get("deletedDescendantUsage").is_none());
@@ -302,8 +271,6 @@ fn saved_session_rows_carry_the_persisted_thinking_level() {
   let row = saved_session_row(&info);
   assert_eq!(row["thinkingLevel"], json!("high"));
   assert_eq!(row["model"], json!({ "provider": "p", "modelId": "m" }));
-  // A session file without a persisted level stays bare (a fresh
-  // draft, or a model that cannot think).
   let mut draft = crate::session_store::SessionFile::create("/tmp", None, 0);
   let draft_path = dir.join(format!("{}.jsonl", draft.session_id()));
   draft.set_path(draft_path.clone());
@@ -319,11 +286,6 @@ fn saved_session_rows_carry_the_persisted_thinking_level() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The saved-session surfaces publish the scan's own-usage summary (TS
-/// `serializeSavedSessionInfo` and `summaryForInactiveSession`): the
-/// agents-view spend columns and the archived-row keep-condition read
-/// `usage.cost`; a session with no billable work stays bare, exactly
-/// like TS's undefined serialization.
 #[test]
 fn saved_session_rows_publish_the_own_usage_summary() {
   let dir = std::env::temp_dir().join(format!("pa-saved-usage-{}", uuid::Uuid::new_v4()));
@@ -352,7 +314,6 @@ fn saved_session_rows_publish_the_own_usage_summary() {
     summary["usage"],
     json!({ "inputTokens": 105, "outputTokens": 10, "cost": 0.25 })
   );
-  // A draft with no billable work stays bare on both surfaces.
   let mut draft = crate::session_store::SessionFile::create("/tmp", None, 0);
   let draft_path = dir.join(format!("{}.jsonl", draft.session_id()));
   draft.set_path(draft_path.clone());
@@ -363,10 +324,6 @@ fn saved_session_rows_publish_the_own_usage_summary() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// TS `summaryForInactiveSession` publishes the header binding: a saved
-/// row carries its `parentSessionPath` (only when one is recorded — TS's
-/// `undefined` is omitted) and its `rlmDepth`, so a non-resident bound
-/// session keeps its family edge for the family classifiers.
 #[test]
 fn saved_session_summaries_carry_the_parent_binding() {
   let dir = std::env::temp_dir().join(format!("pa-saved-binding-{}", uuid::Uuid::new_v4()));
@@ -415,8 +372,6 @@ async fn worker_probe_fails_at_the_deadline_and_names_the_worker() {
 
 #[tokio::test]
 async fn worker_probe_accepts_a_live_socket() {
-  // A short-named temp dir: the socket path stays within the AF_UNIX
-  // limit even under macOS's long per-user TMPDIR.
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("live.sock");
   let listener = eukhe_types::platform::transport::bind_transport(
@@ -432,11 +387,6 @@ async fn worker_probe_accepts_a_live_socket() {
   drop(listener);
 }
 
-/// The boot roster seed runs exactly once, in the background, once
-/// adoption settles: the adoption pass hands back the seed task's
-/// handle, and the seed roots are the registry's residents. An empty
-/// descriptor dir adopts nothing; the pre-registered root anchors the
-/// family the seed must publish.
 #[tokio::test]
 async fn adoption_settles_then_seeds_the_roster_once() {
   let dir = std::env::temp_dir().join(format!("pa-adopt-seed-{}", uuid::Uuid::new_v4()));
@@ -509,9 +459,6 @@ async fn adoption_settles_then_seeds_the_roster_once() {
     ))
     .await;
 
-  // Adoption adopts nothing (the descriptor dir is empty) and hands
-  // back the boot seed task; the seed publishes membership, then its
-  // detached hydration publishes the durable display fields.
   let mut events = supervisor.events.subscribe();
   supervisor.adopt_persisted_workers().await;
   crate::supervisor_roster_seed::tests::drain_pending_seeds_for_tests(&supervisor).await;
@@ -536,9 +483,6 @@ async fn adoption_settles_then_seeds_the_roster_once() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The shutdown gate: a create dispatched while the supervisor stops
-/// must fail instead of launching a worker the stop pass would miss
-/// (a late create racing a shutdown would orphan its worker process).
 #[tokio::test]
 async fn a_create_while_shutting_down_is_refused() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -573,9 +517,6 @@ async fn a_create_while_shutting_down_is_refused() {
   );
 }
 
-/// The shutdown gate and the accept loop's exit flag are separate: the
-/// gate refuses creates the moment a terminal stop begins, but the
-/// loop must stay up until `begin_shutdown` finishes stopping the workers.
 #[tokio::test]
 async fn begin_shutdown_sets_the_accept_exit_after_the_stop_pass() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -596,14 +537,6 @@ async fn begin_shutdown_sets_the_accept_exit_after_the_stop_pass() {
   );
 }
 
-/// A kill whose stop never durably started — the stop tombstone's
-/// persist fails, the only `Err` `stop_worker` takes — must not run
-/// the kill's belt: the worker is untouched and the kill stays
-/// retryable (TS `stopWorkerUntracked` throws before any teardown).
-/// The belt otherwise cancels the session tree's jobs, archives the
-/// root file, and — for a ledger delete — sweeps the child's
-/// artifacts against a live worker whose resident still serves the
-/// file (its stores may still grow).
 #[tokio::test]
 async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -616,8 +549,6 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
     "{\"type\":\"session\",\"version\":3,\"id\":\"live-1\",\"timestamp\":\"t\",\"cwd\":\"/c\"}\n",
   )
   .unwrap();
-  // The live child's artifact partition: a ledger delete's belt
-  // would sweep it; the gated belt must leave it in place.
   let artifacts = agent_dir.join("session-artifacts").join("live-1");
   std::fs::create_dir_all(&artifacts).unwrap();
   std::fs::write(artifacts.join("scheduled-jobs.json"), "{}").unwrap();
@@ -664,8 +595,6 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
   let resident = ResidentWorker::new("w-live".to_string(), descriptor, persist_target);
   supervisor.registry.insert(resident.clone()).await;
 
-  // A ledger-delete kill (delete_subagent's shape: the rest carries
-  // the marker, so the plain-kill path owns it).
   let rest = Map::from_iter([
     ("rlmLedgerDelete".to_string(), json!("user")),
     ("rlmChildId".to_string(), json!("child-1")),
@@ -675,8 +604,6 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
     .await
     .expect_err("the stop tombstone cannot persist");
 
-  // The stop never started: the resident stays owned (retryable)
-  // and the live child's artifacts survive the belt.
   assert!(
     supervisor.registry.get("w-live").await.is_some(),
     "the stop never durably started, so the worker stays owned"
@@ -687,13 +614,6 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
   );
 }
 
-/// A plain kill holds the route-side tombstone when its stop's
-/// redundant re-write fails: the durable intent is already on disk,
-/// so the stop proceeds (the escalation runs, the registry row goes,
-/// the stop is intentional) instead of aborting and leaving the
-/// killed worker running on its session lease until the next boot —
-/// the finding-#5 symptom. The belt gate stays keyed on the stop
-/// that never durably started: no tombstone at all still fails.
 #[tokio::test]
 async fn an_existing_tombstone_carries_the_stop_past_its_failed_re_write() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -732,16 +652,12 @@ async fn an_existing_tombstone_carries_the_stop_past_its_failed_re_write() {
       rest: Map::default(),
     },
     consecutive_failures: 0,
-    // The route-side tombstone the plain kill's pre-route persist
-    // wrote before the forward.
     stop_requested_at: Some("2026-09-26T00:00:00Z".to_string()),
     archive_on_stop: Some(true),
     last_failure_at: None,
     last_error: None,
     rest: Map::default(),
   };
-  // The persist target is a directory: the tombstone's redundant
-  // re-write fails (the rename onto a directory cannot land).
   let persist_target = sessions_dir.join("w.d");
   std::fs::create_dir(&persist_target).unwrap();
   let resident = ResidentWorker::new("w-live".to_string(), descriptor, persist_target);
@@ -762,13 +678,6 @@ async fn an_existing_tombstone_carries_the_stop_past_its_failed_re_write() {
   );
 }
 
-/// The first OS signal's drain: the gate rejects new work, every
-/// client gets the `daemon_closing` event, and the running turn
-/// settles inside its worker's routed `shutdown` before the stop
-/// pass retires the worker (descriptor gone - no supervisor-lost
-/// lingering) and lets the accept loop exit. The fake worker holds
-/// its `shutdown` reply on a test-controlled settle, so a pass that
-/// does not wait for the flush barrier fails the assertions below.
 #[tokio::test]
 async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -904,10 +813,6 @@ async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
   pump.abort();
 }
 
-/// A turn-long client route rides TS's 24 h worker-request budget
-/// (`WORKER_REQUEST_TIMEOUT_MS`, daemon-supervisor.ts:204), not the
-/// invented ten-minute cap: a `prompt_and_wait` whose worker answers a
-/// virtual hour later still succeeds.
 #[tokio::test(start_paused = true)]
 async fn a_prompt_and_wait_route_outlives_the_old_ten_minute_cap() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -939,8 +844,6 @@ async fn a_prompt_and_wait_route_outlives_the_old_ten_minute_cap() {
     descriptor,
     descriptor_dir.join("w-longroute.descriptor.json"),
   ));
-  // The fake worker holds the turn for a virtual hour — past the old
-  // ten-minute cap, inside the 24 h worker-request budget.
   let (cmd_tx, mut cmd_rx) = mpsc::channel::<WorkerRequest>(1);
   *resident.cmd_tx.lock().await = Some(cmd_tx);
   let pump_resident = Arc::clone(&resident);
@@ -984,9 +887,6 @@ async fn a_prompt_and_wait_route_outlives_the_old_ten_minute_cap() {
   assert_eq!(line["success"], json!(true));
 }
 
-/// Every signal that finds a shutdown already in flight is the force
-/// request: the drain's own second signal, and a signal racing the
-/// shutdown command's gate.
 #[tokio::test]
 async fn a_signal_during_an_in_flight_shutdown_forces() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1004,8 +904,6 @@ async fn a_signal_during_an_in_flight_shutdown_forces() {
     "the second signal forces the exit"
   );
 
-  // A client-command shutdown already flipped the gate: a signal
-  // racing it forces.
   let dir = tempfile::TempDir::new().unwrap();
   let options = SupervisorOptions {
     socket_path: dir.path().join("daemon.sock"),
@@ -1031,7 +929,6 @@ async fn idle_passivation_requires_the_worker_token() {
     })
     .expect("supervisor"),
   );
-  // An unknown token answers the authentication failure.
   let response = supervisor
     .handle_worker_idle_passivation("c1", "worker_idle_passivation", "no-such-token", Some(1))
     .await;
@@ -1133,10 +1030,6 @@ async fn idle_passivation_refuses_a_client_owned_worker() {
   );
 }
 
-/// The roster wake's reuse arm (Macroscope's concurrent-wake finding,
-/// the reuse half): a prompt for a passivated child's active-session id
-/// whose roster row resolves to a session file a CONCURRENT revival
-/// already hosts must join the resident — no second launch.
 #[tokio::test]
 async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1157,8 +1050,6 @@ async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
     })
     .expect("supervisor"),
   );
-  // The passive roster row: the active-session id the stripped routing
-  // left and the durable session file.
   supervisor.roster.lock().unwrap().write_seeded(
     json!({
         "agentId": "sub-passive-1",
@@ -1170,7 +1061,6 @@ async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
     }),
     false,
   );
-  // The concurrent revival's resident: already hosting the row's file.
   let descriptor = eukhe_types::daemon::DaemonWorkerDescriptor {
     version: 1,
     worker_id: "w-revived".to_string(),
@@ -1208,8 +1098,6 @@ async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
     .insert(std::sync::Arc::clone(&resident))
     .await;
   let before = supervisor.registry.list().await.len();
-  // The wake: the roster row resolves, the reuse arm finds the hosting
-  // resident, and NO second launch runs.
   let route = supervisor
     .wake_saved_session("passive-routing-1", /*script*/ None)
     .await;
@@ -1231,11 +1119,6 @@ async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
   );
 }
 
-/// The roster wake's failure arm: with no resident hosting the row's
-/// file and the launch refused (the shutdown gate stands in for any
-/// launch failure), the wake falls through to the caller's error — the
-/// concurrent-revival race's loser only fails when the rival never
-/// registered.
 #[tokio::test]
 async fn a_passivated_row_prompt_with_no_rival_falls_through_the_failed_launch() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1267,8 +1150,6 @@ async fn a_passivated_row_prompt_with_no_rival_falls_through_the_failed_launch()
     }),
     false,
   );
-  // The launch gate: any launch is refused (a deterministic stand-in
-  // for the race's losing launch).
   supervisor.shutting_down.store(true, Ordering::SeqCst);
   let route = supervisor
     .wake_saved_session("passive-routing-2", /*script*/ None)
@@ -1289,11 +1170,6 @@ async fn a_passivated_row_prompt_with_no_rival_falls_through_the_failed_launch()
   }
 }
 
-/// The passivation-aware delete: a Kill carrying the `rlmLedgerDelete`
-/// marker aimed at a STOPPED child (no resident worker) resolves the
-/// ledger edge and tombstones it — the deletion boundary without a
-/// worker (TS `recordRlmSubagentDeletion` after a whole-worker
-/// eviction).
 #[tokio::test]
 async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1307,8 +1183,6 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
     })
     .expect("supervisor"),
   );
-  // A live ledger edge for a stopped child (the passivation's leftover:
-  // the session file survives, the worker is gone).
   let child_file = sessions_dir.join("child-gone.jsonl");
   std::fs::write(
         &child_file,
@@ -1316,8 +1190,6 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
     )
     .unwrap();
   let child_bytes = std::fs::read(&child_file).unwrap();
-  // The child's artifact partition exists (the stopped child's leftover):
-  // the delete must sweep it exactly like a live child's kill route.
   let artifacts = agent_dir.join("session-artifacts").join("child-gone");
   std::fs::create_dir_all(&artifacts).unwrap();
   std::fs::write(artifacts.join("scheduled-jobs.json"), "{}").unwrap();
@@ -1360,8 +1232,6 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
     Some(crate::rlm_ledger::RlmLedgerDeleteReason::User)
   );
 
-  // An unknown selector with no ledger edge is a clean failure (the
-  // caller answers the delete error, never a silent success).
   let miss = supervisor
     .tombstone_saved_rlm_child(
       "no-such-child",
@@ -1387,14 +1257,6 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
   );
 }
 
-/// The stopped-child delete settles the roster the way the resident
-/// delete does (the D1b composition with the idle passivation): a
-/// `rlmLedgerDelete` aimed at an idle-passivated child finds no stop to
-/// settle the row, so the passivation's unowned row would linger while
-/// the bucket bills the captured spend on the parent - the same child
-/// billed twice until some later stop's unowned sweep catches the row.
-/// The delete's own push carries both halves together: the parent's
-/// refreshed bucket AND the child's row removal, one `roster_update`.
 #[tokio::test]
 async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1408,7 +1270,6 @@ async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
     })
     .expect("supervisor"),
   );
-  // The parent's roster row: the bucket's target.
   let parent_file = sessions_dir.join("parent.jsonl");
   std::fs::write(&parent_file, "{\"type\":\"session\",\"id\":\"p\"}\n").unwrap();
   let parent_row = json!({
@@ -1480,8 +1341,6 @@ async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
     .write_roster_summary(&child_row, None)
     .expect("the child row")
     .agent_id;
-  // A live ledger edge for the stopped child (the whole-worker idle
-  // stop left the edge behind).
   let ledger = supervisor
     .rlm_spawn_ledger_for(None)
     .await
@@ -1496,7 +1355,6 @@ async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
     })
     .expect("the spawn edge appends");
   let mut events = supervisor.events.subscribe();
-  // The parent's delete of its stopped child.
   supervisor
     .tombstone_saved_rlm_child(
       "sub-gone",
@@ -1505,8 +1363,6 @@ async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
     )
     .await
     .expect("the stopped child's delete tombstones");
-  // ONE push carries both halves of the settle: the parent's
-  // refreshed bucket and the child's row removal.
   let mut pushes = Vec::new();
   loop {
     match events.try_recv() {
@@ -1561,10 +1417,6 @@ async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
   );
 }
 
-/// The delete's edge resolution must match BOTH the selector's stem and
-/// the explicit child id on the SAME edge (Macroscope's shared-id
-/// finding): two live edges sharing a child id never let a delete
-/// tombstone the unrelated one.
 #[tokio::test]
 async fn a_ledger_delete_never_tombstones_an_unrelated_edge_sharing_the_child_id() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1606,8 +1458,6 @@ async fn a_ledger_delete_never_tombstones_an_unrelated_edge_sharing_the_child_id
       .expect("the spawn edge appends");
   }
   assert_eq!(ledger.live_edges().expect("edges").len(), 2);
-  // The delete targets child-a by its stem WITH the shared id: only
-  // child-a's edge may retire.
   supervisor
     .tombstone_saved_rlm_child(
       "child-a",
@@ -1622,8 +1472,6 @@ async fn a_ledger_delete_never_tombstones_an_unrelated_edge_sharing_the_child_id
     1,
     "the unrelated edge sharing the child id must stay live: {live:?}"
   );
-  // The ledger keys edges by canonical path (macOS's temp dir sits
-  // behind the /var -> /private/var symlink).
   let survivor = std::fs::canonicalize(&file_b).unwrap();
   assert_eq!(
     live[0].child,
@@ -1632,10 +1480,6 @@ async fn a_ledger_delete_never_tombstones_an_unrelated_edge_sharing_the_child_id
   );
 }
 
-/// The durable-id wake's reuse arm (the second bot round's finding: the
-/// join lived only on the roster path): a revival for a ledger child
-/// whose file a concurrent wake already hosts must join the resident
-/// through the LEDGER path — the path children actually revive by.
 #[tokio::test]
 async fn a_ledger_child_wake_joins_an_already_hosting_resident() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1684,7 +1528,6 @@ async fn a_ledger_child_wake_joins_an_already_hosting_resident() {
       name: "kid-1".to_string(),
     })
     .expect("the spawn edge appends");
-  // The concurrent revival's resident already hosting the child's file.
   let descriptor = eukhe_types::daemon::DaemonWorkerDescriptor {
     version: 1,
     worker_id: "w-kid".to_string(),
@@ -1750,7 +1593,6 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    // The live rename ladder: TS `routeClientCommand` wraps the forward in the name reservation.
     #[test]
     fn live_renames_reserve_family_names(
         rows in prop::collection::vec(
@@ -1764,7 +1606,6 @@ proptest! {
         let requested = if pad { format!(" {requested} ") } else { requested.to_string() };
         let trimmed = requested.trim();
         let (_, target_depth, target_parent) = *rows.last().expect("the last row");
-        // TS sameAgentSessionNameParent: depth-0 rows share one scope.
         let conflict = rows[..rows.len() - 1].iter().any(|(name, depth, parent)| {
             *name == trimmed
                 && *depth == target_depth
@@ -1801,7 +1642,6 @@ proptest! {
             .expect("descriptor");
             let resident = ResidentWorker::new(active.clone(), descriptor, PathBuf::from("none"));
             supervisor.registry.insert(resident.clone()).await;
-            // Retired: a forward past the ladder fails fast with WORKER_NOT_CONNECTED.
             resident.note_retired();
             let pre_key = pre_reserved.then(|| {
                 let scope = supervisor

@@ -9,9 +9,6 @@ fn normalize_id_part_sanitizes_truncates_and_trims() {
   assert_eq!(normalize_id_part(&long).len(), 64);
 }
 
-/// The oracle: the id rule that decided the explicit prompt-cache controls
-/// before the quirks rulebook held the fact (GPT-5.6 and every later GPT-5
-/// minor version, every GPT-6 model).
 fn id_rule(model_id: &str) -> bool {
   if let Some(rest) = model_id.strip_prefix("gpt-6") {
     return rest.is_empty() || rest.starts_with(['-', '.']);
@@ -27,8 +24,6 @@ fn id_rule(model_id: &str) -> bool {
     && minor.parse::<u32>().is_ok_and(|minor| minor >= 6)
 }
 
-/// Every compiled catalog model, and the catalog's first `OpenAI` Responses
-/// model renamed to each id of the old rule's edge cases.
 fn models() -> Vec<Model> {
   let catalog: Vec<Model> = crate::models_generated::MODELS
     .values()

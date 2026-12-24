@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW compactor_ffi_after
-# The failures left read back (LWire.pw6.nat); the outcome's tag is a
-# closed string; the entry's encoding of the model's Pend is the spec's.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/ffi_compactor.bend as FC
@@ -10,7 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/compactor.bend as Compactor
 import ../base/wire.bend as LWire
 
-# the entry writes a Pend as the spec does
 def caf.pend(p: C.Pend) -> {FC.put_pend(p) == Compactor.spell_pend(p, "") : String}:
   match p:
     case C.Made{}:

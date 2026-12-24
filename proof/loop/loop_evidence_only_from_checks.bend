@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_evidence_only_from_checks
-#
-# PROOF: lb.kept splits the event under the premise (lb.Unless): a new `/loop`
-# and a judged check are excluded; a stop, an abort, a prompt and a restart
-# rebuild the state with the same evidence; a settled turn keeps it through
-# the gate and the advance (lb.kept_settled, lb.adv_last).
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

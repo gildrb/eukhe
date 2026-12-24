@@ -15,8 +15,6 @@ use eukhe_types::pi_ai::{
 };
 use futures::StreamExt;
 
-/// A session-shaped `HostDeps` over temp dirs (no Harness attached:
-/// the stream wrapper alone is under test).
 struct Fixture {
   dir: tempfile::TempDir,
   models: Models,
@@ -25,19 +23,14 @@ struct Fixture {
   faux_b: FauxProviderHandle,
 }
 
-/// `faux-a` serves `shared-1`; `faux-b` serves `second_model_id` (the
-/// same id makes it a failover sibling). `text_only` pins the serving
-/// model's input to text (image routing).
 fn fixture_with(text_only: bool, second_model_id: &str) -> Fixture {
   fixture_set(text_only, second_model_id, &serde_json::json!({}))
 }
 
-/// [`fixture_with`] whose global `settings.json` holds `settings`.
 fn fixture_set(text_only: bool, second_model_id: &str, settings: &serde_json::Value) -> Fixture {
   fixture_wired(text_only, "faux-b", second_model_id, settings, None)
 }
 
-/// [`fixture_set`] whose second provider (`faux_b`) is `second_provider`.
 fn fixture_second(
   second_provider: &str,
   second_model_id: &str,
@@ -52,8 +45,6 @@ fn fixture_second(
   )
 }
 
-/// [`fixture_set`] whose second provider is `second_provider` and whose
-/// session carries the embedding's `cron` wiring.
 fn fixture_wired(
   text_only: bool,
   second_provider: &str,
@@ -353,8 +344,6 @@ async fn legacy_admission_saturation_never_switches_a_model_or_account() {
     .is_empty());
 }
 
-/// A faux step that answers with the text of the last user message it
-/// received, recording that text in `seen`.
 fn echo(seen: &Arc<Mutex<Vec<String>>>) -> FauxResponseStep {
   let seen = Arc::clone(seen);
   FauxResponseStep::factory(
@@ -386,7 +375,6 @@ fn echo(seen: &Arc<Mutex<Vec<String>>>) -> FauxResponseStep {
   )
 }
 
-/// The text of an answer's text blocks.
 fn answer_text(message: &AssistantMessage) -> String {
   message
     .content
@@ -399,10 +387,6 @@ fn answer_text(message: &AssistantMessage) -> String {
     .collect()
 }
 
-/// What the provider receives and what the caller gets back: a remote
-/// model sees tokens for every personal class (`privacy.anonymizeRemote`,
-/// `privacy.terms`), code as it is, and its answer, which echoes the
-/// tokens, comes back restored; a loopback model sees the raw text.
 #[tokio::test]
 async fn remote_models_receive_tokens_and_their_answers_come_back_restored() {
   let fixture = fixture_set(
@@ -448,9 +432,6 @@ async fn remote_models_receive_tokens_and_their_answers_come_back_restored() {
   );
 }
 
-/// Regression: the failover re-dispatch scrubbed the already scrubbed
-/// context, so a loopback sibling of a remote primary read tokens. Each
-/// dispatch now scrubs the raw context against the model it reaches.
 #[tokio::test]
 async fn a_loopback_sibling_of_a_remote_primary_reads_the_raw_text() {
   let fixture = fixture_set(
@@ -536,9 +517,6 @@ async fn failover_switches_to_the_sibling_provider_and_restores_the_primary() {
   );
 }
 
-/// Regression: the sibling attempt dispatched with fresh options, so a
-/// queue at the fallback ran without the request's stream clock (a
-/// queued fallback read as a stalled stream) and ignored its abort.
 #[tokio::test]
 async fn failover_attempts_keep_the_abort_signal_and_stream_clock() {
   let fixture = fixture(/*text_only*/ false);
@@ -577,8 +555,6 @@ async fn failover_attempts_keep_the_abort_signal_and_stream_clock() {
 
 #[tokio::test]
 async fn a_provider_outage_without_candidates_surfaces_the_failure() {
-  // faux_b serves a different model id, so the outage has no failover
-  // candidate and the primary's failure surfaces.
   let fixture = fixture_with(/*text_only*/ false, "solo-1");
   let model = fixture.faux_a.get_model();
   fixture
@@ -600,10 +576,6 @@ async fn a_provider_outage_without_candidates_surfaces_the_failure() {
   assert_eq!(fixture.runtime.quota_park(), None);
 }
 
-/// The settings of a user who configured `faux-a/shared-1` and
-/// `faux-b/solo-1` (no failover sibling of each other) and turned the
-/// run's own retries off: the first failure of a model ends its turn on
-/// it.
 fn two_configured_models() -> serde_json::Value {
   serde_json::json!({
       "enabledModels": ["faux-a/shared-1", "faux-b/solo-1"],
@@ -611,9 +583,6 @@ fn two_configured_models() -> serde_json::Value {
   })
 }
 
-/// Owner decision 2026-11-17: a model that cannot go on hands the run to
-/// another model the user configured, and the switch is reported: on the
-/// wire as a backup switch, and in the session's model moves.
 #[tokio::test]
 async fn a_failed_model_hands_the_request_to_the_next_configured_model() {
   check_handoff("503 Service Unavailable", 0).await;
@@ -661,9 +630,6 @@ async fn check_handoff(error: &str, retries: u32) {
   );
 }
 
-/// A provider whose login expired and could not be refreshed gets no
-/// send on the stale login: the request goes to a configured model whose
-/// provider is signed in, and the move says why.
 #[tokio::test]
 async fn an_expired_login_hands_the_request_to_a_signed_in_model() {
   let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
@@ -711,13 +677,10 @@ async fn an_expired_login_hands_the_request_to_a_signed_in_model() {
   );
 }
 
-/// The default model of the second provider, `openai-codex`: a provider
-/// with a default in the shipped table.
 fn codex_default() -> &'static str {
   eukhe_ai::quirks::provider_default_model("openai-codex").expect("openai-codex default")
 }
 
-/// The expired login of `faux-a`, its refresh failed.
 fn expire_faux_a(fixture: &Fixture) {
   fixture
     .runtime
@@ -731,10 +694,6 @@ fn expire_faux_a(fixture: &Fixture) {
     );
 }
 
-/// Regression (`AttentionMeasure`, expired login with no second model
-/// configured: every run ended at once on the raw refresh failure): with
-/// no configured model left, the run goes on with the default model of
-/// another provider the user is signed in to, and the move names it.
 #[tokio::test]
 async fn an_expired_login_goes_on_with_a_signed_in_providers_default() {
   let codex = format!("openai-codex/{}", codex_default());
@@ -786,11 +745,6 @@ async fn an_expired_login_goes_on_with_a_signed_in_providers_default() {
   );
 }
 
-/// Regression (`AttentionMeasure` re-measure, six runs on one auth.json):
-/// a request whose login refresh found the credential store's lock held
-/// failed with the store's error, which the fallback did not read, and the
-/// run ended. A login whose credential store failed cannot serve the
-/// request: the run goes on with the signed-in provider's default.
 #[tokio::test]
 async fn a_failed_credential_store_goes_on_with_a_signed_in_providers_default() {
   let codex = format!("openai-codex/{}", codex_default());
@@ -839,11 +793,6 @@ async fn a_failed_credential_store_goes_on_with_a_signed_in_providers_default() 
   );
 }
 
-/// Regression (the nightly of 2026-11-22: a run whose model gave up went
-/// on with the chat-memory compactor's `memory.model`, a model configured
-/// only for a side job): with `memory.model` configured on a signed-in
-/// provider and the chat's login expired, the run goes on with the
-/// signed-in provider's default, and `memory.model` receives nothing.
 #[tokio::test]
 async fn an_expired_login_goes_on_with_a_default_never_the_memory_model() {
   let codex = format!("openai-codex/{}", codex_default());
@@ -896,11 +845,6 @@ async fn an_expired_login_goes_on_with_a_default_never_the_memory_model() {
   );
 }
 
-/// Regression (`AttentionMeasure` re-measure: every request of a run whose
-/// login expired tried that login again, paid a failed refresh, and only
-/// then moved): a login a request found unusable stays so for the rest of
-/// the run. The next request starts on the model the run moved to: the
-/// login's provider receives nothing, and no second switch is reported.
 #[tokio::test]
 async fn a_dead_login_is_not_tried_again_in_the_run() {
   let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
@@ -942,7 +886,6 @@ async fn a_dead_login_is_not_tried_again_in_the_run() {
   );
 }
 
-/// An OAuth whose refreshes are counted; its login answers `credential`.
 struct CountingOAuth {
   refreshes: std::sync::atomic::AtomicUsize,
   credential: OAuthCredential,
@@ -983,7 +926,6 @@ impl OAuthAuth for CountingOAuth {
   }
 }
 
-/// A login interaction that is never asked anything.
 struct Unasked;
 
 impl eukhe_ai::auth::AuthInteraction for Unasked {
@@ -998,10 +940,6 @@ impl eukhe_ai::auth::AuthInteraction for Unasked {
   fn notify(&self, _event: eukhe_ai::auth::AuthEvent) {}
 }
 
-/// A login the run found unusable is not refreshed again: its refresh
-/// records the login's failure at once, without the provider's refresh. A
-/// new login of the provider clears it, and the next refresh is the
-/// provider's own.
 #[tokio::test]
 async fn a_dead_login_is_never_refreshed_until_a_new_login() {
   let fixture = fixture(/*text_only*/ false);
@@ -1048,7 +986,6 @@ async fn a_dead_login_is_never_refreshed_until_a_new_login() {
   );
 }
 
-/// The `faux-a` [`LoginWatch`] of the fixture's runtime over `oauth`.
 fn login_watch(inner: &Inner, oauth: &Arc<CountingOAuth>) -> LoginWatch {
   LoginWatch {
     oauth: Arc::clone(oauth) as Arc<dyn OAuthAuth>,
@@ -1059,7 +996,6 @@ fn login_watch(inner: &Inner, oauth: &Arc<CountingOAuth>) -> LoginWatch {
   }
 }
 
-/// A subscription login of `faux-a` that signs in as `email`.
 fn oauth_login(email: &str) -> OAuthCredential {
   OAuthCredential::new(
     format!("rt-{email}"),
@@ -1072,10 +1008,6 @@ fn oauth_login(email: &str) -> OAuthCredential {
   )
 }
 
-/// Multi-account: a dead login is its account's. A new login clears the
-/// dead login of the account it signs in as, for the run and for the
-/// account rotation, and only that one: the account's next refresh is
-/// the provider's own, and the other account stays dead.
 #[tokio::test]
 async fn a_new_login_clears_the_dead_login_of_its_account() {
   let fixture = fixture(/*text_only*/ false);
@@ -1107,7 +1039,6 @@ async fn a_new_login_clears_the_dead_login_of_its_account() {
       },
     );
   }
-  // The account rotation found the first account's login dead.
   let _step = inner
     .accounts
     .step("faux-a", AccountFailure::Login, now_millis(), 0, 0);
@@ -1144,10 +1075,6 @@ async fn a_new_login_clears_the_dead_login_of_its_account() {
   );
 }
 
-/// Multi-account: a dead login is its account's, not its provider's. With
-/// the first account's login dead for the run, the request goes on with
-/// the provider's second account on the same model, before any other
-/// model, and the run stays on it.
 #[tokio::test]
 async fn a_dead_login_of_one_account_goes_on_with_the_next_account() {
   let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
@@ -1176,7 +1103,6 @@ async fn a_dead_login_of_one_account_goes_on_with_the_next_account() {
         moved_to: fixture.faux_b.get_model(),
       },
     );
-  // The dead login's refresh records its failure at once (`LoginWatch`).
   expire_faux_a(&fixture);
   let hello = || vec![user_message(UserContent::Text("hello".to_owned()))];
   let first = drive(&fixture.models, &model, hello()).await;
@@ -1208,12 +1134,6 @@ async fn a_dead_login_of_one_account_goes_on_with_the_next_account() {
   );
 }
 
-/// Regression (`AttentionMeasure`, expired login with no second model
-/// configured: the run printed only the raw refresh failure): with no
-/// model left (the signed-in provider's default is outside
-/// `allowedModels`), the request ends with the report that names the
-/// cause and the one command that fixes it, in place of the raw login
-/// failure: no switch, no move, and the stale login sends nothing.
 #[tokio::test]
 async fn an_expired_login_with_no_model_left_ends_with_the_login_report() {
   let fixture = fixture_second(
@@ -1263,9 +1183,6 @@ async fn an_expired_login_with_no_model_left_ends_with_the_login_report() {
     );
 }
 
-/// The signed-in provider's default takes the request and fails too: the
-/// request ends on the reason it left its own model, reported with its
-/// fix and the failed default, never the raw login failure.
 #[tokio::test]
 async fn an_expired_login_whose_default_fails_ends_with_the_login_report() {
   let codex = format!("openai-codex/{}", codex_default());
@@ -1300,9 +1217,6 @@ async fn an_expired_login_whose_default_fails_ends_with_the_login_report() {
     );
 }
 
-/// Declares api-key auth and resolves no credential: a built-in
-/// provider the user never configured (`cloudflare-ai-gateway` without
-/// `CLOUDFLARE_API_KEY`).
 struct Unconfigured;
 
 impl eukhe_ai::auth::ApiKeyAuth for Unconfigured {
@@ -1323,13 +1237,6 @@ impl eukhe_ai::auth::ApiKeyAuth for Unconfigured {
   }
 }
 
-/// Regression: the failover chain took every provider that declares an
-/// auth method (every built-in one) as configured, so an outage of a
-/// session on `anthropic/claude-opus-5-5` (OAuth) re-routed to
-/// `cloudflare-ai-gateway/claude-opus-5-5`, which has no key: the turn
-/// failed with "No API key for provider: cloudflare-ai-gateway" and
-/// the session's own provider's failure was lost. A sibling without
-/// credentials is no failover candidate.
 #[tokio::test]
 async fn a_sibling_without_credentials_never_receives_the_request() {
   let fixture = fixture(/*text_only*/ false);
@@ -1367,10 +1274,6 @@ async fn a_sibling_without_credentials_never_receives_the_request() {
   assert_eq!(fixture.faux_b.get_pending_response_count(), 1);
 }
 
-/// Regression (user decision Q1/Q2, 2026-10-22): the primary fails, the
-/// failover's backup fails too. The request surfaces the primary's own
-/// latest failure, as the primary's, and one line names the backup
-/// tried with its error; before, the backup's error replaced it.
 #[tokio::test]
 async fn a_failed_failover_surfaces_the_primary_error_and_names_the_backup() {
   let fixture = fixture(/*text_only*/ false);
@@ -1403,9 +1306,6 @@ async fn a_failed_failover_surfaces_the_primary_error_and_names_the_backup() {
   );
 }
 
-/// The primary's far-reset quota block survives a backup's own failure:
-/// the session parks on the primary's reset (the a2bba960e class with
-/// the credentials fixed), and the backup is named.
 #[tokio::test]
 async fn a_failed_failover_parks_on_the_primary_quota() {
   let fixture = fixture(/*text_only*/ false);
@@ -1429,9 +1329,6 @@ async fn a_failed_failover_parks_on_the_primary_quota() {
   );
 }
 
-/// User decision Q3: a backup's own quota block never parks the
-/// session. The request returns to the primary, which fails again: the
-/// primary's LATEST failure surfaces (Q1) and names the backup.
 #[tokio::test]
 async fn a_backup_quota_block_never_parks() {
   let settings = serde_json::json!({
@@ -1462,12 +1359,6 @@ async fn a_backup_quota_block_never_parks() {
   );
 }
 
-/// Regression (FLOW's law drill on a1a682254): the primary's quota
-/// block switched to a backup whose `pending` terminal ended the
-/// request; the backup's terminal surfaced with no backup named, no
-/// park, and an `auto_retry_end {success: true}`. A `pending` terminal
-/// after a switch ends like a failure: the primary's quota parks, the
-/// backup is named, and no recovery is reported.
 #[tokio::test]
 async fn a_pending_backup_after_a_switch_parks_on_the_primary_quota() {
   let fixture = fixture(/*text_only*/ false);
@@ -1507,7 +1398,6 @@ async fn a_pending_backup_after_a_switch_parks_on_the_primary_quota() {
 async fn a_raw_pending_sibling_keeps_the_primary_quota_and_names_the_failed_sibling() {
   let fixture = fixture(/*text_only*/ false);
   fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
-  // Bypass the faux provider's conversion of Pending to its own error.
   fixture
     .runtime
     .inner
@@ -1535,7 +1425,6 @@ async fn a_raw_pending_sibling_keeps_the_primary_quota_and_names_the_failed_sibl
   );
 }
 
-/// The switches a request made: each sibling's reference and wait.
 fn switches(events: &mut broadcast::Receiver<ProviderWireEvent>) -> Vec<(String, u64)> {
   let mut seen = Vec::new();
   while let Ok(event) = events.try_recv() {
@@ -1618,11 +1507,6 @@ async fn cancelling_a_return_wait_reports_the_siblings_current_failure() {
   );
 }
 
-/// Regression (audit H3): two failing providers ping-ponged eight
-/// times with no wait and the failover delay settings were never read.
-/// Each provider is now tried once at once; a return waits the
-/// backoff (`retry.failover.baseDelayMs`, doubled, capped at
-/// `maxDelayMs`), and the switches stop at `maxRetries`.
 #[tokio::test]
 async fn failover_returns_to_a_provider_only_after_its_backoff() {
   let settings = serde_json::json!({
@@ -1659,8 +1543,6 @@ async fn failover_returns_to_a_provider_only_after_its_backoff() {
   );
 }
 
-/// With no return backoff, a request that tried every provider of its
-/// chain gives up instead of sending it again at once (audit H3).
 #[tokio::test]
 async fn failover_never_returns_at_once() {
   let settings = serde_json::json!({ "retry": { "failover": { "baseDelayMs": 0 } } });
@@ -1696,8 +1578,6 @@ async fn failover_never_returns_at_once() {
   );
 }
 
-/// A quota failure (the stream-failure diagnostic's `rate_limit` kind)
-/// with a provider-reported reset beyond the bounded wait.
 fn quota_step(reset_ms: u64) -> FauxResponseStep {
   FauxResponseStep::factory(move |_, _, _, _| {
     let mut details = JsonObject::new();
@@ -1719,10 +1599,8 @@ fn quota_step(reset_ms: u64) -> FauxResponseStep {
 
 #[tokio::test]
 async fn a_quota_failure_with_a_far_reset_parks_until_the_reset() {
-  // No sibling provider: the quota failure reaches the park seam.
   let fixture = fixture_with(/*text_only*/ false, "other-1");
   let model = fixture.faux_a.get_model();
-  // A reset one hour out exceeds the default bounded wait (60s).
   fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
   let message = drive(
     &fixture.models,
@@ -1737,7 +1615,6 @@ async fn a_quota_failure_with_a_far_reset_parks_until_the_reset() {
             "{parked}"
         );
   assert!(fixture.runtime.quota_park().is_some());
-  // The wake job is armed in the session's scheduled-jobs store.
   let store = AgentCronJobStore::new(fixture.dir.path().join("agent").join("cron-jobs.json"));
   let wakes = store
     .list()
@@ -1767,8 +1644,6 @@ async fn a_quota_failure_with_a_far_reset_parks_until_the_reset() {
   );
 }
 
-/// A session whose embedding wired a scheduler (the daemon worker's hook
-/// arms the wake job's timer) says the park resumes on its own.
 #[tokio::test]
 async fn a_park_a_scheduler_wakes_will_resume_automatically() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1852,8 +1727,6 @@ async fn images_on_a_text_only_model_fail_with_the_image_model_refusal() {
 async fn a_successful_call_resumes_a_parked_session() {
   let fixture = fixture_with(/*text_only*/ false, "other-1");
   let model = fixture.faux_a.get_model();
-  // No harness is attached: the early-resume marker submission is
-  // skipped, but the park clears and the resume row path runs.
   fixture
     .runtime
     .inner
@@ -1895,9 +1768,6 @@ fn raw_pending_stream() -> AssistantMessageEventStream {
   stream
 }
 
-/// The faux provider turns `pending` into its own missing-stop error.
-/// A raw provider terminal can carry `pending` itself: it must never
-/// reach the caller as a successful answer.
 #[tokio::test]
 async fn a_raw_pending_terminal_surfaces_as_a_failure() {
   let fixture = fixture(/*text_only*/ false);
@@ -1928,8 +1798,6 @@ async fn a_raw_pending_terminal_surfaces_as_a_failure() {
   );
 }
 
-/// The serving stream's prompt progress reaches the runtime's wire
-/// subscribers and still streams out to the caller.
 #[tokio::test]
 async fn prompt_progress_goes_to_the_wire_and_the_caller() {
   let fixture = fixture(/*text_only*/ false);
@@ -1980,7 +1848,6 @@ async fn prompt_progress_goes_to_the_wire_and_the_caller() {
   assert!(events.try_recv().is_err());
 }
 
-/// `faux-a` with two stored API-key accounts (`key ...111111` first).
 fn two_faux_a_accounts(fixture: &Fixture) {
   std::fs::write(
     fixture
@@ -1997,8 +1864,6 @@ fn two_faux_a_accounts(fixture: &Fixture) {
   .expect("auth.json");
 }
 
-/// The switches recorded, with each cause cut at the reset time it names
-/// (the clock's).
 fn account_switches_cut(fixture: &Fixture) -> Vec<(String, String, String)> {
   fixture
     .runtime
@@ -2016,10 +1881,6 @@ fn account_switches_cut(fixture: &Fixture) -> Vec<(String, String, String)> {
     .collect()
 }
 
-/// Owner decision 2026-11-21: a limited account hands the request to
-/// another account of the same provider and the same model, before any
-/// other configured model; the session sticks to that account and the
-/// switch is in the run's report.
 #[tokio::test]
 async fn a_limited_account_hands_the_request_to_its_sibling() {
   let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
@@ -2065,8 +1926,6 @@ async fn a_limited_account_hands_the_request_to_its_sibling() {
   );
 }
 
-/// Every account limited past the wait: the request goes to the model
-/// fallback with the earliest reset, after the account switch.
 #[tokio::test]
 async fn every_account_limited_hands_the_request_to_the_model_fallback() {
   let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());

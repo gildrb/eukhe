@@ -23,7 +23,6 @@ enum Handover {
   C,
 }
 
-/// TS `Gates`.
 #[derive(Clone, Default)]
 struct Gates {
   a: Option<Deferred>,
@@ -41,7 +40,6 @@ type HandoverMigrate = Box<
     + Sync,
 >;
 
-/// TS `handoverTask(label, version, log, { gates, migrate })`.
 fn handover_task(
   label: &str,
   version: u64,
@@ -72,7 +70,6 @@ fn handover_task(
                         &cx,
                     )
                     .await?;
-        // Leave room for a wrongly dispatched successor before this invocation ends.
         flush().await;
         if let Some(on_end) = on_end {
           on_end();
@@ -122,7 +119,6 @@ fn handover_task(
   define_task(definition).erase()
 }
 
-/// TS `startHandover(log, gates, storage)`.
 async fn start_handover(
   log: &Log,
   gates: Gates,
@@ -165,7 +161,6 @@ async fn hands_over_at_the_next_phase_boundary_to_a_same_version_replacement_wit
   let log = Log::default();
   let gate = deferred::<()>();
   let (opened, _old, id) = start_handover(&log, gate_a(&gate), memory()).await;
-  // The same extension name replaces the old one in place.
   add_task(
     &opened.registry,
     handover_task("new", 1, &log, Gates::default(), None),
@@ -236,7 +231,6 @@ async fn keeps_the_memos_across_a_handover() {
         let label = b_label.clone();
         let log = log.clone();
         async move {
-          // The candidate loses to the memo the old definition stored.
           let picked = runtime.memo_or("picked", &label, &cx).await?;
           log.push(format!("{label}:b {picked}"));
           runtime
@@ -283,7 +277,6 @@ async fn hands_over_to_a_newer_version_with_a_migration() {
   let log = Log::default();
   let gate = deferred::<()>();
   let (opened, _old, id) = start_handover(&log, gate_a(&gate), memory()).await;
-  // The same extension name replaces the old one in place.
   add_task(
     &opened.registry,
     handover_task(
@@ -313,7 +306,6 @@ async fn hands_over_to_a_newer_version_whose_migration_fails_and_leaves_the_task
   let log = Log::default();
   let gate = deferred::<()>();
   let (opened, _old, id) = start_handover(&log, gate_a(&gate), memory()).await;
-  // The same extension name replaces the old one in place.
   add_task(
     &opened.registry,
     handover_task(
@@ -367,7 +359,6 @@ async fn keeps_running_under_the_old_definition_when_the_replacement_is_missing_
   old.dispose();
   gate_a.resolve(());
   until(|| log.contains("old:b start")).await;
-  // A newer definition without a migration cannot take the task either.
   add_task(
     &opened.registry,
     handover_task("incompatible", 2, &log, Gates::default(), None),
@@ -403,7 +394,6 @@ async fn keeps_running_under_the_old_definition_when_the_replacement_is_missing_
 
 type HandoverRuntime = TaskRuntime<(), Handover, (), ()>;
 
-/// What the TS `Old` task of the queued-commit test shares with the test.
 struct OldShared {
   gate: Deferred,
   storage: Arc<ControlledStorage>,
@@ -412,8 +402,6 @@ struct OldShared {
   harness_ref: Arc<OnceLock<Harness>>,
 }
 
-/// TS `Old`: phase `a` records its runtime, advances to `b` once `gate`
-/// opens, then holds commits and queues an unrelated commit.
 fn queued_old_task(shared: OldShared) -> AnyTask {
   let OldShared {
     gate,
@@ -447,7 +435,6 @@ fn queued_old_task(shared: OldShared) -> AnyTask {
             &cx,
           )
           .await?;
-        // Hold the line with an unrelated commit so the handover commit queues behind it.
         *held.lock().unwrap_or_else(PoisonError::into_inner) = Some(storage.hold_commits());
         let conversation_id = task.conversation_id;
         drop(tokio::spawn(harness.commit(
@@ -504,7 +491,6 @@ async fn rejects_a_runtime_commit_of_the_old_invocation_queued_behind_its_handov
       .is_some()
   })
   .await;
-  // The same extension name replaces the old one in place.
   add_task(
     &registry,
     handover_task("new", 1, &log, Gates::default(), None),
@@ -527,7 +513,6 @@ async fn rejects_a_runtime_commit_of_the_old_invocation_queued_behind_its_handov
     .expect("held");
   entered.await;
   flush().await;
-  // Queued behind the handover commit while the invocation has not ended yet.
   let runtime = old_runtime
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
@@ -559,7 +544,6 @@ async fn preserves_an_abort_mark_that_races_the_handover_commit_the_new_definiti
   let gate = deferred::<()>();
   let storage = ControlledStorage::new();
   let held: Arc<Mutex<Option<Gate>>> = Arc::default();
-  // The progress commit landed; hold the next commit, the handover, and queue the abort mark behind it.
   let gates = {
     let storage = Arc::clone(&storage);
     let held = Arc::clone(&held);
@@ -576,7 +560,6 @@ async fn preserves_an_abort_mark_that_races_the_handover_commit_the_new_definiti
   };
   let (opened, _old, id) =
     start_handover(&log, gates, Arc::clone(&storage) as Arc<dyn Storage>).await;
-  // The same extension name replaces the old one in place.
   add_task(
     &opened.registry,
     handover_task("new", 1, &log, Gates::default(), None),
@@ -634,7 +617,6 @@ async fn preserves_an_abort_mark_that_races_the_handover_commit_the_new_definiti
       _ => None,
     })
     .collect();
-  // created, reserved, progress, handover, mark, abort reservation, aborted
   assert_eq!(
     states,
     [

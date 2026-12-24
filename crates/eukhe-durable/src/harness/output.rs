@@ -11,8 +11,6 @@ use crate::env::{ShellOutputSkip, Utf8Decoder};
 use crate::harness::types::{OutputRetain, ToolOutputChunk};
 use crate::session::SessionError;
 
-/// Retention limits of one tool's output. The default is the default bound
-/// (`DEFAULT_MAX_BYTES`, `DEFAULT_MAX_LINES`), keeping the head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputLimits {
   pub max_bytes: usize,
@@ -34,16 +32,9 @@ impl Default for OutputLimits {
   }
 }
 
-/// Whether an output is bounded: the one limits value of a tool call, a
-/// cell, or a job. Truncation is on by default, with
-/// the default limits; `Off` is the explicit opt-out, which keeps every
-/// byte. Every truncation is visible: the bytes kept and the bytes counted
-/// as dropped are every byte the output produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Truncation {
-  /// Keep at most these limits; count the rest as dropped.
   On(OutputLimits),
-  /// The explicit opt-out: keep all of the output.
   Off,
 }
 
@@ -54,13 +45,11 @@ impl Default for Truncation {
 }
 
 impl Truncation {
-  /// The byte cap: `None` for the opt-out.
   #[must_use]
   pub fn max_bytes(self) -> Option<usize> {
     self.limits().map(|limits| limits.max_bytes)
   }
 
-  /// The limits: `None` for the opt-out.
   #[must_use]
   pub fn limits(self) -> Option<OutputLimits> {
     match self {
@@ -70,7 +59,6 @@ impl Truncation {
   }
 }
 
-/// Retained output and what the limits dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundedOutput {
   pub text: String,
@@ -78,7 +66,6 @@ pub struct BoundedOutput {
   pub dropped_lines: usize,
 }
 
-/// An exact slice of the input within the limits, and what it left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputSlice {
   pub text: String,
@@ -91,14 +78,11 @@ fn is_invalid_output(c: char) -> bool {
   matches!(c, '\x00'..='\x08' | '\x0b'..='\x1f' | '\u{fff9}'..='\u{fffb}')
 }
 
-/// Remove control characters that break display and transcripts; tabs and
-/// newlines stay.
 #[must_use]
 pub fn sanitize_output(text: &str) -> String {
   text.chars().filter(|&c| !is_invalid_output(c)).collect()
 }
 
-/// The cap of `limits` in the compiled core.
 fn cap_of(limits: &OutputLimits) -> bound::Cap {
   bound::Cap {
     bytes: limits.max_bytes,
@@ -107,11 +91,6 @@ fn cap_of(limits: &OutputLimits) -> bound::Cap {
   }
 }
 
-/// Bound `text` to whole lines within the limits: the first lines for
-/// `head`, the last lines for `tail`. The result is an exact slice, trailing
-/// newline included. A single line longer than `max_bytes` is cut at the
-/// byte limit on a character boundary. The compiled core decides the
-/// window (`bend/bound.bend` `slice`).
 #[must_use]
 pub fn bound_output(text: &str, limits: &OutputLimits) -> OutputSlice {
   let window = bound::slice(text, cap_of(limits));
@@ -124,34 +103,18 @@ pub fn bound_output(text: &str, limits: &OutputLimits) -> OutputSlice {
   }
 }
 
-/// Bounded running output of one tool call. Accepting a chunk costs time
-/// proportional to the chunk: the compiled core (`bend/bound.bend`, the
-/// stream) counts the whole stream and decides what is stored: head
-/// retention stops storing once the window is full, and tail retention
-/// trims the stored text to what every later window still needs. Under
-/// [`Truncation::Off`] it keeps everything.
 #[derive(Debug)]
 pub struct OutputBuffer {
-  /// The bounder of the output; `None` under the opt-out.
   bound: Option<bound::Stream>,
-  /// Decoder of byte chunks. A string chunk or a skip ends an incomplete
-  /// character of earlier bytes (it becomes U+FFFD); the next byte chunk
-  /// then starts a new character. Only a byte-order mark at the very start
-  /// of the output is dropped, never a U+FEFF later in it.
   decoder: Utf8Decoder,
   started: bool,
-  /// The stored output: for head the start of the stream, for tail an end
-  /// that still holds every later window, all of it under the opt-out.
   stored: String,
 }
 
-/// Error of [`OutputBuffer::push`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PushError {
-  /// A skip under head retention.
   #[error("Skipped output requires tail retention")]
   SkipRequiresTail,
-  /// The whole output passed what the bounder counts (100 TB).
   #[error(transparent)]
   TooLarge(#[from] bound::StreamError),
 }
@@ -169,30 +132,19 @@ impl OutputBuffer {
     }
   }
 
-  /// Bytes currently held; bounded by twice the limits plus one chunk.
-  /// Only the tests read it (TS exposes it as a getter no caller uses).
   #[cfg(test)]
   #[must_use]
   pub fn stored_bytes(&self) -> usize {
     self.stored.len()
   }
 
-  /// Accept a chunk; returns whether anything was accepted. `skipped` is
-  /// output omitted right before the chunk, which must be more than the
-  /// tail window by at least one byte or line (`ShellOutputInfo.skipped`);
-  /// only tail retention accepts it.
-  ///
   /// # Errors
-  /// [`PushError::SkipRequiresTail`] for a skip under head retention;
-  /// [`PushError::TooLarge`] when the whole output would pass what the
-  /// bounder counts (the chunk is then not stored).
   pub fn push(
     &mut self,
     chunk: ToolOutputChunk<'_>,
     skipped: Option<&ShellOutputSkip>,
   ) -> Result<bool, PushError> {
     let is_text = matches!(chunk, ToolOutputChunk::Text(_));
-    // Bytes of an incomplete character from an earlier byte chunk come first.
     let pending = if is_text || skipped.is_some() {
       self.decoder.finish()
     } else {
@@ -215,19 +167,13 @@ impl OutputBuffer {
     };
     let _accepted = Self::take(bound, &mut self.stored, &pending)?;
     if bound.skip(skipped.bytes, skipped.newlines, !skipped.ends_with_newline)? {
-      // Nothing stored before the skip is in a window once the text after it arrives.
       self.stored.clear();
     }
     let _accepted = Self::take(bound, &mut self.stored, &text)?;
     Ok(true)
   }
 
-  /// Flush an incomplete trailing character as a replacement character;
-  /// call when the stream ends.
-  ///
   /// # Errors
-  /// [`bound::StreamError::TooLarge`] when that character would take the
-  /// whole output past what the bounder counts (it is then not stored).
   pub fn end(&mut self) -> Result<(), bound::StreamError> {
     let text = self.decoder.finish();
     self.accept(&text)?;
@@ -242,7 +188,6 @@ impl OutputBuffer {
     Ok(!text.is_empty())
   }
 
-  /// Feed a text to the bounder and store it as it decides.
   fn take(
     bound: &mut bound::Stream,
     stored: &mut String,
@@ -264,8 +209,6 @@ impl OutputBuffer {
     Ok(true)
   }
 
-  /// Retained, sanitized output and what the limits dropped from the whole
-  /// stream.
   pub fn snapshot(&mut self) -> BoundedOutput {
     let Some(bound) = &mut self.bound else {
       return BoundedOutput {
@@ -289,15 +232,11 @@ fn count_newlines(text: &str) -> usize {
   text.bytes().filter(|&b| b == b'\n').count()
 }
 
-/// Each progress commit also buys a pause proportional to what it wrote.
 pub const PROGRESS_BYTES_PER_SECOND: f64 = 100.0 * 1024.0;
 
-/// One commit of [`Progress`]: called synchronously when the commit starts
-/// (so it can capture state), its future resolves with the bytes written.
 pub type ProgressWrite =
   Box<dyn Fn() -> BoxFuture<'static, Result<usize, SessionError>> + Send + Sync>;
 
-/// A `mark_and_wait` waiter; [`Progress::stop`] hands the unsettled ones back.
 pub type ProgressWaiter = oneshot::Sender<Result<(), SessionError>>;
 
 #[derive(Default)]
@@ -318,10 +257,6 @@ struct ProgressInner {
   settled: Notify,
 }
 
-/// Adaptive progress commits: the first change after an idle period commits
-/// at once; each commit then delays the next by at least `min_interval_ms`
-/// and by its written size at 100 KiB/s. At most one commit is in flight;
-/// changes made meanwhile coalesce into the next one.
 #[derive(Clone)]
 pub struct Progress {
   inner: Arc<ProgressInner>,
@@ -352,26 +287,18 @@ impl Progress {
       .unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Schedule a commit.
   pub fn mark(&self) {
     self.lock().dirty = true;
     self.schedule();
   }
 
-  /// Schedule a commit; the future settles with the commit that includes
-  /// this change.
   pub fn mark_and_wait(&self) -> impl Future<Output = Result<(), SessionError>> + Send {
     let (sender, receiver) = oneshot::channel();
     self.lock().waiters.push(sender);
     self.mark();
-    async move {
-      // A dropped waiter means its owner discarded it without settling.
-      receiver.await.unwrap_or(Ok(()))
-    }
+    async move { receiver.await.unwrap_or(Ok(())) }
   }
 
-  /// Stop committing and wait for the commit in flight; returns the
-  /// waiters the final commit must settle.
   pub async fn stop(&self) -> Vec<ProgressWaiter> {
     {
       let mut state = self.lock();
@@ -433,7 +360,6 @@ impl Progress {
       let result = write.await;
       let min = progress.inner.min_interval_ms;
       #[allow(clippy::cast_precision_loss)]
-      // reason: JS number arithmetic on byte counts
       let pause = result.as_ref().map_or(min, |&bytes| {
         min.max(bytes as f64 * 1000.0 / PROGRESS_BYTES_PER_SECOND)
       });

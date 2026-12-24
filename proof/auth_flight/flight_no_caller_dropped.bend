@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW flight_no_caller_dropped
-# Split on the event, the found caller, its place and the found: each
-# move keeps every caller other than the one it ends (done: the reply
-# says so) or the unwinding one (MV.mv.kept_*).
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S
@@ -16,10 +11,8 @@ import ./base/moves.bend as MV
 import ../../laws/auth_flight/safety.bend as AuthFlightSafety
 import ./base/desk.bend as D
 
-# the claim for the answer r
 def pnc.G(+i: Nat, +r: F.DRes) -> Type:
   {Bool.or(SS.af_live(i, S.af_cs(SS.af_after(r))), SS.af_ends(i, SS.af_out(r))) == True{} : Bool}
-
 
 def pnc.board(w: Bool, +k: Nat, -j: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat, +ew: {S.af_inflight(p, cs) == w : Bool}, +at: {S.af_find(k, cs) == Some{F.Cl{j, p, F.Loads{}}} : Maybe<&2, F.Cl>}, +i: Nat, live: {SS.af_live(i, cs) == True{} : Bool}) -> pnc.G(i, D.af_board(w, k, cs, n)):
   match w:

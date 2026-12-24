@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tags_entry_refuses
-#
-# PROOF: the entry answers either the error form or a reply, and a reply
-# opens with its count, never 'E' (wire_nat_not_err, ptg.reply_not_err).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_tags.bend as Dt

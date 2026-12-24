@@ -1,6 +1,3 @@
-# Only three first octets inspect the second. Prove all three range
-# decisions together, splitting the bounded second octet once.
-
 import Base
 import ../../../bend/mcp_url.bend as Mu
 import ../../../laws/mcp_url.bend as McpUrl

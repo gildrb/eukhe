@@ -110,12 +110,8 @@ async fn a_requirement_added_later_extends_the_task() {
     .set_responses(vec![call("work", "w1"), answer("hello.txt written")]);
   run(&harness, &root, "write hello.txt").await;
   let first = state(&harness, &root).await;
-  // The intent check is a judge: it has no code to break, so it never
-  // certifies done on its own (S2).
   assert_eq!(first.label, AcceptanceLabel::ChecksPassedNotCertified);
 
-  // The worker answers the added requirement without doing it, then
-  // does it once the evidence comes back.
   setup.faux.set_responses(vec![
     answer("sure, done"),
     call("work", "w2"),
@@ -289,7 +285,6 @@ async fn an_edit_outside_the_session_makes_the_verdict_stale() {
   assert_eq!(verified.label, AcceptanceLabel::ChecksPassedUnconfined);
   assert_eq!(state(&harness, &root).await.state, verified.state);
 
-  // The user edits a file by hand: no tool result, no message.
   std::fs::write(setup.cwd().join("notes.md"), "edited outside").expect("write");
 
   let stale = state(&harness, &root).await;
@@ -330,7 +325,6 @@ async fn a_later_effect_of_the_worker_makes_the_result_unverified_again() {
     AcceptanceLabel::ChecksPassedUnconfined
   );
 
-  // The next run changes something and breaks the check.
   setup
     .runner
     .script(vec![exited(1, "1 failed"), exited(1, "1 failed")]);
@@ -348,7 +342,6 @@ async fn a_later_effect_of_the_worker_makes_the_result_unverified_again() {
   ]);
   run(&harness, &root, "one more thing").await;
 
-  // First the effect: unverified, the old end cleared; then the verdicts.
   let stale = updates.next().await.expect("the effect is heard");
   assert_eq!(
     (
@@ -415,7 +408,6 @@ async fn the_verdict_its_checks_and_evidence_are_recorded_and_watched() {
   harness.close(cx()).await.expect("close");
   setup.cell.clear();
 
-  // The record survives the process: a reopened session reads the same.
   let (harness, root) = setup.open(open_jsonl(dir.path()).await).await;
   assert_eq!(timeless(state(&harness, &root).await), verified);
   harness.close(cx()).await.expect("close");
@@ -458,7 +450,6 @@ async fn a_crash_before_a_verdict_is_recorded_runs_the_check_again() {
     ),
     (AcceptanceLabel::Unverified, true, None)
   );
-  // A crash mid-check: the Harness closes with the verifier in flight.
   harness.close(cx()).await.expect("close");
   setup.cell.clear();
 
@@ -481,7 +472,6 @@ async fn a_crash_before_a_verdict_is_recorded_runs_the_check_again() {
     1
   );
   setup.runner.script(vec![exited(0, "ok")]);
-  // The resumed generation may ask the model for its answer again.
   setup.faux.set_responses(vec![answer("done")]);
   harness.resume().expect("resume");
   harness.wait_for_idle(cx()).await.expect("idle");
@@ -512,7 +502,6 @@ async fn a_reopened_session_keeps_its_verdicts_and_judges_a_waiting_claim_again(
       Some(0),
     )
     .await;
-  // The first check passes and is recorded; the second never ends.
   setup.runner.script_then_hang(vec![exited(0, "ok")]);
   setup.faux.set_responses(vec![answer("done")]);
   start(&root, "do it").await;
@@ -562,7 +551,6 @@ async fn a_reopened_session_keeps_its_verdicts_and_judges_a_waiting_claim_again(
       Some(AcceptanceLabel::Failed),
     )
   );
-  // `cargo test` ran once in all; `cargo clippy` ran again after the crash.
   assert_eq!(
     setup.runner.commands(),
     vec!["cargo test", "cargo clippy", "cargo clippy"]

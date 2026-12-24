@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_named_word_then_blank
-#
-# PROOF of LAW command_named_word_then_blank: the walk lands after the
-# named word on its entry (nm_walk_line), the blank rest leaves it there
-# (nm_blank_walk), and the entry finishes as itself (nm_finish_ent).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

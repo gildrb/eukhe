@@ -56,13 +56,6 @@ async fn marks_and_awaits_only_the_background_work_reached_when_background_true_
   harness.close(context()).await.unwrap();
 }
 
-/// The abort waits for the tasks its commit marked, never for work started
-/// after it, also when the abort started it: the marked task's abort hook
-/// starts a run in the conversation and ends once that run runs, as an
-/// aborted child hands its withdrawn report to a new task whose submission
-/// starts the parent's next run. The abort returns while that run runs on.
-/// Paused clock: the sleep ends only once every task parked, so an abort
-/// that waits for the run fails here instead of hanging.
 #[tokio::test(start_paused = true)]
 async fn returns_while_a_run_its_abort_started_runs_on() {
   let script = Script::new();
@@ -166,7 +159,6 @@ async fn stops_a_cascade_at_an_unmarked_background_task_but_not_at_a_marked_one(
     .unwrap();
   let logged = &script;
   until(|| async move { logged.logged("run:owner") && logged.logged("run:background") }).await;
-  // The owner's abort handler starts at once: background work is not its ordinary owned work.
   harness.abort_task(owner, context()).await.unwrap();
   until(|| async move { logged.logged("abort:owner") }).await;
   let inner = harness
@@ -186,7 +178,6 @@ async fn stops_a_cascade_at_an_unmarked_background_task_but_not_at_a_marked_one(
     TaskOutcomeStatus::Aborted
   );
   assert!(!marked(&harness, shielded).await);
-  // Marked directly, the background task cascades into its own subtree.
   harness.abort_task(background, context()).await.unwrap();
   assert_eq!(
     outcome_of(&harness, shielded).await,

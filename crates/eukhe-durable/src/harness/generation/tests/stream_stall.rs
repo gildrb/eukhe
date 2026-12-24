@@ -22,26 +22,13 @@ use crate::harness::types::{ConversationStreamOptions, InputSubmissionDraft, Par
 use crate::storage::MemoryStorage;
 use crate::types::{InputSubmission, SubmissionState};
 
-/// What the fake provider does after the response headers of one request.
 enum Exchange {
-  /// Send these SSE events, then hold the connection open without another
-  /// byte (a half-open upstream).
   Stall(Vec<serde_json::Value>),
-  /// Send these SSE events and end the response.
   Answer(Vec<serde_json::Value>),
 }
 
-/// The API key of the test's client.
 const KEY: &str = "test-key";
 
-/// Reads one request; whether it is the test client's messages request
-/// (`POST /v1/messages` with [`KEY`]), read whole. The port is the host's:
-/// a connect to a port its owner (a test of this process or of another)
-/// closed reaches whichever listener reuses it, so a foreign request, or
-/// a peer that closes mid-request, is never served. The body is read too:
-/// a socket closed with request bytes still unread resets the connection,
-/// and the reset can discard the response tail the client has not read
-/// yet (macOS does), failing an answered request.
 async fn read_messages_request(socket: &mut TcpStream) -> bool {
   let mut head = Vec::new();
   let mut byte = [0_u8; 1];
@@ -76,27 +63,15 @@ async fn write_chunk(socket: &mut TcpStream, data: &str) {
   socket.write_all(chunk.as_bytes()).await.expect("chunk");
 }
 
-/// The idle deadline of the test. It counts from the request's start, so
-/// it also covers the setup (auth, request build, connect): far above what
-/// setup takes on a loaded machine.
 const IDLE_MS: u64 = 5_000;
 
-/// The bound of each wait of the test: past the deadline of the stalled
-/// attempt and of its retry (twice the deadline), with room for a loaded
-/// machine.
 const BOUND: Duration = Duration::from_millis(6 * IDLE_MS);
 
-/// The receivers of [`sse_server`]: the indexes of the exchanges whose
-/// response head it wrote, and of the stalled exchanges whose connection
-/// the client closed.
 struct Served {
   heads: mpsc::UnboundedReceiver<usize>,
   closed: mpsc::UnboundedReceiver<usize>,
 }
 
-/// A local Anthropic-messages endpoint serving `exchanges` in order, one
-/// per request of the test's client (its requests are sequential). Returns
-/// its base URL and what it served.
 async fn sse_server(exchanges: Vec<Exchange>) -> (String, Served) {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let base_url = format!("http://{}", listener.local_addr().expect("address"));
@@ -105,7 +80,6 @@ async fn sse_server(exchanges: Vec<Exchange>) -> (String, Served) {
   let exchanges = Arc::new(Mutex::new(exchanges.into_iter().enumerate()));
   tokio::spawn(async move {
     loop {
-      // A peer gone before its accept leaves the listener intact.
       let Ok((mut socket, _)) = listener.accept().await else {
         continue;
       };
@@ -129,7 +103,6 @@ async fn sse_server(exchanges: Vec<Exchange>) -> (String, Served) {
                     )
                     .await
                     .expect("response head");
-        // The test may have ended already.
         let _ = head_sender.send(index);
         let (events, stall) = match exchange {
           Exchange::Stall(events) => (events, true),
@@ -140,7 +113,6 @@ async fn sse_server(exchanges: Vec<Exchange>) -> (String, Served) {
           write_chunk(&mut socket, &format!("event: {name}\ndata: {event}\n\n")).await;
         }
         if stall {
-          // Silent until the client gives up on the connection.
           let mut rest = [0_u8; 1024];
           while socket.read(&mut rest).await.is_ok_and(|read| read > 0) {}
           let _ = closed_sender.send(index);
@@ -153,7 +125,6 @@ async fn sse_server(exchanges: Vec<Exchange>) -> (String, Served) {
   (base_url, Served { heads, closed })
 }
 
-/// [`IDLE_MS`] as the setting's number.
 #[expect(
   clippy::cast_precision_loss,
   reason = "the deadline is far below 2^53 ms, where the cast is exact"
@@ -208,8 +179,6 @@ impl ApiKeyAuth for TestKey {
   }
 }
 
-/// Models whose `faux/faux-1` (the chat's model) is an Anthropic-messages
-/// model served at `base_url`.
 fn anthropic_models_at(base_url: &str) -> Models {
   let model: Model = serde_json::from_value(json!({
       "id": "faux-1",
@@ -253,8 +222,6 @@ async fn a_stream_that_stalls_after_its_headers_is_retried_instead_of_holding_th
   stalled.extend(text_events("half an ans"));
   let (base_url, mut served) =
     sse_server(vec![Exchange::Stall(stalled), answer("recovered")]).await;
-  // A foreign request reaching the port first (another test's connect to
-  // a port it saw closed) is not served.
   let mut stranger = TcpStream::connect(base_url.trim_start_matches("http://"))
     .await
     .expect("connect");
@@ -287,8 +254,6 @@ async fn a_stream_that_stalls_after_its_headers_is_retried_instead_of_holding_th
   .await
   .expect("the input is submitted")
   .unwrap();
-  // Without the deadline the first attempt never ends; the guard turns
-  // that hang into a failure.
   let settled = tokio::time::timeout(BOUND, submission.wait(context()))
     .await
     .expect("the stalled attempt ends and the turn settles")
@@ -333,7 +298,6 @@ async fn a_stream_that_stalls_after_its_headers_is_retried_instead_of_holding_th
     text_of(Some(&Message::Assistant((*recovered).clone()))).as_deref(),
     Some("recovered")
   );
-  // The stalled request was aborted: its connection is gone.
   assert_eq!(
     tokio::time::timeout(BOUND, served.closed.recv())
       .await

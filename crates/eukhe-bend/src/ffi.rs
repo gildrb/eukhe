@@ -5,10 +5,8 @@ use std::ptr;
 
 use crate::CallError;
 
-// The pointer-sized lengths below travel as u64 (the shim's ABI).
 const _: () = assert!(usize::BITS == u64::BITS, "eukhe-bend needs a 64-bit target");
 
-/// `c/shim.c`'s fault codes.
 const EB_ABI: u64 = 1;
 const EB_HANDLE: u64 = 2;
 const EB_NOMEM: u64 = 3;
@@ -37,12 +35,10 @@ fn fault(code: u64) -> CallError {
   match code {
     EB_HANDLE => CallError::StaleHandle,
     EB_NOMEM => CallError::OutOfMemory,
-    // EB_ABI, and the codes the shim does not define: out of step.
     0 | EB_ABI | 4..=u64::MAX => CallError::Abi,
   }
 }
 
-/// Copies a reply buffer of the shim into a `String` and frees it.
 fn take(text: *mut c_char, n: u64) -> Result<String, CallError> {
   #[allow(
     clippy::cast_possible_truncation,
@@ -55,7 +51,6 @@ fn take(text: *mut c_char, n: u64) -> Result<String, CallError> {
   String::from_utf8(bytes).map_err(CallError::InvalidUtf8)
 }
 
-/// The reply of entry `entry`'s `ffi` to `input`.
 pub(crate) fn call(entry: u32, input: &str) -> Result<String, CallError> {
   let mut n = 0u64;
   // SAFETY: `input` points to `input.len()` initialized bytes alive for the
@@ -68,7 +63,6 @@ pub(crate) fn call(entry: u32, input: &str) -> Result<String, CallError> {
   take(text, n)
 }
 
-/// A new state of entry `entry`'s stepper: its handle and the reply.
 pub(crate) fn open(entry: u32, input: &str) -> Result<(u64, String), CallError> {
   let mut text = ptr::null_mut();
   let mut n = 0u64;
@@ -88,7 +82,6 @@ pub(crate) fn open(entry: u32, input: &str) -> Result<(u64, String), CallError> 
   Ok((handle, take(text, n)?))
 }
 
-/// Feeds `input` to the state of `handle`; the reply.
 pub(crate) fn step(handle: u64, input: &str) -> Result<String, CallError> {
   let mut text = ptr::null_mut();
   let mut n = 0u64;
@@ -108,7 +101,6 @@ pub(crate) fn step(handle: u64, input: &str) -> Result<String, CallError> {
   take(text, n)
 }
 
-/// Drops the state of `handle` (a stale handle is left alone).
 pub(crate) fn close(handle: u64) {
   // SAFETY: the shim checks `handle`; nothing is borrowed.
   unsafe { eukhe_bend_close(handle) };

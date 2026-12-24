@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW launcher_ffi_refuses_one_error
-#
-# The entry answers a request with a Bool or a Nat first (never 'E':
-# wire_bool_not_err, wire_nat_not_err), and anything else with the one
-# error form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/launcher.bend as La
@@ -21,7 +15,6 @@ def lfr.adoption(x: La.Adoption) -> {LawsBase.wire_opens_err(FLa.put_adoption(x,
     case La.Replace{}:
       {==}
 
-# no answer to a request opens with 'E'
 def lfr.answer(a: La.Ask) -> {LawsBase.wire_opens_err(FLa.answer(a)) == False{} : Bool}:
   match a:
     case La.AskPrompt{c}:

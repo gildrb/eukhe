@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW privacy_ipv4_three_parts
-#
-# PROOF: the IPv4 grammar reads the three octets (LQd.pqd.oct_read), then
-# asks for a `.` where t starts with none (p3.quad); the IPv6 reader reads
-# the first octet as a group, meets its `.` and asks the same grammar
-# (p3.v6).
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../spec/harness/privacy.bend as S
@@ -14,7 +7,6 @@ import ./base/quad.bend as LQd
 import ./base/none.bend as LNn
 import ../../laws/privacy/ip.bend as PrivacyIp
 
-# three octets, then t: no quad
 def p3.quad(+x: String, +y: String, +z: String, +t: String, +hx: {S.octet(x) == True{} : Bool}, +hy: {S.octet(y) == True{} : Bool}, +hz: {S.octet(z) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool}) -> {Ip.quad(Ip.Sym.list(String.append(x, SCon{'.', String.append(y, SCon{'.', String.append(z, t)})}))) == None{} : Maybe<&2, Ip.QCut>}:
   +Y1 = String.append(y, SCon{'.', String.append(z, t)})
   +Y2 = String.append(z, t)
@@ -27,8 +19,6 @@ def p3.quad(+x: String, +y: String, +z: String, +t: String, +hx: {S.octet(x) == 
   %Equal.sym(Maybe<&2, Ip.Cut>, Ip.dot_oct(Ip.Sym.list(t)), None{}, LNn.pnn.dot(Ip.Sym.list(t), LNn.pnn.stop_nodot(t, ht))) : {Ip.quad.d(x, y, z, _) == None{} : Maybe<&2, Ip.QCut>}
   {==}
 
-# the IPv6 reader meets the first `.` inside its first group and asks the
-# IPv4 grammar from the group's start
 def p3.v6(b: Bool, +x: String, +Y: String, +hx: {S.octet(x) == True{} : Bool}, +hq: {Ip.quad(Ip.Sym.list(String.append(x, SCon{'.', Y}))) == None{} : Maybe<&2, Ip.QCut>}) -> {Ip.v6.go(b, String.append(x, SCon{'.', Y})) == None{} : Maybe<&2, Nat>}:
   match b:
     case False{}:

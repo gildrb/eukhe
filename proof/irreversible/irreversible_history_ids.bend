@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW irreversible_history_ids
-#
-# PROOF: by induction on the records. A new key answers New with the
-# next id and the ledger grows by one (LA.irb.rec_new, LA.irb.keep_new,
-# LA.irb.len_last): ids 1 to n then n + 1 are the ids 1 to n + 1
-# (LA.irb.app_assoc). A known key answers Known, which adds no id, and
-# leaves the ledger (LA.irb.rec_known, LA.irb.keep_known).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible

@@ -24,7 +24,6 @@ fn worker_config(dir: &Path, script: Value) -> WorkerConfig {
   }
 }
 
-/// A created, named in-memory session on `dir` running `script`.
 async fn created_worker(dir: &Path, script: Value) -> Arc<Worker> {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let worker = Arc::new(Worker::new(worker_config(dir, script), None));
@@ -48,9 +47,6 @@ async fn get(worker: &Worker, command: &str, payload: &Value) -> Value {
   response.data.expect("response data")
 }
 
-/// `get_connection_state` answers the TS `AgentConnectionState` block
-/// with the daemon overlay (`heartbeat` present and null); an uncreated
-/// session answers the initializing refusal.
 #[tokio::test]
 async fn get_connection_state_matches_the_ts_shape() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -90,9 +86,6 @@ async fn get_connection_state_matches_the_ts_shape() {
   );
 }
 
-/// The connection state carries the session's loop: off on a fresh
-/// session; `/loop 3` arms it, and the status the `loop_update` event
-/// announced is the one the state serves.
 #[tokio::test]
 async fn the_connection_state_carries_the_loop() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -126,9 +119,6 @@ async fn the_connection_state_carries_the_loop() {
   );
 }
 
-/// `get_context_tree`: the root node (label, model, the main
-/// conversation's own spend and its per-model breakdown, no children on a
-/// childless session); a turn's spend lands in the totals.
 #[tokio::test]
 async fn get_context_tree_matches_the_ts_root_node() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -162,10 +152,6 @@ async fn get_context_tree_matches_the_ts_root_node() {
   );
 }
 
-/// The attach snapshot's state carries the tray's context usage (TS
-/// `createAgentConnectionState`'s `contextUsage`), the same count
-/// `get_session_stats` serves and `get_context_tree` derives through the
-/// Harness, so the client's first frame needs no stats round-trip.
 #[tokio::test]
 async fn the_attach_state_carries_the_stats_context_usage() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -198,12 +184,10 @@ async fn the_attach_state_carries_the_stats_context_usage() {
   assert_eq!(tree["contextUsage"], state_usage);
 }
 
-/// The attach snapshot's connection state as wire JSON.
 fn connection_state(worker: &Worker) -> Value {
   serde_json::to_value(worker.connection_state()).expect("state")
 }
 
-/// The main conversation's context as the Harness derives it.
 async fn main_context(worker: &Worker) -> ContextView {
   worker
     .ready_session()
@@ -215,7 +199,6 @@ async fn main_context(worker: &Worker) -> ContextView {
     .expect("context")
 }
 
-/// The tokenizer of a wire model (`state.model`).
 fn wire_tokenizer(model: &Value) -> std::sync::Arc<Tokenizer> {
   let field = |key: &str| model[key].as_str().unwrap_or_default();
   Tokenizer::for_model(ModelRef {
@@ -225,13 +208,6 @@ fn wire_tokenizer(model: &Value) -> std::sync::Arc<Tokenizer> {
   })
 }
 
-/// The context usage the TUI shows (the attach snapshot's
-/// `state.contextUsage`, off the event mirror) is the count the
-/// compaction threshold reads ([`context_tokens`]) of the context the
-/// Harness derives, under the session model's tokenizer, as one whole
-/// object. The failed answer leaves no usage anchor, so the count covers
-/// the system prompt and the prompt (the shown usage was once chars/4
-/// over the shown rows, without the system prompt).
 #[tokio::test]
 async fn the_shown_context_usage_is_the_compaction_threshold_count() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -263,12 +239,6 @@ async fn the_shown_context_usage_is_the_compaction_threshold_count() {
   );
 }
 
-/// The M5 report: a 1,000,000-token Claude Haiku 5.5 session whose prompt
-/// is 1,200,000 CJK characters, answered by a failed turn (no usage). The
-/// provider counted 2,526,991 tokens for the reported text; the footer
-/// showed 34.9% (characters / 3.5). The footer shows the prompt counted
-/// with the session model's tokenizer (Claude 5 Sonnet's) plus the system
-/// prompt: past the window, as the provider's refusal said.
 #[tokio::test]
 async fn the_footer_counts_a_cjk_prompt_with_the_session_models_tokenizer() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -308,8 +278,6 @@ async fn the_footer_counts_a_cjk_prompt_with_the_session_models_tokenizer() {
   assert!(percent > 200.0, "{percent}");
 }
 
-/// `get_commands` / `get_resource_snapshot`: the TS loader shapes over the
-/// session's loaded resources.
 #[tokio::test]
 async fn commands_and_resources_match_the_loader_shapes() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -337,8 +305,6 @@ async fn commands_and_resources_match_the_loader_shapes() {
   }
 }
 
-/// `get_session_context`: the main conversation's active context —
-/// messages, effective thinking level, service tier, and model selector.
 #[tokio::test]
 async fn get_session_context_matches_the_ts_context_shape() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -368,9 +334,6 @@ async fn get_session_context_matches_the_ts_context_shape() {
   );
 }
 
-/// `get_system_prompt` renders exactly the prompt the next request sends:
-/// the faux provider's `systemPrompt` entry echoes the request's system
-/// prompt as its answer.
 #[tokio::test]
 async fn get_system_prompt_matches_the_request_prompt() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -387,13 +350,10 @@ async fn get_system_prompt_matches_the_request_prompt() {
   assert!(answered.success, "prompt: {answered:?}");
   let echoed = get(&worker, "get_last_assistant_text", &json!({})).await["text"].clone();
   assert_eq!(echoed, json!(prompt));
-  // The transcript now shows the sections; the render still agrees.
   let again = get(&worker, "get_system_prompt", &json!({})).await;
   assert_eq!(again["systemPrompt"], json!(prompt));
 }
 
-/// `get_tool_definition`: one offered tool's definition; an unknown name
-/// omits the key (the TS `undefined`); a missing name fails.
 #[tokio::test]
 async fn get_tool_definition_matches_the_ts_shapes() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -433,7 +393,6 @@ async fn get_tool_definition_matches_the_ts_shapes() {
   );
 }
 
-/// `get_chat_view`: a scripted session keeps no chat memory.
 #[tokio::test]
 async fn chat_view_is_null_without_chat_memory() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -442,8 +401,6 @@ async fn chat_view_is_null_without_chat_memory() {
   assert_eq!(data, json!({ "view": null }));
 }
 
-/// `get_memory`: a scripted session keeps no chat memory, with or without
-/// a zoom.
 #[tokio::test]
 async fn memory_is_null_without_chat_memory() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -459,8 +416,6 @@ async fn memory_is_null_without_chat_memory() {
   assert_eq!(zoomed, json!({ "memory": null }));
 }
 
-/// `get_memory_tree`: a scripted session keeps no chat memory, at the view
-/// level or under a line.
 #[tokio::test]
 async fn memory_tree_is_null_without_chat_memory() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -476,9 +431,6 @@ async fn memory_tree_is_null_without_chat_memory() {
   assert_eq!(opened, json!({ "tree": null }));
 }
 
-/// A faux script that opts into the chat memory (`"chatMemory": true`)
-/// gives its root session the memory: the tree answers the (empty) chat's
-/// view instead of null.
 #[tokio::test]
 async fn a_script_opting_into_chat_memory_keeps_one() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -498,7 +450,6 @@ async fn a_script_opting_into_chat_memory_keeps_one() {
   );
 }
 
-/// The view `get_memory` answers drops exactly the `<chat>` frame lines.
 #[test]
 fn unframed_view_drops_the_chat_frame() {
   assert_eq!(super::unframed_view("<chat>\n</chat>"), "");
@@ -508,8 +459,6 @@ fn unframed_view_drops_the_chat_frame() {
   );
 }
 
-/// `get_available_models`: the session's models with credentials (the
-/// scripted provider's model).
 #[tokio::test]
 async fn available_models_list_the_session_models() {
   let dir = tempfile::tempdir().expect("tempdir");

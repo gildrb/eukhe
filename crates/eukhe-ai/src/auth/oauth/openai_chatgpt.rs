@@ -21,8 +21,6 @@ use crate::auth::types::{
 use crate::utils::diagnostics::Thrown;
 use crate::utils::oauth_page::{oauth_error_html, oauth_success_html};
 
-/// Every login registers a new client with this ID; `OpenAI` returns the issued
-/// client ID in the callback.
 const DYNAMIC_CLIENT_ID: &str = "dynamic_agent_client";
 const AGENT_NAME_HINT: &str = "Pi";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -33,8 +31,6 @@ const CALLBACK_PATH: &str = "/auth/callback";
 const REDIRECT_URI: &str = "http://127.0.0.1:1455/auth/callback";
 const DIRECT_TOKEN_SCOPE: &str = "chatgpt.tokens.use.direct";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-/// Refresh this long before the real expiry so a request never starts with a
-/// token about to expire.
 const EXPIRY_MARGIN_MS: f64 = 3.0 * 60.0 * 1000.0;
 
 #[derive(Debug, Clone)]
@@ -47,7 +43,6 @@ type CallbackResult = Option<Result<AuthorizationResult, Thrown>>;
 
 struct CallbackServer {
   result: watch::Receiver<CallbackResult>,
-  /// Drops every open connection (`closeAllConnections()`).
   shutdown: CancellationToken,
   listener: Arc<ClosableListener>,
 }
@@ -323,8 +318,6 @@ async fn exchange_authorization_code(
     signal,
   )
   .await?;
-  // Pi does not use the ID token to identify the user or read profile data.
-  // Keep the presence check as part of the token-response contract.
   let has_id_token = token
     .get("id_token")
     .and_then(Value::as_str)
@@ -362,7 +355,6 @@ async fn refresh_access_token(
   credential_from_token_response(&token, client_id)
 }
 
-/// `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i`.
 fn is_uuid(value: &str) -> bool {
   value.len() == 36
     && value.bytes().enumerate().all(|(index, byte)| match index {
@@ -371,8 +363,6 @@ fn is_uuid(value: &str) -> bool {
     })
 }
 
-/// `OpenAI` identifies each installation ("agent host") by a stable URI such as
-/// `urn:uuid:<uuid>`.
 fn agent_host_id(device_id: Option<String>) -> Result<String, Thrown> {
   match device_id {
     Some(device_id) if is_uuid(&device_id) => Ok(format!("urn:uuid:{}", device_id.to_lowercase())),
@@ -395,8 +385,6 @@ async fn login_openai_chatgpt(
   let pkce = generate_pkce()?;
   let state = random_value()?;
   let nonce = random_value()?;
-  // Without this server, the browser's callback would reach whatever else holds the port (another
-  // pending login or the Codex CLI), which rejects it as a state mismatch. Fail with a clear error instead.
   let mut callback = start_callback_server(&state).await.map_err(|error| {
         let in_use = error
             .downcast_ref::<std::io::Error>()
@@ -502,7 +490,6 @@ impl OAuthAuth for OpenAIChatGPTOAuth {
   }
 }
 
-/// The Sign in with `ChatGPT` flow (`openaiChatGPTOAuth`).
 #[must_use]
 pub fn openai_chatgpt_oauth() -> Arc<dyn OAuthAuth> {
   shared(OpenAIChatGPTOAuth)

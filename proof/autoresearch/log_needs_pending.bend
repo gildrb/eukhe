@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW log_needs_pending
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS

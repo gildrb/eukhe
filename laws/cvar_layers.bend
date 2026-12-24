@@ -1,42 +1,8 @@
-# eukhe: the laws of area cvar_layers
-
 import Base
 import ../bend/cvar.bend as Cv
 import ../bend/ffi_cvar_layers.bend as FCL
 import ../bend/wire.bend as Wr
 import ./base.bend as LawsBase
-
-# ---- cvar_layers ----
-
-# LAWS (S4, the compiled core): the entry bend/ffi_cvar_layers.bend (id
-# 64) answers the Rust code's cvar resolution: the registry's refusal, the
-# value of each cvar and the value a layer sets, the verdict on a set and
-# on a toggle, the sets an agent writes, the config sets of a settings
-# document. Each law is a claim about FCL.ffi, bytes in and bytes out; the
-# model's decisions are stated by laws/cvar/resolution.bend and
-# laws/cvar/whole.bend (R1-R7 of laws/cvar/model.bend).
-# Every input is free: any request, any text.
-#
-# R1: a request Rust writes (the grammar below, every Nat within the wire)
-#     gets the encoding of the model's decision on that request: no field
-#     lost, swapped or misread on the way in, none on the way out
-#     (cvar_layers_ffi_answers).
-# R2: any other input (malformed, an unknown tag, a short request, input
-#     left over) gets exactly the error form 'E cvar_layers: malformed
-#     request', never a default decision (cvar_layers_ffi_reads_only_requests:
-#     an answer that is no error is the answer to exactly a spelled request;
-#     cvar_layers_ffi_error_text: every error is that one text).
-
-# Spellings
-# ---------
-# The request and the reply as Rust writes and reads them, from the wire
-# primitives of bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#   Val   = 0 VNat (Nat) | 1 VBool (Bool)
-#   Ty    = 0 TNat | 1 TBool;  Scope = 0 Global | 1 Local
-#   Decl  = id, Ty, Scope, persist, replicate, init
-#   Bind  = id, Val;  Ag = profile (List<Bind>), sets (List<Bind>)
-#   Layer = 0 Config | 1 Agent;  Flag = 0 Persist | 1 Replicate
-# A list is its count, then its items.
 
 def spell_val(v: Cv.Val, rest: String) -> String:
   match v:
@@ -125,7 +91,6 @@ def spell_flag(f: Cv.Flag, rest: String) -> String:
     case Cv.Replicate{}:
       Wr.put_nat(1n, rest)
 
-# the request Rust writes for a
 def spell_ask(a: FCL.Ask) -> String:
   match a:
     case FCL.AskRegistry{ds}:
@@ -172,7 +137,6 @@ def spell_check(c: Cv.Check, rest: String) -> String:
     case Cv.CkFine{}:
       Wr.put_nat(3n, rest)
 
-# per declaration of xs: the value of its cvar, then the value a layer sets
 def spell_values.items(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -180,7 +144,6 @@ def spell_values.items(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List
     case Cv.Decl{+i, t, c, p, r, v} <> u:
       spell_mval(Cv.value(ds, cfg, fam, i), spell_mval(Cv.layered(ds, cfg, fam, i), spell_values.items(u, ds, cfg, fam, rest)))
 
-# the reply to a: the model's decision on it
 def spell_answer(a: FCL.Ask) -> String:
   match a:
     case FCL.AskRegistry{ds}:
@@ -195,9 +158,6 @@ def spell_answer(a: FCL.Ask) -> String:
       spell_binds(Cv.written(ss, ds, g), "")
     case FCL.AskDocument{ds, m, g}:
       spell_binds(Cv.document(ds, m, g), "")
-
-# What fits the wire
-# ------------------
 
 def val_fits(v: Cv.Val) -> Bool:
   match v:
@@ -251,7 +211,6 @@ def ags_all(fs: List<&2, Cv.Ag>) -> Bool:
 def ags_fit(+fs: List<&2, Cv.Ag>) -> Bool:
   Bool.and(LawsBase.wire_fits(List.length(&2, Cv.Ag, fs)), ags_all(fs))
 
-# every number of the request a fits the wire
 def ask_fits(a: FCL.Ask) -> Bool:
   match a:
     case FCL.AskRegistry{ds}:
@@ -267,35 +226,22 @@ def ask_fits(a: FCL.Ask) -> Bool:
     case FCL.AskDocument{ds, m, g}:
       Bool.and(decls_fit(ds), Bool.and(binds_fit(m), binds_fit(g)))
 
-# Laws
-# ----
-
-# LAW cvar_layers_ffi_answers: on every request Rust writes whose numbers fit the wire, the entry answers the model's decision: the registry's first refusal, each declaration's value and the value a layer sets (in order), the verdict on the toggle, the verdict on the set, the sets written, the document's config sets
-# EXCLUDES: a field lost, swapped or misread on the way in or out, a
-#   decision by any other rule, a default answer
 law cvar_layers_ffi_answers:
   for +a: FCL.Ask
   for fits: {ask_fits(a) == True{} : Bool}
   {FCL.ffi(spell_ask(a)) == spell_answer(a) : String}
 
-# LAW cvar_layers_ffi_reads_only_requests: an answer that is not the error form answers a request: the input is exactly a request spelled by the grammar above (spell_ask) whose numbers fit the wire, and the answer is the spelled decision on it
-# EXCLUDES: a decoder that accepts an unknown tag, a missing or extra field
-#   or item, a number past the wire, a short request or input left over,
-#   and answers it anyway (a default decision for bad input)
 law cvar_layers_ffi_reads_only_requests:
   for +s: String
   for ok: {LawsBase.wire_opens_err(FCL.ffi(s)) == False{} : Bool}
   exs a: FCL.Ask
   {(s, (ask_fits(a), FCL.ffi(s))) == (spell_ask(a), (True{}, spell_answer(a))) : String & (Bool & String)}
 
-# LAW cvar_layers_ffi_error_text: every answer in the error form is exactly 'E ', then "cvar_layers: malformed request"
-# EXCLUDES: a second error text, an error form with a decision after it
 law cvar_layers_ffi_error_text:
   for +s: String
   for bad: {LawsBase.wire_opens_err(FCL.ffi(s)) == True{} : Bool}
   {FCL.ffi(s) == SCon{'E', SCon{' ', "cvar_layers: malformed request"}} : String}
 
-# LAW cvar_layers_ffi_example: anchor: the strings Rust sends: a registry that declares cvar 0 twice is refused naming 0; the value of a Bool cvar (default F) set to T by the agent; a toggle of it flips T to F; a set of 7 to that Bool cvar has the wrong type; a request with input left over is refused
 law cvar_layers_ffi_example:
   {FCL.ffi("0,2,0,1,1,TF1,F0,0,1,FF0,0,") == "1,0," : String} &
   {FCL.ffi("1,1,0,1,1,TF1,F0,1,0,1,0,1,T") == "1,1,1,T1,1,T" : String} &
@@ -303,7 +249,6 @@ law cvar_layers_ffi_example:
   {FCL.ffi("3,1,0,1,1,TF1,F1,0,0,7,") == "2," : String} &
   {FCL.ffi("0,0,0,") == SCon{'E', SCon{' ', "cvar_layers: malformed request"}} : String}
 
-# LAW cvar_layers_fits_example: witness: a request of each kind fits the wire
 law cvar_layers_fits_example:
   {ask_fits(FCL.AskRegistry{[Cv.Decl{0n, Cv.TBool{}, Cv.Local{}, True{}, False{}, Cv.VBool{False{}}}]}) == True{} : Bool} &
   {ask_fits(FCL.AskValues{[Cv.Decl{0n, Cv.TNat{}, Cv.Global{}, False{}, True{}, Cv.VNat{0n}}], [Cv.Bind{0n, Cv.VNat{1n}}], [Cv.Ag{[Cv.Bind{0n, Cv.VNat{2n}}], Nil{}}]}) == True{} : Bool} &

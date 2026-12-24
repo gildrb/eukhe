@@ -12,25 +12,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::harness::types::{ToolDiagnostic, ToolDiagnosticSeverity};
 
-/// The diagnostic code of a repair.
 pub const ARGUMENT_REPAIRED: &str = "argument_repaired";
 
-/// Another name models use for an argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArgAlias {
   pub alias: &'static str,
   pub canonical: &'static str,
 }
 
-/// A key of another tool's dialect this tool refuses, with the hint that
-/// teaches its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedArg {
   pub key: &'static str,
   pub hint: &'static str,
 }
 
-/// The dialect a tool declares: aliases it accepts and keys it refuses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArgDialect {
   pub aliases: Vec<ArgAlias>,
@@ -38,7 +33,6 @@ pub struct ArgDialect {
 }
 
 impl ArgDialect {
-  /// Each of `aliases` read as `canonical`.
   #[must_use]
   pub fn alias(mut self, canonical: &'static str, aliases: &[&'static str]) -> Self {
     self
@@ -47,7 +41,6 @@ impl ArgDialect {
     self
   }
 
-  /// Each of `keys` refused with `hint`.
   #[must_use]
   pub fn refuse(mut self, keys: &[&'static str], hint: &'static str) -> Self {
     self
@@ -57,15 +50,13 @@ impl ArgDialect {
   }
 }
 
-/// One applied repair.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Repair {
-  /// `{ kind: "alias", from, to }`: a key read as its canonical name (an
-  /// alias, or a key in a JSON string).
-  Alias { from: String, to: String },
-  /// `{ kind: "coercion", key, from, to }`: a value read as the value the
-  /// schema declares.
+  Alias {
+    from: String,
+    to: String,
+  },
   Coercion {
     key: String,
     from: PiJsonValue,
@@ -85,7 +76,6 @@ impl fmt::Display for Repair {
 }
 
 impl Repair {
-  /// The warning the call's result carries.
   #[must_use]
   pub fn diagnostic(&self) -> ToolDiagnostic {
     ToolDiagnostic {
@@ -108,28 +98,20 @@ impl From<Record> for Repair {
   }
 }
 
-/// Arguments in the tool's own dialect and the repairs that made them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Repaired {
   pub arguments: PiJsonObject,
   pub repairs: Vec<Repair>,
 }
 
-/// Arguments no repair can make valid; the message names the fix. Each is
-/// retryable: the call changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ArgumentError {
-  /// The provider's argument text did not parse (omp `validation.ts`
-  /// `__parseError`): the error and the text, bounded, so the model sees
-  /// what it sent.
   #[error("{tool} got arguments that are not valid JSON. Send one JSON object.\nParse error: {error}\nRaw JSON:\n{raw}")]
   NotJson {
     tool: String,
     error: String,
     raw: String,
   },
-  /// A key, name or hint longer than the compiled core reads: nothing was
-  /// decided.
   #[error("{tool} got arguments too large to read: {error}")]
   TooLarge { tool: String, error: WireError },
   #[error("{tool} does not take `{key}`: {hint}")]
@@ -152,12 +134,8 @@ pub enum ArgumentError {
   },
 }
 
-/// Layers of JSON string encoding removed from one key (omp
-/// `MAX_KEY_DECODE_DEPTH`).
 const MAX_KEY_DECODE_DEPTH: usize = 3;
 
-/// `key` with its JSON string encoding removed (`"\"path\""` is `path`),
-/// at most [`MAX_KEY_DECODE_DEPTH`] layers; `None` when no layer decodes.
 fn plain_key(key: &str) -> Option<String> {
   let mut plain: Option<String> = None;
   for _ in 0..MAX_KEY_DECODE_DEPTH {
@@ -173,9 +151,6 @@ fn plain_key(key: &str) -> Option<String> {
   plain
 }
 
-/// What a string value's trimmed text reads as (omp `validation.ts`
-/// `tryCoerceForExpectedTypes`): its f64, and the container it spells when
-/// it opens with a bracket. Any other value reads as nothing.
 fn reading(value: &PiJsonValue) -> Reading {
   let PiJsonValue::String(text) = value else {
     return Reading::default();
@@ -204,16 +179,7 @@ fn reading(value: &PiJsonValue) -> Reading {
   }
 }
 
-/// `raw` in `tool`'s dialect: JSON-encoded keys decoded, aliases renamed,
-/// values in another spelling of their declared type coerced, each repair
-/// recorded. Keys outside a closed schema (`additionalProperties: false`)
-/// are rejected.
-///
 /// # Errors
-///
-/// [`ArgumentError`] for arguments that are not JSON (the
-/// `__parseError` object of `parse_tool_call_arguments`), for a refused,
-/// unknown, or doubled argument, and for a key too long to read.
 pub fn repair_arguments(
   tool: &str,
   parameters: &ToolSchema,

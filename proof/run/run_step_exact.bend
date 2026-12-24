@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW run_step_exact
-#
-# PROOF: case by case, one helper per phase (each matches its own inputs,
-# the configuration first, so both steps compute to the same state).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep

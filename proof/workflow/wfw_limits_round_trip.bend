@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wfw_limits_round_trip
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr

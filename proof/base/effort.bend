@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: effort
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/infer.bend as If
@@ -20,7 +18,6 @@ def pq.lad_kf(+l: Ef.Lv, e: Ef.Ent, +dl: List<&2, Ef.Lv>) -> {Ef.keep.e(l, If.la
     case Ef.Wire{}:
       {==}
 
-# the filled map keeps a level exactly when the ladder rule does
 def pq.lad_fill_keep(map: Ef.LvMap, +dl: List<&2, Ef.Lv>, l: Ef.Lv) -> {Ef.keep(If.lad.fill(map, dl), l) == If.lad.keep(l, Ef.entry(l, map), dl) : Bool}:
   match map:
     case Ef.LvMap{o, mi, lo, me, hi, xh, mx}:

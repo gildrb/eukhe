@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_rounds_fail_at_cap
-
 import Base
 import ../../bend/run/measure.bend as RnMeasure
 import ../../bend/run/state.bend as RnState
@@ -7,7 +5,6 @@ import ../../bend/run/step.bend as RnStep
 import ../../laws/run/model.bend as Run
 import ./base.bend as LA
 
-# a run the cap failed made max(cap, 1) rounds
 def caps_of(+cfg: RnState.Cfg, +s: RnState.St, +k: Nat, i: LA.InvS(cfg, s, k)) -> Or({RnState.capped(s) == False{} : Bool}, {k == Nat.max(RnState.Cfg.cap(cfg), 1n) : Nat}):
   (cp, co) = i
   cp

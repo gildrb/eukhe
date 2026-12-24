@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW grep_cut_noted_exact
-#
-# PROOF: by induction on os. No entry, no notice. An entry that is not a
-# shown cut file puts no notice: i is noted in the rest (the entry put
-# before pre). A shown cut file j puts j first: i is j (pre empty, post
-# the rest) or is noted in the rest.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
@@ -22,18 +15,15 @@ def cne.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == 
       %cne.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}
 
-# os holds the shown cut file i where it says
 def cne.Ex(i: Nat, os: List<&2, Sr.Out>) -> Type:
   &pre: List<&2, Sr.Out> -> &pa: Bool -> &post: List<&2, Sr.Out> -> {os == List.append(&2, Sr.Out, pre, Sr.Out{i, Sr.Shown{}, True{}, pa} <> post) : List<&2, Sr.Out>}
 
-# noted in the rest: the entry goes before pre
 def cne.cons(+o: Sr.Out, -i: Nat, -t: List<&2, Sr.Out>, r: cne.Ex(i, t)) -> cne.Ex(i, o <> t):
   (pre, r1) = r
   (pa, r2) = r1
   (post, pf) = r2
   (o <> pre, (pa, (post, Equal.cong(List<&2, Sr.Out>, List<&2, Sr.Out>, z => o <> z, t, List.append(&2, Sr.Out, pre, Sr.Out{i, Sr.Shown{}, True{}, pa} <> post), pf))))
 
-# the shown cut file at the head is i
 def cne.hit(-j: Nat, -i: Nat, -qa: Bool, -t: List<&2, Sr.Out>, e: {j == i : Nat}) -> {Sr.Out{j, Sr.Shown{}, True{}, qa} <> t == List.append(&2, Sr.Out, Nil{}, Sr.Out{i, Sr.Shown{}, True{}, qa} <> t) : List<&2, Sr.Out>}:
   %e : {Sr.Out{j, Sr.Shown{}, True{}, qa} <> t == List.append(&2, Sr.Out, Nil{}, Sr.Out{_, Sr.Shown{}, True{}, qa} <> t) : List<&2, Sr.Out>}
   {==}

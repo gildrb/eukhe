@@ -29,8 +29,6 @@ use crate::utils::transcript::resolve_transcript;
 const MISTRAL_TOOL_CALL_ID_LENGTH: usize = 9;
 const MAX_MISTRAL_ERROR_BODY_CHARS: usize = 4000;
 
-/// TS `MistralOptions`: the shared stream options plus the Mistral keys of
-/// [`ProviderStreamOptions::extra`], kept as the JSON the caller passed.
 #[derive(Clone, Default)]
 struct MistralOptions {
   stream: StreamOptions,
@@ -50,7 +48,6 @@ impl MistralOptions {
     }
   }
 
-  /// TS `shouldUsePromptCaching`: the session id when prompt caching applies.
   fn prompt_cache_session_id(&self) -> Option<&str> {
     if self.stream.cache_retention == Some(CacheRetention::None) {
       return None;
@@ -63,16 +60,13 @@ impl MistralOptions {
   }
 }
 
-/// A failure of one Mistral request.
 enum MistralFailure {
-  /// TS `MistralHttpError`: a non-2xx response.
   Http {
     status: u16,
     body: String,
     status_text: String,
     headers: HashMap<String, String>,
   },
-  /// Any other thrown value.
   Thrown(Thrown),
 }
 
@@ -82,12 +76,10 @@ impl From<Thrown> for MistralFailure {
   }
 }
 
-/// TS `new Error(message)`.
 fn error(message: impl Into<String>) -> MistralFailure {
   MistralFailure::Thrown(ErrorObject::new(message).thrown())
 }
 
-/// TS `formatMistralError`.
 fn format_mistral_error(failure: &MistralFailure) -> String {
   match failure {
     MistralFailure::Http {
@@ -118,9 +110,6 @@ fn format_mistral_error(failure: &MistralFailure) -> String {
   }
 }
 
-/// eukhe addition: the classified failure behind the
-/// `provider_stream_failure` diagnostic, recorded at the points the old
-/// eukhe Mistral provider records it.
 fn provider_error(
   failure: MistralFailure,
   output: &AssistantMessage,
@@ -154,7 +143,6 @@ fn provider_error(
   }
 }
 
-/// TS `deriveMistralToolCallId`.
 fn derive_mistral_tool_call_id(id: &str, attempt: u32) -> String {
   let normalized: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
   let seed_base = if normalized.is_empty() {
@@ -177,7 +165,6 @@ fn derive_mistral_tool_call_id(id: &str, attempt: u32) -> String {
     .collect()
 }
 
-/// TS `createMistralToolCallIdNormalizer`: stable, collision-free 9-char ids.
 #[derive(Default)]
 struct ToolCallIdNormalizer {
   id_map: HashMap<String, String>,
@@ -203,7 +190,6 @@ impl ToolCallIdNormalizer {
   }
 }
 
-/// The body of the TS `stream` task up to `done`.
 async fn run_stream(
   model: &Model,
   context: &TranscriptContext,
@@ -255,8 +241,6 @@ async fn run_stream(
   .map_err(MistralFailure::Thrown)
 }
 
-/// Stream responses from the native Mistral Chat Completions endpoint (TS
-/// `stream`). Must be called inside a tokio runtime.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -295,8 +279,6 @@ pub fn stream(
   stream
 }
 
-/// Maps provider-agnostic [`SimpleStreamOptions`] to Mistral options (TS
-/// `streamSimple`). Must be called inside a tokio runtime.
 #[must_use]
 // The `StreamSimpleFn` contract passes options by value.
 #[allow(clippy::needless_pass_by_value)]
@@ -312,8 +294,6 @@ pub fn stream_simple(
     .clone()
     .filter(|key| !key.is_empty())
   else {
-    // TS throws synchronously; the lazy API wrapper turns that into an
-    // error stream, as here.
     let error = super::no_api_key_error(&model.provider);
     return lazy_stream(model, async move { Err(error) });
   };
@@ -335,8 +315,6 @@ pub fn stream_simple(
     .reasoning
     .map(|reasoning| clamp_thinking_level(model, ModelThinkingLevel::from(reasoning)));
   let reasoning = clamped_reasoning.filter(|level| *level != ModelThinkingLevel::Off);
-  // Models with a thinking level map use `reasoning_effort`; other
-  // reasoning models use `prompt_mode`.
   let effort_map = thinking_level_map(model).filter(|_| model.reasoning);
   let reasoning_effort = effort_map.and_then(|map| match reasoning {
     Some(level) => Some(
@@ -364,7 +342,6 @@ pub fn stream_simple(
   )
 }
 
-/// The `mistral-conversations` API module.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)

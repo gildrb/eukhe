@@ -28,9 +28,6 @@ fn run(home: &Path, args: &[&str], script: &Value) -> (String, String, i32) {
   run_in(home, home, args, script)
 }
 
-/// [`run`] in the directory `home/work`: the run's workspace, which the
-/// checks fingerprint, holds neither the agent dir (the session's own
-/// storage) nor the fixture verifier's counter.
 fn run_at_work(home: &Path, args: &[&str], script: &Value) -> (String, String, i32) {
   let work = home.join("work");
   std::fs::create_dir_all(&work).expect("work dir");
@@ -63,8 +60,6 @@ fn make_executable(path: &Path) {
   std::fs::set_permissions(path, permissions).unwrap();
 }
 
-/// The fixture verifier that passes: the task is done. Hermetic: only the
-/// fixture directory is touched.
 fn passing_verifier(home: &Path) -> PathBuf {
   let script = home.join("verify.sh");
   std::fs::write(
@@ -78,8 +73,6 @@ fn passing_verifier(home: &Path) -> PathBuf {
   script
 }
 
-/// The fixture verifier that never passes: a task the scripted model cannot
-/// complete.
 fn always_failing_verifier(home: &Path) -> PathBuf {
   let script = home.join("verify-fail.sh");
   std::fs::write(
@@ -93,17 +86,14 @@ fn always_failing_verifier(home: &Path) -> PathBuf {
   script
 }
 
-/// The durable session storages the run left (`<sessions>/<id>/`).
 fn session_files(home: &Path) -> Vec<PathBuf> {
   session_dirs(&home.join(".eukhe/sessions"))
 }
 
-/// Whether the stored session holds an `autonomous_status` row.
 fn has_autonomous_status_row(transcript: &Transcript) -> bool {
   !transcript.custom_rows("autonomous_status").is_empty()
 }
 
-/// The stored user prompts' texts, in order.
 fn durable_user_texts(transcript: &Transcript) -> Vec<String> {
   transcript
     .of_kind("pi.user")
@@ -112,7 +102,6 @@ fn durable_user_texts(transcript: &Transcript) -> Vec<String> {
     .collect()
 }
 
-/// The text of a message's content: a string or a text block list.
 fn text_of(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -134,11 +123,6 @@ fn parse_events(stdout: &str) -> Vec<Value> {
     .collect()
 }
 
-/// `value` with every assistant message removed, also those nested in
-/// `turn_end` and `agent_end`, and the assistant's stream (a
-/// `message_update`'s `assistantMessageEvent`, whose text delta holds as much
-/// of the reply as the stream coalesced): what a client shows besides the
-/// model's own replies.
 fn without_assistant_messages(value: &Value) -> Value {
   match value {
     Value::Array(items) => Value::Array(
@@ -161,8 +145,6 @@ fn without_assistant_messages(value: &Value) -> Value {
   }
 }
 
-/// The acceptance returns in the stored user prompts: those that start
-/// with the checks' not-verified header.
 fn acceptance_returns(transcript: &Transcript) -> Vec<String> {
   durable_user_texts(transcript)
     .into_iter()
@@ -170,20 +152,9 @@ fn acceptance_returns(transcript: &Transcript) -> Vec<String> {
     .collect()
 }
 
-/// The headless end of a run whose only check, the verifier, passed in a
-/// workspace that is no git repository: the lines the task changed are
-/// unknown, so nothing is there to break and the check is weak (S1); done
-/// is not certified (S2) and the run exits 3 (S6, V10).
 const NOT_CERTIFIED_LINE: &str =
   "eukhe: done; not certified: the checks were not shown to catch broken code (exit 3)";
 
-/// The verifier-driven session completing: the verifier is the run's
-/// command check; the first claim passes it, and the checks' end stops the
-/// run (no continuation of the run's own, which a run without checks
-/// would get) without a row: the stop surfaces through the exit contract
-/// only. The workspace is no git repository, so the passing verifier is
-/// weak and done is not certified: exit 3, the json stream's last record
-/// `task_uncertified`.
 #[test]
 fn verifier_check_pass_stops_the_run_with_structured_events_in_run() {
   let home = isolated_home();
@@ -207,11 +178,9 @@ fn verifier_check_pass_stops_the_run_with_structured_events_in_run() {
   assert!(stderr.contains(NOT_CERTIFIED_LINE), "stderr: {stderr}");
   let events = parse_events(&stdout);
 
-  // Header first.
   assert_eq!(events[0]["type"], "session");
   assert_eq!(events[0]["version"], 3);
 
-  // One answer: the claim the check confirmed.
   let assistant_texts: Vec<String> = events
     .iter()
     .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "assistant")
@@ -254,8 +223,6 @@ fn verifier_check_pass_stops_the_run_with_structured_events_in_run() {
   assert_eq!(events[events.len() - 2]["type"], "agent_end");
   assert_eq!(events.last().unwrap()["type"], "task_uncertified");
 
-  // The durable session rows: the user's prompt only; the stop wrote no
-  // custom entry.
   let files = session_files(home.path());
   assert_eq!(files.len(), 1, "one session storage, got {files:?}");
   let transcript = read_transcript(&files[0]);
@@ -270,10 +237,6 @@ fn verifier_check_pass_stops_the_run_with_structured_events_in_run() {
   );
 }
 
-/// A verifier that never passes, through the removed gate flags
-/// (`--autonomous-gate` is `--accept-cmd`, `--autonomous-gate-retries` is
-/// `--accept-returns`): the claim goes back once, then the checks end it
-/// failed; the process exits one and the stop writes no row.
 #[test]
 fn verifier_check_failure_exhausts_returns_and_exits_one() {
   let home = isolated_home();
@@ -300,7 +263,6 @@ fn verifier_check_failure_exhausts_returns_and_exits_one() {
     stderr.contains("--accept-cmd"),
     "the replacement named: {stderr}"
   );
-  // No stdout text output in json mode: the terminal contract rides stderr.
   assert!(
     stdout
       .lines()
@@ -341,10 +303,6 @@ fn verifier_check_failure_exhausts_returns_and_exits_one() {
   );
 }
 
-/// Text mode prints the final answer on a passing verifier run, and stays
-/// quiet about the autonomous machinery (the stop writes nothing). The
-/// workspace is no git repository: done is not certified, exit 3 with its
-/// one line on stderr.
 #[test]
 fn text_mode_verifier_pass_prints_the_final_answer() {
   let home = isolated_home();
@@ -380,10 +338,6 @@ fn text_mode_verifier_pass_prints_the_final_answer() {
   );
 }
 
-/// The removed `--autonomous-max-tokens` is a token limit of the run's
-/// budget: a limit of 1 holds no first request with its final answer's
-/// reserve, so the run sends nothing and exits one, naming the budget; the
-/// flag's note names `--budget-tokens`; no row.
 #[test]
 fn autonomous_token_limit_is_the_runs_budget() {
   let home = isolated_home();
@@ -411,9 +365,6 @@ fn autonomous_token_limit_is_the_runs_budget() {
   );
 }
 
-/// Verifier observation without autonomous flags: nothing changes — the
-/// plain print contract holds (the gate flags, not their absence, enable the
-/// composition).
 #[test]
 fn plain_print_run_ignores_no_autonomous_flags() {
   let home = isolated_home();
@@ -430,12 +381,6 @@ fn plain_print_run_ignores_no_autonomous_flags() {
   );
 }
 
-/// `/autoresearch <goal>` in json mode on a clean git checkout: the goal
-/// alone is the user's message, in the event stream and in the record; the
-/// mode's setup instructions reach the model in the system prompt (the
-/// scripted model echoes its system prompt, at the start and again at the
-/// loop's continuation), recorded once as the `autoresearch` section of a
-/// `pi.system` entry, and no message a client shows carries them.
 #[test]
 fn autoresearch_sends_the_goal_alone_and_its_instructions_in_the_system_prompt() {
   let home = isolated_home();
@@ -458,7 +403,6 @@ fn autoresearch_sends_the_goal_alone_and_its_instructions_in_the_system_prompt()
     assert!(output.status.success(), "git {args:?}: {output:?}");
   };
   git(&["init", "-q", "-b", "main"]);
-  // The session's own files under HOME stay out of the tree.
   std::fs::write(repo.join(".gitignore"), "/.*\n").unwrap();
   std::fs::write(repo.join("fib.py"), "def fib(n):\n    return n\n").unwrap();
   git(&["add", "-A", "-f"]);
@@ -473,8 +417,6 @@ fn autoresearch_sends_the_goal_alone_and_its_instructions_in_the_system_prompt()
   let events = parse_events(&stdout);
   let setup = "Autoresearch mode is on and this branch has no experiment yet.";
 
-  // The model read the instructions in its system prompt, on the branch,
-  // at the first request and at the loop's continuation.
   let echoes: Vec<String> = events
     .iter()
     .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "assistant")
@@ -488,16 +430,12 @@ fn autoresearch_sends_the_goal_alone_and_its_instructions_in_the_system_prompt()
     assert!(echo.contains("bash autoresearch.sh"), "{echo}");
   }
 
-  // The event stream: the goal is the only user message, and nothing a
-  // client shows (user rows, custom rows) carries the instructions.
   let user_texts: Vec<String> = events
     .iter()
     .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "user")
     .map(|event| text_of(&event["message"]))
     .collect();
   assert_eq!(user_texts, [goal], "events: {events:?}");
-  // The scripted model's echoes are assistant messages; nothing else may
-  // carry the instructions.
   for event in &events {
     let shown = without_assistant_messages(event);
     assert!(
@@ -506,8 +444,6 @@ fn autoresearch_sends_the_goal_alone_and_its_instructions_in_the_system_prompt()
     );
   }
 
-  // The record: the person's input is the goal; the section is one
-  // `pi.system` entry, the very text the model read.
   let files = session_files(repo);
   let transcript = read_transcript(&files[0]);
   let user_inputs: Vec<String> = transcript

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_stop_refines
-# A case split on the job's status: both sides compute the same view.
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

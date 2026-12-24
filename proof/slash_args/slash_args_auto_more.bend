@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_more
-#
-# PROOF: `/autonomous` reads the words; a first word `status` or an off
-# word (no on word: LA.sab.on_off) takes nothing after it, so the second
-# word is unexpected.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

@@ -62,9 +62,6 @@ def normalize_frame(direction, frame, sequence_index):
         shape["has_content"] = "content" in update
         shape["has_python_meta"] = "python" in meta
       elif kind == "session_info_update":
-        # Compaction and refinement payloads: presence and
-        # status are structural; usage counts and summary text are
-        # run-dependent values.
         if "compaction" in meta:
           shape["has_compaction"] = True
         if "refinement" in meta:
@@ -113,8 +110,6 @@ def normalize_frame(direction, frame, sequence_index):
       "id": frame.get("id"),
       "error": {
         "code": error.get("code"),
-        # Provider-driven detail text is volatile; the structural
-        # message must match.
         "message": error.get("message"),
         "has_details": "details" in error.get("data", {}),
         "details_prefix": (error.get("data", {}).get("details") or "")[:21],
@@ -183,25 +178,17 @@ def collapse(shapes):
   fields. A run of identical shapes is therefore one entry, annotated
   with its length.
   """
-  # Streamed reasoning and message chunks are model-nondeterministic in
-  # their interleaving; a run of either is one "chunk stream" entry.
   mapped = []
   for shape in shapes:
     if shape.get("sessionUpdate") in ("agent_message_chunk", "agent_thought_chunk"):
       shape = {"method": "session/update", "sessionUpdate": "chunk-stream"}
     mapped.append(shape)
-  # Whether the model thinks before or between tool calls is
-  # run-dependent: chunk streams adjacent to tool frames merge into the
-  # tool's work block instead of standing as separate entries.
   collapsed = []
   for shape in mapped:
     if collapsed and collapsed[-1][0] == shape:
       collapsed[-1] = (shape, collapsed[-1][1] + 1)
     else:
       collapsed.append((shape, 1))
-  # A chunk stream next to a tool frame merges into that tool's work
-  # block (whether the model thinks before or between tool calls is
-  # run-dependent).
   filtered = []
   for index, (shape, count) in enumerate(collapsed):
     if shape.get("sessionUpdate") == "chunk-stream":

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_exact
-# The entry reads every input as the spec's reader does (each item reader
-# is the spec's, so each list reader is) and answers what the spec
-# decides: the model's run, pace, stack and paint are the spec's, spelled
-# as the spec spells them.
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/screen.bend as Sc
@@ -12,9 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/screen/interface.bend as Screen
 import ../../laws/screen/requirement.bend as ScreenRequirement
 import ./pace_reveal_formula.bend as PPaceRevealFormula
-
-# The transcript
-# --------------
 
 def scx.one(g: Maybe<&2, Nat>, i: Nat, s: Sc.St, l: Nat) -> {Sc.edit.one(Sc.Blk{i, s, l}, g) == ScreenRequirement.sc_sp_change(g, i, s, l) : Sc.Blk}:
   match g:
@@ -97,9 +88,6 @@ def scx.run(es: List<&2, Sc.Ev>, +t: Sc.Tx) -> {Sc.run(es, t) == ScreenRequireme
       %Equal.sym(Sc.Tx, Sc.step(t, e), ScreenRequirement.sc_sp_step(t, e), scx.step(t, e)) : {Sc.run(rest, _) == ScreenRequirement.sc_sp_run(rest, ScreenRequirement.sc_sp_step(t, e)) : Sc.Tx}
       scx.run(rest, ScreenRequirement.sc_sp_step(t, e))
 
-# The stack
-# ---------
-
 def scx.stack(hs: List<&2, Nat>, +y: Nat, +rows: Nat) -> {Sc.vstack(hs, y, rows) == ScreenRequirement.sc_sp_stack(hs, y, rows) : List<&2, Sc.Rect>}:
   match hs:
     case Nil{}:
@@ -107,9 +95,6 @@ def scx.stack(hs: List<&2, Nat>, +y: Nat, +rows: Nat) -> {Sc.vstack(hs, y, rows)
     case +h <> +rest:
       %Equal.sym(List<&2, Sc.Rect>, Sc.vstack(rest, Nat.add(y, h), rows), ScreenRequirement.sc_sp_stack(rest, Nat.add(y, h), rows), scx.stack(rest, Nat.add(y, h), rows)) : {Sc.Rect{y, Nat.min(h, Nat.sub(rows, y))} <> _ == ScreenRequirement.sc_sp_stack(h <> rest, y, rows) : List<&2, Sc.Rect>}
       {==}
-
-# The paint
-# ---------
 
 def scx.decide(ks: List<&2, Bool>) -> {FSc.paint.decide(ks) == ScreenRequirement.sc_sp_decide(ks) : Maybe<&2, Sc.Paint>}:
   match ks:
@@ -186,9 +171,6 @@ def scx.paint_fit(b: Bool, +ks: List<&2, Bool>) -> {FSc.paint.reply.fit(b, ks) =
       scx.put_step(ScreenRequirement.sc_sp_decide(ks))
     case False{}:
       {==}
-
-# The spellings
-# -------------
 
 def scx.blk(b: Sc.Blk, -rest: String) -> {FSc.put_blk(b, rest) == ScreenRequirement.sc_sp_put_blk(b, rest) : String}:
   match b:
@@ -270,9 +252,6 @@ def scx.answer(q: FSc.Req) -> {FSc.answer(q) == ScreenRequirement.sc_sp_answer(q
       scx.rects(ScreenRequirement.sc_sp_stack(hs, y, rows), "")
     case FSc.ReqPaint{+ks}:
       scx.paint_fit(Nat.is_le(List.length(&2, Bool, ks), 3n), ks)
-
-# The reader
-# ----------
 
 def scx.st_tag(n: Nat, s: String) -> {FSc.get_st.tag(n, s) == ScreenRequirement.sc_sp_st.tag(n, s) : Wr.Dec<Sc.St>}:
   match n:
@@ -532,9 +511,6 @@ def scx.req_of(r: Wr.Dec<Nat>) -> {FSc.get_req.of(r) == ScreenRequirement.sc_sp_
       scx.req_tag(n, s)
     case Wr.Bad{}:
       {==}
-
-# The entry
-# ---------
 
 def scx.whole(+q: FSc.Req, b: Bool) -> {FSc.ffi.whole(q, b) == ScreenRequirement.sc_sp.whole(q, b) : String}:
   match b:

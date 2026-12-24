@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW edit_count_is_newlines
-#
-# PROOF: the count of a body put before another steps byte by byte with
-# the first body (a `\n` adds 1, any other byte nothing); the single bytes
-# compute.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

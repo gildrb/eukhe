@@ -1,13 +1,6 @@
-# eukhe: lemmas the proofs of area admission share: admission/count. The
-# laws' counts, tests and preemption table (laws/admission.bend, Terms)
-# are the model's.
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../../../../laws/admission.bend as Admission
-
-# Logic
-# -----
 
 def pac.IfS(m: Maybe<&2, Ad.Cls>, G: Type) -> Type:
   match m:
@@ -16,7 +9,6 @@ def pac.IfS(m: Maybe<&2, Ad.Cls>, G: Type) -> Type:
     case Some{c}:
       Unit
 
-# a claim that Some is None proves anything
 def pac.some_none(-G: Type, -c: Ad.Cls, e: {Some{c} == None{} : Maybe<&2, Ad.Cls>}) -> G:
   %e : pac.IfS(_, G)
   Unit{}
@@ -28,7 +20,6 @@ def pac.IfZ(n: Nat, G: Type) -> Type:
     case 1n+p:
       Unit
 
-# a claim that a successor is 0 proves anything
 def pac.succ_zero(-G: Type, -x: Nat, e: {1n+x == 0n : Nat}) -> G:
   %e : pac.IfZ(_, G)
   Unit{}
@@ -40,7 +31,6 @@ def pac.IfT(b: Bool, G: Type) -> Type:
     case False{}:
       G
 
-# a claim that True is False proves anything
 def pac.true_false(-G: Type, e: {True{} == False{} : Bool}) -> G:
   %e : pac.IfT(_, G)
   Unit{}
@@ -52,13 +42,9 @@ def pac.IfF(b: Bool, G: Type) -> Type:
     case False{}:
       Unit
 
-# a claim that False is True proves anything
 def pac.false_true(-G: Type, e: {False{} == True{} : Bool}) -> G:
   %e : pac.IfF(_, G)
   Unit{}
-
-# Counts and tests
-# ----------------
 
 def pac.same(a: Ad.Cls, b: Ad.Cls) -> {Admission.ads_same(a, b) == Ad.Cls.eq(a, b) : Bool}:
   match a b:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_diff_compares
-#
-# PROOF: the state after the history is the spec's (LA.unb.state); /diff of the turn answers the head of its live turns (und.turn), /diff all its first turn (und.all).
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU
@@ -9,7 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/undo.bend as Undo
 import ./base.bend as LA
-
 
 def und.turn(live: List<&2, Nat>, +m: Maybe<&2, Nat>) -> {Undo.sp_act(U.step(U.St{live, m}, U.Diff{U.Turn{}})) == Undo.sp_cmp(Undo.sp_head(live)) : U.Act}:
   match live:

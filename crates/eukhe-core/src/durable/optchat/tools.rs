@@ -13,19 +13,13 @@ use crate::durable::tool_contract;
 use crate::durable::{read_main_transcript, SessionLocation};
 use crate::memory::{Memory, Zoomed, DATE_TOOL_DESCRIPTION, ZOOM_TOOL_DESCRIPTION};
 
-/// The durable identities of the tools' contracts. `zoom@2` takes an
-/// agent's name as `id` and returns a message's images.
 const ZOOM_VERSION: &str = "zoom@2";
 const DATE_VERSION: &str = "date@1";
 
-/// What a line `zoom` or a `date` answers in a session without chat memory.
 const NO_MEMORY: &str = "This session has no chat memory: zoom on a line and date read the chat view, which only a session with chat memory has.";
 
-/// The prefix a subagent's name carries in its `[Name]` reports.
 const CHILD_PREFIX: &str = "child:";
 
-/// `zoom(id, n)`, `zoom("Name")` and `date(id)` over the session's chat
-/// memory, `None` in a session without one.
 pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>> {
   let zoom_memory = memory.clone();
   let zoom = ToolRegistration::new(
@@ -97,14 +91,7 @@ pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>>
   vec![define_tool(zoom), define_tool(date)]
 }
 
-/// `zoom("Name")`: the whole chat of the subagent `name` (with or without
-/// the `child:` of its `[Name]` reports) that `conversation` spawned, as
-/// `kind: text` lines; its own steps stay in its own log (§6).
-///
 /// # Errors
-///
-/// The name is ambiguous, or the registry or the agent's log cannot be
-/// read.
 #[tracing::instrument(name = "optchat.agent_chat", skip(reader, cx))]
 pub(crate) async fn agent_chat(
   reader: &(impl DocumentReader + ?Sized),
@@ -140,7 +127,6 @@ fn chat_memory(memory: Option<Memory>) -> SessionResult<Memory> {
   memory.ok_or_else(|| SessionError::error(NO_MEMORY))
 }
 
-/// A chat memory failure as the harness reports it.
 pub(crate) fn memory_error(error: &anyhow::Error) -> SessionError {
   SessionError::error(format!("{error:#}"))
 }

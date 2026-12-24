@@ -1,13 +1,8 @@
-# theme: completing a file into a palette (defaults by light or dark background), parsing it, and the color each token paints
-
 import Base
 import ../color.bend as Co
 import ./file.bend as TFile
 import ./token.bend as TToken
 import ./reader.bend as TReader
-
-# Completion
-# ----------
 
 def concrete.of(m: Maybe<&2, TFile.Val>) -> Maybe<&2, Co.Rgb>:
   match m:
@@ -30,7 +25,6 @@ def or_else(-A: Data, a: Maybe<&2, A>, b: A) -> A:
     case Some{x}:
       x
 
-# token t of a shipped table
 def at(xs: List<&2, Co.Rgb>, t: Nat) -> Co.Rgb:
   or_else(Co.Rgb, List.get(&2, Co.Rgb, xs, t), Co.Rgb{0, 0, 0})
 
@@ -51,8 +45,6 @@ def table.forge() -> List<&2, Co.Rgb>:
   Co.Rgb{19, 31, 16}, Co.Rgb{42, 21, 18}, Co.Rgb{19, 31, 16}, Co.Rgb{42, 21, 18},
   Co.Rgb{30, 23, 17}, Co.Rgb{30, 23, 17}, Co.Rgb{224, 214, 198}]
 
-# the background: the file's own, else its export page, else its
-# user-message surface (49), else the default theme's background
 def background(+cols: List<&2, TFile.Ent>, page: Maybe<&2, Co.Rgb>) -> Co.Rgb:
   or_else(Co.Rgb, or(Co.Rgb, concrete.of(TToken.get(cols, 57)), or(Co.Rgb, page, concrete.of(TToken.get(cols, 49)))), at(table.forge(), 57n))
 
@@ -73,8 +65,6 @@ def table.light() -> List<&2, Co.Rgb>:
   Co.Rgb{232, 240, 232}, Co.Rgb{240, 232, 232}, Co.Rgb{218, 251, 225}, Co.Rgb{255, 235, 233},
   Co.Rgb{237, 237, 242}, Co.Rgb{248, 248, 248}, Co.Rgb{0, 0, 0}]
 
-# the builtin whose values fill a file's optional tokens: the default
-# theme (forge) for a dark background, light for a light one
 def defaults(light: Bool) -> List<&2, Co.Rgb>:
   match light:
     case True{}:
@@ -82,7 +72,6 @@ def defaults(light: Bool) -> List<&2, Co.Rgb>:
     case False{}:
       table.forge()
 
-# the value of token t of role k in the file's palette
 def fill.k(k: TToken.Role, +cols: List<&2, TFile.Ent>, +bg: Co.Rgb, +t: U32) -> Maybe<&2, TFile.Val>:
   match k:
     case TToken.Req{}:
@@ -111,13 +100,11 @@ def fill.map(+cols: List<&2, TFile.Ent>, +bg: Co.Rgb, ts: List<&2, U32>) -> List
 def palette.go(+cols: List<&2, TFile.Ent>, page: Maybe<&2, Co.Rgb>) -> List<&2, Maybe<&2, TFile.Val>>:
   fill.map(cols, background(cols, page), TToken.toks())
 
-# the palette of a file: a value per token, in token order
 def palette(f: TFile.Th) -> List<&2, Maybe<&2, TFile.Val>>:
   match f:
     case TFile.Th{name, cols, page, card, info}:
       palette.go(cols, page)
 
-# the theme is light: its background's luminance is above one half
 def light(f: TFile.Th) -> Bool:
   match f:
     case TFile.Th{name, cols, page, card, info}:
@@ -140,9 +127,6 @@ def rename(f: TFile.Th, n: String) -> TFile.Th:
     case TFile.Th{name, cols, page, card, info}:
       TFile.Th{n, cols, page, card, info}
 
-# The palette of a file
-# ---------------------
-
 def declared.of(m: Maybe<&2, TFile.Val>) -> Maybe<&2, Co.Rgb>:
   match m:
     case None{}:
@@ -156,8 +140,6 @@ def declared.of(m: Maybe<&2, TFile.Val>) -> Maybe<&2, Co.Rgb>:
         case TFile.Hex{c}:
           Some{c}
 
-# the file's own background, when it writes it as #rrggbb (the terminal
-# UI's onboarding canvas)
 def declared(+cols: List<&2, TFile.Ent>) -> Maybe<&2, Co.Rgb>:
   declared.of(TToken.get(cols, 57))
 
@@ -168,9 +150,6 @@ def vals(p: List<&2, Maybe<&2, TFile.Val>>) -> List<&2, TFile.Val>:
     case Con{m, rest}:
       or_else(TFile.Val, m, TFile.Dflt{}) <> vals(rest)
 
-# a theme file parsed: why it is invalid, or its palette (a value per
-# token, in token order), whether it is light, its own #rrggbb background,
-# and its export page, card and info backgrounds
 type Parsed is Data:
   Rejected{f: TFile.Fault}
   Painted{vals: List<&2, TFile.Val>, light: Bool, declared: Maybe<&2, Co.Rgb>, page: Maybe<&2, Co.Rgb>, card: Maybe<&2, Co.Rgb>, info: Maybe<&2, Co.Rgb>}
@@ -187,7 +166,6 @@ def parse.of(r: TReader.Read) -> Parsed:
     case TReader.Failed{f}:
       Rejected{f}
 
-# read and complete a theme file
 def parse(f: TFile.RFile) -> Parsed:
   parse.of(TReader.read(f))
 
@@ -217,7 +195,5 @@ def paint.val(+p: List<&2, Maybe<&2, TFile.Val>>, +t: U32, v: TFile.Val) -> Co.R
     case TFile.Hex{c}:
       c
 
-# the color token t paints: the terminal default is the background on a
-# surface and the foreground (58) elsewhere
 def paint(+p: List<&2, Maybe<&2, TFile.Val>>, +t: U32) -> Co.Rgb:
   paint.val(p, t, or_else(TFile.Val, or_else(Maybe<&2, TFile.Val>, List.get(&2, Maybe<&2, TFile.Val>, p, U32.to_nat(t)), None{}), TFile.Dflt{}))

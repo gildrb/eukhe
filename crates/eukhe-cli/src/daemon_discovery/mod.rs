@@ -18,7 +18,6 @@ pub(crate) mod stop;
 pub(crate) use format::format_daemon_list_table;
 pub(crate) use stop::{run_ps, run_reap, run_shutdown_all};
 
-/// One discovered daemon process: an owning pid and the socket it listens on.
 #[derive(Debug, Clone)]
 pub(crate) struct DiscoveredDaemonProcess {
   pub pid: u32,
@@ -26,45 +25,24 @@ pub(crate) struct DiscoveredDaemonProcess {
   pub uptime_seconds: Option<u64>,
 }
 
-/// Which daemons an invocation discovers and acts on (see the module docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DiscoveryScope {
-  /// Nothing named: this user's default scope -- every socket in the
-  /// per-user default socket dir and in the earlier releases' one (a
-  /// daemon still serving there after an upgrade), anywhere inside the
-  /// (default) agent dir, and the default socket.
   Default {
     socket_dir: PathBuf,
     legacy_socket_dir: PathBuf,
   },
-  /// `--daemon-socket` or `EUKHE_DAEMON_SOCKET`: the root's socket only.
   Socket,
-  /// `EUKHE_CODING_AGENT_DIR` without a named socket: sockets inside the
-  /// root's agent dir only.
   AgentDir,
 }
 
-/// The state root an invocation reads: the agent dir, the daemon socket this
-/// invocation targets, and the scope its env and flags name (TS
-/// `DaemonStateRoot`). All follow HOME/TMPDIR/agent-dir/daemon-socket
-/// overrides, so an isolated root resolves to isolated paths.
 #[derive(Debug, Clone)]
 pub(crate) struct DaemonStateRoot {
   pub agent_dir: PathBuf,
-  /// The invocation's own daemon socket: `--daemon-socket`, then
-  /// `EUKHE_DAEMON_SOCKET`, then the per-user default - the socket every
-  /// mode starts its daemon on, so it may sit outside the socket dir.
   pub default_socket_path: PathBuf,
   pub scope: DiscoveryScope,
 }
 
 impl DaemonStateRoot {
-  /// True when `socket_path` is in this root's scope: the root's own
-  /// socket under a socket scope, a socket inside the agent dir under an
-  /// agent-dir scope, and either of those or a socket in the default
-  /// socket dir under the default scope (TS `createDaemonStateRootMatcher`
-  /// minus the not-yet-ported ownership registry rule). Containment
-  /// (never-touch paths, the chat lock) is [`state_root_matches`]'s.
   pub(crate) fn scope_contains(&self, socket_path: &Path) -> bool {
     match &self.scope {
       DiscoveryScope::Socket => socket_path == self.default_socket_path,
@@ -82,14 +60,6 @@ impl DaemonStateRoot {
   }
 }
 
-/// Directories the lib's unit tests must never touch: the developer box's
-/// live product-default socket dirs (the account's `~/.eukhe/run`, whatever
-/// HOME a test sets, and earlier releases' `<tmp>/eukhe-<uid>` for uid 1000
-/// and root) and mission sockets. A unit test whose root leaks onto the
-/// ambient environment still cannot enumerate, probe, unlink, or stop them.
-/// Test builds only: in the shipped binary these are the real default
-/// socket dirs, and hiding them would make `status`/`doctor`/`shutdown`
-/// blind to the user's own daemon.
 #[cfg(test)]
 pub(crate) const NEVER_TOUCH_SOCKET_DIRS: &[&str] = &[
   "/tmp/eukhe-1000",
@@ -99,7 +69,6 @@ pub(crate) const NEVER_TOUCH_SOCKET_DIRS: &[&str] = &[
   "/tmp/mission-tmp/eukhe-0",
 ];
 
-/// The account's own default socket dir (`<passwd home>/.eukhe/run`).
 #[cfg(test)]
 fn account_run_dir() -> Option<PathBuf> {
   let user = nix::unistd::User::from_uid(nix::unistd::Uid::current()).ok()??;
@@ -111,8 +80,6 @@ fn account_run_dir() -> Option<PathBuf> {
   )
 }
 
-/// True when `path` is or sits inside a never-touch directory (unit-test
-/// builds only; always false in the product).
 pub(crate) fn is_never_touch(path: &Path) -> bool {
   #[cfg(test)]
   {
@@ -128,7 +95,6 @@ pub(crate) fn is_never_touch(path: &Path) -> bool {
   }
 }
 
-/// Discovered-daemon classification (TS `DaemonStatus`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum DaemonStatus {
@@ -138,7 +104,6 @@ pub(crate) enum DaemonStatus {
   OrphanFile,
 }
 
-/// How a discovered daemon's pid was established (TS `pidSource`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum PidSource {
@@ -146,8 +111,6 @@ pub(crate) enum PidSource {
   Hello,
 }
 
-/// One discovered daemon, probed (TS `DaemonInfo`; field order is the TS JSON
-/// shape, options omitted exactly like the TS spread/conditionals).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DaemonInfo {
@@ -176,10 +139,6 @@ pub(crate) struct DaemonInfo {
   pub has_tracked_workers: Option<bool>,
 }
 
-/// The current invocation's state root (TS `currentDaemonStateRoot`), for
-/// the `--daemon-socket` value the command was given: a named socket (flag
-/// or env) scopes it to that socket, else a named agent dir to that agent
-/// dir; only an invocation naming neither gets the default scope.
 pub(crate) fn current_state_root(daemon_socket: Option<&str>) -> DaemonStateRoot {
   let env_names = |key: &str| std::env::var_os(key).is_some_and(|value| !value.is_empty());
   let scope = if daemon_socket.is_some() || env_names(eukhe_client::paths::ENV_DAEMON_SOCKET) {
@@ -201,29 +160,20 @@ pub(crate) fn current_state_root(daemon_socket: Option<&str>) -> DaemonStateRoot
   }
 }
 
-/// A socket belongs to the root when it is in the root's scope and not
-/// contained away (never-touch paths, the chat memories' lock sockets).
 fn state_root_matches(root: &DaemonStateRoot, socket_path: &Path) -> bool {
   if is_never_touch(socket_path) {
     return false;
   }
-  // A chat memory's lock socket (the shared chat's or a session's) is
-  // not a daemon: its owner answers only chat requests.
   if eukhe_core::memory::is_chat_lock(&root.agent_dir, socket_path) {
     return false;
   }
   root.scope_contains(socket_path)
 }
 
-/// True when `directory` is `parent` or sits below it (TS `isInside`).
 fn inside(directory: Option<&Path>, parent: &Path) -> bool {
   directory.is_some_and(|directory| directory.starts_with(parent))
 }
 
-/// Worker sockets: `worker-*.sock` files (TS `isWorkerSocketPath`) -- the
-/// supervisor's own socket is never a worker socket. A worker socket sits
-/// beside its own supervisor's socket, wherever that is, so the name alone
-/// identifies it; every caller applies the state-root scope separately.
 pub(crate) fn is_worker_socket_path(socket_path: &Path) -> bool {
   let Some(name) = socket_path.file_name().and_then(|name| name.to_str()) else {
     return false;
@@ -234,18 +184,10 @@ pub(crate) fn is_worker_socket_path(socket_path: &Path) -> bool {
       .is_some_and(|ext| ext == "sock")
 }
 
-/// Listening daemons in this state root (TS `scanListeningDaemons`). The OS
-/// census is filtered to the root inside the scan, before any probe or
-/// uptime lookup touches a pid: a scan run from one root can never see --
-/// let alone stop -- a daemon in another root.
 pub(crate) fn scan_listening_daemons(root: &DaemonStateRoot) -> Vec<DiscoveredDaemonProcess> {
   scan::scan_all_listening_daemons(config::PROCESS_NAME, root)
 }
 
-/// True when the pid still listens on exactly this socket (TS
-/// `isDaemonProcessListening`): a fresh scan against the same root, so a
-/// re-probe sees the same listener set the discovery did, or the socket's
-/// verified holder (a renamed build the name census misses).
 pub(crate) fn is_daemon_process_listening(
   pid: u32,
   socket_path: &Path,
@@ -264,17 +206,12 @@ fn holder_pid(socket_path: &Path) -> Option<u32> {
   }
 }
 
-/// Endpoints in the given socket dir (TS `scanSocketDir`): listening
-/// abstract sockets named under it (Linux) and socket files there, live
-/// daemons and orphaned files alike. Never-touch paths are filtered out
-/// here too, so even a root handed in on purpose cannot sweep them.
 fn scan_socket_dir(socket_dir: &Path) -> impl Iterator<Item = PathBuf> {
   eukhe_types::platform::endpoints::endpoints_in(socket_dir)
     .into_iter()
     .filter(|path| !is_never_touch(path))
 }
 
-/// One tracked worker from a supervisor descriptor (TS `TrackedWorker`).
 #[derive(Debug, Clone)]
 pub(crate) struct TrackedWorker {
   pub descriptor_path: PathBuf,
@@ -285,8 +222,6 @@ pub(crate) struct TrackedWorker {
   pub recovery_journal_path: PathBuf,
 }
 
-/// Both descriptor and process scans skip unreadable directories and
-/// entries that disappeared during enumeration.
 fn directory_entries(path: impl AsRef<Path>) -> impl Iterator<Item = std::fs::DirEntry> {
   std::fs::read_dir(path)
     .into_iter()
@@ -294,9 +229,6 @@ fn directory_entries(path: impl AsRef<Path>) -> impl Iterator<Item = std::fs::Di
     .filter_map(Result::ok)
 }
 
-/// Every tracked worker recorded in this agent dir (TS `findAllTrackedWorkers`):
-/// `daemon-workers/*/<worker>.json` descriptors. The `supervisor-config` file
-/// carries no `.json` extension and is skipped by construction.
 pub(crate) fn find_all_tracked_workers(agent_dir: &Path) -> Vec<TrackedWorker> {
   directory_entries(agent_dir.join("daemon-workers"))
     .filter(|directory| directory.file_type().is_ok_and(|kind| kind.is_dir()))
@@ -306,8 +238,6 @@ pub(crate) fn find_all_tracked_workers(agent_dir: &Path) -> Vec<TrackedWorker> {
     .collect()
 }
 
-/// Parse one descriptor file; invalid or concurrently removed descriptors
-/// are not safe shutdown targets and are skipped (TS `isTrackedWorkerDescriptor`).
 fn read_tracked_worker(path: &Path) -> Option<TrackedWorker> {
   let content = std::fs::read_to_string(path).ok()?;
   let descriptor: serde_json::Value = serde_json::from_str(&content).ok()?;
@@ -329,13 +259,10 @@ fn read_tracked_worker(path: &Path) -> Option<TrackedWorker> {
   })
 }
 
-/// What a probe learned about one daemon (TS `ProbeResult`).
 #[derive(Debug, Default)]
 pub(crate) struct ProbeResult {
   version: Option<String>,
   protocol_version: Option<u64>,
-  /// The hello's `protocol.name`: another product's (a pre-rename build's)
-  /// daemon is never current, whatever its version numbers say.
   protocol_name: Option<String>,
   schema_id: Option<String>,
   build_id: Option<String>,
@@ -346,8 +273,6 @@ pub(crate) struct ProbeResult {
   reachable: bool,
 }
 
-/// Both discovery and shutdown treat a listener that did not greet as
-/// reachable. Run the command only after a successful hello.
 fn probe_socket(
   socket_path: &Path,
   hello_timeout_ms: u64,
@@ -365,14 +290,8 @@ fn probe_socket(
   .unwrap_or(false)
 }
 
-/// Probe one socket: connect, read the hello (1500ms), and ask for the
-/// session count over `list` (30s). A socket that accepts but does not greet
-/// is reachable with nothing known; only a failed connect is unreachable
-/// (TS `probeDaemon`). Foreign protocols are probed like our own.
 pub(crate) fn probe_daemon(socket_path: &Path) -> ProbeResult {
   if is_never_touch(socket_path) {
-    // Containment: never even connect to a forbidden path, whatever the
-    // caller's root says.
     return ProbeResult::default();
   }
   let mut probe = ProbeResult::default();
@@ -414,16 +333,9 @@ pub(crate) fn probe_daemon(socket_path: &Path) -> ProbeResult {
   probe
 }
 
-/// Probe deadlines (TS `probeDaemon`).
 const HELLO_TIMEOUT_MS: u64 = 1_500;
 const LIST_TIMEOUT_MS: u64 = 30_000;
 
-/// Reachable daemons are `current` only when the protocol, schema, and app
-/// version all match this build (TS `classifyReachable`), and so does the
-/// build identity: a supervisor of another build of the same version (an
-/// older commit, or a pre-identity build whose `runtime.buildId` is the
-/// bare version) is stale. A hello without `runtime.buildId` has nothing
-/// to compare and is judged by the version alone.
 fn classify_reachable(probe: &ProbeResult) -> DaemonStatus {
   if probe.protocol_name.as_deref() == Some(eukhe_types::daemon::DAEMON_PROTOCOL_NAME)
     && probe.protocol_version == Some(eukhe_types::daemon::DAEMON_PROTOCOL_VERSION)
@@ -440,15 +352,11 @@ fn classify_reachable(probe: &ProbeResult) -> DaemonStatus {
   }
 }
 
-/// The hello's supervisor pid, but only when it is alive and its process
-/// identity still matches the one the daemon reported (TS
-/// `verifyHelloSupervisorPid`; the start-id gate defeats pid reuse).
 pub(crate) fn verify_hello_supervisor_pid(
   pid: Option<u32>,
   expected_process_start_id: Option<&str>,
 ) -> Option<u32> {
   let pid = pid.filter(|pid| *pid != 0)?;
-  // EPERM-equivalent: the process exists but is not ours to signal.
   if !eukhe_types::platform::process::is_process_alive(pid).unwrap_or(false) {
     return None;
   }
@@ -460,10 +368,6 @@ pub(crate) fn verify_hello_supervisor_pid(
   Some(pid)
 }
 
-/// Discover every daemon in this state root and probe each (TS
-/// `discoverDaemons`). The root is explicit: the CLI passes the env-resolved
-/// current root, tests pass their own fixture dirs. A daemon outside the
-/// root is never discovered, probed, or stopped.
 pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
   let listeners: HashMap<_, _> = scan_listening_daemons(root)
     .into_iter()
@@ -474,8 +378,6 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
     .into_iter()
     .map(|worker| worker.supervisor_socket_path)
     .collect();
-  // Only the default scope sweeps the per-user socket dir: a scoped
-  // invocation never even lists it.
   let mut swept = Vec::new();
   if let DiscoveryScope::Default {
     socket_dir,
@@ -490,8 +392,6 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
   }
   let own = eukhe_types::platform::endpoints::endpoint_exists(&root.default_socket_path)
     .then_some(&root.default_socket_path);
-  // Keep source order: equivalent paths can have different spellings.
-  // Borrow during deduplication and copy only the paths we actually probe.
   let mut sockets: BTreeSet<_> = listeners
     .keys()
     .chain(&swept)
@@ -505,8 +405,6 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
     .map(|socket_path| {
       let listener = listeners.get(socket_path).copied();
       let probe = probe_daemon(socket_path);
-      // The listener census matches by process name; a renamed or
-      // older build holding the socket is found by the socket itself.
       let (listener_pid, uptime_seconds) = listener.map_or_else(
         || (holder_pid(socket_path), None),
         |(pid, uptime)| (Some(pid), uptime),
@@ -550,8 +448,6 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
   infos
 }
 
-/// Default first, then by status severity, then by socket path (TS
-/// `sortDaemons`).
 pub(crate) fn sort_daemons(infos: &mut [DaemonInfo]) {
   infos.sort_by(|left, right| {
     right
@@ -562,26 +458,17 @@ pub(crate) fn sort_daemons(infos: &mut [DaemonInfo]) {
   });
 }
 
-/// The quiet-period decision for the shutdown residual sweep (TS
-/// `evaluateShutdownQuietPeriod`): a sweep completes once no listener has
-/// been seen for a full quiet period.
 pub(crate) fn evaluate_shutdown_quiet_period(now_ms: u128, quiet_since_ms: Option<u128>) -> bool {
   quiet_since_ms
     .is_some_and(|quiet_since| now_ms.saturating_sub(quiet_since) >= SHUTDOWN_QUIET_PERIOD_MS)
 }
 
-/// How long the residual sweep must see no listener before it succeeds (TS
-/// `SHUTDOWN_QUIET_PERIOD_MS`).
 const SHUTDOWN_QUIET_PERIOD_MS: u128 = 1_000;
 
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  /// A synthetic default-scope state root inside a fixture directory:
-  /// unit tests never touch the ambient environment's real agent dir or
-  /// socket dir. Its socket dir is [`fixture_socket_dir`], its earlier
-  /// releases' socket dir [`fixture_legacy_socket_dir`].
   fn fixture_root(dir: &Path) -> DaemonStateRoot {
     DaemonStateRoot {
       agent_dir: dir.join("agent"),
@@ -593,20 +480,14 @@ mod tests {
     }
   }
 
-  /// The fixture's default socket dir.
   fn fixture_socket_dir(dir: &Path) -> PathBuf {
     dir.join("sockets")
   }
 
-  /// The fixture's socket dir of earlier releases, beside (not inside) its
-  /// agent dir like the product's `<tmp>/eukhe-<uid>` beside `~/.eukhe`.
   fn fixture_legacy_socket_dir(dir: &Path) -> PathBuf {
     dir.join("legacy-sockets")
   }
 
-  /// Accept-and-drop listener on `path`: a probe finds it reachable
-  /// without the hello wait (so it reads stale), and its socket file is a
-  /// live listener for the whole test.
   fn listen(path: &Path) {
     let listener = std::os::unix::net::UnixListener::bind(path).expect("bind");
     std::thread::spawn(move || {
@@ -727,20 +608,14 @@ mod tests {
     let root = fixture_root(tmp.path());
     let socket_dir = fixture_socket_dir(tmp.path());
     std::fs::create_dir_all(&socket_dir).expect("socket dir");
-    // Bind and drop: the listener's socket file stays behind (std does
-    // not unlink it), an orphan file in the fixture root.
     drop(std::os::unix::net::UnixListener::bind(socket_dir.join("leftover.sock")).expect("bind"));
     let infos = discover_daemons(&root);
     assert_eq!(infos.len(), 1);
     assert_eq!(infos[0].socket_path, socket_dir.join("leftover.sock"));
     assert_eq!(infos[0].status, DaemonStatus::OrphanFile);
-    // Not the root's default path: leftover.sock, not daemon.sock.
     assert!(!infos[0].is_default);
   }
 
-  /// The default scope finds this release's endpoint in the socket dir
-  /// (on Linux an abstract socket: no file) and an earlier release's
-  /// daemon still listening on a socket file in the legacy dir.
   #[test]
   fn the_default_scope_finds_the_endpoint_and_the_earlier_releases_daemon() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -768,10 +643,6 @@ mod tests {
     assert_eq!(found, vec![legacy, root.default_socket_path]);
   }
 
-  /// The invocation's scope follows what it names: a socket (flag, then
-  /// env) scopes it to that socket whatever else is set, an agent dir to
-  /// that agent dir, and only an invocation naming neither gets the
-  /// default scope with the per-user socket dir.
   #[test]
   fn the_invocation_scope_follows_the_named_socket_then_agent_dir() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -816,14 +687,6 @@ mod tests {
     );
   }
 
-  /// The regression: an invocation scoped to its own socket or agent dir
-  /// also swept the per-user default socket dir, so an isolated
-  /// `shutdown --force` stopped the user's default daemon. Live
-  /// listeners on the default socket and on a custom socket: the socket
-  /// scope finds its own only, the agent-dir scope neither (a daemon
-  /// inside the agent dir is found by the listener census, which these
-  /// non-product listeners are not part of), and the default scope never
-  /// the custom socket it was not given.
   #[test]
   fn each_scope_discovers_its_own_daemons_only() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -862,12 +725,6 @@ mod tests {
     );
   }
 
-  /// The regression: a daemon started on `EUKHE_DAEMON_SOCKET` (or
-  /// `--daemon-socket`) outside the socket dir and the agent dir was out
-  /// of the invocation's root, so `shutdown --force` reported "No
-  /// background services found." while it ran. The invocation's socket
-  /// (flag, then env) is its root's own socket, and discovery finds a
-  /// daemon there wherever it sits.
   #[test]
   fn the_invocations_daemon_socket_is_discovered_outside_the_socket_dir() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -890,8 +747,6 @@ mod tests {
     assert_eq!(from_env.default_socket_path, env_socket);
     assert_eq!(from_flag.default_socket_path, flag_socket);
 
-    // Accepted connections drop at once: the probe is reachable
-    // without the hello wait.
     listen(&env_socket);
     let root = DaemonStateRoot {
       agent_dir: tmp.path().join("agent"),
@@ -905,10 +760,6 @@ mod tests {
     assert_eq!(found, vec![(env_socket, true, DaemonStatus::Stale)]);
   }
 
-  /// The regression: a daemon left running by an older build of the same
-  /// version (its `runtime.buildId` the bare version, or another commit)
-  /// read as current, so the client kept using the old engine. Only this
-  /// build's identity, or a hello without one, is current.
   #[test]
   fn a_same_version_daemon_of_another_build_is_stale() {
     let probe = |build_id: Option<String>| ProbeResult {

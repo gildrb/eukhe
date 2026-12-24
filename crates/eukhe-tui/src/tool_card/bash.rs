@@ -47,20 +47,12 @@ pub(super) fn script_rows(rows: &mut Vec<Element>, script: Option<&str>, output:
   }
 }
 
-/// The script argument: eukhe's `bash@1` sends `script`; sessions
-/// recorded by the pi-era tool carry `command`. `None` when neither is a
-/// string (the streamed call has not filled it yet, or the arg is invalid).
 fn script(card: &ToolCallCard) -> Option<&str> {
   string_arg(&card.args, "script").or_else(|| string_arg(&card.args, "command"))
 }
 
-/// The result details this card reads: the exit status (`status`, `end`)
-/// and the truncation warning's (`truncation`, `fullOutputPath`).
 pub(super) const DETAIL_KEYS: &[&str] = &["status", "end", "truncation", "fullOutputPath"];
 
-/// The script's exit status from the result details (`end.status`), the
-/// refusal word when a step was refused, and `detached` when the script
-/// outlived the blocking budget and went on as a job.
 enum Outcome<'a> {
   NonzeroExit(i64),
   Refused(&'a str),
@@ -89,7 +81,6 @@ fn outcome(result: &ToolResultView) -> Outcome<'_> {
   }
 }
 
-/// The settled card's `x`: an error result, a nonzero exit, or a refusal.
 pub(super) fn failed(card: &ToolCallCard) -> bool {
   card.result.as_ref().is_some_and(|result| {
     result.is_error
@@ -100,7 +91,6 @@ pub(super) fn failed(card: &ToolCallCard) -> bool {
   })
 }
 
-/// The one-row summary (the whole card at the default detail).
 fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -> SummaryRow<'a> {
   let argument = match script {
     Some(script) => first_line(script).to_string(),
@@ -142,8 +132,6 @@ fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -
   }
 }
 
-/// The truncation notice (`[Full output: ... . Truncated: ...]`, warning
-/// color) when the engine cut the output or spilled it to a file.
 pub(super) fn truncation_warning(result: &ToolResultView) -> Option<String> {
   let details = &result.details;
   let path = details["fullOutputPath"].as_str().filter(|p| !p.is_empty());
@@ -241,9 +229,6 @@ mod tests {
     );
   }
 
-  /// The audit's mock bash card (`tui-audit.md` slice 4): a failed call
-  /// shows its output below the row, behind the dim bar, at the default
-  /// detail.
   #[test]
   fn a_failed_call_shows_its_output_at_the_default_detail() {
     let mut card = done_card(
@@ -285,8 +270,6 @@ mod tests {
             flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
             vec![
                 "   x  bash  rm -rf / - 1 line - denied - 120ms",
-                // The default detail keeps this to one row: the line caps at
-                // the quote column, the rest hangs at the expanded detail.
                 "      | [stopped at step 1 (write): `rm -rf /` and the steps after it did not run: the user denied it. Do not try it...",
             ]
         );
@@ -320,8 +303,6 @@ mod tests {
     assert_eq!(rows.len(), 14, "{rows:?}");
   }
 
-  /// The output's `$ <command>` echo is the script's one showing at the
-  /// expanded detail: a failed card never shows its command twice.
   #[test]
   fn the_expanded_detail_shows_an_echoed_command_once() {
     let mut card = done_card(
@@ -392,8 +373,6 @@ mod tests {
 
   #[test]
   fn a_running_card_is_one_row_with_the_working_icon_and_no_duration() {
-    // The bash tool emits an empty partial result the moment it starts,
-    // so a running card carries an (empty) partial result.
     let card = ToolCallCard {
       id: "t".into(),
       name: "bash".into(),
@@ -406,7 +385,6 @@ mod tests {
     };
     let rows = flat(&render(&card, 3, Detail::Overview, &theme(), 120, true));
     assert_eq!(rows, vec!["   o  bash  sleep 1"]);
-    // Settling the same card turns the row into the settled row.
     let settled = ToolCallCard {
       ended_at: Some(card.started_at.expect("started") + Duration::from_millis(1000)),
       result: Some(ToolResultView {
@@ -447,7 +425,6 @@ mod tests {
       flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
       vec!["   o  bash"]
     );
-    // A pi-era session's `command` still names the command.
     let card = ToolCallCard {
       id: "t".into(),
       name: "bash".into(),

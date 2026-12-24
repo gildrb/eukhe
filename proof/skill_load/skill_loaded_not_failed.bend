@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW skill_loaded_not_failed
-
 import Base
 import ../../bend/skill_load.bend as Sk
 import ../../laws/skill_load.bend as SkillLoad
@@ -8,7 +6,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/logic/nat.bend as LLogicNat
 
-# a loaded path is the path of a candidate
 def ppr.loaded_sub(cs: List<&2, Sk.Cand>, +q: Nat) -> {Sk.listed(Sk.loaded(cs), q) == True{} : Bool} -> {Sk.listed(Sk.paths(cs), q) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -26,7 +23,6 @@ def ppr.loaded_sub(cs: List<&2, Sk.Cand>, +q: Nat) -> {Sk.listed(Sk.loaded(cs), 
             case Sk.Incomplete{}:
               h => LBool.ppr.or_r(Nat.is_eq(p, q), Sk.listed(Sk.paths(rest), q), ppr.loaded_sub(rest, q)(h))
 
-# a reported path is the path of a candidate
 def ppr.named_sub(cs: List<&2, Sk.Cand>, +q: Nat) -> {Sk.listed(Sk.named(Sk.diags(cs)), q) == True{} : Bool} -> {Sk.listed(Sk.paths(cs), q) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -44,7 +40,6 @@ def ppr.named_sub(cs: List<&2, Sk.Cand>, +q: Nat) -> {Sk.listed(Sk.named(Sk.diag
             case Sk.Incomplete{}:
               h => LBool.ppr.or_mono(Nat.is_eq(p, q), Sk.listed(Sk.named(Sk.diags(rest)), q), Sk.listed(Sk.paths(rest), q), ppr.named_sub(rest, q), h)
 
-# a list of paths of rest does not name q when the paths of rest do not
 def ppr.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Sk.Cand>, +q: Nat, eb: {Sk.listed(ns, q) == b : Bool}, sub: {Sk.listed(ns, q) == True{} : Bool} -> {Sk.listed(Sk.paths(rest), q) == True{} : Bool}, out: {Sk.listed(Sk.paths(rest), q) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
@@ -52,7 +47,6 @@ def ppr.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Sk.Cand>, +q: Nat, e
     case False{}:
       {==}
 
-# a good candidate of path p, c saying whether p is n
 def ppr.good_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Sk.Cand>, +ec: {Nat.is_eq(p, n) == c : Bool}, +dp: {Sk.listed(Sk.paths(rest), p) == False{} : Bool}, ih: {Bool.and(Sk.listed(Sk.loaded(rest), n), Sk.listed(Sk.named(Sk.diags(rest)), n)) == False{} : Bool}) -> {Bool.and(Bool.or(c, Sk.listed(Sk.loaded(rest), n)), Sk.listed(Sk.named(Sk.diags(rest)), n)) == False{} : Bool}:
   match c:
     case True{}:
@@ -61,7 +55,6 @@ def ppr.good_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Sk.Cand>, +ec: {Nat.i
     case False{}:
       ih
 
-# a candidate of path p that does not load, c saying whether p is n
 def ppr.bad_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Sk.Cand>, +ec: {Nat.is_eq(p, n) == c : Bool}, +dp: {Sk.listed(Sk.paths(rest), p) == False{} : Bool}, ih: {Bool.and(Sk.listed(Sk.loaded(rest), n), Sk.listed(Sk.named(Sk.diags(rest)), n)) == False{} : Bool}) -> {Bool.and(Sk.listed(Sk.loaded(rest), n), Bool.or(c, Sk.listed(Sk.named(Sk.diags(rest)), n))) == False{} : Bool}:
   match c:
     case True{}:
@@ -72,8 +65,6 @@ def ppr.bad_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Sk.Cand>, +ec: {Nat.is
     case False{}:
       ih
 
-# LAW skill_loaded_not_failed: when no two candidates share a path, no
-# path is both loaded and named by a diagnostic
 def ppr.skill_loaded_not_failed(cs: List<&2, Sk.Cand>, +n: Nat, +d: {Sk.distinct(cs) == True{} : Bool}) -> {Bool.and(Sk.listed(Sk.loaded(cs), n), Sk.listed(Sk.named(Sk.diags(cs)), n)) == False{} : Bool}:
   match cs:
     case Nil{}:

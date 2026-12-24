@@ -1,6 +1,5 @@
 use eukhe_durable::env::{LineScanner, StreamDecoder};
 
-/// mulberry32, as the TS test seeds it.
 fn random(seed: u32) -> impl FnMut() -> f64 {
   let mut state = seed;
   move || {
@@ -12,8 +11,6 @@ fn random(seed: u32) -> impl FnMut() -> f64 {
   }
 }
 
-/// Newlines, ASCII, a byte-order mark, valid multi-byte sequences, and bytes
-/// that form invalid or truncated sequences.
 const PIECES: &[&[u8]] = &[
   &[0x0a],
   &[0x0a],
@@ -30,7 +27,6 @@ const PIECES: &[&[u8]] = &[
   &[0x0d, 0x0a],
 ];
 
-/// `Math.floor(next() * n)`.
 #[allow(
   clippy::cast_possible_truncation,
   clippy::cast_sign_loss,
@@ -50,14 +46,11 @@ fn random_file(next: &mut impl FnMut() -> f64) -> Vec<u8> {
   bytes
 }
 
-/// `new TextDecoder().decode(bytes)`: maximal-subpart replacement, leading
-/// byte-order mark dropped.
 fn decode_whole(bytes: &[u8]) -> String {
   let text = String::from_utf8_lossy(bytes);
   text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
 }
 
-/// `new TextDecoder("utf-8", { ignoreBOM: from > 0 }).decode(file.subarray(from, to))`.
 fn decode_range(file: &[u8], from: u64, to: u64) -> String {
   let from = usize::try_from(from).expect("offset");
   let to = usize::try_from(to).expect("offset");
@@ -69,10 +62,6 @@ fn decode_range(file: &[u8], from: u64, to: u64) -> String {
   }
 }
 
-// StreamDecoder
-
-/// Node's streaming `TextDecoder` with BOM handling dropped this U+FEFF, which
-/// follows an invalid sequence.
 #[test]
 fn keeps_a_u_feff_that_does_not_start_the_stream() {
   let bytes = [0xe2, 0x82, 0xef, 0xbb, 0xbf, 0x61];
@@ -101,8 +90,6 @@ fn decodes_any_chunking_like_decoding_the_whole_stream() {
     assert_eq!(text, decode_whole(&bytes), "seed {seed}");
   }
 }
-
-// LineScanner
 
 #[test]
 #[allow(clippy::cast_precision_loss, reason = "small test line numbers")]

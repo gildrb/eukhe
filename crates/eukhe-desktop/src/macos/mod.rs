@@ -41,15 +41,12 @@ pub(crate) use self::ffi::ax::AxHandle;
 pub(crate) use self::monitor::{EscapeMonitor, UserInputMonitor};
 
 pub(crate) const BACKEND: BackendKind = BackendKind::Macos;
-/// AX action names are performable (`AXPress` is `press`).
 pub(crate) const ACTION_NAMES: ActionNames = ActionNames::Ax;
 pub(crate) const OPENS_DOCUMENTS: Support = Support::Supported;
 
-/// The window server, AX and input state of one session.
 pub(crate) struct Backend {
   spi: Spi,
   requests: Requests,
-  /// `None` when Quartz gives no HID event source: input then refuses.
   source: Option<Source>,
 }
 
@@ -87,8 +84,6 @@ fn require_accessibility() -> Result<(), Error> {
   }
 }
 
-/// Control roles whose own press opens a menu, which takes the user's
-/// keyboard while open.
 fn opens_menu(native_role: &str) -> bool {
   matches!(
     native_role,
@@ -116,8 +111,6 @@ fn chord_presses(chord: Chord) -> Result<Vec<keymap::Press>, Error> {
   })
 }
 
-/// Deliver `typing` through AX insertion in the background, else key
-/// presses through `dispatch`.
 fn dispatch_typing(
   typing: Typing<'_>,
   delivery: &Delivery<'_>,
@@ -136,7 +129,6 @@ fn dispatch_typing(
   }
 }
 
-/// The window server's records, or the platform refusal when it lists none.
 fn window_records() -> Result<Vec<ffi::quartz::WindowRecord>, Error> {
   quartz::window_list().ok_or_else(|| {
     Error::Refused(Refusal::Platform {
@@ -145,7 +137,6 @@ fn window_records() -> Result<Vec<ffi::quartz::WindowRecord>, Error> {
   })
 }
 
-/// The listed window `pid` shows in front, if any.
 fn front_window(pid: i32) -> Option<Window> {
   let records = quartz::window_list()?;
   windows::windows(records, grant(), None, None)
@@ -208,7 +199,6 @@ impl Backend {
     }
   }
 
-  /// The front app's pid, as `WindowServer` reports it.
   fn front_pid(&self) -> Option<i32> {
     self
       .spi
@@ -231,7 +221,6 @@ impl Backend {
 
   #[allow(clippy::unused_self, reason = "the seam's signature")]
   pub(crate) fn input_held(&mut self) -> Held {
-    /// Command, Shift, Control and Option.
     const MODIFIERS: u64 = 0x0010_0000 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000;
     let held = (0..3).any(quartz::button_held)
       || quartz::hid_flags() & MODIFIERS != 0
@@ -243,8 +232,6 @@ impl Backend {
     }
   }
 
-  /// Before a takeover: the screen is usable and the user has not pressed
-  /// a key or clicked for [`QUIET`], waiting at most that long.
   pub(crate) fn admit_takeover(&mut self, token: &Token) -> Result<(), Error> {
     if !self.spi.takeover() {
       return Err(Error::unsupported(Feature::Takeover));
@@ -273,8 +260,6 @@ impl Backend {
     }
   }
 
-  /// Run `action` under the background guard when delivery is in the
-  /// background; takeover needs no guard.
   fn guarded<T>(
     &self,
     pid: i32,
@@ -348,7 +333,6 @@ impl Backend {
     Ok(ValueReadback { actual, field })
   }
 
-  /// The listed window `element` sits in, as input addresses it.
   fn element_window(&mut self, element: &AxHandle) -> Result<Window, Error> {
     let wid = ax::element_window_id(&self.spi, element).ok_or_else(|| {
       Error::Refused(Refusal::Ax {
@@ -394,8 +378,6 @@ impl Backend {
     )
   }
 
-  /// AX insertion at the element's selection, focusing it first when an
-  /// unfocused field publishes no settable selection.
   fn insert_into(
     &self,
     element: &AxHandle,
@@ -505,7 +487,6 @@ impl Backend {
     )
   }
 
-  /// AX insertion into the element holding focus in the target window.
   fn insert_focused(
     &self,
     target: &Target<'_>,
@@ -613,8 +594,6 @@ impl AxRead for Backend {
     )
   }
 
-  /// An app answers `InvalidUIElement` only for an element it no longer
-  /// has; a busy app answers otherwise.
   fn liveness(&mut self, handle: &AxHandle) -> Liveness {
     match handle.read("AXRole") {
       Err(AxCode::InvalidElement) => Liveness::Gone,
@@ -647,8 +626,6 @@ pub(crate) fn application_at(path: &Path) -> Result<Application, Error> {
   applications::at(path)
 }
 
-/// Agents, background-only apps and bundles nested in another app are
-/// helpers.
 pub(crate) fn app_kind(app: &Application) -> AppKind {
   applications::kind(app)
 }

@@ -246,7 +246,6 @@ async fn refresh_token(
       return parse_token_response(&json, "refresh");
     }
 
-    // Unauthorized: the stored credential is dead; Models clears it and prompts re-login.
     if response.status == 401
       || response.status == 403
       || json.get("error").and_then(Value::as_str) == Some("invalid_grant")
@@ -351,7 +350,6 @@ impl OAuthAuth for KimiCodingOAuth {
   }
 }
 
-/// The Kimi Code (subscription) OAuth flow (`kimiCodingOAuth`).
 #[must_use]
 pub fn kimi_coding_oauth() -> Arc<dyn OAuthAuth> {
   shared(KimiCodingOAuth)

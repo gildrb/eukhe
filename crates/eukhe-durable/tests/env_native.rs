@@ -22,7 +22,6 @@ fn aborted_context() -> Context {
   with_abort_signal(&controller.signal(), cx())
 }
 
-/// A fresh directory, removed on drop.
 struct Fixture {
   _dir: tempfile::TempDir,
   root: String,
@@ -68,7 +67,6 @@ fn exec_error<T: std::fmt::Debug>(result: Result<T, ExecutionError>) -> Executio
   }
 }
 
-/// The code of a failed file operation.
 fn code<T>(result: Result<T, FileError>) -> Option<FileErrorCode> {
   result.err().map(|error| error.code)
 }
@@ -77,7 +75,6 @@ fn shell(command: &str) -> ExecCommand {
   ExecCommand::Shell(command.to_owned())
 }
 
-/// Removes a spill's temporary directory.
 fn remove_spill_dir(spill_path: &str) {
   if let Some(parent) = std::path::Path::new(spill_path).parent() {
     let _ = std::fs::remove_dir_all(parent);
@@ -109,8 +106,6 @@ async fn collect_shell_output(
     .clone();
   (result, output)
 }
-
-// NativeExecutionEnv filesystem
 
 #[tokio::test]
 async fn reads_writes_lists_and_removes_files_and_directories() {
@@ -520,7 +515,6 @@ async fn truncates_and_extends_files_to_exact_byte_sizes() {
   let bytes = [0x61, 0xc3, 0xa9, 0x0a, 0x62, 0x0a];
   get(env.write_file("file.bin", &bytes, cx()).await);
 
-  // Truncation is byte-exact even when the boundary splits a UTF-8 sequence.
   get(env.truncate_file("file.bin", 2.0, cx()).await);
   assert_eq!(
     get(env.read_binary_file("file.bin", cx()).await),
@@ -579,9 +573,6 @@ async fn flushes_existing_files_without_changing_content_and_reports_missing_pat
   );
 }
 
-/// The TS test spies on `FileHandle.prototype.sync` to inject an `EIO`; Rust
-/// cannot intercept `fsync`, so this checks the observable part: the flush
-/// goes through a handle that is closed afterwards.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn syncs_through_an_opened_handle_and_always_closes_the_handle() {
@@ -606,8 +597,6 @@ async fn cleanup_is_best_effort() {
   let env = native(&fixture.root);
   FileSystem::cleanup(&env, cx()).await;
 }
-
-// NativeExecutionEnv text line reader
 
 #[tokio::test]
 async fn reports_whether_each_line_was_newline_terminated_and_preserves_carriage_returns() {
@@ -667,8 +656,6 @@ async fn returns_no_lines_for_an_empty_file_and_one_terminated_empty_line_for_a_
 async fn decodes_multi_byte_characters_split_across_read_chunks_and_lines_longer_than_one_chunk() {
   let fixture = temp_root();
   let env = native(&fixture.root);
-  // The reader uses 64 KiB chunks; place a four-byte character across the
-  // first boundary.
   let first = format!("{}😀tail", "a".repeat(64 * 1024 - 2));
   let second = "é".repeat(100_000);
   get(
@@ -695,9 +682,6 @@ async fn decodes_multi_byte_characters_split_across_read_chunks_and_lines_longer
   reader.close(cx()).await;
 }
 
-/// The TS test spies on `FileHandle.prototype.read` to abort while a read is
-/// pending. Rust cannot gate the read; the observable contract is the same:
-/// an aborted read consumes nothing.
 #[tokio::test]
 async fn rejects_an_aborted_read_without_consuming_its_bytes() {
   let fixture = temp_root();
@@ -749,8 +733,6 @@ async fn reports_missing_files_when_opening_a_reader() {
   assert_eq!(error.code, FileErrorCode::NotFound);
   assert_eq!(error.path, Some(format!("{}/missing.txt", fixture.root)));
 }
-
-// NativeExecutionEnv shell
 
 #[tokio::test]
 async fn executes_commands_in_cwd_with_env_overrides() {
@@ -850,7 +832,6 @@ async fn can_replace_rather_than_inherit_the_default_shell_environment() {
   let inherited_key = "PI_NODE_ENV_INHERITED_TEST";
   let configured_key = "PI_NODE_ENV_CONFIGURED_TEST";
   let explicit_key = "PI_NODE_ENV_EXPLICIT_TEST";
-  // Edition 2021: setting a variable no other test reads.
   std::env::set_var(inherited_key, "host");
   let env = NativeExecutionEnv::new(NativeExecutionEnvOptions {
     cwd: fixture.root.clone(),
@@ -933,8 +914,6 @@ async fn streams_combined_stdout_and_stderr() {
   assert!(output.contains("err"));
 }
 
-/// The TS test writes the halves of 😀 from `node -e`; `printf` does the same
-/// without needing Node.
 #[tokio::test]
 async fn decodes_utf8_split_across_raw_process_chunks() {
   let fixture = temp_root();
@@ -980,7 +959,6 @@ async fn returns_non_zero_command_exit_codes_as_successful_execution_results() {
   );
 }
 
-// Regression test for https://github.com/earendil-works/pi/issues/8992
 #[tokio::test]
 async fn maps_signal_killed_processes_to_a_non_zero_exit_code() {
   let fixture = temp_root();
@@ -1160,7 +1138,6 @@ async fn reports_the_spill_of_a_command_that_times_out() {
   remove_spill_dir(&spill_path);
 }
 
-/// The TS test writes `'x'.repeat(500000)` from `node -e`.
 #[tokio::test]
 async fn preserves_complete_large_output_in_the_spill() {
   let fixture = temp_root();

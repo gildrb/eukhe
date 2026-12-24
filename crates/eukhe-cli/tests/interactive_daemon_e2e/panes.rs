@@ -1,9 +1,5 @@
 use super::*;
 
-/// `/name` and its `/rename` alias (TS `handleNameCommand`): the rename
-/// travels to the daemon, the session storage persists the name (the
-/// #188/#194 rename machinery), and the no-argument form reports the
-/// current name.
 #[tokio::test]
 async fn tui_renames_session_through_slash_command() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -18,10 +14,8 @@ async fn tui_renames_session_through_slash_command() {
   let options = base_options(&supervisor, dir.path(), &session_dir);
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // Set through the alias: /rename resolves to /name.
       eukhe_tui::interactive::HeadlessStep::Submit("/rename my session".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // The no-argument form reports the current name.
       eukhe_tui::interactive::HeadlessStep::Submit("/name".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
     ],
@@ -32,8 +26,6 @@ async fn tui_renames_session_through_slash_command() {
     .await
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -50,16 +42,12 @@ async fn tui_renames_session_through_slash_command() {
     rendered.contains("Session name: my session"),
     "the /name report row rendered:\n{rendered}"
   );
-  // The #188/#194 persistence: the session's storage carries the name
-  // (the `eukhe.daemon.session` document the rename commits).
   assert!(
     session_dirs(&session_dir)
       .iter()
       .any(|storage| storage_contains(storage, "\"name\":\"my session\"")),
     "the session name persisted (the /name arm reaches the rename machinery)"
   );
-  // The daemon state reports the name (the summary the roster and the
-  // agents view read).
   let (client, _client_events) =
     eukhe_client::daemon_client::DaemonClient::connect(&supervisor.socket)
       .await
@@ -75,9 +63,6 @@ async fn tui_renames_session_through_slash_command() {
   assert_eq!(state["sessionName"], "my session");
 }
 
-/// `/btw` (and its `/side` alias): the side-question pane mounts above the
-/// dock, the daemon streams the answer, a reply follows up through the
-/// pane, and Esc closes it.
 #[tokio::test]
 async fn tui_side_question_pane_flow() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -85,7 +70,6 @@ async fn tui_side_question_pane_flow() {
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
-  // Two scripted answers: the first /btw turn, then the follow-up reply.
   let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "Paris, obviously" },
         { "text": "Second answer" },
@@ -110,8 +94,6 @@ async fn tui_side_question_pane_flow() {
         timeout_ms: 30_000,
       },
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // The open pane captures a plain reply as a follow-up side
-      // question (TS's side-conversation ladder).
       eukhe_tui::interactive::HeadlessStep::Submit("and its largest city".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Second answer".to_string(),
@@ -122,7 +104,6 @@ async fn tui_side_question_pane_flow() {
         timeout_ms: 30_000,
       },
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // A slash command inside the pane gets the TS notice turn.
       eukhe_tui::interactive::HeadlessStep::Submit("/model".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Slash commands are not available in side conversations.".to_string(),
@@ -143,8 +124,6 @@ async fn tui_side_question_pane_flow() {
     .await
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -161,7 +140,6 @@ async fn tui_side_question_pane_flow() {
     rendered.contains("Paris, obviously"),
     "the streamed answer rendered in the pane:\n{rendered}"
   );
-  // The follow-up renders as a user-message bubble (TS `questionBubble`).
   assert!(
     rendered.contains("and its largest city"),
     "the follow-up question rendered:\n{rendered}"
@@ -180,7 +158,6 @@ async fn tui_side_question_pane_flow() {
     rendered.contains("reply to follow up - esc to return to session"),
     "the pane hint rendered:\n{rendered}"
   );
-  // Esc closed the pane: the final frame shows no pane rows.
   let last = outcome.frames.last().expect("a final frame");
   assert!(
     !last.contains("esc to return to session"),
@@ -201,8 +178,6 @@ async fn tui_side_question_pane_flow() {
   assert!(!leaked, "the side question stayed out of the session file");
 }
 
-/// `/settings` (TS `showSettingsSelector`): the menu mounts in the dock
-/// and the settings rows cycle through the daemon switch.
 #[tokio::test]
 async fn tui_settings_menu_cycles_rows() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -230,8 +205,6 @@ async fn tui_settings_menu_cycles_rows() {
       eukhe_tui::interactive::HeadlessStep::Submit("/settings".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitMs(500),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // Enter on the first row (Auto-compact) cycles it to false —
-      // the daemon `set_auto_compaction` switch.
       enter(),
       eukhe_tui::interactive::HeadlessStep::WaitMs(500),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
@@ -245,8 +218,6 @@ async fn tui_settings_menu_cycles_rows() {
     .await
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -269,11 +240,6 @@ async fn tui_settings_menu_cycles_rows() {
   );
 }
 
-/// The operator's Esc-ordering pin (2026-09-25): while a turn streams, the
-/// cwd completion menu (`./` + Tab) lists the non-hidden entries only (the
-/// `.claude` directory stays out of the menu), and Esc closes the menu
-/// without interrupting the running turn — the abort ladder runs only when
-/// no menu is open.
 #[tokio::test]
 async fn tui_esc_closes_the_completion_menu_without_interrupting_the_turn() {
   use crossterm::event::KeyCode;
@@ -285,8 +251,6 @@ async fn tui_esc_closes_the_completion_menu_without_interrupting_the_turn() {
   std::fs::create_dir_all(dir.path().join(".claude")).expect("dot dir");
   std::fs::write(dir.path().join("main.rs"), "fn main() {}").expect("write");
   std::fs::write(dir.path().join("notes.md"), "notes").expect("write");
-  // One turn: a fast text block marks it provably streaming, then the
-  // slow thinking block keeps it alive while the menu interaction runs.
   let script = serde_json::json!({
       "engine": "faux",
       "tokensPerSecond": 4,
@@ -315,8 +279,6 @@ async fn tui_esc_closes_the_completion_menu_without_interrupting_the_turn() {
         needle: "the turn is streaming".to_string(),
         timeout_ms: 30_000,
       },
-      // The editor stays live during the turn: `./` + Tab opens the
-      // cwd completion menu over it.
       eukhe_tui::interactive::HeadlessStep::Type("./".to_string()),
       key(KeyCode::Tab),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
@@ -324,8 +286,6 @@ async fn tui_esc_closes_the_completion_menu_without_interrupting_the_turn() {
         needle: "notes.md".to_string(),
         timeout_ms: 30_000,
       },
-      // Esc closes the menu; the turn keeps running to its final
-      // answer (a leaked abort would kill it mid-stream).
       key(KeyCode::Esc),
       eukhe_tui::interactive::HeadlessStep::WaitGone {
         needle: "notes.md".to_string(),
@@ -340,7 +300,6 @@ async fn tui_esc_closes_the_completion_menu_without_interrupting_the_turn() {
     .await
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
-  // The menu listed the cwd's non-hidden entries and never the dot dir.
   assert!(
     rendered.contains("main.rs") && rendered.contains("notes.md"),
     "the cwd completion menu listed the non-hidden entries:\n{rendered}"

@@ -1,10 +1,3 @@
-//! The cost of slash-command completion per keystroke: each line below
-//! is typed into an editor one key at a time, its menu materialized after
-//! every key as at a real keyboard, and the time of each key (the key
-//! and its menu, rows and ghost hint) is recorded.
-//!
-//! `cargo run --release -p eukhe-tui --example slash_complete_bench`
-
 use std::time::{Duration, Instant};
 
 use eukhe_tui::editor::Editor;
@@ -23,7 +16,6 @@ const LINES: &[&str] = &[
 
 const ROUNDS: usize = 200;
 
-/// The value at `percent` of the sorted times.
 fn percentile(sorted: &[Duration], percent: usize) -> Duration {
   sorted[(sorted.len() - 1) * percent / 100]
 }

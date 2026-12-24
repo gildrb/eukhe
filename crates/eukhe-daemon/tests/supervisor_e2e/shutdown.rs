@@ -1,7 +1,6 @@
 use super::process_table::{child_pids_of, process_alive};
 use super::*;
 
-/// Wait for the child to exit by itself within `timeout` (no kill).
 fn wait_child_exit(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
   let deadline = Instant::now() + timeout;
   loop {
@@ -15,11 +14,6 @@ fn wait_child_exit(child: &mut Child, timeout: Duration) -> Option<std::process:
   }
 }
 
-/// Off Linux the exit keeps its socket file: a refused connect cannot
-/// prove the listener closed (a full backlog refuses too), so the file
-/// waits for the next start's stale-socket prepare. Both halves hold: the
-/// file outlives the exit and serves nothing, and a fresh supervisor on
-/// the same path replaces it (a new inode) and serves its hello.
 #[cfg(not(target_os = "linux"))]
 fn assert_the_next_start_reclaims_the_socket(
   socket: &std::path::Path,
@@ -45,11 +39,6 @@ fn assert_the_next_start_reclaims_the_socket(
   );
 }
 
-/// The shutdown command must stop every worker and exit the supervisor
-/// process itself, cleaning up its socket (the CLI's stale-replacement and
-/// shutdown paths wait for the daemon to be gone; a supervisor that stays
-/// parked on its listening socket would block replacement forever and leak
-/// both processes).
 #[test]
 fn shutdown_command_exits_the_supervisor_process() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -60,7 +49,6 @@ fn shutdown_command_exits_the_supervisor_process() {
   let supervisor_pid = daemon.child.id();
   let (mut client, _hello) = Client::connect(&socket);
 
-  // A live session so a worker process exists when shutdown arrives.
   let script_path = dir.path().join("script.json");
   std::fs::write(
     &script_path,
@@ -80,7 +68,6 @@ fn shutdown_command_exits_the_supervisor_process() {
   );
   let created = client.read_response("c1");
   assert_eq!(created["success"], true, "create failed: {created}");
-  // The supervisor spawned exactly one worker child for the session.
   let deadline = Instant::now() + Duration::from_secs(10);
   let worker_pids = loop {
     let children = child_pids_of(supervisor_pid);
@@ -96,19 +83,15 @@ fn shutdown_command_exits_the_supervisor_process() {
   let shutdown = client.read_response("sd");
   assert_eq!(shutdown["success"], true, "shutdown failed: {shutdown}");
 
-  // The supervisor exits on its own, cleanly, and takes the socket file.
   let exit = wait_child_exit(&mut daemon.child, Duration::from_secs(10))
     .expect("the supervisor process exited after shutdown");
   assert!(exit.success(), "supervisor exit: {exit:?}");
-  // Linux removes the socket file at the exit; off Linux the exit keeps
-  // it and the next start reclaims it (checked once the workers are gone).
   #[cfg(target_os = "linux")]
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&socket),
     "the socket is closed and its file removed on exit"
   );
 
-  // No worker process outlives the shutdown.
   let deadline = Instant::now() + Duration::from_secs(10);
   for pid in worker_pids {
     while process_alive(pid) {
@@ -123,11 +106,6 @@ fn shutdown_command_exits_the_supervisor_process() {
   assert_the_next_start_reclaims_the_socket(&socket, &agent_dir);
 }
 
-/// The OS-signal drain, end to end: a SIGTERM to the live supervisor is
-/// the graceful drain, not the default signal death - the process exits 0
-/// (a signal kill reports no exit code) and cleans its socket file up
-/// behind it. A connected client rides the drain; the in-crate
-/// supervisor tests hold the closing/settle semantics.
 #[test]
 fn a_sigterm_exits_the_supervisor_through_the_graceful_drain() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -157,8 +135,6 @@ fn a_sigterm_exits_the_supervisor_through_the_graceful_drain() {
     status.success(),
     "the drain must end in a clean exit 0, not a signal death: {status}"
   );
-  // Linux removes the socket file at the exit; off Linux the exit keeps
-  // it and the next start reclaims it.
   #[cfg(target_os = "linux")]
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&socket),
@@ -168,16 +144,6 @@ fn a_sigterm_exits_the_supervisor_through_the_graceful_drain() {
   assert_the_next_start_reclaims_the_socket(&socket, &agent_dir);
 }
 
-/// A SIGTERM that lands as soon as the socket first accepts a connect -
-/// while the boot still awaits between the bind and the accept loop - is
-/// the graceful drain too, never the default signal death. The handlers
-/// used to be installed only after the post-bind boot steps (the identity
-/// capture, the chat-memory claim), so a stop sent right after a
-/// successful readiness connect killed the supervisor outright and
-/// stranded its socket file. The bind-capture gap seam parks the boot in
-/// that window, so the signal provably lands there; the drain begun
-/// before the accept loop makes the loop exit on entry, and the exit
-/// cleanup removes the supervisor's own socket file.
 #[test]
 fn a_sigterm_landing_before_the_accept_loop_still_drains() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -185,13 +151,9 @@ fn a_sigterm_landing_before_the_accept_loop_still_drains() {
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
   let mut daemon = Daemon::spawn(
-    supervisor_command(&socket, &agent_dir)
-      // Wide enough that the SIGTERM below provably lands inside the
-      // window (the seam's upper bound).
-      .env(eukhe_daemon::socket::BIND_CAPTURE_GAP_ENV, "2000"),
+    supervisor_command(&socket, &agent_dir).env(eukhe_daemon::socket::BIND_CAPTURE_GAP_ENV, "2000"),
     &socket,
   );
-  // The listen backlog accepts the connect while the boot is parked.
   let deadline = Instant::now() + Duration::from_secs(10);
   while eukhe_types::platform::transport::connect_std(&socket).is_err() {
     assert!(
@@ -211,8 +173,6 @@ fn a_sigterm_landing_before_the_accept_loop_still_drains() {
     status.success(),
     "the early drain must end in a clean exit 0, not a signal death: {status}"
   );
-  // Linux removes the socket file at the exit; off Linux the exit keeps
-  // it and the next start reclaims it.
   #[cfg(target_os = "linux")]
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&socket),

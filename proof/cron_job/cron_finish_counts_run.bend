@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW cron_finish_counts_run
-# p runs the job and holds its claim: the premises take the model's finish
-# step through Cr.finish.run and Cr.finish.claim to Cr.finish.own, with p
-# out of the runs (the model's Cr.drop is the spec's drop_spec,
-# LCj.cj.drop). Then a case split on the status, the result and the
-# schedule: the model counts what the store's answer names; a failure of
-# a repeating job is counted under the cap and at it, by both (cfc.fail).
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
@@ -29,8 +21,6 @@ def cfc.fail(b: Bool, +c: Nat, +i: Nat, +n: Nat, +nx: Maybe<&2, Nat>, +k2: Nat, 
     case False{}:
       {==}
 
-# after the claim is released: a case split on the status, the result and
-# the schedule
 def cfc.own(st: Cr.Status, o: Cr.Out, s: Cr.Sched, +v: Nat, +p: Nat, +c: Nat, +x: Nat, +i: Nat, +nx: Maybe<&2, Nat>, +k: Nat, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>) -> {CronJob.rest_spec(Cr.finish.own(True{}, Cr.Claim{x, p}, c, o, i, s, st, nx, k, Cr.drop(p, rs), ss, h)) == CronJob.Rest{i, s, Cr.drop(p, rs), ss, CronJob.counted_spec(CronStore.finish_spec(1n+v, CS.Fact{st, Cron.plan_of(s, 1n+v), Cron.scale_opt(nx, 1n+v), k}, Cron.ran_of(o), Cron.failed_of(o), Nat.mul(c, 1n+v)), Cron.failed_of(o), h)} : CronJob.Rest}:
   match st:
     case Cr.Active{}:

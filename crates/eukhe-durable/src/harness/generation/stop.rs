@@ -10,29 +10,14 @@ use super::Runtime;
 use crate::harness::types::GenerationHooks;
 use crate::session::SessionResult;
 
-/// What a candidate stop holds, as the stop entry reads it (`AskWalk` of
-/// `bend/ffi_stop.bend`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
-  /// The reply hit the output limit: what the walk and the ladder of a
-  /// length stop read about its window.
   pub(crate) cut: Option<Cut>,
-  /// The reply has a text block that is not blank.
   pub(crate) text: bool,
-  /// Tool-call markup in the text that the harness could not read.
   pub(crate) broken: bool,
-  /// The session owns running work whose end wakes it.
   pub(crate) pending: bool,
 }
 
-/// The window at a reply that hit the output limit: the model's context
-/// window (0 when unknown) and catalog max output, the reply's prompt and
-/// output tokens, whether a compaction can run (`cuttable`: compaction on,
-/// a cut, the generation has not compacted) and whether a thinking level
-/// below the agent's exists (`lower`). The walk reads from it whether the
-/// window is what ran out (`spent` of `bend/stop.bend`) and whether a
-/// compaction makes room; the ladder reads the same facts
-/// ([`Stuck::Thought`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cut {
   pub(crate) window: u64,
@@ -43,23 +28,13 @@ pub(crate) struct Cut {
   pub(crate) lower: bool,
 }
 
-/// What the walk picks at a candidate stop (`Pick` of `bend/stop.bend`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
-  /// The stop stands: the reply is the run's answer.
   Stands,
-  /// The stop stands without the reply: a cut reply with text whose
-  /// window ran out with no compaction to make. The run ends; the reply
-  /// stays in the transcript, out of the model's context, with no
-  /// warning.
   Drops,
-  /// A Director continues the run: the recovery that caps it.
   Goes(Stuck),
 }
 
-/// Whether the session owns running work whose end wakes it (the
-/// `PendingWork` Director's fact): a `pending_work` hook says so. A hook
-/// that cannot tell fails the generation, as any read of its facts does.
 pub(super) async fn pending(runtime: &Runtime, cx: &Context) -> SessionResult<bool> {
   let pending = Arc::new(AtomicBool::new(false));
   let api = runtime.hook_api();
@@ -82,13 +57,6 @@ pub(super) async fn pending(runtime: &Runtime, cx: &Context) -> SessionResult<bo
   Ok(pending.load(Ordering::Relaxed))
 }
 
-/// What the walk picks at the stop `facts`: the stop stands, a Director
-/// continues the run (the recovery that caps it), or the stop stands
-/// without the reply (laws `stop_walk_refines`,
-/// `stop_pending_never_continues`, and for a reply that hit the output
-/// limit `stop_cut_empty_never_stands`, `stop_cut_text_stands_with_room`,
-/// `stop_cut_spent_never_kept`, `stop_cut_unknown_window_never_kept`). A
-/// reply that was not cut has no window: the entry reads 0s.
 pub(crate) fn walk(facts: Facts) -> Pick {
   let window = facts.cut.unwrap_or(Cut {
     window: 0,
@@ -136,9 +104,6 @@ pub(crate) fn walk(facts: Facts) -> Pick {
   )
 }
 
-/// The note that ends a request after `done` tool rounds of the run's
-/// `max` (`maxToolRounds`): the rounds left, once few remain (laws
-/// `stop_rounds_quiet_while_many_left`, `stop_rounds_note_near_the_cap`).
 pub(crate) fn rounds_note(max: u32, done: u32) -> Option<String> {
   decide(
     Entry::Stop,

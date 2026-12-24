@@ -237,8 +237,6 @@ impl eukhe_tui::client_settings::ClientSettings for StubSettings {
     Ok(())
   }
   fn chat_detail(&self) -> String {
-    // `getChatDetail`: unset reads as the `overview` startup level
-    // (the collapse mode; operator directive 2026-09-28).
     self.stored().unwrap_or_else(|| "overview".to_string())
   }
   fn set_chat_detail(&self, detail: &str) -> Result<()> {
@@ -388,7 +386,6 @@ fn the_cycle_saves_the_overview_wrap_too() {
     vec![
       wait_label(ALL_LABEL),
       HeadlessStep::Key(ctrl_o()),
-      // The typed text renders after the Ctrl+O was handled.
       HeadlessStep::Type("x".to_string()),
       wait_label("> x"),
     ],

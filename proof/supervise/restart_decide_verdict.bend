@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW restart_decide_verdict
-#
-# PROOF: the count is the decided budget's (step unfolds). The pause: the code
-# doubles base capped at max after every doubling (Su.backoff.go); a cap
-# x -> min(x, m) is Nat.min (ps.rs_cap); capping before a doubling caps
-# the same as after it (ps.rs_cap_dbl: past max both are max); so e capped
-# doublings are min(base doubled e times, max) (ps.rs_go), and base doubled
-# e times is 2^e * base (ps.rs_twice).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/supervise.bend as Su
@@ -20,7 +11,6 @@ def ps.rs_cap_succ(b: Bool, p: Nat, q: Nat) -> {Su.backoff.cap(b, 1n+p, 1n+q) ==
     case False{}:
       {==}
 
-# the cap is Nat.min
 def ps.rs_cap(+x: Nat, +m: Nat) -> {Su.backoff.cap(Nat.is_le(x, m), x, m) == Nat.min(x, m) : Nat}:
   match x m:
     case 0n 0n:
@@ -34,7 +24,6 @@ def ps.rs_cap(+x: Nat, +m: Nat) -> {Su.backoff.cap(Nat.is_le(x, m), x, m) == Nat
       %ps.rs_cap(p, q) : {1n+Su.backoff.cap(Nat.is_le(p, q), p, q) == 1n+_ : Nat}
       {==}
 
-# not at most m stays not at most m one more up
 def ps.rs_gt_succ(k: Nat, m: Nat, h: {Nat.is_le(k, m) == False{} : Bool}) -> {Nat.is_le(1n+k, m) == False{} : Bool}:
   match k m:
     case 0n 0n:
@@ -46,7 +35,6 @@ def ps.rs_gt_succ(k: Nat, m: Nat, h: {Nat.is_le(k, m) == False{} : Bool}) -> {Na
     case 1n+p 1n+q:
       ps.rs_gt_succ(p, q, h)
 
-# a + x is not at most m when x is not
 def ps.rs_gt_add(a: Nat, +x: Nat, +m: Nat, h: {Nat.is_le(x, m) == False{} : Bool}) -> {Nat.is_le(Nat.add(a, x), m) == False{} : Bool}:
   match a:
     case 0n:
@@ -61,7 +49,6 @@ def ps.rs_lt_succ(q: Nat) -> {Nat.is_le(1n+q, q) == False{} : Bool}:
     case 1n+r:
       ps.rs_lt_succ(r)
 
-# max doubled is max, capped at max
 def ps.rs_max(m: Nat) -> {Su.backoff.cap(Nat.is_le(Nat.add(m, m), m), Nat.add(m, m), m) == m : Nat}:
   match m:
     case 0n:
@@ -78,11 +65,9 @@ def ps.rs_cap_dbl.at(b: Bool, +y: Nat, +m: Nat, e: {Nat.is_le(y, m) == b : Bool}
       %Equal.sym(Bool, Nat.is_le(Nat.add(y, y), m), False{}, ps.rs_gt_add(y, y, m, e)) : {Su.backoff.cap(Nat.is_le(Nat.add(m, m), m), Nat.add(m, m), m) == Su.backoff.cap(_, Nat.add(y, y), m) : Nat}
       ps.rs_max(m)
 
-# capping before a doubling caps as after it
 def ps.rs_cap_dbl(+y: Nat, +m: Nat) -> {Su.backoff.cap(Nat.is_le(Nat.add(Su.backoff.cap(Nat.is_le(y, m), y, m), Su.backoff.cap(Nat.is_le(y, m), y, m)), m), Nat.add(Su.backoff.cap(Nat.is_le(y, m), y, m), Su.backoff.cap(Nat.is_le(y, m), y, m)), m) == Su.backoff.cap(Nat.is_le(Nat.add(y, y), m), Nat.add(y, y), m) : Nat}:
   ps.rs_cap_dbl.at(Nat.is_le(y, m), y, m, {==})
 
-# y doubled e times
 def ps.rs_dbl(e: Nat, +y: Nat) -> Nat:
   match e:
     case 0n:
@@ -90,7 +75,6 @@ def ps.rs_dbl(e: Nat, +y: Nat) -> Nat:
     case 1n+p:
       ps.rs_dbl(p, Nat.add(y, y))
 
-# e capped doublings of y capped are min(y doubled e times, m)
 def ps.rs_go(e: Nat, +m: Nat, +y: Nat) -> {Su.backoff.go(e, m, Su.backoff.cap(Nat.is_le(y, m), y, m)) == Nat.min(ps.rs_dbl(e, y), m) : Nat}:
   match e:
     case 0n:
@@ -100,7 +84,6 @@ def ps.rs_go(e: Nat, +m: Nat, +y: Nat) -> {Su.backoff.go(e, m, Su.backoff.cap(Na
       %Equal.sym(Nat, Su.backoff.cap(Nat.is_le(Nat.add(c, c), m), Nat.add(c, c), m), Su.backoff.cap(Nat.is_le(Nat.add(y, y), m), Nat.add(y, y), m), ps.rs_cap_dbl(y, m)) : {Su.backoff.go(p, m, _) == Nat.min(ps.rs_dbl(p, Nat.add(y, y)), m) : Nat}
       ps.rs_go(p, m, Nat.add(y, y))
 
-# P (b + b) = 2 P b
 def ps.rs_two(+p: Nat, +b: Nat) -> {Nat.mul(p, Nat.add(b, b)) == Nat.mul(Nat.mul(2n, p), b) : Nat}:
   %Equal.sym(Nat, Nat.mul(Nat.mul(2n, p), b), Nat.mul(2n, Nat.mul(p, b)), CN.ac.mul_assoc(2n, p, b)) : {Nat.mul(p, Nat.add(b, b)) == _ : Nat}
   %Equal.sym(Nat, Nat.add(Nat.mul(p, b), 0n), Nat.mul(p, b), CN.ac.add_zero(Nat.mul(p, b))) : {Nat.mul(p, Nat.add(b, b)) == Nat.add(Nat.mul(p, b), _) : Nat}
@@ -109,7 +92,6 @@ def ps.rs_two(+p: Nat, +b: Nat) -> {Nat.mul(p, Nat.add(b, b)) == Nat.mul(Nat.mul
   %CN.ac.mul_comm(p, b) : {Nat.add(_, _) == Nat.add(Nat.mul(p, b), Nat.mul(p, b)) : Nat}
   {==}
 
-# b doubled e times is 2^e b
 def ps.rs_twice(e: Nat, +b: Nat) -> {ps.rs_dbl(e, b) == Nat.mul(Supervise.restart_pow2(e), b) : Nat}:
   match e:
     case 0n:

@@ -1,9 +1,7 @@
 use super::shape_codec::{Shape, StructShape};
 
-/// `ConverseStreamRequest` (body members).
 pub(super) static REQUEST: &StructShape = &CONVERSE_STREAM_REQUEST;
 
-/// `ConverseStreamOutput` (the event-stream union).
 pub(super) static STREAM_OUTPUT: &StructShape = &CONVERSE_STREAM_OUTPUT;
 
 static CONVERSE_STREAM_REQUEST: StructShape = StructShape {

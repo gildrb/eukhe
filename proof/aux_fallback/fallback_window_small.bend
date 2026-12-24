@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW fallback_window_small
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../laws/aux_fallback/model.bend as AuxFallback

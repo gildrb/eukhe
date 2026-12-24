@@ -5,9 +5,6 @@ use crate::utils::provider_env::get_provider_env_value;
 
 const DEFAULT_AZURE_API_VERSION: &str = "v1";
 
-/// Azure models ship without a baseUrl: one resource per user, resolved per
-/// request. TS `AzureEndpointOptions` (the Azure-specific keys of the stream
-/// options), read from the API-specific option keys.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AzureEndpointOptions {
   pub azure_api_version: Option<String>,
@@ -17,8 +14,6 @@ pub struct AzureEndpointOptions {
 }
 
 impl AzureEndpointOptions {
-  /// Reads the camelCase Azure keys (`azureApiVersion`, ...) from
-  /// API-specific stream options. Non-string values are ignored.
   #[must_use]
   pub fn from_extra(extra: &Map<String, Value>) -> Self {
     let read = |key: &str| extra.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -31,7 +26,6 @@ impl AzureEndpointOptions {
   }
 }
 
-/// An unparseable Azure base URL or a missing endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AzureConfigError {
   #[error("Invalid Azure OpenAI base URL: {0}")]
@@ -50,8 +44,6 @@ fn parse_deployment_name_map(value: Option<&str>) -> Vec<(String, String)> {
   let mut map: Vec<(String, String)> = Vec::new();
   let Some(value) = value else { return map };
   for entry in value.split(',') {
-    // JS `split("=", 2)`: at most the first two pieces. An entry with
-    // no content has an empty first piece and is skipped below.
     let mut pieces = entry.trim().split('=');
     let model_id = pieces.next().unwrap_or_default();
     let deployment_name = pieces.next().unwrap_or_default();
@@ -60,7 +52,6 @@ fn parse_deployment_name_map(value: Option<&str>) -> Vec<(String, String)> {
     }
     let model_id = model_id.trim().to_owned();
     let deployment_name = deployment_name.trim().to_owned();
-    // JS `Map.set`: a repeated id keeps its first position, last value.
     if let Some(existing) = map.iter_mut().find(|(id, _)| *id == model_id) {
       existing.1 = deployment_name;
     } else {
@@ -70,8 +61,6 @@ fn parse_deployment_name_map(value: Option<&str>) -> Vec<(String, String)> {
   map
 }
 
-/// The deployment to send as the request's model: the explicit option, else
-/// the `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` entry for `model_id`, else the id.
 #[must_use]
 pub fn resolve_deployment_name(
   model_id: &str,
@@ -106,8 +95,6 @@ fn normalize_azure_base_url(base_url: &str) -> Result<String, AzureConfigError> 
   .any(|suffix| host.ends_with(suffix));
   let normalized_path = url.path().trim_end_matches('/').to_owned();
 
-  // Ensure Azure hosts have /openai/v1 as base path so the request can
-  // append /deployments/<model>/... and ?api-version=v1 correctly.
   if is_azure_host
     && matches!(
       normalized_path.as_str(),
@@ -125,12 +112,7 @@ fn build_default_base_url(resource_name: &str) -> String {
   format!("https://{resource_name}.openai.azure.com/openai/v1")
 }
 
-/// Resolves the Azure endpoint: explicit option, `AZURE_OPENAI_BASE_URL`,
-/// the resource-name default, then `model_base_url`.
-///
 /// # Errors
-///
-/// Fails when no endpoint is configured or the endpoint does not parse.
 pub fn resolve_azure_base_url(
   model_base_url: &str,
   options: &AzureEndpointOptions,
@@ -159,19 +141,13 @@ pub fn resolve_azure_base_url(
   normalize_azure_base_url(&resolved)
 }
 
-/// Resolved Azure endpoint and API version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AzureConfig {
   pub base_url: String,
   pub api_version: String,
 }
 
-/// Resolves the endpoint and API version (`azureApiVersion`,
-/// `AZURE_OPENAI_API_VERSION`, else `v1`).
-///
 /// # Errors
-///
-/// Fails like [`resolve_azure_base_url`].
 pub fn resolve_azure_config(
   model_base_url: &str,
   options: &AzureEndpointOptions,

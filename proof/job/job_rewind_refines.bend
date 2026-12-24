@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW job_rewind_refines
-# Job by job, the job at place i: the model's held is the laws' held (a
-# commit below the target is one the target is not at or below); the
-# tree holds the job (its id i heads the ids held, and no later slot has
-# id i, so the head id changes nothing after it) or not (no id held from
-# i + 1 on is i).
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
@@ -45,7 +38,6 @@ def pr.refl(i: Nat) -> {True{} == Nat.is_eq(i, i) : Bool}:
     case 1n+p:
       pr.refl(p)
 
-# an id below every slot's id held in front changes no slot
 def pr.drop(xs: List<&2, Jb.Seen>, +j: Nat, +x: Nat, -K: List<&2, Nat>, +lt: {Nat.is_lt(x, j) == True{} : Bool}) -> {Jb.rewind(Job.rw_slots(xs, j), K) == Jb.rewind(Job.rw_slots(xs, j), x <> K) : List<&2, Jb.Slot>}:
   match xs:
     case Nil{}:
@@ -65,7 +57,6 @@ def pr.not_held_at(h: Bool, +j: Nat, +x: Nat, -L: List<&2, Nat>, ih: {False{} ==
     case False{}:
       ih
 
-# no id held from j on is below j
 def pr.not_held(xs: List<&2, Jb.Seen>, +t: Maybe<&2, Nat>, +j: Nat, +x: Nat, +lt: {Nat.is_lt(x, j) == True{} : Bool}) -> {False{} == Jb.elem(Job.rw_held_ids(xs, t, j), x) : Bool}:
   match xs:
     case Nil{}:
@@ -75,7 +66,6 @@ def pr.not_held(xs: List<&2, Jb.Seen>, +t: Maybe<&2, Nat>, +j: Nat, +x: Nat, +lt
         case Jb.Seen{r, a}:
           pr.not_held_at(Job.rw_held_spec(t, a), j, x, Job.rw_held_ids(rest, t, 1n+j), pr.not_held(rest, t, 1n+j, x, LNat.rp.lt_succ(x, j, lt)), pr.ne_r(x, j, lt))
 
-# a running job: held, it stays; else it stops
 def pr.step_run(h: Bool, +i: Nat, -S: List<&2, Jb.Slot>, -KS: List<&2, Bool>, -K: List<&2, Nat>,
   ih: {Job.rw_stopped(S, KS) == Jb.rewind(S, K) : List<&2, Jb.Slot>},
   drop: {Jb.rewind(S, K) == Jb.rewind(S, i <> K) : List<&2, Jb.Slot>},
@@ -93,7 +83,6 @@ def pr.step_run(h: Bool, +i: Nat, -S: List<&2, Jb.Slot>, -KS: List<&2, Bool>, -K
       %ih : {Jb.Slot{i, False{}} <> Job.rw_stopped(S, KS) == Jb.Slot{i, False{}} <> _ : List<&2, Jb.Slot>}
       {==}
 
-# an ended job stays ended, held or not
 def pr.step_ended(h: Bool, +i: Nat, -S: List<&2, Jb.Slot>, -KS: List<&2, Bool>, -K: List<&2, Nat>,
   ih: {Job.rw_stopped(S, KS) == Jb.rewind(S, K) : List<&2, Jb.Slot>},
   drop: {Jb.rewind(S, K) == Jb.rewind(S, i <> K) : List<&2, Jb.Slot>},

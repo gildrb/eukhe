@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_open_refuses: a list of no open's shape opens the refused state; input left over or no list too
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd

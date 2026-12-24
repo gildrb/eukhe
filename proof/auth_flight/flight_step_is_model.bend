@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW flight_step_is_model
-# The entry steps the desk as the laws' desk (LAE.ae.answers); the
-# caller is the one found; then split on its place and the found: where
-# its step gives the found, both the desk's act for it and the model's
-# next leg compute (the model world split where its step reads it, the
-# provider's flight in flight or not where the load boards), and the rest
-# of the reply is the flight's joiners when it lands, else nothing; every
-# other pair contradicts the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
@@ -15,7 +6,6 @@ import ../../laws/auth_flight/entry.bend as AuthFlightEntry
 import ./base/entry.bend as LAE
 import ./base/desk.bend as D
 
-# the claim, after the found's caller is found
 def afm.G(fit: Bool, +fd: F.Fd, +k: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat, +c: Nat, +f: Nat, +w: F.W) -> Type:
   &rest: List<&2, F.To> -> {AuthFlightEntry.af_reply(AuthFlightEntry.af_step_of(D.af_found_fit(fit, fd, k, p, cs, n))) == AuthFlightEntry.af_spell_out(F.Acts{F.To{k, AuthFlightEntry.af_model_fd(fd, AuthFlightEntry.af_inflight(p, cs), c, f, w)} <> rest}) : String}
 

@@ -5,12 +5,8 @@ use crate::view::AgentView;
 
 pub(super) struct StatusLink {
   reporter: Reporter,
-  /// Stdout in the terminal, a captured buffer in headless runs.
   sink: OscSink,
-  /// [`SessionUi::run_ends`] at the user's latest key: a run that ended
-  /// after it is unread.
   seen_run_ends: u64,
-  /// The pinned agents block generation the reporter last read.
   family_generation: Option<u64>,
 }
 
@@ -24,7 +20,6 @@ impl StatusLink {
     }
   }
 
-  /// Bring the terminal to the session's state now.
   pub(super) fn sync(&mut self, session: &SessionUi, view: &AgentView) -> std::io::Result<()> {
     let generation = session.family_generation();
     let family = if self.family_generation == Some(generation) {
@@ -48,14 +43,10 @@ impl StatusLink {
     }
   }
 
-  /// The user pressed a key, pasted or submitted: every run that ended
-  /// so far is read.
   pub(super) fn user_acted(&mut self, session: &SessionUi) {
     self.seen_run_ends = session.run_ends();
   }
 
-  /// Leave the terminal as `leave` needs; the headless capture of every
-  /// report this run wrote.
   pub(super) fn leave(mut self, leave: Leave<'_>) -> std::io::Result<Vec<String>> {
     let out = std::mem::take(&mut self.reporter).leave(leave);
     self.emit(&out)?;

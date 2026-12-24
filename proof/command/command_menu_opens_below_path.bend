@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_menu_opens_below_path
-#
-# PROOF of LAW command_menu_opens_below_path: the words of the line are the
-# names of q and then p (every word is spaceless), so the cut is (q, p)
-# (LA.cb_cut_last); the walk over q lands on q with its entry
-# (LA.cb_walk_root), and a walk at q shows a menu of children of q.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

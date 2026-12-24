@@ -6,9 +6,6 @@ use eukhe_types::path_policy::{PathClass, PathPolicy, PathRule};
 
 use super::*;
 
-/// A tree of one home (agent dir, ssh keys, a child workspace) and one
-/// workspace with links into the home, a dangling link, a loop and
-/// project config dirs.
 struct Tree {
   _dir: tempfile::TempDir,
   top: PathBuf,

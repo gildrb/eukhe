@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW incident_shapes_line_example
-#
-# PROOF: both sides compute.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/incident_shapes.bend as IS

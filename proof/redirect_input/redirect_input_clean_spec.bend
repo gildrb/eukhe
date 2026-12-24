@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_clean_spec
-#
-# PROOF: the model's functions are the spec helpers, function by function (rib.clean).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

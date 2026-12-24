@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_task_unjudged_exits_three
-#
-# PROOF: case analysis: an answer the judge reads without a verdict computes to exit 3 unjudged; every other case contradicts the premise.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

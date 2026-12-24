@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW headless_task_stands_with_exit_code
-#
-# PROOF: headless_task_exit_stands gives the standing exit with the code
-# Hx.code of the cause; headless_exit's exit for g is Hx.verdict of its
-# cause, whose code is that same Hx.code, so both sides compute to
-# Hx.code(Hx.cause(g)).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

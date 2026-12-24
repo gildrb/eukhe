@@ -247,8 +247,6 @@ fn transcript(frame: &str) -> String {
     .rposition(|row| row.starts_with('>'))
     .unwrap_or(rows.len());
   let body = &rows[start..end];
-  // The working loader row may still sit under the turn while the
-  // answer paces out: it is no transcript row.
   let last = body
     .iter()
     .rposition(|row| !row.is_empty() && !is_loader_row(row))
@@ -317,8 +315,6 @@ const THINKING_ROWS: [&str; 2] = [
 fn a_turn_reads_as_steps_in_the_role_gutter() {
   let frames = run_turn(Ending::Answer, "Fixed the greeting");
   assert_ascii(&frames);
-  // One Ctrl+O per level: thinking stays its one summary row at every
-  // level; the levels only expand the tool output.
   let overview = frames
     .iter()
     .find(|frame| frame.contains("+ thinking:") && frame.contains("Fixed the greeting"))
@@ -338,7 +334,6 @@ fn a_turn_reads_as_steps_in_the_role_gutter() {
     );
   }
   assert!(!details.contains("- thinking"), "{details}");
-  // `all` -- the explicit show-everything toggle -- opens the block.
   let all = transcript(all);
   assert!(all.contains("- thinking"), "{all}");
   assert!(

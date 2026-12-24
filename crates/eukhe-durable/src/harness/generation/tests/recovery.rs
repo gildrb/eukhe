@@ -54,7 +54,6 @@ fn plain(value: &JsonObject) -> serde_json::Value {
   serde_json::Value::from(&JsonValue::Object(Arc::new(value.clone())))
 }
 
-/// vitest `toMatchObject`: objects match by subset, arrays element-wise with equal length.
 fn matches_object(actual: &serde_json::Value, expected: &serde_json::Value) -> bool {
   match (actual, expected) {
     (serde_json::Value::Object(actual), serde_json::Value::Object(expected)) => {
@@ -230,8 +229,6 @@ async fn resends_a_request_interrupted_before_any_partial_without_repeating_prep
   let directory = temp();
   let path = directory.path().to_owned();
   let setup = chat_setup(RegisterFauxProviderOptions::default());
-  // The provider declares that it drops every repeat of a request's key,
-  // so the restart sends the cut request again (spec O7).
   let mut provider = setup.faux.provider.clone();
   provider.dedups_requests = true;
   setup.models.set_provider(provider);
@@ -297,7 +294,6 @@ async fn resends_a_request_interrupted_before_any_partial_without_repeating_prep
       r#"{"phase":"request","attempt":1,"thinkingLevel":"off","streamOptions":{"timeoutMs":1234}}"#,
     ),
   );
-  // The resend uses the pinned request, not options changed after preparation.
   setup.settings.update(timeout(999.0));
   assert_match(
     &live(&opened.harness, &opened).await,
@@ -329,8 +325,6 @@ async fn resends_a_request_interrupted_before_any_partial_without_repeating_prep
   opened.harness.close(context()).await.unwrap();
 }
 
-/// Stream a slow answer until an observer saw a partial, then close: the
-/// crash. Returns the submission and the last observed partial text.
 async fn crash_with_partial(path: &Path) -> (crate::types::SubmissionId, String) {
   let slow = chat_setup(RegisterFauxProviderOptions {
     tokens_per_second: Some(20.0),
@@ -399,8 +393,6 @@ async fn converts_a_committed_partial_into_an_aborted_entry_and_resends_the_same
   let (id, watched) = crash_with_partial(&path).await;
 
   let setup = chat_setup(RegisterFauxProviderOptions::default());
-  // The provider declares that it drops every repeat of a request's key,
-  // so the restart sends the cut request again (spec O7).
   let mut provider = setup.faux.provider.clone();
   provider.dedups_requests = true;
   setup.models.set_provider(provider);
@@ -420,7 +412,6 @@ async fn converts_a_committed_partial_into_an_aborted_entry_and_resends_the_same
     })]);
   let opened = open(&path, &setup).await;
   let partial = generation_text(&live(&opened.harness, &opened).await).unwrap();
-  // Everything observers saw before the crash is durable.
   assert!(partial.starts_with(&watched));
   opened.harness.resume().unwrap();
   let handle = opened
@@ -503,8 +494,6 @@ async fn resumes_a_retry_backoff_after_reopen() {
   let checkpoint = checkpoint(&opened.harness, task_id)
     .await
     .expect("the retry checkpoint");
-  // The wait is a full-jitter draw under the 60 s step, committed with
-  // the checkpoint: the reopened run resumes at the same instant.
   let until = checkpoint["until"].clone();
   let at = until.as_f64().expect("the retry instant");
   assert!((1_000.0..=61_000.0).contains(&at), "retry at {at}");
@@ -619,7 +608,6 @@ async fn fails_no_model_when_the_pinned_model_is_gone_after_reopen_in_request_an
   busy.reached().await;
   opened.harness.close(context()).await.unwrap();
 
-  // Reopened without the faux provider: the request's pinned model is unknown.
   let empty = setup.with_models(create_models());
   let no_model = |settled: &crate::harness::types::SettledSubmissionRecord| {
     (
@@ -725,9 +713,6 @@ async fn runs_a_print_style_turn_and_reads_the_durable_answer_after_reopen() {
   opened.harness.close(context()).await.unwrap();
 }
 
-/// Not in the TS suite: a blocking threshold compaction's `prepare`
-/// checkpoint has the TS shape `{ phase, attempt, compacted, threshold:
-/// true }`, and one stored before the marker existed still decodes.
 #[test]
 fn encodes_the_threshold_marker_like_ts_and_decodes_checkpoints_without_it() {
   use eukhe_chord::json::{from_json, to_json};
@@ -764,10 +749,6 @@ fn encodes_the_threshold_marker_like_ts_and_decodes_checkpoints_without_it() {
   );
 }
 
-/// LAWS.bend H4.4: a provider that answers "deferred" forever is
-/// polled until its job's deadline. The reopened run's job is at its
-/// deadline when its next poll is still deferred: the run cancels the job,
-/// then fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn fails_a_response_still_deferred_after_its_last_poll() {
   let directory = temp();
@@ -859,9 +840,6 @@ async fn fails_a_response_still_deferred_after_its_last_poll() {
   opened.harness.close(context()).await.unwrap();
 }
 
-/// LAWS.bend H4.2: the rounds a run made survive a restart (each
-/// generation's input carries them), so the reopened run makes only the
-/// rounds its cap leaves.
 #[tokio::test(flavor = "multi_thread")]
 async fn keeps_the_rounds_a_run_made_across_reopen() {
   let directory = temp();

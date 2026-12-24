@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW gateway_report_waits
-#
-# PROOF: by the answer: nothing, a text and a failure compute; a stop
-# contradicts ns.
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/gateway_report.bend as Gr

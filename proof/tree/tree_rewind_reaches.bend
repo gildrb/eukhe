@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_rewind_reaches
-
 import Base
 import ../../laws/tree.bend as Tree
 import ./base/tree/sorted.bend as LATreeSorted

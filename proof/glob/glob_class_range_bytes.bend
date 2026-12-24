@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW glob_class_range_bytes
-#
-# PROOF: per char range: one char gives its bytes (singles is sp_ones
-# before the rest); else the code splits lo's bytes into all but the last
-# and the last (split_last is take and sp_last) and joins the last to hi's
-# first byte, hi's other bytes after (UTF-8 forms are never empty).
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems
@@ -40,7 +33,6 @@ def rb.drop0(t: List<&2, U32>) -> {List.drop(&2, U32, t, 0n) == t : List<&2, U32
     case x <> u:
       {==}
 
-# a UTF-8 form is a first byte and the others
 def rb.Ex(bs: List<&2, U32>) -> Type:
   &h: U32 -> &t: List<&2, U32> -> {bs == h <> t : List<&2, U32>}
 
@@ -68,7 +60,6 @@ def rb.exb(+x: U32, a: Bool) -> rb.Ex(GItems.utf8.b(x, Nil{}, a)):
 def rb.ex(+x: U32) -> rb.Ex(GItems.utf8(x, Nil{})):
   rb.exb(x, U32.is_lt(x, 128))
 
-# two different chars, of the bytes b <> r and h0 <> ht
 def rb.mid(+b: U32, +r: List<&2, U32>, +h0: U32, +ht: List<&2, U32>, +rest: List<&2, GItems.BR>) -> {GItems.rg.mid(GItems.split_last(r, b), h0 <> ht, rest) == List.append(&2, GItems.BR, Glob.sp_rg(False{}, b <> r, h0 <> ht), rest) : List<&2, GItems.BR>}:
   +tk = List.take(&2, U32, b <> r, List.length(&2, U32, r))
   +br = {GItems.BR{Glob.sp_last(r, b), h0} : GItems.BR}

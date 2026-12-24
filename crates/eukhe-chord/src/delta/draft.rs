@@ -7,26 +7,6 @@ use super::tracker::overlay::{ContextState, Item, NodeId, Supplied};
 use super::tracker::{ContextCell, TrackerError};
 use crate::json::JsonValue;
 
-/// A mutable, change-scoped view of one object or array of a draft. Cloning
-/// is cheap; two handles are equal when they are the same proxy (same change,
-/// same container).
-///
-/// Every method fails with [`TrackerError::SettledOverlay`] once the change is
-/// prepared, aborted, or made stale. Writes through a handle whose element was
-/// removed from the draft are accepted and ignored.
-///
-/// ```
-/// use eukhe_chord::delta::{track, DraftItem};
-/// use eukhe_chord::json::JsonValue;
-/// let tracker = track(JsonValue::parse(r#"{"rows":[{"v":1},{"v":2}]}"#).unwrap()).unwrap();
-/// let change = tracker.begin_change();
-/// let rows = change.state().unwrap().child("rows").unwrap();
-/// let held = rows.child(1).unwrap();
-/// rows.unshift([JsonValue::parse(r#"{"v":0}"#).unwrap()]).unwrap();
-/// held.set("v", 9).unwrap(); // follows the element to index 2
-/// assert_eq!(rows.value().unwrap().to_string(), r#"[{"v":0},{"v":1},{"v":9}]"#);
-/// assert!(matches!(rows.get(0).unwrap(), Some(DraftItem::Draft(_))));
-/// ```
 #[derive(Clone)]
 pub struct Draft {
   context: Arc<ContextCell>,
@@ -34,17 +14,13 @@ pub struct Draft {
   is_array: bool,
 }
 
-/// A value read from a draft: primitives by value, containers as handles.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DraftItem {
-  /// `null`, a boolean, number, or string.
   Value(JsonValue),
-  /// An object or array of the draft.
   Draft(Draft),
 }
 
 impl DraftItem {
-  /// The handle, for containers.
   #[must_use]
   pub fn as_draft(&self) -> Option<&Draft> {
     match self {
@@ -53,7 +29,6 @@ impl DraftItem {
     }
   }
 
-  /// The handle, for containers.
   #[must_use]
   pub fn into_draft(self) -> Option<Draft> {
     match self {
@@ -62,7 +37,6 @@ impl DraftItem {
     }
   }
 
-  /// The primitive value.
   #[must_use]
   pub fn as_value(&self) -> Option<&JsonValue> {
     match self {
@@ -71,11 +45,7 @@ impl DraftItem {
     }
   }
 
-  /// The current JSON content.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn to_value(&self) -> Result<JsonValue, TrackerError> {
     match self {
       Self::Value(value) => Ok(value.clone()),
@@ -84,13 +54,9 @@ impl DraftItem {
   }
 }
 
-/// A value placed into a draft. External values are copied (alias-free);
-/// draft handles place a copy of their current content.
 #[derive(Clone, Debug)]
 pub enum Placement {
-  /// An external value.
   Value(JsonValue),
-  /// A draft handle (of this or another change).
   Draft(Draft),
 }
 
@@ -169,8 +135,6 @@ impl Draft {
     Arc::ptr_eq(&self.context, &other.context)
   }
 
-  /// Resolve one placement. Foreign drafts are copied only after the
-  /// destination handle's checks have passed.
   fn supplied_one(
     &self,
     placement: Placement,
@@ -190,7 +154,6 @@ impl Draft {
     }
   }
 
-  // Caller-provided conversions must finish before the first foreign draft is copied.
   fn supplied_items(&self, placements: Vec<Placement>) -> Result<Vec<Supplied>, TrackerError> {
     let mut precheck = Some(|state: &mut ContextState| state.mutator_node(self.node));
     placements
@@ -199,19 +162,12 @@ impl Draft {
       .collect()
   }
 
-  /// Whether this is an array (`Array.isArray(proxy)`; works after settle).
   #[must_use]
   pub fn is_array(&self) -> bool {
     self.is_array
   }
 
-  /// `proxy[key]`: a primitive, a child handle, or `None` when absent. On
-  /// arrays, `"length"` reads the length; inherited members (functions)
-  /// read as `None`.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn get(&self, key: impl Into<Seg>) -> Result<Option<DraftItem>, TrackerError> {
     let key = key.into();
     let mut state = self.context.lock();
@@ -219,11 +175,7 @@ impl Draft {
     Ok(item.map(|item| self.wrap(&state, item)))
   }
 
-  /// The child object or array handle at `key`.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn child(&self, key: impl Into<Seg>) -> Result<Draft, TrackerError> {
     let key = key.into();
     match self.get(key.clone())? {
@@ -232,24 +184,14 @@ impl Draft {
     }
   }
 
-  /// The current content (what `JSON.stringify(proxy)` serializes). Clean
-  /// subtrees are shared with the base revision.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn value(&self) -> Result<JsonValue, TrackerError> {
     let mut state = self.context.lock();
     state.assert_node(self.node)?;
     Ok(state.clone_node(self.node))
   }
 
-  /// `proxy[key] = value`. Arrays accept indices up to the length and
-  /// `"length"` (coerced like JS `Number(value)`).
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn set(&self, key: impl Into<Seg>, value: impl Into<Placement>) -> Result<(), TrackerError> {
     let key = key.into();
     let supplied = self.supplied_one(
@@ -259,40 +201,23 @@ impl Draft {
     self.context.lock().set_property(self.node, &key, supplied)
   }
 
-  /// `delete proxy[key]` (objects; arrays reject holes).
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn delete(&self, key: impl Into<Seg>) -> Result<(), TrackerError> {
     self.context.lock().delete_property(self.node, &key.into())
   }
 
-  /// `key in proxy`: own keys of objects; arrays also report `length` and
-  /// their prototype members.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn has(&self, key: impl Into<Seg>) -> Result<bool, TrackerError> {
     self.context.lock().has_property(self.node, &key.into())
   }
 
-  /// `Object.keys(proxy)`: array indices, or object keys in JS order.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn keys(&self) -> Result<Vec<String>, TrackerError> {
     let keys = self.context.lock().keys(self.node)?;
     Ok(keys.iter().map(ToString::to_string).collect())
   }
 
-  /// Array length, or number of object keys.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn len(&self) -> Result<usize, TrackerError> {
     let mut state = self.context.lock();
     state.assert_node(self.node)?;
@@ -302,20 +227,12 @@ impl Draft {
     Ok(state.own_keys(self.node).len())
   }
 
-  /// Whether [`Draft::len`] is zero.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn is_empty(&self) -> Result<bool, TrackerError> {
     Ok(self.len()? == 0)
   }
 
-  /// `proxy.length = length`: shrink, or grow with `null`s.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   #[allow(clippy::cast_precision_loss)] // JS converts the length to a double too
   pub fn set_len(&self, length: usize) -> Result<(), TrackerError> {
     let number = JsonValue::try_from(length as f64).unwrap_or_default();
@@ -325,12 +242,7 @@ impl Draft {
       .set_property(self.node, &Seg::from("length"), Supplied::Value(number))
   }
 
-  /// `push(...items)`; returns the new length. Nothing is inserted when a
-  /// placement fails.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn push<I>(&self, items: I) -> Result<usize, TrackerError>
   where
     I: IntoIterator,
@@ -340,33 +252,21 @@ impl Draft {
     self.context.lock().push(self.node, supplied)
   }
 
-  /// `pop()`.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn pop(&self) -> Result<Option<DraftItem>, TrackerError> {
     let mut state = self.context.lock();
     let item = state.pop(self.node)?;
     Ok(item.map(|item| self.wrap(&state, item)))
   }
 
-  /// `shift()`.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn shift(&self) -> Result<Option<DraftItem>, TrackerError> {
     let mut state = self.context.lock();
     let item = state.shift(self.node)?;
     Ok(item.map(|item| self.wrap(&state, item)))
   }
 
-  /// `unshift(...items)`; returns the new length.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn unshift<I>(&self, items: I) -> Result<usize, TrackerError>
   where
     I: IntoIterator,
@@ -376,14 +276,7 @@ impl Draft {
     self.context.lock().unshift(self.node, supplied)
   }
 
-  /// `splice(start, deleteCount, ...items)` with JS index semantics
-  /// (negative `start` counts from the end; `i64::MAX` removes to the end;
-  /// `splice(0, 0, [])` is the zero-argument form). Returns the removed
-  /// entries.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn splice<I>(
     &self,
     start: i64,
@@ -405,22 +298,13 @@ impl Draft {
     )
   }
 
-  /// `reverse()`; returns this handle.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn reverse(&self) -> Result<Draft, TrackerError> {
     self.context.lock().reverse(self.node)?;
     Ok(self.clone())
   }
 
-  /// `sort()` with the JS default order: `String(value)` compared by UTF-16
-  /// code units. Stable.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn sort(&self) -> Result<Draft, TrackerError> {
     let mut state = self.context.lock();
     let (mut plan, strings) =
@@ -434,12 +318,7 @@ impl Draft {
     Ok(self.clone())
   }
 
-  /// `sort(comparator)`. Stable. The comparator runs without the draft
-  /// locked, so it may read (or, out of contract, write) the draft.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn sort_by<F>(&self, mut compare: F) -> Result<Draft, TrackerError>
   where
     F: FnMut(&DraftItem, &DraftItem) -> Ordering,
@@ -455,12 +334,7 @@ impl Draft {
     Ok(self.clone())
   }
 
-  /// `fill(value, start, end)` with JS index semantics (pass `0, i64::MAX`
-  /// for the whole array). Each filled entry is an independent copy.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn fill(
     &self,
     value: impl Into<Placement>,
@@ -475,11 +349,7 @@ impl Draft {
     Ok(self.clone())
   }
 
-  /// `copyWithin(target, start, end)` by value, with JS index semantics.
-  ///
   /// # Errors
-  ///
-  /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn copy_within(&self, target: i64, start: i64, end: i64) -> Result<Draft, TrackerError> {
     self
       .context
@@ -488,7 +358,6 @@ impl Draft {
     Ok(self.clone())
   }
 
-  /// The node's base container (for retention tests).
   #[cfg(test)]
   pub(crate) fn base_for_test(&self) -> Option<JsonValue> {
     let state = self.context.lock();
@@ -496,9 +365,6 @@ impl Draft {
   }
 }
 
-/// Stable merge sort that never panics on inconsistent comparators. Small
-/// runs use insertion sort comparing `(later, earlier)` like V8's binary
-/// insertion.
 fn merge_sort<T: Copy, F: FnMut(T, T) -> Ordering>(items: &mut [T], compare: &mut F) {
   let mut scratch = Vec::new();
   sort_runs(items, compare, &mut scratch);
@@ -523,7 +389,6 @@ fn sort_runs<T: Copy, F: FnMut(T, T) -> Ordering>(
   let middle = length / 2;
   sort_runs(&mut items[..middle], compare, scratch);
   sort_runs(&mut items[middle..], compare, scratch);
-  // The unread right run cannot be overwritten while the left run has items.
   scratch.clear();
   scratch.extend_from_slice(&items[..middle]);
   let (mut left, mut right) = (0, middle);

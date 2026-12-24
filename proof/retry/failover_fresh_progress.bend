@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW failover_fresh_progress
-# Within the budget the walk takes the fresh pick or the return pick; with
-# a provider x of the chain not tried, not every provider was tried
-# (LW.fw.all_has), so it takes the fresh pick over the chain order after
-# the provider that just failed (LRetry.rp.fresh_order). That order holds
-# x (x is not the provider that just failed, which was tried:
-# LW.fw.last_seen, LW.fw.order_mem), so the pick is a switch
-# (LW.fw.fresh_some), to a provider not tried, at once
-# (LRetry.rp.fresh_inv).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
@@ -18,7 +8,6 @@ import ../base/nat.bend as LNat
 import ../base/retry.bend as LRetry
 import ./base/walk.bend as LW
 
-# a fresh pick that is a switch is a switch to a provider not tried, at once
 def fp.fs(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +hf: {LLogicBool.rp.fresh_ok(m, last, ts) == True{} : Bool}, hs: {Retry.rs.is_switch(m) == True{} : Bool}) -> {Retry.rs.fresh_switch(m, ts) == True{} : Bool}:
   match m:
     case None{}:
@@ -32,7 +21,6 @@ def fp.fs(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +hf: {LLog
           %LW.fw.tried(to, ts) : {Bool.and(Bool.not(_), Nat.is_eq(d, 0n)) == True{} : Bool}
           LBool.rp.and_tt(Bool.not(R.seen(to, ts)), Nat.is_eq(d, 0n), ns, d0)
 
-# not every provider of the chain was tried
 def fp.not_all(c: Bool, +len: Nat, +x: Nat, +ts: List<&2, R.Tried>, ec: {R.all_seen(len, ts) == c : Bool}, chain: {Nat.is_lt(x, len) == True{} : Bool}, fx: {R.seen(x, ts) == False{} : Bool}) -> {c == False{} : Bool}:
   match c:
     case True{}:

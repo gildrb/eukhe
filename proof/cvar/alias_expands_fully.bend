@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW alias_expands_fully
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_poll
-#
-# PROOF: the request tag, settings, clock and elapsed ms read back; the
-# cut poll decodes to Bad (bp.cut: the tags spelled before the cut read
-# back, then a number that does not read), so the verdict answers the poll
-# error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

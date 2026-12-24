@@ -14,14 +14,10 @@ use diagram::{
   FactoryUsage,
 };
 
-/// The refresh cadence's watch bound (ms): the kernel's own collect poll
-/// slice (`POLL_TIMEOUT_MS`), so a change repaints at the run's pace.
 pub const FACTORY_WATCH_TICK_MS: u64 = 2_000;
 
-/// How many trailing milestone labels a panel shows.
 pub const MILESTONE_TAIL: usize = 3;
 
-/// One run's fused snapshot (the kernel `factory.graph` shape).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryRunSnapshot {
   pub run_id: String,
@@ -39,8 +35,6 @@ pub struct FactoryRunSnapshot {
 }
 
 impl FactoryRunSnapshot {
-  /// The panel header's display name: the run's name, else the spec id,
-  /// else the run id's head.
   #[must_use]
   pub fn display_name(&self) -> String {
     self
@@ -50,14 +44,6 @@ impl FactoryRunSnapshot {
       .unwrap_or_else(|| self.spec_id.clone())
   }
 
-  /// The hysteresis signature: the run's notice-worthy shape (the run
-  /// state, every node's entry/instance statuses, and the fired-edge
-  /// set). Two snapshots with the same signature paint the same panel.
-  /// The clock never trips the signature: `elapsed_ms` advances on every
-  /// poll, so including it would light the changed marker on every
-  /// refresh and the marker would never decay (the elapsed display
-  /// repaints on the refresh cadence; only a run-shape change is
-  /// notice-worthy).
   #[must_use]
   pub fn signature(&self) -> String {
     let mut parts = vec![self.state.clone().unwrap_or_default()];
@@ -72,8 +58,6 @@ impl FactoryRunSnapshot {
     parts.join("|")
   }
 
-  /// The states with an in-flight entry or live instances (the
-  /// diagram's bright rows).
   #[must_use]
   pub fn active_state_ids(&self) -> Vec<String> {
     self
@@ -89,20 +73,11 @@ impl FactoryRunSnapshot {
       .collect()
   }
 
-  /// Whether the run still holds running children (admitted residents,
-  /// or any in-flight instance a terminal state can carry -- a `done`
-  /// run whose residents still run stays actionable).
   #[must_use]
   pub fn children_in_flight(&self) -> bool {
     self.usage.as_ref().is_some_and(|usage| usage.running > 0)
   }
 
-  /// Whether the run is LIVE in the dock/page sense: a live state
-  /// (running/stopping/paused), or children still in flight -- the
-  /// kernel's own unscoped-list liveness rule (`state in live_states
-  /// or running > 0`): a `done`/`failed` run whose resident children
-  /// still run keeps its panel, its dock count, and its stop control
-  /// while any child runs, and a fully terminal run offers nothing.
   #[must_use]
   pub fn is_live(&self) -> bool {
     matches!(
@@ -122,9 +97,6 @@ impl FactoryRunSnapshot {
   }
 }
 
-/// One run-level action the page offers on a live run (the heartbeats
-/// picker's action-row grammar): the stop that tears the run and its
-/// children down, and the pause complement's resume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryAction {
   Stop,
@@ -132,7 +104,6 @@ pub enum FactoryAction {
 }
 
 impl FactoryAction {
-  /// The action row's label.
   #[must_use]
   pub fn label(self) -> &'static str {
     match self {
@@ -142,21 +113,6 @@ impl FactoryAction {
   }
 }
 
-/// Parse the daemon `factory_activity` graph reply: `{"runs": [...]}` in
-/// the kernel's compact snapshot shape. Malformed rows drop (a truncated
-/// panel never renders), and an unknown shape answers an empty view.
-///
-/// The reply carries the registry's start order, oldest run first (the
-/// kernel's documented polling order -- `FactoryExecutor.graph` in
-/// `rlm/factory.py`); the view reads NEWEST-FIRST, like a live activity
-/// feed, so this seam reverses the list exactly once and every view path
-/// (the mount and the refresh fold) receives the same reading order. The
-/// wire contract stays stable: the kernel reply and the agent
-/// conversation API keep their oldest-first order -- the reading order is
-/// presentation. Reversal, never an `elapsedMs` sort: the elapsed clock
-/// grows live, truncates to whole milliseconds, and each row snapshots
-/// at its own tick, so two close-start runs could flip between
-/// refreshes; the reply's start order is total and stable.
 #[must_use]
 pub fn parse_factory_runs(data: &Value) -> Vec<FactoryRunSnapshot> {
   let Some(runs) = data.get("runs").and_then(Value::as_array) else {
@@ -167,19 +123,11 @@ pub fn parse_factory_runs(data: &Value) -> Vec<FactoryRunSnapshot> {
   parsed
 }
 
-/// Whether a reply is the graph list shape at all: a reply without the
-/// `runs` LIST (absent, or present but not an array) is a malformed
-/// lane, not zero runs -- the session UI reports it on the open page's
-/// error line instead of painting a fake empty state (the emptiness the
-/// view shows is real).
 #[must_use]
 pub fn factory_reply_lists_runs(data: &Value) -> bool {
   data.get("runs").is_some_and(Value::is_array)
 }
 
-/// The malformed-lane error line (one message for the mount and the
-/// fold): a reply without the runs list is a malformed lane, never
-/// zero runs.
 pub const MALFORMED_REPLY_ERROR: &str = "malformed factory reply (no runs list)";
 
 fn opt_string(value: Option<&Value>) -> Option<&str> {
@@ -188,38 +136,14 @@ fn opt_string(value: Option<&Value>) -> Option<&str> {
     .filter(|text| !text.is_empty())
 }
 
-/// One daemon-provided DISPLAY string, scrubbed: control bytes never
-/// reach a styled span (`scrub_controls`, the bash activity lane's
-/// rule -- a run name or milestone carrying an OSC sequence can never
-/// drive the terminal, e.g. overwrite the operator's clipboard via
-/// OSC 52). The scrub lands at this parse seam, so every paint path
-/// (the panel header, the diagram rows, the milestone tail, the
-/// Mermaid copy) sees terminal-safe text; the run id stays raw -- it
-/// never reaches a span and must round-trip the kernel's registry as
-/// the stop/resume/watch identity.
 fn scrubbed_string(value: Option<&Value>) -> Option<String> {
   opt_string(value).map(crate::menu_panel::scrub_controls)
 }
 
-/// One field read that tolerates both spellings: the kernel's
-/// conversation shape (`snake_case`) and the activity lane's wire shape
-/// (`camelCase` -- `_wire_payload` re-keys the reply before it travels).
-/// The two spellings never coexist in one reply; either resolves.
 fn get_either<'a>(value: &'a Value, snake: &str, camel: &str) -> Option<&'a Value> {
   value.get(snake).or_else(|| value.get(camel))
 }
 
-/// Parse one run row: the kernel's compact snapshot shape
-/// (`_graph_snapshot` in `rlm/factory.py`) with `run_id`/`spec_id`
-/// carrying the identity, `elapsed_ms`/`budget.limit_ms` the clock and
-/// budget, `usage` the counters, and `machine`/`nodes`/`last_fired`/
-/// `events` the fused structure and live overlay. Every key read
-/// tolerates both spellings: the activity wire carries the `camelCase`
-/// form (`_wire_payload` converts the reply before it travels) and the
-/// kernel's conversation shape stays `snake_case`. Every DISPLAY string
-/// scrubs its control bytes ([`scrubbed_string`]) -- daemon-provided
-/// text never drives the terminal -- and the run id stays raw (the
-/// stop/resume/watch identity must round-trip the kernel's registry).
 fn parse_run(run: &Value) -> Option<FactoryRunSnapshot> {
   let run_id = opt_string(get_either(run, "run_id", "runId")).unwrap_or_default();
   let spec_id = scrubbed_string(get_either(run, "spec_id", "specId")).unwrap_or_default();
@@ -279,50 +203,26 @@ fn parse_run(run: &Value) -> Option<FactoryRunSnapshot> {
   })
 }
 
-/// One key press while the `/factory` view is open, resolved by the view's
-/// own key loop (the session UI executes the returned action).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FactoryViewAction {
   None,
-  /// Stop the selected run.
-  Stop {
-    run_id: String,
-  },
-  /// Resume the selected (paused) run.
-  Resume {
-    run_id: String,
-  },
+  Stop { run_id: String },
+  Resume { run_id: String },
   Close,
 }
 
-/// The page's mode: the run feed, or the selected run's open action rows
-/// (the heartbeats picker's list/detail drill-in shape, one level -- the
-/// feed stays mounted behind the action rows; there is no separate detail
-/// page to paint).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
-  /// The run feed: the arrows walk the run selection.
   Feed,
-  /// The open run's action rows: the arrows walk the offered actions.
-  /// The tracked action rides by IDENTITY, not index -- a fold may
-  /// change the run's state (and with it the offered set) while the
-  /// rows are open, and a tracked index would silently rename the
-  /// selection to a different action (the feed's same-run lesson, one
-  /// level up).
   Actions {
     run_id: String,
     action: FactoryAction,
   },
 }
 
-/// The `/factory` view's state: the parsed run panels, the selection, the
-/// open action rows, and the hysteresis bookkeeping.
 #[derive(Debug)]
 pub struct FactoryView {
   runs: Vec<FactoryRunSnapshot>,
-  /// Per-run recent-change markers: set by [`Self::apply_runs`] when the
-  /// signature changed, decayed on the next cycle (no per-transition
-  /// repaint spam -- one marker per notice-worthy change).
   recent_change: Vec<bool>,
   selected: usize,
   mode: Mode,
@@ -331,10 +231,6 @@ pub struct FactoryView {
 }
 
 impl FactoryView {
-  /// Build the view from the first snapshot batch. The batch arrives
-  /// newest-first ([`parse_factory_runs`]'s reading order), so the
-  /// default selection -- index 0 -- is the newest run: the page opens on
-  /// the feed's live head.
   #[must_use]
   pub fn new(runs: Vec<FactoryRunSnapshot>, viewport_rows: usize) -> Self {
     let recent_change = vec![false; runs.len()];
@@ -348,26 +244,11 @@ impl FactoryView {
     }
   }
 
-  /// The actions the page offers on one run (the heartbeats picker's
-  /// `availableActions` grammar): the pause complement first -- resume
-  /// on a paused run -- then stop, exactly while the run is live (a
-  /// `done` run with residents still in flight keeps its stop; a
-  /// fully terminal run offers nothing). The offered set is derived
-  /// from the run's CURRENT snapshot everywhere -- the render, the
-  /// arrow walk, the Enter confirmation -- so a fold's state change
-  /// can never leave a stale action offered.
   #[must_use]
   pub fn available_actions(run: &FactoryRunSnapshot) -> Vec<FactoryAction> {
     run.actions().to_vec()
   }
 
-  /// Mount the view from the poll cache (the open path's builder): the
-  /// parsed panels, and -- when the cached reply is a malformed lane (no
-  /// runs list) -- the malformed-reply error set at once. A malformed
-  /// cache can never mount as a silent fake empty state: the fold's
-  /// malformed-reply contract holds at mount too, so the page's first
-  /// frame already says why the list is empty instead of waiting a
-  /// poll cycle for the fold to say it.
   #[must_use]
   pub fn from_reply(data: &Value, viewport_rows: usize) -> Self {
     let mut view = Self::new(parse_factory_runs(data), viewport_rows);
@@ -377,11 +258,6 @@ impl FactoryView {
     view
   }
 
-  /// Apply one refreshed snapshot batch: keep the selection on the same
-  /// run, and light the changed marker exactly on the runs whose
-  /// signature changed this cycle (the marker decays when the run goes
-  /// quiet -- the repaint hysteresis, no per-transition spam). Returns
-  /// whether any run changed.
   pub fn apply_runs(&mut self, runs: Vec<FactoryRunSnapshot>) -> bool {
     let mut changed = false;
     let mut recent_change = Vec::with_capacity(runs.len());
@@ -401,8 +277,6 @@ impl FactoryView {
     self.runs = runs;
     self.recent_change = recent_change;
     if let Mode::Actions { action, .. } = &mut self.mode {
-      // The arrows never move the feed while actions are open,
-      // so the identity lookup above also resolves the action target.
       let offered = selected.map_or(&[][..], |index| self.runs[index].actions());
       if let Some(first) = offered.first() {
         if !offered.contains(action) {
@@ -415,28 +289,15 @@ impl FactoryView {
     changed
   }
 
-  /// The selected run's snapshot, when any run is live.
   #[must_use]
   pub fn selected_run(&self) -> Option<&FactoryRunSnapshot> {
     self.runs.get(self.selected)
   }
 
-  /// Record one fetch/error line from the session UI's refresh. The
-  /// message is daemon-provided text painted on the chrome line, so it
-  /// scrubs -- an OSC sequence in a reply's error reason can never
-  /// drive the terminal.
   pub fn set_error(&mut self, error: Option<String>) {
     self.error = error.map(|text| crate::menu_panel::scrub_controls(&text));
   }
 
-  /// One key press on the activity pages' picker keyset (arrows +
-  /// Enter + Esc -- the heartbeats/bash pages' family): the arrows
-  /// move the selection (the feed's run, or the open action rows'
-  /// action), Enter opens the selected run's action rows or runs the
-  /// selected action, and Esc/ctrl+c back out of the open action rows
-  /// or close the page. Every binding reads the keybinding manager
-  /// (`tui.select.up`/`down`/`confirm`/`cancel`), so a user's remap
-  /// reaches this page exactly like its siblings.
   #[must_use]
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> FactoryViewAction {
     if key == "ctrl+c" || kb.matches(key, "tui.select.cancel") {
@@ -456,9 +317,6 @@ impl FactoryView {
     FactoryViewAction::None
   }
 
-  /// One arrow step: the feed walks the run selection (newest-first --
-  /// down the feed reads OLDER), the open action rows walk their
-  /// offered set. The fold closes the rows if their run leaves.
   fn move_selection(&mut self, delta: isize) {
     let step = |current: usize, len: usize| {
       current
@@ -483,8 +341,6 @@ impl FactoryView {
       .map_or(&[], FactoryRunSnapshot::actions)
   }
 
-  /// Open on the selected row's first offer. Confirmation, like the
-  /// arrows and the paint, resolves the target by its wire identity.
   fn open_actions(run: &FactoryRunSnapshot) -> Option<Mode> {
     let action = *run.actions().first()?;
     Some(Mode::Actions {
@@ -493,13 +349,6 @@ impl FactoryView {
     })
   }
 
-  /// Enter: the feed opens the selected run's action rows (when the
-  /// run offers any -- a terminal run answers nothing), the open rows
-  /// run the selected action and return to the feed. The
-  /// confirmation re-resolves the run and its offered set against
-  /// the CURRENT batch -- a fold may have changed the run's state, or
-  /// dropped the run, while the rows were open -- so the action lands
-  /// on the folded truth, never a stale target.
   fn confirm_selection(&mut self) -> FactoryViewAction {
     match std::mem::replace(&mut self.mode, Mode::Feed) {
       Mode::Feed => {
@@ -522,12 +371,8 @@ impl FactoryView {
     }
   }
 
-  /// Render the view: one panel per live run (the machine diagram with
-  /// live highlighting), the empty state when nothing runs, and the
-  /// trailing key hint.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-    // The panel window only needs the starting row of each panel.
     let mut panels: Vec<Line> = Vec::new();
     let mut panel_starts = Vec::with_capacity(self.runs.len());
     if self.runs.is_empty() {
@@ -555,8 +400,6 @@ impl FactoryView {
     let (focus, labels) = match &self.mode {
       Mode::Feed => (self.selected, ("move", "actions", "close")),
       Mode::Actions { run_id, action } => {
-        // The fold closes a departed run. Resolve by identity
-        // once for both the panel window and the action rows.
         let index = self
           .runs
           .iter()
@@ -585,8 +428,6 @@ impl FactoryView {
       panels.drain(..focus_start);
     }
     panels.truncate(panel_budget);
-    // A degenerate budget (a sub-chrome viewport on a short terminal)
-    // tail-clips: the hint is the chrome's last row and always survives.
     let skip = chrome.len().saturating_sub(budget);
     panels
       .into_iter()
@@ -595,7 +436,6 @@ impl FactoryView {
       .collect()
   }
 
-  /// Both modes use the same remappable keys; only the verbs change.
   fn hint(kb: &KeybindingsManager, (arrows, enter, esc): (&str, &str, &str)) -> String {
     format!(
       "{}/{} {arrows} - {} {enter} - {} {esc}",
@@ -606,11 +446,6 @@ impl FactoryView {
     )
   }
 
-  /// The open action rows (the heartbeats picker's drill-in, one
-  /// level): a blank, a header naming the run, one row per offered
-  /// action with the tracked one marked. The block rides the
-  /// trailing chrome -- the panel window's budget keeps it and the
-  /// hint painted together.
   fn action_block(theme: &Theme, run: &FactoryRunSnapshot, action: FactoryAction) -> Vec<Line> {
     let mut rows = vec![vec![Span::raw("")]];
     let mut header: Line = vec![Span::raw("  ")];
@@ -632,9 +467,6 @@ impl FactoryView {
     rows
   }
 
-  /// One run panel: the header (name, state, changed marker), the stats
-  /// line (budget consumed, parallel, instances), the machine diagram,
-  /// and the milestone tail.
   fn render_panel(
     &self,
     theme: &Theme,
@@ -645,7 +477,6 @@ impl FactoryView {
   ) {
     let selected = index == self.selected;
     let changed = self.recent_change[index];
-    // The header: the selection marker, the run's name, its state.
     let mut header: Line = vec![Span::raw(if selected { "> " } else { "  " })];
     header.push(theme.fg_span(ThemeColor::ToolTitle, "factory: "));
     header.push(theme.fg_span(ThemeColor::Text, run.display_name()));
@@ -655,7 +486,6 @@ impl FactoryView {
     if changed {
       header.push(theme.fg_span(ThemeColor::Accent, "  * changed"));
     }
-    // The stats tail: elapsed, budget, parallel, instances.
     let stats = vec![
       Span::raw("  "),
       theme.fg_span(ThemeColor::Muted, Self::stats_line(run)),
@@ -703,10 +533,6 @@ impl FactoryView {
     parts.join(crate::glyphs::SEP)
   }
 
-  /// The machine diagram: every state in the machine's declared order as
-  /// a status-glyphed row, its outgoing transitions as connector rows
-  /// (joins once, back edges marked, the last-fired edges marked and
-  /// colored).
   fn render_diagram(theme: &Theme, run: &FactoryRunSnapshot, rows: &mut Vec<Line>) {
     let order: Vec<&str> = run.states.iter().map(|state| state.id.as_str()).collect();
     let position = |id: &str| order.iter().position(|candidate| *candidate == id);
@@ -769,7 +595,6 @@ impl FactoryView {
   }
 }
 
-/// A compact duration: seconds under a minute, minutes under an hour.
 fn format_duration(ms: u64) -> String {
   let seconds = ms / 1_000;
   if seconds < 60 {

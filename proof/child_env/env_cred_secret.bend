@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW env_cred_secret
-#
-# PROOF: the upper case of n is a, p, c (LN.pcn.up_of), which holds p (LN.pcn.contains_mid); p is a pattern of the model's list (the same list as env_secrets), so the pattern test holds (LN.pcn.matched_hit).
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv

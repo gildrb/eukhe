@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_message_text
-#
-# PROOF: by cases on the cause: each message computes to its text.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

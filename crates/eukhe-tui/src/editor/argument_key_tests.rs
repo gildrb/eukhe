@@ -2,8 +2,6 @@ use eukhe_types::slash_arguments::LiveValues;
 
 use super::{Editor, EditorEvent};
 
-/// Keys typed with a pause after each: the parked menu request
-/// materializes between keys, as at a real keyboard.
 fn type_slowly(e: &mut Editor, text: &str) {
   for (at, c) in text.char_indices() {
     e.handle_input(&text[at..at + c.len_utf8()]);

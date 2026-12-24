@@ -17,12 +17,8 @@ use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi
 use crate::types::ProviderEnv;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 
-/// Bedrock accepts a bearer token or the AWS SDK's default credential chain.
-/// The login flow can store a token/profile choice; resolve also detects
-/// ambient AWS credentials without copying them into pi's credential store.
 struct BedrockAuth;
 
-/// A login method of the select prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AuthMethod {
   BearerToken,
@@ -181,7 +177,6 @@ impl ApiKeyAuth for BedrockAuth {
         .and_then(|credential| credential.env.as_ref())
         .and_then(|env| env.get("AWS_PROFILE"))
         .cloned();
-      // TS `??`: an empty stored profile still wins over the env lookup.
       let (profile, source) = match &stored_profile {
         Some(profile) => (Some(profile.clone()), "stored credential"),
         None => (env("AWS_PROFILE").await?, "AWS_PROFILE"),
@@ -214,7 +209,6 @@ impl ApiKeyAuth for BedrockAuth {
   }
 }
 
-/// TS `amazonBedrockProvider()`.
 #[must_use]
 pub fn amazon_bedrock_provider() -> Provider {
   build_provider(CreateProviderOptions {

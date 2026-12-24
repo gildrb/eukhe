@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_gate_seen_digest_proceeds
-#
-# PROOF: the shipped membership finds the digest in its place (dcq.member_at).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

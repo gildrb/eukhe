@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW job_wait_refused_open
-# An open read whole is the wait after a turn, whose reply is a Nat
-# (JWB.jwb.take_ok), against the premise: so the open is the refused
-# state with its error form (jwr.go). The refused state answers every
-# input with its refusal before reading it (jwr.feed).
-
 import Base
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M
@@ -28,7 +22,6 @@ def jwr.go(d: Wr.Dec<Nat>, bad: {LawsBase.wire_opens_err(JobWait.jw_reply(FJw.op
     case Wr.Bad{}:
       {==}
 
-# the refused state answers x, then one refusal per input
 def jwr.feed(ins: List<&2, String>, +x: String) -> {JobWait.jw_feed_raw(ins, (FJw.Shut{}, x)) == x <> JobWait.jw_refusals(ins) : List<&2, String>}:
   match ins:
     case Nil{}:

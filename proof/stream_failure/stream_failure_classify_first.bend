@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_classify_first
-#
-# PROOF: the code's cause is the first rule of the table that holds (LA.sfd.classify: each code test is its rule, LA.sfd.r_*); the table split at x, with none holding before it, decides x's cause (LA.sfd.split).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

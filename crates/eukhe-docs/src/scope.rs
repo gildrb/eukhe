@@ -6,7 +6,6 @@ use std::{
 
 use crate::notice::Tally;
 
-/// Trims whitespace and one pair of surrounding double quotes.
 pub(crate) fn normalize_path_input(input: &str) -> &str {
   let trimmed = input.trim();
   if trimmed.len() > 1 && trimmed.starts_with('"') && trimmed.ends_with('"') {
@@ -16,8 +15,6 @@ pub(crate) fn normalize_path_input(input: &str) -> &str {
   }
 }
 
-/// Splits `input` on top-level `;`, leaving `;` inside `{...}` and after `\`
-/// in place.
 pub(crate) fn split_top_level_semicolons(input: &str) -> Vec<&str> {
   let mut parts = Vec::new();
   let mut brace_depth = 0_u32;
@@ -43,14 +40,11 @@ pub(crate) fn split_top_level_semicolons(input: &str) -> Vec<&str> {
   parts
 }
 
-/// Offset of the first segment with glob syntax in a slash-separated input.
 pub(crate) fn glob_start(input: &str) -> Option<usize> {
   let metachar = input.find(['*', '?', '[', '{'])?;
   Some(input[..metachar].rfind('/').map_or(0, |slash| slash + 1))
 }
 
-/// Resolve a search target. A missing component is a skipped input; other
-/// filesystem failures stop the search.
 pub(crate) fn search_target(
   root: &Path,
   input: &str,
@@ -70,15 +64,8 @@ pub(crate) fn search_target(
   }
 }
 
-/// The name prefix of every temporary file of a document write: `temp()`
-/// of `bend/doc_commit.bend` (laws `commit_sweep_removes_free_temp` and
-/// `commit_sweep_keeps_unprefixed` pin the swept names to
-/// `.eukhe-tmp-<digest>-`). Grep's and glob's
-/// walks test it on every entry, too often to ask the core each time.
 const TEMP_PREFIX: &str = ".eukhe-tmp-";
 
-/// The ignore and exclusion policy shared by grep and glob. The caller
-/// chooses hidden-file visibility, depth and traversal order.
 pub(crate) struct SearchWalk {
   pub(crate) builder: ignore::WalkBuilder,
   excluded: Arc<Mutex<Tally>>,
@@ -125,13 +112,10 @@ impl SearchWalk {
   }
 }
 
-/// `path` as a notice names it: relative to `root` when inside it.
 pub(crate) fn shown_path(root: &Path, path: &Path) -> String {
   workspace_relative(root, path).unwrap_or_else(|_| path.display().to_string())
 }
 
-/// `path` relative to `root` with `/` separators; a path outside `root` stays
-/// absolute.
 pub(crate) fn workspace_relative(root: &Path, path: &Path) -> io::Result<String> {
   let Ok(relative) = path.strip_prefix(root) else {
     return Ok(path.to_string_lossy().replace('\\', "/"));

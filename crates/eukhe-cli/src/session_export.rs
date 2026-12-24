@@ -5,7 +5,6 @@ use eukhe_core::resources::ThemePathOptions;
 
 use crate::args::Args;
 
-/// Why the export did not run; the main entry prints it as `Error: ...`.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SessionExportError {
   #[error("starting the export runtime: {0}")]
@@ -14,9 +13,6 @@ pub(crate) enum SessionExportError {
   Export(#[source] anyhow::Error),
 }
 
-/// Run the export and print the TS output: the written path on success
-/// (`Exported to: ...`), the error message on failure (the main entry's
-/// `Error: ...` prefix + exit 1). Theme warnings print before it.
 pub(crate) fn run(parsed: &Args, cwd: &Path, agent_dir: &Path) -> Result<i32, SessionExportError> {
   let Some(input) = parsed.export.as_deref() else {
     return Ok(crate::public_command::usage_failure_line(
@@ -72,10 +68,6 @@ mod tests {
     })
   }
 
-  /// A fixture session exports to the requested output in the `theme`
-  /// setting's colors, and the run prints the TS success line.
-  /// Regression: the CLI export used the default theme whatever the
-  /// setting said.
   #[test]
   fn exports_a_session_file_in_the_configured_theme() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -107,8 +99,6 @@ mod tests {
     );
   }
 
-  /// A missing input file surfaces the TS error (through the main
-  /// entry's `Error: ...` prefix).
   #[test]
   fn missing_file_errors() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -121,7 +111,6 @@ mod tests {
     );
   }
 
-  /// The session data an export file embeds, decoded.
   fn embedded_data(html: &str) -> serde_json::Value {
     use base64::Engine as _;
     let marker = "session-data\" type=\"application/json\">";
@@ -138,8 +127,6 @@ mod tests {
     .expect("valid json")
   }
 
-  /// A durable session storage at `dir` (cwd `cwd`) asked `prompt` once,
-  /// answered by the scripted faux provider with `answer`.
   fn durable_session(
     agent_dir: &std::path::Path,
     dir: &std::path::Path,
@@ -194,9 +181,6 @@ mod tests {
       });
   }
 
-  /// `session export <durable dir>` exports the stored conversation: the
-  /// embedded rows carry the question and the answer, under a header
-  /// naming the session and its cwd.
   #[test]
   fn exports_a_durable_session_dir() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -247,8 +231,6 @@ mod tests {
     );
   }
 
-  /// A directory that holds no durable storage is an error naming it, and
-  /// no export file is written.
   #[test]
   fn directory_without_storage_errors_without_output() {
     let dir = tempfile::TempDir::new().expect("temp dir");

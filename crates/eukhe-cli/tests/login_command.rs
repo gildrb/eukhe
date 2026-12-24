@@ -8,10 +8,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-/// How long one login may run before the test kills it.
 const LOGIN_DEADLINE: Duration = Duration::from_secs(60);
 
-/// The test's isolated home and agent dir.
 struct World {
   dir: tempfile::TempDir,
 }
@@ -28,7 +26,6 @@ impl World {
     self.dir.path().join("agent")
   }
 
-  /// `eukhe <args>` in a clean environment: stdin closed, output piped.
   fn eukhe(&self, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_eukhe"));
     command
@@ -46,7 +43,6 @@ impl World {
     command
   }
 
-  /// Run `eukhe <args>` with `stdin` piped in.
   fn run(&self, args: &[&str], stdin: &str) -> Output {
     let mut child = self
       .eukhe(args)
@@ -75,7 +71,6 @@ impl World {
       .unwrap_or_default()
   }
 
-  /// `eukhe login --json`: the listing and its exit code.
   fn listing(&self) -> (Value, i32) {
     let output = self.run(&["login", "--json"], "");
     (
@@ -92,8 +87,6 @@ impl World {
   }
 }
 
-/// Wait for `child`; one still running at [`LOGIN_DEADLINE`] is killed
-/// (its exit status then fails the test).
 fn finish(child: Child) -> Output {
   let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).expect("pid"));
   let (done_tx, done) = mpsc::channel::<()>();
@@ -112,7 +105,6 @@ fn text(bytes: &[u8]) -> String {
   String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// The one stdout line of a successful login.
 fn one_line(output: &Output) -> String {
   let stdout = text(&output.stdout);
   assert_eq!(
@@ -135,7 +127,6 @@ fn row<'a>(listing: &'a Value, provider: &str, method: &str) -> &'a Value {
     .unwrap_or_else(|| panic!("{provider} {method} is listed: {listing}"))
 }
 
-/// The listing's exit code: 0 when a provider is logged in, else 1.
 fn listing_code(listing: &Value) -> i32 {
   let any = listing["providers"]
     .as_array()
@@ -175,8 +166,6 @@ fn a_key_from_stdin_logs_in_and_logout_removes_it() {
   assert_eq!(world.accounts("openai"), [] as [serde_json::Value; 0]);
 }
 
-/// The same key again replaces its account; another key adds one (an
-/// API key's identity is its last 6 characters). An empty key fails.
 #[test]
 fn a_key_from_the_environment_follows_the_account_rules() {
   let world = World::new();
@@ -236,8 +225,6 @@ fn usage_errors_exit_2() {
   );
 }
 
-/// A fake HTTP endpoint: answers each request from `answer` (request line,
-/// body) and records the bodies.
 struct FakeServer {
   origin: String,
   bodies: Arc<Mutex<Vec<String>>>,
@@ -282,7 +269,6 @@ impl FakeServer {
   }
 }
 
-/// One HTTP request: its request line and its body (by `content-length`).
 fn read_request(stream: &TcpStream) -> Option<(String, String)> {
   let mut reader = BufReader::new(stream);
   let mut request_line = String::new();
@@ -311,7 +297,6 @@ fn read_request(stream: &TcpStream) -> Option<(String, String)> {
   ))
 }
 
-/// A login's stderr lines, read as they come.
 fn stderr_lines(child: &mut Child) -> mpsc::Receiver<String> {
   let stderr = child.stderr.take().expect("stderr");
   let (lines_tx, lines) = mpsc::channel();
@@ -326,7 +311,6 @@ fn stderr_lines(child: &mut Child) -> mpsc::Receiver<String> {
   lines
 }
 
-/// The first stderr line that starts with `prefix`.
 fn line_starting(lines: &mpsc::Receiver<String>, prefix: &str) -> String {
   let mut seen = Vec::new();
   loop {
@@ -345,8 +329,6 @@ fn query(url: &url::Url, name: &str) -> String {
   )
 }
 
-/// One browser login with no terminal: the URL on stderr, then the
-/// browser's callback, which the test plays; answers the login's output.
 fn browser_login(world: &World, tokens: &FakeServer, code: &str) -> Output {
   let mut child = world
     .eukhe(&["login", "anthropic", "--no-browser"])
@@ -375,9 +357,6 @@ fn browser_login(world: &World, tokens: &FakeServer, code: &str) -> Output {
   finish(child)
 }
 
-/// The browser login without a terminal prints the URL and waits for the
-/// callback; a login as the same identity replaces its account, another
-/// identity adds one.
 #[test]
 fn the_browser_login_without_a_terminal_waits_for_the_callback() {
   let world = World::new();
@@ -422,8 +401,6 @@ fn the_browser_login_without_a_terminal_waits_for_the_callback() {
   );
 }
 
-/// The device login prints the verification URL and code, then polls the
-/// token endpoint until the user approves.
 #[test]
 fn the_device_login_prints_the_code_and_polls() {
   let world = World::new();
@@ -476,8 +453,6 @@ fn the_device_login_prints_the_code_and_polls() {
   );
 }
 
-/// `logout` takes a place or identity; a provider with several accounts
-/// and none named lists them.
 #[test]
 fn logout_names_one_account() {
   let world = World::new();

@@ -6,9 +6,6 @@ use eukhe_durable::env::{ExecutionEnv, NativeExecutionEnv, NativeExecutionEnvOpt
 use eukhe_durable::harness::types::{EnvFactory, EnvTarget};
 use futures::FutureExt;
 
-/// An [`EnvFactory`] building a [`NativeExecutionEnv`] at the conversation's
-/// agent `cwd`, else at `session_cwd`. One environment per directory is
-/// kept for the session, so the commands it starts are tracked together.
 #[must_use]
 pub fn env_factory(session_cwd: &Path) -> EnvFactory {
   let session_cwd = session_cwd.to_string_lossy().into_owned();

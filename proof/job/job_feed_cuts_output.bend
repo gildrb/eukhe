@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_feed_cuts_output
-# A live job steps the output cut to the bytes left below t (at most the
-# output: min) and every other event as itself; an ended job stays, as
-# the step leaves it.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job

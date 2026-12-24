@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW theme_hit_found: induction on the candidates
-# before it; the valid candidate named n makes hit true wherever it is
-
 import Base
 import ../../bend/theme/name.bend as TName
 import ../../laws/theme_pick.bend as ThemePick

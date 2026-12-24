@@ -38,25 +38,15 @@ use crate::durable::pending::{pending_work, PendingWorkError};
 use crate::durable::workflow::unsettled_runs;
 use crate::durable::{HarnessCell, HostDeps};
 
-/// The verifier of one session.
 #[derive(Clone)]
 pub(crate) struct Verifier {
   pub(crate) harness: HarnessCell,
   pub(crate) gatherer: Gatherer,
-  /// Measures a gauged check's strength: breaks the changed code in a
-  /// scratch copy and runs the check on each break.
   pub(crate) breaker: Arc<dyn Breaker>,
-  /// Attacks the checks with wrong code once every check passed and
-  /// every gauged check was measured (blind: it never sees the
-  /// worker's transcript).
   pub(crate) attacker: Arc<dyn Attacker>,
-  /// The session's deps (held weakly: the deps hold the Harness that
-  /// holds this hook), for the running work that holds a verdict: jobs
-  /// whose end wakes the session. `None` for a Harness without them.
   pub(crate) deps: Option<Weak<HostDeps>>,
 }
 
-/// The verifier's `pi.generation` hooks.
 pub(crate) fn generation_hooks(verifier: &Verifier) -> HookRegistration {
   let yielded = verifier.clone();
   let effects = verifier.clone();
@@ -96,34 +86,24 @@ pub(crate) fn generation_hooks(verifier: &Verifier) -> HookRegistration {
   )
 }
 
-/// One step of a claim's verdict, as its commit left it.
 enum Step {
-  /// The verdict is decided: the text that continues the run, if any.
   Decided(Option<String>),
-  /// Run this check, then record its verdict for `revision`.
   Run {
     revision: u64,
     index: usize,
     round: Round,
   },
-  /// Every check passed: measure this check's strength on the state
-  /// `at`, then record the mark for `revision`.
   Measure {
     revision: u64,
     index: usize,
     probe: Box<Probe>,
   },
-  /// Every check passed and every gauged one was measured: attack the
-  /// checks, then record the attack for `revision`.
   Attack {
     revision: u64,
     probe: Box<AttackProbe>,
   },
 }
 
-/// The verdict this document recorded for generation `task_id`: a final
-/// answer already judged on this state repeats the recorded step instead
-/// of being judged again.
 fn recorded_for(doc: &AcceptanceDoc, task_id: TaskId) -> Option<&YieldRecord> {
   doc
     .yield_record
@@ -132,13 +112,10 @@ fn recorded_for(doc: &AcceptanceDoc, task_id: TaskId) -> Option<&YieldRecord> {
 }
 
 impl Verifier {
-  /// The verdict of a final answer: `Some` continues the run with the
-  /// evidence of a refuted claim.
   #[tracing::instrument(skip_all)]
   async fn on_yield(&self, api: &HookApi, cx: &Context) -> SessionResult<Option<String>> {
     let conversation_id = api.conversation_id();
     let task_id = api.task_id();
-    // No acceptance document: the conversation never had a check.
     let Some(doc) = read_doc(api, &ACCEPTANCE_DOC, conversation_id, cx).await? else {
       return Ok(None);
     };
@@ -153,17 +130,12 @@ impl Verifier {
       claimed: doc.claimed,
       ended: doc.last_end.as_ref().is_some_and(|end| end.at == now),
     };
-    // Whether this answer is a claim is the compiled core's decision
-    // (`laws/verify.bend` R7).
     if !verify::claims(facts).map_err(core_error)? {
       return Ok(None);
     }
     self.settle(&conversation, task_id, cx).await
   }
 
-  /// Whether queued input or running work owns the next boundary: queued
-  /// user input, unsettled children and workflow runs, and jobs whose end
-  /// wakes the session. The run they start reaches its own final answer.
   async fn held(&self, api: &HookApi, cx: &Context) -> SessionResult<bool> {
     let conversation_id = api.conversation_id();
     if user_input_queued(api, conversation_id, cx).await?
@@ -182,7 +154,6 @@ impl Verifier {
       .map_err(|PendingWorkError::Read(error)| error)
   }
 
-  /// Judge the claim of `conversation` to its verdict.
   async fn settle(
     &self,
     conversation: &Conversation,
@@ -192,7 +163,6 @@ impl Verifier {
     let conversation_id = conversation.id();
     let harness = self.harness.require()?;
     let mut runs = 0_usize;
-    // The checks whose run changed the state.
     let mut movers = BTreeSet::new();
     loop {
       let current = read_doc(&harness, &ACCEPTANCE_DOC, conversation_id, cx)
@@ -306,8 +276,6 @@ impl Verifier {
                                     attack::label(ended, now, &gauges, &outcomes)
                                         .map_err(core_error)?,
                                 );
-                                // The end clears the tries: the returns the
-                                // claim made are read before it.
                                 let returns = doc.tries;
                                 doc.adopt(&next, None)?;
                                 doc.last_end = Some(AcceptanceEnd {
@@ -388,7 +356,6 @@ impl Verifier {
             };
             let (admitted, next) =
               verify::act(Actor::Verifier, record, &doc.core()).map_err(core_error)?;
-            // Refused: the owner changed the checks meanwhile.
             if admitted {
               doc.adopt(&next, Some((index, result)))?;
               write_doc(&draft, &doc)?;
@@ -401,9 +368,6 @@ impl Verifier {
     }
   }
 
-  /// Make one blind attack on the checks of `revision` with `probe` (the
-  /// user's messages read here) and record it; a change of the checks
-  /// meanwhile (another revision) drops it.
   async fn attack(
     &self,
     conversation: &Conversation,
@@ -421,10 +385,6 @@ impl Verifier {
     .await
   }
 
-  /// Measure the strength of check `index` of `revision` with `probe` and
-  /// record the mark: the compiled core admits only the verifier's
-  /// record of a check that exists; a change of the checks meanwhile
-  /// (another revision) drops it.
   async fn measure(
     &self,
     conversation: &Conversation,
@@ -461,8 +421,6 @@ impl Verifier {
     .await
   }
 
-  /// The worker's effect clears how the last claim ended: the result
-  /// has to be earned again on the new state.
   async fn after_tools(&self, api: &HookApi, cx: &Context) -> SessionResult<()> {
     let conversation_id = api.conversation_id();
     let ended = read_doc(api, &ACCEPTANCE_DOC, conversation_id, cx)
@@ -485,9 +443,6 @@ impl Verifier {
   }
 }
 
-/// A verifier record that lands only while the acceptance document
-/// still holds revision `of`: a change of the checks meanwhile (another
-/// revision) drops it.
 async fn record_on_revision(
   conversation: &Conversation,
   conversation_id: ConversationId,
@@ -510,8 +465,6 @@ async fn record_on_revision(
     .await
 }
 
-/// Claim this revision and ask for its next step. Once the run limit is
-/// reached, record the remaining runs as unjudged on this same state.
 fn advance(
   mut doc: AcceptanceDoc,
   now: u64,
@@ -559,7 +512,6 @@ fn count_checks(count: usize) -> String {
   }
 }
 
-/// What a check asks, in one line.
 pub(crate) fn describe(spec: &CheckSpec) -> String {
   match spec {
     CheckSpec::Command {
@@ -573,8 +525,6 @@ pub(crate) fn describe(spec: &CheckSpec) -> String {
   }
 }
 
-/// Every command and until check, waived ones too: the wrong code must
-/// pass them all, as the worker's code did.
 fn gauged(check: &AcceptanceCheck) -> Option<Gauged> {
   let (command, pass, timeout_ms) = match &check.spec {
     CheckSpec::Command {
@@ -597,8 +547,6 @@ fn gauged(check: &AcceptanceCheck) -> Option<Gauged> {
   })
 }
 
-/// The context every probe of `doc` shares: the checks' protected files,
-/// the workspace (`cwd` when the doc names none) and its baseline.
 struct ProbeContext {
   protected: Vec<String>,
   workspace: PathBuf,
@@ -618,8 +566,6 @@ fn probe_context(doc: &AcceptanceDoc, cwd: &Path) -> ProbeContext {
   }
 }
 
-/// The measurement of `check` on the state `at`, excluding every check's
-/// protected files from the breaks.
 fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -> Option<Probe> {
   let check = gauged(check)?;
   let context = probe_context(doc, cwd);
@@ -634,17 +580,12 @@ fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -
   })
 }
 
-/// No check is weak or unshown on the state `now` (an attack never
-/// certifies past one, so none is made then).
 fn clear(strengths: &[Strength]) -> bool {
   !strengths
     .iter()
     .any(|strength| matches!(*strength, Strength::Weak | Strength::Unshown))
 }
 
-/// The attack number `number` on `doc`'s checks on the state `at` in its
-/// workspace (`cwd` when the doc names none); the user's messages are read
-/// by the verifier before it attacks.
 fn attack_probe_of(
   doc: &AcceptanceDoc,
   cwd: &Path,
@@ -689,7 +630,6 @@ fn attack_probe_of(
   }
 }
 
-/// The checks that are not confirmed, each with how it ended.
 fn outcome_line(doc: &AcceptanceDoc) -> String {
   let open: Vec<String> = doc
     .checks
@@ -713,8 +653,6 @@ fn outcome_line(doc: &AcceptanceDoc) -> String {
   }
 }
 
-/// A check's verdict as the lines of a verdict read it: the confirmed
-/// hold their place, every other one names how it ended.
 enum Standing<'a> {
   Confirmed,
   Judged(&'a CheckResult),
@@ -729,9 +667,6 @@ fn standing_of(check: &AcceptanceCheck) -> Standing<'_> {
   }
 }
 
-/// What the measurement of `check`'s strength on the state `now` shows;
-/// `None` for a judge and the intent check (no code to break for them).
-/// The caller holds the check's strength (`strength_of`) already.
 pub(crate) fn strength_text_of(
   check: &AcceptanceCheck,
   now: u64,
@@ -783,18 +718,11 @@ pub(crate) fn strength_text_of(
   })
 }
 
-/// What the measurement of `check`'s strength on the state `now` shows;
-/// `None` for a judge and the intent check (no code to break for them).
-///
 /// # Errors
-///
-/// A compiled-core failure.
 pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<Option<String>> {
   Ok(strength_text_of(check, now, strength_of(check, now)?))
 }
 
-/// Complete the line of a passed claim with the breaks its checks caught
-/// and the blind attacks that ran clean, or what blocked certification.
 fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Strength]) -> String {
   let (mut caught, mut ran, mut shown) = (0_u64, 0_u64, false);
   let mut blocks = Vec::new();
@@ -861,9 +789,6 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Stre
     )
 }
 
-/// Why checks that all passed certify nothing when every one is a judge
-/// (S2): only the intent check ran, or only judges did; `None` when a
-/// check has code to break, or there is no check.
 pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
   if checks.is_empty()
     || checks
@@ -881,15 +806,10 @@ pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
   }
 }
 
-/// Whether every check passed on the final state: the claim's checks all
-/// confirmed, whether or not done is certified.
 fn all_checks_passed(label: AcceptanceLabel) -> bool {
   !matches!(label, AcceptanceLabel::Failed | AcceptanceLabel::Unverified)
 }
 
-/// The line of a claim that ended with `label` on the state `now`: the
-/// checks that did not pass, or for a claim whose checks all passed, how
-/// their strength stands.
 fn end_line(
   doc: &AcceptanceDoc,
   now: u64,
@@ -904,8 +824,6 @@ fn end_line(
   }
 }
 
-/// Why a check was recorded unjudged at the end of the runs: the state
-/// kept moving, and which checks' runs moved it.
 fn unsettled_reason(movers: &BTreeSet<usize>) -> String {
   let named: Vec<String> = movers.iter().map(|index| (index + 1).to_string()).collect();
   match named.as_slice() {
@@ -920,7 +838,6 @@ fn unsettled_reason(movers: &BTreeSet<usize>) -> String {
   }
 }
 
-/// The evidence that goes back to the worker after a refuted claim.
 fn return_text(doc: &AcceptanceDoc) -> String {
   let mut lines = vec![format!(
         "[acceptance: not verified] The harness checked your claim that the task is done: an acceptance check failed or could not judge the current state (return {} of {}).",
@@ -961,8 +878,6 @@ fn return_text(doc: &AcceptanceDoc) -> String {
   lines.join("\n\n")
 }
 
-/// The display row of a verdict: the user sees it; the model does not.
-/// Its details hold the checks with their verdicts and evidence.
 fn verdict_row(
   doc: &AcceptanceDoc,
   now: u64,

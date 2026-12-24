@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW headless_exit_entry_reads_only_requests
-#
-# PROOF: each decoder stage of bend/ffi_headless_exit.bend answers Got{x,
-# rest} only for an input that spells x before rest (hxo.*: a predicate
-# per stage, carried with wire_nat_exact and wire_bool_exact and the tags
-# each stage accepts); a value is answered only for a request read whole,
-# with nothing left (hxo.top).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/ffi_headless_exit.bend as FHx
@@ -17,9 +9,6 @@ import ../../spec/durable/headless_wire.bend as SpW
 import ../base/staging.bend as LStg
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
-
-# The wait, the reason, the run, the terminal entry
-# -------------------------------------------------
 
 def hxo.WT(s: String, x: Wr.Dec<Hx.Wait>) -> Type:
   match x:
@@ -158,9 +147,6 @@ def hxo.primary(+s: String, x: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == x : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# The request
-# -----------
-
 def hxo.RP(s: String, x: Wr.Dec<Hx.Facts>) -> Type:
   match x:
     case Wr.Got{f, rr}:
@@ -217,14 +203,12 @@ def hxo.command(+s: String, x: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == x : Wr.Dec<B
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled
 def hxo.req(+s: String) -> hxo.RP(s, FHx.get_facts(s)):
   hxo.command(s, Wr.get_bool(s), {==})
 
 def hxo.T(s: String) -> Type:
   Sigma<&1, &1, Hx.Facts, f => {s == SpW.w_exit_req(f, "") : String}>
 
-# a value answered: a request read whole, nothing left
 def hxo.top(-s: String, x: Wr.Dec<Hx.Facts>, rp: hxo.RP(s, x), ok: {LawsBase.wire_opens_err(FHx.ffi.got(x)) == False{} : Bool}) -> hxo.T(s):
   match x:
     case Wr.Got{+f, rest}:

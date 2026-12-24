@@ -1,11 +1,8 @@
-# eukhe: lemmas the proofs of area admission share: admission/collect
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ./cnt.bend as LAAdmissionCnt
 import ../logic.bend as LALogic
 
-# the ticket ops, by the ticket's status
 def ad.col_ok(mb: Maybe<&2, Ad.Tk>, +l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>, +k: Nat, +e: {Ad.get(ts, k) == mb : Maybe<&2, Ad.Tk>}, h: {LALogic.ad.ok(l, ts) == True{} : Bool}) -> {LALogic.ad.okS(Ad.collect.at(mb, l, q, ts, k)) == True{} : Bool}:
   match mb:
     case None{}:

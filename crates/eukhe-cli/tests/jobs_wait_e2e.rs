@@ -8,9 +8,6 @@ use serde_json::{json, Value};
 mod eukhe;
 use eukhe::eukhe_command;
 
-/// An isolated home whose agent dir runs calls on a 5 s blocking
-/// budget, its working tree a fresh git repo (a throwaway repo of the
-/// test, so it carries its own identity).
 fn home_with_short_budget() -> tempfile::TempDir {
   let home = tempfile::TempDir::new().unwrap();
   let agent = home.path().join("agent");
@@ -35,12 +32,10 @@ fn home_with_short_budget() -> tempfile::TempDir {
   home
 }
 
-/// Run `script` in print mode (json stream): the exit code and the events.
 fn run(home: &Path, script: &Value) -> (Option<i32>, Vec<Value>, String) {
   run_watching(home, script, |_| {})
 }
 
-/// [`run`], showing `on_event` each event as the binary prints it.
 fn run_watching(
   home: &Path,
   script: &Value,
@@ -56,8 +51,6 @@ fn run_watching(
     .env_remove("EUKHE_SESSION_DIR")
     .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
     .env_remove("RLM_DEPTH")
-    // The isolated HOME keeps the host's git config out -- unless it
-    // sits under XDG_CONFIG_HOME (its commit.gpgsign would sign).
     .env_remove("XDG_CONFIG_HOME")
     .current_dir(home)
     .stdout(Stdio::piped())
@@ -91,7 +84,6 @@ fn answer(text: &str) -> Value {
   json!({ "content": [{ "type": "text", "text": text }], "stopReason": "stop" })
 }
 
-/// The finished messages of `role` (and custom type), as their first text.
 fn texts(events: &[Value], role: &str) -> Vec<String> {
   events
     .iter()
@@ -108,7 +100,6 @@ fn texts(events: &[Value], role: &str) -> Vec<String> {
     .collect()
 }
 
-/// The texts of the `job_settled` notices the run delivered.
 fn job_settled_notices(events: &[Value]) -> Vec<String> {
   events
     .iter()
@@ -119,18 +110,6 @@ fn job_settled_notices(events: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// The drill's task C/W shape: the build outlives the budget and detaches;
-/// the model waits for it in the same turn with `jobs.wait()`, gets its
-/// output, commits, and ends. Before, `jobs.wait` knew only kernel cells
-/// (a `bash` tool job was no target), clamped every wait to the budget,
-/// and the model's only way to the result was to end its turn.
-///
-/// The build runs until the wait's cell opens its gate, right before it
-/// waits; whether the build settles before the wait opens is the
-/// scheduler's. A wait open when the build settles takes its result (no
-/// notice); a build that settled first left its result to its notice, so
-/// the wait ends on that queued notice, which follows it in the same run.
-/// Either way the result reaches the turn once, before the commit.
 #[test]
 fn a_detached_build_is_waited_for_and_committed_in_one_turn() {
   let home = home_with_short_budget();
@@ -182,10 +161,6 @@ fn a_detached_build_is_waited_for_and_committed_in_one_turn() {
   );
 }
 
-/// A detached cell holds the kernel; a cell that only waits runs without
-/// it and returns the held cell's output. Before, every python call while
-/// a cell was detached answered "Not run: the kernel is still running job".
-/// The held cell runs until the wait's call starts, then 2 s more.
 #[test]
 fn a_wait_runs_while_a_detached_cell_holds_the_kernel() {
   let home = home_with_short_budget();
@@ -212,8 +187,6 @@ fn a_wait_runs_while_a_detached_cell_holds_the_kernel() {
   assert_eq!(job_settled_notices(&events), Vec::<String>::new());
 }
 
-/// With nothing running and nothing ready, the wait is refused at once
-/// instead of blocking.
 #[test]
 fn a_wait_with_nothing_to_wait_for_is_refused() {
   let home = home_with_short_budget();

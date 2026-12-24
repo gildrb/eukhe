@@ -6,13 +6,8 @@ use serde_json::{json, Value};
 #[path = "../support/eukhe.rs"]
 mod eukhe;
 
-/// This test's directory: the lockfile, its manifest and the client.
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/acp_sdk_e2e");
 
-/// The installed client: `node_modules` from `npm ci` of the fixture's
-/// lockfile, beside a copy of `client.mjs` (node resolves its imports
-/// next to it). Tests run in parallel processes: one installs, under a
-/// file lock, the others wait for it; a changed lockfile installs again.
 fn installed_client() -> PathBuf {
   let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("acp-sdk-e2e");
   std::fs::create_dir_all(&dir).expect("the client dir");
@@ -45,9 +40,6 @@ fn installed_client() -> PathBuf {
   dir
 }
 
-/// One scenario's sandbox: the home (also the workspace: a git repository
-/// with a bare `remote.git` as `origin`) and the daemon socket in it. The
-/// drop stops the daemon the scenario's `eukhe acp` processes started.
 struct Sandbox {
   home: tempfile::TempDir,
   socket: PathBuf,
@@ -90,7 +82,6 @@ impl Sandbox {
     self.home.path()
   }
 
-  /// Write a faux script into the home; its path.
   fn script(&self, name: &str, responses: &Value) -> PathBuf {
     let path = self.path().join(name);
     std::fs::write(
@@ -101,8 +92,6 @@ impl Sandbox {
     path
   }
 
-  /// Run `client.mjs <scenario>` with `vars`; panics with its output
-  /// unless it passes.
   fn run(&self, scenario: &str, vars: &[(&str, &Path)]) {
     let client = installed_client();
     let mut command = Command::new("node");
@@ -163,7 +152,6 @@ impl Drop for Sandbox {
     {
       return;
     }
-    // The daemon exits after it answers the shutdown.
     let Ok(reader) = stream.try_clone_box() else {
       return;
     };
@@ -181,12 +169,6 @@ fn bash(script: &str) -> Value {
     ] })
 }
 
-/// The embedding flow end to end: initialize, session/new, budget and
-/// acceptance set, a prompt whose first bash call streams its output
-/// (held on a FIFO until the client saw the first line) and writes a
-/// note, whose second pushes (asked and allowed), the schema-checked run
-/// report, effects, diff, undo, close; then a fresh `eukhe acp` process
-/// resumes the session by id and answers the next prompt.
 #[test]
 fn the_sdk_client_runs_the_embedding_flow_and_resumes_in_a_fresh_process() {
   let sandbox = Sandbox::new();
@@ -201,8 +183,6 @@ fn the_sdk_client_runs_the_embedding_flow_and_resumes_in_a_fresh_process() {
     "/gate.fifo\n/remote.git/\n/.eukhe/\n/*.json\n",
   )
   .unwrap();
-  // The markers are printed as `streamed-%s`: the step's `$ command`
-  // line never contains them.
   let stream = "printf 'streamed-%s\\n' one; read -r _ < gate.fifo; printf 'hello\\n' > note.txt; printf 'streamed-%s\\n' two";
   let push = "git push origin HEAD:refs/heads/main";
   let script = sandbox.script(
@@ -227,8 +207,6 @@ fn the_sdk_client_runs_the_embedding_flow_and_resumes_in_a_fresh_process() {
   );
 }
 
-/// A plain ACP client that handles no `_eukhe/` method runs a turn, and
-/// the SDK parses every frame the agent sends.
 #[test]
 fn a_plain_sdk_client_ignores_the_extensions() {
   let sandbox = Sandbox::new();
@@ -236,8 +214,6 @@ fn a_plain_sdk_client_ignores_the_extensions() {
   sandbox.run("plain", &[("EUKHE_ACP_SCRIPT", &script)]);
 }
 
-/// Without a logged-in model provider, session/new and authenticate
-/// answer `-32000` with `data.login` naming `eukhe login <provider>`.
 #[test]
 fn without_a_login_the_session_start_asks_for_one() {
   let sandbox = Sandbox::new();

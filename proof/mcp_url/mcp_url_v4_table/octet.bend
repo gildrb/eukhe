@@ -1,15 +1,7 @@
-# eukhe: lemmas of the proof of LAW mcp_url_v4_table: what the model does
-# with the decimal spelling of each octet 0-255 (mvo.of, one arm per
-# octet, each computed): it reads as that octet, holds no bracket, no
-# uppercase letter and no `.`, and starts and ends with a digit.
-
 import Base
 import ../../../bend/mcp_url.bend as Mu
 import ../base/text.bend as LT
 
-# the fifth fact of mvo.OF for the octets 0-9, whose one-char spelling
-# orders below "localhost": whatever follows the spelling, the host is no
-# "localhost"
 def mvo.ne_localhost(+r: String) -> {Cmp.is_eq(String.order.go(r, "ocalhost", LT{})) == False{} : Bool}:
   match r:
     case SNil{}:
@@ -19,7 +11,6 @@ def mvo.ne_localhost(+r: String) -> {Cmp.is_eq(String.order.go(r, "ocalhost", LT
         case Chr{x}:
           {==}
 
-# what the model does with the spelling of the octet n
 def mvo.OF(+n: Nat) -> Type:
   {Mu.part(Nat.show(n)) == Mu.POct{Mu.dec(Nat.show(n), 0)} : Mu.Part} & ((@r: String -> {Mu.drop_open(String.append(Nat.show(n), r)) == String.append(Nat.show(n), r) : String}) & ({Mu.drop_close(Nat.show(n)) == Nat.show(n) : String} & ({String.to_lower(Nat.show(n)) == Nat.show(n) : String} & ((@r: String -> {String.eq(String.append(Nat.show(n), r), "localhost") == False{} : Bool}) & ((@acc: String -> {String.starts_with(String.reverse.go(Nat.show(n), acc), String.reverse(".localhost")) == False{} : Bool}) & ((@r: String -> {String.split(String.append(Nat.show(n), SCon{'.', r}), '.') == Nat.show(n) <> String.split(r, '.') : List<&2, String>}) & {String.split(Nat.show(n), '.') == [Nat.show(n)] : List<&2, String>}))))))
 

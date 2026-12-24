@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_slug_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../bend/ffi_refine_plan.bend as FRp

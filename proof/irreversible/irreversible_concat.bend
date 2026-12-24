@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW irreversible_concat
-#
-# PROOF: by induction on xs; a step is the associativity of `or`
-# (LA.irb.or_assoc).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible

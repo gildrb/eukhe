@@ -20,44 +20,23 @@ use eukhe_types::ai::ModelThinkingLevel;
 use crate::interactive_mode::{Launch, SupervisorLife};
 use crate::mode::RunOptions;
 
-/// Verification seam: the scripted-engine FILE every child of a scripted
-/// headless parent runs (the daemon-attached modes read the same
-/// variable). The product never sets it.
 const FAUX_CHILD_SCRIPT_ENV: &str = "EUKHE_FAUX_CHILD_SCRIPT";
 
-/// The child runtime of one headless session: the value its
-/// `SessionConfig::children` holds ([`Self::host`]), bound to the opened
-/// session afterwards ([`Self::bind`]).
 pub(crate) struct HeadlessChildren {
   host: Arc<HeadlessChildHost>,
 }
 
-/// [`SupervisorChildSessions`] behind an on-demand supervisor start.
 struct HeadlessChildHost {
   sessions: Arc<SupervisorChildSessions>,
   link: Arc<SupervisorLink>,
   socket_path: PathBuf,
   spawn_cwd: PathBuf,
-  /// The session as its children's parent registers.
   parent: HeadlessParentIdentity,
-  /// The opened session ([`HeadlessChildren::bind`]), held weakly (the
-  /// session's own deps hold this host).
   session: OnceLock<Weak<EukheSession>>,
-  /// Set once a supervisor answered on `socket_path`; concurrent first
-  /// calls share the one in-flight start, and a failed start leaves it
-  /// unset so a later call tries again. It holds the session's
-  /// registration as its children's parent for the life of the host;
-  /// `None` when the supervisor refused it (an older daemon): the
-  /// children run, but cannot message the session.
   supervisor: tokio::sync::OnceCell<Option<HeadlessParentLink>>,
 }
 
 impl HeadlessChildren {
-  /// The child runtime of the headless session `session_id` working in
-  /// `cwd` (its persisted storage at `session_file`; `None` for a memory
-  /// session) at `rlm_depth` under the bound `rlm_max_depth`. The
-  /// session id is also its active session id: the children's parent
-  /// edge (`parentActiveSessionId`).
   pub(crate) fn new(
     options: &RunOptions,
     session_id: &str,
@@ -78,8 +57,6 @@ impl HeadlessChildren {
     sessions.set_identity(ParentIdentity {
       rlm_depth,
       rlm_max_depth,
-      // The live parent model source ([`Self::bind`]) answers it at
-      // each spawn.
       model: None,
       cwd: Some(cwd.to_string_lossy().into_owned()),
       session_id: Some(session_id.to_owned()),
@@ -110,16 +87,10 @@ impl HeadlessChildren {
     }
   }
 
-  /// The host the session spawns its children through
-  /// (`SessionConfig::children`).
   pub(crate) fn host(&self) -> Arc<dyn RlmSubagentHost> {
     Arc::clone(&self.host) as Arc<dyn RlmSubagentHost>
   }
 
-  /// Wire the session's `agent_message.*` and `agent_observe.*` host
-  /// handlers into `config`: the session messages and observes its
-  /// children through the supervisor that hosts them (the kin rule
-  /// admits only its own children).
   pub(crate) fn register_agent_messaging(&self, config: &mut SessionConfig) {
     let handlers = config
       .extra_host_handlers
@@ -132,14 +103,7 @@ impl HeadlessChildren {
     );
   }
 
-  /// Bind the host to the opened `session`: a spawn without a model
-  /// inherits the model its main conversation runs on now, a child
-  /// starts from the session's cvar family, and the family view reads
-  /// the main conversation's durable children. The readers hold the
-  /// session weakly (the session's own deps hold this host).
   pub(crate) fn bind(&self, session: &Arc<EukheSession>) {
-    // A second bind keeps the first session: one host belongs to one
-    // open.
     let _first_bind_wins = self.host.session.set(Arc::downgrade(session));
     let sessions = &self.host.sessions;
     let weak = Arc::downgrade(session);
@@ -172,9 +136,6 @@ impl HeadlessChildren {
 }
 
 impl HeadlessChildHost {
-  /// The child sessions, once a supervisor listens on the run's socket
-  /// (started here, tied to this process, when none does) and the
-  /// session registered as their parent.
   #[tracing::instrument(level = "debug", skip_all, fields(socket = %self.socket_path.display()))]
   async fn supervised(&self) -> anyhow::Result<&SupervisorChildSessions> {
     self
@@ -188,8 +149,6 @@ impl HeadlessChildHost {
           &self.spawn_cwd,
           eukhe_client::daemon_build::Caller::Background,
           SupervisorLife::Caller,
-          // A background start never replaces a daemon: it has
-          // nothing to tell.
           &|_: &str| {},
         )
         .await
@@ -226,9 +185,6 @@ impl HeadlessChildHost {
   }
 }
 
-/// Only a refusal is the documented older-daemon compatibility: the
-/// children run without parent messaging. A link or timeout failure is
-/// an error, not a silent degradation.
 fn parent_registration(
   result: Result<HeadlessParentLink, HeadlessParentError>,
 ) -> anyhow::Result<Option<HeadlessParentLink>> {
@@ -278,15 +234,10 @@ impl RlmSubagentHost for HeadlessChildHost {
     Box::pin(async move { self.supervised().await?.delete(request).await })
   }
 
-  /// Lists only the children this process spawned, so it never needs
-  /// a supervisor of its own: a spawn already started one.
   fn list(&self) -> durable::RlmHostFuture<'_, Vec<durable::RlmChildListing>> {
     self.sessions.list()
   }
 
-  /// A child renames through the supervisor; the session itself is no
-  /// supervisor session, so a self rename (which routes through the
-  /// supervisor to the session's worker) has no route.
   fn rename(&self, request: durable::RlmRenameRequest) -> durable::RlmHostFuture<'_, ()> {
     Box::pin(async move {
       match &request.target {

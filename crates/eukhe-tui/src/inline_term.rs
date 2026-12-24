@@ -9,29 +9,18 @@ use eukhe_bend::Entry;
 use crate::vt::{Pos, Vt, VtRow};
 use crate::Line;
 
-/// Rows between the cursor and the last live row of the live area on
-/// screen, or [`NO_LIVE_AREA`]. Process-global so the crash restore
-/// ([`park_below_live`]) can put the shell prompt below the live area
-/// without the writer that drew it.
 static LIVE_ROWS_BELOW_CURSOR: AtomicUsize = AtomicUsize::new(NO_LIVE_AREA);
 const NO_LIVE_AREA: usize = usize::MAX;
 
-/// The last frame no check let through, until [`take_rejection`] reads
-/// it.
 static REJECTION: Mutex<Option<Rejection>> = Mutex::new(None);
 
-/// Where a rejected frame is logged (the agent log, through the client
-/// settings seam); `None` logs nowhere (a surface without the seam).
 type RejectionLog = Box<dyn Fn(&str) + Send>;
 static REJECTION_LOG: Mutex<Option<RejectionLog>> = Mutex::new(None);
 
-/// Log every rejected frame (and history a release leaves unwritten)
-/// with `log` from now on.
 pub(crate) fn log_rejections_with(log: RejectionLog) {
   *REJECTION_LOG.lock().unwrap_or_else(PoisonError::into_inner) = Some(log);
 }
 
-/// Write `message` to the rejection log, if one is set.
 fn log_rejection(message: &str) {
   if let Some(log) = REJECTION_LOG
     .lock()
@@ -42,20 +31,15 @@ fn log_rejection(message: &str) {
   }
 }
 
-/// Keep `rejection` for [`take_rejection`].
 fn keep_rejection(rejection: &Rejection) {
   *REJECTION.lock().unwrap_or_else(PoisonError::into_inner) = Some(rejection.clone());
 }
 
-/// Record a rejection: log it and keep it for [`take_rejection`].
 fn report(rejection: &Rejection) {
   log_rejection(&rejection.message);
   keep_rejection(rejection);
 }
 
-/// Move the cursor to the line below the live area last painted, if one
-/// is still on screen. The best-effort exit restore runs this when the
-/// owning [`InlineTerminal`] is gone (panic, force quit, fatal error).
 pub(crate) fn park_below_live(out: &mut impl Write) {
   let below = LIVE_ROWS_BELOW_CURSOR.swap(NO_LIVE_AREA, Ordering::SeqCst);
   if below == NO_LIVE_AREA {
@@ -69,13 +53,10 @@ pub(crate) fn park_below_live(out: &mut impl Write) {
   let _ = out.write_all(move_down.as_bytes());
 }
 
-/// Drop the live-area position [`park_below_live`] would move below:
-/// the screen it was painted on is gone (an alternate-screen switch).
 pub(crate) fn forget_live_area() {
   LIVE_ROWS_BELOW_CURSOR.store(NO_LIVE_AREA, Ordering::SeqCst);
 }
 
-/// The last frame rejected by any writer since the last call, if any.
 pub(crate) fn take_rejection() -> Option<Rejection> {
   REJECTION
     .lock()
@@ -83,75 +64,46 @@ pub(crate) fn take_rejection() -> Option<Rejection> {
     .take()
 }
 
-/// Begin a frame: hide the cursor, start a synchronized update, turn
-/// autowrap off.
 const PAINT_BEGIN: &str = "\x1b[?25l\x1b[?2026h\x1b[?7l";
-/// Erase the whole row before writing it. Erasing after the text would
-/// delete the last cell of a row that fills the width (autowrap is off,
-/// so the cursor stays on that cell).
 const ERASE_LINE: &str = "\x1b[2K";
-/// End a frame: autowrap back on, end the synchronized update.
 const PAINT_END: &str = "\x1b[?7h\x1b[?2026l";
-/// Close any OSC 8 hyperlink left open by a row.
 const OSC8_CLOSE: &str = "\x1b]8;;\x1b\\";
 const OSC8_OPEN_PREFIX: &str = "\x1b]8;;";
-/// Autowrap on and off around a soft-wrapped block's pieces.
 const AUTOWRAP_ON: &str = "\x1b[?7h";
 const AUTOWRAP_OFF: &str = "\x1b[?7l";
-/// The longest row excerpt a rejection message quotes.
 const EXCERPT_CHARS: usize = 40;
 
-/// One encoded row as the terminal holds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Row {
   text: String,
-  /// Written right after the row above under autowrap: the terminal
-  /// holds it as that row's soft-wrap continuation.
   joins_above: bool,
 }
 
-/// Where the hardware cursor goes after a frame: a row of the live area
-/// and a display column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveCursor {
   pub row: usize,
   pub col: usize,
 }
 
-/// One frame for [`InlineTerminal::paint`].
 #[derive(Debug, Clone, Copy)]
 pub struct InlineFrame<'a> {
-  /// Rows that move into scrollback for good, above the live area.
   pub history: &'a [Line],
-  /// The live area, top to bottom.
   pub live: &'a [Line],
-  /// The visible cursor; `None` keeps the cursor hidden.
   pub cursor: Option<LiveCursor>,
 }
 
-/// What [`InlineTerminal::paint`] did with a frame.
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Painted {
-  /// The frame is already on screen: nothing was written.
   Unchanged,
-  /// The frame's own update passed its check and was written.
   Drawn,
-  /// The frame's own update failed its check (or the width changed):
-  /// a full redraw of the live area passed its check and was written.
   Redrawn,
-  /// Both checks failed; the screen was scrolled into scrollback and
-  /// the frame redrawn on the blank screen, and that check passed.
   Resynced,
-  /// All three checks failed: nothing was written and the surface goes
-  /// on. The frame's history rows go out with the next frame.
   Rejected(Rejection),
 }
 
-/// Why a frame was not shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejection {
-  /// Which checks failed, and the first row that differed.
   pub message: String,
 }
 
@@ -161,63 +113,36 @@ impl std::fmt::Display for Rejection {
   }
 }
 
-/// The result of a frame's off-screen check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Check {
   Pass,
   Fail,
 }
 
-/// How a shown frame was drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Redraw {
-  /// Only what changed.
   Diff,
-  /// The whole live area.
   Full,
 }
 
-/// A redraw [`paint_decision`] builds when the compiled core asks for its
-/// check. The model numbers the attempts: the frame is 0, the full
-/// redraw 1, the fresh redraw 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Attempt {
-  /// The whole live area, drawn again.
   Full,
-  /// The whole live area, drawn on a blank screen (the old screen goes
-  /// into scrollback).
   Fresh,
 }
 
-/// What reaches the terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Painting<F> {
-  /// The terminal gets `frame`: the frame itself or its full redraw.
   Shown { frame: F, redraw: Redraw },
-  /// The first two checks failed; the fresh redraw `frame` on a blank
-  /// screen passed its check.
   Fresh { frame: F },
-  /// Every check failed: nothing is drawn. `frame` is the first one.
   Kept { frame: F },
 }
 
-/// One answer of the compiled paint decision.
 enum PaintStep<F> {
-  /// Build this redraw and run its check.
   Run(Attempt),
-  /// The decision with its checked frame.
   Paint(Painting<F>),
 }
 
-/// Pick what reaches the terminal: the model's paint (`resync` of
-/// `present`, bend/screen.bend), run as the compiled core's paint
-/// decision (`bend/ffi_screen.bend`, laws `screen_ffi_paint` and
-/// `paint_picks_first_pass`). The core reads the checks run so far
-/// (`first`, the check of `frame`, then those of the redraws) and answers
-/// the paint, or asks for the next redraw, which `attempt` builds and
-/// checks. A redraw is built only when the core asks for its check: the
-/// first passing check picks the frame drawn; when all three fail,
-/// nothing is drawn and `frame` is kept.
 pub(crate) fn paint_decision<F>(
   frame: F,
   first: Check,
@@ -239,7 +164,6 @@ pub(crate) fn paint_decision<F>(
       },
       |reader| {
         let step = reader.tag_of(4, "a paint step")?;
-        // Every final answer names exactly one already-built frame.
         let mut take_frame = || {
           reader
             .tag_of(built as u32, "a frame built")
@@ -262,7 +186,6 @@ pub(crate) fn paint_decision<F>(
           2 => PaintStep::Paint(Painting::Fresh {
             frame: take_frame()?,
           }),
-          // `tag_of` answered at most 3.
           3..=u32::MAX => PaintStep::Paint(Painting::Kept {
             frame: take_frame()?,
           }),
@@ -280,22 +203,15 @@ pub(crate) fn paint_decision<F>(
   }
 }
 
-/// Whether the live rows tracked are the rows on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layout {
-  /// The rows tracked are on screen as written.
   Written,
-  /// The width changed and the terminal reflowed the live area: the
-  /// next frame redraws it whole.
   Reflowed,
 }
 
-/// A frame's bytes, run off screen.
 struct Candidate {
   bytes: String,
-  /// The shadow screen after the bytes.
   screen: Vt,
-  /// What the check found wrong, if anything.
   failure: Option<String>,
 }
 
@@ -308,46 +224,27 @@ impl Candidate {
   }
 }
 
-/// The live-area state of the inline terminal.
 #[derive(Debug)]
 #[cfg_attr(test, derive(Clone))]
 pub struct InlineTerminal {
-  /// Encoded rows now on screen in the live area.
   live: Vec<Row>,
-  /// The live-area row the terminal cursor is on. `live.len()` means
-  /// the line below the live area (the state after
-  /// [`InlineTerminal::release`]).
   cursor_row: usize,
   width: usize,
   height: usize,
-  /// Whether a frame's cursor is shown. When off, the cursor still
-  /// moves to the caret (IME candidate windows anchor there) but stays
-  /// hidden.
   cursor_visible: bool,
-  /// The caret of the frame on screen (after clipping). An unchanged
-  /// frame with the same caret writes nothing.
   shown_cursor: Option<LiveCursor>,
-  /// The screen as this writer left it, scrollback dropped after each
-  /// frame. Every frame is checked on a copy first.
   shadow: Vt,
-  /// The shadow's grid row of the live area's first row.
   top: usize,
   layout: Layout,
-  /// History rows of rejected frames, written before the next frame's
-  /// history.
   pending_history: Vec<Line>,
-  /// The frames rejected since the last frame shown.
   rejected_in_a_row: usize,
 }
 
-/// A terminal dimension at least one cell (the terminal's own minimum).
 fn dimension(value: u16) -> usize {
   usize::from(value.max(1))
 }
 
 impl InlineTerminal {
-  /// A writer for a `width` x `height` terminal whose live area starts
-  /// at the current cursor line, which must be at column 0.
   #[must_use]
   pub fn new(width: u16, height: u16) -> Self {
     let width = dimension(width);
@@ -367,28 +264,18 @@ impl InlineTerminal {
     }
   }
 
-  /// Show or hide the cursor at a frame's caret. Hidden, the cursor
-  /// still moves to the caret.
   pub fn set_cursor_visible(&mut self, visible: bool) {
     self.cursor_visible = visible;
   }
 
-  /// The terminal width changed (no-op when it did not). Scrollback
-  /// stays as the terminal reflowed it; the next frame redraws only
-  /// the live area, at the new width, from where the reflow put its
-  /// top. Rows come fitted to the width from the composer.
   pub fn set_width(&mut self, width: u16) {
     self.resize(dimension(width), self.height);
   }
 
-  /// The terminal height changed (no-op when it did not).
   pub fn set_height(&mut self, height: u16) {
     self.resize(self.width, dimension(height));
   }
 
-  /// Resize the shadow screen the way the terminal does and find the
-  /// live area in it again: its first row and the last cell of its
-  /// last row move with their cells.
   fn resize(&mut self, width: usize, height: usize) {
     if (width, height) == (self.width, self.height) {
       return;
@@ -413,8 +300,6 @@ impl InlineTerminal {
     self.shadow.forget_scrollback();
     let [top, bottom] = marks.map(|mark| mark.row.saturating_sub(dropped));
     if width != self.width || marks[0].row < dropped {
-      // The rows on screen are no longer the rows tracked: track
-      // how many rows the area takes now and redraw it whole.
       if !self.live.is_empty() {
         self.live.clear();
         self
@@ -429,27 +314,7 @@ impl InlineTerminal {
     self.height = height;
   }
 
-  /// Paint one frame: history rows go above the live area into
-  /// scrollback, then the live area is redrawn. Unchanged live rows are
-  /// not rewritten.
-  ///
-  /// The frame is checked off screen first. When the check fails, the
-  /// whole live area is drawn again and checked again. When that fails
-  /// too, the screen goes into scrollback and the frame is drawn on the
-  /// blank screen, checked a third time: this resyncs a shadow screen
-  /// that no longer matches what the writer tracks. When all three
-  /// fail, nothing is written, the frame comes back as
-  /// [`Painted::Rejected`] (kept for [`take_rejection`]; logged at the
-  /// 1st, 2nd, 4th, 8th ... rejection in a row), its history rows go
-  /// out with the next frame, and the surface goes on: a check never
-  /// ends it.
-  ///
-  /// A live area taller than the screen keeps its bottom rows; the
-  /// clipped top rows are not shown and do not enter scrollback.
-  ///
   /// # Errors
-  ///
-  /// Propagates the write error of `out`, and only that.
   pub fn paint(&mut self, out: &mut impl Write, frame: InlineFrame<'_>) -> io::Result<Painted> {
     let skip = frame.live.len().saturating_sub(self.height);
     let live = &frame.live[skip..];
@@ -473,8 +338,6 @@ impl InlineTerminal {
     {
       return Ok(Painted::Unchanged);
     }
-    // Keep the requested cursor for unchanged-frame detection. Only
-    // an on-screen caret is placed and checked.
     let caret = cursor.filter(|c| c.row < encoded.len());
     let history = encode_rows(&history_lines);
     let old_live = std::mem::take(&mut self.live);
@@ -497,8 +360,6 @@ impl InlineTerminal {
     let mut full_failure = String::new();
     let mut fresh_failure = String::new();
     let redraw = |term: &mut Self| {
-      // Start from the cursor row the shadow screen has, not the
-      // one tracked: the redraw must not depend on what failed.
       term.cursor_row = term.shadow.cursor().row.saturating_sub(term.top);
       let encoded = std::mem::take(&mut term.live);
       let bytes = term.frame_bytes(Redraw::Full, &[], &history, encoded, caret);
@@ -569,7 +430,6 @@ impl InlineTerminal {
     Ok(painted)
   }
 
-  /// Write a frame whose check passed and track the screen it leaves.
   fn show(
     &mut self,
     out: &mut impl Write,
@@ -589,10 +449,6 @@ impl InlineTerminal {
     out.flush()
   }
 
-  /// Build a frame's bytes and track the live area they leave. `Diff`
-  /// rewrites only the blocks that changed (a frame with history rows
-  /// redraws the live area below them); `Full` erases the live area and
-  /// writes it whole.
   fn frame_bytes(
     &mut self,
     redraw: Redraw,
@@ -620,16 +476,6 @@ impl InlineTerminal {
     buf
   }
 
-  /// Run `bytes` on a copy of the shadow screen and compare the result
-  /// with what the writer tracks: the rows above the live area (written
-  /// before: committed text) keep their cells, the last `height` history
-  /// rows (the ones still on screen; rows that scroll past the screen
-  /// are not checked) end right above the live area, each live block
-  /// that changed from `old` (the live rows before the frame) or that
-  /// the bytes rewrote reads as it does written fresh on a blank screen
-  /// (a block that did not change and that the bytes left alone passed
-  /// when it was written), the rows below the live area are blank, and
-  /// the cursor is on the row (and the caret's column) tracked.
   fn check(
     &self,
     bytes: String,
@@ -713,8 +559,6 @@ impl InlineTerminal {
     Ok(())
   }
 
-  /// Record where the live area ends relative to the cursor for
-  /// [`park_below_live`].
   fn publish_rows_below_cursor(&self) {
     let below = if self.live.is_empty() {
       NO_LIVE_AREA
@@ -728,12 +572,7 @@ impl InlineTerminal {
     LIVE_ROWS_BELOW_CURSOR.store(below, Ordering::SeqCst);
   }
 
-  /// Erase the live area and leave the cursor at its first row. The
-  /// next frame paints from there.
-  ///
   /// # Errors
-  ///
-  /// Propagates the write error of `out`.
   pub fn clear_live(&mut self, out: &mut impl Write) -> io::Result<()> {
     let mut buf = String::new();
     self.erase_live(&mut buf);
@@ -741,17 +580,7 @@ impl InlineTerminal {
     self.finish_live(out, &buf)
   }
 
-  /// Leave the live area on screen as final output, put the cursor on
-  /// the line below it, and show the cursor. Use at exit, suspend, and
-  /// before a child process takes the terminal. The next frame starts a
-  /// new live area at that line. History rows of rejected frames that
-  /// are still pending are not written unchecked: the release reports
-  /// them (logged, and kept for [`take_rejection`]) and keeps them for
-  /// the next frame, whose check writes them.
-  ///
   /// # Errors
-  ///
-  /// Propagates the write error of `out`.
   pub fn release(&mut self, out: &mut impl Write) -> io::Result<()> {
     if !self.pending_history.is_empty() {
       report(&Rejection {
@@ -784,12 +613,7 @@ impl InlineTerminal {
     out.flush()
   }
 
-  /// Rewrite only the blocks of `encoded` that differ from `old` (a
-  /// plain row is a block of one). Rows past the old live area are
-  /// appended with line feeds, which scroll the screen when needed.
   fn diff_live(&mut self, buf: &mut String, old: &[Row], encoded: Vec<Row>) {
-    // Rows on screen from the live area's top: the old live area, or
-    // the cursor line a new one starts on.
     let mut on_screen = old.len().max(1);
     for (start, block) in blocks(&encoded) {
       if old.get(start..start + block.len()) != Some(block) {
@@ -803,17 +627,12 @@ impl InlineTerminal {
       } else {
         let last = encoded.len() - 1;
         self.move_to(buf, last);
-        // Erase the rows below the last kept row. They exist on
-        // screen, so the cursor-down never scrolls.
         buf.push_str("\x1b[1B\r\x1b[J\x1b[1A");
       }
     }
     self.live = encoded;
   }
 
-  /// Write one block at live row `start`. A soft-wrapped block erases
-  /// all its rows first (an erase between pieces would cancel the
-  /// pending wrap), then writes its pieces back to back under autowrap.
   fn write_block(&mut self, buf: &mut String, block: &[Row], start: usize, on_screen: &mut usize) {
     for row in start..start + block.len() {
       self.reach(buf, row, on_screen);
@@ -826,9 +645,6 @@ impl InlineTerminal {
     self.cursor_row = start + block.len() - 1;
   }
 
-  /// Move to column 0 of live row `row`: a row on screen, or the new
-  /// row right below the last one (a line feed, scrolling at the
-  /// bottom).
   fn reach(&mut self, buf: &mut String, row: usize, on_screen: &mut usize) {
     if row < *on_screen {
       self.move_to(buf, row);
@@ -840,13 +656,11 @@ impl InlineTerminal {
     }
   }
 
-  /// Move the cursor to the live area's first row and erase it.
   fn erase_live(&mut self, buf: &mut String) {
     self.move_to(buf, 0);
     buf.push_str("\x1b[J");
   }
 
-  /// Move the cursor to column 0 of live row `row`.
   fn move_to(&mut self, buf: &mut String, row: usize) {
     use std::fmt::Write as _;
     if row < self.cursor_row {
@@ -872,9 +686,6 @@ impl InlineTerminal {
   }
 }
 
-/// Encode rows and their soft-wrap joins: a continuation row joins the
-/// row above only inside a block, so a block whose head was clipped
-/// away starts at its first shown row.
 fn encode_rows(rows: &[Line]) -> Vec<Row> {
   let mut in_block = false;
   rows
@@ -895,7 +706,6 @@ fn encode_rows(rows: &[Line]) -> Vec<Row> {
     .collect()
 }
 
-/// One plain row or a whole soft-wrapped line, with its first row index.
 fn blocks(rows: &[Row]) -> impl Iterator<Item = (usize, &[Row])> {
   let mut start = 0;
   rows.chunk_by(|_, next| next.joins_above).map(move |block| {
@@ -917,9 +727,6 @@ fn push_block(buf: &mut String, block: &[Row]) {
   }
 }
 
-/// Write `rows` from the cursor line down onto blank lines (below an
-/// erase, or scrolled in): each plain row on a new line, each block's
-/// pieces back to back under autowrap.
 fn push_fresh_rows(buf: &mut String, rows: &[Row]) {
   for (start, block) in blocks(rows) {
     if start > 0 {
@@ -930,13 +737,6 @@ fn push_fresh_rows(buf: &mut String, rows: &[Row]) {
   }
 }
 
-/// Encode one row: SGR styling, image rows raw, and every hyperlink or
-/// style closed at the row end so nothing leaks into the next row or
-/// into scrollback. A hyperlink still open at the row end is closed and
-/// reopened on the next row by the composer's rows themselves. Text goes
-/// through [`cells_only`] and then TS `applyLineResets` (tabs to three
-/// spaces, Thai/Lao AM decomposed) so the terminal's cells match the
-/// measured widths.
 fn encode_row(row: &[crate::Span]) -> String {
   let raw: String = row.iter().map(|span| span.content.as_str()).collect();
   if crate::terminal_image::is_image_line(&raw) {
@@ -967,12 +767,6 @@ fn encode_row(row: &[crate::Span]) -> String {
   out
 }
 
-/// `text` with only the bytes that print cells or set cell attributes:
-/// SGR sequences (`CSI ... m`), OSC 8 hyperlinks, tabs (expanded later)
-/// and printable characters. Every other escape sequence and every
-/// other control character moves the cursor or edits the screen, which
-/// the width measure (zero columns) and the row-per-line layout do not
-/// model, so it is dropped.
 fn cells_only(text: &str) -> std::borrow::Cow<'_, str> {
   let keeps = |c: char| c == '\t' || !c.is_control();
   if text.chars().all(keeps) {
@@ -998,8 +792,6 @@ fn cells_only(text: &str) -> std::borrow::Cow<'_, str> {
   std::borrow::Cow::Owned(out)
 }
 
-/// Whether the last OSC 8 sequence in `text` opens a link (a non-empty
-/// URL) rather than closing one.
 fn link_left_open(text: &str) -> bool {
   text.rfind(OSC8_OPEN_PREFIX).is_some_and(|at| {
     let rest = &text[at + OSC8_OPEN_PREFIX.len()..];
@@ -1007,7 +799,6 @@ fn link_left_open(text: &str) -> bool {
   })
 }
 
-/// Compare a range starting on a block boundary with a fresh write.
 fn check_fresh(
   width: usize,
   screen: &Vt,
@@ -1034,7 +825,6 @@ fn check_fresh(
   Ok(())
 }
 
-/// The start of a row's text, for a rejection message.
 fn excerpt(row: Option<&VtRow>) -> String {
   row
     .map_or_default(VtRow::text)
@@ -1043,8 +833,6 @@ fn excerpt(row: Option<&VtRow>) -> String {
     .collect()
 }
 
-/// The crash park reads a process-global; tests that paint hold this so
-/// a parallel test never moves it under the park test.
 #[cfg(test)]
 pub(crate) fn live_area_lock() -> std::sync::MutexGuard<'static, ()> {
   static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1064,12 +852,6 @@ mod tests {
       .map(|t| vec![Span::raw((*t).to_string())])
       .collect()
   }
-  /// Every frame the writer emits is a sequence-complete byte stream:
-  /// each ESC in it starts a sequence that ends within the same
-  /// frame, so a slow or primitive client can never be left with a
-  /// half-received escape or OSC string waiting for a terminator the
-  /// next frame brings (rows carrying raw or unterminated sequences
-  /// are cleaned or rejected before they reach the wire).
   #[test]
   fn painted_frames_carry_no_unterminated_sequence() {
     let _global = live_area_lock();
@@ -1080,8 +862,6 @@ mod tests {
       crate::hyperlinks::osc8_open("https://x.example"),
       OSC8_CLOSE
     )));
-    // An unterminated CSI, an OSC 133 zone prefix, and a raw OSC 8
-    // open with no close in the row text itself.
     let mut marked: Line = vec![Span::raw("\x1b[9 tail ")];
     crate::osc133::mark_start(&mut marked);
     let live = vec![link, marked, rows(&["plain"])[0].clone()];
@@ -1106,10 +886,6 @@ mod tests {
     }
   }
 
-  /// OSC 133 zone markers never reach the wire: a phone or gateway
-  /// client that half-parses shell-integration strings cannot turn
-  /// them into garbage, because `cells_only` strips every sequence
-  /// but SGR and OSC 8 before a frame is written.
   #[test]
   fn painted_frames_carry_no_zone_markers() {
     let _global = live_area_lock();
@@ -1134,8 +910,6 @@ mod tests {
     assert!(!bytes.contains("\x1b]133"), "{bytes:?}");
   }
 
-  /// A tab would jump the terminal's cursor to its next tab stop and
-  /// desync the measured row: the writer expands it to three spaces.
   #[test]
   fn rows_expand_tabs_at_paint() {
     let row = vec![
@@ -1152,8 +926,6 @@ mod tests {
     paint_lines(term, screen, &rows(history), &rows(live));
   }
 
-  /// Paint a frame whose own update must pass its check, and show it
-  /// on `screen`.
   fn paint_lines(term: &mut InlineTerminal, screen: &mut Vt, history: &[Line], live: &[Line]) {
     let painted = paint_frame(term, screen, history, live, None);
     assert_eq!(painted, Painted::Drawn);
@@ -1181,8 +953,6 @@ mod tests {
     painted
   }
 
-  /// `text` as a soft-wrapped block at `width`, then `after` as plain
-  /// rows.
   fn block_then(text: &str, width: usize, after: &[&str]) -> Vec<Line> {
     let mut lines = crate::soft_wrap::rows(" ", text, crate::style::Style::default(), width);
     lines.extend(rows(after));
@@ -1215,8 +985,6 @@ mod tests {
     );
   }
 
-  /// A changed piece rewrites the whole block, and the rows around it
-  /// stay where the writer tracks them.
   #[test]
   fn a_changed_block_is_rewritten_whole_in_place() {
     let _global = live_area_lock();
@@ -1241,8 +1009,6 @@ mod tests {
     assert_eq!(screen.logical(), [format!(" {other}"), "> c".to_string()]);
   }
 
-  /// A block appended at the bottom of the screen scrolls it by its own
-  /// rows only: later frames still land on the right rows.
   #[test]
   fn a_block_appended_at_the_bottom_keeps_the_row_count_exact() {
     let _global = live_area_lock();
@@ -1287,8 +1053,6 @@ mod tests {
     );
   }
 
-  /// A block whose head is clipped off the top of the screen starts at
-  /// its first shown row.
   #[test]
   fn a_clipped_block_starts_at_its_first_shown_row() {
     let _global = live_area_lock();
@@ -1310,9 +1074,6 @@ mod tests {
     assert_eq!(screen.all(), ["you: hi", "reply", "> |"]);
   }
 
-  /// Regression: a frame with history rows erased below its last live
-  /// row after writing it, which cut the last cell of a row that fills
-  /// the width (the editor box's corner).
   #[test]
   fn a_full_width_last_row_keeps_its_last_cell_below_history() {
     let _global = live_area_lock();
@@ -1435,7 +1196,6 @@ mod tests {
     assert!(again.is_empty(), "a second park writes nothing");
   }
 
-  /// A bordered box `width` cells wide, like the editor's.
   fn editor_box(width: usize, body: &str) -> Vec<Line> {
     let inner = width - 2;
     [
@@ -1455,10 +1215,6 @@ mod tests {
       .collect()
   }
 
-  /// A width change keeps scrollback as written: the terminal reflows
-  /// it, and the next frame redraws only the live area from where the
-  /// reflow put it, never a history row or a screen or scrollback
-  /// clear. A full-width box exercises the reflow both ways.
   #[test]
   fn a_resize_keeps_scrollback_and_redraws_only_the_live_area() {
     let _global = live_area_lock();
@@ -1497,8 +1253,6 @@ mod tests {
       let all = screen.all();
       assert_eq!(all[all.len() - 3..], texts(&live));
 
-      // The shadow screen follows the reflow: the next frame is a
-      // plain update again.
       let typed = editor_box(usize::from(new_width), "> draft!");
       let painted = paint_frame(
         &mut term,
@@ -1512,27 +1266,18 @@ mod tests {
     }
   }
 
-  /// A shadow screen out of step with the state tracked fails the
-  /// update check; the full redraw starts from the shadow's cursor,
-  /// passes, and puts the screen right.
   #[test]
   fn a_desynced_live_area_is_redrawn_whole() {
     let _global = live_area_lock();
     let mut term = InlineTerminal::new(40, 6);
     let mut screen = Vt::new(40, 6);
     paint(&mut term, &mut screen, &[], &["a", "b", "c"]);
-    // The writer believes the cursor is on row 0; it is on row 2, so
-    // the update's moves land two rows too low.
     term.cursor_row = 0;
     let painted = paint_frame(&mut term, &mut screen, &[], &rows(&["a", "B", "C"]), None);
     assert_eq!(painted, Painted::Redrawn);
     assert_eq!(screen.all(), ["a", "B", "C"]);
   }
 
-  /// A changed block whose write the bytes drop fails the check, even
-  /// though its rows on the screen copy are the shadow's own: the
-  /// frame then goes to the full redraw (`Painted::Redrawn`). The same
-  /// holds for a blank row that should now show text.
   #[test]
   fn a_changed_block_the_bytes_never_write_fails_the_check() {
     let _global = live_area_lock();
@@ -1559,8 +1304,6 @@ mod tests {
     }
   }
 
-  /// A frame no check lets through writes nothing and is reported; its
-  /// history rows go out with the next frame, in order.
   #[test]
   fn a_frame_both_checks_reject_is_not_written_and_its_history_waits() {
     let _global = live_area_lock();
@@ -1568,7 +1311,6 @@ mod tests {
     let mut term = InlineTerminal::new(40, 6);
     let mut screen = Vt::new(40, 6);
     paint(&mut term, &mut screen, &[], &["> |"]);
-    // An image row whose raw text moves the cursor up.
     let image = "\x1b[2A\x1b_Ga=T;QUJD\x1b\\";
     let mut out = Vec::new();
     let painted = term
@@ -1590,11 +1332,6 @@ mod tests {
     assert_eq!(screen.all(), ["kept 1", "kept 2", "> |"]);
   }
 
-  /// Rejections never end the surface: a release with history still
-  /// pending reports it instead of dropping it; ten frames in a row
-  /// that fail all three checks each come back as
-  /// `Painted::Rejected`, the log holds the 1st, 2nd, 4th and 8th of
-  /// them, and the next good frame is shown.
   #[test]
   fn rejections_in_a_row_never_end_the_surface() {
     let _global = live_area_lock();
@@ -1672,9 +1409,6 @@ mod tests {
     *REJECTION_LOG.lock().unwrap_or_else(PoisonError::into_inner) = None;
   }
 
-  /// The shell around the compiled paint decision: each redraw is built
-  /// only when the core asks for its check, and the frame the core picks
-  /// is the one its attempt built (all eight check triples).
   #[test]
   fn paint_decision_builds_each_redraw_only_when_asked() {
     use Check::{Fail, Pass};
@@ -1703,8 +1437,6 @@ mod tests {
     }
   }
 
-  /// A styled transcript row 80 to 120 cells wide, in the colors of
-  /// `theme`.
   fn styled_row(theme: &crate::theme::Theme, n: usize) -> Line {
     use crate::style::Modifier;
     use crate::theme::ThemeColor;
@@ -1730,9 +1462,6 @@ mod tests {
     ]
   }
 
-  /// The cost of the off-screen check: a first frame with 5,000
-  /// history rows under a 40-row live area, then 300 streaming frames.
-  /// Run with `--ignored --nocapture`.
   #[test]
   #[ignore = "measurement; prints timings"]
   fn verify_cost_on_a_large_transcript() {
@@ -1804,12 +1533,6 @@ mod tests {
             with.0, with.1, check.0, check.1, without.0, without.1);
   }
 
-  /// Control characters in row text never move the cursor: `\r`, `\n`,
-  /// backspace, BEL, NEL and cursor or erase sequences are dropped (the
-  /// width measure counts them zero), and the text after an escape the
-  /// measure does not know (`ESC 7`) prints as the measure counts it. So
-  /// every row stays on its own line and the frame's own update passes
-  /// its check.
   #[test]
   fn control_characters_in_rows_never_move_the_cursor() {
     let _global = live_area_lock();
@@ -1825,12 +1548,6 @@ mod tests {
     assert_eq!(screen.all(), ["hi", "abc", "tuv", "zq7w", "> |"]);
   }
 
-  /// Frames that keep the writer's contract (rows fitted to the width,
-  /// a block never inside another) are drawn by their own update or
-  /// their full redraw: never resynced, never rejected. This holds across
-  /// resizes, releases and clears, with history rows, soft-wrapped
-  /// blocks and wide, combining, emoji, control-character, hyperlink and
-  /// styled rows.
   #[test]
   fn frames_that_keep_the_contract_are_always_drawn() {
     use crate::soft_wrap::{content, row_wrap, RowWrap};
@@ -1901,7 +1618,6 @@ mod tests {
           })
           .collect();
         for _ in 0..rng.below(3) {
-          // A block goes between blocks, never inside one.
           let starts: Vec<usize> = (0..=live.len())
             .filter(|&at| {
               live

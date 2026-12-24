@@ -40,19 +40,10 @@
         }
       }
 
-      /**
-       * True when the entry is the root of its tree: no parent, or a self-parent. Every walk
-       * that follows `parentId` (buildTree, buildActivePathIds, getPath) stops here, so the
-       * question is answered once.
-       */
       function isRootEntry(entry: SessionEntry): boolean {
         return !entry.parentId || entry.parentId === entry.id;
       }
 
-      /**
-       * Walk an entry's ancestors from itself up to the root. Returns [] when the entry is
-       * unknown; each yielded entry has already been yielded by the previous step.
-       */
       function* ancestors(entry: SessionEntry): Generator<SessionEntry> {
         let current: SessionEntry | undefined = entry;
         while (current) {
@@ -62,12 +53,6 @@
         }
       }
 
-      /**
-       * A message entry classified once, where the entries are decoded, into the variants the
-       * renderers and filters read. Every variant carries its role and its message, so no call
-       * site re-tests `entry.type` and `message.role` to get at them; the narrowing lives only
-       * in `classifyMessage`.
-       */
       type MessageEntryInfo =
         | { kind: 'user'; role: 'user'; message: UserMessage }
         | { kind: 'assistant'; role: 'assistant'; message: AssistantMessage }
@@ -75,11 +60,6 @@
         | { kind: 'bash'; role: 'bashExecution'; message: BashExecutionMessage }
         | { kind: 'other'; role: AgentMessage['role']; message: AgentMessage };
 
-      /**
-       * Which variant a message belongs to: the role alone decides it, once, here. Every role
-       * `AgentMessage` can carry is listed. The four with a renderer of their own are their own
-       * variant; the legacy summary and custom roles are `other`, whose label prints the role.
-       */
       function classifyMessage(msg: AgentMessage): MessageEntryInfo {
         switch (msg.role) {
           case 'user':
@@ -103,27 +83,15 @@
         messageEntryInfos.set(entry.id, classifyMessage(entry.message));
       }
 
-      /**
-       * The classified form of a message entry (null for entries without a message): the
-       * question "which kind of message is this" is answered here once, and `messageRole`
-       * gives the filters the role alone.
-       */
       function messageInfo(entry: SessionEntry): MessageEntryInfo | null {
         return entry.type === 'message' ? messageEntryInfos.get(entry.id) ?? null : null;
       }
 
-      /** The message entry's role (null for entries without a message). */
       function messageRole(entry: SessionEntry): AgentMessage['role'] | null {
         const info = messageInfo(entry);
         return info === null ? null : info.role;
       }
 
-      /**
-       * A message entry's text for the search index: the user and assistant messages' text
-       * blocks joined with no separator (the original `extractContent`), and nothing for the
-       * other kinds. The string-form user content is kept verbatim (a block list would drop
-       * it).
-       */
       function messageSearchText(entry: SessionEntry): string {
         const info = messageInfo(entry);
         if (info?.kind === 'user') {
@@ -134,10 +102,6 @@
         return '';
       }
 
-      /**
-       * Build tree structure from flat entries.
-       * Returns array of root nodes, each with { entry, children, label }.
-       */
       function buildTree(): TreeNode[] {
         const nodeMap = new Map<string, TreeNode>();
         const roots: TreeNode[] = [];
@@ -176,9 +140,6 @@
         return roots;
       }
 
-      /**
-       * Build set of entry IDs on path from root to target.
-       */
       function buildActivePathIds(targetId: string | null): Set<string> {
         const ids = new Set<string>();
         const start = byId.get(targetId);
@@ -190,9 +151,6 @@
         return ids;
       }
 
-      /**
-       * Get array of entries from root to target (the conversation path).
-       */
       function getPath(targetId: string | null): SessionEntry[] {
         const start = byId.get(targetId);
         return start ? [...ancestors(start)].reverse() : [];
@@ -200,11 +158,6 @@
 
       let treeNodeMap: Map<string, TreeNode> | null = null;
 
-      /**
-       * Find the newest leaf node reachable from a given node.
-       * This allows clicking any node in a branch to show the full branch.
-       * Children are sorted by timestamp, so the newest is always last.
-       */
       function findNewestLeaf(nodeId: string): string {
         if (!treeNodeMap) {
           treeNodeMap = new Map();
@@ -226,11 +179,6 @@
         return current.entry.id;
       }
 
-      /**
-       * Flatten tree into list with indentation and connector info.
-       * Returns array of { node, indent, showConnector, isLast, gutters, isVirtualRootChild, multipleRoots }.
-       * Matches tree-selector.ts logic exactly.
-       */
       function flattenTree(roots: TreeNode[], activePathIds: ReadonlySet<string | undefined>): FlatNode[] {
         const result: FlatNode[] = [];
         const multipleRoots = roots.length > 1;
@@ -295,9 +243,6 @@
         return result;
       }
 
-      /**
-       * Build ASCII prefix string for tree node.
-       */
       function buildTreePrefix(flatNode: FlatNode): string {
         const { indent, showConnector, isLast, gutters, isVirtualRootChild, multipleRoots } = flatNode;
         const displayIndent = multipleRoots ? Math.max(0, indent - 1) : indent;
@@ -342,11 +287,6 @@
         return '';
       }
 
-      /**
-       * Parse a skill block from message text.
-       * Returns null if the text doesn't contain a skill block.
-       * Matches the format: <skill name="..." location="...">\n...\n</skill>\n\nuser message
-       */
       function parseSkillBlock(text: string): SkillBlock | null {
         const match = text.match(/^<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n([\s\S]+))?$/);
         if (!match) return null;
@@ -417,9 +357,6 @@
         return parts.join(' ').toLowerCase();
       }
 
-      /**
-       * Filter flat nodes based on current filterMode and searchQuery.
-       */
       function filterNodes(flatNodes: FlatNode[], currentLeafId: string | null): FlatNode[] {
         const searchTokens = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -461,7 +398,7 @@
               passesFilter = true;
               break;
             case 'default':
-            default: // 'default'
+            default:
               passesFilter = !isSettingsEntry;
               break;
           }
@@ -481,12 +418,6 @@
         return filtered;
       }
 
-      /**
-       * Recompute indentation/connectors for the filtered view
-       *
-       * Filtering can hide intermediate entries; descendants attach to the nearest visible ancestor.
-       * Keep indentation semantics aligned with flattenTree() so single-child chains don't drift right.
-       */
       function recalculateVisualStructure(filteredNodes: FlatNode[], allFlatNodes: FlatNode[]): void {
         if (filteredNodes.length === 0) return;
 
@@ -510,7 +441,7 @@
 
         const visibleParent = new Map<string, string | null>();
         const visibleChildren: KeyedMap<string | null, string[]> = new Map<string | null, string[], 'keyed'>();
-        visibleChildren.set(null, []); // root-level nodes
+        visibleChildren.set(null, []);
 
         for (const flatNode of filteredNodes) {
           const nodeId = flatNode.node.entry.id;
@@ -651,17 +582,11 @@
         return div.innerHTML;
       }
 
-      /**
-       * Truncate string to maxLen chars, append "..." if truncated.
-       */
       function truncate(s: string, maxLen = 100): string {
         if (s.length <= maxLen) return s;
         return s.slice(0, maxLen) + '...';
       }
 
-      /**
-       * Get display text for tree node (returns HTML string).
-       */
       function getTreeNodeDisplayHtml(entry: SessionEntry, label: string | undefined): string {
         const normalize: (s: string) => string = s => s.replace(/[\n\t]/g, ' ').trim();
         const labelHtml = label ? `<span class="tree-label">[${escapeHtml(label)}]</span> ` : '';
@@ -839,19 +764,16 @@
         return text.replace(/\t/g, '   ');
       }
 
-      /** Safely coerce value to string for display. Returns null if invalid type. */
       function str(value: JsonValue | undefined): string | null {
         if (typeof value === 'string') return value;
         if (value == null) return '';
         return null;
       }
 
-      /** A string argument for the tree's one-line summaries: '' when absent, '[invalid arg]' when not a string. */
       function argText(value: JsonValue | undefined): string {
         return str(value) ?? '[invalid arg]';
       }
 
-      /** A numeric argument: the number, undefined when absent, null when not a number. */
       function num(value: JsonValue | undefined): number | null | undefined {
         if (typeof value === 'number') return value;
         if (value == null) return undefined;
@@ -872,11 +794,6 @@
         return extToLang[ext];
       }
 
-      /**
-       * The tool result of a tool call, found once where the entries are decoded: the first
-       * toolResult message whose `toolCallId` matches, in entry order (what `findToolResult`
-       * used to search per call), or null while the call has no result yet.
-       */
       const toolResultByCallId = new Map<string, ToolResultMessage>();
       for (const entry of entries) {
         if (entry.type === 'message' && entry.message.role === 'toolResult') {
@@ -887,7 +804,6 @@
         }
       }
 
-      /** The tool result of a tool call: the indexed first match, null while none exists. */
       function findToolResult(toolCallId: string): ToolResultMessage | null {
         return toolResultByCallId.get(toolCallId) ?? null;
       }
@@ -1085,10 +1001,6 @@
         return html;
       }
 
-      /**
-       * Download the session data as a JSONL file.
-       * Reconstructs the original format: header line + entry lines.
-       */
       window.downloadSessionJson = function(): void {
         const lines: string[] = [];
         if (header) {
@@ -1110,10 +1022,6 @@
         URL.revokeObjectURL(url);
       }
 
-      /**
-       * Build a shareable URL for a specific message.
-       * URL format: base?gistId&leafId=<leafId>&targetId=<entryId>
-       */
       function buildShareUrl(entryId: string): string {
         const baseUrlMeta = document.querySelector<HTMLMetaElement>('meta[name="pi-share-base-url"]');
         const baseUrl = baseUrlMeta ? baseUrlMeta.content : window.location.href.split('?')[0];
@@ -1133,10 +1041,6 @@
         return url.toString();
       }
 
-      /**
-       * Copy text to clipboard with visual feedback.
-       * Uses navigator.clipboard with fallback to execCommand for HTTP contexts.
-       */
       async function copyToClipboard(text: string, button: HTMLElement): Promise<void> {
         let success = false;
         try {
@@ -1173,9 +1077,6 @@
         }
       }
 
-      /**
-       * Render the copy-link button HTML for a message.
-       */
       function renderCopyLinkButton(entryId: string): string {
         return `<button class="copy-link-btn" data-entry-id="${escapeHtml(entryId)}" title="Copy link to this message">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1268,7 +1169,6 @@
             }
 
             case 'bash': {
-              // No exitCode: the command is still running (or ended without one); no exit to show.
               const bashMsg = info.message;
               const failed = bashMsg.exitCode !== undefined && bashMsg.exitCode !== 0;
               const isError = bashMsg.cancelled || failed;
@@ -1322,18 +1222,15 @@
         return '';
       }
 
-      /** An assistant message's blocks ([] for a malformed message, which has none to render). */
       function blocksOf(msg: AssistantMessage): readonly AssistantContentBlock[] {
         return Array.isArray(msg.content) ? msg.content : [];
       }
 
-      /** A user message's image blocks ([] for the string-form content, which carries none). */
       function imageBlocksOf(msg: UserMessage): readonly ImageContent[] {
         const { content } = msg;
         return Array.isArray(content) ? content.filter(c => c.type === 'image') : [];
       }
 
-      /** A message's images as their block, and nothing at all when it has none. */
       function renderMessageImages(images: readonly ImageContent[]): string {
         if (images.length === 0) return '';
         let html = '<div class="message-images">';

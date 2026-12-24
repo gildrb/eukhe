@@ -2,12 +2,6 @@ import Base
 import ./wire.bend as W
 import ./sandbox.bend as M
 
-# ffi_sandbox: the hand-back's plan of one path (bend/sandbox.bend `plan`)
-# as an entry of the compiled Bend core. The request is the path's three
-# contents, the parent's, the base's and the child's, each as a
-# Maybe<Nat> (None: no file; equal contents are equal ids). The reply is
-# the Plan: its tag (Keep 0, Clash 1, Take 2, Drop 3), then Keep's taken.
-
 def put_doc(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
     case None{}:
@@ -43,7 +37,6 @@ def get_doc.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 def get_doc(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_doc.go(W.get_nat(s))
 
-# the request
 def put_req(p: Maybe<&2, Nat>, b: Maybe<&2, Nat>, c: Maybe<&2, Nat>) -> String:
   put_doc(p, put_doc(b, put_doc(c, "")))
 
@@ -86,6 +79,5 @@ def run.p(r: W.Dec<Maybe<&2, Nat>>) -> String:
     case W.Bad{}:
       W.err("sandbox: bad parent content")
 
-# the entry
 def ffi(input: String) -> String:
   run.p(get_doc(input))

@@ -27,11 +27,6 @@ members = [
     "crates/eukhe-cli",
 ]
 
-# crossterm 0.28.1 with the changes listed in the fork's PATCHES.md (a 250ms
-# kitty support check that never starves the app reader and closes with a
-# look, a tty drained on every edge, the parked reader's waker, the bare
-# CSI-u provenance), pinned by commit: branch eukhe-0.28.1, tag
-# eukhe-0.28.1-2.
 [patch.crates-io]
 crossterm = { git = "https://github.com/gildrb/crossterm", rev = "012fb0a23cb51cefea51ee8047caeecd0bb8d3b3" }
 
@@ -39,19 +34,10 @@ crossterm = { git = "https://github.com/gildrb/crossterm", rev = "012fb0a23cb51c
 version = "0.10.0"
 edition = "2021"
 license = "MIT"
-# Never published to a registry: the release is the GitHub tarball built by
-# eukhe-release.yml. cargo-deny's allow-wildcard-paths accepts the
-# workspace's version-less path dependencies only for unpublished crates.
 publish = false
 
 [workspace.dependencies]
-# rc: a shared (`Arc`) entry or message serializes as the value it holds.
 serde = { version = "1", features = ["derive", "rc"] }
-# preserve_order: serde_json::Map keeps insertion order (IndexMap) so every
-# wire/durable JSON surface serializes in construction order — the JS object
-# model the TS daemon and session files byte-emit. Without it the Map is a
-# BTreeMap and every Value-built frame re-sorts its keys alphabetically,
-# diverging from the TS byte stream (e.g. compaction `details` order).
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"
 tokio = { version = "1", features = ["full"] }
@@ -68,31 +54,13 @@ eukhe-shell = { path = "crates/eukhe-shell" }
 thiserror = "2"
 futures = "0.3"
 toml = "1"
-# Dev-only; the default fork/timeout features are unused.
 proptest = { version = "1.11", default-features = false, features = ["std"] }
-# The eukhe and eukhe-daemon binaries' global allocator: returns freed
-# pages to the OS and caps arena sprawl without unsafe in eukhe code
-# (replaces glibc mallopt/malloc_trim). MIT.
-# `no_thp`: without it, mimalloc v3 marks its 1 GiB arenas MADV_HUGEPAGE.
-# On a host with THP defrag "madvise", each first touch of a 2 MiB arena
-# region then runs direct compaction in the faulting thread. On fragmented
-# memory that is 0.2-2 s of kernel CPU, and a tokio worker thread that
-# faults in that window stalls every task queued on it (the 1.1-1.9 s
-# /context reads of context_latency_e2e). The feature only removes that
-# madvise: the process THP mode and the THP mode of child processes stay
-# as the host sets them.
 mimalloc = { version = "0.1", features = ["no_thp"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
-# The pedantic gate the five clippy campaigns earned (eukhe-daemon #3029,
-# eukhe-cli #3050, eukhe-core #3093, the small crates #3110, eukhe-tui #3134):
-# every workspace member is pedantic-clean; CI's -D warnings bar turns
-# this warn class into errors, and the per-crate #![allow] exceptions
-# (the design-choice classes, each with its in-code justification) keep
-# their force under the manifest route.
 pedantic = "warn"
 redundant_clone = "warn"
 clone_on_copy = "warn"
@@ -159,44 +127,13 @@ unnecessary_literal_bound = "warn"
 unnecessary_semicolon = "warn"
 used_underscore_binding = "warn"
 
-# Dev and test builds keep file:line in backtraces of eukhe's own crates and
-# drop the rest of the debug info (variables, types): smaller objects, faster
-# links. Dependencies build without debug info (their frames keep function
-# names): measured on an M4 (median of 3, -j4), clean dev build 89.0 -> 85.4 s,
-# `cargo test --no-run` after a one-line eukhe-core edit 64.2 -> 62.6 s, the
-# binary after that edit 10.9 -> 10.4 s. A debugger session that needs
-# locals: CARGO_PROFILE_DEV_DEBUG=full.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
 
-# `cargo build --release` is the local optimized build: cargo's defaults (no
-# cross-crate LTO, 16 codegen units, no debug info). Measured on an M4 against
-# fat LTO in one unit with line tables: clean 573 -> 283 s, a one-line
-# eukhe-core edit 611 -> 179 s or less. The shipped binary is the dist profile.
 
-# The shipped build: eukhe-release.yml, nix/source.nix, `make
-# release-dry-run`/`package` (`cargo build --profile dist`). Fat LTO in one
-# codegen unit. Measured in the release jobs (median of 3): linux-x64 16.3 min
-# against 11.9 (thin LTO, 16 units) for a .tar.xz of 27.6 MB against 31.9 and
-# 99 MB unpacked against 144; linux-arm64 17.5 against 11.3 min, 22.8 against
-# 26.8 MB, 92 against 141 MB unpacked. Fat LTO in 16 units is slower than in
-# one and runs out of memory on the runners. Builds emit line tables and do
-# NOT strip at link: the release pipeline's split_debug step produces the
-# SHIPPED binary (objcopy --strip-debug: DWARF gone, function names stay) and
-# the split-debug decoder sidecar (objcopy --only-keep-debug, gzipped) from
-# the SAME linked image, so the decoder's addresses match the shipped binary
-# exactly (link-stage layout differs when stripping runs at link). The
-# shipped binary's panic backtraces keep function names but lose file:line;
-# the decoder restores file:line offline and ships as a SEPARATE release
-# asset, never install payload (assemble_artifacts.py hard-fails on decoder
-# sidecars). .dynsym survives stripping, so dynamic linking and the GLIBC
-# baseline gate are unaffected. The macOS release job overrides dist with
-# per-crate LTO, 16 units and no debug info. It ships no decoder and keeps
-# function names. The ARM Linux release job uses thin LTO in 16 units to
-# stay inside the runner's memory.
 [profile.dist]
 inherits = "release"
 lto = "fat"

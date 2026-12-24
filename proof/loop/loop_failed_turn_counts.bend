@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_failed_turn_counts
-#
-# PROOF: the condition is split: with none the premise is False == True;
-# with one the event is the loop's own (lb.turn_mine: Nat.is_eq(i, i) is
-# True) and the step of a failed turn computes to the gate with 1 + f
-# failed turns, which asks for the check of iteration i.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/loop.bend as Lp

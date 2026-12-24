@@ -9,12 +9,9 @@ use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
 use serde::Deserialize;
 
-/// The pre-tokenizer regex of `ByteLevel` with `use_regex` (GPT-2's).
 const BYTE_LEVEL_PATTERN: &str =
   r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
 
-/// GPT-2's byte → character map: printable bytes stand for themselves,
-/// the others take the characters from U+0100 on, in byte order.
 const BYTE_CHARS: [char; 256] = byte_chars();
 
 const fn byte_chars() -> [char; 256] {
@@ -38,8 +35,6 @@ const fn byte_chars() -> [char; 256] {
   chars
 }
 
-/// Invert the byte alphabet once. At most 256 characters can be shifted
-/// above U+00FF; any other character is not byte-level text.
 const CHAR_BYTES: [Option<u8>; 512] = {
   let mut inverse = [None; 512];
   let mut byte = 0_u8;
@@ -53,7 +48,6 @@ const CHAR_BYTES: [Option<u8>; 512] = {
   inverse
 };
 
-/// Why a `tokenizer.json` did not load, or a text did not encode.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TokenizerError {
   #[error("{0}")]
@@ -64,7 +58,6 @@ pub(crate) enum TokenizerError {
   Unsupported(String),
   #[error("merge {0:?}: not two vocabulary tokens")]
   Merge(String),
-  /// Boxed: the regex error is large, and every result carries this type.
   #[error("pre-tokenizer regex: {0}")]
   Pattern(Box<fancy_regex::Error>),
   #[error("added tokens: {0}")]
@@ -77,29 +70,20 @@ impl From<fancy_regex::Error> for TokenizerError {
   }
 }
 
-/// A loaded byte-level BPE tokenizer.
 pub(crate) struct Tokenizer {
   vocab: HashMap<String, u32>,
   tokens: HashMap<u32, String>,
-  /// Token pair → (rank, merged token).
   merges: HashMap<(u32, u32), (usize, u32)>,
   ignore_merges: bool,
   steps: Vec<Step>,
   added: AddedTokens,
 }
 
-/// One pre-tokenizer step.
 enum Step {
-  /// Splits each piece around the regex's matches, keeping them.
   Split(Regex),
-  /// Writes each byte as its byte-level character. A requested regex
-  /// split is compiled as a preceding [`Step::Split`].
   ByteLevel,
 }
 
-/// The file's added tokens: matched in the raw text before anything else
-/// (`normalized: false` first, then `normalized: true` in what is left, as
-/// the reference implementation does), and mapped straight to their id.
 struct AddedTokens {
   matchers: [Option<Matcher>; 2],
   ids: HashMap<String, u32>,
@@ -107,7 +91,6 @@ struct AddedTokens {
   special: HashSet<String>,
 }
 
-/// Leftmost-longest matching of a set of added tokens.
 struct Matcher {
   automaton: AhoCorasick,
   ids: Vec<u32>,
@@ -129,8 +112,6 @@ impl Matcher {
 }
 
 impl AddedTokens {
-  /// The file's added tokens; empty contents are left out, as the
-  /// reference implementation does.
   fn new(tokens: &[AddedTokenFile]) -> Result<AddedTokens, TokenizerError> {
     let mut raw = Vec::new();
     let mut normalized = Vec::new();
@@ -167,8 +148,6 @@ impl AddedTokens {
   }
 }
 
-/// Each piece split around `pattern`'s matches, matches kept as pieces of
-/// their own; empty pieces are left out.
 fn split_isolated(pattern: &Regex, pieces: &[String]) -> Result<Vec<String>, TokenizerError> {
   let mut split = Vec::with_capacity(pieces.len());
   for piece in pieces {
@@ -190,7 +169,6 @@ fn split_isolated(pattern: &Regex, pieces: &[String]) -> Result<Vec<String>, Tok
   Ok(split)
 }
 
-/// One character of a word under merge.
 #[derive(Clone, Copy)]
 struct Symbol {
   id: u32,
@@ -200,12 +178,7 @@ struct Symbol {
 }
 
 impl Tokenizer {
-  /// Loads a `tokenizer.json`.
-  ///
   /// # Errors
-  ///
-  /// The file does not read or parse, a merge names a token outside the
-  /// vocabulary, or it uses a setting this tokenizer does not implement.
   pub(crate) fn from_file(path: &Path) -> Result<Tokenizer, TokenizerError> {
     let file: TokenizerFile = serde_json::from_slice(&std::fs::read(path)?)?;
     let unsupported = |setting: &str| Err(TokenizerError::Unsupported(setting.to_owned()));
@@ -293,7 +266,6 @@ impl Tokenizer {
     })
   }
 
-  /// The id of a token: an added token's, else the vocabulary's.
   pub(crate) fn token_to_id(&self, token: &str) -> Option<u32> {
     self
       .added
@@ -303,21 +275,13 @@ impl Tokenizer {
       .copied()
   }
 
-  /// The ids of `text`. Special tokens written in the text become their
-  /// ids; no template tokens are added.
-  ///
   /// # Errors
-  ///
-  /// [`TokenizerError::Pattern`] when a pre-tokenizer regex gives up
-  /// (its backtracking limit).
   pub(crate) fn encode(&self, text: &str) -> Result<Vec<u32>, TokenizerError> {
     let mut ids = Vec::new();
     self.encode_segment(text, &self.added.matchers, &mut ids)?;
     Ok(ids)
   }
 
-  /// Match raw tokens first, then normalized tokens in the gaps. Only
-  /// text left after both passes goes through the pre-tokenizer and BPE.
   fn encode_segment(
     &self,
     text: &str,
@@ -357,9 +321,6 @@ impl Tokenizer {
     Ok(())
   }
 
-  /// Appends the BPE ids of one pre-tokenized piece: its characters,
-  /// merged lowest rank first (leftmost on a tie) until no ranked pair
-  /// is left.
   fn merge(&self, piece: &str, ids: &mut Vec<u32>) {
     if self.ignore_merges {
       if let Some(id) = self.vocab.get(piece) {
@@ -369,8 +330,6 @@ impl Tokenizer {
     }
     let mut symbols: Vec<Symbol> = Vec::with_capacity(piece.len());
     for (start, c) in piece.char_indices() {
-      // A character outside the vocabulary has no id (no unk token):
-      // it is dropped, as the reference implementation does.
       if let Some(id) = self.vocab.get(&piece[start..start + c.len_utf8()]) {
         let index = symbols.len();
         let prev = index.checked_sub(1);
@@ -431,8 +390,6 @@ impl Tokenizer {
     );
   }
 
-  /// The text of `ids`, special tokens left out. Unknown ids are skipped;
-  /// bytes that do not form UTF-8 become U+FFFD.
   pub(crate) fn decode(&self, ids: &[u32]) -> String {
     let mut bytes = Vec::new();
     for id in ids {
@@ -447,7 +404,6 @@ impl Tokenizer {
         if let Some(&Some(byte)) = CHAR_BYTES.get(c as usize) {
           bytes.push(byte);
         } else {
-          // Not byte-level text (an added token): its own bytes.
           bytes.truncate(start);
           bytes.extend_from_slice(token.as_bytes());
           break;
@@ -458,7 +414,6 @@ impl Tokenizer {
   }
 }
 
-/// Appends the steps of a pre-tokenizer (a `Sequence` in order).
 fn push_steps(file: PreTokenizerFile, steps: &mut Vec<Step>) -> Result<(), TokenizerError> {
   match file {
     PreTokenizerFile::Sequence { pretokenizers } => {
@@ -494,8 +449,6 @@ fn push_steps(file: PreTokenizerFile, steps: &mut Vec<Step>) -> Result<(), Token
   Ok(())
 }
 
-/// The parts of `tokenizer.json` this tokenizer reads. `post_processor`
-/// is not read: encoding adds no template tokens.
 #[derive(Deserialize)]
 struct TokenizerFile {
   added_tokens: Vec<AddedTokenFile>,
@@ -564,7 +517,6 @@ enum ModelFile {
   },
 }
 
-/// A merge: `["a", "b"]` or the older `"a b"`.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum MergeFile {

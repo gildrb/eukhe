@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW orphan_ffi_answers_spelled
-#
-# PROOF: the spelled request reads back field by field (LA.oe.run), which
-# with nothing left answers the entry's reply on the model's decision, the
-# spelled spec decision (LA.oe.answer).
-
 import Base
 import ../../bend/ffi_orphan.bend as FO
 import ../../laws/orphan.bend as Orphan

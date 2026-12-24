@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW err_text_entry_left_over
-#
-# PROOF: the spelled request reads back with the rest after it
-# (LA.etb.req); the rest is not empty, so the entry answers the error.
-
 import Base
 import ../../bend/ffi_err_text.bend as FE
 import ../../bend/wire.bend as Wr

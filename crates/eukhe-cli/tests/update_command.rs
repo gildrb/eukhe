@@ -19,16 +19,12 @@ const PLATFORM: &str = "linux-arm64";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: &str = "darwin-arm64";
 
-/// One route of the stub: the body, and how many bytes of it to send
-/// before the connection closes (the header always names the whole body).
 #[derive(Clone)]
 struct Route {
   body: Vec<u8>,
   sent: usize,
 }
 
-/// An HTTP/1.1 server on a loopback port that answers fixed routes, one
-/// request per connection. Bound before the binary starts: ready at once.
 struct Stub {
   port: u16,
 }
@@ -81,7 +77,6 @@ fn full(body: Vec<u8>) -> Route {
   Route { body, sent }
 }
 
-/// The payload files of `version`, each naming the version.
 fn payload_files(version: &str) -> Vec<(&'static str, String)> {
   vec![
     ("eukhe", format!("#!/bin/sh\necho {version}\n")),
@@ -92,7 +87,6 @@ fn payload_files(version: &str) -> Vec<(&'static str, String)> {
   ]
 }
 
-/// The release `.tar.xz` of `version`: the payload at the archive root.
 fn tarball(version: &str) -> Vec<u8> {
   let xz = liblzma::write::XzEncoder::new(Vec::new(), 0);
   let mut archive = tar::Builder::new(xz);
@@ -112,10 +106,6 @@ fn sha256(bytes: &[u8]) -> String {
   format!("{:x}", Sha256::digest(bytes))
 }
 
-/// The routes of a release `version` whose SHA256SUMS lists `sum` for the
-/// tarball (`None`: its real sum) and whose tarball route sends `sent`
-/// bytes (`None`: all), and a pin (`/pin/release.json`) of the tarball's
-/// real hash.
 fn release(version: &str, sum: Option<&str>, sent: Option<usize>) -> HashMap<String, Route> {
   let digest = Sha256::digest(tarball(version));
   let hash = base64::engine::general_purpose::STANDARD.encode(digest);
@@ -127,9 +117,6 @@ fn release(version: &str, sum: Option<&str>, sent: Option<usize>) -> HashMap<Str
   routes
 }
 
-/// The `nix/release.json` of `version` pinning the `.tar.xz` by `hash`
-/// (base64 sha256), beside a `.tar.gz` twin of another hash, as the release
-/// workflow writes it.
 fn pin(version: &str, hash: &str) -> String {
   let gz = base64::engine::general_purpose::STANDARD.encode([1u8; 32]);
   let url = format!(
@@ -140,7 +127,6 @@ fn pin(version: &str, hash: &str) -> String {
     )
 }
 
-/// The release routes alone (see [`release`]).
 fn unpinned(version: &str, sum: Option<&str>, sent: Option<usize>) -> HashMap<String, Route> {
   let tag = format!("eukhe-v{version}");
   let name = format!("eukhe-{version}-{PLATFORM}.tar.xz");
@@ -167,8 +153,6 @@ fn unpinned(version: &str, sum: Option<&str>, sent: Option<usize>) -> HashMap<St
   ])
 }
 
-/// An install as install.sh leaves it: `root/eukhe-<OLD>` holding the real
-/// binary (its package.json makes it report OLD) and `bin/eukhe`.
 struct Install {
   dir: tempfile::TempDir,
 }
@@ -203,7 +187,6 @@ impl Install {
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
   }
 
-  /// Runs `exe update <args>` against `releases`.
   fn run(&self, exe: &Path, args: &[&str], releases: &str) -> (i32, String, String) {
     let home = self.base().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -238,7 +221,6 @@ impl Install {
     self.run(&self.bin().join("eukhe"), args, releases)
   }
 
-  /// Every file under the install (root and bin), with its content.
   fn tree(&self) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     walk(&self.root(), &self.base(), &mut files);
@@ -343,7 +325,6 @@ fn an_update_installs_the_new_payload_and_switches_the_launcher() {
     std::fs::read_to_string(install.bin().join("eukhe")).unwrap(),
     launcher_script(&new_payload)
   );
-  // The previous payload stays for a running daemon; no stage remains.
   let mut entries: Vec<String> = std::fs::read_dir(install.root())
     .unwrap()
     .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -376,7 +357,6 @@ fn the_newest_release_already_installed_changes_nothing() {
 #[test]
 fn a_checksum_mismatch_leaves_the_install_untouched() {
   let install = Install::new();
-  // SHA256SUMS and the pin agree on a sum the tarball does not have.
   let wrong = "0".repeat(64);
   let mut routes = release(NEW, Some(&wrong), None);
   let zeros = base64::engine::general_purpose::STANDARD.encode([0u8; 32]);
@@ -474,7 +454,6 @@ fn an_interrupted_download_leaves_the_install_untouched() {
 #[test]
 fn an_unreachable_release_server_fails_with_its_url() {
   let install = Install::new();
-  // A port bound and closed again: nothing listens there.
   let port = TcpListener::bind("127.0.0.1:0")
     .unwrap()
     .local_addr()
@@ -525,8 +504,6 @@ fn managed_installs_are_refused_with_their_update_command() {
   };
   let mise = place("mise/installs/github-gildrb-eukhe/0.10.1/eukhe");
   let app = place("Eukhe.app/Contents/MacOS/eukhe");
-  // A cargo build in the `target` of a checkout. Not this test's own
-  // binary: `CARGO_TARGET_DIR` may build it outside the checkout.
   let workspace = install.base().join("checkout");
   let dev = place("checkout/target/release/eukhe");
   std::fs::write(workspace.join("Cargo.toml"), "[workspace]\n").unwrap();

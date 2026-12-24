@@ -10,10 +10,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// The faux provider script: turn one calls the kernel with a cell that
-/// writes its start marker, sleeps far past the abort budget, and would
-/// write its finish marker afterwards. Turn two answers the (never
-/// reached) continuation.
 fn faux_script(dir: &Path) -> PathBuf {
   let path = dir.join("faux-script.json");
   std::fs::write(
@@ -60,10 +56,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, script: &Path) -> Daemon {
 mod event_client;
 type Client = event_client::Client<60, 120>;
 
-/// An abort on a running kernel cell settles the worker's turn at once:
-/// the turn unwinds (`turn_end` + `agent_end` reach attached clients within
-/// the budget) and the cell dies (its finish marker never appears). A
-/// wedge keeps the loader spinning while the cell runs out.
 #[test]
 fn abort_during_a_kernel_cell_settles_the_daemon_turn_immediately() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -99,7 +91,6 @@ fn abort_during_a_kernel_cell_settles_the_daemon_turn_immediately() {
   );
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // The turn starts; the cell's start marker lands once the kernel boots.
   let started = client.send(
     "p1",
     &json!({ "type": "prompt", "activeSessionId": session_id, "message": "run the wedge cell" }),
@@ -119,15 +110,12 @@ fn abort_during_a_kernel_cell_settles_the_daemon_turn_immediately() {
     client.events
   );
 
-  // Abort strictly mid-cell.
   let aborted = client.send(
     "x1",
     &json!({ "type": "abort", "activeSessionId": session_id }),
   );
   assert_eq!(aborted["success"], true, "abort failed: {aborted}");
 
-  // The turn unwinds at once: a wedge leaves the events quiet while the
-  // cell runs the sleep out.
   let settle = Instant::now() + Duration::from_secs(20);
   loop {
     client.drain_until_quiet(Duration::from_millis(400), Duration::from_secs(60));
@@ -141,7 +129,6 @@ fn abort_during_a_kernel_cell_settles_the_daemon_turn_immediately() {
     );
   }
 
-  // The cell died: the finish marker never appears, even past the settle.
   std::thread::sleep(Duration::from_secs(3));
   assert!(
     !cwd.join("wedge-finished").exists(),

@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW irreversible_history_keeps
-#
-# PROOF: one record leaves the ledger with nothing or its entry appended
-# (LA.irb.keep_known, LA.irb.keep_new); by induction on the records, the
-# appended pieces join (LA.irb.app_assoc).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible
 import ./base.bend as LA
 
-# the ledger after one record: es with u appended
 def ihk.keep(+es: List<&2, Ir.Entry>, +k: Nat, +r: Nat, b: Bool, eb: {Irreversible.ir_has(es, k) == b : Bool}) -> Sigma<&1, &1, List<&2, Ir.Entry>, u => {Ir.keep(es, k, r) == List.append(&2, Ir.Entry, es, u) : List<&2, Ir.Entry>}>:
   match b:
     case True{}:

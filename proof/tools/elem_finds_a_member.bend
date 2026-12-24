@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW elem_finds_a_member
-#
-# PROOF: by induction on pre. No entries before c: the first test is
-# c == c. One entry before: the test of the rest holds (induction), so the
-# or holds.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

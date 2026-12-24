@@ -5,20 +5,13 @@ use crate::{expect_core, Entry};
 mod theme_rules;
 pub use theme_rules::THEME_RULES;
 
-/// A JSON value of a theme file, as the rules read it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Json<'a> {
-  /// A string, with the index of the file's variable of that name.
   Str { text: &'a str, var: Option<usize> },
-  /// A number, as JSON writes it.
   Num(&'a str),
-  /// Any other value (null, a bool, an array, an object), as written.
   Other(&'a str),
 }
 
-/// A theme file: its name, its variables and colors in key order (each
-/// color with the token its key names), and its export page, card and
-/// info backgrounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeFile<'a> {
   pub name: &'a str,
@@ -27,9 +20,6 @@ pub struct ThemeFile<'a> {
   pub export: [Option<Json<'a>>; 3],
 }
 
-/// A file the sources reach: from the custom directory or not, its stem
-/// when that is text, and its theme file (`None`: unreadable, or no theme
-/// object).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source<'a> {
   pub custom: bool,
@@ -37,24 +27,16 @@ pub struct Source<'a> {
   pub file: Option<ThemeFile<'a>>,
 }
 
-/// A token's value after variable resolution.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Value {
-  /// The terminal default.
   #[default]
   Default,
-  /// An xterm-256 index.
   Indexed(u8),
-  /// `#rrggbb`.
   Rgb([u8; 3]),
 }
 
-/// The number of tokens.
 pub const TOKENS: usize = 59;
 
-/// A completed palette: a value per token, the color each token paints,
-/// light or dark, the file's own `#rrggbb` background and its export page,
-/// card and info backgrounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Painted {
   pub values: [Value; TOKENS],
@@ -64,7 +46,6 @@ pub struct Painted {
   pub export: [Option<[u8; 3]>; 3],
 }
 
-/// Why a value is no color.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
   Circular(String),
@@ -73,22 +54,15 @@ pub enum Why {
   BadValue(String),
 }
 
-/// Why a theme file is invalid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
-  /// A color key that names no token.
   Unknown(String),
-  /// A color whose value is no color.
   InColor(String, Why),
-  /// The required tokens the file does not write, in token order.
   Missing(Vec<u32>),
-  /// An export background (0 page, 1 card, 2 info) whose value is no
-  /// color.
   InExport(usize, Why),
 }
 
 impl Fault {
-  /// The reason a user reads; `token` names a token.
   #[must_use]
   pub fn reason(&self, token: impl Fn(u32) -> String) -> String {
     match self {
@@ -121,22 +95,18 @@ impl Why {
   }
 }
 
-/// A theme file read and completed: its palette, or why it is invalid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Parsed {
   Rejected(Fault),
   Painted(Box<Painted>),
 }
 
-/// Why a name picks no theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
-  /// The file at this index did not load and blames the name.
   Failed(usize),
   NotFound,
 }
 
-/// How a file the sources reach read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
   Loaded,
@@ -144,35 +114,22 @@ pub enum Outcome {
   NoTheme,
 }
 
-/// The theme a name picks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
-  /// The builtin at this index (0 eukhe, the default theme; 1 dark;
-  /// 2 light).
   Builtin(usize),
-  /// The file at this index, and its palette.
   File(usize, Box<Painted>),
 }
 
-/// What a name resolves to over the files the sources reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolution {
-  /// The theme picked.
   pub theme: Pick,
-  /// The name warns: it picks no theme.
   pub warned: bool,
-  /// Why it picks none (when it warns).
   pub cause: Option<Cause>,
-  /// Each file whose name an earlier file took and whose palette differs
-  /// from that file's, with that file.
   pub clashes: Vec<(usize, usize)>,
-  /// The other files that did not load.
   pub broken: Vec<usize>,
-  /// How each file read.
   pub outcomes: Vec<Outcome>,
 }
 
-/// The palette `file` completes to, or why it is invalid.
 #[must_use]
 pub fn load(file: &ThemeFile<'_>) -> Parsed {
   let mut w = Writer::new();
@@ -180,8 +137,6 @@ pub fn load(file: &ThemeFile<'_>) -> Parsed {
   Entry::Theme.evaluate(&mut w, get_parsed)
 }
 
-/// What `name` (empty: the default theme) resolves to over `sources`, in
-/// load order (the registered files, then the custom directory's).
 #[must_use]
 pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
   let mut w = Writer::new();
@@ -191,7 +146,6 @@ pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
     w.optional(source.stem, Writer::str);
     w.optional(source.file.as_ref(), put_file);
   }
-  // Framing errors take precedence over a mismatch between the pick and its palette.
   let resolution = Entry::Theme.evaluate(&mut w, get_resolution);
   expect_core(
     Entry::Theme,
@@ -201,8 +155,6 @@ pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
   )
 }
 
-/// The color each token of the shipped theme `index` (0 eukhe, 1 dark,
-/// 2 light) paints.
 #[must_use]
 pub fn shipped(index: u32) -> Vec<[u8; 3]> {
   Entry::Theme.evaluate(Writer::new().tag(2).tag(index), |r| r.list(get_rgb))
@@ -339,9 +291,6 @@ fn get_parsed(r: &mut Reader<'_>) -> Result<Parsed, WireError> {
 mod tests {
   use super::*;
 
-  /// The core is reached: a file whose key names no token is rejected
-  /// with that key; a name no file advertises is the default theme with
-  /// a warning; the shipped forge theme paints 59 colors.
   #[test]
   fn the_core_answers() {
     let file = ThemeFile {

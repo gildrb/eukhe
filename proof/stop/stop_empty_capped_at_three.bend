@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_empty_capped_at_three
-#
-# PROOF: a row of 3 + x is not below 3 (x is 0 or more); the recovery computes.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

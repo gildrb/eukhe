@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_reply_saturates_the_wait
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

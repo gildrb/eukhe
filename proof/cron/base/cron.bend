@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area cron share: cron
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
@@ -8,10 +6,6 @@ import ./list.bend as LAList
 import ./logic.bend as LALogic
 import ./nat.bend as LANat
 
-# A claim keeps the invariant
-# ---------------------------
-
-# a next run rolled from c lies after every occurrence at or before c
 def pc.below_adv(+s: Cr.Sched, +c: Nat, +x: Nat, +h: {Nat.is_le(x, c) == True{} : Bool}) -> LALogic.pc.Below(x, Cr.adv(s, c)):
   match s:
     case Cr.Once{d}:
@@ -49,7 +43,6 @@ def pc.ends_active(+s: Cr.Sched, -rs: List<&2, Nat>) -> Cr.EndsOf(s, Cr.Active{}
     case Cr.Every{q}:
       Unit{}
 
-# the new occurrence n lies after every one that started
 def pc.desc_push(+ss: List<&2, Nat>, +n: Nat, -c: Nat, d: Cr.Desc(ss), t: LALogic.pc.Top(ss, c, Some{n})) -> Cr.DescFrom(n, ss):
   match ss:
     case Nil{}:
@@ -70,7 +63,6 @@ def pc.once_new(+s: Cr.Sched, +ss: List<&2, Nat>, +n: Nat, +c: Nat, o: LALogic.p
     case Cr.Every{q}:
       Unit{}
 
-# a due job with no claim: the claim, the run and the start are p's
 def pc.take_new(+p: Nat, +c: Nat, +dead: List<&2, Nat>, +i: Nat, +s: Cr.Sched, +n: Nat, +k: Nat, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +le: {Nat.is_le(n, c) == True{} : Bool}, +al: {Cr.has(p, dead) == False{} : Bool}, g: LALogic.pc.G(c, dead, Cr.Job{i, s, Cr.Active{}, Some{n}, k, None{}, rs, ss, h})) -> LALogic.pc.G(c, dead, Cr.Job{i, s, Cr.Active{}, Cr.adv(s, c), k, Some{Cr.Claim{n, p}}, p <> rs, n <> ss, h}):
   match rs:
     case Nil{}:
@@ -90,7 +82,6 @@ def pc.take_new(+p: Nat, +c: Nat, +dead: List<&2, Nat>, +i: Nat, +s: Cr.Sched, +
           (h1, g2) = g
           match h1:
 
-# a due job with a claim only rolls its next run
 def pc.take_skip(+c: Nat, +dead: List<&2, Nat>, +i: Nat, +s: Cr.Sched, +n: Nat, +k: Nat, +x: Cr.Claim, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, g: LALogic.pc.G(c, dead, Cr.Job{i, s, Cr.Active{}, Some{n}, k, Some{x}, rs, ss, h})) -> LALogic.pc.G(c, dead, Cr.Job{i, s, Cr.Active{}, Cr.adv(s, c), k, Some{x}, rs, ss, h}):
   (h1, g2) = g
   (h2, g3) = g2
@@ -157,13 +148,10 @@ def pc.clears_at(+p: Nat, +o: Nat, +w: Nat, +dead: List<&2, Nat>, ow: {o == w : 
   %Equal.sym(Nat, o, w, ow) : {Cr.clears(p, _, [w], dead) == False{} : Bool}
   nc
 
-# a claim a recovery clears has no run: the run of an alive process
-# holds it, and only its owner runs it
 def pc.rec_none(+p: Nat, +o: Nat, +w: Nat, +dead: List<&2, Nat>, ow: {o == w : Nat}, live: {Cr.has(w, dead) == False{} : Bool}, eq: {Cr.clears(p, o, [w], dead) == True{} : Bool}) -> Empty:
   +no = pc.clears_at(p, o, w, dead, ow, LABool.pc.no_clear(Nat.is_eq(w, p), Cr.has(w, dead), live))
   Logic.absurd_true(Empty, Equal.trans(Bool, True{}, Cr.clears(p, o, [w], dead), False{}, Equal.sym(Bool, Cr.clears(p, o, [w], dead), True{}, eq), no))
 
-# a one-shot fired again: no run, no start, its count kept as active
 def pc.rec_end(+s: Cr.Sched, +c: Nat, +dead: List<&2, Nat>, +i: Nat, +nx: Maybe<&2, Nat>, +k: Nat, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +x: Cr.Claim, g: LALogic.pc.G(c, dead, Cr.Job{i, s, Cr.Active{}, nx, k, Some{x}, Nil{}, ss, h})) -> LALogic.pc.G(c, dead, Cr.recover.end(Cr.is_once(s), i, s, nx, k, x, Nil{}, ss, h)):
   match s:
     case Cr.Once{+d}:
@@ -268,7 +256,6 @@ def pc.fin_st(+st: Cr.Status, +x: Cr.Claim, +c: Nat, +dead: List<&2, Nat>, +o: C
     case Cr.Cancelled{}:
       (Unit{}, (Unit{}, (h3, (h4, (h5, (h6, pc.ends_nil(s, Cr.Cancelled{})))))))
 
-# the run of p is its claim's: releasing it leaves no run
 def pc.fin_run(b: Bool, +rs: List<&2, Nat>, +cl: Maybe<&2, Cr.Claim>, +p: Nat, +c: Nat, +o: Cr.Out, +dead: List<&2, Nat>, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Nat>, +k: Nat, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, eq: {Cr.has(p, rs) == b : Bool}, g: LALogic.pc.G(c, dead, Cr.Job{i, s, st, nx, k, cl, rs, ss, h})) -> LALogic.pc.G(c, dead, Cr.finish.run(b, p, c, o, i, s, st, nx, k, cl, rs, ss, h)):
   match b:
     case False{}:
@@ -314,9 +301,6 @@ def pc.pick_fin(b: Bool, +p: Nat, +c: Nat, +o: Cr.Out, +dead: List<&2, Nat>, +j:
       pc.g_finish(p, c, o, dead, j, g)
     case False{}:
       g
-
-# User actions keep the invariant
-# -------------------------------
 
 def pc.g_cancel(+c: Nat, +dead: List<&2, Nat>, +j: Cr.Job, g: LALogic.pc.G(c, dead, j)) -> LALogic.pc.G(c, dead, Cr.cancel(j)):
   match j:
@@ -726,9 +710,6 @@ def pc.inv_go(evs: List<&2, Cr.Ev>, +s: Cr.S, inv: LALogic.pc.Inv(s)) -> LALogic
 
 def pc.inv_run(evs: List<&2, Cr.Ev>) -> LALogic.pc.Inv(Cr.run(evs)):
   pc.inv_go(evs, Cr.S.empty(), Unit{})
-
-# Ids stay
-# --------
 
 def pc.id_take_due(b: Bool, +p: Nat, +c: Nat, +i: Nat, +s: Cr.Sched, +n: Nat, +k: Nat, cl: Maybe<&2, Cr.Claim>, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>) -> {Cr.Job.id(Cr.take.due(b, p, c, i, s, n, k, cl, rs, ss, h)) == i : Nat}:
   match b:

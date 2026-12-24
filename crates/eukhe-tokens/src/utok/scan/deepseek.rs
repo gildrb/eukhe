@@ -1,8 +1,6 @@
 use super::{cls, digits_end, newline, punct_end, run_end, word_end, ws_end};
 use crate::utok::utf::Unit;
 
-/// Split `units` into pieces of the full three-stage chain, in order,
-/// covering the input exactly.
 pub(crate) fn for_each_piece<U: Unit>(units: &[U], f: &mut impl FnMut(&[U])) {
   isolated(units, digits_end, &mut |p1: &[U]| {
     isolated(p1, cjk_end, &mut |p2: &[U]| {
@@ -11,9 +9,6 @@ pub(crate) fn for_each_piece<U: Unit>(units: &[U], f: &mut impl FnMut(&[U])) {
   });
 }
 
-/// One `Split(Isolated)` stage: `matcher` returns the end of a match
-/// starting exactly at the given offset (or `None`); matches become
-/// pieces, unmatched gaps between them survive as pieces too.
 fn isolated<U: Unit>(
   piece: &[U],
   matcher: impl Fn(&[U], usize) -> Option<usize>,
@@ -43,24 +38,19 @@ fn isolated<U: Unit>(
   }
 }
 
-/// `[一-龥぀-ゟ゠-ヿ]`.
 #[inline]
 const fn is_cjk(c: char) -> bool {
   matches!(c as u32, 0x3040..=0x30FF | 0x4E00..=0x9FA5)
 }
 
-/// Stage 2: `[一-龥぀-ゟ゠-ヿ]+` at `pos`.
 fn cjk_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
   let i = run_end(units, pos, is_cjk);
   (i > pos).then_some(i)
 }
 
-/// Stage 3 alternates in leftmost-first order at `pos`; `None` on a gap
-/// codepoint (e.g. digits, which stage 3 has no alternate for).
 fn main_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
   let (c, n) = U::decode(units, pos);
 
-  // `[ascii punct][A-Za-z]+`
   if c.is_ascii_punctuation() {
     let i = run_end(units, pos + n, |c| c.is_ascii_alphabetic());
     if i > pos + n {
@@ -68,8 +58,6 @@ fn main_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
     }
   }
 
-  // Letter and mark runs exclude punctuation and symbols from their
-  // prefix, the same class that forms the punctuation alternate.
   word_end(units, pos, cls::letter_or_mark, cls::is_punct_symbol)
     .or_else(|| punct_end(units, pos, cls::is_punct_symbol, newline))
     .or_else(|| ws_end(units, pos))
@@ -83,7 +71,6 @@ fn main_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 mod tests {
   use super::*;
 
-  /// Chain pieces as `String`s for cross-flavor comparison.
   fn scan_pieces<U: Unit>(units: &[U]) -> Vec<String> {
     let mut out = Vec::new();
     for_each_piece(units, &mut |p: &[U]| {
@@ -100,9 +87,6 @@ mod tests {
     out
   }
 
-  /// The fancy-regex oracle, compiled once: in an unoptimized test build
-  /// compiling the three stages costs far more than splitting one string,
-  /// and the random-text test checks 3200 strings.
   static ORACLE: std::sync::LazyLock<crate::utok::pretoken::Splitter> =
     std::sync::LazyLock::new(|| {
       crate::utok::pretoken::Splitter::new(&[
@@ -151,22 +135,22 @@ mod tests {
     for text in [
       "",
       ".NET (foo) #include <stdio.h> C++ -O2",
-      ".net .NET. ..NET .1 a.b.c",          // punct+letters vs punct runs
-      "1234 12345 123456789 ٣٤٥٦ ７８９０", // digit stage, non-ASCII digits
-      "第123章abc一二三def゠ー・ヿ぀ゟ",     // CJK block edges, Pd/Lm/Po inside katakana
+      ".net .NET. ..NET .1 a.b.c",
+      "1234 12345 123456789 ٣٤٥٦ ７８９０",
+      "第123章abc一二三def゠ー・ヿ぀ゟ",
       "一2三45六789零",
-      "中文English日本語한국어", // Han vs hangul (hangul is stage-3 letters)
-      "々〇〆 hancount",         // U+3005/3007/3006 are OUTSIDE 4E00-9FA5
-      "a\u{301}bc \u{301}abc \u{301}\u{301} x\u{300}", // marks: run + prefix cases
-      " word  two   ",           // space-prefixed words, trailing ws
-      " !! ?x !x ¡Hola! ¿qué?",  // space+punct runs vs punct+letter
-      "$100 €50 √2 ≈π",          // symbols (S) in punct-run alternate
-      "\r\n \n\r \t\r\n\t",      // ws trio backtracking
+      "中文English日本語한국어",
+      "々〇〆 hancount",
+      "a\u{301}bc \u{301}abc \u{301}\u{301} x\u{300}",
+      " word  two   ",
+      " !! ?x !x ¡Hola! ¿qué?",
+      "$100 €50 √2 ≈π",
+      "\r\n \n\r \t\r\n\t",
       "foo\r\nbar!\r\n\r\n",
       "(((x))) [a](b){c}",
-      "👍🏽x 👨‍👩‍👧‍👦 𝕏≈∑ 𠀀𠀁a𠀂", // astral: So run, ZWJ (Cf prefix), Ext-B Han outside range
-      "\u{200b}word \u{a0}x \u{3000}中", // Cf/NBSP/ideographic-space prefixes
-      "can't won't it's",   // apostrophe: no contraction alternate in deepseek
+      "👍🏽x 👨‍👩‍👧‍👦 𝕏≈∑ 𠀀𠀁a𠀂",
+      "\u{200b}word \u{a0}x \u{3000}中",
+      "can't won't it's",
       "+\u{10953}上 a\u{10953}b \u{10953}\u{10953}",
     ] {
       check(text);

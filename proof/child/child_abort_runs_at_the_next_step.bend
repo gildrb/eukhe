@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW child_abort_runs_at_the_next_step
-# With no mark and with a mark already there, the two events compute.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

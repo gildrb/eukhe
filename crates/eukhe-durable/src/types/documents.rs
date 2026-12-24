@@ -9,45 +9,31 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::ids::{ConversationId, DocumentId, Seq, TaskId};
 use super::json_serde::{forbidden, into_object, object, required, ObjectRef};
 
-/// How much history a conversation document retains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DocumentHistory {
-  /// Retain only current state.
   Latest,
-  /// Retain history needed for as-of reads.
   Rewindable,
 }
 
-/// How a conversation fork initializes a conversation document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DocumentFork {
-  /// From the source state at the fork's cutoff (rewindable documents only).
   AsOf,
-  /// From the source's current state.
   Current,
-  /// From the definition's initial value.
   Initial,
 }
 
-/// Fork behavior a latest-only conversation document may declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LatestFork {
-  /// From the source's current state.
   Current,
-  /// From the definition's initial value.
   Initial,
 }
 
-/// Fork behavior a rewindable conversation document may declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RewindableFork {
-  /// From the source state at the fork's cutoff.
   AsOf,
-  /// From the source's current state.
   Current,
-  /// From the definition's initial value.
   Initial,
 }
 
@@ -70,18 +56,13 @@ impl From<RewindableFork> for DocumentFork {
   }
 }
 
-/// History and fork behavior of a conversation document (TS
-/// `LatestConversationSemantics | RewindableConversationSemantics`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversationSemantics {
-  /// Retains only current state.
   Latest(LatestFork),
-  /// History remains addressable for as-of reads.
   Rewindable(RewindableFork),
 }
 
 impl ConversationSemantics {
-  /// The retained history.
   #[must_use]
   pub fn history(self) -> DocumentHistory {
     match self {
@@ -90,7 +71,6 @@ impl ConversationSemantics {
     }
   }
 
-  /// The fork behavior.
   #[must_use]
   pub fn fork(self) -> DocumentFork {
     match self {
@@ -99,7 +79,6 @@ impl ConversationSemantics {
     }
   }
 
-  /// The semantics with `history` and `fork`; `None` for `latest` with `asOf`.
   #[must_use]
   pub fn from_parts(history: DocumentHistory, fork: DocumentFork) -> Option<Self> {
     Some(match (history, fork) {
@@ -117,20 +96,14 @@ impl ConversationSemantics {
   }
 }
 
-/// Ownership and lifetime of a document; only conversation documents declare
-/// history and fork behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentSemantics {
-  /// Current-only, owned by the Session.
   Session,
-  /// Owned by a conversation.
   Conversation(ConversationSemantics),
-  /// Current-only, owned by a task and retired when it becomes terminal.
   Task,
 }
 
 impl DocumentSemantics {
-  /// The scope kind name: `"session"`, `"conversation"`, or `"task"`.
   #[must_use]
   pub fn scope_name(self) -> &'static str {
     match self {
@@ -141,15 +114,12 @@ impl DocumentSemantics {
   }
 }
 
-/// Stored replay state supplied to a document's checkpoint predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointInfo {
-  /// Deltas already stored after the newest base, excluding the change being evaluated.
   pub deltas_since_base: u64,
 }
 
-/// The exact scope of a document (TS `DocumentRecord["scope"]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -157,22 +127,12 @@ pub struct CheckpointInfo {
   rename_all_fields = "camelCase"
 )]
 pub enum DocumentScope {
-  /// The Session.
   Session,
-  /// One conversation.
-  Conversation {
-    /// The owning conversation.
-    conversation_id: ConversationId,
-  },
-  /// One task.
-  Task {
-    /// The owning task.
-    task_id: TaskId,
-  },
+  Conversation { conversation_id: ConversationId },
+  Task { task_id: TaskId },
 }
 
 impl DocumentScope {
-  /// The scope kind name: `"session"`, `"conversation"`, or `"task"`.
   #[must_use]
   pub fn name(self) -> &'static str {
     match self {
@@ -183,28 +143,19 @@ impl DocumentScope {
   }
 }
 
-/// Scope plus, for conversation documents, the persisted history and fork
-/// policy of a document record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentRecordScope {
-  /// `scope: { kind: "session" }`.
   Session,
-  /// `scope: { kind: "conversation", conversationId }` with `history` and `fork`.
   Conversation {
-    /// The owning conversation.
     conversation_id: ConversationId,
-    /// The persisted history and fork policy.
     semantics: ConversationSemantics,
   },
-  /// `scope: { kind: "task", taskId }`.
   Task {
-    /// The owning task.
     task_id: TaskId,
   },
 }
 
 impl DocumentRecordScope {
-  /// The scope without lifetime semantics.
   #[must_use]
   pub fn scope(self) -> DocumentScope {
     match self {
@@ -216,7 +167,6 @@ impl DocumentRecordScope {
     }
   }
 
-  /// The persisted semantics.
   #[must_use]
   pub fn semantics(self) -> DocumentSemantics {
     match self {
@@ -226,7 +176,6 @@ impl DocumentRecordScope {
     }
   }
 
-  /// The persisted semantics of a conversation document.
   fn conversation_semantics(self) -> Option<ConversationSemantics> {
     match self {
       Self::Conversation { semantics, .. } => Some(semantics),
@@ -234,7 +183,6 @@ impl DocumentRecordScope {
     }
   }
 
-  /// The persisted history of a conversation document.
   #[must_use]
   pub fn history(self) -> Option<DocumentHistory> {
     self
@@ -242,7 +190,6 @@ impl DocumentRecordScope {
       .map(ConversationSemantics::history)
   }
 
-  /// The persisted fork policy of a conversation document.
   #[must_use]
   pub fn fork(self) -> Option<DocumentFork> {
     self
@@ -251,39 +198,25 @@ impl DocumentRecordScope {
   }
 }
 
-/// Fields supplied when storage creates and stamps a new [`DocumentRecord`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocumentCreate {
-  /// Unique incarnation ID; never reused when the same logical document is recreated.
   pub id: DocumentId,
-  /// Stable document definition kind.
   pub kind: String,
-  /// Family member key; absent for singleton documents.
   pub key: Option<String>,
-  /// Scope and conversation lifetime semantics.
   pub scope: DocumentRecordScope,
 }
 
-/// Persisted lifecycle record for one create-to-retire document incarnation.
-/// Membership is the half-open interval `createdAt <= at < retiredAt`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocumentRecord {
-  /// Unique incarnation ID; never reused when the same logical document is recreated.
   pub id: DocumentId,
-  /// Stable document definition kind.
   pub kind: String,
-  /// Family member key; absent for singleton documents.
   pub key: Option<String>,
-  /// Scope and conversation lifetime semantics.
   pub scope: DocumentRecordScope,
-  /// Commit that created the incarnation, stamped by storage.
   pub created_at: Seq,
-  /// Commit that retired the incarnation; absent while it is current.
   pub retired_at: Option<Seq>,
 }
 
 impl DocumentRecord {
-  /// Stamp a create value with the creating commit (`{ ...create, createdAt }`).
   #[must_use]
   pub fn from_create(create: DocumentCreate, created_at: Seq) -> Self {
     Self {
@@ -297,16 +230,10 @@ impl DocumentRecord {
   }
 }
 
-/// Identity and scope shared by [`DocumentCreate`] and [`DocumentRecord`]
-/// (TS functions accepting `DocumentCreate | DocumentRecord`).
 pub trait DocumentIdentity {
-  /// The incarnation ID.
   fn id(&self) -> DocumentId;
-  /// The definition kind.
   fn kind(&self) -> &str;
-  /// The family key, if any.
   fn key(&self) -> Option<&str>;
-  /// The scope and lifetime semantics.
   fn record_scope(&self) -> DocumentRecordScope;
 }
 
@@ -352,7 +279,6 @@ fn serialize_document<S: Serializer>(
   identity: &impl DocumentIdentity,
   lifetime: Option<(Seq, Option<Seq>)>,
 ) -> Result<S::Ok, S::Error> {
-  // `{ id, kind, key?, scope, history?, fork? }`, then storage's `createdAt` and `retiredAt?`.
   let scope = identity.record_scope();
   let mut out = serializer.serialize_struct(name, 8)?;
   out.serialize_field("id", &identity.id())?;
@@ -391,7 +317,6 @@ impl Serialize for DocumentRecord {
   }
 }
 
-/// Flat JSON shape of every document record union member.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DocumentWire {
@@ -476,13 +401,9 @@ impl<'de> Deserialize<'de> for DocumentRecord {
   }
 }
 
-/// Current state or one historical commit sequence used for document
-/// membership and content reads (TS `Seq | "current"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentPoint {
-  /// `"current"`.
   Current,
-  /// The state as of one commit sequence.
   At(Seq),
 }
 
@@ -519,49 +440,33 @@ impl fmt::Display for DocumentPoint {
   }
 }
 
-/// Exact logical identity of a singleton or one keyed family member.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DocumentAddress {
-  /// The definition kind.
   pub kind: String,
-  /// The exact scope.
   pub scope: DocumentScope,
-  /// Absent selects the singleton; present selects one family member.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub key: Option<String>,
 }
 
-/// Complete base value of a document at one definition version; serializes
-/// as the content `{ version, kind: "base", value }`, the only content a
-/// `document.create` write carries.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentBase {
-  /// Definition version of `value`.
   pub version: u64,
-  /// The complete value.
   pub value: Arc<JsonObject>,
 }
 
-/// Chord operation batch applied to the previous revision at one definition version.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentDelta {
-  /// Definition version of the result; equals the previous revision's version.
   pub version: u64,
-  /// The operations, shared with the commit publication.
   pub ops: Arc<[Op]>,
 }
 
-/// Complete checkpoint or Chord operation batch selected by the owning Session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentContent {
-  /// `{ version, kind: "base", value }`.
   Base(DocumentBase),
-  /// `{ version, kind: "delta", ops }`.
   Delta(DocumentDelta),
 }
 
 impl DocumentContent {
-  /// The definition version.
   #[must_use]
   pub fn version(&self) -> u64 {
     match self {
@@ -669,26 +574,18 @@ impl<'de> Deserialize<'de> for DocumentBase {
   }
 }
 
-/// Exact persisted source selected for a definition-free document copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DocumentCopySource {
-  /// The source incarnation.
   pub id: DocumentId,
-  /// The source point.
   pub at: DocumentPoint,
 }
 
-/// Detached materialized value and stored definition version at a selected point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredDocument {
-  /// The incarnation's record.
   pub record: DocumentRecord,
-  /// Stored definition version of `value`.
   pub version: u64,
-  /// The materialized value.
   #[serde(with = "object")]
   pub value: Arc<JsonObject>,
-  /// Deltas replayed after the selected base to materialize `value`.
   pub deltas_since_base: u64,
 }

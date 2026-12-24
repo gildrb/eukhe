@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW optchat_entry_covers
-# A spelled open opens the open's model (LAO.oo.opened), whose views tile
-# the chat when the loaded view does (LAO.oo.covers). Each input keeps
-# that: garbage keeps the chat, a refused stepper holds none, and a whole
-# request moves the chat as the model does (LAF.oe.serve), by a model
-# event, which keeps both views tiling (LAS.cover.step), by a wait, which
-# moves only the busy calls, or not at all (ec.next); so does every list
-# of inputs (ec.feed).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_optchat.bend as FOc
@@ -17,13 +8,11 @@ import ./base/ffi_optchat.bend as LAF
 import ./base/open.bend as LAO
 import ./base/step.bend as LAS
 
-# a wait moves only the busy calls
 def ec.wait(s: OState.St, inv: LAS.cover.Inv(s)) -> LAS.cover.Inv(OQueue.St.wait(s)):
   match s:
     case OState.St{t, info, view, shrink, cview, ready, busy}:
       inv
 
-# the model's move on a request keeps both views tiling
 def ec.next(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q, inv: LAS.cover.Inv(s)) -> LAS.cover.Inv(Optchat.oc_next(cfg, s, q)):
   match q:
     case FOc.QMsg{}:
@@ -63,7 +52,6 @@ def ec.ev(+cfg: OState.Cfg, +s: OState.St, d: Wr.Dec<FOc.Q>, inv: LAS.cover.Inv(
     case Wr.Bad{}:
       inv
 
-# any input keeps both views tiling
 def ec.step(st: FOc.St, +x: String, inv: Optchat.oc_covers(st)) -> Optchat.oc_covers(Optchat.oc_state(FOc.step(st, x))):
   match st:
     case FOc.Live{+cfg, +s}:
@@ -71,7 +59,6 @@ def ec.step(st: FOc.St, +x: String, inv: Optchat.oc_covers(st)) -> Optchat.oc_co
     case FOc.Refused{}:
       Unit{}
 
-# and so does any list of inputs
 def ec.feed(xs: List<&2, String>, +st: FOc.St, inv: Optchat.oc_covers(st)) -> Optchat.oc_covers(Optchat.oc_feed(xs, st)):
   match xs:
     case Nil{}:

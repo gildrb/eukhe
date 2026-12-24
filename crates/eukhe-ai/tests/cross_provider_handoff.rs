@@ -17,7 +17,6 @@ use openai_responses_support::azure::has_azure_openai_credentials;
 use serde_json::json;
 use tokio::sync::OnceCell;
 
-/// `Date.now()`.
 fn now() -> u64 {
   let elapsed = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -29,7 +28,6 @@ fn env_value(name: &str) -> Option<String> {
   std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// TS `testTool`: `double_number` with a described `Type.Number`.
 fn test_tool() -> JsonValue {
   json!({
       "name": "double_number",
@@ -44,7 +42,6 @@ fn test_tool() -> JsonValue {
   })
 }
 
-/// TS `ProviderModelPair`.
 struct ProviderModelPair {
   provider: &'static str,
   model: &'static str,
@@ -81,28 +78,23 @@ const fn with_upstream_api_key_env(
 }
 
 const PROVIDER_MODEL_PAIRS: &[ProviderModelPair] = &[
-  // Anthropic
   pair(
     "anthropic",
     "claude-sonnet-4-5",
     "anthropic-claude-sonnet-4-5",
   ),
-  // Google
   pair(
     "google",
     "gemini-3-flash-preview",
     "google-gemini-3-flash-preview",
   ),
-  // OpenAI
   with_api_override(
     pair("openai", "gpt-4o-mini", "openai-completions-gpt-4o-mini"),
     "openai-completions",
   ),
   pair("openai", "gpt-5-mini", "openai-responses-gpt-5-mini"),
   pair("azure", "gpt-4o-mini", "azure-gpt-4o-mini"),
-  // OpenAI Codex
   pair("openai-codex", "gpt-5.5", "openai-codex-gpt-5.5"),
-  // GitHub Copilot
   pair(
     "github-copilot",
     "claude-sonnet-4.5",
@@ -119,23 +111,18 @@ const PROVIDER_MODEL_PAIRS: &[ProviderModelPair] = &[
     "grok-code-fast-1",
     "copilot-grok-code-fast-1",
   ),
-  // Amazon Bedrock
   pair(
     "amazon-bedrock",
     "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
     "bedrock-claude-sonnet-4-5",
   ),
-  // xAI
   pair("xai", "grok-4.3", "xai-grok-4.3"),
-  // Cerebras
   pair("cerebras", "zai-glm-4.7", "cerebras-zai-glm-4.7"),
-  // Cloudflare Workers AI
   pair(
     "cloudflare-workers-ai",
     "@cf/moonshotai/kimi-k2.6",
     "cloudflare-kimi-k2.6",
   ),
-  // Cloudflare AI Gateway
   pair(
     "cloudflare-ai-gateway",
     "workers-ai/@cf/moonshotai/kimi-k2.6",
@@ -157,42 +144,31 @@ const PROVIDER_MODEL_PAIRS: &[ProviderModelPair] = &[
     ),
     "OPENAI_API_KEY",
   ),
-  // Groq
   pair("groq", "openai/gpt-oss-120b", "groq-gpt-oss-120b"),
-  // Hugging Face
   pair(
     "huggingface",
     "moonshotai/Kimi-K2.5",
     "huggingface-kimi-k2.5",
   ),
-  // Together AI
   pair("together", "moonshotai/Kimi-K3", "together-kimi-k3"),
-  // Baseten
   pair("baseten", "zai-org/GLM-5.2", "baseten-glm-5.2"),
-  // Kimi For Coding
   pair("kimi-coding", "kimi-for-coding", "kimi-for-coding"),
-  // Meta
   pair("meta", "muse-spark-1.3", "meta-muse-spark-1.3"),
-  // Mistral
   pair(
     "mistral",
     "devstral-medium-latest",
     "mistral-devstral-medium",
   ),
-  // MiniMax
   pair("minimax", "MiniMax-M2.7", "minimax-m2.7"),
   pair("minimax-cn", "MiniMax-M2.7", "minimax-m2.7"),
-  // OpenCode Zen
   pair("opencode", "big-pickle", "zen-big-pickle"),
   pair("opencode", "claude-sonnet-4-5", "zen-claude-sonnet-4-5"),
   pair("opencode", "gemini-3-flash", "zen-gemini-3-flash"),
   pair("opencode", "glm-4.7-free", "zen-glm-4.7-free"),
   pair("opencode", "gpt-5.2-codex", "zen-gpt-5.2-codex"),
   pair("opencode", "minimax-m2.1-free", "zen-minimax-m2.1-free"),
-  // OpenCode Go
   pair("opencode-go", "kimi-k2.5", "go-kimi-k2.5"),
   pair("opencode-go", "minimax-m2.5", "go-minimax-m2.5"),
-  // Xiaomi MiMo
   pair("xiaomi", "mimo-v2.5-pro", "xiaomi-mimo-v2.5-pro"),
   pair(
     "xiaomi-token-plan-cn",
@@ -209,7 +185,6 @@ const PROVIDER_MODEL_PAIRS: &[ProviderModelPair] = &[
     "mimo-v2.5-pro",
     "xiaomi-token-plan-sgp-mimo-v2.5-pro",
   ),
-  // Qwen Token Plan
   pair(
     "qwen-token-plan",
     "qwen3.7-max",
@@ -237,26 +212,20 @@ const PROVIDER_MODEL_PAIRS: &[ProviderModelPair] = &[
   ),
 ];
 
-/// TS `CachedContext`, reduced to what the handoff case reads back (the TS
-/// record's `label`/`provider`/`model`/`api`/`generatedAt` are never read).
 #[derive(Debug)]
 struct CachedContext {
   messages: Vec<Message>,
 }
 
-/// The TS `beforeAll` state: `contexts` keeps JS object key order (a
-/// repeated label keeps its first position and takes the later value).
 struct Fixtures {
   contexts: IndexMap<String, CachedContext>,
   available_pairs: Vec<&'static ProviderModelPair>,
 }
 
-/// Get API key for provider - checks OAuth storage first, then env vars.
 fn get_api_key(provider: &str) -> Option<String> {
   resolve_test_api_key(provider).or_else(|| get_env_api_key(provider, None))
 }
 
-/// Synchronous check for API key availability (env vars only, for skipIf).
 fn has_api_key(pair: &ProviderModelPair) -> bool {
   match pair.provider {
     "azure" => has_azure_openai_credentials(),
@@ -284,7 +253,6 @@ fn get_headers(pair: &ProviderModelPair) -> Option<ProviderHeaders> {
   )]))
 }
 
-/// Check if any provider has API keys available (for skipIf at describe level).
 fn has_any_api_key() -> bool {
   PROVIDER_MODEL_PAIRS.iter().any(has_api_key)
 }
@@ -303,7 +271,6 @@ fn dump_failure_payload(
   messages: &[Message],
 ) {
   let filename = format!("/tmp/pi-handoff-{label}-{}.json", now());
-  // `JSON.stringify` drops an `undefined` payload.
   let mut body = serde_json::Map::new();
   body.insert("label".into(), json!(label));
   body.insert("error".into(), json!(error));
@@ -321,7 +288,6 @@ fn dump_failure_payload(
 
 type LastPayload = Arc<Mutex<Option<JsonValue>>>;
 
-/// `onPayload: (payload) => { lastPayload = payload; }`.
 fn recording_on_payload(last: &LastPayload) -> OnPayload<Model> {
   let sink = Arc::clone(last);
   Arc::new(move |payload, _model| {
@@ -365,7 +331,6 @@ fn context(system_prompt: &str, messages: &[Message]) -> Context {
   .expect("context")
 }
 
-/// The shared inputs of one fixture `completeSimple` call.
 #[derive(Clone, Copy)]
 struct FixtureRequest<'a> {
   model: &'a Model,
@@ -374,7 +339,6 @@ struct FixtureRequest<'a> {
   last: &'a LastPayload,
 }
 
-/// Which fixture request failed (TS log text and dump label suffix).
 #[derive(Clone, Copy)]
 enum FixtureStage {
   Initial,
@@ -397,7 +361,6 @@ impl FixtureStage {
   }
 }
 
-/// One fixture `completeSimple`; logs and dumps the payload on failure.
 async fn fixture_request(
   request: FixtureRequest<'_>,
   stage: FixtureStage,
@@ -434,8 +397,6 @@ async fn fixture_request(
   Some(response)
 }
 
-/// Generate a context from a provider/model pair. Makes a real API call to
-/// get authentic tool call IDs and thinking blocks.
 async fn generate_context(pair: &ProviderModelPair, api_key: &str) -> Option<Vec<Message>> {
   let Some(model) = resolve_model(pair) else {
     println!("  Model not found: {}/{}", pair.provider, pair.model);
@@ -510,7 +471,6 @@ async fn generate_context(pair: &ProviderModelPair, api_key: &str) -> Option<Vec
   Some(messages)
 }
 
-/// TS `beforeAll`.
 async fn generate_fixtures() -> Fixtures {
   let mut fixtures = Fixtures {
     contexts: IndexMap::new(),
@@ -555,7 +515,6 @@ async fn fixtures() -> &'static Fixtures {
   FIXTURES.get_or_init(generate_fixtures).await
 }
 
-/// JS `text.slice(0, 100)` (UTF-16 code units).
 fn preview(text: &str) -> String {
   let units: Vec<u16> = text.encode_utf16().take(100).collect();
   String::from_utf16_lossy(&units).replace('\n', " ")
@@ -567,7 +526,6 @@ struct HandoffResult {
   error: Option<String>,
 }
 
-/// The handoff `completeSimple` against one target.
 async fn handoff_request(
   model: &Model,
   target_pair: &'static ProviderModelPair,
@@ -655,7 +613,6 @@ async fn should_handle_cross_provider_handoffs_for_each_target() {
       continue;
     };
 
-    // Collect messages from ALL OTHER contexts
     let other_messages: Vec<Message> = fixtures
       .contexts
       .iter()

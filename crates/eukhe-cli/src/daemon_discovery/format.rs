@@ -1,7 +1,6 @@
 use super::{DaemonInfo, DaemonStatus};
 use crate::styling::{Sgr, Styling};
 
-/// One status determines both its wire label and severity color.
 fn color_status(styling: Styling, status: DaemonStatus) -> String {
   let (label, color) = match status {
     DaemonStatus::Current => ("current", Sgr::Green),
@@ -12,9 +11,6 @@ fn color_status(styling: Styling, status: DaemonStatus) -> String {
   styling.paint(color, label)
 }
 
-/// The discovered-daemon table (TS `formatDaemonListTable`): socket, pid,
-/// version, status, sessions, uptime; the default socket is starred with a
-/// footnote. Piped stdout gets the same padded layout.
 pub(crate) fn format_daemon_list_table(daemons: &[DaemonInfo], styling: Styling) -> String {
   let headers = ["socket", "pid", "version", "status", "sessions", "uptime"];
   let rows: Vec<[String; 6]> = daemons
@@ -47,7 +43,6 @@ pub(crate) fn format_daemon_list_table(daemons: &[DaemonInfo], styling: Styling)
   }
 }
 
-/// Compact uptime (TS `formatUptime`): seconds, minutes, hours, days, weeks.
 pub(crate) fn format_uptime(uptime_seconds: Option<u64>) -> String {
   let Some(seconds) = uptime_seconds else {
     return String::new();
@@ -55,8 +50,6 @@ pub(crate) fn format_uptime(uptime_seconds: Option<u64>) -> String {
   crate::util_time::duration_unit(seconds, &[(60, "m"), (60, "h"), (24, "d"), (7, "w")])
 }
 
-/// Print successes first, then the services kept or failed. The labels
-/// include the padding that aligns the two groups (TS `daemon-ps.ts`).
 pub(super) fn print_report(
   actions: &[(String, String)],
   reasons: &[(String, String)],
@@ -113,8 +106,6 @@ mod tests {
       ],
       Styling::Plain,
     );
-    // Column widths: socket 29 (the starred default path), pid 3,
-    // version 7, status 7, sessions 8, uptime 6; two-space gutters.
     let expected_header = [
       ("socket", 29),
       ("pid", 3),
@@ -133,7 +124,6 @@ mod tests {
       .next()
       .unwrap()
       .starts_with("/tmp/eukhe-1000/daemon.sock *  42   0.1.0"));
-    // The footnote names the default service.
     assert!(table.ends_with("* default background service"));
   }
 

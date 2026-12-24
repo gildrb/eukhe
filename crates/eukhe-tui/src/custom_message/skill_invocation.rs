@@ -2,25 +2,12 @@ use crate::chat::{ChatEntry, Detail};
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
-/// One skill-invocation card (TS `SkillInvocationMessageComponent`): the
-/// `[skill]` label and the skill name header, the content markdown under
-/// the branch gutter when expanded. Parsed out of a user message whose
-/// text is one `<skill ...>` block (TS `parseSkillBlock` in
-/// `addMessageToChat`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillInvocationRow {
-  /// The invoked skill's name.
   pub name: String,
-  /// The skill content (frontmatter stripped).
   pub content: String,
 }
 
-/// The skill-invocation decode for a user message (TS `parseSkillBlock` in
-/// `addMessageToChat`'s user case): a message whose text is one
-/// `<skill ...>` block renders the expandable card, and a trailing user
-/// message after the block renders as its own user block below it
-/// (the TS component adds no spacer between them). `None` means the text
-/// is an ordinary user prompt.
 #[must_use]
 pub fn skill_invocation_entries(text: &str) -> Option<Vec<ChatEntry>> {
   let block = eukhe_types::skill_blocks::parse_skill_block(text)?;
@@ -34,9 +21,6 @@ pub fn skill_invocation_entries(text: &str) -> Option<Vec<ChatEntry>> {
   Some(entries)
 }
 
-/// The card's header row: the bold `[skill]` label in `customMessageLabel`,
-/// a space, and the skill name in `customMessageText` -- the same row in
-/// both states (the header never depends on expansion).
 fn skill_header(row: &SkillInvocationRow, theme: &Theme) -> Line {
   vec![
     super::render::custom_message_label("skill", theme),
@@ -48,11 +32,6 @@ fn skill_header(row: &SkillInvocationRow, theme: &Theme) -> Line {
   ]
 }
 
-/// One skill-invocation card (TS `SkillInvocationMessageComponent`, after
-/// #2779's one shared layout): the optional leading blank, the `[skill]` +
-/// name header, then the content markdown under the branch gutter when
-/// expanded (the name lives on the header, never duplicated in the
-/// body).
 #[must_use]
 pub fn render_skill_invocation(
   row: &SkillInvocationRow,
@@ -87,8 +66,6 @@ mod tests {
 
   #[test]
   fn entries_decode_the_card_and_args() {
-    // TS `parseSkillBlock`: the block card plus the trailing argument
-    // text as its own user block.
     let entries = skill_invocation_entries(
             "<skill name=\"lookup\" location=\"/s/SKILL.md\">\nRun one query.\n</skill>\n\nfind parity tuis",
         )
@@ -105,7 +82,6 @@ mod tests {
         },
       ]
     );
-    // A block without arguments renders the card alone.
     let entries = skill_invocation_entries(
       "<skill name=\"lookup\" location=\"/s/SKILL.md\">\nRun one query.\n</skill>",
     )
@@ -114,13 +90,10 @@ mod tests {
       entries.as_slice(),
       [ChatEntry::SkillInvocation(_)]
     ));
-    // Every other user text is an ordinary prompt.
     assert!(skill_invocation_entries("hello world").is_none());
     assert!(skill_invocation_entries("/skill:lookup find tuis").is_none());
   }
 
-  /// The collapsed card is the header row alone: no box, no pad rows,
-  /// no bold-name body.
   #[test]
   fn collapsed_header_row() {
     let row = SkillInvocationRow {
@@ -133,8 +106,6 @@ mod tests {
       .map(|row| flat(row).trim_end().to_string())
       .collect();
     assert_eq!(trimmed, vec!["", " [skill] lookup"], "{rows:?}");
-    // The label is the shared `customMessageLabel` span, the name the
-    // `customMessageText` fg.
     assert_eq!(
       rows[1][1],
       super::super::render::custom_message_label("skill", &theme())
@@ -143,9 +114,7 @@ mod tests {
       rows[1][3].style.fg,
       theme().fg_style(ThemeColor::CustomMessageText).fg
     );
-    // The skill content stays out of the collapsed card.
     assert!(!trimmed.iter().any(|row| row.contains("Run one query.")));
-    // Without the leading blank the header row leads.
     let rows = render_skill_invocation(&row, Detail::Overview, &theme(), 40, false);
     assert_eq!(rows.len(), 1, "{rows:?}");
   }

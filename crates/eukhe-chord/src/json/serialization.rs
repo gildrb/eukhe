@@ -8,10 +8,6 @@ use serde::{Deserialize, Deserializer};
 use super::{JsonError, JsonNumber, JsonObject, JsonValue};
 
 impl Serialize for JsonValue {
-  /// Safe integers serialize as integers and other numbers as `f64`, so
-  /// `serde_json` output matches `JSON.stringify` except for non-integral or
-  /// unsafe-integer doubles outside `serde_json`'s decimal range; use
-  /// `to_string()` (`Display`) for byte-exact `JSON.stringify` output.
   fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
     match self {
       Self::Null => serializer.serialize_unit(),
@@ -40,8 +36,6 @@ impl Serialize for JsonValue {
 }
 
 impl<'de> Deserialize<'de> for JsonValue {
-  /// Accepts any JSON; rejects non-finite numbers. Duplicate object keys keep
-  /// the first key's position and the last value, as `JSON.parse` does.
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     deserializer.deserialize_any(ValueVisitor)
   }
@@ -117,24 +111,12 @@ impl<'de> Visitor<'de> for ValueVisitor {
   }
 }
 
-/// Convert a typed record into a [`JsonValue`] (the Rust form of
-/// `copyJson(record, { omitUndefinedProperties: true })`: `None` fields
-/// skipped by `skip_serializing_if` are omitted). Struct fields keep
-/// declaration order. Non-finite floats and integers beyond
-/// `Number.MAX_SAFE_INTEGER` are rejected rather than coerced.
-///
 /// # Errors
-///
-/// [`JsonError`] when the value is not strict JSON or does not match the type.
 pub fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<JsonValue, JsonError> {
   value.serialize(ValueSerializer)
 }
 
-/// Convert a [`JsonValue`] into a typed record.
-///
 /// # Errors
-///
-/// [`JsonError`] when the value is not strict JSON or does not match the type.
 pub fn from_json<T: DeserializeOwned>(value: &JsonValue) -> Result<T, JsonError> {
   serde_json::from_value(serde_json::Value::from(value)).map_err(JsonError::Deserialize)
 }
@@ -145,7 +127,6 @@ impl ser::Error for JsonError {
   }
 }
 
-/// A finite double as a JSON number; non-finite values are not JSON.
 pub(crate) fn number(value: f64) -> Result<JsonValue, JsonError> {
   JsonNumber::new(value)
     .map(JsonValue::Number)
@@ -450,8 +431,6 @@ impl ser::SerializeStructVariant for MapBuilder {
   }
 }
 
-/// Map keys: strings, and integers/booleans/chars rendered as their text (as
-/// `serde_json` does).
 struct KeySerializer;
 
 fn key_error() -> JsonError {
@@ -590,9 +569,6 @@ impl Serializer for KeySerializer {
   }
 }
 
-/// `serde_json::Value` → [`JsonValue`]. Every `serde_json` number is a finite
-/// double, `i64`, or `u64` (no `arbitrary_precision` in this workspace);
-/// integers beyond 2^53 round to the nearest double as `JSON.parse` does.
 impl From<serde_json::Value> for JsonValue {
   fn from(value: serde_json::Value) -> Self {
     Self::from(&value)
@@ -624,8 +600,6 @@ impl From<&serde_json::Value> for JsonValue {
   }
 }
 
-/// [`JsonValue`] → `serde_json::Value`: safe integers become integer numbers,
-/// other numbers `f64`; object keys keep JS order.
 impl From<&JsonValue> for serde_json::Value {
   fn from(value: &JsonValue) -> Self {
     match value {

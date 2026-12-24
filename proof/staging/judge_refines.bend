@@ -1,13 +1,9 @@
-# eukhe: the proof of LAW judge_refines
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ./base.bend as LA
 import ../base/staging.bend as LStg
 
-# the model removes the node of a judged entry exactly when its plan
-# removes something, for either staleness
 def jr.go(+i: Nat, c: Sg.Cand, l: Sg.Lock, a: Bool, probed: {Staging.sp_probed(c, l) == True{} : Bool}) -> {Sg.removes(Sg.Node{i, Staging.sp_sort(c), Staging.sp_held(l), a, True{}}) == Staging.sp_removes(Sg.judge.go(a, c, l)) : Bool}:
   match c:
     case Sg.CDir{}:

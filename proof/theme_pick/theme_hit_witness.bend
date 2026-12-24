@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_hit_witness: induction on the candidates;
-# the candidate that makes hit true is valid and named n, so src splits
-# around it (the split of the rest, extended by one candidate, otherwise)
-
 import Base
 import ../../bend/theme/name.bend as TName
 import ../../laws/theme_pick.bend as ThemePick

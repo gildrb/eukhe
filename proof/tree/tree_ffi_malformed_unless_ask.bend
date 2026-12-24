@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_malformed_unless_ask
-#
-# PROOF: the decoder reads only spelled asks that fit, the rest after them
-# untouched (te.ask); when it reads none the step answers the malformed
-# error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

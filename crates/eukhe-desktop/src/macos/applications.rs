@@ -8,8 +8,6 @@ use crate::applications::{Activation, AppError, AppKind, AppState, Application, 
 use crate::error::{Error, Refusal};
 use crate::types::{Pid, Window};
 
-/// The folders applications install into, searched one level of
-/// subfolders deep.
 const ROOTS: [&str; 4] = [
   "/Applications",
   "/System/Applications",
@@ -17,7 +15,6 @@ const ROOTS: [&str; 4] = [
   "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
 ];
 
-/// How long an open waits for the app's first window.
 const WINDOW_WAIT: Duration = Duration::from_secs(3);
 const WINDOW_POLL: Duration = Duration::from_millis(100);
 
@@ -27,7 +24,6 @@ fn is_bundle(path: &Path) -> bool {
     .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
 }
 
-/// The `.app` bundles directly in `folder` and in its plain subfolders.
 fn bundles_in(folder: &Path, depth: u8, found: &mut Vec<PathBuf>) {
   let Ok(entries) = fs::read_dir(folder) else {
     return;
@@ -97,8 +93,6 @@ pub(super) fn at(path: &Path) -> Result<Application, Error> {
   })
 }
 
-/// Agents, background-only apps and bundles nested in another app are
-/// helpers.
 pub(super) fn kind(app: &Application) -> AppKind {
   let nested = app
     .path
@@ -128,7 +122,6 @@ fn running(app: &Application, pid: i32) -> Application {
   }
 }
 
-/// Launches or reopens `app`; waits briefly for its front window.
 pub(super) fn open(
   app: &Application,
   activation: Activation,
@@ -143,8 +136,6 @@ pub(super) fn open(
   })
 }
 
-/// Opens a file, folder or URL in its default app, in `how`'s app, or
-/// selected in Finder.
 pub(super) fn open_document(
   target: &str,
   how: &Document<'_>,
@@ -172,7 +163,6 @@ pub(super) fn open_document(
   })
 }
 
-/// Finder, which a reveal brings in front.
 fn finder(front_window: impl Fn(i32) -> Option<Window>) -> Result<Opened, Error> {
   let running = appkit::running_apps();
   let finder = running

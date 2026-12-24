@@ -135,9 +135,6 @@ fn length_limit(
   )
 }
 
-/// The wait a retry of `message` draws under `policy`, or `None` when the
-/// server's wait is above the cap: the refusal replaces the message's error
-/// text and no retry is sent (H5).
 fn retry_after(
   policy: &ConversationRetryPolicy,
   attempt: u32,
@@ -157,8 +154,6 @@ fn retry_after(
   }
 }
 
-/// Whether a compaction can cut the request's context under `policy`: a
-/// prefix `select_cut` picks, with the window of `model` when resolved.
 fn can_cut(view: &ContextView, policy: &CompactionPolicy, model: Option<&Model>) -> bool {
   select_cut(
     view,
@@ -169,8 +164,6 @@ fn can_cut(view: &ContextView, policy: &CompactionPolicy, model: Option<&Model>)
   .is_some()
 }
 
-/// Classify a terminal provider message and commit the step it leads to
-/// ([`after_reply`], LAWS.bend H4), clearing the partial.
 #[expect(
   clippy::too_many_lines,
   reason = "one dispatch from final provider reply to committed step"
@@ -182,8 +175,6 @@ pub(super) async fn classify(
   monitors: Monitors,
   cx: &Context,
 ) -> SessionResult<()> {
-  // An abort mark or close: the abort invocation or the reopened run
-  // handles the committed state.
   runtime
     .signal()
     .throw_if_aborted()
@@ -218,8 +209,6 @@ pub(super) async fn classify(
       .await?;
   }
   let mut calls = Vec::new();
-  // The retry and compaction policies govern the next attempt, so they are
-  // read now rather than pinned at preparation.
   let settings = runtime.settings();
   let can_compact = !has_compacted && settings.compaction.enabled;
   let polled = request.poll.take();
@@ -246,10 +235,7 @@ pub(super) async fn classify(
       repoll_wait.map(|_| poll.handle.clone())
     }
   };
-  // The overflow text a compaction of the length ladder fails with.
   let mut shrink = None;
-  // A cut reply the stop walk dropped: the run ends, the reply out of
-  // the model's context and with no warning (laws/stop/cut.bend).
   let mut dropped = false;
   let (reply, cause) = if let Some(handle) = &deferred {
     (Reply::Deferred(handle), None)
@@ -263,8 +249,6 @@ pub(super) async fn classify(
     )
   } else if turn_ends_model {
     calls = message.tool_calls().cloned().collect();
-    // Tool calls leaked as text (H4.8): a reply with no tool call has
-    // each text block scanned for tool-call markup.
     let mut leaked = Vec::new();
     let mut broken = None;
     if calls.is_empty() {
@@ -286,8 +270,6 @@ pub(super) async fn classify(
         }
       }
     }
-    // The leak and the calls read the request's context: the tools it
-    // offered, the rounds before.
     if broken.is_none() && !leaked.is_empty() {
       let offered = request.history.offered_tools(cx).await?;
       let unknown = leaked.iter().find_map(|(_, markup, calls, _)| {
@@ -306,8 +288,6 @@ pub(super) async fn classify(
       if unknown.is_some() {
         broken = unknown;
       } else {
-        // Every leaked call parsed and names an offered tool: the
-        // calls are rebuilt, and the markup leaves the text.
         for (index, _, leaked_calls, text) in leaked {
           if let Some(AssistantContentBlock::Text(block)) = message.content.get_mut(index) {
             block.text = text.into();
@@ -485,7 +465,6 @@ pub(super) async fn classify(
           }
           (Stuck::Thought { .. }, Act::Quit) => {
             let lowered = request.note.as_ref().and_then(RetryNote::lowered);
-            // The final length failure keeps the stop reason for ACP.
             message.error_message = Some(length_limit(&message, lowered, note, has_compacted));
             (quit, None, None)
           }
@@ -505,8 +484,6 @@ pub(super) async fn classify(
             }
             None => (reply, None, None),
           },
-          // At its cap a leak fails the run: markup is never an
-          // answer (law `rec_leak_notes_then_fails`).
           (Stuck::Leak, Act::Quit) => {
             let error = format!(
               "The model kept writing tool calls as markup in its text after \
@@ -539,8 +516,6 @@ pub(super) async fn classify(
     }
     (reply, cause)
   } else if message.stop_reason == StopReason::Error && is_context_overflow(&message, None) {
-    // An overflow is never retried: only a compaction can make the next
-    // request fit.
     let cut = can_compact && {
       let model = resolve_model(runtime, &request.model);
       can_cut(
@@ -562,8 +537,6 @@ pub(super) async fn classify(
     };
     (reply, cause)
   };
-  // A provider that gives the job's expiry with its handle sets the
-  // job's deadline (H4.4).
   let deadline = deferred
     .as_ref()
     .and_then(|handle| handle.expires_at)
@@ -636,8 +609,6 @@ pub(super) async fn classify(
                     overflow: None,
                     threshold: false,
                     forced: tries,
-                    // The kept answer grows the context:
-                    // the next request is a new one.
                     note: None,
                     streams: request.streams,
                   },
@@ -676,8 +647,6 @@ pub(super) async fn classify(
           .as_ref()
           .map_or(f64::NEG_INFINITY, |poll| poll.at + 1.0),
       );
-      // A retried fetch counts one more failure in a row; a reply
-      // that is still deferred sets the count to 0.
       let failures = repoll_wait
         .and(polled.as_ref())
         .map_or(0, |poll| poll.failures + 1);
@@ -717,7 +686,6 @@ pub(super) async fn classify(
         .await;
     }
     Step::Fail(Failure::Polls) => {
-      // The job may still run: cancel it before the run fails.
       if let Some(handle) = &deferred {
         cancel_job(runtime, &request.model, handle).await?;
       }
@@ -823,8 +791,6 @@ pub(super) async fn classify(
     .commit(
       move |tx, _current| async move {
         let runtime = commit_runtime;
-        // A failure ends the run at a final boundary; a
-        // retry keeps the run and places nothing.
         let settlement = match retry {
           Some((until, streams)) => Settlement::Retry { until, streams },
           None => {

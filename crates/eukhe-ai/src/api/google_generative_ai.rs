@@ -13,23 +13,19 @@ use crate::types::{ProviderRequestOptions, ProviderStreamOptions, SimpleStreamOp
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 
-/// The request's API key; the empty string is absent.
 fn request_api_key(request: &ProviderRequestOptions) -> Option<String> {
   request.api_key.clone().filter(|key| !key.is_empty())
 }
 
-/// A stream that ends with `error` before any request starts.
 fn failed_stream(model: &Model, error: Thrown) -> AssistantMessageEventStream {
   lazy_stream(model, async move { Err(error) })
 }
 
-/// The module's stream contract.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)
 }
 
-/// TS `stream`.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -55,9 +51,6 @@ fn stream_with(
   })
 }
 
-/// TS `streamSimple`. Its synchronous throws (no API key, an unsupported
-/// thinking-level mapping) end the returned stream with an error event, as
-/// the lazy API wrapper reports them.
 #[must_use]
 pub fn stream_simple(
   model: &Model,
@@ -73,7 +66,6 @@ pub fn stream_simple(
   }
 }
 
-/// TS `createClient(model, apiKey, headers)`.
 fn create_client(
   model: &Model,
   api_key: String,
@@ -82,7 +74,6 @@ fn create_client(
   let mut http_options = HttpOptions::default();
   if !model.base_url.is_empty() {
     http_options.base_url = Some(model.base_url.clone());
-    // baseUrl already includes the version path; don't append one.
     http_options.api_version = Some(String::new());
   }
   http_options.headers = pi_headers(model, options_headers);

@@ -25,20 +25,13 @@ use crate::memory::{AppendKey, CLOSE_TIMEOUT, RETRY};
 const SCAN_PAGE_SIZE: usize = 256;
 
 enum Command {
-  /// Look at the committed state again.
   Wake,
-  /// The local retry timer fired; no queued Wake is consumed.
   Retry,
-  /// A root conversation was created.
   Follow(ConversationId),
-  /// Reply once every root conversation's eligible entries are logged.
   Flush(oneshot::Sender<SessionResult<()>>),
-  /// Log what is held under a lease this session already has, give the
-  /// lease back, and stop.
   Stop(oneshot::Sender<()>),
 }
 
-/// A cheap handle on the running logger.
 #[derive(Clone)]
 pub(super) struct LoggerLink {
   commands: mpsc::UnboundedSender<Command>,
@@ -47,8 +40,6 @@ pub(super) struct LoggerLink {
 
 impl LoggerLink {
   pub(super) fn wake(&self) {
-    // Only Wake is redundant; Follow/Flush/Stop keep their channel order.
-    // Clearing on dequeue permits another wake during the ensuing pass.
     if !self.wake_pending.swap(true, Ordering::AcqRel) {
       let _ = self.commands.send(Command::Wake);
     }
@@ -60,7 +51,6 @@ impl LoggerLink {
       .commands
       .send(Command::Flush(reply))
       .map_err(|_| stopped())?;
-    // The logger owns admitted appends; only this receipt is cancellable.
     await_with_context(answer, cx)
       .await
       .map_err(SessionError::Aborted)?
@@ -72,7 +62,6 @@ fn stopped() -> SessionError {
   SessionError::error("the chat logger has stopped")
 }
 
-/// The running logger: stop it before the Harness closes.
 pub(crate) struct LoggerHandle {
   chat: Arc<OptChat>,
   link: LoggerLink,
@@ -81,8 +70,6 @@ pub(crate) struct LoggerHandle {
 }
 
 impl LoggerHandle {
-  /// Stop following commits, log what this session's held lease allows,
-  /// and give the lease back.
   pub(crate) fn stop(self) -> BoxFuture<'static, ()> {
     async move {
       for subscription in &self.subscriptions {
@@ -90,7 +77,6 @@ impl LoggerHandle {
       }
       let (done, stopped) = oneshot::channel();
       if self.link.commands.send(Command::Stop(done)).is_ok() {
-        // A logger that already ended has released its lease.
         let _ = stopped.await;
       }
       if let Err(error) = self.task.await {
@@ -102,9 +88,6 @@ impl LoggerHandle {
   }
 }
 
-/// Start the logger: follow the session's root conversations from their
-/// cursors (a root conversation without one starts at its newest entry: its
-/// history predates the chat memory), then every commit.
 pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult<LoggerHandle> {
   let cx = BACKGROUND_CONTEXT.clone();
   let mut followed = BTreeSet::new();
@@ -168,8 +151,6 @@ pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult
   })
 }
 
-/// Whether a committed change can give the logger work: an entry, a run
-/// starting or ending, a call pinning its view, a new conversation.
 fn wakes(change: &CommitChange) -> bool {
   match change {
     CommitChange::Entry(_) | CommitChange::Conversation(_) => true,
@@ -182,12 +163,9 @@ fn wakes(change: &CommitChange) -> bool {
   }
 }
 
-/// How far a pass goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PassMode {
-  /// Keep passing until every followed conversation is idle and logged.
   Normal,
-  /// Closing: one pass, then stop.
   Closing,
 }
 
@@ -195,7 +173,6 @@ struct Logger {
   chat: Arc<OptChat>,
   harness: Harness,
   followed: BTreeSet<ConversationId>,
-  /// Lines appended since the chat was last persisted.
   dirty: bool,
   cx: Context,
 }
@@ -251,16 +228,12 @@ impl Logger {
         }
       };
       if let Some(waiter) = waiter {
-        // The asking call may have been aborted meanwhile.
         let _ = waiter.send(passed);
       }
     }
     self.close().await;
   }
 
-  /// Let the compactor calls already running finish (none starts from
-  /// here: stopped, the next process would send them again), log what
-  /// there is to log, persist, and stop.
   async fn close(&mut self) {
     if let Err(error) = self.chat.memory.finish_calls(CLOSE_TIMEOUT).await {
       tracing::warn!(target: "chat_memory", "cannot finish the chat's summaries at close: {error:#}");
@@ -276,8 +249,6 @@ impl Logger {
     }
   }
 
-  /// Log every followed conversation up to what its run holds back; then,
-  /// when every root conversation is idle and logged, persist.
   async fn pass(&mut self, mode: PassMode) -> SessionResult<()> {
     let followed: Vec<ConversationId> = self.followed.iter().copied().collect();
     loop {
@@ -296,7 +267,6 @@ impl Logger {
         }
       }
       if self.pending().await? {
-        // An entry landed after this pass looked: log it.
         continue;
       }
       if self.dirty {
@@ -312,9 +282,6 @@ impl Logger {
     }
   }
 
-  /// Capture the newest entry before reading the run gate. An entry committed
-  /// with a run's start is therefore always bounded by that run, even if a new
-  /// run starts while the eligible pages are being appended.
   async fn log_conversation(&mut self, conversation: ConversationId) -> SessionResult<()> {
     let mut logged = self.cursor(conversation).await?;
     let Some(tail) = newest_entry(&self.harness, conversation, &self.cx).await? else {
@@ -385,7 +352,6 @@ impl Logger {
     }
   }
 
-  /// Whether any followed conversation has an entry after its cursor.
   async fn pending(&self) -> SessionResult<bool> {
     for &conversation in &self.followed {
       let cursor = self.cursor(conversation).await?;
@@ -409,7 +375,6 @@ impl Logger {
   }
 
   async fn cursor(&self, conversation: ConversationId) -> SessionResult<LoggedState> {
-    // A root created after the logger started has no cursor: all of it is new.
     Ok(
       read_doc(&self.harness, &LOGGED_DOC, conversation, &self.cx)
         .await?
@@ -418,7 +383,6 @@ impl Logger {
   }
 }
 
-/// One page of a conversation's visible entries, newest first.
 async fn scan_page(
   harness: &Harness,
   query: EntryQuery,
@@ -449,7 +413,6 @@ async fn newest_entry(
   Ok(items.first().map(|entry| entry.id))
 }
 
-/// The conversations no task owns.
 async fn root_conversations(harness: &Harness, cx: &Context) -> SessionResult<Vec<ConversationId>> {
   let mut roots = Vec::new();
   let mut cursor: Option<Cursor> = None;

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW wait_entry_refused_stays
-# An open answered with an error form opened the refused state
-# (wait_entry_open_refused); the refused state answers every step with
-# the refused error and stays refused (induction on the inputs).
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt

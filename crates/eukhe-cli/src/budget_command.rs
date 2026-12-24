@@ -12,7 +12,6 @@ use serde_json::{json, Map, Value};
 use crate::json_out::Format;
 use crate::public_command::{finish, run_parsed, ArgumentError};
 
-/// What the command does to the account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verb {
   Show,
@@ -21,20 +20,15 @@ enum Verb {
   Audit,
 }
 
-/// The parsed `eukhe budget` invocation.
 #[derive(Debug, PartialEq, Eq)]
 struct BudgetCommand {
   verb: Verb,
-  /// `daemon` or a session id.
   account: String,
-  /// The amounts of `set` and `add` (each named dimension's).
   amounts: BudgetLimits,
   output: Format,
-  /// `--daemon-socket`: the daemon a live session is looked up in.
   daemon_socket: Option<String>,
 }
 
-/// Why the `budget` arguments do not parse.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum BudgetUsageError<'a> {
   #[error(transparent)]
@@ -51,7 +45,6 @@ enum BudgetUsageError<'a> {
   Amount(#[from] BudgetTextError),
 }
 
-/// The shared dimension name after -- or the run's --budget- prefix.
 pub(crate) fn amount_dimension(option: &str) -> Option<BudgetDimension> {
   if option == "tool-calls" {
     Some(BudgetDimension::ToolCalls)
@@ -60,7 +53,6 @@ pub(crate) fn amount_dimension(option: &str) -> Option<BudgetDimension> {
   }
 }
 
-/// Parse the subcommand and its options.
 fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageError<'_>> {
   let subcommand = args.first().ok_or(ArgumentError::Missing("budget"))?;
   let verb = match subcommand.as_str() {
@@ -127,7 +119,6 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
   })
 }
 
-/// The amounts `add` adds: each named dimension's, the rest zero.
 fn added(amounts: BudgetLimits) -> BudgetAmounts {
   BudgetDimension::ALL
     .into_iter()
@@ -136,21 +127,17 @@ fn added(amounts: BudgetLimits) -> BudgetAmounts {
     })
 }
 
-/// What the account answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
   clippy::large_enum_variant,
   reason = "one answer per command, rendered once: boxing the report saves nothing"
 )]
 enum Answer {
-  /// The budget after the command; `None`: the account has none.
   Report(Option<BudgetReport>),
   Audit(BudgetAudit),
 }
 
-/// Run the `budget` command; returns the process exit code.
 pub fn run_budget_command(args: &[String]) -> i32 {
-  // `eukhe budget on|off`: the principal's limits toggle.
   let toggle = match args {
     [word] if word == "on" => Some(true),
     [word] if word == "off" => Some(false),
@@ -167,10 +154,6 @@ pub fn run_budget_command(args: &[String]) -> i32 {
   })
 }
 
-/// Write `budget.limits` (`on` or `off`) to the global config under
-/// `agent_dir` and answer the line of the toggle: with limits on, the
-/// numbers the active profile enforces; the plan clause when a provider
-/// is logged in with a plan (an OAuth login in `auth.json`).
 fn set_limits(on: bool, agent_dir: &Path) -> Result<String> {
   let cwd = std::env::current_dir().context("the working directory does not read")?;
   let mut settings = eukhe_core::settings::SettingsManager::create(&cwd, agent_dir);
@@ -209,9 +192,6 @@ fn set_limits(on: bool, agent_dir: &Path) -> Result<String> {
   ))
 }
 
-/// The answer of the daemon for a session's account: `None` for the
-/// daemon's account, when no daemon answers on the socket, or when none of
-/// its live sessions is the account's.
 fn through_daemon(command: &BudgetCommand) -> Option<Result<Answer>> {
   if command.account == DAEMON_ACCOUNT {
     return None;
@@ -256,8 +236,6 @@ fn through_daemon(command: &BudgetCommand) -> Option<Result<Answer>> {
   })
 }
 
-/// The active session id of the live session whose session id is
-/// `session_id`, in a `list` answer.
 fn live_address(data: &Value, session_id: &str) -> Option<String> {
   data
     .get("sessions")?
@@ -269,7 +247,6 @@ fn live_address(data: &Value, session_id: &str) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// The command done on the account's ledger file under `agent_dir`.
 fn on_ledger(command: &BudgetCommand, agent_dir: &Path) -> Result<Answer> {
   let gate = BudgetGate::side(agent_dir, &command.account);
   let answer = match command.verb {
@@ -302,7 +279,6 @@ fn on_ledger(command: &BudgetCommand, agent_dir: &Path) -> Result<Answer> {
   answer.with_context(|| format!("budget account {}", command.account))
 }
 
-/// The answer as the command prints it.
 fn render(command: &BudgetCommand, answer: &Answer) -> String {
   match (command.output, answer) {
     (Format::Json, Answer::Report(budget)) => {

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW work_left_continues_iff_left
-#
-# PROOF: project the continue_due result from the shared case analysis.
-
 import Base
 import ../../bend/work_left.bend as Wl
 import ../../spec/agents/work_left.bend as SpL

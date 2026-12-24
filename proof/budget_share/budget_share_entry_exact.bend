@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW budget_share_entry_exact
-#
-# PROOF: the decoder answers Got{q, rest} only for an input that is the
-# spelling of q before rest, every number and count within the wire
-# (bsx.req, stage by stage); the entry answers a start only for a request
-# read whole with nothing left (bsx.top).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

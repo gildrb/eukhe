@@ -10,10 +10,8 @@ use serde_json::{json, Map, Value};
 use super::error::DaemonLinkError;
 use super::{jsonrpc, DaemonLink};
 
-/// The method prefix of every eukhe extension.
 pub(super) const PREFIX: &str = "_eukhe/";
 
-/// One `_eukhe/` request, its params read.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Extension {
   BudgetGet,
@@ -56,7 +54,6 @@ struct DiffParams {
   scope: DiffScope,
 }
 
-/// A failed `_eukhe/` request.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ExtensionError {
   #[error("unknown eukhe extension method")]
@@ -65,7 +62,6 @@ pub(super) enum ExtensionError {
   InvalidParams(#[source] serde_json::Error),
   #[error(transparent)]
   Link(#[from] DaemonLinkError),
-  /// The daemon refused: its message and typed code.
   #[error("{message}")]
   Refused {
     message: String,
@@ -75,7 +71,6 @@ pub(super) enum ExtensionError {
   Decode(#[source] serde_json::Error),
 }
 
-/// Read one `_eukhe/` request.
 pub(super) fn parse(method: &str, params: &Value) -> Result<Extension, ExtensionError> {
   let name = method.strip_prefix(PREFIX).unwrap_or(method);
   match name {
@@ -102,7 +97,6 @@ fn read<T: DeserializeOwned>(params: &Value) -> Result<T, ExtensionError> {
   T::deserialize(params).map_err(ExtensionError::InvalidParams)
 }
 
-/// Run one request on the daemon session `session`; its result.
 pub(super) async fn run(
   link: &DaemonLink,
   session: &str,
@@ -202,8 +196,6 @@ pub(super) async fn run(
   }
 }
 
-/// The session's two effect ledgers: the irreversible effects that ran,
-/// and the steps a restart treated as not run.
 pub(super) async fn effect_ledgers(
   link: &DaemonLink,
   session: &str,
@@ -229,7 +221,6 @@ pub(super) async fn effect_ledgers(
   Ok((ran, unknown))
 }
 
-/// One command's typed answer.
 pub(super) async fn reply<T: DeserializeOwned>(
   link: &DaemonLink,
   command: DaemonCommand,
@@ -246,7 +237,6 @@ pub(super) async fn reply<T: DeserializeOwned>(
   T::deserialize(response.data.unwrap_or(Value::Null)).map_err(ExtensionError::Decode)
 }
 
-/// Publish only the fields of the typed reply, never raw daemon data.
 async fn projected_reply<T: DeserializeOwned + serde::Serialize>(
   link: &DaemonLink,
   command: DaemonCommand,
@@ -263,7 +253,6 @@ async fn acceptance_reply(
   Ok(json!({ "acceptance": state }))
 }
 
-/// The JSON-RPC error answer of a failed request.
 pub(super) fn error_response(id: &Value, method: &str, error: &ExtensionError) -> Value {
   match error {
     ExtensionError::UnknownMethod => jsonrpc::method_not_found(id, method),

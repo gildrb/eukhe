@@ -3,9 +3,6 @@ use eukhe_types::ai::AccountOffer;
 
 use crate::mode::RunOptions;
 
-/// Run the model-list runtime path: build the registry against the agent
-/// dir and print the available models (or the no-models guidance). The TS
-/// product exits 0 after listing.
 pub fn run(options: &RunOptions) {
   let config = &options.config;
   let auth = eukhe_core::auth::AuthStorage::create(&config.agent_dir);
@@ -40,9 +37,6 @@ pub fn run(options: &RunOptions) {
   println!("{}", table_text(&filtered, &overlay));
 }
 
-/// The TS `formatNoModelsAvailableMessage`: guidance plus the bundled docs
-/// paths for providers and models. Every suggestion it makes must hold in
-/// the current state, so a docs file that is not installed names no path.
 fn no_models_available_message() -> String {
   let docs = eukhe_core::packages::docs_path();
   let providers = docs.join("providers.md");
@@ -62,7 +56,6 @@ fn no_models_available_message() -> String {
   message
 }
 
-/// One table row's rendered columns.
 fn row_cells(model: &eukhe_types::ai::Model, offer: AccountOffer) -> [String; 7] {
   [
     model.provider.clone(),
@@ -80,8 +73,6 @@ fn row_cells(model: &eukhe_types::ai::Model, offer: AccountOffer) -> [String; 7]
   ]
 }
 
-/// The `account` cell: `unavailable` for a model the provider's listing
-/// left out, empty otherwise.
 fn account_cell(offer: AccountOffer) -> &'static str {
   match offer {
     AccountOffer::NotOffered => "unavailable",
@@ -93,7 +84,6 @@ fn yes_no(value: bool) -> String {
   (if value { "yes" } else { "no" }).to_string()
 }
 
-/// The TS `formatTokenCount`: `1M`/`1.0M`, `128K`/`163.8K`, plain below 1K.
 pub(crate) fn format_token_count(count: u64) -> String {
   let count = count as f64;
   if count >= 1_000_000.0 {
@@ -105,7 +95,6 @@ pub(crate) fn format_token_count(count: u64) -> String {
   }
 }
 
-/// One scaled column value: whole numbers print bare, fractions one decimal.
 fn format_scaled(scaled: f64, suffix: &str) -> String {
   if scaled.fract() == 0.0 {
     format!("{scaled}{suffix}")
@@ -114,14 +103,9 @@ fn format_scaled(scaled: f64, suffix: &str) -> String {
   }
 }
 
-/// The line under a table with an `account` column.
 const NOT_OFFERED_NOTE: &str =
   "unavailable: missing from this account's model list at the last \"eukhe model refresh\".";
 
-/// The catalog table: two-space gutters and every column padded to its
-/// widest value (trailing padding included, like the TS `padEnd` render),
-/// on a terminal and piped alike. The `account` column and its note show
-/// only when a model is unavailable for the account (`overlay`).
 fn table_text(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> String {
   const HEADERS: [&str; 7] = [
     "provider", "model", "context", "max-out", "thinking", "images", "account",
@@ -137,8 +121,6 @@ fn table_text(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> St
     let table = crate::table::format_table(&HEADERS, &rows);
     format!("{table}\n\n{NOT_OFFERED_NOTE}")
   } else {
-    // Without an unavailable model the `account` column and its note
-    // are absent, not empty.
     let headers: [&str; 6] = std::array::from_fn(|column| HEADERS[column]);
     let rows: Vec<[&str; 6]> = rows
       .iter()

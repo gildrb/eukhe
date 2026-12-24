@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW headless_task_entry_refuses
-#
-# PROOF: the entry answers either a task's exit, which opens with its
-# code (a Nat, never 'E': wire_nat_not_err), or the one error form; so
-# an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/headless_task.bend as Ht
 import ../../bend/ffi_headless_task.bend as FHt

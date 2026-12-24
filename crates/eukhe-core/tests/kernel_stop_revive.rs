@@ -24,10 +24,6 @@ mod kernel_runtime;
 use executable_script::write_executable_script;
 use kernel_runtime::kernel_python;
 
-/// `stop_kernel` stays revivable (TS `stopKernel()` stays revivable): the
-/// stop flushes the snapshot and releases the kernel, the next `ensure()`
-/// boots a fresh kernel, and the revived namespace still serves the
-/// variables the flush carried — while `dispose` was never called.
 #[tokio::test]
 async fn stop_kernel_flushes_the_snapshot_and_the_next_ensure_revives_it() {
   let python = kernel_python();
@@ -48,8 +44,6 @@ async fn stop_kernel_flushes_the_snapshot_and_the_next_ensure_revives_it() {
     .await
     .unwrap();
   assert_eq!(written.status, ExecuteStatus::Ok);
-  // The stop flushes the snapshot and releases the kernel without
-  // disposing the provisioner (the settled-child release arm).
   provisioner
     .stop_kernel(Some(KernelShutdownOptions {
       snapshot: true,
@@ -64,7 +58,6 @@ async fn stop_kernel_flushes_the_snapshot_and_the_next_ensure_revives_it() {
     artifacts.join("kernel-state.dill").exists(),
     "the stop flushed the namespace snapshot"
   );
-  // The revival: a fresh kernel boots and serves the flushed namespace.
   let revived = provisioner.ensure(None, None).await.unwrap();
   let check = revived
     .execute("marker", ExecuteOptions::default())
@@ -74,9 +67,6 @@ async fn stop_kernel_flushes_the_snapshot_and_the_next_ensure_revives_it() {
   assert_eq!(check.result.as_deref(), Some("2483"));
 }
 
-/// An idle stop is a no-op (no kernel, no snapshot churn) and a second
-/// stop supersedes the first (TS `pendingStop` last-writer-wins): the
-/// provisioner stays revivable either way.
 #[tokio::test]
 async fn stop_kernel_without_a_kernel_is_a_no_op_and_stays_revivable() {
   let python = kernel_python();
@@ -91,7 +81,6 @@ async fn stop_kernel_without_a_kernel_is_a_no_op_and_stays_revivable() {
       ..Default::default()
     },
   );
-  // No kernel ever booted: the stop releases nothing and errors nothing.
   provisioner
     .stop_kernel(Some(KernelShutdownOptions {
       snapshot: true,
@@ -99,7 +88,6 @@ async fn stop_kernel_without_a_kernel_is_a_no_op_and_stays_revivable() {
     }))
     .await;
   assert!(provisioner.manager().is_none());
-  // The provisioner still boots and serves.
   let manager = provisioner.ensure(None, None).await.unwrap();
   let result = manager
     .execute("1 + 1", ExecuteOptions::default())
@@ -108,9 +96,6 @@ async fn stop_kernel_without_a_kernel_is_a_no_op_and_stays_revivable() {
   assert_eq!(result.status, ExecuteStatus::Ok);
 }
 
-/// A revival must not start or restore while its predecessor is still
-/// draining host work in `stop_kernel()`. The held request gives an exact
-/// ordering barrier rather than relying on timing of the snapshot flush.
 #[tokio::test]
 async fn revival_waits_for_in_flight_stop_before_booting() {
   let python = kernel_python();
@@ -227,18 +212,6 @@ async fn revival_waits_for_in_flight_stop_before_booting() {
   let _ = first_cell.await;
 }
 
-/// A stop armed for one boot, a `kill()`, a revival boot gated on that
-/// stop's gate, and a second stop of the REVIVED boot: the second stop
-/// supersedes the first stop's gate (the two arms are for different
-/// boots), and the first stop's task - which loses the manager take -
-/// must wait a strictly OLDER gate, never the currently-installed one.
-/// Waiting the installed gate deadlocks: the first stop waits the second
-/// stop's gate, which waits the revival's boot, which waits the FIRST
-/// stop's gate (a cycle with no drain boundary left to cross). The
-/// oracle is the settle itself, bounded: every task must settle within
-/// the timeouts on the chained-gate shape; the cycle shape wedges
-/// against the first bounded await. The absolute spawn count stays pinned
-/// at two: nothing in the chain may arm a third interpreter.
 #[tokio::test]
 async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
   let python = kernel_python();
@@ -279,24 +252,17 @@ async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
     async move { provisioner.stop_kernel(None).await }
   });
   tokio::task::yield_now().await;
-  // The kill invalidates the boot's memo generation (TS kill() clears
-  // managerPromise): the doomed boot still settles, but against no memo.
   provisioner.kill();
-  // The revival boots fresh and parks on the first stop's gate.
   let revival = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
   });
   tokio::task::yield_now().await;
-  // A stop of the REVIVED boot supersedes the first stop's gate (its
-  // arm is for the newer memo, so the same-boot JOIN does not apply).
   let second_stop = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.stop_kernel(None).await }
   });
   tokio::task::yield_now().await;
-  // The doomed boot settles (its failure publishes to its own memo's
-  // waiters); nothing here can wedge.
   let settled = tokio::time::timeout(Duration::from_secs(30), doomed)
     .await
     .expect("the doomed boot settled")
@@ -336,9 +302,6 @@ async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
   );
 }
 
-/// A kernel interpreter wrapper that counts spawns into `count` before
-/// exec'ing the real kernel Python (see `kernel_startup_memo.rs`), so a
-/// test can pin exactly how many kernels were armed.
 fn counting_kernel(
   dir: &std::path::Path,
   python: &std::path::Path,
@@ -357,7 +320,6 @@ fn counting_kernel(
   wrapper
 }
 
-/// Number of interpreter spawns recorded so far.
 fn starts(count: &std::path::Path) -> u64 {
   count.metadata().map_or(0, |m| m.len())
 }

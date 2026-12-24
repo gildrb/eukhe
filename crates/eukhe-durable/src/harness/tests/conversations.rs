@@ -43,7 +43,6 @@ fn object(text: &str) -> Arc<JsonObject> {
   }
 }
 
-/// TS `UUID_V7` regex: `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`.
 fn is_uuid_v7(text: &str) -> bool {
   let bytes = text.as_bytes();
   bytes.len() == 36
@@ -90,7 +89,6 @@ where
   Some(Box::new(move |tx, id| init(tx, id).boxed()))
 }
 
-/// TS `init: () => expect.unreachable()`.
 fn unreachable_init() -> Option<ConversationInit> {
   init(|_, _| async { Err(SessionError::error("init must not run")) })
 }
@@ -113,13 +111,10 @@ async fn append(conversation: &Conversation, text: &str) -> EntryRecord {
     .unwrap()
 }
 
-/// Texts of every entry, newest first, paging two at a time.
 async fn all_entries(conversation: &Conversation) -> Vec<String> {
   entries_in(conversation, None).await
 }
 
-/// Texts of every entry in `order`, paging two at a time (TS
-/// `allEntries(conversation, order)`).
 async fn entries_in(conversation: &Conversation, order: Option<ScanOrder>) -> Vec<String> {
   let mut texts = Vec::new();
   let mut cursor: Option<Cursor> = None;
@@ -184,7 +179,6 @@ fn task_options() -> TaskOptions {
   }
 }
 
-/// A task with one phase that does nothing and an abort that does nothing.
 fn idle_task(name: &str, phase: &str) -> JsonTask {
   let checkpoint = json(&format!(r#"{{"phase":"{phase}"}}"#));
   define_task(
@@ -197,8 +191,6 @@ fn idle_task(name: &str, phase: &str) -> JsonTask {
     .phase(phase, |_, _, _| async { Ok(()) }),
   )
 }
-
-// Harness root and conversations
 
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one TS case, ported whole")]
@@ -222,7 +214,6 @@ async fn creates_the_root_lazily_with_its_agent_change_and_init_in_one_commit() 
           ..AgentChange::default()
         }),
         init: init(move |tx, id| async move {
-          // The agent change applied before init.
           let agent = tx.doc(&AGENT_DOC, id).await?.value()?;
           *sink.lock().unwrap_or_else(PoisonError::into_inner) =
             agent.get("thinkingLevel").cloned();
@@ -240,7 +231,6 @@ async fn creates_the_root_lazily_with_its_agent_change_and_init_in_one_commit() 
   );
   assert_eq!(root.id(), ROOT_CONVERSATION_ID);
   assert_eq!(storage.commit_count(), 1);
-  // Conversation, five built-in documents, and the init note.
   let types: Vec<String> = storage.commits()[0]
     .iter()
     .map(|write| {
@@ -351,7 +341,6 @@ async fn keeps_root_and_conversation_identity_and_state_across_reopen() {
   for conversation in [&root, &child, &fork] {
     provider_session_ids.push(provider_session_id(&harness, conversation.id()).await);
   }
-  // Regression coverage for #10424: a fork must not inherit its parent's provider identity.
   for session_id in &provider_session_ids {
     assert!(is_uuid_v7(session_id.as_deref().unwrap()));
   }
@@ -360,7 +349,6 @@ async fn keeps_root_and_conversation_identity_and_state_across_reopen() {
   harness.close(context()).await.unwrap();
   assert!(root.agent(context()).await.is_err());
 
-  // The new process installs nothing: the stored choices survive, the tools do not resolve.
   let (harness, _registry) = open_harness(jsonl(&path).await, &[], OpenHarnessOptions::default())
     .await
     .unwrap();
@@ -456,7 +444,6 @@ async fn creates_independent_conversations_atomically_with_init_and_rolls_back_f
   assert!(error.to_string().contains("init failed"), "{error}");
   assert_eq!(storage.commit_count(), before);
 
-  // A conversation on the default selection follows installs live.
   add_tool(&registry, tool("bash"), None).unwrap();
   let names = tool_names(&created.agent(context()).await.unwrap().tools);
   assert_eq!(names, ["read", "bash"]);
@@ -605,7 +592,6 @@ async fn paginates_fork_aware_history_through_deep_ancestor_caps_and_same_commit
   assert_eq!(all_entries(&root).await, ["r3", "r2", "r1"]);
   assert_eq!(all_entries(&child).await, ["c2", "c1", "r2", "r1"]);
   assert_eq!(all_entries(&grandchild).await, ["g1", "c1", "r2", "r1"]);
-  // #10546
   assert_eq!(
     entries_in(&grandchild, Some(ScanOrder::Ascending)).await,
     ["r1", "r2", "c1", "g1"]
@@ -642,8 +628,6 @@ async fn paginates_fork_aware_history_through_deep_ancestor_caps_and_same_commit
     assert!(pages.next_page().await.expect("exhausted").is_none());
     assert!(pages.next_page().await.expect("still exhausted").is_none());
   }
-  // TS also passes `conversationId: root.id`, which the handle ignores;
-  // the Rust query has no such field.
   let bounded = grandchild
     .entries(
       ConversationEntryQuery {
@@ -794,7 +778,6 @@ async fn runs_conversation_created_in_every_creating_commit_after_the_built_ins_
     )
     .await
     .unwrap();
-  // A raw creation in a commit, as in a tool, and a fork, which already has the asOf copies.
   let raw = harness
     .commit(
       |tx| async move {
@@ -823,7 +806,6 @@ async fn runs_conversation_created_in_every_creating_commit_after_the_built_ins_
     harness.snapshot(&NOTE_DOC, raw, context()).await.unwrap(),
     Some(object(r#"{"text":"created"}"#))
   );
-  // A throw fails the creating commit.
   root
     .configure(
       AgentChange {
@@ -843,8 +825,6 @@ async fn runs_conversation_created_in_every_creating_commit_after_the_built_ins_
   assert!(error.to_string().contains("no"), "{error}");
   harness.close(context()).await.unwrap();
 }
-
-// Harness agent
 
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one TS case, ported whole")]
@@ -925,7 +905,6 @@ async fn replaces_whole_fields_clears_them_with_null_and_leaves_undefined_fields
     .await
     .unwrap();
   assert_eq!(offered().await, ["read", "bash"]);
-  // A new filter replaces the old one: edit is offered again.
   configure_root(tools(ToolsChange::Remove(vec![Arc::clone(&bash)])))
     .await
     .unwrap();
@@ -944,7 +923,6 @@ async fn replaces_whole_fields_clears_them_with_null_and_leaves_undefined_fields
   .await
   .unwrap();
   assert_eq!(offered().await, ["read", "bash", "edit"]);
-  // Names are stored without checking the registry.
   configure_root(tools(ToolsChange::Exactly(vec![
     tool("missing"),
     Arc::clone(&read),
@@ -1005,7 +983,6 @@ async fn gives_conversations_created_through_tx_their_documents_empty_an_owner_c
         let owned = tx
           .create_conversation(ConversationOwnership::Task { task_id })
           .await?;
-        // The copy exists when createConversation() returns, so a configure() in the same callback overrides it.
         *sink.lock().unwrap_or_else(PoisonError::into_inner) = tx
           .doc(&AGENT_DOC, owned.id)
           .await?
@@ -1065,7 +1042,6 @@ async fn gives_conversations_created_through_tx_their_documents_empty_an_owner_c
     })
   );
 
-  // A later owner change does not reach the child.
   root
     .configure(
       AgentChange {
@@ -1083,7 +1059,6 @@ async fn gives_conversations_created_through_tx_their_documents_empty_an_owner_c
     None
   );
 
-  // A task-owned fork keeps its as-of copy of its fork parent, not its owner's agent.
   let at = root
     .commit(
       move |tx| async move { Ok(tx.append_entry(plain, EntryDraft::new("note")).await?.id) },
@@ -1176,8 +1151,6 @@ async fn reads_an_absent_agent_for_conversations_a_plain_session_created_without
   harness.close(context()).await.unwrap();
 }
 
-// Harness lifecycle
-
 #[tokio::test]
 async fn returns_stateless_handles_and_rejects_operations_after_close() {
   let (harness, _registry) = open_harness(
@@ -1191,7 +1164,6 @@ async fn returns_stateless_handles_and_rejects_operations_after_close() {
     .root(RootOptions::default(), context())
     .await
     .unwrap();
-  // TS `expect(again).not.toBe(root)`: every call returns a new handle value.
   let again = harness
     .root(RootOptions::default(), context())
     .await

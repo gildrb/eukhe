@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cron_file_take_claims_once
-# By induction on the jobs: the spec's claimed flag is the code's
-# (cfx.claimed); with a claim on record a job's claim pass (CS.take) is
-# Keep or Roll, whatever its status, next run and due time; with none the
-# spec asks nothing.
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

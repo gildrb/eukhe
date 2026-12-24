@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW proto_oks_adds
-#
-# PROOF: by induction on the first list: each frame adds its count in
-# front of the rest's (poa.go), regrouped by the sum's associativity.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

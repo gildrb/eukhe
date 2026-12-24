@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW failover_never_twice_in_a_row
-# A switch is the fresh or the return pick over the chain order after the
-# provider that just failed (LW.fw.split), which never holds it
-# (LRetry.rp.order_notin): each pick's switch is to another provider. The
-# provider that just failed is the laws' newest attempt's (LW.fw.newest).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

@@ -1,46 +1,27 @@
-/// One model role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelRole {
-  /// The session's chat model and the default for new sessions.
   Chat,
-  /// The memory compactor (`memory.model`).
   Memory,
-  /// Compaction and summaries (`auxiliaryModel`).
   Auxiliary,
-  /// Turns that carry images (`imageModel`).
   Image,
-  /// Subagents without an explicit model (`subagentDefaultModel`).
   Subagent,
-  /// The main session's worker (`workerModel`, else `modelRoles.all`;
-  /// both unset: the parent session's model).
   Worker,
-  /// The phone gateway (`gateway.signal.model`).
   Gateway,
-  /// `rlm.query` calls (`rlm.queryModel`).
   Query,
-  /// Session titles (`modelRoles.tiny`).
   Titles,
-  /// The judge (`modelRoles.judge`).
   Judge,
-  /// Translation (`modelRoles.translate`).
   Translate,
-  /// Speech synthesis (`modelRoles.speech`).
   Speech,
-  /// Dictation (`modelRoles.dictation`).
   Dictation,
 }
 
-/// The models a role group accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelRoleGroup {
-  /// Remote or local chat models.
   Chat,
-  /// Local catalog models of the role.
   Local,
 }
 
 impl ModelRole {
-  /// Every role, in hub order.
   pub const ALL: [Self; 13] = [
     Self::Chat,
     Self::Memory,
@@ -77,25 +58,21 @@ impl ModelRole {
     }
   }
 
-  /// The role's id: its `/model` subcommand.
   #[must_use]
   pub const fn id(self) -> &'static str {
     self.details().0
   }
 
-  /// The role's label in the hub.
   #[must_use]
   pub const fn label(self) -> &'static str {
     self.details().1
   }
 
-  /// The models the role accepts.
   #[must_use]
   pub const fn group(self) -> ModelRoleGroup {
     self.details().2
   }
 
-  /// The role with `id`, if any.
   #[must_use]
   pub fn from_id(id: &str) -> Option<Self> {
     Self::ALL.into_iter().find(|role| role.id() == id)

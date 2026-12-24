@@ -7,8 +7,6 @@ use std::sync::{Arc, Mutex};
 const LISTING: &str =
   r#"{"object":"list","data":[{"id":"qwen3-8b","object":"model","owned_by":"llamacpp"}]}"#;
 
-/// A local HTTP server answering every request with [`LISTING`]; it
-/// records each request line.
 struct MockServer {
   port: u16,
   requests: Arc<Mutex<Vec<String>>>,
@@ -51,7 +49,6 @@ impl MockServer {
   }
 }
 
-/// An agent dir whose `models.json` configures `llama-cpp` at `port`.
 fn agent_dir(root: &Path, port: u16) -> std::path::PathBuf {
   let agent = root.join("agent");
   std::fs::create_dir_all(&agent).expect("agent dir");
@@ -71,8 +68,6 @@ fn agent_dir(root: &Path, port: u16) -> std::path::PathBuf {
   agent
 }
 
-/// Run `eukhe <args>` with only the isolated home and agent dir in its
-/// environment (no ambient provider keys).
 fn eukhe(root: &Path, agent: &Path, args: &[&str]) -> Output {
   Command::new(env!("CARGO_BIN_EXE_eukhe"))
     .args(args)
@@ -155,7 +150,6 @@ fn provider_models_lists_the_mock_servers_models() {
     ),
     (
       Some(0),
-      // Piped stdout: the same space-padded table as on a terminal.
       "id        name  context  max-out\nqwen3-8b  -     -        -\n".to_string(),
       String::new(),
     )

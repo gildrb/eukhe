@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW command_stray_is_not_a_command
-#
-# PROOF of LAW command_stray_is_not_a_command: the words of the line are w
-# and more (every word is spaceless); at the root, w names no command by
-# its lowercase name ([lower w] is not declared) nor by an alias, so the
-# search finds none and the walk stands at Stray (B.cb_step_miss); a
-# stray first word stays whatever follows (B.cb_walk_stray) and finishes
-# as no command.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

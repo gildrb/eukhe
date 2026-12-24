@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW skill_ffi_only_requests
-#
-# PROOF: each decoder of bend/ffi_skill_load.bend answers Got{x, rest}
-# only for an input that is the laws' spelling of x before rest, with x
-# within the wire (sfo.*: a predicate per decoder answer, carried stage by
-# stage with the shared exactness lemmas LE.dcw.nat and LE.dcw.str). The
-# entry answers a value only for a request read whole with nothing left:
-# that input is the spelled request (sfo.top).
-
 import Base
 import ../../bend/ffi_skill_load.bend as FSk
 import ../../bend/skill_load.bend as Sk
@@ -17,7 +8,6 @@ import ../base/staging.bend as LStg
 import ../base/bool.bend as LBool
 import ../base/wire_dec.bend as LE
 
-# a string that may be missing, read: it is spelled before what is left
 def sfo.TP(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -25,7 +15,6 @@ def sfo.TP(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a request read from s0: it is spelled before what is left
 def sfo.AP(s0: String, d: Wr.Dec<Sk.Ask>) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -57,7 +46,6 @@ def sfo.text.at(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> sfo.TP(s, FS
     case Wr.Bad{}:
       Unit{}
 
-# a string that may be missing, read from s
 def sfo.text(+s: String) -> sfo.TP(s, FSk.get_text(s)):
   sfo.text.at(s, Wr.get_nat(s), LE.dcw.nat(s))
 
@@ -122,7 +110,6 @@ def sfo.ask(-s0: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s0, d)) -> sfo.AP(s0, FSk
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def sfo.top(-s: String, d: Wr.Dec<Sk.Ask>, ap: sfo.AP(s, d), ok: {LawsBase.wire_opens_err(FSk.run(d)) == False{} : Bool}) -> Sigma<&1, &1, Sk.Ask, a => {s == SkillLoad.spell_ask(a, "") : String} & {SkillLoad.ask_fits(a) == True{} : Bool}>:
   match d:
     case Wr.Got{+a, rest}:

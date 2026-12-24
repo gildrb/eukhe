@@ -1,67 +1,21 @@
-# ffi_agent_tree: the entry of the compiled Bend core for the decisions of
-# the binary agent tree and its help leaves (bend/agent_tree.bend,
-# bend/agent_crown.bend; requirements T1-T16 of spec/README.md). Grammar:
-# crates/eukhe-bend/WIRE.md.
-#
-#   Lim      a tag: 0 Unlimited | 1 then the value (Nat)
-#   Status, Dir, Refusal, Action   a tag (the constructor's index)
-#   Info     status, scope (List of Bool), limit (Lim), spent (Nat),
-#            deadline (Lim), patch (List of Maybe Nat)
-#   Node     0 then a Leaf's Info | 1 then a Split's Info, own (List of
-#            Bool), the left Node, the right Node
-#   Ev       a tag (the constructor's index in agent_tree's Ev), then its
-#            fields in order (a path is a List of Dir)
-#   Help     at (a path), status, limit (Lim), spent (Nat), deadline (Lim)
-#   Crown    the Node, then the help leaves (List of Help)
-#   CEv      0 then an Ev (on the tree) | 1 then a path and an amount (a
-#            help leaf asked) | 2 then a help leaf's index and an amount
-#            (it spends) | 3 then a help leaf's index and a Bool (it
-#            settles: T finished, F failed)
-#   request  a tag, then:
-#            0 Step: the bounds (max_depth, max_nodes, margin: Nats), a
-#              Crown, a CEv; reply 0 then the new Crown, or 1 then the
-#              Refusal
-#            1 Overlay: cur, a (Lists of Maybe Nat), s (List of Bool);
-#              reply overlay(cur, a, s), then conflicts(a, s)
-#            2 Next: the View (message Bool, arrived Nat, own_work Bool);
-#              reply the Action
-#            3 Free: a Crown and a path; reply the free of the node at the
-#              path, help leaves charged, as a Maybe Lim (0: no node)
-#
-# A Node has no length on the wire: its reader nests at most as many
-# nodes as its input has chars (the fuel), and every node spends at least
-# two chars, so no spelled Node runs out of fuel.
-#
-# Malformed input (an unknown tag, a missing field, input left after the
-# request) answers `E agent_tree: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./agent_tree.bend as T
 import ./agent_crown.bend as C
 
-# A request of the entry
 type Req is Data:
   QStep{b: T.Bounds, c: C.Crown, e: C.CEv}
   QOverlay{cur: List<&2, Maybe<&2, Nat>>, a: List<&2, Maybe<&2, Nat>>, s: List<&2, Bool>}
   QNext{v: T.View}
   QFree{c: C.Crown, p: List<&2, T.Dir>}
 
-# The head of a node on the wire: its tag and the fields before its
-# children
 type Head is Data:
   HLeaf{i: T.Info}
   HSplit{i: T.Info, own: List<&2, Bool>}
 
-# Where the node reader is: at a node's head, or past a split's left child
-# (the left child's answer l; the right child is next)
 type At is Data:
   AtHead{d: W.Dec<Head>}
   AtRight{i: T.Info, own: List<&2, Bool>, l: W.Dec<T.Node>}
-
-# Decoders
-# --------
 
 def get_lim.value(r: W.Dec<Nat>) -> W.Dec<T.Lim>:
   match r:
@@ -265,8 +219,6 @@ def get_head.tag(r: W.Dec<Nat>) -> W.Dec<Head>:
 def get_head(s: String) -> W.Dec<Head>:
   get_head.tag(W.get_nat(s))
 
-# the split of i and own over the left child l and the right child's
-# answer r
 def get_node.join(i: T.Info, own: List<&2, Bool>, l: T.Node, r: W.Dec<T.Node>) -> W.Dec<T.Node>:
   match r:
     case W.Got{n, s}:
@@ -274,7 +226,6 @@ def get_node.join(i: T.Info, own: List<&2, Bool>, l: T.Node, r: W.Dec<T.Node>) -
     case W.Bad{}:
       W.Bad{}
 
-# the node the reader at m reads, with at most f more nested reads
 def get_node.go(f: Nat, m: At) -> W.Dec<T.Node>:
   match f:
     case 0n:
@@ -298,7 +249,6 @@ def get_node.go(f: Nat, m: At) -> W.Dec<T.Node>:
             case W.Bad{}:
               W.Bad{}
 
-# the node at the start of s; the fuel is the length of s
 def get_node(+s: String) -> W.Dec<T.Node>:
   get_node.go(String.length(s), AtHead{get_head(s)})
 
@@ -420,7 +370,6 @@ def get_ev.tick(r: W.Dec<Nat>) -> W.Dec<T.Ev>:
     case W.Bad{}:
       W.Bad{}
 
-# the fields after the path of the event of tag t (0 to 5)
 def get_ev.of(t: Nat, at: List<&2, T.Dir>, s: String) -> W.Dec<T.Ev>:
   match t:
     case 0n:
@@ -455,7 +404,6 @@ def get_ev.at(t: Nat, r: W.Dec<List<&2, T.Dir>>) -> W.Dec<T.Ev>:
     case W.Bad{}:
       W.Bad{}
 
-# an event of tag t: 0 to 5 start with a path, 6 is a tick
 def get_ev.tagged(t: Nat, s: String) -> W.Dec<T.Ev>:
   match t:
     case 0n:
@@ -722,12 +670,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_lim(l: T.Lim, rest: String) -> String:
   match l:
@@ -844,10 +788,6 @@ def put_mlim(m: Maybe<&2, T.Lim>) -> String:
     case Some{l}:
       W.put_nat(1n, put_lim(l, ""))
 
-# The entry
-# ---------
-
-# the model's answer to a request, spelled
 def answer(q: Req) -> String:
   match q:
     case QStep{b, c, e}:
@@ -873,6 +813,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("agent_tree: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

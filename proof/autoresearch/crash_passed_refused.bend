@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW crash_passed_refused
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP

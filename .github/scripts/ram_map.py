@@ -63,9 +63,6 @@ FIXTURE_TURNS = 500
 KB = 1024
 
 
-# ---- /proc sampling ---------------------------------------------------------
-
-
 def rollup(pid):
   """smaps_rollup fields of `pid` in kB, or None once it is gone."""
   try:
@@ -169,14 +166,10 @@ def settle(roots, labels, expect=(), timeout=60.0):
     time.sleep(0.5)
 
 
-# ---- the daemon wire --------------------------------------------------------
-
-
 class Client:
   """JSONL supervisor client: command envelopes, id-matched responses."""
 
   def __init__(self, path):
-    # eukhe binds its sockets in the abstract namespace on Linux.
     self.sock = socket.socket(socket.AF_UNIX)
     self.sock.connect("\0" + path)
     self.file = self.sock.makefile("rb")
@@ -327,7 +320,6 @@ class Home:
       if hasattr(self, "client"):
         self.client.close()
       kill_group(self.daemon)
-    # Workers and kernels leave the supervisor's group: stop any left.
     for pid in tree([pid for pid in parents() if env_home(pid) == self.path]):
       try:
         os.kill(pid, signal.SIGKILL)
@@ -358,9 +350,6 @@ def kill_group(proc):
     except OSError:
       pass
     proc.wait()
-
-
-# ---- faux turns -------------------------------------------------------------
 
 
 def tool_turn(i, path):
@@ -405,9 +394,6 @@ def run_turns(home, name, count):
   for i in range(count):
     home.turn(session, f"turn {i}: check the notes")
   return session
-
-
-# ---- scenarios --------------------------------------------------------------
 
 
 def idle_daemon(home, _args):
@@ -529,7 +515,6 @@ def drain(fd):
 
 def tui_2000(home, args):
   session_id = build_fixture(args)
-  # The fixture home is the run's home: reuse its sessions under a fresh supervisor.
   master, slave = pty.openpty()
   fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
   tui = subprocess.Popen(
@@ -586,9 +571,6 @@ SCENARIOS = {
   "tui-2000": tui_2000,
   "print": print_mode,
 }
-
-
-# ---- report -----------------------------------------------------------------
 
 
 def summarize(snap):

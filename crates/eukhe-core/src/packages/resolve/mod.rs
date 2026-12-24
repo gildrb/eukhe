@@ -11,7 +11,6 @@ use std::path::PathBuf;
 
 use super::{SourceScope, UserOrProject};
 
-/// The session resource kinds a package can provide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ResourceType {
   Skills,
@@ -25,15 +24,12 @@ pub(crate) const RESOURCE_TYPES: [ResourceType; 3] = [
   ResourceType::Themes,
 ];
 
-/// Where a resource came from: a package, or a top-level settings/auto slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ResourceOrigin {
   Package,
   TopLevel,
 }
 
-/// Resource provenance: `local` settings entries, `auto` discovery,
-/// `builtin` bundled skills, or a configured package source string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetadataSource {
   Local,
@@ -43,8 +39,6 @@ pub enum MetadataSource {
 }
 
 impl MetadataSource {
-  /// The `source` label of a `SourceInfo` (the raw package source string
-  /// for package resources).
   pub(crate) fn source_label(&self) -> String {
     match self {
       MetadataSource::Local => "local".to_string(),
@@ -55,7 +49,6 @@ impl MetadataSource {
   }
 }
 
-/// Provenance carried with every resolved path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathMetadata {
   pub source: MetadataSource,
@@ -64,7 +57,6 @@ pub struct PathMetadata {
   pub base_dir: Option<PathBuf>,
 }
 
-/// One resolved resource: a path, its enablement, and its provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedResource {
   pub path: PathBuf,
@@ -72,8 +64,6 @@ pub struct ResolvedResource {
   pub metadata: PathMetadata,
 }
 
-/// The `resolve()` output: ranked resources per kind, diagnostics, and the
-/// configured package sources that are not installed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResolvedPaths {
   pub skills: Vec<ResolvedResource>,
@@ -83,18 +73,13 @@ pub struct ResolvedPaths {
   pub missing_packages: Vec<MissingPackage>,
 }
 
-/// A configured npm or git package source that is not installed (or not
-/// installed at its pinned version). Resolution does not use it and does
-/// not install it: only `eukhe package install` installs packages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingPackage {
-  /// The source as the settings entry gives it.
   pub source: String,
   pub scope: UserOrProject,
 }
 
 impl MissingPackage {
-  /// The command that installs the package into its settings scope.
   #[must_use]
   pub fn install_command(&self) -> String {
     match self.scope {
@@ -116,8 +101,6 @@ impl std::fmt::Display for MissingPackage {
   }
 }
 
-/// Lower rank = higher precedence: project settings (0), project auto (1),
-/// user settings (2), user auto (3), package (4), builtin (5).
 pub(crate) fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
   match metadata.source {
     MetadataSource::Builtin => 5,
@@ -129,11 +112,8 @@ pub(crate) fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
   }
 }
 
-/// Both `pi` manifests and filters follow `RESOURCE_TYPES` order and
-/// distinguish a missing list from an explicit empty one.
 pub(super) type ResourceLists = [Option<Vec<String>>; RESOURCE_TYPES.len()];
 
-/// Insertion-ordered map of resolved paths (first insert wins per path).
 #[derive(Default)]
 pub(crate) struct ResourceMap {
   entries: Vec<ResolvedResource>,
@@ -154,8 +134,6 @@ impl ResourceMap {
   }
 }
 
-/// Per-kind accumulators plus diagnostics and missing packages, assembled
-/// into [`ResolvedPaths`] at the end of resolution.
 #[derive(Default)]
 pub(crate) struct ResourceAccumulator {
   pub skills: ResourceMap,
@@ -175,8 +153,6 @@ impl ResourceAccumulator {
   }
 }
 
-/// Rank, then dedupe by canonicalized path (first wins per rank tier). Equal
-/// diagnostics keep only the first: a directory scanned twice reports once.
 pub(crate) fn to_resolved_paths(accumulator: ResourceAccumulator) -> ResolvedPaths {
   let map_to_resolved = |map: ResourceMap| -> Vec<ResolvedResource> {
     let mut resolved = map.entries;
@@ -205,8 +181,6 @@ pub(crate) fn to_resolved_paths(accumulator: ResourceAccumulator) -> ResolvedPat
   }
 }
 
-/// The settings-array form of a resource kind (settings top-level arrays
-/// hold plain paths and/or pattern entries).
 pub(crate) fn settings_array(
   settings: &crate::settings::Settings,
   resource_type: ResourceType,
@@ -235,7 +209,6 @@ impl ResourceType {
   }
 }
 
-/// Metadata for a settings/auto top-level resource.
 pub(crate) fn top_level_metadata(source: MetadataSource, scope: SourceScope) -> PathMetadata {
   PathMetadata {
     source,

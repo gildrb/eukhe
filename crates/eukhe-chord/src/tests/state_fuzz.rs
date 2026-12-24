@@ -7,11 +7,8 @@ use super::{json, ops_json};
 use crate::delta::{apply_immutable, track, Draft, DraftItem, Op, TrackerError};
 use crate::json::{copy_json, utf16_len, utf16_skip, JsonValue};
 
-/// The TS mulberry32 `random(seed)`, returning the unsigned 32-bit sample
-/// that TS divides by 2^32.
 struct Random(i32);
 
-/// JS `value >>> bits` read back as an int32 operand.
 fn unsigned_shift(value: i32, bits: u32) -> i32 {
   (value.cast_unsigned() >> bits).cast_signed()
 }
@@ -21,21 +18,16 @@ impl Random {
     self.0 = self.0.wrapping_add(0x6d2b_79f5);
     let seed = self.0;
     let mut value = (seed ^ unsigned_shift(seed, 15)).wrapping_mul(1 | seed);
-    // 0x3d = 61, the TS literal.
     value =
       value.wrapping_add((value ^ unsigned_shift(value, 7)).wrapping_mul(0x3d | value)) ^ value;
     (value ^ unsigned_shift(value, 14)).cast_unsigned()
   }
 
-  /// `Math.floor(rng() * cases)`: the sample over 2^32 times `cases` is
-  /// exact in a double (under 2^53), so the floor is the integer quotient.
   fn below(&mut self, cases: u64) -> u64 {
     (u64::from(self.next()) * cases) >> 32
   }
 }
 
-/// The first twelve `Math.floor(rng() * 14)` choices, recorded from the TS
-/// `random` under Node.
 #[test]
 fn random_matches_the_ts_generator() {
   for (seed, expected) in [
@@ -226,7 +218,6 @@ fn mutate_draft(document: &Draft, choice: u64, value: i64) -> Result<(), Tracker
   Ok(())
 }
 
-/// Panic when two container slots share one allocation (`expectAliasFree`).
 fn expect_alias_free(value: &JsonValue) {
   fn visit(current: &JsonValue, path: &str, seen: &mut HashMap<*const (), String>) {
     let pointer = match current {

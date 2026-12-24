@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_cfg_written_keeps_others
-# Both sides read y as the project's layer on the global file's on
-# settings.json's (LS.sv.stores); each global file's layer of y reads its
-# sets of y alone (LS.sv.only), and those are the same.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

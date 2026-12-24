@@ -28,35 +28,14 @@ use kitty_probe::{attach_data, contains, find_subsequence, find_subsequence_all,
 #[path = "support/ctty.rs"]
 mod ctty;
 
-/// The probe's capability query (the flags query, the leading half of the
-/// flags+DA1 pair the check writes).
 const KITTY_QUERY: &[u8] = b"\x1b[?u";
-/// The flags push when the probe answers true (the served-path proof of
-/// the upgrade class).
 const KITTY_FLAGS_PUSH: &[u8] = b"\x1b[>7u";
-/// A DA1-only answer (a non-kitty terminal that answers device attributes).
 const DA1_ANSWER: &[u8] = b"\x1b[?62;c";
-/// A kitty answer: flags reply then DA1 (both — a harness answering only the
-/// flags query wedges crossterm's DA1 flush read; see the release-handoff
-/// e2e's notes).
 const KITTY_ANSWER: &[u8] = b"\x1b[?7u\x1b[?62;c";
-/// The early key: `Q` appears nowhere in the harness chrome (the session
-/// name below is Q-free), so the painted cell is an unambiguous render
-/// proof.
 const EARLY_KEY: &[u8] = b"Q";
-/// The differential bound: the shared window delivers in ~3-15ms (measured
-/// p50 3.2-4.5ms); the single-hold window delivers at the ~250ms settle
-/// (a key sent at +30ms renders at ~222ms). CI load headroom keeps the
-/// green side an order of magnitude below the red side.
 const EARLY_KEY_BOUND: Duration = Duration::from_millis(150);
-/// The child-mode socket: set (with the socket path) only when this very
-/// binary is re-executed as the product-under-test.
 const CHILD_SOCKET_ENV: &str = "EUKHE_EARLY_TYPING_CHILD_SOCKET";
 
-/// The child half of the e2e: runs the real chat surface in terminal mode
-/// against the harness's mock supervisor. A plain `cargo test` run (no
-/// `CHILD_SOCKET_ENV`) passes trivially — only the parent test drives the
-/// real path.
 #[test]
 fn early_typing_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -64,8 +43,6 @@ fn early_typing_child_mode() {
   };
   ctty::claim_controlling_tty();
   let options = child_options(PathBuf::from(socket));
-  // A current-thread runtime keeps the child's thread count down (the
-  // suspend e2e's observation).
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
@@ -77,8 +54,6 @@ fn early_typing_child_mode() {
   });
 }
 
-/// The pty harnesses serialize: each drives process-group signals and a
-/// raw pty; concurrent byte-level waits flake on the shared sandbox CPUs.
 static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -105,8 +80,6 @@ fn early_typing_inside_the_probe_window_renders_before_the_settle() {
          the probe window is holding early typing again"
   );
 
-  // The post-window control: the same key path with no probe in flight —
-  // the surface stays interactive and the query count holds at one.
   harness.drain_until_quiet(10);
   let mark = harness.mark();
   harness.write(b"R");
@@ -122,8 +95,6 @@ fn a_kitty_terminal_upgrades_and_a_da1_terminal_settles_without_flags() {
     Err(poisoned) => poisoned.into_inner(),
   };
 
-  // The kitty class: the answered probe upgrades (served-path: the flags
-  // push is on the wire) and early keys deliver.
   let mut kitty = EarlyTypingHarness::start();
   let t_query = kitty
     .chunk_time_of(KITTY_QUERY)
@@ -132,8 +103,6 @@ fn a_kitty_terminal_upgrades_and_a_da1_terminal_settles_without_flags() {
   kitty.write(KITTY_ANSWER);
   let mark = kitty.mark();
   kitty.wait_from(mark, KITTY_FLAGS_PUSH, "the kitty flags push");
-  // An answered terminal settles at the answer, so a key after it
-  // renders immediately on either side of the probe implementation.
   EarlyTypingHarness::sleep_until(t_query + Duration::from_millis(80));
   kitty.write(EARLY_KEY);
   let latency = kitty
@@ -173,12 +142,8 @@ fn a_kitty_terminal_upgrades_and_a_da1_terminal_settles_without_flags() {
   da1.finish();
 }
 
-/// One pty-backed product child plus the mock supervisor it attaches to,
-/// with a chunk-accurate timing ledger over the raw byte stream.
 struct EarlyTypingHarness {
   child: Child,
-  /// The mock-supervisor server thread's join handle (it exits with the
-  /// child's connection).
   _server: std::thread::JoinHandle<()>,
   master: LedgerReader,
 }
@@ -230,10 +195,6 @@ impl EarlyTypingHarness {
     self.master.wait_from(mark, needle, what);
   }
 
-  /// The chunk time of the first occurrence of `needle` in the stream,
-  /// waited for (the child's mount takes a moment to reach the probe):
-  /// the ledger is chunk-accurate, so the query's own read chunk is the
-  /// probe's start signal.
   fn chunk_time_of(&mut self, needle: &[u8]) -> Option<Instant> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -248,11 +209,7 @@ impl EarlyTypingHarness {
     }
   }
 
-  /// How long after the CURRENT moment the needle next paints (scanned
-  /// from a fresh mark): the early key's render latency.
   fn time_until_painted_since(&mut self, needle: &[u8], bound: Duration) -> Option<Duration> {
-    // The needle may already be on the wire from the harness chrome;
-    // start the scan past everything collected so far.
     let pre = self.master.output.len();
     let start = Instant::now();
     let deadline = start + bound;
@@ -286,8 +243,6 @@ impl EarlyTypingHarness {
     }
   }
 
-  /// The once-per-process contract: exactly one capability query in the
-  /// whole byte stream of this child.
   fn assert_query_count(&mut self, expected: usize) {
     self.master.drain_once();
     let count = find_subsequence_all(&self.master.output, KITTY_QUERY).len();
@@ -299,26 +254,20 @@ impl EarlyTypingHarness {
 
   fn finish(mut self) {
     let _ = self.child.kill();
-    // Reap the child so no zombie is left behind.
     let _ = self.child.wait();
   }
 }
 
 impl Drop for EarlyTypingHarness {
   fn drop(&mut self) {
-    // A panicking wait must never leak the pty child.
     let _ = self.child.kill();
     let _ = self.child.wait();
   }
 }
 
-/// Non-blocking reader over the pty master, collecting the raw byte stream
-/// with a per-chunk timing ledger.
 struct LedgerReader {
   file: std::fs::File,
   output: Vec<u8>,
-  /// (chunk arrival, cumulative end offset) — the chunk-accurate timing
-  /// ledger, the same shape the bench harness's pty driver uses.
   chunks: Vec<(Instant, usize)>,
 }
 
@@ -341,7 +290,6 @@ impl LedgerReader {
     self.file.write_all(payload).expect("write to the pty");
   }
 
-  /// One non-blocking drain pass.
   fn drain_once(&mut self) {
     let mut buffer = [0u8; 8192];
     match self.file.read(&mut buffer) {
@@ -354,8 +302,6 @@ impl LedgerReader {
     }
   }
 
-  /// Drain the master until it goes quiet for `quiet_polls` consecutive
-  /// passes (25ms apart).
   fn drain_until_quiet(&mut self, quiet_polls: usize) {
     let mut quiet = 0;
     while quiet < quiet_polls {
@@ -370,7 +316,6 @@ impl LedgerReader {
     }
   }
 
-  /// The ledger time of the first chunk containing `needle`.
   fn time_of(&self, needle: &[u8]) -> Option<Instant> {
     let at = find_subsequence(&self.output, needle)?;
     self
@@ -380,8 +325,6 @@ impl LedgerReader {
       .map(|(at_chunk, _)| *at_chunk)
   }
 
-  /// Drain until the needle appears since the mark (bounded by a generous
-  /// deadline).
   fn wait_from(&mut self, mark: usize, needle: &[u8], what: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -399,8 +342,6 @@ impl LedgerReader {
 }
 
 fn spawn_child(socket: &Path, slave: &OwnedFd) -> Child {
-  // The child mode claims the pty slave as its controlling terminal
-  // (`ctty::claim_controlling_tty`) before anything touches the tty.
   let mut command = Command::new(std::env::current_exe().expect("test binary"));
   command
     .arg("--exact")
@@ -417,8 +358,6 @@ fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
   slave.try_clone().expect("clone pty slave").into()
 }
 
-/// One attached session behind a mock supervisor socket (the same frame
-/// contract the other pty e2e harnesses serve).
 struct MockSupervisor {
   listener: std::os::unix::net::UnixListener,
 }
@@ -430,7 +369,6 @@ impl MockSupervisor {
     }
   }
 
-  /// One listener, every connection served in turn.
   fn serve(self) {
     for stream in self.listener.incoming() {
       match stream {

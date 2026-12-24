@@ -1,49 +1,10 @@
-# ffi_once: the entry of the compiled Bend core for one effect across
-# restarts (bend/once.bend; Rust: eukhe-bend rules/once.rs). A stepper
-# and a call. The stepper's state is the effect's life, kept in the Bend
-# heap: Rust opens it, sends each record of the effect's journal in the
-# order the journal holds them, then asks what the restart does. The call
-# `ffi` answers an effect's idempotency key. The codec is the wire format
-# of bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#
-#   open    (empty)                                reply: Life
-#   step    Ev                                     reply: Life | Verdict
-#   Ev      0 a record: Rec                        reply: the Life after it
-#           | 1 the restart asks: Mode, Policy, Seen
-#                                                  reply: the Verdict (the
-#                                                  life is kept)
-#   Rec     0 intended, 1 started, 2 finished, 3 unknown, 4 unstarted
-#   Mode    0 resume, 1 stop
-#   Policy  0 never | 1 safe | 2 keyed: cap (Nat), Dedup
-#   Dedup   0 undeclared, 1 lasting
-#   Seen    0 dark, 1 landed, 2 clean
-#   Life    0 absent | 1 pending | 2 running: again (Nat) | 3 ran
-#           | 4 lost (settled unknown: treated as not run) | 5 void
-#   Verdict 0 skip, 1 launch, 2 adopt, 3 interrupt (journal unknown:
-#           treated as not run, reported once), 4 abandon, 5 settled
-#
-#   ffi     scope: String, id: String              reply: the key, as text
-#                                                  (the scope, then the id,
-#                                                  each a String)
-#
-# A malformed event, or one with input left over, answers
-# `E once: malformed event` and keeps the life; an open with any input
-# opens the refused state, which answers every step with
-# `E once: the open was refused`; a call input that is not exactly two
-# Strings answers `E once: malformed key`. laws/once.bend pins the entry.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./once.bend as O
 
-# What Rust sends a stepper
 type Ev is Data:
   Note{r: O.Rec}
   Ask{m: O.Mode, p: O.Policy, s: O.Seen}
-
-# Decoders
-# --------
 
 def get_rec.tag(n: Nat, s: String) -> W.Dec<O.Rec>:
   match n:
@@ -198,12 +159,8 @@ def get_ev.go(r: W.Dec<Nat>) -> W.Dec<Ev>:
     case W.Bad{}:
       W.Bad{}
 
-# the event at the start of s
 def get_ev(s: String) -> W.Dec<Ev>:
   get_ev.go(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_life(l: O.Life) -> String:
   match l:
@@ -235,10 +192,6 @@ def put_verdict(v: O.Verdict) -> String:
     case O.Settled{}:
       W.put_nat(5n, "")
 
-# The stepper
-# -----------
-
-# the effect's life, or a refused open
 type St is Data:
   Eff{l: O.Life}
   Refused{}
@@ -250,19 +203,16 @@ def open.end(done: Bool) -> St & String:
     case False{}:
       (Refused{}, W.err("once: malformed open"))
 
-# open: an effect with no record yet
 def open(input: String) -> St & String:
   open.end(W.end(input))
 
 def fail() -> String:
   W.err("once: malformed event")
 
-# a record moves the life and answers it
 def step.note(l: O.Life) -> St & String:
   +n = l
   (Eff{n}, put_life(n))
 
-# one event on the life l
 def step.ev(e: Ev, +l: O.Life) -> St & String:
   match e:
     case Note{r}:
@@ -284,16 +234,12 @@ def step.got(d: W.Dec<Ev>, +l: O.Life) -> St & String:
     case W.Bad{}:
       (Eff{l}, fail())
 
-# step: one event of the effect; a refused open answers the error form
 def step(s: St, input: String) -> St & String:
   match s:
     case Eff{+l}:
       step.got(get_ev(input), l)
     case Refused{}:
       (Refused{}, W.err("once: the open was refused"))
-
-# The key
-# -------
 
 def ffi.end(done: Bool, scope: String, id: String) -> String:
   match done:
@@ -316,6 +262,5 @@ def ffi.scope(d: W.Dec<String>) -> String:
     case W.Bad{}:
       W.err("once: malformed key")
 
-# the call: the idempotency key of the effect `id` of `scope`
 def ffi(input: String) -> String:
   ffi.scope(W.get_str(input))

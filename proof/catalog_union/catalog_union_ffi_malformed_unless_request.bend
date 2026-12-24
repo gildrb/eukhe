@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW catalog_union_ffi_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (cro.req of catalog_union_ffi_reads_only_requests); when
-# it reads none the entry answers the malformed error, which the premise
-# excludes.
-
 import Base
 import ../../bend/ffi_catalog_union.bend as FCu
 import ../../bend/wire.bend as Wr

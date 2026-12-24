@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_judge_secret_under
-#
-# PROOF: the entry s is at or above k ++ s (pcc.under_app), so the model's
-# secret test over se1 ++ s :: se2 holds (pri.any); the class picked is then
-# Secret, and a loop keeps a Secret class.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/policy.bend as PathPolicy

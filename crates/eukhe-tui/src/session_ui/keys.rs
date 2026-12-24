@@ -82,7 +82,6 @@ impl SessionUi {
       (matches("app.tty.toggle"), matches("app.tty.full"))
     };
     if id == "f12" {
-      // Dropping the pane force-kills the child's process group.
       view.tty_pane = None;
       self.dirty = true;
       return true;
@@ -316,13 +315,9 @@ impl SessionUi {
         .into_iter()
         .all(|v| v)
       {
-        // Enter on the agents block while the worker is paused
-        // wakes it where it paused (`resume_workers`).
         self.control_workers(super::workers::WorkerAction::Resume, view);
         return Ok(());
       }
-      // The dock is the direct launcher. Left from Subagents is
-      // also agents-back, just like Left from the empty prompt.
       if [
         confirm,
         bound("app.subagents.focus"),
@@ -368,8 +363,6 @@ impl SessionUi {
       self.subagents_focused = false;
       self.sync_activity_dock_focus(view);
     }
-    // Dictation (S9): its two keys, and Esc while a take runs (the
-    // take's cancel comes before every other Esc meaning).
     if self.handle_dictation_key(&id, view).await {
       return Ok(());
     }
@@ -397,8 +390,6 @@ impl SessionUi {
         return Ok(());
       }
       self.clear_ctrl_c_hint();
-      // The worker pane's full view owns the first Escape: back to
-      // the docked pane.
       if self.leave_full_worker_pane(view) {
         return Ok(());
       }
@@ -455,8 +446,6 @@ impl SessionUi {
       .position(|v| v)
       .map_or("clear", |index| ["pause", "tree"][index]);
       if matches!((action, self.escape_tree_shortcut_spent), ("tree", true)) {
-        // The gesture already fired: this press arms no reopen --
-        // the pop loop stays terminated at the empty state.
         return Ok(());
       }
       self.arm_escape_repeat(action);
@@ -469,8 +458,6 @@ impl SessionUi {
       *running = false;
       return Ok(());
     }
-    // TS routes `app.interrupt` through the `app.clear` handlers; only the
-    // second-press exit is ctrl+c's alone.
     let interrupt = bound("app.interrupt");
     if [interrupt, bound("app.clear")].into_iter().any(|v| v) {
       let _ = (id == "ctrl+c").then(|| self.exit_guard.note_ctrl_c_handled());
@@ -485,12 +472,9 @@ impl SessionUi {
         .into_iter()
         .all(|v| v)
       {
-        // Only a second clear on an empty editor exits immediately.
         *running = false;
         return Ok(());
       } else if let Some(side_question_id) = self.active_side_question_id.clone() {
-        // Abort an active side question first, reporting failure through
-        // the note channel. Its pane stays mounted for the terminal event.
         let client = self.client.clone();
         let active_session_id = self.active_session_id.clone();
         let notes = self.notes.clone();
@@ -550,19 +534,14 @@ impl SessionUi {
       return Ok(());
     }
     if bound("app.tools.expand") {
-      // TS `app.tools.expand` (default ctrl+o) cycles conversation
-      // detail: overview -> details -> all -> overview.
       self.cycle_detail(view);
       return Ok(());
     }
-    // TS `app.subagents.focus` (default alt+a): the dock takes focus
-    // (it renders in every session).
     if bound("app.subagents.focus") {
       self.focus_subagents_summary(&DockFocusSource::Shortcut, view);
       self.dirty = true;
       return Ok(());
     }
-    // The worker pane: show or hide it, or its full view.
     let pane_key = [
       ("app.worker.toggle", super::workers::PaneKey::Toggle),
       ("app.worker.full", super::workers::PaneKey::Full),
@@ -622,8 +601,6 @@ impl SessionUi {
       self.dirty = true;
       return Ok(());
     }
-    // `app.session.tree` / `app.session.fork` (TS editor actions): the
-    // bound keys open the surfaces when the editor is empty.
     if view.editor.get_text().trim().is_empty() {
       if bound("app.session.tree") {
         self.open_tree_selector(view, None).await?;
@@ -723,8 +700,6 @@ impl SessionUi {
       return Ok(());
     }
     view.editor.handle_input(&id);
-    // TS clears the exit hint as soon as the editor carries text: the
-    // `Press Ctrl+C again to exit` row belongs to the empty prompt.
     let _ = (!view.editor.get_text().is_empty()).then(|| self.clear_ctrl_c_hint());
     for event in view.editor.take_events() {
       match event {
@@ -751,8 +726,6 @@ impl SessionUi {
           }
         }
         crate::editor::EditorEvent::ClipboardWrite(text) => {
-          // An editor cut/copy takes the shared platform/tmux/OSC 52
-          // chain; a headless run's buffer sink records the request.
           self.copy_selection(&text, view);
         }
         _ => {}
@@ -763,7 +736,6 @@ impl SessionUi {
   }
 }
 
-// A press runs no bind; an expansion leaves no run of an alias.
 fn is_cvar_command(command: &Command) -> bool {
   matches!(
     command,
@@ -776,8 +748,6 @@ pub(crate) fn opening_echo_key_claimed(
   id: &str,
   editor: &crate::editor::Editor,
 ) -> bool {
-  // The bind hook: a key whose bind runs cvar commands, or fails to
-  // expand, is the ladder's before any arm.
   let bind_hook = kb
     .press(id)
     .map_or(true, |commands| commands.iter().any(is_cvar_command));
@@ -815,8 +785,6 @@ pub(crate) fn opening_echo_key_claimed(
   if always_fire.into_iter().any(&bound) {
     return true;
   }
-  // The empty-editor arms (`app.exit` is the opening loop's own immediate
-  // exit and never reaches the queue).
   if editor.get_text().trim().is_empty()
     && ["app.agents.back", "app.session.tree", "app.session.fork"]
       .into_iter()
@@ -824,8 +792,6 @@ pub(crate) fn opening_echo_key_claimed(
   {
     return true;
   }
-  // The editor-context arms: Tab into a picker-command argument (the
-  // `/model`/`/mcp` partial), and Down's move-below-prompt dock handoff.
   if bound("tui.input.tab")
     && matches!(
       (

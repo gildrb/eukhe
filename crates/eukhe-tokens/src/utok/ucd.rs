@@ -4,35 +4,24 @@ use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 pub(crate) use unicode_script::Script;
 use unicode_script::UnicodeScript;
 
-/// UCD generation of the General Category and Script tables.
 #[cfg(test)]
 pub(crate) const UCD_VERSION: [(u64, u64, u64); 2] = [
   unicode_general_category::UNICODE_VERSION,
   unicode_script::UNICODE_VERSION,
 ];
 
-/// The major class of a [`GeneralCategory`] (its first letter).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum GeneralCategoryGroup {
-  /// `L`: cased, modifier and other letters.
   Letter,
-  /// `M`: nonspacing, spacing and enclosing marks.
   Mark,
-  /// `N`: decimal, letter and other numbers.
   Number,
-  /// `P`: punctuation.
   Punctuation,
-  /// `S`: math, currency, modifier and other symbols.
   Symbol,
-  /// `Z`: space, line and paragraph separators.
   Separator,
-  /// `C`: controls, format, surrogates, private use and unassigned.
   Other,
 }
 
-/// [`GeneralCategory::group`] in `xutf`'s spelling.
 pub(crate) trait CategoryGroup {
-  /// The category's major class.
   fn group(self) -> GeneralCategoryGroup;
 }
 
@@ -64,13 +53,9 @@ impl CategoryGroup for GeneralCategory {
   }
 }
 
-/// Character properties in `xutf`'s spelling.
 pub(crate) trait Ucd {
-  /// The character's General Category.
   fn general_category(self) -> GeneralCategory;
-  /// The character's General Category major class.
   fn general_category_group(self) -> GeneralCategoryGroup;
-  /// The character's Script.
   fn script(self) -> Script;
 }
 
@@ -91,28 +76,21 @@ impl Ucd for char {
   }
 }
 
-/// Canonical combining class of codepoint `cp` (0 for a non-scalar).
 #[inline]
 pub(crate) fn canonical_combining_class(cp: u32) -> u8 {
   char::from_u32(cp).map_or(0, unicode_normalization::char::canonical_combining_class)
 }
 
-/// Whether `text` is in NFC (quick check, settled by composing on `Maybe`).
 pub(crate) fn is_nfc(text: &str) -> bool {
   unicode_normalization::is_nfc(text)
 }
 
-/// NFC quick check over a codepoint stream, allocation-free. Conservative:
-/// `false` means "may need normalization" (non-scalars read as U+FFFD), so a
-/// caller that composes on `false` gets the same text either way.
 pub(crate) fn is_nfc_codepoints(cps: impl Iterator<Item = u32>) -> bool {
   is_nfc_quick(cps.map(|cp| char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER)))
     == IsNormalized::Yes
 }
 
-/// NFC of borrowed text.
 pub(crate) trait ToUnicodeNormalized {
-  /// The NFC form, newly allocated.
   fn to_nfc(&self) -> String;
 }
 
@@ -122,9 +100,7 @@ impl ToUnicodeNormalized for str {
   }
 }
 
-/// NFC of owned text.
 pub(crate) trait IntoUnicodeNormalized {
-  /// The NFC form.
   fn into_nfc(self) -> String;
 }
 

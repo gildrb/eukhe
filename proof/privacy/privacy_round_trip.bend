@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW privacy_round_trip
-#
-# PROOF: as privacy_round_trip_exact (ptx.round_trip); a text with no
-# credential is its own mask (ptx.mask_raw).
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ./base/text.bend as LPx

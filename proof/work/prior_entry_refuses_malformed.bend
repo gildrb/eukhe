@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW prior_entry_refuses_malformed
-#
-# PROOF: the call answers either a prior, which opens with its tag (a Nat:
-# never 'E', wire_nat_not_err), or its error form.
-
 import Base
 import ../../bend/ffi_work.bend as FW
 import ../../bend/progress.bend as Pr
@@ -13,7 +8,6 @@ import ../../laws/work.bend as Work
 import ../base/logic/logic.bend as LLogicLogic
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 
-# a prior opens with its tag
 def per.prior(p: Maybe<&2, Pr.Prior>) -> {LawsBase.wire_opens_err(FW.put_prior(p)) == False{} : Bool}:
   match p:
     case None{}:

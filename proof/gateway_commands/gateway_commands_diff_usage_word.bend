@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_diff_usage_word
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); one word other than `all` (other) gets the usage line.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

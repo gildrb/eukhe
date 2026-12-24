@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's encoding (SP.scsp.req), which
-# reads back with the rest after it untouched (SP.scsp.rt); the rest is not
-# empty, so the entry answers the left-over error form.
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/wire.bend as Wr

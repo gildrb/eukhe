@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW attack_clean_iff
-#
-# PROOF: by cases: ran, passes, differs and the judge's verdict.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

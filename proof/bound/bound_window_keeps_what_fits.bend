@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_window_keeps_what_fits: lines within the cap all fit, so the window is all of them; the reverse holds the same bytes and lines
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd

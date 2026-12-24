@@ -1,13 +1,9 @@
 use super::*;
 
-/// Fixed environment credential source: hermetic against the ambient
-/// process env (a provider key the test box exports).
 struct ScriptedEnv(HashMap<String, String>);
 
 impl EnvCredentialSource for ScriptedEnv {
   fn key_names(&self, provider: &str) -> Option<Vec<String>> {
-    // The provider's env-var table, filtered to the scripted values (the
-    // lookup also consults the process env; the filter keeps it hermetic).
     let scripted: eukhe_types::pi_ai::ProviderEnv = self
       .0
       .iter()
@@ -41,8 +37,6 @@ fn storage_with_env(data: &serde_json::Value, env: ScriptedEnv) -> AuthStorage {
 
 #[test]
 fn runtime_override_wins() {
-  // Runtime beats stored; ambient env of the test
-  // process cannot interfere (stored outranks env for these).
   let mut auth = storage_with(&serde_json::json!({
       "anthropic": { "type": "api_key", "key": "stored-key" }
   }));
@@ -62,11 +56,9 @@ fn stale_marking_skips_source_and_clears() {
       "anthropic": { "type": "api_key", "key": "sk-stale" }
   }));
   assert!(auth.mark_auth_stale("anthropic"));
-  // The stored credential is now skipped.
   assert_eq!(auth.get_api_key("anthropic"), None);
   let status = auth.get_auth_status("anthropic");
   assert_eq!(status.source, Some(AuthSource::Stale));
-  // Explicit clear re-enables it.
   auth.clear_auth_stale("anthropic");
   assert_eq!(auth.get_api_key("anthropic").as_deref(), Some("sk-stale"));
 }
@@ -96,7 +88,6 @@ fn candidate_memos_supersede_exactly_when_material_changes() {
     Some("sk-two"),
     "the memo must not serve the superseded candidate"
   );
-  // The marked material's candidate re-serves when its value returns.
   auth.env_credentials = Arc::new(ScriptedEnv(HashMap::from([(
     "ANTHROPIC_API_KEY".to_string(),
     "sk-one".to_string(),
@@ -158,12 +149,8 @@ fn fallback_resolver_last_resort() {
   assert_eq!(auth.get_api_key("custom").as_deref(), Some("fb-key"));
 }
 
-/// The bytes and the mode of a file: the two things a refused write must
-/// not change.
 fn file_state(path: &std::path::Path) -> (Vec<u8>, u32) {
   use std::os::unix::fs::PermissionsExt;
-  // Read the mode with `metadata` and the bytes after a chmod to 0600,
-  // because a 000 file cannot be read. Put the mode back after.
   let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
   std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
   let bytes = std::fs::read(path).unwrap();
@@ -184,7 +171,6 @@ fn set_over_an_unreadable_auth_file_is_refused_and_writes_nothing() {
   let path = dir.path().join("auth.json");
   let document = r#"{ "a": { "type": "api_key", "key": "ka" } }"#;
   std::fs::write(&path, document).unwrap();
-  // The file is readable at load. It becomes unreadable after.
   let mut auth = AuthStorage::create(dir.path());
   std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
   let Err(read_error) = std::fs::read(&path) else {
@@ -240,7 +226,6 @@ fn set_over_an_invalid_auth_file_is_refused_and_writes_nothing() {
   let parse_error = serde_json::from_str::<serde_json::Value>(broken)
     .unwrap_err()
     .to_string();
-  // The file breaks after the load (an editor mid-save).
   let mut auth = AuthStorage::create(dir.path());
   std::fs::write(&path, broken).unwrap();
   let before = file_state(&path);
@@ -256,7 +241,6 @@ fn set_over_an_invalid_auth_file_is_refused_and_writes_nothing() {
       before.clone(),
     )
   );
-  // The file is broken at load.
   let mut auth = AuthStorage::create(dir.path());
   assert_eq!(
     (
@@ -292,8 +276,6 @@ fn set_keeps_every_other_credential_as_read() {
   auth.set("b", api_key("kb")).unwrap();
   let written: serde_json::Value =
     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-  // Each entry written as one credential is rewritten as its one account,
-  // every field kept.
   assert_eq!(
     written,
     serde_json::json!({
@@ -306,9 +288,6 @@ fn set_keeps_every_other_credential_as_read() {
   );
 }
 
-/// A scripted OAuth integration for the refresh-flow tests: counts
-/// refresh calls, optionally delays inside the fetch, and serves a
-/// fixed fresh credential.
 struct CountingOAuth {
   calls: std::sync::atomic::AtomicUsize,
   delay_ms: u64,
@@ -416,7 +395,6 @@ fn the_token_fetch_holds_no_document_lock_and_a_peer_write_keeps_its_fresher_cre
   let writer_backend = Arc::clone(&backend);
   let (wrote_tx, wrote_rx) = std::sync::mpsc::channel::<std::time::Duration>();
   std::thread::spawn(move || {
-    // Mid-fetch: the resolving thread is inside the token fetch.
     std::thread::sleep(std::time::Duration::from_millis(40));
     let mut peer = AuthStorageData::default();
     peer.insert(
@@ -460,17 +438,12 @@ fn the_token_fetch_holds_no_document_lock_and_a_peer_write_keeps_its_fresher_cre
   );
 }
 
-/// A scripted OAuth integration whose token fetch reports that it started
-/// and then blocks until the test answers it: a test keeps a flight in
-/// flight for as long as it needs. With the answer channel closed, a fetch
-/// fails at once.
 struct GatedOAuth {
   calls: std::sync::atomic::AtomicUsize,
   started: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
   answers: std::sync::Mutex<std::sync::mpsc::Receiver<GateAnswer>>,
 }
 
-/// How a gated token fetch ends.
 enum GateAnswer {
   Credential,
   Panic,
@@ -499,8 +472,6 @@ impl OAuthIntegration for GatedOAuth {
   }
 }
 
-/// A gated integration over an expired `x-flight` credential, its backend,
-/// and the test's ends of the gate.
 fn gated_flight() -> (
   Arc<GatedOAuth>,
   Arc<dyn AuthStorageBackend>,
@@ -519,7 +490,6 @@ fn gated_flight() -> (
   (oauth, backend, started_rx, answer_tx)
 }
 
-/// A caller that resolves `x-flight` on its own thread, as a session does.
 fn resolve_on_thread(
   oauth: &Arc<GatedOAuth>,
   backend: &Arc<dyn AuthStorageBackend>,
@@ -585,9 +555,6 @@ fn read_file(path: &std::path::Path) -> serde_json::Value {
   serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// An auth file written before accounts loads: each provider's one
-/// credential is its one account, rewritten as an account list in place;
-/// an MCP server's entry stays as it was.
 #[test]
 fn a_single_account_file_loads_and_migrates_in_place() {
   let dir = tempfile::tempdir().unwrap();
@@ -616,9 +583,6 @@ fn a_single_account_file_loads_and_migrates_in_place() {
   );
 }
 
-/// A login adds an account and keeps the others; a login again as the
-/// same identity replaces its account; a logout removes only the account
-/// it names, the provider going with its last.
 #[test]
 fn logins_add_accounts_and_a_logout_removes_only_its_account() {
   let dir = tempfile::tempdir().unwrap();

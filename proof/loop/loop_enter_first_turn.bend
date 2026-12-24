@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_enter_first_turn
-#
-# PROOF: the premise is rewritten into the goal (lj.IfN); lj.enter_first
-# splits the phase: off or ended, Lp.start computes to the first turn; on,
-# the premise is True.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

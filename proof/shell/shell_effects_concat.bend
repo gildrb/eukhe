@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shell_effects_concat
-# The parts' effect lists of ps then qs are those of ps then those of qs
-# (shec.effs); joining lists in a row is joining each part (shec.join,
-# by associativity of append).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

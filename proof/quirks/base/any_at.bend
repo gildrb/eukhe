@@ -1,11 +1,3 @@
-# eukhe: lemmas of area quirks: the model's any_at, rule by rule
-#
-# any_at reads, on each rule, the model's applies, directive and rank; the
-# laws read the target table (qs_applies), qs_dir and the precedence table
-# (qs_rule_rank): qa.applies, QP.qp.dir and qa.rank say they agree. qa.wit
-# walks the rules carrying the head's test as b (qa.unf: any_at is the
-# head's test or any_at of the rest).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/infer.bend as If
@@ -13,10 +5,6 @@ import ../../../laws/quirks.bend as Quirks
 import ../base.bend as QP
 import ./verdicts.bend as QV
 
-# The terms
-# ---------
-
-# the model's applies is the target table's
 def qa.applies(q: If.Query, r: If.Rule) -> {If.applies(q, r) == Quirks.qs_applies(q, r) : Bool}:
   match q:
     case If.Query{f, m, h}:
@@ -30,7 +18,6 @@ def qa.applies(q: If.Query, r: If.Rule) -> {If.applies(q, r) == Quirks.qs_applie
             case If.Host{}:
               {==}
 
-# the model's rank is the precedence table's
 def qa.rank(r: If.Rule) -> {If.Rule.rank(r) == Quirks.qs_rule_rank(r) : Nat}:
   match r:
     case If.Rule{l, t, d, v}:
@@ -41,9 +28,6 @@ def qa.rank(r: If.Rule) -> {If.Rule.rank(r) == Quirks.qs_rule_rank(r) : Nat}:
           {==}
         case If.Host{}:
           {==}
-
-# Logic
-# -----
 
 def qa.and3(-b1: Bool, -b2: Bool, -b3: Bool, e1: {b1 == True{} : Bool}, e2: {b2 == True{} : Bool}, e3: {b3 == True{} : Bool}) -> {Bool.and(Bool.and(b1, b2), b3) == True{} : Bool}:
   %Equal.sym(Bool, b1, True{}, e1) : {Bool.and(Bool.and(_, b2), b3) == True{} : Bool}
@@ -77,11 +61,6 @@ def qa.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == Tru
     case False{}:
       e
 
-# A rule found
-# ------------
-
-# a rule i of rs that applies, with the directive and precedence k or
-# above, makes any_at say yes
 def qa.found(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat, i: Nat, +r: If.Rule, at: {List.get(&2, If.Rule, rs, i) == Some{r} : Maybe<&2, If.Rule>}, hit: {Quirks.qs_applies(q, r) == True{} : Bool}, hd: {Nat.is_eq(Quirks.qs_dir(r), d) == True{} : Bool}, hk: {Nat.is_le(k, Quirks.qs_rule_rank(r)) == True{} : Bool}) -> {If.any_at(rs, q, d, k) == True{} : Bool}:
   match rs:
     case Nil{}:
@@ -97,14 +76,9 @@ def qa.found(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat, i: Nat, +r: 
         case 1n+i1:
           qa.or_r(Bool.and(Bool.and(If.applies(q, r1), Nat.is_eq(If.Rule.dir(r1), d)), Nat.is_le(k, If.Rule.rank(r1))), If.any_at(rest, q, d, k), qa.found(rest, q, d, k, i1, r, at, hit, hd, hk))
 
-# A rule witnessed
-# ----------------
-
-# rule i of rs applies, with the directive and precedence k or above
 def qa.W(rs: List<&2, If.Rule>, q: If.Query, d: Nat, k: Nat) -> Type:
   Sigma<&1, &1, Nat, i => Sigma<&1, &1, If.Rule, r => {List.get(&2, If.Rule, rs, i) == Some{r} : Maybe<&2, If.Rule>} & ({Quirks.qs_applies(q, r) == True{} : Bool} & ({Nat.is_eq(Quirks.qs_dir(r), d) == True{} : Bool} & {Nat.is_le(k, Quirks.qs_rule_rank(r)) == True{} : Bool}))>>
 
-# the head's test, as any_at makes it
 def qa.hd_of(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -112,7 +86,6 @@ def qa.hd_of(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat) -> Bool:
     case +r <> rest:
       Bool.and(Bool.and(If.applies(q, r), Nat.is_eq(If.Rule.dir(r), d)), Nat.is_le(k, If.Rule.rank(r)))
 
-# the head's test b, or any_at of the rest
 def qa.rest_or(b: Bool, rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -127,13 +100,11 @@ def qa.unf(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat) -> {If.any_at(
     case r <> rest:
       {==}
 
-# a witness in the rest is one in r1 <> rest, one place on
 def qa.next(-r1: If.Rule, -rest: List<&2, If.Rule>, -q: If.Query, -d: Nat, -k: Nat, w: qa.W(rest, q, d, k)) -> qa.W(r1 <> rest, q, d, k):
   (i, p) = w
   (r, ps) = p
   (1n+i, (r, ps))
 
-# the head r1 passes the test: it is the witness, read through the tables
 def qa.head(+r1: If.Rule, -rest: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat, sp: {If.applies(q, r1) == True{} : Bool} & ({Nat.is_eq(If.Rule.dir(r1), d) == True{} : Bool} & {Nat.is_le(k, If.Rule.rank(r1)) == True{} : Bool})) -> qa.W(r1 <> rest, q, d, k):
   (s1, s23) = sp
   (s2, s3) = s23

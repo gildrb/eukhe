@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW work_entry_reads_only_events
-#
-# PROOF: whatever the decoder reads is a spelled event that fits, then its
-# rest (wre.ev); a step answered other than with the error form read an
-# event whole, nothing left (wro.fin).
-
 import Base
 import ../../bend/ffi_work.bend as FW
 import ../../bend/progress.bend as Pr

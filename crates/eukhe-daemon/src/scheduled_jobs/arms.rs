@@ -5,14 +5,11 @@ use super::{
 };
 use crate::worker::CommandResult;
 
-/// Scheduling treats missing and non-string text fields as empty.
 fn payload_text<'a>(payload: &'a Value, key: &str) -> &'a str {
   payload.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
 impl Worker {
-  /// `cron_list` (TS daemon-mode case): the store's jobs filtered by the
-  /// selector and the inactive cut.
   pub(crate) fn handle_cron_list(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let include_inactive = payload
@@ -40,8 +37,6 @@ impl Worker {
     Ok(Some(json!({ "jobs": jobs })))
   }
 
-  /// `heartbeats_list` (TS daemon-mode `listHeartbeats`): the live or
-  /// paused heartbeat jobs as `{ job, sessionName?, firstMessage? }`.
   pub(crate) fn handle_heartbeats_list(&self) -> CommandResult {
     self.ready_session()?;
     let summary = {
@@ -69,12 +64,10 @@ impl Worker {
     Ok(Some(json!({ "heartbeats": heartbeats })))
   }
 
-  /// `heartbeat_manage`: pause, resume or stop a heartbeat by job id.
   pub(crate) async fn handle_heartbeat_manage(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let active_session_id = payload_text(payload, "activeSessionId");
     let job_id = payload_text(payload, "jobId");
-    // The TS store treats any non-pause/non-stop action as resume.
     let action = wire_heartbeat_action(payload.get("action").and_then(Value::as_str))
       .unwrap_or(HeartbeatManagementAction::Resume);
     drop(self.bound_core());
@@ -92,7 +85,6 @@ impl Worker {
     Ok(Some(json!({ "heartbeat": job_wire(&job) })))
   }
 
-  /// `cron_add`: create a job for the current persisted session.
   pub(crate) async fn handle_cron_add(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let input = {
@@ -116,7 +108,6 @@ impl Worker {
     Ok(Some(json!({ "job": job_wire(&job) })))
   }
 
-  /// `cron_cancel`: cancel by job id, withdraw its queued fire and rearm.
   pub(crate) async fn handle_cron_cancel(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let job_id = payload_text(payload, "jobId");
@@ -130,8 +121,6 @@ impl Worker {
     Ok(Some(json!({ "job": job_wire(&job) })))
   }
 
-  /// `heartbeat_get` (TS daemon-mode case): the session's live or paused
-  /// heartbeat, or null.
   pub(crate) fn handle_heartbeat_get(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let active_session_id = payload_text(payload, "activeSessionId");
@@ -144,7 +133,6 @@ impl Worker {
     Ok(Some(json!({ "heartbeat": heartbeat })))
   }
 
-  /// `heartbeat_set`: replace the session's heartbeat.
   pub(crate) async fn handle_heartbeat_set(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let delivery_mode =
@@ -158,8 +146,6 @@ impl Worker {
         .scheduled
         .store()
         .get_heartbeat(&core.active_session_id);
-      // A replacement keeps the previous delivery mode unless the
-      // command carries one (TS `createHeartbeatForState`).
       let delivery_mode =
         delivery_mode.or_else(|| previous.as_ref().and_then(|job| job.delivery_mode));
       (
@@ -182,14 +168,9 @@ impl Worker {
     Ok(Some(json!({ "heartbeat": job_wire(&job) })))
   }
 
-  /// `heartbeat_update` (TS daemon-mode case over
-  /// `updateHeartbeatForState`): pause/resume/clear the session's
-  /// heartbeat.
   pub(crate) async fn handle_heartbeat_update(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let active_session_id = payload_text(payload, "activeSessionId");
-    // TS `updateHeartbeatForState`: anything but pause/resume clears
-    // the heartbeat.
     let action = wire_heartbeat_action(payload.get("action").and_then(Value::as_str))
       .unwrap_or(HeartbeatManagementAction::Stop);
     let now = crate::util::now_ms();

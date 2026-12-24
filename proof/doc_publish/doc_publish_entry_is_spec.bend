@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW doc_publish_entry_is_spec
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (doc_publish_entry_reads), so the entry answers the code's step, which
-# is the spec's on every re-read (dpi.step), spelled as the spec spells it.
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../bend/ffi_doc_publish.bend as FDp
@@ -19,7 +13,6 @@ def dpi.moved(lt: Bool) -> {Dp.step.moved(lt) == S.step.moved(lt) : Dp.Step}:
     case False{}:
       {==}
 
-# the code's step is the spec's
 def dpi.step(+n: Nat, s: Dp.Seen) -> {Dp.step(n, s) == S.step(n, s) : Dp.Step}:
   match s:
     case Dp.Same{}:

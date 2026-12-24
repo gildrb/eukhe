@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area cvar share
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv
@@ -33,9 +31,6 @@ def cvar.pv.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b
 def pv.and_t(+a: Bool, +b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
-
-# Numbers and types
-# -----------------
 
 def cvar.pv.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:
@@ -81,9 +76,6 @@ def pv.reg_typed(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, h: {Cv.all_typed
     case +d <> rest:
       pv.reg_typed(rest, Cv.declare(ds, d), pv.declare_typed(Maybe.is_some(&2, Cv.Decl, Cv.find(ds, Cv.Decl.id(d))), Cv.Decl.typed(d), ds, d, {==}, h))
 
-# Layers
-# ------
-
 def pv.layer_cons_go(b: Bool, +s: Cv.Bind, +r: List<&2, Cv.Bind>, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, +cur: Maybe<&2, Cv.Val>) -> {Cv.layer.go(s <> r, ds, l, x, cur, b) == Cv.layer(r, ds, l, x, Cv.layer.go([s], ds, l, x, cur, b)) : Maybe<&2, Cv.Val>}:
   match b:
     case True{}:
@@ -91,11 +83,9 @@ def pv.layer_cons_go(b: Bool, +s: Cv.Bind, +r: List<&2, Cv.Bind>, +ds: List<&2, 
     case False{}:
       {==}
 
-# a layer reads its first set, then the rest
 def pv.layer_cons(+s: Cv.Bind, +r: List<&2, Cv.Bind>, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, +cur: Maybe<&2, Cv.Val>) -> {Cv.layer(s <> r, ds, l, x, cur) == Cv.layer(r, ds, l, x, Cv.layer([s], ds, l, x, cur)) : Maybe<&2, Cv.Val>}:
   pv.layer_cons_go(Cv.hit.at([s], ds, l, x), s, r, ds, l, x, cur)
 
-# a layer reads its last set on the value of the sets before it
 def pv.layer_snoc(ss: List<&2, Cv.Bind>, +s: Cv.Bind, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, +cur: Maybe<&2, Cv.Val>) -> {Cv.layer(List.append(&2, Cv.Bind, ss, [s]), ds, l, x, cur) == Cv.layer([s], ds, l, x, Cv.layer(ss, ds, l, x, cur)) : Maybe<&2, Cv.Val>}:
   match ss:
     case Nil{}:
@@ -115,7 +105,6 @@ def pv.layer_miss(+s: Cv.Bind, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, +c
   %Equal.sym(Bool, Cv.hit.at([s], ds, l, x), False{}, h) : {Cv.layer.go([s], ds, l, x, cur, _) == cur : Maybe<&2, Cv.Val>}
   {==}
 
-# the model's test of a set is the and of its two tests
 def pv.hit_and(a: Bool, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +s: Cv.Bind) -> {Cv.hit.when(a, ds, l, s) == Bool.and(a, Cv.valid(ds, l, s)) : Bool}:
   match a:
     case True{}:
@@ -123,19 +112,14 @@ def pv.hit_and(a: Bool, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +s: Cv.Bind) -> {C
     case False{}:
       {==}
 
-# a set that hits x sets x and is valid
 def pv.hit_l(+s: Cv.Bind, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, h: {Cv.hit.at([s], ds, l, x) == True{} : Bool}) -> {Bool.and(Nat.is_eq(Cv.Bind.id(s), x), Cv.valid(ds, l, s)) == True{} : Bool}:
   +a = Nat.is_eq(Cv.Bind.id(s), x)
   Equal.trans(Bool, Bool.and(a, Cv.valid(ds, l, s)), Cv.hit.when(a, ds, l, s), True{}, Equal.sym(Bool, Cv.hit.when(a, ds, l, s), Bool.and(a, Cv.valid(ds, l, s)), pv.hit_and(a, ds, l, s)), h)
 
-# a valid set of x is valid under the declaration found for x
 def pv.valid_m(+ds: List<&2, Cv.Decl>, l: Cv.Layer, +s: Cv.Bind, +x: Nat, m: Maybe<&2, Cv.Decl>, em: {Cv.find(ds, x) == m : Maybe<&2, Cv.Decl>}, ex: {Cv.Bind.id(s) == x : Nat}, h: {Cv.valid(ds, l, s) == True{} : Bool}) -> {Cv.valid.at(m, l, s) == True{} : Bool}:
   %em : {Cv.valid.at(_, l, s) == True{} : Bool}
   %ex : {Cv.valid.at(Cv.find(ds, _), l, s) == True{} : Bool}
   h
-
-# Chains
-# ------
 
 def pv.chain_snoc(fam: List<&2, Cv.Ag>, +a: Cv.Ag, +ds: List<&2, Cv.Decl>, +x: Nat, +b: Cv.Val) -> {Cv.chain(List.append(&2, Cv.Ag, fam, [a]), ds, x, b) == Cv.over(ds, a, x, Cv.chain(fam, ds, x, b)) : Cv.Val}:
   match fam:
@@ -144,17 +128,10 @@ def pv.chain_snoc(fam: List<&2, Cv.Ag>, +a: Cv.Ag, +ds: List<&2, Cv.Decl>, +x: N
     case +h <> r:
       pv.chain_snoc(r, a, ds, x, Cv.over(ds, h, x, b))
 
-# Aliases
-# -------
-
 def pv.body_head(+n: Nat, +b: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>) -> {Cv.body(Cv.Alias{n, b} <> as, n) == b : List<&2, Cv.Cmd>}:
   %cvar.pv.eq_refl(n) : {Cv.body.go(Cv.Alias{n, b} <> as, n, _) == b : List<&2, Cv.Cmd>}
   {==}
 
-# Reversal
-# --------
-
-# a plain list reversed onto a plain list is plain
 def pv.rev_plain(xs: List<&2, Cv.Cmd>, +o: List<&2, Cv.Cmd>, hx: {Cv.plain(xs) == True{} : Bool}, ho: {Cv.plain(o) == True{} : Bool}) -> {Cv.plain(Cv.rev(xs, o)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -170,7 +147,6 @@ def pv.rev_plain(xs: List<&2, Cv.Cmd>, +o: List<&2, Cv.Cmd>, hx: {Cv.plain(xs) =
         case Cv.CGone{n}:
           pv.absurdF({Cv.plain(Cv.rev(Cv.CGone{n} <> rest, o)) == True{} : Bool}, hx)
 
-# an expansion onto a plain accumulator is plain
 def pv.go_plain(d: Nat, cs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, acc: Cv.Exp, ha: {Cv.Exp.plain(acc) == True{} : Bool}) -> {Cv.Exp.plain(Cv.expand.go(d, cs, as, acc)) == True{} : Bool}:
   match d:
     case 0n:
@@ -250,7 +226,6 @@ def pv.go_plain(d: Nat, cs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, acc: Cv.E
                 case Cv.Unknown{m}:
                   {==}
 
-# putting the gathered commands in order keeps them plain
 def pv.fin_plain(e: Cv.Exp, h: {Cv.Exp.plain(e) == True{} : Bool}) -> {Cv.Exp.plain(Cv.fin(e)) == True{} : Bool}:
   match e:
     case Cv.Flat{out}:
@@ -260,17 +235,11 @@ def pv.fin_plain(e: Cv.Exp, h: {Cv.Exp.plain(e) == True{} : Bool}) -> {Cv.Exp.pl
     case Cv.Unknown{m}:
       {==}
 
-# an expansion is plain
 def pv.expand_plain(+d: Nat, +cs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>) -> {Cv.Exp.plain(Cv.fin(Cv.expand.go(d, cs, as, Cv.Flat{Nil{}}))) == True{} : Bool}:
   pv.fin_plain(Cv.expand.go(d, cs, as, Cv.Flat{Nil{}}), pv.go_plain(d, cs, as, Cv.Flat{Nil{}}, {==}))
 
 def pv.cvar_registry_typed(xs: List<&2, Cv.Decl>) -> {Cv.all_typed(Cv.registry(xs)) == True{} : Bool}:
   pv.reg_typed(xs, Nil{}, {==})
-
-# ---- cvar_entry ----
-
-# The entries of the compiled core (bend/ffi_cvar.bend), field by field
-# as proof_director's entry.
 
 def pvf.val_rt(+v: Cv.Val, +rest: String, +h: {Cvar.cvar_val_fits(v) == True{} : Bool}) -> {FCv.get_val(FCv.put_val(v, rest)) == Wr.Got{v, rest} : Wr.Dec<Cv.Val>}:
   match v:
@@ -290,7 +259,6 @@ def pvf.cmd_rt(+c: Cv.Cmd, +rest: String, +h: {Cvar.cvar_cmd_fits(c) == True{} :
     case Cv.CGone{+n}:
       Equal.trans(Wr.Dec<Cv.Cmd>, FCv.get_cmd.go(Wr.get_nat(Wr.put_nat(3n, Wr.put_nat(n, rest)))), FCv.get_cmd.go(Wr.Got{3n, Wr.put_nat(n, rest)}), Wr.Got{Cv.CGone{n}, rest}, Equal.cong(Wr.Dec<Nat>, Wr.Dec<Cv.Cmd>, d => FCv.get_cmd.go(d), Wr.get_nat(Wr.put_nat(3n, Wr.put_nat(n, rest))), Wr.Got{3n, Wr.put_nat(n, rest)}, Wire.wire_nat_round_trip(3n, Wr.put_nat(n, rest), {==})), Equal.cong(Wr.Dec<Nat>, Wr.Dec<Cv.Cmd>, d => FCv.get_cmd.gone(d), Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h)))
 
-# the items of a list of Cv.Cmd, then rest
 def pvf.cs.items(xs: List<&2, Cv.Cmd>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -306,12 +274,10 @@ def pvf.cs.put_go(xs: List<&2, Cv.Cmd>, -rest: String) -> {Wr.put_list.go(~Cv.Cm
       %Equal.sym(Nat & String, Wr.put_list.go(~Cv.Cmd, ~FCv.put_cmd, t, rest), (List.length(&2, Cv.Cmd, t), pvf.cs.items(t, rest)), pvf.cs.put_go(t, rest)) : {Wr.put_list.step(~Cv.Cmd, ~FCv.put_cmd, x, _) == (1n+List.length(&2, Cv.Cmd, t), FCv.put_cmd(x, pvf.cs.items(t, rest))) : Nat & String}
       {==}
 
-# a list of Cv.Cmd is its count, then its items
 def pvf.cs.put(+xs: List<&2, Cv.Cmd>, -rest: String) -> {Wr.put_list(~Cv.Cmd, ~FCv.put_cmd, xs, rest) == Wr.put_nat(List.length(&2, Cv.Cmd, xs), pvf.cs.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Cv.Cmd, ~FCv.put_cmd, xs, rest), (List.length(&2, Cv.Cmd, xs), pvf.cs.items(xs, rest)), pvf.cs.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Cv.Cmd, xs), pvf.cs.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pvf.cs.go_rt(+t: List<&2, Cv.Cmd>, +x: Cv.Cmd, +rest: String, +hf: {Cvar.cvar_cmds_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~Cv.Cmd, ~FCv.get_cmd, List.length(&2, Cv.Cmd, t), FCv.get_cmd(FCv.put_cmd(x, pvf.cs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cv.Cmd>>}:
   match t:
     case Nil{}:
@@ -322,7 +288,6 @@ def pvf.cs.go_rt(+t: List<&2, Cv.Cmd>, +x: Cv.Cmd, +rest: String, +hf: {Cvar.cva
       %Equal.sym(Wr.Dec<List<&2, Cv.Cmd>>, Wr.get_list.go(~Cv.Cmd, ~FCv.get_cmd, List.length(&2, Cv.Cmd, u), FCv.get_cmd(FCv.put_cmd(y, pvf.cs.items(u, rest)))), Wr.Got{y <> u, rest}, pvf.cs.go_rt(u, y, rest, LLogicBool.and_r(Cvar.cvar_cmd_fits(x), Cvar.cvar_cmds_all(y <> u), hf))) : {Wr.get_list.cons(Cv.Cmd, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Cv.Cmd>>}
       {==}
 
-# a list of Cv.Cmd that fits reads back
 def pvf.cs.rt(+xs: List<&2, Cv.Cmd>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Cv.Cmd, xs)), Cvar.cvar_cmds_all(xs)) == True{} : Bool}) -> {Wr.get_list(~Cv.Cmd, ~FCv.get_cmd, Wr.put_list(~Cv.Cmd, ~FCv.put_cmd, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Cv.Cmd>>}:
   match xs:
     case Nil{}:
@@ -340,7 +305,6 @@ def pvf.alias_rt(+a: Cv.Alias, +rest: String, +h: {Cvar.cvar_alias_fits(a) == Tr
     case Cv.Alias{+n, +b}:
       Equal.trans(Wr.Dec<Cv.Alias>, FCv.get_alias.name(Wr.get_nat(Wr.put_nat(n, FCv.put_cmds(b, rest)))), FCv.get_alias.name(Wr.Got{n, FCv.put_cmds(b, rest)}), Wr.Got{Cv.Alias{n, b}, rest}, Equal.cong(Wr.Dec<Nat>, Wr.Dec<Cv.Alias>, d => FCv.get_alias.name(d), Wr.get_nat(Wr.put_nat(n, FCv.put_cmds(b, rest))), Wr.Got{n, FCv.put_cmds(b, rest)}, Wire.wire_nat_round_trip(n, FCv.put_cmds(b, rest), LLogicBool.and_l(LawsBase.wire_fits(n), Cvar.cvar_cmds_fit(b), h))), Equal.cong(Wr.Dec<List<&2, Cv.Cmd>>, Wr.Dec<Cv.Alias>, d => FCv.get_alias.body(n, d), Wr.get_list(~Cv.Cmd, ~FCv.get_cmd, Wr.put_list(~Cv.Cmd, ~FCv.put_cmd, b, rest)), Wr.Got{b, rest}, pvf.cs.rt(b, rest, LLogicBool.and_r(LawsBase.wire_fits(n), Cvar.cvar_cmds_fit(b), h))))
 
-# the items of a list of Cv.Alias, then rest
 def pvf.as.items(xs: List<&2, Cv.Alias>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -356,12 +320,10 @@ def pvf.as.put_go(xs: List<&2, Cv.Alias>, -rest: String) -> {Wr.put_list.go(~Cv.
       %Equal.sym(Nat & String, Wr.put_list.go(~Cv.Alias, ~FCv.put_alias, t, rest), (List.length(&2, Cv.Alias, t), pvf.as.items(t, rest)), pvf.as.put_go(t, rest)) : {Wr.put_list.step(~Cv.Alias, ~FCv.put_alias, x, _) == (1n+List.length(&2, Cv.Alias, t), FCv.put_alias(x, pvf.as.items(t, rest))) : Nat & String}
       {==}
 
-# a list of Cv.Alias is its count, then its items
 def pvf.as.put(+xs: List<&2, Cv.Alias>, -rest: String) -> {Wr.put_list(~Cv.Alias, ~FCv.put_alias, xs, rest) == Wr.put_nat(List.length(&2, Cv.Alias, xs), pvf.as.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Cv.Alias, ~FCv.put_alias, xs, rest), (List.length(&2, Cv.Alias, xs), pvf.as.items(xs, rest)), pvf.as.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Cv.Alias, xs), pvf.as.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pvf.as.go_rt(+t: List<&2, Cv.Alias>, +x: Cv.Alias, +rest: String, +hf: {Cvar.cvar_aliases_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~Cv.Alias, ~FCv.get_alias, List.length(&2, Cv.Alias, t), FCv.get_alias(FCv.put_alias(x, pvf.as.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cv.Alias>>}:
   match t:
     case Nil{}:
@@ -372,7 +334,6 @@ def pvf.as.go_rt(+t: List<&2, Cv.Alias>, +x: Cv.Alias, +rest: String, +hf: {Cvar
       %Equal.sym(Wr.Dec<List<&2, Cv.Alias>>, Wr.get_list.go(~Cv.Alias, ~FCv.get_alias, List.length(&2, Cv.Alias, u), FCv.get_alias(FCv.put_alias(y, pvf.as.items(u, rest)))), Wr.Got{y <> u, rest}, pvf.as.go_rt(u, y, rest, LLogicBool.and_r(Cvar.cvar_alias_fits(x), Cvar.cvar_aliases_all(y <> u), hf))) : {Wr.get_list.cons(Cv.Alias, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Cv.Alias>>}
       {==}
 
-# a list of Cv.Alias that fits reads back
 def pvf.as.rt(+xs: List<&2, Cv.Alias>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Cv.Alias, xs)), Cvar.cvar_aliases_all(xs)) == True{} : Bool}) -> {Wr.get_list(~Cv.Alias, ~FCv.get_alias, Wr.put_list(~Cv.Alias, ~FCv.put_alias, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Cv.Alias>>}:
   match xs:
     case Nil{}:

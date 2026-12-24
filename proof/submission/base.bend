@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proofs of area submission
-
 import Base
 import ../../bend/submission.bend as Sb
 import ../../bend/ffi_submission.bend as FSb
@@ -28,7 +26,6 @@ def sb_dec_answered(+e: Nat, +a: Nat, +rest: String, hs: {LawsBase.wire_fits(e) 
   %sb_nat(a, rest, h2) : {FSb.get_sub.answer(e, _) == Wr.Got{Sb.InAnswered{e, a}, rest} : Wr.Dec<Sb.Sub>}
   {==}
 
-# a spelled submission whose ids fit reads back, and the rest is untouched
 def sb_dec_sub(+s: Sb.Sub, +rest: String, sf: {Submission.sub_fits(s) == True{} : Bool}) -> {FSb.get_sub(Wr.get_nat(Submission.spell_sub(s, rest))) == Wr.Got{s, rest} : Wr.Dec<Sb.Sub>}:
   match s:
     case Sb.InQueued{}:
@@ -53,7 +50,6 @@ def sb_dec_sub(+s: Sb.Sub, +rest: String, sf: {Submission.sub_fits(s) == True{} 
     case Sb.WrDropped{}:
       {==}
 
-# a spelled change whose id fits reads back, and the rest is untouched
 def sb_dec_change(+c: Sb.Change, +rest: String, cf: {Submission.change_fits(c) == True{} : Bool}) -> {FSb.get_change(Wr.get_nat(Submission.spell_change(c, rest))) == Wr.Got{c, rest} : Wr.Dec<Sb.Change>}:
   match c:
     case Sb.Place{+e}:
@@ -100,13 +96,11 @@ def sb_put_out(o: Sb.Out) -> {FSb.put_out(o) == Submission.spell_out(o) : String
         case Sb.NotPlacedInput{}:
           {==}
 
-# the request reads back: the entry is at its last step
 def sb_reads(+s: Sb.Sub, +c: Sb.Change, +rest: String, sf: {Submission.sub_fits(s) == True{} : Bool}, cf: {Submission.change_fits(c) == True{} : Bool}) -> {FSb.ffi(Submission.spell_req(s, c, rest)) == FSb.ffi.done(s, c, Wr.end(rest)) : String}:
   %Equal.sym(Wr.Dec<Sb.Sub>, FSb.get_sub(Wr.get_nat(Submission.spell_sub(s, Submission.spell_change(c, rest)))), Wr.Got{s, Submission.spell_change(c, rest)}, sb_dec_sub(s, Submission.spell_change(c, rest), sf)) : {FSb.ffi.got(_) == FSb.ffi.done(s, c, Wr.end(rest)) : String}
   %Equal.sym(Wr.Dec<Sb.Change>, FSb.get_change(Wr.get_nat(Submission.spell_change(c, rest))), Wr.Got{c, rest}, sb_dec_change(c, rest, cf)) : {FSb.ffi.change(s, _) == FSb.ffi.done(s, c, Wr.end(rest)) : String}
   {==}
 
-# the tail of an input: x2 is the tag t then x3, and x3 is y
 def sb_sub(-t: Nat, -x2: String, -x3: String, -y: String, e1: {x3 == y : String}, es: {x2 == Wr.put_nat(t, x3) : String}) -> {x2 == Wr.put_nat(t, y) : String}:
   %e1 : {x2 == Wr.put_nat(t, _) : String}
   es
@@ -133,7 +127,6 @@ def sb_ch_answer(+x2: String, +x3: String, -s: Sb.Sub, es: {x2 == Wr.put_nat(1n,
     case Wr.Bad{}:
       LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
 
-# a change read whole with nothing left is a spelled change
 def sb_ch(+x2: String, -s: Sb.Sub, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x2) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.change(s, FSb.get_change(d))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>:
   match d:
     case Wr.Got{+t, +x3}:
@@ -157,7 +150,6 @@ def sb_join.eq(-x: String, -x2: String, -s: Sb.Sub, -c: Sb.Change, e: {x2 == Sub
   %e : {x == Submission.spell_sub(s, _) : String}
   es
 
-# x is a spelled submission, then x2, a spelled change
 def sb_join(-x: String, -x2: String, +s: Sb.Sub, es: {x == Submission.spell_sub(s, x2) : String}, w: Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
   (c, e) = w
   ((s, c), sb_join.eq(x, x2, s, c, e, es))
@@ -197,7 +189,6 @@ def sb_ex_answered(+x: String, +x1: String, es: {x == Wr.put_nat(2n, x1) : Strin
     case Wr.Bad{}:
       LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
 
-# a reply that is no error comes from a spelled request
 def sb_ex(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.got(FSb.get_sub(d))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
   match d:
     case Wr.Got{+t, +x1}:

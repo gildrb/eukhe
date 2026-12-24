@@ -1,6 +1,3 @@
-/// Parse the path argument of `/export` or `/import` (TS
-/// `getPathCommandArgument`): `None` for no argument; a quoted argument runs
-/// to its closing quote; an unquoted one ends at the first whitespace.
 pub fn path_command_argument(text: &str, command: &str) -> Option<String> {
   if text == command {
     return None;
@@ -23,8 +20,6 @@ pub fn path_command_argument(text: &str, command: &str) -> Option<String> {
 mod tests {
   use super::*;
 
-  /// The `/export` path argument parses exactly like the TS helper:
-  /// missing, bare, quoted, and whitespace-terminated arguments.
   #[test]
   fn path_arguments_parse() {
     assert_eq!(path_command_argument("/export", "/export"), None);
@@ -48,7 +43,6 @@ mod tests {
       path_command_argument("/export a b c", "/export"),
       Some("a".to_string())
     );
-    // An unclosed quote is no argument at all (TS returns undefined).
     assert_eq!(path_command_argument("/export \"unclosed", "/export"), None);
   }
 }

@@ -8,8 +8,6 @@ use std::collections::HashMap;
 use super::time::format_incident_time;
 use crate::styling::{Sgr, Styling};
 
-/// The resolved window and filters of one report (TS
-/// `IncidentReportOptions`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct IncidentReportOptions {
   pub(crate) since_ms: i64,
@@ -21,15 +19,11 @@ pub(crate) struct IncidentReportOptions {
   pub(crate) styling: Styling,
 }
 
-/// One rendered report (TS `IncidentReport`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IncidentReport {
   pub(crate) text: String,
 }
 
-/// TS `colorizeSeverity` rides chalk (auto-disabled off-TTY and under
-/// `NO_COLOR`); the palette matches the TS: red for critical/error,
-/// yellow for warn, dim for info.
 fn colorize_severity(styling: Styling, severity: IncidentSeverity, label: &str) -> String {
   let code = match severity {
     IncidentSeverity::Critical | IncidentSeverity::Error => Sgr::Red,
@@ -39,27 +33,18 @@ fn colorize_severity(styling: Styling, severity: IncidentSeverity, label: &str) 
   styling.paint(code, label)
 }
 
-/// One aggregated timeline row: identical events collapse to a count with
-/// their first and last timestamps (TS `AggregatedEvent`).
 struct AggregatedEvent<'a> {
   first: &'a IncidentEvent,
   last_ms: i64,
   count: usize,
-  /// The section-arrival index, breaking exact first-time ties the way
-  /// the TS `Map` insertion order does.
   arrival: usize,
 }
 
-/// Group identical events (`category|subject|summary`), keeping the first
-/// and last time and the repeat count, ordered by first timestamp (TS
-/// `aggregateIncidentEvents`; the arrival order breaks exact-time ties
-/// the way the TS `Map` insertion order does).
 fn aggregate_incident_events<'a>(
   events: impl Iterator<Item = &'a IncidentEvent>,
 ) -> Vec<AggregatedEvent<'a>> {
   let mut groups = HashMap::new();
   for (arrival, incident) in events.enumerate() {
-    // A section already fixes the category.
     let key = format!("{}|{}", incident.subject, incident.summary);
     let group = groups.entry(key).or_insert(AggregatedEvent {
       first: incident,
@@ -78,10 +63,6 @@ fn aggregate_incident_events<'a>(
   aggregated
 }
 
-/// True when the event names the session filter: session ids, worker ids,
-/// and quoted session names prefix-match in both directions (TS
-/// `sessionMatches`). An empty token (a missing session name) is a prefix
-/// of every value and must not match every session filter.
 fn session_matches(incident: &IncidentEvent, session: &str) -> bool {
   incident
     .tokens
@@ -89,11 +70,6 @@ fn session_matches(incident: &IncidentEvent, session: &str) -> bool {
     .any(|token| !token.is_empty() && (token.starts_with(session) || session.starts_with(token)))
 }
 
-/// Build the full incident timeline text for a window: classified events
-/// are grouped into Supervisor events / Session anomalies / Recovery
-/// sections, repeated identical events are aggregated with counts, and
-/// per-subject stalls, error bursts, and event gaps are surfaced as
-/// anomalies (TS `buildIncidentReport`).
 pub(crate) fn build_incident_report(
   entries: &[IncidentLogEntry],
   options: &IncidentReportOptions,
@@ -115,7 +91,6 @@ pub(crate) fn build_incident_report(
       };
     }
   }
-  // Keep each section's order; only non-anomalies feed the detector.
   let logged_anomalies: Vec<_> = events
     .extract_if(.., |incident| {
       incident.category == IncidentCategory::Anomaly
@@ -148,8 +123,6 @@ pub(crate) fn build_incident_report(
     header.push(format!("Session filter: {session}"));
   }
 
-  // `[...header, "", ...sections.flatMap(section => [section.title,
-  // ...section.lines, ""])]` joined and trimmed.
   let mut lines = header;
   for (title, category) in [
     ("Supervisor events", IncidentCategory::Supervisor),

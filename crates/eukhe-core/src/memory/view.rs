@@ -5,7 +5,6 @@ use eukhe_bend::rules::optchat::Node;
 
 use super::{BLOCK, NODE, PLACEHOLDER, VIEW_CEILING};
 
-/// One tree node as a view part: `(l, i)` covers `[i·2^l, (i+1)·2^l)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Part {
   pub l: u32,
@@ -13,7 +12,6 @@ pub(crate) struct Part {
 }
 
 impl Part {
-  /// Only complete, aligned tree nodes are zoomable.
   pub(crate) fn at(id: u64, count: u64, total: u64) -> Option<Self> {
     (count.is_power_of_two() && id.is_multiple_of(count) && id.checked_add(count)? <= total).then(
       || Self {
@@ -23,7 +21,6 @@ impl Part {
     )
   }
 
-  /// `(i+1)·2^l <= total`, without overflow.
   pub(crate) fn fits(self, total: u64) -> bool {
     self.l < 64 && self.i < total >> self.l
   }
@@ -34,23 +31,19 @@ impl Part {
     [Self { l, i }, Self { l, i: i + 1 }]
   }
 
-  /// The first message the part covers (`id` of `id+n`).
   pub(crate) fn start(self) -> u64 {
     self.i << self.l
   }
 
-  /// How many messages the part covers (`n` of `id+n`).
   pub(crate) fn count(self) -> u64 {
     1 << self.l
   }
 
-  /// One past the last message the part covers.
   pub(crate) fn end(self) -> u64 {
     (self.i + 1) << self.l
   }
 }
 
-/// A node as the planner names it.
 impl From<Part> for Node {
   fn from(part: Part) -> Node {
     Node {
@@ -69,13 +62,10 @@ impl From<Node> for Part {
   }
 }
 
-/// Read access to the built node texts.
 pub(crate) trait NodeTexts {
-  /// The node's text, when it is built.
   fn node_text(&self, part: Part) -> Option<&str>;
 }
 
-/// The live view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct View {
   parts: Vec<Part>,
@@ -83,12 +73,6 @@ pub(crate) struct View {
 }
 
 impl View {
-  /// The view of `total` messages after `merges`, in log order: every
-  /// message enters as its own part, and each merge replaces its two
-  /// children with their parent (§3.2). Messages only ever append at the
-  /// end, so a merge's children are in the view whatever came after
-  /// them. A merge whose children are not both in the view is skipped
-  /// and returned.
   pub(crate) fn fold(
     total: u64,
     merges: impl IntoIterator<Item = Part>,
@@ -113,7 +97,6 @@ impl View {
     (View::of(by_start.into_values().collect(), tree), skipped)
   }
 
-  /// The view of `parts`, with its size.
   pub(crate) fn of(parts: Vec<Part>, tree: &impl NodeTexts) -> View {
     let size = parts.iter().map(|part| line_text(*part, tree).len()).sum();
     View { parts, size }
@@ -123,35 +106,28 @@ impl View {
     &self.parts
   }
 
-  /// Whether `part` is one of these ordered view lines.
   fn contains(parts: &[Part], part: Part) -> bool {
     parts
       .binary_search_by_key(&part.start(), |known| known.start())
       .is_ok_and(|at| parts[at] == part)
   }
 
-  /// Bytes of line text, placeholders included.
   pub(crate) fn size(&self) -> usize {
     self.size
   }
 
-  /// The new message `i` enters as its own level-0 part.
   pub(crate) fn append(&mut self, i: u64, tree: &impl NodeTexts) {
     let part = Part { l: 0, i };
     self.size += line_text(part, tree).len();
     self.parts.push(part);
   }
 
-  /// A level-0 part in the view was built: its line now counts its
-  /// summary instead of the placeholder.
   pub(crate) fn part_built(&mut self, part: Part, tree: &impl NodeTexts) {
     if part.l == 0 && Self::contains(&self.parts, part) {
       self.size = self.size - PLACEHOLDER.len() + line_text(part, tree).len();
     }
   }
 
-  /// The first message whose view line is not built; `total` when every
-  /// line is a summary.
   pub(crate) fn first_unbuilt(&self, total: u64, tree: &impl NodeTexts) -> u64 {
     self
       .parts
@@ -160,9 +136,6 @@ impl View {
       .map_or(total, |part| part.start())
   }
 
-  /// The leading lines a request that shows the history before message
-  /// `end` keeps: those that start before it, a line that straddles it
-  /// whole (the compiled core decides, `laws/thread.bend`).
   pub(crate) fn kept(&self, end: u64) -> &[Part] {
     if self.parts.last().is_none_or(|part| part.start() < end) {
       return &self.parts;
@@ -172,7 +145,6 @@ impl View {
     &self.parts[..kept.min(self.parts.len())]
   }
 
-  /// Whether every line [`View::kept`] keeps for `end` is a summary.
   pub(crate) fn settled(&self, end: u64, tree: &impl NodeTexts) -> bool {
     self
       .parts
@@ -181,13 +153,11 @@ impl View {
       .all(|part| tree.node_text(*part).is_some())
   }
 
-  /// The agent's rendering ([`render_parts`]).
   pub(crate) fn render(&self, tree: &impl NodeTexts) -> String {
     render_parts(&self.parts, tree, VIEW_CEILING)
   }
 }
 
-/// A reader has no log fallback. Turns use [`render_with`] instead.
 pub(crate) fn render_parts(parts: &[Part], tree: &impl NodeTexts, ceiling: usize) -> String {
   let Ok(text) = render_with(parts, tree, ceiling, |_| {
     Ok::<_, std::convert::Infallible>(PLACEHOLDER)
@@ -195,18 +165,12 @@ pub(crate) fn render_parts(parts: &[Part], tree: &impl NodeTexts, ceiling: usize
   text
 }
 
-/// Keep every line that fits, reserving a full node for a missing summary
-/// before any log reads. If the planner is behind, keep the newest half
-/// budget in detail and cover the rest with larger aligned nodes. This
-/// projection never changes the planner or writes a merge to the log.
 pub(crate) fn render_with<S: AsRef<str>, E>(
   parts: &[Part],
   tree: &impl NodeTexts,
   ceiling: usize,
   fallback: impl Fn(u64) -> Result<S, E>,
 ) -> Result<String, E> {
-  // At most two 20-digit u64s, '+', '|' and newline per line. A prefix
-  // of any u64 length tiles with at most 64 powers of two.
   const HEADER: usize = 43;
   let mut bytes = "<chat>\n</chat>".len();
   let mut split = parts.len();
@@ -224,8 +188,6 @@ pub(crate) fn render_with<S: AsRef<str>, E>(
   out.push_str("<chat>\n");
   let (mut old, recent) = parts.split_at(if bytes > ceiling { split } else { 0 });
   if let Some(last) = old.last() {
-    // A parent built after this view was saved must not change its
-    // rendering on replay. Sample only nodes belonging to the view.
     struct Visible<'a, T>(&'a [Part], &'a T);
     impl<T: NodeTexts> NodeTexts for Visible<'_, T> {
       fn node_text(&self, part: Part) -> Option<&str> {
@@ -240,7 +202,6 @@ pub(crate) fn render_with<S: AsRef<str>, E>(
     let end = last.end();
     let slot = (NODE + HEADER).min(ceiling / 2 / 64);
     let slots = (ceiling / 2 / slot) as u64;
-    // Full blocks, then at most one smaller block per remaining bit.
     let mut level = 0;
     while (end >> level) + u64::from(level) > slots {
       level += 1;
@@ -262,9 +223,6 @@ pub(crate) fn render_with<S: AsRef<str>, E>(
   Ok(out)
 }
 
-/// An unbuilt range shows a cue from each half, not an invented summary.
-/// Follow the left edge to the largest available summary, or one original.
-/// Thus even a completely stalled compactor costs at most two reads per line.
 pub(crate) fn write_line<S: AsRef<str>, E>(
   out: &mut String,
   part: Part,
@@ -307,9 +265,6 @@ pub(crate) fn write_line<S: AsRef<str>, E>(
   Ok(())
 }
 
-/// Whether `parts` tile `[0, end)` for some `end <= total`, oldest first,
-/// each a real tree node (`start` a multiple of its count). Returns that
-/// `end`, or `None` when they do not.
 pub(crate) fn tiled_end(parts: &[Part], total: u64) -> Option<u64> {
   let mut end = 0u64;
   for part in parts {
@@ -321,24 +276,16 @@ pub(crate) fn tiled_end(parts: &[Part], total: u64) -> Option<u64> {
   Some(end)
 }
 
-/// A part's line text: its summary, or the placeholder.
 pub(crate) fn line_text(part: Part, tree: &impl NodeTexts) -> &str {
   tree.node_text(part).unwrap_or(PLACEHOLDER)
 }
 
-/// Newlines (`\r\n`, `\n`, `\r`) as single spaces.
 pub(crate) fn flatten(text: &str) -> String {
   text.replace("\r\n", " ").replace(['\n', '\r'], " ")
 }
 
-/// Cut a rendered view (`<chat>`, its lines, `</chat>`) after its last
-/// whole block of [`BLOCK`] lines (§3.3): the first piece carries the cache
-/// mark, the second holds the lines after it and the frame's end. A view
-/// shorter than one block is one piece. The pieces concatenate back to
-/// `text`.
 pub(crate) fn pieces(text: &str) -> Vec<String> {
   let lines = text.matches('\n').count();
-  // `<chat>\n` and the view lines end in a newline; `</chat>` does not.
   let blocks = lines.saturating_sub(1) / BLOCK;
   if blocks == 0 {
     return vec![text.to_string()];
@@ -351,9 +298,6 @@ pub(crate) fn pieces(text: &str) -> Vec<String> {
   vec![text[..cut].to_string(), text[cut..].to_string()]
 }
 
-/// The merge order, the sawtooth and the rendering are secured by the
-/// Bend laws (`laws/optchat.bend`, `PROOF.bend`) of the planner this view
-/// takes its lines from; these cover what the model leaves out.
 #[cfg(test)]
 mod tests {
   use std::collections::HashMap;
@@ -408,8 +352,6 @@ mod tests {
     );
   }
 
-  /// A request keeps the lines that start before its end, a line that
-  /// straddles the end whole; settled asks only about those.
   #[test]
   fn a_request_keeps_and_waits_for_the_lines_before_its_end() {
     let mut tree = Tree::default();
@@ -466,8 +408,6 @@ mod tests {
     );
   }
 
-  /// A saved view must tile the log from message 0 with real tree nodes;
-  /// it may stop short of `T` (messages logged after its last save).
   #[test]
   fn tiled_end_accepts_only_contiguous_tree_nodes() {
     let part = |l, i| Part { l, i };

@@ -21,10 +21,6 @@ use crate::harness::context::order_tool_results;
 use crate::harness::types::{BackgroundMargin, CompactionPolicy, ContextView};
 use crate::types::{ContextEditAction, ConversationId, EntryId, EntryRecord};
 
-/// Text of exactly `tokens` `o200k_base` tokens (the tokenizer of a model
-/// the catalog names none for), starting with `label`: each ` the` is its
-/// own pre-token and one token, four characters like the faux provider's
-/// token.
 pub(crate) fn text(label: &str, tokens: usize) -> String {
   let label_tokens = usize::try_from(Encoding::O200kBase.count(label)).unwrap_or(usize::MAX);
   format!(
@@ -33,7 +29,6 @@ pub(crate) fn text(label: &str, tokens: usize) -> String {
   )
 }
 
-/// [`text`] is as many tokens as it says.
 #[test]
 fn the_test_text_counts_exactly() {
   assert_eq!(
@@ -43,7 +38,6 @@ fn the_test_text_counts_exactly() {
   );
 }
 
-/// Entry IDs in creation order (TS `nextId`).
 struct Ids(u64);
 
 impl Ids {
@@ -126,8 +120,6 @@ fn is_excluded(message: &Message) -> bool {
   )
 }
 
-/// A view over `entries` whose contributions are their models, with excluded
-/// assistants removed.
 fn view(entries: Vec<EntryRecord>, head: Option<EntryRecord>) -> ContextView {
   let head = head.map(Arc::new);
   let all: Vec<Arc<EntryRecord>> = head
@@ -160,8 +152,6 @@ fn view(entries: Vec<EntryRecord>, head: Option<EntryRecord>) -> ContextView {
   }
 }
 
-/// The cut with `keepRecentTokens` of `keep` and the window unknown: keep
-/// alone bounds what it keeps.
 fn cut(view: &ContextView, keep: f64) -> Option<usize> {
   select_cut(
     view,
@@ -189,7 +179,6 @@ fn keeps_at_most_keep_recent_tokens_from_the_newest_entry() {
     ids.entry("pi.user", vec![user(text("5", 10))], None),
     ids.entry("pi.assistant", vec![answer(&text("6", 10))], None),
   ];
-  // The tool result would pass 2000: the cut keeps the 3 entries after it.
   assert_eq!(cut(&view(entries, None), 2000.0), Some(3));
 }
 
@@ -223,8 +212,6 @@ fn cuts_at_an_assistant_in_the_middle_of_one_long_run_and_never_at_a_tool_result
     ));
   }
   let cut = cut(&view(entries.clone(), None), 150.0).expect("a cut");
-  // The fourth result would pass the budget; the cut is the last call,
-  // whose result it keeps.
   assert_eq!(entries[cut].kind, "pi.assistant");
   assert_eq!(cut, 9);
 }
@@ -315,8 +302,6 @@ fn does_not_cut_at_a_user_entry_that_a_result_of_the_preceding_call_still_follow
     ),
     ids.entry("pi.assistant", vec![answer(&text("a2", 100))], None),
   ];
-  // The steer would pass the budget and is no cut anyway (its result
-  // follows it): the cut keeps the last answer.
   assert_eq!(cut(&view(entries, None), 250.0), Some(4));
 }
 
@@ -329,8 +314,6 @@ fn finds_nothing_when_the_budget_is_never_reached_or_only_the_marker_precedes_th
   ];
   assert_eq!(cut(&view(small, None), 150.0), None);
   let marker = ids.entry("pi.compaction", vec![user("summary")], Some(0));
-  // The only entry after the marker passes the budget, so the newest cut
-  // keeps it and the marker alone would be summarized.
   let only = vec![ids.entry("pi.user", vec![user(text("u", 200))], None)];
   assert_eq!(cut(&view(only, Some(marker)), 150.0), None);
 }
@@ -377,8 +360,6 @@ fn writes_a_transcript_truncates_tool_results_and_omits_system_messages_and_thin
   );
 }
 
-/// An answer whose request and answer the provider counted at `total`
-/// tokens.
 fn counted_answer(content: &str, total: u64) -> Message {
   Message::Assistant(AssistantMessage {
     usage: Usage {
@@ -400,12 +381,6 @@ const EUKHE: CompactionPolicy = CompactionPolicy {
   ..DEFAULT_COMPACTION_POLICY
 };
 
-/// Bench longmem: pasted logs, which the provider counted at twice the old
-/// characters-per-token estimate, are counted exactly by the reading
-/// model's tokenizer: the next request is the last turn's usage plus the
-/// new paste's count, and a compaction keeps only the newest paste: kept
-/// with the system prompt and the summary, two pastes would leave the next
-/// turn over the start again.
 #[test]
 fn a_compaction_counts_pastes_exactly_and_keeps_the_context_within_the_target() {
   let tokenizer = Tokenizer::unknown_model();
@@ -442,7 +417,6 @@ fn a_compaction_counts_pastes_exactly_and_keeps_the_context_within_the_target() 
       cut: Some(7),
     }
   );
-  // What the cut keeps stays within the target (27808).
   let kept: u64 = view.contributions[7..]
     .iter()
     .flat_map(|contribution| contribution.iter())
@@ -472,8 +446,6 @@ fn zero_usage_answer_does_not_replace_the_preceding_measured_turn() {
   );
 }
 
-/// The plan of a request that follows a turn the provider counted at
-/// `last` tokens and adds a paste of `paste` counted tokens.
 fn after_turn(last: u64, paste: usize) -> super::range::Plan {
   let tokenizer = Tokenizer::unknown_model();
   let mut ids = Ids(0);
@@ -495,9 +467,6 @@ fn after_turn(last: u64, paste: usize) -> super::range::Plan {
   )
 }
 
-/// A turn that left the context over the background threshold compacts
-/// early only when its compaction reaches the target; else it waits for
-/// the blocking one.
 #[test]
 fn an_early_compaction_runs_only_when_it_reaches_the_target() {
   let kept_b = |over| super::range::Plan { over, cut: Some(3) };
@@ -511,13 +480,6 @@ fn an_early_compaction_runs_only_when_it_reaches_the_target() {
   );
 }
 
-/// A compaction runs once the context actually crossed a threshold, as
-/// omp's does: a request of 70k tokens, past the blocking threshold
-/// (63616) but within the 80k window, after a turn of 50k compacts at no
-/// threshold (it used to block before the request: bench longmem compacted
-/// 4 times a run where compacting after the crossing turn takes 2 or 3); the
-/// turn that crossed blocks the next request; a request past the window
-/// blocks after any turn.
 #[test]
 fn compacts_after_the_turn_that_crossed_and_never_lets_a_request_pass_the_window() {
   let kept_b = |over| super::range::Plan { over, cut: Some(3) };
@@ -535,8 +497,6 @@ fn compacts_after_the_turn_that_crossed_and_never_lets_a_request_pass_the_window
   );
 }
 
-/// Not in the TS suite: the persisted checkpoint has the TS key order
-/// (`{ phase, ...request }` and `{ phase, ...request, until }`).
 #[test]
 fn serializes_checkpoints_like_the_ts_object_literals() {
   use eukhe_chord::json::{from_json, to_json};

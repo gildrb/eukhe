@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW core_facts_left_over_spelled
-#
-# PROOF: the spelled request reads back whole (LA.fs.run), whose end check
-# sees the char left and answers the left-over error form.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx

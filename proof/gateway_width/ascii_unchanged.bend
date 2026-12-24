@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW ascii_unchanged
-
 import Base
 import ../../bend/gateway_width.bend as Gw
 import ../../laws/gateway_width.bend as GatewayWidth
-
-# ASCII
-# -----
 
 def gw.cell_ascii(c: List<&2, Nat>, ones: Gw.Ones.cell(c)) -> {Gw.cell.sum(c) == List.length(&2, Nat, c) : Nat}:
   match c:

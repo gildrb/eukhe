@@ -8,7 +8,6 @@ fn copilot(id: &str) -> &'static Model {
   GITHUB_COPILOT_MODELS.get(id).expect("copilot model")
 }
 
-// Regression test for https://github.com/earendil-works/pi/issues/9209
 #[test]
 fn routes_all_github_copilot_gpt_models_through_the_responses_api() {
   let gpt_models: Vec<&Model> = GITHUB_COPILOT_MODELS

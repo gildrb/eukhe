@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW tui_usage_band_monotone
-
 import Base
 import ../../bend/tui_color.bend as TC
 import ../../laws/tui_color.bend as TuiColor
 import ../base/nat.bend as LNat
 import ./base.bend as LA
 
-# t * den <= (t + e) * den
 def pu.mul_le_add(+t: Nat, +e: Nat, +den: Nat) -> {Nat.is_le(Nat.mul(t, den), Nat.mul(Nat.add(t, e), den)) == True{} : Bool}:
   match t:
     case 0n:
@@ -26,7 +23,6 @@ def pu.one_and(+p: Bool, +x: Bool, +y: Bool, hxy: {x == True{} : Bool} -> {y == 
         case False{}:
           LNat.zero_le(TC.one(y))
 
-# a band reached by t tokens stays reached by t + e
 def pu.reach_mono(+f: TC.Frac, +t: Nat, +e: Nat, +w: Nat) -> {Nat.is_le(TC.one(TC.reached(f, t, w)), TC.one(TC.reached(f, Nat.add(t, e), w))) == True{} : Bool}:
   match f:
     case TC.Frac{num, den}:

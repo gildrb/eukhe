@@ -1,7 +1,3 @@
-# eukhe: lemmas of the proof of LAW mcp_url_v4_table: the model's ranges
-# against R4's blocks, one arm per first octet (the second octet matters
-# for 169, 172 and 192 only: mvt.second)
-
 import Base
 import ../../../bend/mcp_url.bend as Mu
 import ../../../laws/mcp_url.bend as McpUrl

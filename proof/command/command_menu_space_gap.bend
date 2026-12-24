@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW command_menu_space_gap
-#
-# PROOF of LAW command_menu_space_gap: the words of the line of a
-# declared path q, a space and text are q and the words of the text
-# (LSp.sp_words_render); a second space adds one empty word between
-# them. The words of the text are never none (LSp.sp_words_ne), so both
-# cuts take their last word from the text and keep q, with or without
-# the empty word, before the rest (msg_cut_mid). The walk over q lands on
-# q, where the empty word changes nothing (LSp.sp_walk_gap), so both
-# menus are the menu at the same state below the same last word.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -16,7 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 import ./base/space.bend as LSp
 
-# the words a, then the words before the last of a cut c, and its last
 def msg_pre(a: List<&2, List<&2, Nat>>, c: List<&2, List<&2, Nat>> & List<&2, Nat>) -> List<&2, List<&2, Nat>> & List<&2, Nat>:
   match c:
     case (d, p):
@@ -32,7 +20,6 @@ def msg_pre_cons(c: List<&2, List<&2, Nat>> & List<&2, Nat>, +x: List<&2, Nat>, 
     case (d, p):
       {==}
 
-# the cut of x, a, v and b: x and a before the cut of v and b
 def msg_cut_mid(a: List<&2, List<&2, Nat>>, +v: List<&2, Nat>, +b: List<&2, List<&2, Nat>>, +x: List<&2, Nat>) -> {Cmd.cut.go(List.append(&2, List<&2, Nat>, a, v <> b), x) == msg_pre(x <> a, Cmd.cut.go(b, v)) : List<&2, List<&2, Nat>> & List<&2, Nat>}:
   match a:
     case Nil{}:

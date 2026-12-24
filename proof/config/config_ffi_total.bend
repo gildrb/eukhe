@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW config_ffi_total
-# The entry reads every input as the laws' reader does (LFR.pfc.ask); a
-# request read whole is answered as the laws spell its decision
-# (LFP.pfr.answer); anything else is the error form.
-
 import Base
 import ../../bend/ffi_config.bend as FC
 import ../../bend/wire.bend as Wr

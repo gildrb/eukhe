@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW deferred_deadline_cancels
-# With no ms left (0) the deadline test of a deferred reply passes, so it
-# cancels: by cases on the job, rewriting its ms to 0.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred

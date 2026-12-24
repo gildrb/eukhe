@@ -21,22 +21,15 @@ pub enum ScheduleKind {
   Interval,
 }
 
-/// Who created a scheduled job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobSource {
-  /// A plain scheduled prompt.
   Cron,
-  /// A `/heartbeat` job.
   Heartbeat,
-  /// A kernel `rlm_heartbeat` job.
   RlmHeartbeat,
-  /// The wake of a session the provider quota parked.
   QuotaResume,
 }
 
-/// The source of a job record that names none: the plain scheduled prompt
-/// a job created without a source is.
 fn cron_source() -> JobSource {
   JobSource::Cron
 }
@@ -48,19 +41,15 @@ pub enum DeliveryMode {
   FollowUp,
 }
 
-/// A parsed schedule expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCronSchedule {
   pub kind: ScheduleKind,
   pub expression: String,
-  /// Only for `interval` schedules.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub interval_ms: Option<u64>,
 }
 
-/// One scheduled job (persisted wire shape). Session identity fields are
-/// required (the TS guard rejects records without them).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCronJob {
@@ -70,7 +59,6 @@ pub struct AgentCronJob {
   pub source: JobSource,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub runtime_kind: Option<String>,
-  /// Delivery mode for heartbeat jobs when the session is busy.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub delivery_mode: Option<DeliveryMode>,
   pub active_session_id: String,
@@ -99,9 +87,6 @@ pub struct AgentCronJob {
   pub last_error: Option<String>,
   #[serde(rename = "runCount", default)]
   pub run_count: u64,
-  /// Failed runs in a row since the last good run or resume. At 8 (the
-  /// compiled core's cap, `bend/cron.bend` `CAP`) the job pauses until a
-  /// user resumes it.
   #[serde(default, skip_serializing_if = "is_zero")]
   pub failure_streak: u32,
 }
@@ -112,7 +97,6 @@ fn is_zero(count: &u32) -> bool {
   *count == 0
 }
 
-/// Session activity snapshot used by heartbeat deferral.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 // The mirrored TS API shape is deliberate (the booleans are the
 // product's own surface, not a refactor target).
@@ -126,15 +110,7 @@ pub struct HeartbeatSessionActivity {
   pub unfinished_action_count: usize,
 }
 
-/// Parse a schedule expression into a schedule plus its first run time.
-/// `now_millis` is the epoch time in milliseconds.
-///
 /// # Errors
-///
-/// Returns an error when the trimmed expression is empty, when an
-/// `in`/`every`/`each` delay cannot be parsed, when an `at <ISO date>` one-shot
-/// is invalid or not in the future, or when the expression is not a valid cron
-/// schedule with a next run time within one year.
 pub fn parse_agent_cron_schedule(
   input: &str,
   now_millis: u64,
@@ -143,7 +119,6 @@ pub fn parse_agent_cron_schedule(
   if text.is_empty() {
     anyhow::bail!("Cron schedule cannot be empty");
   }
-  // `in <n> <unit>`: one-shot. Unrecognized delays fall through to cron.
   let lower = text.to_lowercase();
   if let Some(delay) = lower
     .strip_prefix("in ")
@@ -158,7 +133,6 @@ pub fn parse_agent_cron_schedule(
       now_millis + delay,
     ));
   }
-  // `every|each <n> <unit>`: recurring interval.
   if let Some(interval_ms) = lower
     .strip_prefix("every ")
     .or_else(|| lower.strip_prefix("each "))
@@ -176,7 +150,6 @@ pub fn parse_agent_cron_schedule(
       now_millis + interval_ms,
     ));
   }
-  // `at <ISO date>`: one-shot.
   if lower.starts_with("at ") {
     let when = parse_iso_millis(text[3..].trim())
       .ok_or_else(|| anyhow::anyhow!("Invalid one-shot schedule. Use: at <ISO date>"))?;
@@ -219,12 +192,7 @@ fn delay_millis(rest: &str, kind: DelayKind) -> Option<u64> {
   Some(amount.saturating_mul(unit_multiplier(unit, allow_seconds)?))
 }
 
-/// Normalize an optional heartbeat delivery mode string.
-///
 /// # Errors
-///
-/// Returns an error when `value` is `Some` but is neither `"steer"` nor
-/// `"follow_up"`.
 pub fn normalize_heartbeat_delivery_mode(
   value: Option<&str>,
 ) -> anyhow::Result<Option<DeliveryMode>> {
@@ -253,13 +221,6 @@ pub fn is_heartbeat_cron_job(job: &AgentCronJob) -> bool {
   }
 }
 
-/// Whether a due heartbeat should wait instead of firing now: while the
-/// session compacts, retries, runs a user bash command, holds suspended
-/// work, or has unfinished actions outside a run. A streaming turn takes a
-/// heartbeat in either delivery mode: a steer joins the turn, a follow-up
-/// queues behind it and is delivered when the turn ends (a prompt sent
-/// while streaming queues as the steer or follow-up its delivery mode
-/// names).
 #[must_use]
 pub fn should_defer_heartbeat_cron_job(
   job: &AgentCronJob,
@@ -273,13 +234,7 @@ pub fn should_defer_heartbeat_cron_job(
       || (!activity.is_streaming && activity.unfinished_action_count > 0))
 }
 
-/// Next run time for a schedule after `after_millis`.
-///
 /// # Errors
-///
-/// Returns an error when an interval schedule has no interval or a zero
-/// interval, or when a cron expression is invalid or does not match within
-/// one year.
 pub fn next_run_at_for_schedule(
   schedule: &AgentCronSchedule,
   after_millis: u64,
@@ -296,8 +251,6 @@ pub fn next_run_at_for_schedule(
   }
 }
 
-/// One-line job summary (the TS format; timestamps in local rendering are
-/// approximated by UTC ISO strings).
 #[must_use]
 pub fn format_agent_cron_job(job: &AgentCronJob) -> String {
   let next = job.next_run_at.as_deref().unwrap_or("-");
@@ -344,7 +297,6 @@ struct CronFields {
 
 fn next_cron_run_after(expression: &str, after_millis: u64) -> anyhow::Result<u64> {
   let fields = parse_cron_expression(expression)?;
-  // Start at the next whole minute.
   let candidate = (after_millis / ONE_MINUTE_MS + 1) * ONE_MINUTE_MS;
   let deadline = candidate + 366 * 24 * 60 * ONE_MINUTE_MS;
   (candidate..=deadline)
@@ -382,8 +334,6 @@ fn parse_cron_field(field: &str, min: u32, max: u32) -> anyhow::Result<BTreeSet<
     let (start, end) = if range_text == "*" {
       (min, max)
     } else {
-      // A value without a dash is a range with both ends equal;
-      // `start > end` cannot fire there.
       let (start_text, end_text) = range_text
         .split_once('-')
         .unwrap_or((range_text, range_text));
@@ -412,7 +362,6 @@ fn parse_cron_number(value: &str, min: u32, max: u32) -> anyhow::Result<u32> {
   Ok(parsed)
 }
 
-/// UTC civil-time matching for the five-field cron expression.
 fn matches_cron_fields(timestamp_ms: u64, fields: &CronFields) -> bool {
   let (minute, hour, day, month, weekday) = civil_time(timestamp_ms);
   let day_matches =
@@ -424,15 +373,13 @@ fn matches_cron_fields(timestamp_ms: u64, fields: &CronFields) -> bool {
     && day_matches
 }
 
-/// (minute, hour, day-of-month, month, weekday) in UTC. Weekday: 0=Sunday.
 fn civil_time(timestamp_ms: u64) -> (u32, u32, u32, u32, u32) {
   let days = timestamp_ms / (24 * 60 * ONE_MINUTE_MS);
   let seconds_of_day = (timestamp_ms % (24 * 60 * ONE_MINUTE_MS)) / ONE_SECOND_MS;
   let minute = (seconds_of_day / 60) % 60;
   let hour = seconds_of_day / 3600;
-  // Civil date from days-since-epoch (Howard Hinnant's algorithm).
   let (_, month, day) = eukhe_types::calendar::civil_from_days(days as i64);
-  let weekday = ((days + 4) % 7) as u32; // 1970-01-01 was a Thursday.
+  let weekday = ((days + 4) % 7) as u32;
   (minute as u32, hour as u32, day, month, weekday)
 }
 
@@ -457,7 +404,6 @@ fn strip_matching_quotes(value: &str) -> &str {
   }
 }
 
-/// ISO-8601 parse to epoch millis (RFC 3339 subset).
 pub(crate) fn parse_iso_millis(text: &str) -> Option<u64> {
   let text = text.trim();
   let (date, time) = text.split_once('T')?;
@@ -494,8 +440,6 @@ pub(crate) fn parse_iso_millis(text: &str) -> Option<u64> {
   u64::try_from(millis).ok()
 }
 
-/// Whether a job is due at `now_millis`: what a claim pass of the compiled
-/// core (`eukhe_bend::rules::cron::take`) makes of it.
 #[must_use]
 pub fn is_due_job(job: &AgentCronJob, now_millis: u64) -> bool {
   eukhe_bend::rules::cron::take(&store::fact_of(job), false, now_millis, now_millis)
@@ -506,7 +450,7 @@ pub fn is_due_job(job: &AgentCronJob, now_millis: u64) -> bool {
 mod tests {
   use super::*;
 
-  const BASE: u64 = 1_700_000_000_000; // 2023-11-14T22:13:20Z
+  const BASE: u64 = 1_700_000_000_000;
 
   #[test]
   fn parse_one_shot_and_interval_schedules() {
@@ -520,42 +464,34 @@ mod tests {
     assert_eq!(schedule.kind, ScheduleKind::Interval);
     assert_eq!(schedule.interval_ms, Some(30_000));
     assert_eq!(next, BASE + 30_000);
-    // Too-short intervals are rejected.
     assert!(parse_agent_cron_schedule("every 5s", BASE)
       .unwrap_err()
       .to_string()
       .contains("at least 10 seconds"));
     assert!(parse_agent_cron_schedule("", BASE).is_err());
-    // `at` one-shot.
     let (_, next) = parse_agent_cron_schedule("at 2100-01-01T00:00:00Z", BASE).unwrap();
     assert_eq!(next, 4_102_444_800_000);
     assert!(parse_agent_cron_schedule("at 1999-01-01T00:00:00Z", BASE).is_err());
-    // Quoted schedules are unwrapped.
     let (schedule, _) = parse_agent_cron_schedule("'in 10m'", BASE).unwrap();
     assert_eq!(schedule.expression, "in 10m");
   }
 
   #[test]
   fn cron_expressions_evaluate() {
-    // @hourly fires at the next whole hour.
     let (schedule, next) = parse_agent_cron_schedule("@hourly", BASE).unwrap();
     assert_eq!(schedule.kind, ScheduleKind::Cron);
     assert_eq!(schedule.expression, "0 * * * *");
     let (minute, hour, _, _, _) = civil_time(next);
     assert_eq!((minute, hour), (0, 23));
-    // Five-field: daily at noon.
     let (_, next) = parse_agent_cron_schedule("0 12 * * *", BASE).unwrap();
     let (minute, hour, _, _, _) = civil_time(next);
     assert_eq!((minute, hour), (0, 12));
-    // Lists and steps.
     let (_, next) = parse_agent_cron_schedule("*/15 9-17 * * 1-5", BASE).unwrap();
     let (minute, _, _, _, weekday) = civil_time(next);
     assert_eq!(minute % 15, 0);
     assert!((1..=5).contains(&weekday));
-    // Day-of-week 7 matches Sunday.
     let fields = parse_cron_expression("0 0 * * 7").unwrap();
-    assert!(matches_cron_fields(4_102_617_600_000, &fields)); // a Sunday
-                                                              // Invalid expressions error clearly.
+    assert!(matches_cron_fields(4_102_617_600_000, &fields));
     assert!(parse_agent_cron_schedule("* * * *", BASE).is_err());
     assert!(parse_agent_cron_schedule("60 * * * *", BASE).is_err());
     assert!(parse_agent_cron_schedule("a * * * *", BASE).is_err());
@@ -576,7 +512,6 @@ mod tests {
   #[test]
   fn next_run_rollover() {
     let (_, next) = parse_agent_cron_schedule("@daily", BASE).unwrap();
-    // The schedule after the first run is one day later.
     let schedule = AgentCronSchedule {
       kind: ScheduleKind::Cron,
       expression: "0 0 * * *".to_string(),
@@ -586,7 +521,6 @@ mod tests {
       next_run_at_for_schedule(&schedule, next).unwrap(),
       Some(next + 24 * 60 * ONE_MINUTE_MS)
     );
-    // Intervals roll by their delta; once never reruns.
     let interval = AgentCronSchedule {
       kind: ScheduleKind::Interval,
       expression: "every 10m".to_string(),
@@ -637,13 +571,10 @@ mod tests {
       is_streaming: true,
       ..Default::default()
     };
-    // Non-heartbeat jobs never defer.
     assert!(!should_defer_heartbeat_cron_job(
       &job(JobSource::Cron, None),
       &streaming
     ));
-    // A streaming turn takes a heartbeat in either mode: a steer joins
-    // the turn, a follow-up queues behind it.
     assert!(!should_defer_heartbeat_cron_job(
       &job(JobSource::Heartbeat, Some(DeliveryMode::Steer)),
       &streaming
@@ -656,7 +587,6 @@ mod tests {
       &job(JobSource::RlmHeartbeat, Some(DeliveryMode::FollowUp)),
       &streaming
     ));
-    // Busy states defer regardless of mode.
     let compacting = HeartbeatSessionActivity {
       is_compacting: true,
       is_streaming: true,
@@ -674,7 +604,6 @@ mod tests {
       &job(JobSource::RlmHeartbeat, None),
       &unfinished
     ));
-    // Idle heartbeats fire.
     assert!(!should_defer_heartbeat_cron_job(
       &job(JobSource::Heartbeat, None),
       &idle

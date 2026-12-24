@@ -1,8 +1,3 @@
-# eukhe: lemmas of the entry proofs of area package_source: the reply
-# encoders are the spec spellers, a spelled request reads back (pse.*_rt),
-# and a decoded one is spelled (rix.*: a predicate per decoder answer,
-# carried stage by stage with the wire exactness lemmas dcw.nat, dcw.str)
-
 import Base
 import ../../../bend/package_source.bend as Ps
 import ../../../bend/ffi_package_source.bend as FPs
@@ -13,9 +8,6 @@ import ../../../laws/package_source/model.bend as PackageSource
 import ../../../laws/package_source/entry.bend as PackageSourceEntry
 import ../../base/wire_dec.bend as LE
 import ../../base/staging.bend as LStg
-
-# Encoders
-# --------
 
 def pse.ms(m: Maybe<&2, String>, rest: String) -> {FPs.put_ms(m, rest) == PackageSourceEntry.ps_w_ms(m, rest) : String}:
   match m:
@@ -108,9 +100,6 @@ def pse.spec(n: Ps.NpmSpec) -> {FPs.put_spec(n) == PackageSourceEntry.ps_w_spec(
       %Equal.sym(String, FPs.put_ms(v, ""), PackageSourceEntry.ps_w_ms(v, ""), pse.ms(v, "")) : {Wr.put_str(name, _) == PackageSourceEntry.ps_w_spec(Ps.NpmSpec{name, v}) : String}
       {==}
 
-# Round trips
-# -----------
-
 def pse.part_rt(p: Ps.Part, rest: String) -> {FPs.get_part(PackageSourceEntry.ps_w_part(p, rest)) == Wr.Got{p, rest} : Wr.Dec<Ps.Part>}:
   match p:
     case Ps.PHost{}:
@@ -177,9 +166,6 @@ def pse.req_rt(q: FPs.Req, +rest: String, h: {PackageSourceEntry.ps_fit_req(q) =
       %Equal.sym(Wr.Dec<Ps.Flaw>, FPs.get_flaw(PackageSourceEntry.ps_w_flaw(f, rest)), Wr.Got{f, rest}, pse.flaw_rt(f, rest)) : {FPs.get_error.flaw(x, _) == Wr.Got{FPs.QError{x, f}, rest} : Wr.Dec<FPs.Req>}
       {==}
 
-# Replies never open with 'E'
-# ---------------------------
-
 def pse.bool_ok(b: Bool) -> {LawsBase.wire_opens_err(Wr.put_bool(b, "")) == False{} : Bool}:
   match b:
     case True{}:
@@ -225,9 +211,6 @@ def pse.reply_ok(q: FPs.Req) -> {LawsBase.wire_opens_err(FPs.answer(q)) == False
     case FPs.QError{x, f}:
       LE.dcw.sfin_ok(Wr.put_str.go(Ps.error_text(x, f), SNil{}, 0n), "")
 
-# Decoded requests are spelled
-# ----------------------------
-
 def rix.PP(s: String, d: Wr.Dec<Ps.Part>) -> Type:
   match d:
     case Wr.Got{p, r}:
@@ -256,7 +239,6 @@ def rix.part_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rix.PP(s, FP
     case Wr.Bad{}:
       Unit{}
 
-# a part decoded is spelled
 def rix.part(+s: String) -> rix.PP(s, FPs.get_part(s)):
   rix.part_at(s, Wr.get_nat(s), LE.dcw.nat(s))
 
@@ -292,7 +274,6 @@ def rix.defect_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rix.DP(s, 
     case Wr.Bad{}:
       Unit{}
 
-# a defect decoded is spelled
 def rix.defect(+s: String) -> rix.DP(s, FPs.get_defect(s)):
   rix.defect_at(s, Wr.get_nat(s), LE.dcw.nat(s))
 
@@ -317,7 +298,6 @@ def rix.flaw_p(-s: String, d: Wr.Dec<Ps.Part>, pp: rix.PP(s, d)) -> rix.FP(s, FP
     case Wr.Bad{}:
       Unit{}
 
-# a flaw decoded is spelled
 def rix.flaw(+s: String) -> rix.FP(s, FPs.get_flaw(s)):
   rix.flaw_p(s, FPs.get_part(s), rix.part(s))
 
@@ -415,7 +395,6 @@ def rix.req_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rix.RP(s, FPs
 def rix.T(s: String) -> Type:
   Sigma<&1, &1, FPs.Req, q => {s == PackageSourceEntry.ps_w_req(q, "") : String} & {PackageSourceEntry.ps_fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def rix.top(-s: String, d: Wr.Dec<FPs.Req>, rp: rix.RP(s, d), ok: {LawsBase.wire_opens_err(FPs.ffi.got(d)) == False{} : Bool}) -> rix.T(s):
   match d:
     case Wr.Got{+q, rest}:

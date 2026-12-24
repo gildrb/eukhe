@@ -9,8 +9,6 @@ use eukhe_types::pi_ai::{
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::now_ms;
 
-/// Whether a user content block carries an explicit cache breakpoint. Only
-/// text blocks can carry one.
 #[must_use]
 pub fn has_cache_breakpoint(block: &UserContentBlock) -> bool {
   match block {
@@ -19,8 +17,6 @@ pub fn has_cache_breakpoint(block: &UserContentBlock) -> bool {
   }
 }
 
-/// Whether an assistant content block carries an explicit cache breakpoint.
-/// Only text blocks can carry one.
 #[must_use]
 pub fn has_assistant_cache_breakpoint(block: &AssistantContentBlock) -> bool {
   match block {
@@ -29,7 +25,6 @@ pub fn has_assistant_cache_breakpoint(block: &AssistantContentBlock) -> bool {
   }
 }
 
-/// Number of marked user and assistant text blocks in `messages`.
 #[must_use]
 pub fn count_cache_breakpoints(messages: &[Message]) -> usize {
   messages
@@ -52,9 +47,6 @@ pub fn count_cache_breakpoints(messages: &[Message]) -> usize {
     .sum()
 }
 
-/// The early error stream for a transcript that marks more text blocks
-/// than one request may carry; `None` when the count fits. Providers with a
-/// capped mark budget call it before they build the request.
 #[must_use]
 pub fn excess_breakpoints_error(
   model: &Model,
@@ -90,11 +82,6 @@ pub fn excess_breakpoints_error(
   })
 }
 
-/// The marks the converted messages carry: every content block with
-/// `mark_key` (an Anthropic `cache_control` key, a Bedrock `cachePoint`
-/// block). These are the marked blocks and the end mark, so a marked block
-/// that ends the request counts once. The optional marks take the slots
-/// `eukhe_bend::rules::cache_marks::grant` leaves after them.
 #[must_use]
 pub fn placed_marks(messages: &[JsonValue], mark_key: &str) -> usize {
   messages

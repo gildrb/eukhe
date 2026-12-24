@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW grep_run_pieces
-#
-# PROOF: by induction on es. An entry leaves rem less what it kept
-# (kp.left) and meets as many matching files as its own class counts
-# (grep_seen_counts); the matches taken off and the files added for the
-# rest of es then sum with the entry's (ds.sub_sub, ds.add_swap,
-# ds.add_assoc).
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
@@ -13,7 +5,6 @@ import ./base.bend as LA
 import ./grep_keeps_pieces.bend as PKeeps
 import ./grep_seen_counts.bend as PSeen
 
-# the matching files of o <> r: o's, then r's
 def rp.cons(o: Sr.Out, -r: List<&2, Sr.Out>) -> {DocSearch.ds_matched(o <> r) == Nat.add(DocSearch.ds_matched([o]), DocSearch.ds_matched(r)) : Nat}:
   match o:
     case Sr.Out{i, c, cut, pa}:

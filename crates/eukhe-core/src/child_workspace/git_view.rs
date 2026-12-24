@@ -5,29 +5,20 @@ use anyhow::Context as _;
 
 use crate::workspace_snapshot::git::git_command;
 
-/// The base commit's object, after its `tree` line.
 const BASE_COMMIT: &str = "author eukhe <eukhe@localhost> 0 +0000\n\
                            committer eukhe <eukhe@localhost> 0 +0000\n\
                            \n\
                            The workspace at the child's start\n";
 
-/// No automatic garbage collection or maintenance: a background run
-/// would outlive the build of the repository and its rename.
 const NO_UPKEEP: [&str; 4] = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
 
-/// What asking for the view found or did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitView {
-  /// The copy is a repository already.
   Present,
-  /// The copy became a repository with the base commit.
   Made,
-  /// No `git` program to run: the copy stays without a view.
   NoGit,
 }
 
-/// Only a missing git executable is optional. Filesystem failures while
-/// building the view (including a missing staging directory) propagate.
 enum BuildError {
   NoGit,
   Failed(anyhow::Error),
@@ -39,14 +30,7 @@ impl<E: Into<anyhow::Error>> From<E> for BuildError {
   }
 }
 
-/// Make `tree` (the child's copy) a repository whose index and commit
-/// are `base`, built beside them under `root` and renamed into `tree` in
-/// one step; a repository already in `tree` stays.
-///
 /// # Errors
-///
-/// A git step cannot start (other than a missing `git`) or fails, or the
-/// repository cannot be renamed into place.
 #[tracing::instrument(level = "debug")]
 pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Result<GitView> {
   let tree = tokio::fs::canonicalize(tree).await?;
@@ -60,7 +44,6 @@ pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Resul
       Ok(()) => configure_excludes(&target, &tree)
         .await
         .map(|()| GitView::Made),
-      // Another git step of the child made it first.
       Err(_) if tokio::fs::symlink_metadata(&target).await.is_ok() => Ok(GitView::Present),
       Err(error) => Err(error.into()),
     },
@@ -73,9 +56,6 @@ pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Resul
   view
 }
 
-/// Keep the child's `.jj` workspace metadata out of its git view even
-/// when a script rewrites `.git/info/exclude`: the view reads its own
-/// excludes file inside the git directory.
 async fn configure_excludes(target: &Path, tree: &Path) -> anyhow::Result<()> {
   let exclude = target.join("eukhe-exclude");
   let exclude_arg = exclude
@@ -97,8 +77,6 @@ async fn configure_excludes(target: &Path, tree: &Path) -> anyhow::Result<()> {
   }
 }
 
-/// Build the repository in `staging`: an empty one, the base added to
-/// its index, the base commit as `HEAD`. Return its git directory.
 async fn build(staging: &Path, base: &Path) -> Result<PathBuf, BuildError> {
   let git_dir = staging.join(".git");
   let commit = staging.join("base-commit");
@@ -113,8 +91,6 @@ async fn build(staging: &Path, base: &Path) -> Result<PathBuf, BuildError> {
     format!("--work-tree={}", base_arg?),
   );
   git(&["init", "--quiet", "--template=", staging_arg?], base).await?;
-  // The seed is a jj workspace: its `.jj` is metadata, never part of the
-  // child's base.
   let info = git_dir.join("info");
   tokio::fs::create_dir_all(&info).await?;
   tokio::fs::write(info.join("exclude"), ".jj/\n").await?;
@@ -135,7 +111,6 @@ async fn build(staging: &Path, base: &Path) -> Result<PathBuf, BuildError> {
   Ok(git_dir)
 }
 
-/// Run `git args` in `cwd`, without automatic upkeep.
 async fn git(args: &[&str], cwd: &Path) -> Result<String, BuildError> {
   let args: Vec<&str> = NO_UPKEEP.iter().chain(args).copied().collect();
   let output = git_command(&args, cwd).stdin(Stdio::null()).output().await;

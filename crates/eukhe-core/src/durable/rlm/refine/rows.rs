@@ -5,14 +5,8 @@ use crate::durable::messages::{REFINEMENT_NOTICE_CUSTOM_TYPE, REFINEMENT_OUTCOME
 use crate::refinement::executor::AutoRefineReview;
 use crate::refinement::{format_refinement_notice_body, HarnessScope, RefinementResult};
 
-/// The compact trigger's review-request reason (TS `AutoRefineReason`
-/// `"compact"`): the label the review prompt's trigger line and the
-/// auto-refine instructions carry.
 pub const AUTO_REFINE_COMPACT_REASON: &str = "compact";
 
-/// The resolved auto-refine gates (TS `settingsManager.getAutoRefineSettings`):
-/// the settings file's `autoRefine` block with the product defaults and
-/// clamps applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoRefineGates {
   pub enabled: bool,
@@ -33,10 +27,6 @@ impl Default for AutoRefineGates {
 }
 
 impl AutoRefineGates {
-  /// Resolve the gates from the raw settings block (TS
-  /// `getAutoRefineSettings`: `enabled`/`compact` default on, the turn
-  /// interval clamps to at least 1 and defaults to 25, the cooldown
-  /// clamps to at least 0 and defaults to 20 minutes).
   #[must_use]
   pub fn from_settings(raw: Option<&crate::settings::AutoRefineSettings>) -> Self {
     let Some(raw) = raw else {
@@ -52,8 +42,6 @@ impl AutoRefineGates {
   }
 }
 
-/// The instructions an approved auto-refine review carries into the
-/// refinement run (TS `autoRefineInstructions`).
 #[must_use]
 pub fn auto_refine_instructions(reason: &str, review: &AutoRefineReview) -> String {
   let detail = review
@@ -72,7 +60,6 @@ Reviewer instructions: {instructions}"
     )
 }
 
-/// Who triggered a refinement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefinementSource {
   Auto,
@@ -106,7 +93,6 @@ fn details(result: &RefinementResult, source: Option<RefinementSource>) -> Value
   details
 }
 
-/// TUI-rendered outcome message (`refinement_outcome`).
 #[must_use]
 pub(super) fn create_refinement_outcome_message(result: &RefinementResult) -> CustomNotice {
   let details = details(result, None);
@@ -118,7 +104,6 @@ pub(super) fn create_refinement_outcome_message(result: &RefinementResult) -> Cu
   )
 }
 
-/// Model-facing notice (`refinement_notice`, display=false).
 #[must_use]
 pub(super) fn create_refinement_notice_message(
   result: &RefinementResult,
@@ -165,7 +150,6 @@ mod tests {
 
   #[test]
   fn auto_refine_gates_resolve_the_ts_defaults_and_clamps() {
-    // Absent block: the product defaults.
     assert_eq!(
       AutoRefineGates::from_settings(None),
       AutoRefineGates {
@@ -175,8 +159,6 @@ mod tests {
         cooldown_ms: 20 * 60 * 1000,
       }
     );
-    // Partial block: the declared values win; the interval clamps to
-    // at least 1 (TS `Math.max(1, ...)`).
     let raw = crate::settings::AutoRefineSettings {
       enabled: Some(false),
       turn_interval: Some(0),

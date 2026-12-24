@@ -95,14 +95,12 @@ async fn uses_bearer_auth_copilot_headers_and_valid_anthropic_messages_payload()
 
   let request = requests(&captured).into_iter().next().expect("request");
 
-  // Auth: apiKey null, authToken for Bearer
   assert_eq!(request.header("x-api-key"), None);
   assert_eq!(
     request.header("authorization").as_deref(),
     Some("Bearer tid_copilot_session_test_token")
   );
 
-  // Copilot static headers from model.headers
   assert!(request
     .header("user-agent")
     .unwrap_or_default()
@@ -112,14 +110,12 @@ async fn uses_bearer_auth_copilot_headers_and_valid_anthropic_messages_payload()
     Some("vscode-chat")
   );
 
-  // Dynamic headers
   assert_eq!(request.header("x-initiator").as_deref(), Some("user"));
   assert_eq!(
     request.header("openai-intent").as_deref(),
     Some("conversation-edits")
   );
 
-  // Payload is valid Anthropic Messages format
   let params = &request.body;
   assert!(!betas(request.header("anthropic-beta"))
     .contains(&"fine-grained-tool-streaming-2025-05-14".to_owned()));

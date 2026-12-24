@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW reject_many_not_whole
-#
-# PROOF: more than 40 unseen anchors: the guard reads no width and answers
-# not whole.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

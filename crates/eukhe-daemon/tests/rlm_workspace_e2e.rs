@@ -31,19 +31,14 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Wait until the supervisor accepts connections.
 fn connect(socket: &Path) -> Client {
   let (client, hello) = Client::connect(socket);
   assert_eq!(hello["type"], "daemon_hello", "{hello}");
   client
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<120, 240, 30>;
 
-/// One test's sandbox: agent dir, socket, receipts, scripts, and the
-/// parent's workspace (apart from them, so the child's copy holds only
-/// the workspace files).
 struct Lane {
   dir: tempfile::TempDir,
 }
@@ -84,12 +79,10 @@ impl Lane {
     self.path().join("receipts")
   }
 
-  /// The parent's workspace.
   fn work(&self) -> PathBuf {
     self.path().join("work")
   }
 
-  /// A faux script: the model's responses, one per model call.
   fn script(&self, name: &str, responses: &Value) -> PathBuf {
     let path = self.path().join(format!("{name}.json"));
     std::fs::write(
@@ -100,8 +93,6 @@ impl Lane {
     path
   }
 
-  /// A kernel cell running `body` with `record(value)` writing the
-  /// receipt `name`; a failure writes `<name>.error` and re-raises.
   fn cell(&self, name: &str, body: &str) -> String {
     let receipt = self.receipts().join(format!("{name}.json"));
     let error = self.receipts().join(format!("{name}.error"));
@@ -117,8 +108,6 @@ impl Lane {
         )
   }
 
-  /// The recorded receipt `name`, waiting for the cell that writes it;
-  /// a failed cell's traceback fails the test at once.
   fn receipt(&self, name: &str) -> Value {
     let receipt = self.receipts().join(format!("{name}.json"));
     let error = self.receipts().join(format!("{name}.error"));
@@ -145,8 +134,6 @@ fn tool_call(code: &str) -> Value {
     ] })
 }
 
-/// A split child edits its copy while the parent edits the original;
-/// the child's end takes its changes back and reports the conflict.
 #[test]
 // One scenario, read top to bottom.
 #[allow(clippy::too_many_lines)]
@@ -155,8 +142,6 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
   for (name, body) in [("a.txt", "a0"), ("b.txt", "b0"), ("c.txt", "c0")] {
     std::fs::write(lane.work().join(name), body).expect("parent workspace file");
   }
-  // The child edits only after the parent's edits (the parent's
-  // workspace changed since the spawn, the copy's base).
   let marker = lane.path().join("parent-edited");
   let child_script = lane.script(
         "child",
@@ -211,8 +196,6 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
 
   let receipt = lane.receipt("parent");
   let child_id = receipt["id"].as_str().expect("child id").to_owned();
-  // `<work root>/workspaces/<parent session id>/<child id>`; nothing in
-  // the agent dir.
   assert!(!lane.agent_dir().join("workspaces").exists());
   let work_root =
     eukhe_types::platform::dirs::work_root_of(&lane.agent_dir()).expect("a work root");
@@ -239,7 +222,6 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
         "files": { "a.txt": "a-child", "b.txt": "b-parent", "c.txt": "c-parent" },
     }),
   );
-  // `os.getcwd()` reports the resolved root (macOS temp dirs: `/var` -> `/private/var`).
   let tree = root.canonicalize().expect("canonical root").join("tree");
   assert_eq!(
     lane.receipt("child"),
@@ -262,10 +244,6 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
   assert_eq!(kept, [("c.txt".to_owned(), "c-child".to_owned())]);
 }
 
-/// An answered child whose kernel still writes (a thread of its kernel;
-/// a client attached to the child keeps its settled kernel from the
-/// release) is stopped before its hand-back: the parent's workspace takes
-/// its last write and changes no more after the hand-back.
 #[test]
 fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
   let lane = Lane::new();
@@ -320,7 +298,6 @@ fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
     &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn ticker" }),
   );
 
-  // A client attaches to the child while it runs.
   let deadline = Instant::now() + Duration::from_mins(1);
   let child = loop {
     assert!(Instant::now() < deadline, "the child never listed");
@@ -363,16 +340,10 @@ fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
   );
 }
 
-/// A parent working in a directory that holds the agent dir and the work
-/// root (a user running Eukhe from the home directory) splits two isolated
-/// children at once: both copies are made while the other is staged in
-/// the work root, and neither holds Eukhe's state.
 #[test]
 fn a_split_from_a_directory_holding_eukhes_state_copies_none_of_it() {
   let lane = Lane::new();
   std::fs::write(lane.work().join("a.txt"), "a0").expect("parent workspace file");
-  // Each child lists its copy into a receipt named by its id (its
-  // workspace root's name; its copy is `<root>/tree`).
   let child_script = lane.script(
         "child",
         &json!([
@@ -401,8 +372,6 @@ fn a_split_from_a_directory_holding_eukhes_state_copies_none_of_it() {
         "type": "create",
         "name": "parent",
         "config": {
-            // The lane holds the agent dir (`agent`) and its work root
-            // (`agent-work`), where the children's copies are staged.
             "cwd": lane.path().to_string_lossy(),
             "sessionDir": lane.sessions_dir().to_string_lossy(),
             "script": parent_script.to_string_lossy(),

@@ -3,7 +3,6 @@ use std::fmt;
 
 use super::diagnostics::{format_thrown_value, Thrown};
 
-/// What kind of operation failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelsErrorCode {
   ModelSource,
@@ -15,7 +14,6 @@ pub enum ModelsErrorCode {
 }
 
 impl ModelsErrorCode {
-  /// The TS code string.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
@@ -35,18 +33,14 @@ impl fmt::Display for ModelsErrorCode {
   }
 }
 
-/// TS `class ModelsError extends Error` (`name: "ModelsError"`).
 #[derive(Debug, Clone)]
 pub struct ModelsError {
   pub code: ModelsErrorCode,
-  /// The message, already carrying the cause's detail (callers surface the
-  /// message only).
   pub message: String,
   pub cause: Option<Thrown>,
 }
 
 impl ModelsError {
-  /// An error without a cause.
   #[must_use]
   pub fn new(code: ModelsErrorCode, message: impl Into<String>) -> Self {
     Self {
@@ -56,8 +50,6 @@ impl ModelsError {
     }
   }
 
-  /// An error caused by `cause`; the cause's text is appended to the message
-  /// unless the message already contains it.
   #[must_use]
   pub fn with_cause(code: ModelsErrorCode, message: impl Into<String>, cause: Thrown) -> Self {
     let message = with_cause_detail(message.into(), &cause);
@@ -84,7 +76,6 @@ impl Error for ModelsError {
   }
 }
 
-/// Callers surface `error.message` only, so keep the underlying reason in it.
 fn with_cause_detail(message: String, cause: &Thrown) -> String {
   let formatted = format_thrown_value(cause);
   let detail = super::js::js_trim(&formatted);

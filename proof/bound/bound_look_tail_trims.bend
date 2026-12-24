@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_look_tail_trims: the cut is the text's bytes less the margin, at most the text's bytes; what is stored is at most the margin, which is at most the margin cut
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

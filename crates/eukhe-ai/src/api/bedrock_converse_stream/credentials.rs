@@ -28,44 +28,30 @@ pub(crate) use js_compat::js_date_parse;
 use js_compat::node_path_join;
 use shared_ini::{get_profile_name, load_config, PreferredFile};
 
-/// Module-scope state the SDK keeps for the life of the process.
 #[derive(Debug, Default)]
 pub(crate) struct SdkProcessState {
-  /// `filePromises` of `@smithy/core/config`: shared config/credentials file
-  /// text by path, read once per process (`None`: the read failed).
   shared_files: Mutex<HashMap<String, Option<String>>>,
-  /// `negativeCacheUntil` of the IMDS region lookup, in epoch milliseconds.
   imds_region_negative_cache_until: Mutex<f64>,
-  /// `lastRefreshAttemptTimes` of the SSO token provider, by session name.
   sso_last_refresh_attempts: Mutex<HashMap<String, f64>>,
 }
 
 static PROCESS_STATE: LazyLock<SdkProcessState> = LazyLock::new(SdkProcessState::default);
 
-/// The process environment, home directory, and process-wide state the
-/// providers read. The public entry points use the real process; tests inject
-/// their own.
 pub(crate) struct CredentialEnv<'a> {
-  /// `process.env[name]`, empty values included.
   pub(crate) var: &'a (dyn Fn(&str) -> Option<String> + Sync),
-  /// `os.homedir()`: the last fallback of `getHomeDir`.
   pub(crate) os_home_dir: Option<String>,
   pub(crate) state: &'a SdkProcessState,
 }
 
 impl CredentialEnv<'_> {
-  /// `process.env[name]`.
   pub(crate) fn var(&self, name: &str) -> Option<String> {
     (self.var)(name)
   }
 
-  /// `process.env[name]` when truthy (set and non-empty).
   pub(crate) fn truthy_var(&self, name: &str) -> Option<String> {
     self.var(name).filter(|value| !value.is_empty())
   }
 
-  /// `getHomeDir()` of `@smithy/core/config`: `HOME`, `USERPROFILE`,
-  /// `HOMEDRIVE` + `HOMEPATH`, then `os.homedir()`.
   pub(crate) fn home_dir(&self) -> String {
     self
       .truthy_var("HOME")
@@ -80,7 +66,6 @@ impl CredentialEnv<'_> {
       .unwrap_or_default()
   }
 
-  /// `join(getHomeDir(), ...parts)`.
   pub(crate) fn home_path(&self, parts: &[&str]) -> String {
     let home = self.home_dir();
     let mut all = vec![home.as_str()];
@@ -89,20 +74,13 @@ impl CredentialEnv<'_> {
   }
 }
 
-/// The Bedrock client config the SDK passes to `defaultProvider` as
-/// `callerClientConfig` / `parentClientConfig`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CallerClientConfig<'a> {
-  /// `config.profile`.
   pub(crate) profile: Option<&'a str>,
-  /// The resolved client region (`await config.region()`).
   pub(crate) region: &'a str,
-  /// `config.requestHandler`.
   pub(crate) request_handler: &'a BedrockRequestHandler,
 }
 
-/// A provider rejection: the thrown error and its `tryNextLink` flag (errors
-/// that are not `ProviderError`s never let a chain continue).
 #[derive(Debug, Clone)]
 pub(crate) struct ProviderFailure {
   pub(crate) error: Thrown,
@@ -119,27 +97,22 @@ impl ProviderFailure {
     }
   }
 
-  /// `new CredentialsProviderError(message)` (`tryNextLink` defaults to true).
   pub(crate) fn credentials(message: impl Into<String>) -> Self {
     Self::named("CredentialsProviderError", message, true)
   }
 
-  /// `new CredentialsProviderError(message, { tryNextLink: false })`.
   pub(crate) fn credentials_final(message: impl Into<String>) -> Self {
     Self::named("CredentialsProviderError", message, false)
   }
 
-  /// `new ProviderError(message)`.
   pub(crate) fn provider(message: impl Into<String>) -> Self {
     Self::named("ProviderError", message, true)
   }
 
-  /// `new TokenProviderError(message, tryNextLink)`.
   pub(crate) fn token(message: impl Into<String>, try_next_link: bool) -> Self {
     Self::named("TokenProviderError", message, try_next_link)
   }
 
-  /// Any other thrown error (no `tryNextLink`).
   pub(crate) fn thrown(error: Thrown) -> Self {
     Self {
       error,
@@ -147,60 +120,40 @@ impl ProviderFailure {
     }
   }
 
-  /// A thrown `ErrorObject`.
   pub(crate) fn error(error: ErrorObject) -> Self {
     Self::thrown(error.thrown())
   }
 
-  /// `error.message`.
   pub(crate) fn message(&self) -> String {
     self.error.to_string()
   }
 }
 
-/// One `defaultProvider()` call: the environment, the caller's client config,
-/// the abort signal, and the chain's shared `init` state.
 pub(crate) struct Resolution<'a> {
   pub(crate) env: &'a CredentialEnv<'a>,
   pub(crate) caller: CallerClientConfig<'a>,
   pub(crate) signal: Option<&'a AbortSignal>,
-  /// The region of `init.roleAssumer`, fixed by the first assume-role
-  /// profile the chain resolves (`region ?? parentClientConfig.region`).
   pub(crate) role_assumer_region: OnceLock<String>,
 }
 
 impl Resolution<'_> {
-  /// Run `future` unless the signal aborts first (then its reason).
   pub(crate) async fn abortable<F: Future>(&self, future: F) -> ProviderResult<F::Output> {
     with_abort_priority(future, self.signal)
       .await
       .map_err(ProviderFailure::thrown)
   }
 
-  /// `setTimeout` delay, abortable.
   pub(crate) async fn sleep(&self, millis: f64) -> ProviderResult<()> {
     let duration = Duration::from_secs_f64(millis.max(0.0) / 1000.0);
     self.abortable(tokio::time::sleep(duration)).await
   }
 
-  /// `getProfileName({ profile: init.profile })`.
   pub(crate) fn profile_name(&self) -> String {
     get_profile_name(self.env, self.caller.profile)
   }
 }
 
-/// SDK `defaultProvider({ profile })()`.
-///
-/// `client_region` is the Bedrock client's resolved region and
-/// `request_handler` its request handler: the SDK passes the whole client
-/// config to the chain (the STS role assumers default to that region and
-/// reuse a non-HTTP/2 handler).
-///
 /// # Errors
-///
-/// The chain's terminal error (`CredentialsProviderError: Could not load
-/// credentials from any providers`, or the first error that stops the chain),
-/// or the signal's reason when it aborts.
 pub(crate) async fn resolve_default_credentials(
   profile: Option<&str>,
   client_region: &str,
@@ -217,14 +170,7 @@ pub(crate) async fn resolve_default_credentials(
   default_provider(&env, caller, signal).await
 }
 
-/// SDK default region provider for a client whose `region` is unset
-/// (`loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS,
-/// profile })`): `AWS_REGION`, the profile's `region` (credentials file
-/// first), the EC2 instance metadata region, else `Region is missing`.
-///
 /// # Errors
-///
-/// `Error: Region is missing`, or the signal's reason when it aborts.
 pub(crate) async fn resolve_default_region(
   profile: Option<&str>,
   signal: Option<&AbortSignal>,
@@ -242,7 +188,6 @@ fn process_env(var: &(dyn Fn(&str) -> Option<String> + Sync)) -> CredentialEnv<'
   }
 }
 
-/// The region loader over an injected environment.
 pub(crate) async fn default_region(
   env: &CredentialEnv<'_>,
   profile: Option<&str>,
@@ -264,7 +209,6 @@ pub(crate) async fn default_region(
   region.ok_or_else(|| ErrorObject::new("Region is missing").thrown())
 }
 
-/// The links of `defaultProvider`, in order.
 #[derive(Debug, Clone, Copy)]
 enum ChainLink {
   Env,
@@ -286,7 +230,6 @@ const DEFAULT_CHAIN: [ChainLink; 7] = [
   ChainLink::Final,
 ];
 
-/// `defaultProvider(init)()` over an injected environment.
 pub(crate) async fn default_provider(
   env: &CredentialEnv<'_>,
   caller: CallerClientConfig<'_>,
@@ -306,7 +249,6 @@ pub(crate) async fn default_provider(
       Err(failure) => return Err(failure.error),
     }
   }
-  // The final link never lets the chain continue.
   Err(last_error.unwrap_or_else(|| ErrorObject::new("No providers in chain").thrown()))
 }
 
@@ -341,7 +283,6 @@ async fn run_link(resolution: &Resolution<'_>, link: ChainLink) -> ProviderResul
   }
 }
 
-/// `fromEnv()` of `@aws-sdk/credential-provider-env`.
 pub(crate) fn from_env(env: &CredentialEnv<'_>) -> ProviderResult<AwsCredentials> {
   match (
     env.truthy_var(AWS_ACCESS_KEY_ID_ENV),
@@ -358,7 +299,6 @@ pub(crate) fn from_env(env: &CredentialEnv<'_>) -> ProviderResult<AwsCredentials
   }
 }
 
-/// `remoteProvider(init)()` of `@aws-sdk/credential-provider-node`.
 async fn remote_provider(resolution: &Resolution<'_>) -> ProviderResult<AwsCredentials> {
   let env = resolution.env;
   if env

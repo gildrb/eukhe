@@ -12,8 +12,6 @@ use crate::types::{
   SubmissionRecord, TaskId, TaskQuery,
 };
 
-/// Delegates every call to `inner` and adds 1 to `completed` when the call
-/// returns, success or error.
 pub(super) struct Progress {
   inner: Arc<dyn Storage>,
   completed: Arc<AtomicU64>,

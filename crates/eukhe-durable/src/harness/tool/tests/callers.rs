@@ -21,7 +21,6 @@ use crate::storage::MemoryStorage;
 
 type Received = Arc<Mutex<HashMap<String, NestedToolExecutionResult>>>;
 
-/// TS `tool(name, extra)`: answers `<name> ran`; `extra` sets the optional fields.
 fn tool(name: &str, extra: impl FnOnce(&mut ToolRegistration)) -> Arc<ToolRegistration> {
   let text = format!("{name} ran");
   let mut registration =
@@ -42,8 +41,6 @@ fn plain(name: &str) -> Arc<ToolRegistration> {
   tool(name, |_| {})
 }
 
-/// TS `prober(names)`: a tool that calls each of `names` as a nested call and
-/// records what it got back.
 fn prober(names: &[&str]) -> (Arc<ToolRegistration>, Received) {
   let received: Received = Arc::new(Mutex::new(HashMap::new()));
   let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
@@ -240,7 +237,6 @@ async fn never_offers_a_tool_that_is_not_enabled_nor_lets_tools_call_it() {
     .faux
     .set_responses(vec![call("probe").into(), done().into()]);
   let chat = open(&setup).await;
-  // model_tools cannot bring back what tools disabled.
   chat
     .root
     .configure(

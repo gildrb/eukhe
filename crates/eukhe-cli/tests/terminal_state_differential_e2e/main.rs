@@ -35,43 +35,20 @@ use eukhe_tui::config_selector::{
 };
 use eukhe_tui::interactive::{run_interactive, UiMode};
 
-/// The kitty flags push (`1|2|4`, the TS `ProcessTerminal` set): the arm
-/// proof every mounted surface must show.
 const KITTY_FLAGS_PUSH: &[u8] = b"\x1b[>7u";
-/// The probe's capability query (`supports_keyboard_enhancement` sends
-/// the flags query followed by the primary-device-attributes query).
 const KITTY_QUERY: &[u8] = b"\x1b[?u";
-/// The harness's answer: flags `1|2|4` supported, then the primary
-/// device attributes (what a kitty terminal replies with).
 const KITTY_ANSWER: &[u8] = b"\x1b[?7u\x1b[?62;c";
-/// The exit restore tail (sync-output off, SGR reset): every route that
-/// ends the process writes it.
 const EXIT_TAIL: &[u8] = b"\x1b[?2026l\x1b[0m";
-/// Bracketed paste off / on: the suspend's release and the resume's
-/// re-arm.
 const PASTE_OFF: &[u8] = b"\x1b[?2004l";
 const PASTE_ON: &[u8] = b"\x1b[?2004h";
 
-/// The child-mode env: which surface this re-executed binary runs.
 const CHILD_MODE_ENV: &str = "EUKHE_DIFF_CHILD_MODE";
-/// The mock-supervisor socket for the chat/view surfaces.
 const CHILD_SOCKET_ENV: &str = "EUKHE_DIFF_CHILD_SOCKET";
-/// The replay fixture path (the replay child mode).
 const CHILD_FIXTURE_ENV: &str = "EUKHE_DIFF_CHILD_FIXTURE";
-/// Replay child flags: `panic` (panic after the first paint).
 const CHILD_REPLAY_FLAGS_ENV: &str = "EUKHE_DIFF_CHILD_REPLAY_FLAGS";
-/// Selector child flags: comma-separated `fail-toggle` and `remap-exit`.
 const CHILD_SELECTOR_FLAGS_ENV: &str = "EUKHE_DIFF_CHILD_SELECTOR_FLAGS";
-/// TERM the children run with: a terminal that answers the kitty query
-/// but takes no capability shortcut.
 const CHILD_TERM: &str = "xterm-256color";
 
-/// The chat child: the real interactive surface against the harness's
-/// mock supervisor, then — when the exit came through agents-back — the
-/// agents view anchored on the session just left (the CLI composition's
-/// `return_to_agents_view` arm). A roster-link failure on that second
-/// surface returns quietly: the route's essence is the restore the
-/// error path owes, not the child's exit code.
 #[test]
 fn diff_chat_child_mode() {
   let Some(socket) = std::env::var(CHILD_SOCKET_ENV).ok() else {
@@ -103,9 +80,6 @@ fn diff_chat_child_mode() {
   quiet_child_epilogue();
 }
 
-/// The agents-view child: a fresh view run (the `eukhe` roster
-/// surface). A roster-link failure returns quietly (the error-route
-/// restore still ran); a normal run closes the carried link.
 #[test]
 fn diff_view_child_mode() {
   let Some(socket) = std::env::var(CHILD_SOCKET_ENV).ok() else {
@@ -130,10 +104,6 @@ fn diff_view_child_mode() {
   quiet_child_epilogue();
 }
 
-/// The picker child: the config-selector surface over a fixed row set
-/// (the CLI `config` command's picker without the package resolution).
-/// The route's flags arm the two variants: a failing `on_toggle` (the
-/// error route) and a remapped `app.clear` binding (the exit route).
 #[test]
 fn diff_selector_child_mode() {
   if std::env::var(CHILD_MODE_ENV).ok().as_deref() != Some("selector") {
@@ -178,10 +148,6 @@ fn diff_selector_child_mode() {
   quiet_child_epilogue();
 }
 
-/// The replay child: the replay surface (`eukhe-tui-replay`'s live mode)
-/// over a fixture the harness wrote. The `panic` flag runs the
-/// exit-restore verifier's panic driver (a real unwind on a live
-/// surface).
 #[test]
 fn diff_replay_child_mode() {
   let Some(fixture) = std::env::var(CHILD_FIXTURE_ENV).ok() else {
@@ -201,8 +167,6 @@ fn diff_replay_child_mode() {
   quiet_child_epilogue();
 }
 
-/// The fixture session the replay child runs: a small transcript with a
-/// URL row (the OSC 8 hyperlink pairs).
 fn write_replay_fixture() -> String {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let path = dir.path().join("fixture.jsonl");
@@ -217,9 +181,6 @@ fn write_replay_fixture() -> String {
   path.display().to_string()
 }
 
-/// Route: the parity exit through the `/exit` slash command. The normal
-/// quit: the drain, the mode releases, the live-area release, and the
-/// shared release tail.
 #[test]
 fn parity_exit_through_slash_command_restores_every_mode() {
   let _lock = harness_lock();
@@ -240,9 +201,6 @@ fn parity_exit_through_slash_command_restores_every_mode() {
   harness.assert_terminal_state_restored("the parity exit (/exit)");
 }
 
-/// Route: the parity exit through the Ctrl+C pair (the operator's
-/// gesture): the first press arms the exit hint, the second exits, and
-/// the same teardown tail runs.
 #[test]
 fn parity_exit_through_the_ctrl_c_pair_restores_every_mode() {
   let _lock = harness_lock();
@@ -265,10 +223,6 @@ fn parity_exit_through_the_ctrl_c_pair_restores_every_mode() {
   harness.assert_terminal_state_restored("the parity exit (the ctrl+c pair)");
 }
 
-/// Route: the detach handoff to the agents view — the pane hands to a
-/// second surface of the same process (raw mode stays by design), and the VIEW's exit then releases everything. The
-/// differential runs over the whole chain: the process exits with the
-/// terminal it launched with.
 #[test]
 fn the_detach_handoff_then_the_view_exit_restores_every_mode() {
   let _lock = harness_lock();
@@ -276,7 +230,6 @@ fn the_detach_handoff_then_the_view_exit_restores_every_mode() {
   harness.answer_kitty_query();
   harness.wait_from_start(b"row 0", "the attach snapshot rendered");
 
-  // The handoff: the LEFT press (the kitty lane's same gesture).
   let mark = harness.mark();
   harness.write(b"\x1b[D");
   harness.wait_from(
@@ -284,7 +237,6 @@ fn the_detach_handoff_then_the_view_exit_restores_every_mode() {
     b"Search sessions",
     "the agents view mounts behind the handoff",
   );
-  // The view's exit: Esc with an empty query.
   harness.write(b"\x1b[27u");
   harness.wait_from(mark, EXIT_TAIL, "the view's exit released the terminal");
   let exit = harness.wait_child_exit(Duration::from_secs(20));
@@ -297,11 +249,6 @@ fn the_detach_handoff_then_the_view_exit_restores_every_mode() {
   harness.assert_terminal_state_restored("the detach handoff (chat -> view -> exit)");
 }
 
-/// Route: the force-quit watchdog from a wedged loop. The mock stalls
-/// the `/list` request (answered by silence); the loop wedges in its
-/// 10s bound; the Ctrl+C pair arms the 1.5s watchdog; the watchdog
-/// fires the one best-effort restore and `exit(0)`s the process — the
-/// terminal must come back whole from the watchdog's own byte order.
 #[test]
 fn the_force_quit_watchdog_restores_every_mode() {
   let _lock = harness_lock();
@@ -309,7 +256,6 @@ fn the_force_quit_watchdog_restores_every_mode() {
   harness.answer_kitty_query();
   harness.wait_from_start(b"row 0", "the attach snapshot rendered");
 
-  // Wedge the loop in the stalled request, then arm the watchdog.
   harness.write(b"/list\r");
   harness.drain_until_quiet(4);
   harness.write(b"\x03");
@@ -325,8 +271,6 @@ fn the_force_quit_watchdog_restores_every_mode() {
   harness.assert_terminal_state_restored("the force-quit watchdog");
 }
 
-/// Route: the agents view's fresh entry (the `eukhe` roster
-/// surface on its own process), exited through Esc.
 #[test]
 fn the_agents_view_fresh_exit_restores_every_mode() {
   let _lock = harness_lock();
@@ -347,11 +291,6 @@ fn the_agents_view_fresh_exit_restores_every_mode() {
   harness.assert_terminal_state_restored("the agents view's fresh exit");
 }
 
-/// Route: the agents-view error return behind a preserved handoff — the
-/// roster link fails while the pane is already in TUI state (the chat's
-/// teardown preserved the screen), so the surface's own release must
-/// hand the terminal back before the error escapes (TS
-/// `returnToAgentsView`'s `finally`).
 #[test]
 fn the_agents_view_roster_failure_behind_a_handoff_restores_every_mode() {
   let _lock = harness_lock();
@@ -359,7 +298,6 @@ fn the_agents_view_roster_failure_behind_a_handoff_restores_every_mode() {
   harness.answer_kitty_query();
   harness.wait_from_start(b"row 0", "the attach snapshot rendered");
 
-  // Refuse every later connection: the handoff's view connect fails.
   harness.refuse_later_connections();
 
   let mark = harness.mark();
@@ -371,8 +309,6 @@ fn the_agents_view_roster_failure_behind_a_handoff_restores_every_mode() {
   harness.assert_terminal_state_restored("the agents view's roster failure behind a handoff");
 }
 
-/// Route: the picker's close (Esc) — the config selector's picker exit
-/// through the close arm (restore, then a clean return).
 #[test]
 fn the_config_selector_esc_close_restores_every_mode() {
   let _lock = harness_lock();
@@ -393,9 +329,6 @@ fn the_config_selector_esc_close_restores_every_mode() {
   harness.assert_terminal_state_restored("the config selector's Esc close");
 }
 
-/// Route: the picker's exit action (a remapped `app.clear` rides
-/// ctrl+q): the selector's own exit arm runs the restore and exits the
-/// process from inside the surface loop.
 #[test]
 fn the_config_selector_remapped_exit_action_restores_every_mode() {
   let _lock = harness_lock();
@@ -422,9 +355,6 @@ fn the_config_selector_remapped_exit_action_restores_every_mode() {
   harness.assert_terminal_state_restored("the config selector's remapped exit action");
 }
 
-/// Route: the picker's error return — the toggle's persistence fails,
-/// the surface loop unwinds through the one error restore, and the
-/// error escapes to the caller with the terminal whole.
 #[test]
 fn the_config_selector_toggle_error_restores_every_mode() {
   let _lock = harness_lock();
@@ -443,9 +373,6 @@ fn the_config_selector_toggle_error_restores_every_mode() {
   harness.assert_terminal_state_restored("the config selector's toggle error");
 }
 
-/// Route: the replay surface's clean exit (ctrl+c): the replay mount's
-/// modes (raw, enhanced keys) release through the replay
-/// loop's own exit restore.
 #[test]
 fn the_replay_surface_clean_exit_restores_every_mode() {
   let _lock = harness_lock();
@@ -464,11 +391,6 @@ fn the_replay_surface_clean_exit_restores_every_mode() {
   harness.assert_terminal_state_restored("the replay surface's clean exit");
 }
 
-/// Route: the panic unwind. The replay surface's panic driver (`--panic-
-/// exit`'s port) panics mid-loop after the first paint; the unwind
-/// crosses the surface's unwind guard, the one exit restore runs, and
-/// the process dies with the terminal whole — the exact contract the
-/// guard exists for.
 #[test]
 fn the_panic_unwind_restores_every_mode() {
   let _lock = harness_lock();
@@ -494,16 +416,9 @@ fn the_panic_unwind_restores_every_mode() {
   harness.assert_terminal_state_restored("the panic unwind");
 }
 
-/// Route: the pre-mount daemon refusal. The child's daemon connect
-/// fails (the harness never starts a supervisor for it), the run errors
-/// BEFORE any terminal state is armed, and the error path must restore
-/// NOTHING — the caller's terminal (the harness's pty) must be exactly
-/// as it was, with zero mode writes in the stream.
 #[test]
 fn the_pre_mount_daemon_refusal_arms_nothing() {
   let _lock = harness_lock();
-  // A socket path nothing listens on: the connect retries its three
-  // attempts and surfaces the error before any mount.
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("dead.sock");
   let pty = openpty(
@@ -537,8 +452,6 @@ fn the_pre_mount_daemon_refusal_arms_nothing() {
     "the refused child exited within the budget"
   );
 
-  // Nothing armed: the stream carries no mode writes at all (the
-  // error path must not tear down a terminal it never owned).
   let mut ledger = ModeLedger::default();
   ledger.scan(&reader.output);
   assert!(
@@ -557,19 +470,10 @@ fn the_pre_mount_daemon_refusal_arms_nothing() {
   let _ = child.wait();
 }
 
-/// Whether this runner is attached to a controlling-terminal session
-/// (the suspend cycle's stop/continue needs one; the other routes run
-/// under any runner).
 fn sigtstp_session_runner() -> bool {
   nix::unistd::tcgetpgrp(std::io::stdin()).is_ok()
 }
 
-/// Whether this environment's SIGTSTP actually stops a process: some
-/// sandboxes (the fleet's supervision wrapper) neutralize job-control
-/// stops — a group `kill -TSTP` returns success and the process keeps
-/// running. The suspend route needs a real stop; a probe child decides
-/// whether the route runs or skips loudly, the same contract the
-/// cursor-visibility e2e's session gate holds.
 fn sigtstp_stops_processes() -> bool {
   let mut child = Command::new("sh")
     .arg("-c")
@@ -604,7 +508,6 @@ fn sigtstp_stops_processes() -> bool {
   stops
 }
 
-/// Poll the child until SIGTSTP's default disposition stops it.
 fn wait_for_stopped(pid: u32, what: &str) {
   let deadline = Instant::now() + Duration::from_secs(10);
   loop {
@@ -620,12 +523,6 @@ fn wait_for_stopped(pid: u32, what: &str) {
   }
 }
 
-/// Route: the suspend cycle (ctrl+z). The shell gets the terminal
-/// MID-PROCESS — the release tail runs and the process group stops — so
-/// the differential asserts twice: the ledger at the stop point (the
-/// state the shell sees) must be empty, and the resumed session's
-/// final exit must land in the same empty state. The resume's re-arm
-/// (bracketed paste, kitty, raw) rides the same balance as the mount.
 #[test]
 fn the_suspend_cycle_hands_a_whole_terminal_to_the_shell_and_back() {
   if !sigtstp_session_runner() || !sigtstp_stops_processes() {
@@ -636,8 +533,6 @@ fn the_suspend_cycle_hands_a_whole_terminal_to_the_shell_and_back() {
     Err(error) => panic!("the harness could not start a fresh session: {error}"),
   }
   let _lock = harness_lock();
-  // The child's group must not be orphaned, or the kernel discards the
-  // suspend's SIGTSTP: it runs in the runner's (fresh) session.
   let mut harness =
     DifferentialHarness::start(&ChildSpec::new("chat").session(ChildSession::RunnerGroup));
   harness.answer_kitty_query();
@@ -649,8 +544,6 @@ fn the_suspend_cycle_hands_a_whole_terminal_to_the_shell_and_back() {
   harness.wait_from(mark, PASTE_OFF, "the suspend released bracketed paste");
   wait_for_stopped(child_id, "the suspend cycle stopped the group");
 
-  // The mid-process differential: the shell's terminal equals the
-  // pre-launch state while the process is stopped.
   harness.drain_until_quiet(4);
   let stopped = harness.output();
   let mut ledger = ModeLedger::default();
@@ -664,7 +557,6 @@ fn the_suspend_cycle_hands_a_whole_terminal_to_the_shell_and_back() {
     at_stop.describe()
   );
 
-  // The resume re-arms the surface (SIGCONT), then the parity exit.
   kill(Pid::from_raw(child_id as i32), Signal::SIGCONT).expect("SIGCONT");
   let resume_mark = harness.mark();
   harness.wait_from(resume_mark, PASTE_ON, "the resume re-armed bracketed paste");
@@ -686,17 +578,6 @@ fn the_suspend_cycle_hands_a_whole_terminal_to_the_shell_and_back() {
   harness.assert_terminal_state_restored("the suspend cycle's final exit");
 }
 
-/// Route: the late kitty answer. The probe's query goes unanswered
-/// through the mount (the support check settles no inside its window);
-/// the exit starts (`release_for_exit` first, then the drain); the
-/// answer bytes land INSIDE the exit window. The contract this route
-/// nets at the stream level: whatever path takes the answer — the
-/// probe standing down at the exit release, or the settled-no window
-/// already closed — the stream must carry NO kitty flags push after
-/// the exit began: the shell keeps a legacy-encoding terminal, not
-/// CSI-u soup. The kitty-exit-leak lane owns the mode's own fix and
-/// the standdown's unit test; this route is the differential's net
-/// over the same window for every OTHER mode too.
 #[test]
 fn the_late_kitty_answer_inside_the_exit_window_is_stood_down() {
   let _lock = harness_lock();
@@ -716,8 +597,6 @@ fn the_late_kitty_answer_inside_the_exit_window_is_stood_down() {
     "the child exited cleanly through the parity exit"
   );
 
-  // The late answer must not have re-armed the kitty flags: the
-  // stream carries no flags push at all (the answer was stood down).
   let stream = harness.output();
   assert!(
     find_subsequence(&stream, KITTY_FLAGS_PUSH).is_none(),

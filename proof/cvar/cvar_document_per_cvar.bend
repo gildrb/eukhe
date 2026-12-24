@@ -1,18 +1,8 @@
-# eukhe: the proof of LAW cvar_document_per_cvar
-# The model walks the declarations with the ones before; the spec walks
-# the first ids. Invariant (dpc.main): with ds = before ++ xs, the walk of
-# xs gives the spec's sets of the first ids of xs not declared before
-# (dpc.out). A declaration whose id is declared before adds nothing; else
-# its id is not declared before, so the lookup in ds finds it
-# (dpc.find_split) and its source is the declaration's; dropping its id
-# from the later first ids is declaring it before them (dpc.out_drop).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar
 import ./base.bend as LA
 
-# the ids of L not declared in before
 def dpc.out.pick(hit: Bool, y: Nat, rest: List<&2, Nat>) -> List<&2, Nat>:
   match hit:
     case True{}:
@@ -64,7 +54,6 @@ def dpc.ap_go(hb: Bool, +h: Cv.Decl, +t: List<&2, Cv.Decl>, +d: Cv.Decl, +y: Nat
     case False{}:
       ih
 
-# x is declared in before ++ [d] when it is in before or is d's id
 def dpc.ap_some(b: List<&2, Cv.Decl>, +d: Cv.Decl, +y: Nat) -> {Maybe.is_some(&2, Cv.Decl, Cv.find(List.append(&2, Cv.Decl, b, [d]), y)) == Bool.or(Maybe.is_some(&2, Cv.Decl, Cv.find(b, y)), Nat.is_eq(Cv.Decl.id(d), y)) : Bool}:
   match b:
     case Nil{}:
@@ -83,7 +72,6 @@ def dpc.out_drop.at(hb: Bool, +i: Nat, +y: Nat, +r: List<&2, Nat>, +before: List
       %Equal.sym(Bool, Bool.or(Maybe.is_some(&2, Cv.Decl, Cv.find(before, y)), False{}), Maybe.is_some(&2, Cv.Decl, Cv.find(before, y)), dpc.or_false(Maybe.is_some(&2, Cv.Decl, Cv.find(before, y)))) : {dpc.out(y <> Cvar.spec_drop_nat(r, i), before) == dpc.out.pick(_, y, dpc.out(r, List.append(&2, Cv.Decl, before, [d]))) : List<&2, Nat>}
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => dpc.out.pick(Maybe.is_some(&2, Cv.Decl, Cv.find(before, y)), y, z), dpc.out(Cvar.spec_drop_nat(r, i), before), dpc.out(r, List.append(&2, Cv.Decl, before, [d])), ih)
 
-# dropping d's id from L is declaring d before L
 def dpc.out_drop(L: List<&2, Nat>, +i: Nat, +before: List<&2, Cv.Decl>, +d: Cv.Decl, +ei: {Cv.Decl.id(d) == i : Nat}) -> {dpc.out(Cvar.spec_drop_nat(L, i), before) == dpc.out(L, List.append(&2, Cv.Decl, before, [d])) : List<&2, Nat>}:
   match L:
     case Nil{}:
@@ -100,7 +88,6 @@ def dpc.split_go(hb: Bool, +h: Cv.Decl, +t: List<&2, Cv.Decl>, +d: Cv.Decl, +res
     case False{}:
       ih(no)
 
-# a lookup past declarations that do not have x
 def dpc.find_split(before: List<&2, Cv.Decl>, +d: Cv.Decl, +rest: List<&2, Cv.Decl>, +x: Nat, no: {Maybe.is_some(&2, Cv.Decl, Cv.find(before, x)) == False{} : Bool}) -> {Cv.find(List.append(&2, Cv.Decl, before, d <> rest), x) == Cv.find(d <> rest, x) : Maybe<&2, Cv.Decl>}:
   match before:
     case Nil{}:
@@ -122,7 +109,6 @@ def dpc.one(+x: Nat, m: Maybe<&2, Cv.Val>, +rest: List<&2, Cv.Bind>) -> {Cv.doc.
     case Some{v}:
       {==}
 
-# the source of d's cvar is the spec's
 def dpc.src(d: Cv.Decl, +merged: List<&2, Cv.Bind>, +global: List<&2, Cv.Bind>) -> {Cv.doc.pick(Cv.Decl.local(d), merged, global) == Cvar.spec_doc_src(Some{d}, merged, global) : List<&2, Cv.Bind>}:
   match d:
     case Cv.Decl{i, t, c, p, r, v}:

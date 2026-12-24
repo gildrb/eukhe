@@ -88,7 +88,6 @@ fn a_path_belongs_to_its_longest_component_wise_prefix() {
     cases.map(|path| unit_of(&units, Path::new(path))),
     [Some(2), Some(1), Some(1), Some(3), Some(0), Some(0)]
   );
-  // Without the root unit, a path outside every unit has none.
   assert_eq!(unit_of(&names(&["src"]), Path::new("lib/x.rs")), None);
 }
 
@@ -128,7 +127,6 @@ async fn a_workspace_copies_tracked_and_untracked_files_but_not_ignored_ones() {
     ),
     (expected.clone(), expected, 3, 3, true)
   );
-  // A second create keeps the copy the child already changed.
   write(&workspace.tree(), "b.txt", "changed");
   assert_eq!(workspace.create(&parent, &[]).await.unwrap(), report);
   assert_eq!(
@@ -147,8 +145,6 @@ async fn a_childs_copy_is_a_jj_workspace_that_ignores_build_output() {
   write(&parent, "secret.txt", "s0");
   git(&parent, &["init", "-q"]);
   git(&parent, &["add", ".gitignore", "a.txt"]);
-  // A tracked file matching .gitignore still seeds the child (git lists
-  // tracked files whatever .gitignore says).
   git(&parent, &["add", "-f", "secret.txt"]);
   let workspace = ChildWorkspace::at(dir.path().join("ws"));
   workspace.create(&parent, &[]).await.unwrap();
@@ -257,7 +253,6 @@ async fn a_child_sees_only_its_own_changes_in_git_and_none_of_the_parents_reposi
     ],
   );
   let parent_head = git(&parent, &["rev-parse", "HEAD"]);
-  // Uncommitted work of the parent is part of the child's start.
   write(&parent, "b.txt", "b-parent\n");
   write(&parent, "u.txt", "u0\n");
   let workspace = ChildWorkspace::at(dir.path().join("ws"));
@@ -343,8 +338,6 @@ async fn a_child_sees_only_its_own_changes_in_git_and_none_of_the_parents_reposi
       "1\n".to_owned(),
     )
   );
-  // The repository stays with the copy while checks run; the close
-  // removes both, and the root keeps no staging of it.
   let open = workspace.tree().join(".git").is_dir();
   workspace.close().await.unwrap();
   let mut entries: Vec<String> = fs::read_dir(workspace.root())
@@ -372,8 +365,6 @@ async fn a_hand_back_takes_the_childs_changes_and_reports_conflicts() {
   write(&parent, "gone.txt", "g0");
   let workspace = ChildWorkspace::at(dir.path().join("ws"));
   workspace.create(&parent, &[]).await.unwrap();
-  // The child edits a, c and adds a nested file and a build output its
-  // .gitignore hides; the parent edits b and c.
   write(&workspace.tree(), "a.txt", "a-child");
   write(&workspace.tree(), "c.txt", "c-child");
   write(&workspace.tree(), "new/d.txt", "d-child");
@@ -408,8 +399,6 @@ async fn a_hand_back_takes_the_childs_changes_and_reports_conflicts() {
       files_of(&[("c.txt", "c-child")]),
     )
   );
-  // The copies stay for the checks; once closed, they are gone and the
-  // child's directory is the parent's.
   let copies = (
     workspace.root().join(BASE).is_dir(),
     workspace.tree().is_symlink(),
@@ -425,8 +414,6 @@ async fn a_hand_back_takes_the_childs_changes_and_reports_conflicts() {
   );
 }
 
-/// The parent session's own claim on a path does not refuse its child's
-/// hand-back; another session's claim still does.
 #[tokio::test]
 async fn a_parent_sessions_claim_does_not_refuse_its_childs_hand_back() {
   let dir = tempfile::tempdir().unwrap();
@@ -460,8 +447,6 @@ async fn a_parent_sessions_claim_does_not_refuse_its_childs_hand_back() {
   drop(owner);
 }
 
-/// A hand-back resumes after the paths its journal recorded and removes
-/// the journal once the final record lands.
 #[tokio::test]
 async fn a_hand_back_resumes_after_its_journal_and_removes_it() {
   let dir = tempfile::tempdir().unwrap();
@@ -491,11 +476,6 @@ async fn a_hand_back_resumes_after_its_journal_and_removes_it() {
   assert!(!workspace.root().join(HANDBACK_PROGRESS).exists());
 }
 
-/// Two children change a Rust file with doc comments: the hand-back moves
-/// whole files, never lines. The first child's file reaches the parent
-/// byte for byte, each doc above its own item; the second child's change
-/// of the same file is a conflict kept whole under `conflicts/`, and its
-/// change of another file reaches the parent byte for byte.
 #[tokio::test]
 async fn a_hand_back_keeps_each_doc_above_its_item_or_reports_the_conflict() {
   let dir = tempfile::tempdir().unwrap();
@@ -650,8 +630,6 @@ fn a_vanished_source_never_removes_the_destination() {
   );
 }
 
-/// A scoped hand-back a crash cut (one in-scope path replaced, one
-/// out-of-scope path kept) runs again to the result of an uncut one.
 #[tokio::test]
 async fn a_scoped_hand_back_cut_by_a_crash_runs_again_to_the_same_result() {
   let dir = tempfile::tempdir().unwrap();
@@ -672,8 +650,6 @@ async fn a_scoped_hand_back_cut_by_a_crash_runs_again_to_the_same_result() {
     fs::remove_file(workspace.tree().join("src/gone.rs")).unwrap();
     write(&workspace.tree(), "docs/d.md", "d-child");
   }
-  // The cut run replaced src/a.rs, removed src/gone.rs and kept
-  // docs/d.md, then the process died before its record.
   files::replace(&cut.tree().join("src/a.rs"), &cut_parent.join("src/a.rs")).unwrap();
   files::remove(&cut_parent.join("src/gone.rs")).unwrap();
   files::replace(
@@ -692,7 +668,6 @@ async fn a_scoped_hand_back_cut_by_a_crash_runs_again_to_the_same_result() {
     .hand_back_scoped(dir.path(), &units, &scope)
     .await
     .unwrap();
-  // A repeat after the record returns the record.
   let again = cut
     .hand_back_scoped(dir.path(), &units, &scope)
     .await
@@ -748,8 +723,6 @@ async fn a_hand_back_after_a_crash_removes_the_copy_the_crash_left_beside_a_path
   let workspace = ChildWorkspace::at(dir.path().join("ws"));
   workspace.create(&parent, &[]).await.unwrap();
   write(&workspace.tree(), "a.txt", "a-child");
-  // The cut run staged a.txt's copy beside it, then the process died
-  // before the rename.
   write(
     &parent,
     &format!(".a.txt{}", files::STAGED_SUFFIX),
@@ -782,8 +755,6 @@ async fn a_path_the_parent_holds_as_a_directory_or_under_a_file_is_a_conflict() 
   write(&parent, "a.txt", "a0");
   let workspace = ChildWorkspace::at(dir.path().join("ws"));
   workspace.create(&parent, &[]).await.unwrap();
-  // The child adds the file p and the file q/x; the parent adds the
-  // directory p/ and the file q.
   write(&workspace.tree(), "a.txt", "a-child");
   write(&workspace.tree(), "p", "p-child");
   write(&workspace.tree(), "q/x", "x-child");
@@ -1003,8 +974,6 @@ async fn a_check_names_the_paths_written_while_it_ran() {
     timeout: Duration::from_secs(60),
     progress_every: Duration::from_secs(30),
   };
-  // The edit lands once the check holds the gate open, the gate's byte
-  // after it.
   let edit = {
     let (root, gate) = (root.clone(), gate);
     tokio::task::spawn_blocking(move || {
@@ -1082,7 +1051,6 @@ async fn a_running_check_reports_its_time_and_last_line() {
     let _sent = sender.send(report);
   };
   let waiting = |report: &CheckReport| matches!(&report.phase, CheckPhase::Running { last_line: Some(line) } if line == "waiting for a slot");
-  // The check ends only once a report showed it waiting.
   let heard = async {
     let mut heard = Vec::new();
     while let Some(report) = reports.recv().await {
@@ -1257,8 +1225,6 @@ async fn a_childs_copy_keeps_the_mise_trust_its_parent_has() {
       },
     )
   );
-  // The child's check runs in its copy after the hand-back, with the
-  // trust; the close ends it.
   let (units, scope) = whole();
   workspace
     .hand_back_scoped(dir.path(), &units, &scope)

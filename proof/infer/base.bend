@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area infer share
-
 import Base
 import ../../bend/ffi_infer.bend as FIn
 import ../../bend/infer.bend as If
@@ -37,15 +35,9 @@ def pi.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       LLogicLogic.absurd({b == True{} : Bool}, h)
 
-# Forced calls
-# ------------
-
 def pi.fst_next(-t: If.Try, p: List<&2, If.Try> & If.Forced) -> {t <> Pair.fst(List<&2, If.Try>, If.Forced, p) == Pair.fst(List<&2, If.Try>, If.Forced, If.force.next(t, p)) : List<&2, If.Try>}:
   (ts, o) = p
   {==}
-
-# Numbers
-# -------
 
 def pi.le_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_le(a, b) == True{} : Bool}, +bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
@@ -79,7 +71,6 @@ def pi.or_r_true(a: Bool, +b: Bool, +h: {Bool.or(a, b) == True{} : Bool}, +ea: {
     case False{}:
       h
 
-# one chunk more: each and the counter take the same step
 def pi.each_step(b: Bool, +x: Nat, +rest: List<&2, Nat>, +q: Nat, +n: Nat, +ih: {If.each(rest, q, n) == Nat.is_le(n, If.cycle(rest, q)) : Bool}) -> {Bool.and(b, If.each(rest, q, n)) == Nat.is_le(1n+n, If.cycle.go(x <> rest, q, b)) : Bool}:
   match b:
     case True{}:
@@ -87,8 +78,6 @@ def pi.each_step(b: Bool, +x: Nat, +rest: List<&2, Nat>, +q: Nat, +n: Nat, +ih: 
     case False{}:
       {==}
 
-# the first m chunks each equal the chunk 1+q before them exactly when the
-# counter of period 1+q is at least m
 def pi.each_cycle(+s: List<&2, Nat>, +q: Nat, +m: Nat) -> {If.each(s, q, m) == Nat.is_le(m, If.cycle(s, q)) : Bool}:
   match s m:
     case _ 0n:
@@ -98,7 +87,6 @@ def pi.each_cycle(+s: List<&2, Nat>, +q: Nat, +m: Nat) -> {If.each(s, q, m) == N
     case x <> rest 1n+n:
       pi.each_step(If.back(rest, q, x), x, rest, q, n, pi.each_cycle(rest, q, n))
 
-# the counters fire exactly when the window is periodic
 def pi.fires_periodic(+s: List<&2, Nat>, +k: Nat, +n: Nat) -> {If.fires.go(s, k, n) == If.periodic.go(s, k, n) : Bool}:
   match n:
     case 0n:
@@ -108,7 +96,6 @@ def pi.fires_periodic(+s: List<&2, Nat>, +k: Nat, +n: Nat) -> {If.fires.go(s, k,
       %Equal.sym(Bool, If.fires.go(s, k, q), If.periodic.go(s, k, q), pi.fires_periodic(s, k, q)) : {Bool.or(If.each(s, q, Nat.sub(k, 1n+q)), _) == Bool.or(If.each(s, q, Nat.sub(k, 1n+q)), If.periodic.go(s, k, q)) : Bool}
       {==}
 
-# a guard that has not cut yet cuts a stream with a periodic window
 def pi.cut_go(+xs: List<&2, Nat>, +k: Nat, +seen: List<&2, Nat>, +n: Nat, hit: Bool, +eh: {If.fire.at(xs, k, seen) == hit : Bool}, +lp: {If.loops.go(xs, k, seen) == True{} : Bool}) -> {If.Cut.cut(If.guard.go(xs, k, seen, n, hit)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -135,7 +122,6 @@ def pq.and_f(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
     case False{}:
       {==}
 
-# the right side of a false and whose left side holds
 def pq.and_tf(a: Bool, -b: Bool, h: {Bool.and(a, b) == False{} : Bool}, ha: {a == True{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
@@ -157,7 +143,6 @@ def pq.or_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == Fa
     case False{}:
       h
 
-# the right side of a true or whose left side fails
 def pq.or_fl(a: Bool, -b: Bool, h: {Bool.or(a, b) == True{} : Bool}, na: {a == False{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
@@ -172,7 +157,6 @@ def pq.not_f(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
     case False{}:
       {==}
 
-# x, y hold and and(x, and(y, not z)) fails: z holds
 def pq.ncv(x: Bool, y: Bool, z: Bool, nc: {Bool.and(x, Bool.and(y, Bool.not(z))) == False{} : Bool}, hx: {x == True{} : Bool}, hy: {y == True{} : Bool}) -> {z == True{} : Bool}:
   match x y z:
     case False{} _ _:
@@ -183,9 +167,6 @@ def pq.ncv(x: Bool, y: Bool, z: Bool, nc: {Bool.and(x, Bool.and(y, Bool.not(z)))
       {==}
     case True{} True{} False{}:
       LLogicLogic.absurd_true({False{} == True{} : Bool}, nc)
-
-# Numbers
-# -------
 
 def pq.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:
@@ -202,7 +183,6 @@ def pq.eq_tr(+x: Nat, +y: Nat, +z: Nat, xz: {Nat.is_eq(x, z) == True{} : Bool}, 
   %Equal.sym(Nat, y, z, LLogicNat.eq_of_is_eq(y, z, yz)) : {Nat.is_eq(x, _) == True{} : Bool}
   xz
 
-# neither below the other: equal
 def pq.tri(x: Nat, y: Nat, n1: {Nat.is_lt(y, x) == False{} : Bool}, n2: {Nat.is_lt(x, y) == False{} : Bool}) -> {Nat.is_eq(x, y) == True{} : Bool}:
   match x y:
     case 0n 0n:
@@ -229,9 +209,6 @@ def pq.lt_at(-k: Nat, -x: Nat, -y: Nat, e: {k == x : Nat}, h: {Nat.is_lt(x, y) =
   %Equal.sym(Nat, k, x, e) : {Nat.is_lt(_, y) == False{} : Bool}
   h
 
-# Lookup: none and some
-# ---------------------
-
 def pq.none_go(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +b: Maybe<&2, If.Best>, hit: Bool, eh: {If.use.at(rs, q, d) == hit : Bool}, none: {If.any_at(rs, q, d, 0n) == False{} : Bool}) -> {If.look.go(rs, q, d, b, hit) == b : Maybe<&2, If.Best>}:
   match rs:
     case Nil{}:
@@ -251,14 +228,9 @@ def pq.quirk_unknown_when_none(+rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, no
   %Equal.sym(Maybe<&2, If.Best>, If.look.go(rs, q, d, None{}, If.use.at(rs, q, d)), None{}, pq.none_go(rs, q, d, None{}, If.use.at(rs, q, d), {==}, none)) : {If.ans(_) == If.Unknown{} : If.Ans}
   {==}
 
-# Two rules that apply
-# --------------------
-
 def pq.val_of(+ta: Nat, +tb: Nat, +da: Nat, +db: Nat, +va: Nat, +vb: Nat, +f: Nat, +d: Nat, nc: {Bool.and(Nat.is_eq(ta, tb), Bool.and(Nat.is_eq(da, db), Bool.not(Nat.is_eq(va, vb)))) == False{} : Bool}, af: {Nat.is_eq(ta, f) == True{} : Bool}, bf: {Nat.is_eq(tb, f) == True{} : Bool}, ad: {Nat.is_eq(da, d) == True{} : Bool}, bd: {Nat.is_eq(db, d) == True{} : Bool}) -> {va == vb : Nat}:
   LLogicNat.eq_of_is_eq(va, vb, pq.ncv(Nat.is_eq(ta, tb), Nat.is_eq(da, db), Nat.is_eq(va, vb), nc, pq.eq_tr(ta, tb, f, af, bf), pq.eq_tr(da, db, d, ad, bd)))
 
-# two rules of one rank that apply with one directive and do not clash
-# have one value
 def pq.same_val(+q: If.Query, +a: If.Rule, +b: If.Rule, +d: Nat, nc: {If.clash(a, b) == False{} : Bool}, +ha: {Bool.and(If.applies(q, a), Nat.is_eq(If.Rule.dir(a), d)) == True{} : Bool}, +hb: {Bool.and(If.applies(q, b), Nat.is_eq(If.Rule.dir(b), d)) == True{} : Bool}, er: {Nat.is_eq(If.Rule.rank(a), If.Rule.rank(b)) == True{} : Bool}) -> {If.Rule.val(a) == If.Rule.val(b) : Nat}:
   match q a b:
     case If.Query{+f, m, h} If.Rule{If.Fam{}, +ta, +da, +va} If.Rule{If.Fam{}, +tb, +db, +vb}:
@@ -280,10 +252,6 @@ def pq.same_val(+q: If.Query, +a: If.Rule, +b: If.Rule, +d: Nat, nc: {If.clash(a
     case If.Query{f, m, h} If.Rule{If.Host{}, ta, da, va} If.Rule{If.Mod{}, tb, db, vb}:
       LLogicLogic.absurd({va == vb : Nat}, er)
 
-# The highest layer wins
-# ----------------------
-
-# before r: the best is below r's rank, or at it with r's value
 def pq.pre_ok(b: Maybe<&2, If.Best>, +r: If.Rule) -> Bool:
   match b:
     case None{}:
@@ -293,7 +261,6 @@ def pq.pre_ok(b: Maybe<&2, If.Best>, +r: If.Rule) -> Bool:
         case If.Best{+k, v}:
           Bool.or(Nat.is_lt(k, If.Rule.rank(r)), Bool.and(Nat.is_eq(k, If.Rule.rank(r)), Nat.is_eq(v, If.Rule.val(r))))
 
-# from r on: the best is at r's rank with r's value
 def pq.good(b: Maybe<&2, If.Best>, +r: If.Rule) -> Bool:
   match b:
     case None{}:
@@ -358,7 +325,6 @@ def pq.at_r_go(+k: Nat, +v: Nat, +r: If.Rule, c: Bool, ec: {Nat.is_lt(k, If.Rule
     case False{}:
       pq.or_fl(Nat.is_lt(k, If.Rule.rank(r)), Bool.and(Nat.is_eq(k, If.Rule.rank(r)), Nat.is_eq(v, If.Rule.val(r))), pb, ec)
 
-# at r: the best becomes r's rank and value
 def pq.at_r(b: Maybe<&2, If.Best>, +r: If.Rule, pb: {pq.pre_ok(b, r) == True{} : Bool}) -> {pq.good(If.better(b, r), r) == True{} : Bool}:
   match b:
     case None{}:
@@ -368,7 +334,6 @@ def pq.at_r(b: Maybe<&2, If.Best>, +r: If.Rule, pb: {pq.pre_ok(b, r) == True{} :
         case If.Best{+k, +v}:
           pq.at_r_go(k, v, r, Nat.is_lt(k, If.Rule.rank(r)), {==}, pb)
 
-# a rule s before r that applies keeps the best within r
 def pq.fresh_ok(+s: If.Rule, +r: If.Rule, +q: If.Query, c: Bool, +ec: {Nat.is_lt(If.Rule.rank(s), If.Rule.rank(r)) == c : Bool}, hs: {Bool.and(If.applies(q, s), Nat.is_eq(If.Rule.dir(s), If.Rule.dir(r))) == True{} : Bool}, hr: {Bool.and(If.applies(q, r), Nat.is_eq(If.Rule.dir(r), If.Rule.dir(r))) == True{} : Bool}, nc: {If.clash(s, r) == False{} : Bool}, ts: {Nat.is_lt(If.Rule.rank(r), If.Rule.rank(s)) == False{} : Bool}) -> {pq.pre_ok(Some{If.Best{If.Rule.rank(s), If.Rule.val(s)}}, r) == True{} : Bool}:
   match c:
     case True{}:
@@ -451,7 +416,6 @@ def pq.quirk_highest_wins(+known: List<&2, Nat>, +pre: List<&2, If.Rule>, +r: If
   +g = pq.pre_go(pre, r, post, q, None{}, If.use.at(L, q, D), {==}, {==}, top, am, hit)
   pq.good_ans(If.look.go(L, q, D, None{}, If.use.at(L, q, D)), r, g)
 
-# the loose ids a plan lists, else none
 def w2.listed(p: If.Plan) -> List<&2, Nat>:
   match p:
     case If.Fits{ls}:
@@ -474,7 +438,6 @@ def w2.ids(+ts: List<&2, If.ToolPrio>) -> {If.ids(ts) == Infer.strict.ids(ts) : 
       %w2.ids(rest) : {If.ToolPrio.id(t) <> If.ids(rest) == If.ToolPrio.id(t) <> _ : List<&2, Nat>}
       {==}
 
-# plan.of with None lists ids(L); with Some it is Over
 def w2.of_fits(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>, f: {If.plan.of(m, L) == If.Fits{ls} : If.Plan}) -> {ls == If.ids(L) : List<&2, Nat>}:
   match m:
     case None{}:
@@ -485,17 +448,13 @@ def w2.of_fits(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>,
 def w2.mt(-A: Type, -x: Nat, e: {Some{x} == None{} : Maybe<&2, Nat>}) -> A:
   LLogicLogic.absurd_true(A, Equal.cong(Maybe<&2, Nat>, Bool, m => Maybe.is_some(&2, Nat, m), Some{x}, None{}, e))
 
-# is_eq(a, b) true and is_eq(a, c) false: b is not c
 def w2.elem_at(+need: List<&2, Nat>, +a: Nat, +i: Nat, ai: {a == i : Nat}, n: {If.elem(need, i) == True{} : Bool}) -> {If.elem(need, a) == True{} : Bool}:
   %Equal.sym(Nat, a, i, ai) : {If.elem(need, _) == True{} : Bool}
   n
 
-# a list of Nats that fits reads back (Laws.wire_list_round_trip, turned around)
 def pc.nats(+xs: List<&2, Nat>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest)) : Wr.Dec<List<&2, Nat>>}:
   Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest)), Wr.Got{xs, rest}, Wire.wire_list_round_trip(xs, rest, h))
-
-# a Maybe<Nat> that fits reads back (the same codec in ffi_infer and ffi_facts)
 
 def pc.i_mnat(+m: Maybe<&2, Nat>, +rest: String, h: {LawsBase.core_mfits(m) == True{} : Bool}) -> {Wr.Got{m, rest} == FIn.get_mnat(FIn.put_mnat(m, rest)) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:
@@ -505,10 +464,6 @@ def pc.i_mnat(+m: Maybe<&2, Nat>, +rest: String, h: {LawsBase.core_mfits(m) == T
       %LWire.pc.nat(x, rest, h) : {Wr.Got{Some{x}, rest} == FIn.get_mnat.some(_) : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# (infer)
-# -------
-
-# the seq of FIn reads back a then b (the two decoders in turn)
 def pc.seqFIn(~A: Data, ~B: Data, ~get: String -> Wr.Dec<B>, +a: A, +r: String, +b: B, +r2: String, d: Wr.Dec<A>,
   h1: {Wr.Got{a, r} == d : Wr.Dec<A>}, h2: {Wr.Got{b, r2} == get(r) : Wr.Dec<B>}) ->
   {Wr.Got{FIn.P2{a, b}, r2} == FIn.seq(~A, ~B, ~get, d) : Wr.Dec<FIn.P2<A, B>>}:
@@ -516,7 +471,6 @@ def pc.seqFIn(~A: Data, ~B: Data, ~get: String -> Wr.Dec<B>, +a: A, +r: String, 
   %h2 : {Wr.Got{FIn.P2{a, b}, r2} == FIn.seq.fin(~A, ~B, a, _) : Wr.Dec<FIn.P2<A, B>>}
   {==}
 
-# a tool that fits reads back
 def pc.i_tool(+t: If.ToolPrio, +rest: String, h: {Infer.core_tool_fits(t) == True{} : Bool}) -> {Wr.Got{t, rest} == FIn.get_tool(FIn.put_tool(t, rest)) : Wr.Dec<If.ToolPrio>}:
   match t:
     case If.ToolPrio{+i, +p}:
@@ -531,7 +485,6 @@ def pc.i_tool(+t: If.ToolPrio, +rest: String, h: {Infer.core_tool_fits(t) == Tru
       %e1 : {Wr.Got{If.ToolPrio{i, p}, rest} == FIn.get_tool.of(_) : Wr.Dec<If.ToolPrio>}
       {==}
 
-# the items of xs, then rest (If.ToolPrio)
 def pc.i_tool_items(xs: List<&2, If.ToolPrio>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -548,13 +501,11 @@ def pc.i_tool_put_go(xs: List<&2, If.ToolPrio>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~If.ToolPrio, ~FIn.put_tool, t, rest), (List.length(&2, If.ToolPrio, t), pc.i_tool_items(t, rest)), pc.i_tool_put_go(t, rest)) : {Wr.put_list.step(~If.ToolPrio, ~FIn.put_tool, x, _) == (1n+List.length(&2, If.ToolPrio, t), FIn.put_tool(x, pc.i_tool_items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def pc.i_tool_put(+xs: List<&2, If.ToolPrio>, -rest: String) ->
   {Wr.put_list(~If.ToolPrio, ~FIn.put_tool, xs, rest) == Wr.put_nat(List.length(&2, If.ToolPrio, xs), pc.i_tool_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~If.ToolPrio, ~FIn.put_tool, xs, rest), (List.length(&2, If.ToolPrio, xs), pc.i_tool_items(xs, rest)), pc.i_tool_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, If.ToolPrio, xs), pc.i_tool_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pc.i_tool_go_rt(+t: List<&2, If.ToolPrio>, +x: If.ToolPrio, +rest: String,
   +hf: {Infer.core_tools_fit(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, t), FIn.get_tool(FIn.put_tool(x, pc.i_tool_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, If.ToolPrio>>}:
@@ -567,7 +518,6 @@ def pc.i_tool_go_rt(+t: List<&2, If.ToolPrio>, +x: If.ToolPrio, +rest: String,
       %Equal.sym(Wr.Dec<List<&2, If.ToolPrio>>, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, u), FIn.get_tool(FIn.put_tool(y, pc.i_tool_items(u, rest)))), Wr.Got{y <> u, rest}, pc.i_tool_go_rt(u, y, rest, LLogicBool.and_r(Infer.core_tool_fits(x), Infer.core_tools_fit(y <> u), hf))) : {Wr.get_list.cons(If.ToolPrio, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, If.ToolPrio>>}
       {==}
 
-# a list that fits, of a length that fits, reads back
 def pc.i_tools(+xs: List<&2, If.ToolPrio>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, xs)), Infer.core_tools_fit(xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~If.ToolPrio, ~FIn.get_tool, Wr.put_list(~If.ToolPrio, ~FIn.put_tool, xs, rest)) : Wr.Dec<List<&2, If.ToolPrio>>}:
   match xs:
@@ -581,7 +531,6 @@ def pc.i_tools(+xs: List<&2, If.ToolPrio>, +rest: String, h: {Bool.and(LawsBase.
       %LWire.pc.nat(List.length(&2, If.ToolPrio, x <> t), pc.i_tool_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, If.ToolPrio, x <> t)), Infer.core_tools_fit(x <> t), hh)) : {Wr.Got{x <> t, r} == Wr.get_list.start(~If.ToolPrio, ~FIn.get_tool, _) : Wr.Dec<List<&2, If.ToolPrio>>}
       Equal.sym(Wr.Dec<List<&2, If.ToolPrio>>, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, t), FIn.get_tool(FIn.put_tool(x, pc.i_tool_items(t, r)))), Wr.Got{x <> t, r}, pc.i_tool_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, If.ToolPrio, x <> t)), Infer.core_tools_fit(x <> t), hh)))
 
-# a strict plan request that fits reads back
 def pc.i_req(+q: FIn.Req, +rest: String, h: {Infer.core_infer_fits(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FIn.get_req(FIn.put_req(q, rest)) : Wr.Dec<FIn.Req>}:
   match q:
     case FIn.Req{+cap, +ts, +need}:

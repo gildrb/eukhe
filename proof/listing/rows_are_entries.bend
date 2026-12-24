@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW rows_are_entries
-#
-# PROOF: rows.go makes, for the entry at place k, at most one row: at
-# place k, with the scan's verdict on the entry (the same verdict: the one
-# the scan answers at that place) and the newest of its times (lra.head,
-# lra.newest_ok); the rows of the later entries stand for their entries,
-# one place on (lra.lift). Insertion sort keeps every row (lra.ins,
-# lra.sort), so every row of the listing stands for its entry.
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls
@@ -18,8 +9,6 @@ import ./base/scan.bend as LA
 import ./base/rows.bend as LR
 import ./rows_are_entries/newest.bend as LN
 
-# the row x stands for the entry at its place in os (the first at place
-# k), ps the scan's verdicts at the same places
 def lra.q(x: Ls.Row, os: List<&2, Ls.Obs>, ps: List<&2, Ls.Pick>, +k: Nat) -> Bool:
   match x:
     case Ls.Row{i, p, t}:
@@ -39,7 +28,6 @@ def lra.mq(m: Maybe<&2, Ls.Row>, os: List<&2, Ls.Obs>, ps: List<&2, Ls.Pick>, +k
     case Some{r}:
       lra.q(r, os, ps, k)
 
-# a row of the entries after o stands for its entry among o and them too
 def lra.q_lift(x: Ls.Row, +o: Ls.Obs, -rest: List<&2, Ls.Obs>, +q: Ls.Pick, -qs: List<&2, Ls.Pick>, +k: Nat, h: {lra.q(x, rest, qs, 1n+k) == True{} : Bool}) -> {lra.q(x, o <> rest, q <> qs, k) == True{} : Bool}:
   match x:
     case Ls.Row{+i, +p, +t}:
@@ -62,7 +50,6 @@ def lra.put(m: Maybe<&2, Ls.Row>, R: List<&2, Ls.Row>, +os: List<&2, Ls.Obs>, +p
     case Some{+x}:
       LR.lr.and_tt(lra.q(x, os, ps, k), lra.all(R, os, ps, k), hm, hR)
 
-# the row of a kept verdict at place k, with the newest time
 def lra.at(+s: String, +P: Ls.Pick, -e: Sg.Seen, -c: Maybe<&2, String>, +t0: Sg.Time, +rt: List<&2, Sg.Time>, -rest: List<&2, Ls.Obs>, -qs: List<&2, Ls.Pick>, +k: Nat, hp: {Listing.sp_pick_same(P, P) == True{} : Bool}) -> {lra.q(Ls.Row{k, P, Ls.newest(rt, t0)}, Ls.Obs{e, c, t0 <> rt} <> rest, P <> qs, k) == True{} : Bool}:
   %Equal.sym(Bool, Nat.is_eq(k, k), True{}, LR.lr.eq_refl(k)) : {Bool.or(Bool.and(_, Bool.and(Listing.sp_pick_same(P, P), Listing.sp_newest_ok(Ls.newest(rt, t0), t0 <> rt))), Listing.sp_row_at_ok(rest, qs, 1n+k, k, P, Ls.newest(rt, t0))) == True{} : Bool}
   %Equal.sym(Bool, Listing.sp_pick_same(P, P), True{}, hp) : {Bool.or(Bool.and(True{}, Bool.and(_, Listing.sp_newest_ok(Ls.newest(rt, t0), t0 <> rt))), Listing.sp_row_at_ok(rest, qs, 1n+k, k, P, Ls.newest(rt, t0))) == True{} : Bool}
@@ -83,7 +70,6 @@ def lra.cwd(ok: Bool, +P: Ls.Pick, -e: Sg.Seen, -c: Maybe<&2, String>, ts: List<
     case False{}:
       {==}
 
-# the row of the entry at place k stands for it
 def lra.head(P: Ls.Pick, ok: Bool, -e: Sg.Seen, -c: Maybe<&2, String>, ts: List<&2, Sg.Time>, -rest: List<&2, Ls.Obs>, -qs: List<&2, Ls.Pick>, +k: Nat) -> {lra.mq(Ls.row.pick(P, k, ok, ts), Ls.Obs{e, c, ts} <> rest, P <> qs, k) == True{} : Bool}:
   match P:
     case Ls.PSkip{}:
@@ -93,7 +79,6 @@ def lra.head(P: Ls.Pick, ok: Bool, -e: Sg.Seen, -c: Maybe<&2, String>, ts: List<
     case Ls.PLegacy{+s}:
       lra.cwd(ok, Ls.PLegacy{s}, e, c, ts, rest, qs, k, s, LStg.stg.same_refl(s))
 
-# every row of rows.go stands for its entry
 def lra.go(os: List<&2, Ls.Obs>, +all: List<&2, Sg.Seen>, +k: Nat) -> {lra.all(Ls.rows.go(os, all, k), os, Ls.scan.go(Ls.seens(os), all), k) == True{} : Bool}:
   match os:
     case Nil{}:

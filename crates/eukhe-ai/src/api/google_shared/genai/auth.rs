@@ -18,16 +18,13 @@ const REQUIRED_VERTEX_AI_SCOPE: &str = "https://www.googleapis.com/auth/cloud-pl
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const JWT_BEARER_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const NO_ADC_FOUND: &str = "Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information.";
-/// gcp-metadata's availability probe timeout.
 const METADATA_PROBE_TIMEOUT: Duration = Duration::from_millis(3000);
 
-/// `googleAuthOptions` the adapters pass (`{ keyFilename }`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GoogleAuthOptions {
   pub key_filename: String,
 }
 
-/// The SDK's request authentication.
 pub(super) enum NodeAuth {
   ApiKey(String),
   GoogleAuth(Option<GoogleAuthOptions>),
@@ -37,7 +34,6 @@ fn error(message: impl Into<String>) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// Adds `value` unless a header named `name` is already present.
 fn append_header_if_absent(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
   if !has_header(headers, name) {
     append_header(headers, name, value);
@@ -49,7 +45,6 @@ impl NodeAuth {
     api_key.map_or(Self::GoogleAuth(options), Self::ApiKey)
   }
 
-  /// `addAuthHeaders(headers, url)`: never overrides a header already set.
   pub(super) async fn add_auth_headers(
     &self,
     headers: &mut Vec<(String, String)>,
@@ -76,7 +71,6 @@ impl NodeAuth {
   }
 }
 
-/// A resolved credential with its access token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AccessCredential {
   pub(super) access_token: String,
@@ -84,8 +78,6 @@ pub(super) struct AccessCredential {
 }
 
 impl AccessCredential {
-  /// `client.getRequestHeaders()`: `authorization` plus the shared
-  /// `x-goog-user-project`.
   fn request_headers(&self) -> Vec<(String, String)> {
     let mut headers = vec![(
       "authorization".to_owned(),
@@ -102,7 +94,6 @@ fn process_env(name: &str) -> Option<String> {
   std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// `googleAuth.getClient()` + an access token.
 async fn get_client(
   options: Option<&GoogleAuthOptions>,
   signal: Option<&AbortSignal>,
@@ -119,7 +110,6 @@ async fn get_client(
   Ok(credential)
 }
 
-/// `path.resolve(p)`.
 fn absolute(path: &Path) -> PathBuf {
   if path.is_absolute() {
     path.to_path_buf()
@@ -128,7 +118,6 @@ fn absolute(path: &Path) -> PathBuf {
   }
 }
 
-/// `fs.createReadStream(path)` + `JSON.parse`.
 fn read_credential_file(path: &Path) -> Result<JsonValue, Thrown> {
   let text = std::fs::read_to_string(path).map_err(|io_error| {
     let message = match io_error.kind() {
@@ -147,7 +136,6 @@ fn read_credential_file(path: &Path) -> Result<JsonValue, Thrown> {
     .map_err(|parse_error| ErrorObject::named("SyntaxError", parse_error.message).thrown())
 }
 
-/// `_getApplicationCredentialsFromFilePath(filePath)`.
 fn read_application_credentials(path: &str) -> Result<JsonValue, Thrown> {
   if path.is_empty() {
     return Err(error("The file path is invalid."));
@@ -163,7 +151,6 @@ fn read_application_credentials(path: &str) -> Result<JsonValue, Thrown> {
   read_credential_file(&resolved)
 }
 
-/// `getApplicationDefaultAsync()`.
 async fn application_default(signal: Option<&AbortSignal>) -> Result<AccessCredential, Thrown> {
   let env_path = process_env(GOOGLE_APPLICATION_CREDENTIALS_ENV)
     .or_else(|| process_env("google_application_credentials"));
@@ -205,7 +192,6 @@ fn required_field<'a>(json: &'a JsonValue, key: &str) -> Result<&'a str, Thrown>
   })
 }
 
-/// `googleAuth.fromJSON(json)` + the client's first token.
 async fn credential_from_json(
   json: &JsonValue,
   signal: Option<&AbortSignal>,
@@ -263,8 +249,6 @@ fn base64url(bytes: &[u8]) -> String {
   base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// The `gtoken` JWT-bearer assertion: `{ alg: "RS256" }` header and
-/// `{ iss, scope, aud, exp, iat }` payload, RS256-signed.
 pub(super) fn sign_jwt_assertion(
   client_email: &str,
   private_key_pem: &str,
@@ -299,7 +283,6 @@ pub(super) fn sign_jwt_assertion(
   Ok(format!("{signing_input}.{}", base64url(&signature)))
 }
 
-/// The DER bytes of a `-----BEGIN PRIVATE KEY-----` PEM block.
 fn pem_to_der(pem: &str) -> Result<Vec<u8>, Thrown> {
   let body: String = pem
     .lines()
@@ -315,7 +298,6 @@ fn pem_to_der(pem: &str) -> Result<Vec<u8>, Thrown> {
     })
 }
 
-/// A form POST to a token endpoint; the parsed JSON response.
 async fn post_form(
   url: &str,
   fields: &[(&str, &str)],
@@ -380,7 +362,6 @@ fn metadata_base() -> String {
   format!("http://{host}/computeMetadata/v1")
 }
 
-/// `gcpMetadata.getGCPResidency() || await gcpMetadata.isAvailable()`.
 async fn is_gce(signal: Option<&AbortSignal>) -> bool {
   let serverless = ["CLOUD_RUN_JOB", "FUNCTION_NAME", "K_SERVICE"]
     .iter()
@@ -408,8 +389,6 @@ async fn is_gce(signal: Option<&AbortSignal>) -> bool {
     .unwrap_or(false)
 }
 
-/// The `Compute` client: the default service account's token from the
-/// metadata server.
 async fn compute_credential(signal: Option<&AbortSignal>) -> Result<AccessCredential, Thrown> {
   let request = HTTP_CLIENT
     .get(format!(

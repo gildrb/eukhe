@@ -69,8 +69,6 @@ impl Client {
     }
   }
 
-  /// Send `command` as `id`; its response, once a roster update showing
-  /// `session` with `isPaused == paused` arrived too.
   fn command_with_push(&mut self, id: &str, command: &Value, session: &str, paused: bool) -> Value {
     self.send_command(id, command);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -134,7 +132,6 @@ fn pause_and_resume_workers_reply_flag_and_push() {
   client.send_command("r1", &json!({ "type": "roster_subscribe" }));
   assert_eq!(client.read_response("r1")["success"], true);
 
-  // A client on main: main's run keeps going; no worker yet.
   client.send_command(
     "p0",
     &json!({ "type": "pause_workers", "activeSessionId": session }),
@@ -145,7 +142,6 @@ fn pause_and_resume_workers_reply_flag_and_push() {
     (&json!(true), &json!({ "workers": [] }))
   );
 
-  // A parent on its child (`ownRun`): this session's run pauses.
   let paused = client.command_with_push(
     "p1",
     &json!({ "type": "pause_workers", "activeSessionId": session, "ownRun": true }),

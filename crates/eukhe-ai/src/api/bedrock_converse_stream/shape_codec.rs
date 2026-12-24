@@ -7,14 +7,11 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::diagnostics::ErrorObject;
 
-/// A Smithy shape.
 pub(crate) enum Shape {
   String,
   Number,
   Boolean,
-  /// Bytes, carried as a base64 string.
   Blob,
-  /// An open JSON document.
   Document,
   List(&'static Shape),
   Map(&'static Shape),
@@ -22,15 +19,12 @@ pub(crate) enum Shape {
   Union(&'static StructShape),
 }
 
-/// The members of a structure or union shape, in schema order.
 pub(crate) struct StructShape {
-  /// The shape name (for error structures: the exception name).
   pub(crate) name: &'static str,
   pub(crate) members: &'static [(&'static str, Shape)],
 }
 
 impl StructShape {
-  /// The shape of member `name`.
   pub(crate) fn member(&self, name: &str) -> Option<&'static Shape> {
     self
       .members
@@ -39,7 +33,6 @@ impl StructShape {
       .map(|(_, shape)| shape)
   }
 
-  /// Both directions visit only non-null members, in schema order.
   fn present<'a>(
     &self,
     record: &'a JsonObject,
@@ -53,7 +46,6 @@ impl StructShape {
   }
 }
 
-/// A string `__type` retains unshaped fields after the modeled fields.
 fn copy_extensions(record: &JsonObject, out: &mut JsonObject) {
   if matches!(record.get("__type"), Some(JsonValue::String(_))) {
     for (key, item) in record {
@@ -62,7 +54,6 @@ fn copy_extensions(record: &JsonObject, out: &mut JsonObject) {
   }
 }
 
-/// `JsonShapeSerializer2.writeValue` for a structure root.
 pub(crate) fn serialize_struct(shape: &StructShape, union: bool, value: &JsonObject) -> JsonObject {
   let mut out = JsonObject::new();
   for (name, member, item) in shape.present(value) {
@@ -85,7 +76,6 @@ pub(crate) fn serialize_struct(shape: &StructShape, union: bool, value: &JsonObj
   out
 }
 
-/// `JsonShapeSerializer2.writeValue` for a nested value.
 fn serialize(shape: &Shape, value: &JsonValue) -> JsonValue {
   match (shape, value) {
     (Shape::Struct(members), JsonValue::Object(object)) => {
@@ -108,16 +98,10 @@ fn serialize(shape: &Shape, value: &JsonValue) -> JsonValue {
         .map(|(key, item)| (key.clone(), serialize(value_shape, item)))
         .collect(),
     ),
-    // Documents, scalars, blobs (already base64), and values whose JSON
-    // type does not match the shape are written as they are.
     _ => value.clone(),
   }
 }
-/// `JsonShapeDeserializer2._readStruct`.
-///
 /// # Errors
-///
-/// The SDK's `fromBase64` `TypeError` for a malformed blob.
 pub(crate) fn deserialize_struct(
   shape: &StructShape,
   union: bool,
@@ -130,8 +114,6 @@ pub(crate) fn deserialize_struct(
   if !union {
     copy_extensions(record, &mut out);
   } else if out.is_empty() {
-    // A null known member is still known. Only a single unknown key
-    // other than `__type` becomes `$unknown`.
     let mut unknown = record
       .iter()
       .filter(|(key, _)| *key != "__type" && shape.member(key).is_none());
@@ -145,7 +127,6 @@ pub(crate) fn deserialize_struct(
   Ok(out)
 }
 
-/// `JsonShapeDeserializer2._read`.
 fn deserialize(shape: &Shape, value: &JsonValue) -> Result<JsonValue, ErrorObject> {
   Ok(match (shape, value) {
     (Shape::Struct(members), JsonValue::Object(object)) => {

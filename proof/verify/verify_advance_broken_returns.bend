@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW verify_advance_broken_returns
-#
-# PROOF: the step is a return with the broken checks opened
-# (LA.va.broken_is: none is due, the label is the spec's by LAW
-# verify_label_is_spec, unverified by the premise, a check and room); the
-# slot at every index of the code's reopen is the spec's rerun
-# (LA.va.reopen_nth).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

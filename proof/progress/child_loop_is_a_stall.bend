@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_loop_is_a_stall
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/progress.bend as Pr
@@ -17,10 +15,6 @@ def pp.loops_app(ps: List<&2, Pr.Peek>, +hist: List<&2, Nat>, +more: List<&2, Na
           (w, lr) = l
           (LA.pp.within_app(seg, hist, more, w), pp.loops_app(rest, hist, more, lr))
 
-# The subagent watch
-# ------------------
-
-# the quiet polls a list of polls is, for bend/child.bend
 def pp.sames(ps: List<&2, Pr.Peek>) -> List<&2, Ch.Hush>:
   match ps:
     case Nil{}:
@@ -40,7 +34,6 @@ def pp.len_sames(ps: List<&2, Pr.Peek>) -> {List.length(&2, Ch.Hush, pp.sames(ps
           %Equal.sym(Nat, List.length(&2, Ch.Hush, pp.sames(rest)), List.length(&2, Pr.Peek, rest), pp.len_sames(rest)) : {1n+_ == 1n+List.length(&2, Pr.Peek, rest) : Nat}
           {==}
 
-# a watching verdict holds token t
 def pp.Keep(x: Ch.Next, +t: Maybe<&2, Nat>) -> Data:
   match x:
     case Ch.Watch{w}:
@@ -57,7 +50,6 @@ def pp.spend_keeps(r: Nat, +tok: Maybe<&2, Nat>, +n: Nat) -> pp.Keep(Ch.spend(r,
     case 1n+p:
       {==}
 
-# a poll that reads the token the watch holds keeps it
 def pp.same_keeps(+cfg: Ch.Cfg, w: Ch.W, +e: Nat) -> pp.Keep(Ch.look(cfg, w, e, Ch.Busy{Ch.W.tok(w)}), Ch.W.tok(w)):
   match w:
     case Ch.W{+tok, +l, +n}:
@@ -68,7 +60,6 @@ def pp.keep_eq(x: Ch.Next, +a: Maybe<&2, Nat>, +b: Maybe<&2, Nat>, e: {a == b : 
   %e : pp.Keep(x, _)
   k
 
-# the watch over the polls of a looping child is the watch over quiet polls
 def pp.watch_hush(ps: List<&2, Pr.Peek>, +cfg: Ch.Cfg, +hist: List<&2, Nat>, x: Ch.Next, l: Pr.Loops(ps, hist), +inv: pp.Keep(x, Some{Pr.work(hist)})) -> {Pr.watch(ps, cfg, hist, x) == Ch.hush(pp.sames(ps), cfg, x) : Ch.Next}:
   match ps:
     case Nil{}:
@@ -93,7 +84,6 @@ def pp.watch_hush(ps: List<&2, Pr.Peek>, +cfg: Ch.Cfg, +hist: List<&2, Nat>, x: 
               (w, lr) = l
               pp.watch_hush(rest, cfg, List.append(&2, Nat, hist, seg), Ch.Quiet{}, pp.loops_app(rest, hist, seg, lr), Unit{})
 
-# the bound over the quiet polls the polls are
 def pp.long_sames(+w: Ch.W, +ps: List<&2, Pr.Peek>, long: {Nat.is_le(Ch.W.left(w), 1n+List.length(&2, Pr.Peek, ps)) == True{} : Bool}) -> {Nat.is_le(Ch.W.left(w), 1n+List.length(&2, Ch.Hush, pp.sames(ps))) == True{} : Bool}:
   %Equal.sym(Nat, List.length(&2, Ch.Hush, pp.sames(ps)), List.length(&2, Pr.Peek, ps), pp.len_sames(ps)) : {Nat.is_le(Ch.W.left(w), 1n+_) == True{} : Bool}
   long

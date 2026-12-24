@@ -7,8 +7,6 @@ use crate::child_workspace::WorkspaceMode;
 use crate::durable::deps::{ParentLink, SessionRole};
 use crate::durable::{open_session, SessionConfig, SessionStorage};
 
-/// The places and workspaces the host was asked to spawn, by tree path:
-/// a split's two children spawn concurrently, in either order.
 fn spawned(host: &FakeHost) -> Vec<(Option<TreePlace>, WorkspaceMode)> {
   let mut spawns: Vec<_> = lock(&host.state)
     .spawns
@@ -51,9 +49,6 @@ async fn a_split_spawns_both_children_in_their_own_copies() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// The system prompt of the first request of a child session opened at
-/// `place`, as the daemon opens a spawned child (its place from the
-/// spawn's metadata, a child host to split through).
 async fn first_system_prompt(place: TreePlace, host: Arc<FakeHost>) -> String {
   first_request(place, host).await.0
 }
@@ -124,8 +119,6 @@ async fn first_request(place: TreePlace, host: Arc<FakeHost>) -> (String, Vec<St
   system.expect("the request was captured")
 }
 
-/// The parent's task text says nothing of splitting: the child's own
-/// system prompt carries the split rule, its scope and its room to split.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_split_childs_first_request_states_the_split_rule_and_its_scope() {
   let setup = setup();
@@ -151,9 +144,6 @@ async fn a_split_childs_first_request_states_the_split_rule_and_its_scope() {
   );
 }
 
-/// Regression: a workflow's writing agent is a node of its session's
-/// tree. Alone in its batch, the root's agent was told it is the root;
-/// it is node L, below the root, in its own copy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workflow_agent_of_the_root_is_a_node_below_it() {
   use crate::durable::workflow::{batch, tree as workflow_tree};
@@ -224,9 +214,6 @@ async fn a_refused_split_names_its_first_failing_check_and_spawns_nothing() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A split whose children cannot be created fails, never a success with
-/// no children: the model reads both children's errors as the tool's
-/// result, and the user sees the failure once, as one display-only row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_split_whose_children_cannot_start_fails_and_shows_it_once() {
   let setup = setup();
@@ -277,8 +264,6 @@ async fn a_split_whose_children_cannot_start_fails_and_shows_it_once() {
       && notices[0].contains("the worker socket cannot be bound"),
     "{notices:?}"
   );
-  // The failed admission rolled back: the node splits again with the
-  // same names and scopes, and this time the children start.
   lock(&host.state).spawn_error = None;
   let spawns_before_retry = host.spawn_keys().len();
   let retry = request_turn(
@@ -326,7 +311,6 @@ async fn a_help_leaf_works_read_only_in_the_parents_directory() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Completed research keeps its answers for later writing and synthesis.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn completed_research_preserves_later_workflow_stages() {
   use crate::durable::workflow::{batch, tree as workflow_tree};
@@ -551,8 +535,6 @@ async fn an_abort_of_the_turn_cancels_every_child_of_the_subtree() {
       .await
       .unwrap();
   }
-  // Each child's task reacts to its abort on its own, so the host hears
-  // the two cancels in either order.
   let mut cancelled: Vec<String> = lock(&host.state)
     .cancels
     .iter()

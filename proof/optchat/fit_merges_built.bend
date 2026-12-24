@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW fit_merges_built
-
 import Base
 import ../../bend/optchat/fit.bend as OFit
 import ../../bend/optchat/info.bend as OInfo
@@ -11,9 +9,6 @@ import ./base/step.bend as LA
 def pf.fst_cons(-n: ONode.Node, r: List<&2, ONode.Node> & List<&2, ONode.Node>) -> {n <> Pair.fst(List<&2, ONode.Node>, List<&2, ONode.Node>, r) == Pair.fst(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit.cons(n, r)) : List<&2, ONode.Node>}:
   (ms, out) = r
   {==}
-
-# A fit merges into built parents
-# -------------------------------
 
 def pf.built_step(-info: OInfo.Info, -v: List<&2, ONode.Node>, -a: ONode.Node, -rest: List<&2, ONode.Node>, cm: LA.pf.Cand(info, v, Some{a}), br: S.Built(info, rest)) -> S.Built(info, ONode.Node.parent(a) <> rest):
   (hs, bs) = cm

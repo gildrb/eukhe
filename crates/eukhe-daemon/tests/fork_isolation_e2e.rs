@@ -26,8 +26,6 @@ mod command_client;
 type Client = command_client::Client<20, 30, 5>;
 
 impl Client {
-  /// The first `roster_update` push whose changed entries satisfy
-  /// `accept` (the roster observer's convergence wait).
   fn next_roster_update<F>(&mut self, mut accept: F) -> serde_json::Value
   where
     F: FnMut(&serde_json::Value) -> bool,
@@ -45,7 +43,6 @@ impl Client {
     }
   }
 
-  /// One scripted prompt turn (`prompt_and_wait`) on the session `id`.
   fn scripted_turn(&mut self, id: &str, session_id: &str, message: &str) -> serde_json::Value {
     self.send_command(
       id,
@@ -61,7 +58,6 @@ impl Client {
   }
 }
 
-/// The text of every message row in a `get_messages` response.
 fn message_texts(client: &mut Client, id: &str, session_id: &str) -> Vec<String> {
   client.send_command(
     id,
@@ -85,8 +81,6 @@ fn message_texts(client: &mut Client, id: &str, session_id: &str) -> Vec<String>
     .collect()
 }
 
-/// The sessions' concatenated commit logs (the durable transcripts: each
-/// session is a storage directory with its `main.jsonl` commit log).
 fn session_dir_text(session_dir: &std::path::Path) -> String {
   std::fs::read_dir(session_dir)
     .expect("read session dir")
@@ -161,15 +155,11 @@ fn the_fork_is_a_fully_detached_session() {
 
   client_a.scripted_turn("p1", &original_active, "fork point message");
 
-  // The roster observer: the agents-view surface that must keep seeing
-  // both sessions, each owned by the worker that serves it.
   let mut observer = Client::connect_checked(&socket);
   observer.send_command("r1", &serde_json::json!({ "type": "roster_subscribe" }));
   let subscribed = observer.read_response("r1");
   assert_eq!(subscribed["success"], true, "roster_subscribe failed");
 
-  // THE FORK: branch before the user message; the worker moves onto the
-  // forked file under its unchanged address.
   client_a.send_command(
     "g1",
     &serde_json::json!({
@@ -203,8 +193,6 @@ fn the_fork_is_a_fully_detached_session() {
     serde_json::json!("fork point message")
   );
 
-  // The fork's identity moved: the worker serves a new durable id and
-  // file under the same address.
   client_a.send_command(
     "s1",
     &serde_json::json!({ "type": "get_session_stats", "activeSessionId": original_active }),
@@ -225,8 +213,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the original file survives the fork"
   );
 
-  // The supervisor's roster saw the fork (the worker's roster push): the
-  // fork's row exists under the fork's durable id.
   let fork_row = observer.next_roster_update(|line| {
     line["changed"].as_array().is_some_and(|entries| {
       entries.iter().any(|entry| {
@@ -290,14 +276,11 @@ fn the_fork_is_a_fully_detached_session() {
   let attached_b = client_b.read_response("a2");
   assert_eq!(attached_b["success"], true, "attach B failed: {attached_b}");
 
-  // The message the operator sent in the ORIGINAL session.
   client_b.scripted_turn("p2", &reopened_id, "message for the original");
 
   let fork_texts = message_texts(&mut client_a, "m1", &original_active);
   let texts = session_dir_text(&session_dir);
 
-  // PIN 1: the re-open of the original resolved to the ORIGINAL session
-  // (its own worker), never the fork.
   assert_eq!(
         reopened_durable, original_durable,
         "the create over the original file must open the original, not the fork (the values print above)"
@@ -307,8 +290,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the original's re-open must not reuse the fork worker's address"
   );
 
-  // PIN 2 (the operator's report): the original's message never lands
-  // in the fork's transcript.
   assert!(
     !fork_texts
       .iter()
@@ -324,7 +305,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the original's message must reach the original's file"
   );
 
-  // THE REVERSE PIN: the fork's own message never lands in the original.
   client_a.scripted_turn("p3", &original_active, "message for the fork");
   let original_texts = message_texts(&mut client_b, "m2", &reopened_id);
   assert!(
@@ -342,7 +322,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the fork's own message must reach the fork's file"
   );
 
-  // THE INDEPENDENCE PIN: the fork's client keeps serving its own turns.
   let fork_texts = message_texts(&mut client_a, "m3", &original_active);
   assert!(
     fork_texts
@@ -418,16 +397,10 @@ fn the_fork_is_a_fully_detached_session() {
   );
 }
 
-/// One session's durable commit log (`<storage>/main.jsonl`; the
-/// `sessionFile` the daemon reports is the storage directory).
 fn session_file_text(path: &str) -> String {
   std::fs::read_to_string(std::path::Path::new(path).join("main.jsonl")).unwrap_or_default()
 }
 
-/// FINDING 3's restart pin: a daemon restart AFTER a failed identity
-/// persist, BEFORE any new roster write — the boot serves the NEW identity
-/// (never replays the old session) because the boot paths reconcile the
-/// resident from the live worker state before the routing opens.
 #[test]
 fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -447,7 +420,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   )
   .expect("write script");
 
-  // Supervisor A: the original session, the fork, the failed persist.
   let mut supervisor_a = spawn_daemon(&socket, &agent_dir);
   let mut client_a = Client::connect_checked(&socket);
   let mut observer = Client::connect_checked(&socket);
@@ -539,8 +511,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
     })
   });
 
-  // The LIVE isolation still holds with the failed persist (the
-  // in-memory identity follows the worker).
   let mut prober = Client::connect_checked(&socket);
   prober.send_command(
     "c2",
@@ -574,8 +544,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   let _supervisor_b = spawn_daemon(&socket, &agent_dir);
   wait_socket_accepts(&socket, Duration::from_secs(15));
 
-  // The boot adopts the live worker and reconciles from its live state
-  // BEFORE the routing opens: the address serves the FORK.
   let mut client_b = Client::connect_checked(&socket);
   let deadline = Instant::now() + Duration::from_secs(15);
   let restarted = loop {
@@ -596,8 +564,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   );
   assert_eq!(restarted["data"]["sessionId"], fork_durable);
 
-  // The reconciliation re-persisted the repaired record: a future
-  // restart reads the FORK's identity, never the original's.
   let repaired_record = std::fs::read_to_string(&descriptor_path).expect("the repaired record");
   assert!(
     repaired_record.contains(&fork_durable),
@@ -608,8 +574,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
     "the durable record dropped the original's identity"
   );
 
-  // THE ISOLATION AT BOOT: the original's routes still open the
-  // original, never the fork worker.
   let mut client_c = Client::connect_checked(&socket);
   client_c.send_command(
     "c3",
@@ -652,7 +616,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
     "the original's message never reaches the fork's file"
   );
 
-  // The fork's own sends still flow its own way after the restart.
   client_b.scripted_turn("p4", &address, "message for the fork");
   let fork_texts = message_texts(&mut client_b, "m1", &address);
   assert!(

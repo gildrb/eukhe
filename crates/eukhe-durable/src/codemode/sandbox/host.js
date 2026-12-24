@@ -1,17 +1,3 @@
-// Evaluated in the VM before `prelude.js`, so the prelude's lockdown freezes what it installs. Makes a run
-// deterministic, as pi-codemode's deterministic mode does through WASI (`runtime/vm.js`):
-// - Time: `Date` reads virtual time, `startedAt` and then the `now` of the result being processed
-//   (`setNow`), never going backwards.
-// - Timezone: UTC, not the host's. Local-time getters, setters, constructors, parsing, and formatting
-//   use UTC; `getTimezoneOffset()` is 0.
-// - Randomness: `Math.random()` draws from mulberry32 over the seed.
-// `WeakRef` and `FinalizationRegistry` are not added to the context at all (`vm.rs`).
-//
-// Evaluates to `(startedAt, seed) => { setNow, bridge, describe }`:
-// - `setNow(ms)`: the clock while the next result is processed.
-// - `bridge(post)`: the prelude's `bridge(kind, a, b, c)`, posting `[kind, a, b, c]` as JSON text (`undefined`
-//   becomes `null`; the prelude never passes `null`), with strings made well-formed so the host can decode them.
-// - `describe(error)`: a compile error as `{ name, message, stack }` JSON (pi-codemode `describeException`).
 (function (startedAt, seed) {
 	"use strict";
 
@@ -32,19 +18,14 @@
 
 	let now = startedAt;
 
-	// The ISO format QuickJS parses strictly (`js_date_parse_isostring`): group 1 is the time, group 2 the zone.
 	const ISO = /^(?:[+-]\d{6}|\d{4})(?:-\d\d(?:-\d\d)?)?(T\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?)?(Z|[+-]\d+(?::\d\d)?)?$/;
 
-	// Text QuickJS would read in the host's local time is read as UTC. An ISO date-time without a zone gets
-	// "Z"; date-only ISO text is UTC already. Any other format goes to QuickJS's free-form parser after a
-	// leading "GMT": a zone in the text overrides it, so zoned text keeps its zone and the rest reads as UTC.
 	function parseUtc(text) {
 		const iso = ISO.exec(text);
 		if (iso === null) return realParse("GMT " + text);
 		return iso[1] !== undefined && iso[2] === undefined ? realParse(text + "Z") : realParse(text);
 	}
 
-	// OrdinaryToPrimitive with the default hint (valueOf first), as `new Date(value)` applies it.
 	function primitive(value) {
 		if ((typeof value !== "object" || value === null) && typeof value !== "function") return value;
 		const toPrimitive = value[Symbol.toPrimitive];
@@ -99,7 +80,6 @@
 		return date.getUTCMonth() + 1 + "/" + date.getUTCDate() + "/" + date.getUTCFullYear();
 	}
 
-	// `this` must be a Date (the getter's TypeError otherwise); an invalid one formats as "Invalid Date".
 	function format(render) {
 		return function () {
 			if (isNaNNumber(timeOf(this))) return "Invalid Date";
@@ -124,7 +104,6 @@
 	Object.defineProperty(VirtualDate, "length", { value: 7 });
 	Object.defineProperty(VirtualDate, "name", { value: "Date" });
 	VirtualDate.prototype = proto;
-	// Method shorthands: a named function expression `now` would shadow the clock.
 	const statics = {
 		now() {
 			return floor(now);
@@ -167,7 +146,6 @@
 			configurable: true,
 		});
 	}
-	// Annex B: two-digit-year forms of the local getter and setter.
 	if (typeof proto.getYear === "function") {
 		proto.getYear = function getYear() {
 			const time = timeOf(this);
@@ -196,7 +174,6 @@
 	proto.toLocaleTimeString = format(localeTime);
 	Object.defineProperty(globalThis, "Date", { value: VirtualDate, writable: true, configurable: true });
 
-	// mulberry32: one 32-bit draw per call; two draws make a double in [0, 1) with 53 random bits.
 	let state = (seed ^ 0x9e3779b9) >>> 0;
 	function draw() {
 		state = (state + 0x6d2b79f5) >>> 0;

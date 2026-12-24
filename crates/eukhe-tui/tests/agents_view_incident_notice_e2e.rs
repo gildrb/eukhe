@@ -219,8 +219,6 @@ async fn renders_the_collapsed_worker_crash_notice_line() {
     frames_text.contains("run eukhe incident for the timeline"),
     "{frames_text}"
   );
-  // The notice rides under the splash, above the search prompt, behind
-  // the one-column gutter and the warning mark.
   let notice_line = frames_text
     .lines()
     .find(|line| line.contains("crashed at"))
@@ -354,8 +352,6 @@ async fn esc_cancels_an_armed_delete_confirmation_and_keeps_the_notice() {
     None => std::env::remove_var("EUKHE_CODING_AGENT_DIR"),
   }
 
-  // The run exited through the empty-editor Esc (the delete confirm
-  // consumed the dismissal), and the notice stayed visible to the end.
   assert_eq!(outcome.selection, None);
   let last_frame = outcome.frames.last().expect("the final frame");
   assert!(

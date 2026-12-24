@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_stand_answers_once
-#
-# PROOF: the walk's Stands and the text read the reply as Plain, which answers the run; an answered run stays so and counts no further answer.
-
 import Base
 import ../../bend/run/request.bend as RnRequest
 import ../../bend/run/state.bend as RnState

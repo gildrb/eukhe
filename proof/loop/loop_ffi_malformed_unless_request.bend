@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_ffi_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (le.ci_req_all of proof/loop/base/reads.bend); when it
-# reads none the entry answers the malformed error, which the premise
-# excludes.
-
 import Base
 import ../../bend/ffi_loop.bend as FLp
 import ../../bend/wire.bend as Wr

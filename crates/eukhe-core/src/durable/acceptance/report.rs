@@ -10,22 +10,13 @@ use super::evidence::MAX_JUDGE_EVIDENCE_CHARS;
 use super::evidence::{read_answer, Judge, JudgeQuestion, JudgeReply, JudgeRequest, ModelJudge};
 use crate::durable::{EukheSession, HarnessCell};
 
-/// What the judge read in a final answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerReading {
-  /// The answer states no work of the task left (for
-  /// `JudgeQuestion::WorkLeft`: none the worker can still do now).
   Done,
-  /// The answer states work left (for `JudgeQuestion::WorkLeft`: work the
-  /// worker can still do now): the items the judge listed, in its own
-  /// words (empty when it listed none).
   Left(Vec<String>),
-  /// The judge gave no verdict, and why.
   Unjudged(String),
 }
 
-/// The product judge of `session`: one request to its conversation's
-/// model.
 #[must_use]
 pub fn session_judge(session: &EukheSession) -> Arc<dyn Judge> {
   let deps = session.deps();
@@ -35,12 +26,6 @@ pub fn session_judge(session: &EukheSession) -> Arc<dyn Judge> {
   })
 }
 
-/// The judge of a final answer inside a session (the work-left Director,
-/// `crate::durable::directors`): one request to the conversation's model.
-/// A faux model (the verification seams; the product never runs one)
-/// serves its script's replies in order from one queue for every request
-/// of the session, so a judge request would take a turn's answer: it takes
-/// none, and the reading is no verdict.
 pub(crate) fn answer_judge(
   harness: HarnessCell,
   models: eukhe_ai::models::Models,
@@ -48,7 +33,6 @@ pub(crate) fn answer_judge(
   Arc::new(AnswerJudge(ModelJudge { harness, models }))
 }
 
-/// [`ModelJudge`], but for a conversation on a faux model.
 struct AnswerJudge(ModelJudge);
 
 impl Judge for AnswerJudge {
@@ -74,13 +58,8 @@ impl Judge for AnswerJudge {
   }
 }
 
-/// The api of the faux provider (`eukhe_ai::providers::faux`): `faux` for
-/// the scripted provider, `faux:<time>:<id>` for one registered without an
-/// api of its own.
 const FAUX_API: &str = "faux";
 
-/// Ask `judge` whether `answer`, the final answer of `conversation_id`,
-/// states work of its task left, whatever the reason: one request.
 pub async fn read_final_answer(
   judge: &dyn Judge,
   conversation_id: ConversationId,
@@ -90,11 +69,6 @@ pub async fn read_final_answer(
   read_answer_for(judge, JudgeQuestion::Report, conversation_id, answer, cx).await
 }
 
-/// Ask `judge` whether `answer`, the final answer of `conversation_id`,
-/// leaves task work the worker itself can still do now, without the user:
-/// one request. A step that needs the user, one the worker declined for a
-/// stated reason, an assumption or a next step for the user is no such
-/// work.
 pub(crate) async fn read_work_left(
   judge: &dyn Judge,
   conversation_id: ConversationId,
@@ -104,7 +78,6 @@ pub(crate) async fn read_work_left(
   read_answer_for(judge, JudgeQuestion::WorkLeft, conversation_id, answer, cx).await
 }
 
-/// One judge request on `answer` for `question`, and its reading.
 async fn read_answer_for(
   judge: &dyn Judge,
   question: JudgeQuestion,
@@ -126,9 +99,6 @@ async fn read_answer_for(
   reading(&reply)
 }
 
-/// The reading a judge's reply gives: PASS is done, FAIL is work left
-/// with the lines after the verdict as its items; anything else is no
-/// verdict.
 fn reading(reply: &JudgeReply) -> AnswerReading {
   match (reply, read_answer(reply)) {
     (JudgeReply::Text(_), Answer::Yes) => AnswerReading::Done,
@@ -144,8 +114,6 @@ fn reading(reply: &JudgeReply) -> AnswerReading {
   }
 }
 
-/// The items a FAIL reply lists: its lines after the first, without list
-/// marks, blank lines dropped.
 fn left_items(text: &str) -> Vec<String> {
   text
     .lines()
@@ -160,8 +128,6 @@ fn left_items(text: &str) -> Vec<String> {
 mod tests {
   use super::*;
 
-  /// PASS is done; FAIL lists the items after its first line; a reply
-  /// that is neither, a failed request and a stopped one give no verdict.
   #[test]
   fn a_reply_reads_as_done_left_or_unjudged() {
     let text = |reply: &str| JudgeReply::Text(reply.to_owned());

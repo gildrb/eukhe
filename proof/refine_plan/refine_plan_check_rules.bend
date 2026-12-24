@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW refine_plan_check_rules
-#
-# PROOF: per action and kind, the code's nested checks (skill, factory,
-# when) give the message of the first broken rule of R3's list, rule by
-# rule (rpc.rules).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan
@@ -56,7 +50,6 @@ def rpc.filled(a: Maybe<&2, String>, b: Maybe<&2, String>) -> {Bool.not(Bool.or(
         case Some{z}:
           {==}
 
-# the spec's skill rules of an edit that is a skill create or update
 def rpc.skill.S(+vn: String, args: Maybe<&2, Rp.Args>, +p: Maybe<&2, Rp.Pyref>) -> Maybe<&2, String>:
   RefinePlan.rs_first.at(RefinePlan.RsRule{Maybe.is_none(&2, Rp.Args, args), String.concat([vn, " skill requires arguments"])}, RefinePlan.rs_first.at(RefinePlan.RsRule{Maybe.is_none(&2, Rp.Pyref, p), String.concat([vn, " skill requires python reference"])}, RefinePlan.rs_first.at(RefinePlan.RsRule{Bool.not(RefinePlan.rs_ref_python(p)), String.concat([vn, " skill reference.type must be python"])}, RefinePlan.rs_first.at(RefinePlan.RsRule{Bool.not(RefinePlan.rs_ref_import(p)), String.concat([vn, " skill requires python import"])}, RefinePlan.rs_first.at(RefinePlan.RsRule{Bool.not(RefinePlan.rs_ref_callable(p)), String.concat([vn, " skill requires callable or call_pattern"])}, None{})))))
 

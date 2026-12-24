@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_ffi_answers
-# Every number reads back (LWire.pw6.nat), and so do the two lists
-# (LAW wire_list_round_trip); Bools and tags are closed chars; the entry
-# writes the model's plan as the spec does.
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../bend/ffi_infer_threshold.bend as FT
@@ -12,9 +7,6 @@ import ../../laws/infer_threshold.bend as InferThreshold
 import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
-
-# The reply
-# ---------
 
 def gfa.over(o: M.Over, rest: String) -> {FT.put_over(o, rest) == InferThreshold.spell_over(o, rest) : String}:
   match o:
@@ -37,9 +29,6 @@ def gfa.plan(p: M.Plan) -> {FT.put_plan(p) == InferThreshold.spell_plan(p) : Str
     case M.Plan{+o, +c}:
       %gfa.cut(c) : {FT.put_over(o, FT.put_cut(c)) == InferThreshold.spell_over(o, _) : String}
       gfa.over(o, FT.put_cut(c))
-
-# The request, field by field
-# ---------------------------
 
 def gfa.cuts(+on: Bool, +t: Nat, +last: Nat, +w: Nat, +r: M.Z, +m: M.Z, +keep: Nat, +full: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>,
   hc: {InferThreshold.nats_fit(cuts) == True{} : Bool})

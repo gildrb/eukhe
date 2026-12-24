@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_ffi_exact
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo
@@ -14,18 +12,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_str_exact.bend as PWireStrExact
 import ./base.bend as LA
 
-# Each decoder layer that answers Got gives the prefix of the spec's
-# spelling and a value that fits the wire (a property of the decoder's
-# answer, Unit for Bad, as in proof/wire/wire_str_exact.bend): a Nat by
-# wire_nat_exact and wire_nat_decoded_fits, a String by wire_str_exact and
-# the length its take reads (PWireStrExact.wr_take_spec), a message by its
-# tag, a list item by item, an ask by its tag. A step that does not answer
-# the error form read an ask with nothing left over.
-
-# Strings
-# -------
-
-# a decoded string fits the wire
 def nx.PS(d: Wr.Dec<String>) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -55,9 +41,6 @@ def nx.str_fit(+s: String) -> nx.PS(Wr.get_str(s)):
 
 def nx.str_ex(+s: String) -> PWireStrExact.wr_ps(s, Wr.get_str(s)):
   PWireStrExact.wr_str_top(s, Wr.get_nat(s), {==})
-
-# Messages
-# --------
 
 def nx.PM(s: String, d: Wr.Dec<No.Msg>) -> Type:
   match d:
@@ -102,10 +85,6 @@ def nx.msg_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>
 def nx.msg_spec(+s: String) -> nx.PM(s, FNo.get_msg(s)):
   nx.msg_top(s, Wr.get_nat(s), {==})
 
-# Lists of messages
-# -----------------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def nx.PL1(s: String, m: Nat, d: Wr.Dec<List<&2, No.Msg>>) -> Type:
   match d:
     case Wr.Got{+ms, +r}:
@@ -122,7 +101,6 @@ def nx.list_step(-s: String, +x: No.Msg, +s3: String, -k: Nat, ex: {s == Notice.
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only items that are spellings
 def nx.list_spec(m: Nat, cur: Wr.Dec<No.Msg>, +s: String, pc: nx.PM(s, cur)) -> nx.PL1(s, m, Wr.get_list.go(~No.Msg, ~FNo.get_msg, m, cur)):
   match m cur:
     case 0n Wr.Got{+x, +s3}:
@@ -136,7 +114,6 @@ def nx.list_spec(m: Nat, cur: Wr.Dec<No.Msg>, +s: String, pc: nx.PM(s, cur)) -> 
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder answer says about its input s
 def nx.PLS(s: String, d: Wr.Dec<List<&2, No.Msg>>) -> Type:
   match d:
     case Wr.Got{+ms, +r}:
@@ -179,9 +156,6 @@ def nx.list_top(+s: String, r: Wr.Dec<Nat>, +er: {Wr.get_nat(s) == r : Wr.Dec<Na
 
 def nx.list_ex(+s: String) -> nx.PLS(s, Wr.get_list(~No.Msg, ~FNo.get_msg, s)):
   nx.list_top(s, Wr.get_nat(s), {==})
-
-# Asks
-# ----
 
 def nx.PA(s: String, d: Wr.Dec<No.Ask>) -> Type:
   match d:
@@ -240,14 +214,9 @@ def nx.ask_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a decoded ask is the spelling of an ask that fits, then the rest
 def nx.ask_spec(+s: String) -> nx.PA(s, FNo.get_ask(s)):
   nx.ask_top(s, Wr.get_nat(s), {==})
 
-# The step
-# --------
-
-# an ask that fits, spelled whole as s
 def nx.Ex(s: String) -> Type:
   &q: No.Ask -> {Notice.nt_ask_fits(q) == True{} : Bool} & {s == Notice.nt_spell_ask(q, "") : String}
 

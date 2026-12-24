@@ -1,11 +1,3 @@
-# eukhe: lemmas of the entry proofs of area attack: a spelled request
-# that fits the wire reads back with the rest untouched (ae.agrees to
-# ae.req: the numbers by LVE.ve.nat, the Bools by LVE.ve.bool, the slots
-# as the verify entry reads them, verify's label and the gauges as the
-# strength entry reads them, a round trip of the outcomes written here),
-# and the entry's reply encoders are the spec spellers (ae.put_outcome,
-# ae.answer)
-
 import Base
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
@@ -18,9 +10,6 @@ import ../../../spec/verified/attack_wire.bend as SAW
 import ../../../laws/base.bend as LawsBase
 import ../../verify/base/entry.bend as LVE
 import ../../strength/base/entry.bend as LSE
-
-# Round trips: the value, then the rest, reads back from its spelling
-# -------------------------------------------------------------------
 
 def ae.agrees(m: Maybe<&2, Bool>, rest: String) -> {Wr.Got{m, rest} == FA.get_agrees(Wr.get_nat(SAW.w_agrees(m, rest))) : Wr.Dec<Maybe<&2, Bool>>}:
   match m:
@@ -42,10 +31,6 @@ def ae.outcome(o: At.Outcome, rest: String) -> {Wr.Got{o, rest} == FA.get_outcom
     case At.Unrun{}:
       {==}
 
-# Outcomes
-# --------
-
-# the items of a list of outcomes, then rest
 def ae.items(xs: List<&2, At.Outcome>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -61,12 +46,10 @@ def ae.w_go(xs: List<&2, At.Outcome>, -rest: String) -> {Wr.put_list.go(~At.Outc
       %Equal.sym(Nat & String, Wr.put_list.go(~At.Outcome, ~SAW.w_outcome_s, t, rest), (List.length(&2, At.Outcome, t), ae.items(t, rest)), ae.w_go(t, rest)) : {Wr.put_list.step(~At.Outcome, ~SAW.w_outcome_s, x, _) == (1n+List.length(&2, At.Outcome, t), SAW.w_outcome_s(x, ae.items(t, rest))) : Nat & String}
       {==}
 
-# the spelled outcomes are their count, then the items
 def ae.w_outcomes(+xs: List<&2, At.Outcome>, -rest: String) -> {SAW.w_outcomes(xs, rest) == Wr.put_nat(List.length(&2, At.Outcome, xs), ae.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~At.Outcome, ~SAW.w_outcome_s, xs, rest), (List.length(&2, At.Outcome, xs), ae.items(xs, rest)), ae.w_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, At.Outcome, xs), ae.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x, then t
 def ae.go_rt(+t: List<&2, At.Outcome>, +x: At.Outcome, +rest: String) -> {Wr.get_list.go(~At.Outcome, ~FA.get_outcome, List.length(&2, At.Outcome, t), FA.get_outcome(SAW.w_outcome_s(x, ae.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, At.Outcome>>}:
   match t:
     case Nil{}:
@@ -78,7 +61,6 @@ def ae.go_rt(+t: List<&2, At.Outcome>, +x: At.Outcome, +rest: String) -> {Wr.get
       %Equal.sym(Wr.Dec<List<&2, At.Outcome>>, Wr.get_list.go(~At.Outcome, ~FA.get_outcome, List.length(&2, At.Outcome, u), FA.get_outcome(r2)), Wr.Got{y <> u, rest}, ae.go_rt(u, y, rest)) : {Wr.get_list.cons(At.Outcome, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, At.Outcome>>}
       {==}
 
-# the outcomes, their count within the wire, read back
 def ae.outcomes(xs: List<&2, At.Outcome>, +rest: String, h: {SAW.fit_outcomes(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == FA.get_outcomes(SAW.w_outcomes(xs, rest)) : Wr.Dec<List<&2, At.Outcome>>}:
   match xs:
     case Nil{}:
@@ -88,10 +70,6 @@ def ae.outcomes(xs: List<&2, At.Outcome>, +rest: String, h: {SAW.fit_outcomes(xs
       %LVE.ve.nat(1n+List.length(&2, At.Outcome, t), ae.items(x <> t, rest), h) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~At.Outcome, ~FA.get_outcome, _) : Wr.Dec<List<&2, At.Outcome>>}
       Equal.sym(Wr.Dec<List<&2, At.Outcome>>, Wr.get_list.go(~At.Outcome, ~FA.get_outcome, List.length(&2, At.Outcome, t), FA.get_outcome(SAW.w_outcome_s(x, ae.items(t, rest)))), Wr.Got{x <> t, rest}, ae.go_rt(t, x, rest))
 
-# Requests
-# --------
-
-# a spelled request that fits reads back, and the rest is untouched
 def ae.req(q: FA.Req, +rest: String, h: {SAW.fit_req(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FA.get_req(Wr.get_nat(SAW.w_req(q, rest))) : Wr.Dec<FA.Req>}:
   match q:
     case FA.QOutcome{r}:
@@ -130,9 +108,6 @@ def ae.req(q: FA.Req, +rest: String, h: {SAW.fit_req(q) == True{} : Bool}) -> {W
       %ae.outcomes(os, rest, ho) : {Wr.Got{FA.QExit{base, now, slots, gs, os}, rest} == FA.get_req.exit_os(base, now, slots, gs, _) : Wr.Dec<FA.Req>}
       {==}
 
-# Replies: the encoders are the spec spellers
-# ------------------------------------------
-
 def ae.put_outcome(o: At.Outcome) -> {FA.put_outcome(o, "") == Wr.put_nat(SAW.w_outcome(o), "") : String}:
   match o:
     case At.Survived{}:
@@ -142,7 +117,6 @@ def ae.put_outcome(o: At.Outcome) -> {FA.put_outcome(o, "") == Wr.put_nat(SAW.w_
     case At.Unrun{}:
       {==}
 
-# the reply of a request is the spec's spelling of the model's decision
 def ae.answer(q: FA.Req) -> {FA.answer(q) == SAW.w_reply(q) : String}:
   match q:
     case FA.QOutcome{r}:

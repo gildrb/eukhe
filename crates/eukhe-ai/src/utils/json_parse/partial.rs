@@ -3,13 +3,10 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 use super::js_json;
 use crate::utils::js::{js_ordered_object, js_trim};
 
-/// Why a partial parse failed (`PartialJSON`, `MalformedJSON`, a nested
-/// `SyntaxError`, or an empty input).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub(crate) struct PartialParseError(String);
 
-/// `partial-json`'s `parse(text)`.
 pub(crate) fn parse(text: &str) -> Result<JsonValue, PartialParseError> {
   let trimmed = js_trim(text);
   if trimmed.is_empty() {
@@ -23,16 +20,12 @@ pub(crate) fn parse(text: &str) -> Result<JsonValue, PartialParseError> {
   parser.parse_any()
 }
 
-/// JS `String.prototype.substring(start, end)`: clamps to the length and
-/// swaps reversed bounds. Indices here always sit on ASCII delimiters or the
-/// string ends, so byte offsets equal UTF-16 offsets for slicing purposes.
 fn substring(text: &str, start: usize, end: usize) -> &str {
   let start = start.min(text.len());
   let end = end.min(text.len());
   &text[start.min(end)..start.max(end)]
 }
 
-/// JS `text.lastIndexOf(needle)` mapped onto `substring`'s bounds: `-1` becomes 0.
 fn last_index_of(text: &str, needle: char) -> usize {
   text.rfind(needle).unwrap_or(0)
 }
@@ -64,8 +57,6 @@ impl Parser<'_> {
     self.text.get(self.index..).unwrap_or("")
   }
 
-  /// `jsonString.substring(index, index + n) === literal`, or a strict
-  /// prefix of `literal` running to the end of the input.
   fn matches_literal(&self, literal: &str, min_remaining: usize) -> bool {
     let rest = self.rest();
     rest.starts_with(literal)
@@ -126,7 +117,6 @@ impl Parser<'_> {
       substring(self.text, start, self.index - escape_offset)
     );
     json_parse(&closed).or_else(|_| {
-      // Invalid escape sequence: drop everything from the last backslash.
       let fallback = format!(
         "{}\"",
         substring(self.text, start, last_index_of(self.text, '\\'))
@@ -139,13 +129,10 @@ impl Parser<'_> {
     self.index += 1;
     self.skip_blank();
     let mut object = JsonObject::new();
-    // Every failure inside returns the object built so far (`Allow.OBJ`).
     let _ = self.parse_obj_members(&mut object);
     JsonValue::Object(js_ordered_object(object))
   }
 
-  /// The member loop of `parseObj`. `Ok(())` after the closing brace;
-  /// `Err` when the input ended or failed early (the caller keeps `object`).
   fn parse_obj_members(&mut self, object: &mut JsonObject) -> Result<(), PartialParseError> {
     while self.byte() != Some(b'}') {
       self.skip_blank();
@@ -157,10 +144,8 @@ impl Parser<'_> {
         other => other.to_string(),
       };
       self.skip_blank();
-      self.index += 1; // skip colon
+      self.index += 1;
       let value = self.parse_any()?;
-      // `obj[key] = value`: assigning `__proto__` sets the prototype
-      // (or is ignored), never an own property.
       if key != "__proto__" {
         object.insert(key, value);
       }
@@ -169,14 +154,13 @@ impl Parser<'_> {
         self.index += 1;
       }
     }
-    self.index += 1; // skip final brace
+    self.index += 1;
     Ok(())
   }
 
   fn parse_arr(&mut self) -> JsonValue {
     self.index += 1;
     let mut items = Vec::new();
-    // Every failure inside returns the array built so far (`Allow.ARR`).
     let _ = self.parse_arr_items(&mut items);
     JsonValue::Array(items)
   }
@@ -189,7 +173,7 @@ impl Parser<'_> {
         self.index += 1;
       }
     }
-    self.index += 1; // skip final bracket
+    self.index += 1;
     Ok(())
   }
 

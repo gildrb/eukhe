@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW env_registered_only
-#
-# PROOF: the registry lists the upper case of n (LN.pcn.listed_only), which is n in ASCII upper case (LN.pcn.case_up).
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv

@@ -97,17 +97,11 @@ REPOSITORY = "anomalyco/models.dev"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}.git"
 PUBLISHED = "https://models.dev/api.json"
 
-# The levels of an Eukhe thinking ladder, weakest first, and the ones the
-# default reasoning ladder offers without an entry in the map.
 DEFAULT_LADDER = ("minimal", "low", "medium", "high")
 EXTRA_LEVELS = ("xhigh", "max")
-# Wire APIs where a request without a thinking block does not think: off is
-# always available there, whatever controls the host lists.
 OPT_IN_THINKING_APIS = {"anthropic-messages", "bedrock-converse-stream"}
-# Specialized models.dev types are no chat models.
 CHAT_TYPES = {None, "chat"}
 
-# The snapshot keeps what the mapping reads, and the name.
 PROVIDER_FIELDS = ("name", "npm", "api")
 MODEL_FIELDS = (
   "name",
@@ -136,11 +130,6 @@ def canonical_json(value) -> str:
 
 def sha256_text(text: str) -> str:
   return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-# --------------------------------------------------------------------------
-# Inputs
-# --------------------------------------------------------------------------
 
 
 def load_overrides(path: Path = OVERRIDES) -> dict:
@@ -199,11 +188,6 @@ def load_snapshot(snapshot: Path = SNAPSHOT, pin: Path = PIN) -> dict:
   return json.loads(text)
 
 
-# --------------------------------------------------------------------------
-# The mapping
-# --------------------------------------------------------------------------
-
-
 def route_for(spec: dict, model_id: str, model: dict) -> dict | None:
   npm = (model.get("provider") or {}).get("npm")
   for route in spec["routes"]:
@@ -233,13 +217,11 @@ def thinking_level_map(model: dict, api: str) -> dict | None:
     option.get("type"): option for option in model.get("reasoning_options") or []
   }
   if not options:
-    # Always on, no caller control: no level to offer, no field to send.
     return {level: None for level in ("off", *DEFAULT_LADDER)}
   effort = options.get("effort", {}).get("values")
   toggle = "toggle" in options
   if not effort:
     budget = options.get("budget_tokens")
-    # A budget that cannot go to zero, with no on/off control: no off.
     if (
       budget is not None
       and not toggle
@@ -374,12 +356,6 @@ def bundled_catalog_text() -> str:
   return catalog_text(load_snapshot(), load_overrides(), load_compiled())
 
 
-# --------------------------------------------------------------------------
-# Refresh: build models.dev's v1 API at a commit and project it
-# --------------------------------------------------------------------------
-
-# models.dev's own generator (packages/core) builds the v1 API; the default
-# model-type filter is what https://models.dev/api.json serves.
 GENERATOR = """\
 import {{ generateCatalog, filterCatalogByModelType }} from "./packages/core/src/index.ts";
 const catalog = filterCatalogByModelType(await generateCatalog(process.cwd()), "default");

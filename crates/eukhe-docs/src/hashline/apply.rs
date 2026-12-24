@@ -16,8 +16,6 @@ use super::{
 };
 use crate::{diff::line_runs, error::EditError, store::Clipboard};
 
-/// The origin of each line of `new` (split on `\n`) in `old`, from the
-/// equal runs of a line diff; `None` for a line only in `new`.
 pub(crate) fn diff_origins(old: &str, new: &str) -> Vec<Option<usize>> {
   let mut origins = vec![None; new.split('\n').count()];
   for run in line_runs(old, new) {
@@ -30,8 +28,6 @@ pub(crate) fn diff_origins(old: &str, new: &str) -> Vec<Option<usize>> {
   origins
 }
 
-/// A line containing only closing delimiters and an optional trailing
-/// separator.
 pub(crate) static STRUCTURAL_CLOSER_RE: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"^\s*[)\]}]+[;,]?\s*$").expect("valid structural-closer regex"));
 
@@ -189,7 +185,6 @@ fn repair_indentation(edits: &mut [Edit], lines: &[&str]) -> Vec<String> {
   }
 }
 
-/// Longest nonblank overlap at a replacement boundary.
 fn overlap(left: &[&str], right: &[&str]) -> usize {
   for count in (1..=left.len().min(right.len())).rev() {
     let candidate = &right[..count];
@@ -276,8 +271,6 @@ fn body_indent<'a>(rows: impl Iterator<Item = &'a str>) -> Option<&'a str> {
   (!only_closers).then_some(target)
 }
 
-/// Slide a `PUT >N:` body indented shallower than its anchor past the
-/// closing lines that follow, so it lands at its own depth.
 fn repair_landings(edits: &mut [Edit], lines: &[&str], targeted: &HashSet<u32>) -> Vec<String> {
   let mut groups: Vec<InsertGroup<'_>> = Vec::new();
   for edit in edits {
@@ -354,8 +347,6 @@ struct LineEdits<'a> {
   delete: bool,
 }
 
-/// The result text, its first changed line, and the origin of each result
-/// line (see [`ApplyResult::origins`]).
 fn materialize(original: &[&str], edits: &[&Edit]) -> (String, Option<u32>, Vec<Option<usize>>) {
   let mut bof = Vec::new();
   let mut eof = Vec::new();
@@ -396,8 +387,6 @@ fn materialize(original: &[&str], edits: &[&Edit]) -> (String, Option<u32>, Vec<
       Edit::Cut { .. } | Edit::Paste { .. } | Edit::Block { .. } => {}
     }
   }
-  // Buckets preserve payload order. Stream the unmodified runs and their
-  // edits in source order rather than splicing the file once per anchor.
   let mut first = buckets.keys().next().copied();
   let mut lines = Vec::with_capacity(original.len());
   let mut cursor = 0;
@@ -445,8 +434,6 @@ fn materialize(original: &[&str], edits: &[&Edit]) -> (String, Option<u32>, Vec<
   (text.join("\n"), first, origins)
 }
 
-/// Apply parsed edits to LF-normalized text. Clipboard ops read and write
-/// `clipboard`; block ops must already be resolved.
 pub(crate) fn apply_edits(
   text: &str,
   edits: &[Edit],

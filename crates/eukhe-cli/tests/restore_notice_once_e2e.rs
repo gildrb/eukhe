@@ -106,7 +106,6 @@ fn request(socket: &Path, command: &serde_json::Value) -> serde_json::Value {
   loop {
     let mut response = String::new();
     reader.read_line(&mut response).unwrap_or_else(|error| {
-      // The daemon's own log says where the command stuck.
       let agent_dir = socket.parent().expect("the socket's dir").join("agent");
       let log = std::fs::read_to_string(eukhe_daemon::paths::daemon_log_path(socket, &agent_dir))
         .unwrap_or_default();
@@ -142,8 +141,6 @@ fn drive_restarts(socket: &Path, create_config: &serde_json::Value, session_dir:
     snapshot_holds_x(session_dir)
   });
   for k in 1..=RESTARTS {
-    // The TUI's last prompt (its acknowledgement of the worker
-    // before) is answered: no turn runs when the worker dies.
     let prompt = if k == 1 {
       "set x".to_string()
     } else {
@@ -197,7 +194,6 @@ fn drive_restarts(socket: &Path, create_config: &serde_json::Value, session_dir:
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_restore_notice_shows_once_across_reconnects() {
-  // The daemon binds only in a private (0700) directory.
   let dir = tempfile::Builder::new()
     .prefix("restore-notice-")
     .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -207,15 +203,12 @@ async fn each_restore_notice_shows_once_across_reconnects() {
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let socket = dir.path().join("daemon.sock");
-  // The in-process TUI reads the same agent dir as the daemon.
   std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
   let mut command = eukhe_command();
   daemon_mode_args(&mut command, &socket, &agent_dir);
   scrub_provider_keys(&mut command);
   let daemon = Daemon::spawn_listening(&mut command, &socket, Duration::from_secs(15));
 
-  // A worker's first turn sets x and y (y pickles but its unpickle
-  // raises, so each restore loses it); its later turns answer with text.
   let script_path = dir.path().join("script.json");
   std::fs::write(
         &script_path,
@@ -309,8 +302,6 @@ async fn each_restore_notice_shows_once_across_reconnects() {
     RESTARTS,
     "one notice per restore"
   );
-  // The last frame holds the whole inline scrollback (each transcript a
-  // rebuild wrote) and the live area.
   let transcript = outcome.frames.last().map_or_default(String::as_str);
   assert_eq!(
     transcript.matches(RESTORE_ROW).count(),

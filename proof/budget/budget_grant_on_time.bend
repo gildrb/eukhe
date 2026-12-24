@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_grant_on_time
-#
-# PROOF: the granted ask fits (br.res_is), and fitting includes ending on
-# time with the reserves' durations (br.on_time_of); the account answered
-# keeps the deadline.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cron_holds_keep_rest
-# A cancel, a pause and a stop: a case split on the status; a delete
-# builds the job with the same rest. A recovery: a job with no claim
-# stays; with a claim, by cases on the verdict, the status and, for an
-# active job, whether it is a one-shot (a one-shot fired again has its
-# starts withdrawn); the model's verdict is the spec's (LCj.cj.clears).
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_job.bend as CronJob
@@ -54,8 +47,6 @@ def chk.delete(j: Cr.Job) -> {CronJob.rest_spec(Cr.delete(j)) == CronJob.rest_sp
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
       {==}
 
-# an active job whose claim is cleared: a one-shot fired again withdraws
-# its starts, a repeating job keeps them
 def chk.end(s: Cr.Sched, +i: Nat, +nx: Maybe<&2, Nat>, +k: Nat, x: Cr.Claim, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>) -> {CronJob.rest_spec(Cr.recover.end(Cr.is_once(s), i, s, nx, k, x, rs, ss, h)) == CronJob.withdrawn_spec(True{}, Cr.Active{}, s, CronJob.Rest{i, s, rs, ss, h}) : CronJob.Rest}:
   match s:
     case Cr.Once{d}:

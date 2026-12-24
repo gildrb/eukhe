@@ -5,30 +5,13 @@ use anyhow::{anyhow, Context as _, Result};
 use eukhe_bend::rules::fsmode::{self, DirVerdict, Node, Why};
 use eukhe_types::platform::access::current_uid;
 
-/// What [`prepare_socket_dir`] did with a safe socket dir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SocketDir {
-  /// The dir was missing: it is created with the mode the core gives
-  /// (0700), then checked.
   Created,
-  /// The dir exists and passes the check.
   Used,
 }
 
-/// Make `dir` ready to hold sockets. The verdict is the compiled core's
-/// (`eukhe_bend::rules::fsmode::socket_dir`, laws `socket_dir_owned`,
-/// `socket_dir_write_bits` and `fsmode_ffi_answers`): a missing dir (and its
-/// missing parents) is created with mode 0700 in one step, with no window. An existing dir,
-/// and the dir after a create, must be a real directory (not a symbolic
-/// link), owned by this process's uid, with no group or other write bit.
-/// Else the bind is refused: another user could replace the socket in
-/// that dir and read every frame. Read and search bits are harmless: the
-/// socket is 0600 and the peer rule drops other uids.
-///
 /// # Errors
-///
-/// Returns an error that names the dir, what was found and what to do
-/// when the dir is not safe, or when it cannot be inspected or created.
 pub fn prepare_socket_dir(dir: &Path) -> Result<SocketDir> {
   let found = match std::fs::symlink_metadata(dir) {
     Ok(found) => Some(found),
@@ -61,8 +44,6 @@ pub fn prepare_socket_dir(dir: &Path) -> Result<SocketDir> {
         .mode(mode)
         .create(dir)
         .with_context(|| format!("create the socket dir {}", dir.display()))?;
-      // A dir another user created between the look and the create
-      // fails the same check.
       let created = std::fs::symlink_metadata(dir)
         .with_context(|| format!("inspect the socket dir {}", dir.display()))?;
       match verdict(Some(&created)) {
@@ -77,7 +58,6 @@ pub fn prepare_socket_dir(dir: &Path) -> Result<SocketDir> {
   }
 }
 
-/// The core's verdict on what `symlink_metadata` found (`None`: nothing).
 fn verdict(found: Option<&std::fs::Metadata>) -> DirVerdict {
   let own_uid = current_uid();
   match found {
@@ -96,7 +76,6 @@ fn verdict(found: Option<&std::fs::Metadata>) -> DirVerdict {
   }
 }
 
-/// The error of a refused socket dir: what was found and what to do.
 fn refused(dir: &Path, why: Why, found: Option<&std::fs::Metadata>) -> anyhow::Error {
   let own_uid = current_uid();
   let problem = match why {

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW log_plan_runs_the_model
-#
-# The plan of a commit that touches no sidecar file is append, flush,
-# (the first one: directory flush), ack: the plan of the commits after the
-# first does what Lg.more does (pl.plan_more), the plan of the first what
-# Lg.first does (pl.plan_first), each step by step on any storage; the
-# open's plan is the parent's flush, the first step of Lg.run.
-
 import Base
 import ../../spec/durable/log.bend as Lg
 import ../../bend/log.bend as Lr

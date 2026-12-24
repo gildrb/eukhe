@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_report_move_is_owe
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child

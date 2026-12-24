@@ -6,8 +6,6 @@ use super::{
 use crate::kernel::shared::{KERNEL_KILL_VERIFY_MS, KERNEL_TERM_GRACE_MS};
 
 impl Inner {
-  /// Both shutdown entry points join the same teardown. The public one
-  /// spawns its owner task; registry cleanup is already in its own task.
   pub(super) async fn begin_shutdown(&self) -> Option<Arc<MemoSlot>> {
     let existing = lock(&self.shutdown_memo).clone();
     if let Some(existing) = existing {
@@ -21,10 +19,6 @@ impl Inner {
     Some(slot)
   }
 
-  /// Resolves `true` when this call performed the cleanup (false: a
-  /// concurrent teardown won; a joiner's options are ignored — the first
-  /// caller's policy wins). The memoization joins concurrent callers onto
-  /// one in-flight shutdown.
   pub(crate) async fn shutdown_for_cleanup(
     self: &Arc<Self>,
     opts: KernelShutdownOptions,
@@ -42,7 +36,6 @@ impl Inner {
   pub(crate) async fn perform_shutdown(self: &Arc<Self>, opts: KernelShutdownOptions) -> bool {
     if lock(&self.guarded).state == KernelState::Shutdown {
       live_kernels::remove(self);
-      // Scoped read: re-locking inside the comparison self-deadlocks.
       let graceful_in_flight = {
         let g = lock(&self.guarded);
         g.graceful_shutdown_generation == Some(g.start_generation)
@@ -53,7 +46,6 @@ impl Inner {
       self.cleanup_resources(Signal::Term);
       return true;
     }
-    // Captured before any await: teardowns and newer starts bump the counter.
     let generation = lock(&self.guarded).start_generation;
     if opts.snapshot {
       self.flush_snapshot_for_dispose().await;
@@ -61,8 +53,6 @@ impl Inner {
         return false;
       }
     }
-    // Protocol shutdown first: the runtime closes MCP servers and kills
-    // live bash() process groups a bare hard-kill would leak.
     let protocol_shutdown_available = lock(&self.guarded).state == KernelState::Running;
     {
       let mut g = lock(&self.guarded);
@@ -129,7 +119,6 @@ impl Inner {
           }
         }
       }
-      // Done may already have removed this shutdown's waiter.
       lock(&self.guarded).pending_done_waiters.remove(&id);
     }
     {
@@ -177,12 +166,9 @@ impl Inner {
     true
   }
 
-  /// Tear the child down: stop timers, fail pending work, close pipes, kill
-  /// the process, and reap any `bash()` process groups it journaled.
   pub(crate) fn cleanup_resources(&self, kill_signal: Signal) {
     let had_background_work = {
       let mut g = lock(&self.guarded);
-      // Any teardown invalidates in-flight starts.
       g.start_generation += 1;
       if let Some(timer) = lock(&self.snapshot_timer).take() {
         timer.abort();
@@ -192,14 +178,11 @@ impl Inner {
       g.lane_waiters.clear();
       let had_background_work = !g.background_bash_handles.is_empty();
       g.background_bash_handles.clear();
-      // An active request loses its output when rejected below.
       if g.active_execution.is_none() {
         g.background = super::Background::default();
       }
       had_background_work
     };
-    // Teardown kills the handles with the kernel, so owed continuations
-    // waiting on them must hear the settlement once before it is lost.
     if had_background_work {
       self.notify_background_work_settled();
     }
@@ -208,8 +191,6 @@ impl Inner {
     let child = lock(&self.child).take();
     lock(&self.guarded).ready_tx.take();
     if let Some(child) = child {
-      // Dropping the write pipe signals EOF to the child's stdin reader;
-      // closing stdin is equivalent to a shutdown request.
       if let Ok(mut stdin) = child.stdin.try_lock() {
         *stdin = None;
       }
@@ -233,8 +214,6 @@ mod tests {
   use crate::kernel::shared::{KernelManagerOptions, KernelShutdownOptions};
   use crate::kernel::{manager::KernelStartOptions, ReplKernelManager};
 
-  /// A kernel that ignores SIGTERM and never answers the shutdown
-  /// request is killed: the teardown ends with no kernel process alive.
   #[cfg(unix)]
   #[tokio::test]
   async fn teardown_kills_a_kernel_that_ignores_sigterm() {

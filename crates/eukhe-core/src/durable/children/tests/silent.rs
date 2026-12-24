@@ -1,12 +1,6 @@
-//! Silent children (a dynamic workflow's agents): the `label`, `phase`,
-//! and `report` spawn kwargs; a silent child durably retains its full
-//! answer and posts nothing to the parent's inbox.
-
 use super::*;
 use eukhe_durable::storage::jsonl::{open_native_jsonl_storage, JsonlStorageOptions};
 
-/// A silent child keeps its label and phase on its row and its full
-/// answer outside the roster; its task ends without a report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_silent_child_settles_its_row_without_a_report() {
   let setup = setup();
@@ -81,8 +75,6 @@ async fn a_silent_child_settles_its_row_without_a_report() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A silent child whose run failed settles as an error, also without a
-/// report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_silent_child_posts_no_report() {
   let setup = setup();
@@ -168,7 +160,6 @@ async fn legacy_full_answers_migrate_without_promoting_previews_to_results() {
   let missing = handle(&opened, "rlm.answer", target.clone()).await.unwrap();
   assert!(missing["answer"].is_null());
 
-  // An old binary stored the actual full result on the roster row.
   let mut legacy =
     serde_json::to_value(row_of(&opened.harness, row.task_id).await.unwrap()).unwrap();
   legacy["answer"] = json!("legacy complete answer");

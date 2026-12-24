@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW budget_refuse_stopped
-#
-# PROOF: the code's admission is the spec's (br.allows_is): not admitted,
-# the reservation is refused as stopped in the same phase.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

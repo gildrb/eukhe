@@ -1,35 +1,7 @@
-# ffi_stream_failure: the entry of the compiled Bend core for the cause of
-# a failed provider stream and the message a user reads for it
-# (bend/stream_failure.bend; Rust: eukhe-bend rules/stream_failure.rs).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   cause    0 refusal | 1 safety | 2 payment_required | 3 overloaded |
-#            4 rate_limit | 5 server_error | 6 auth | 7 permission |
-#            8 invalid_request | 9 malformed_response | 10 stream_drop |
-#            11 stream_stalled | 12 stream_repeating | 13 unknown
-#   block    0 thinking | 1 text | 2 tool call | 3 none
-#   request  0, type (Maybe<String>), status (Maybe<Nat>)    -> cause
-#            1, cause, type, status, detail, request id      -> message (String)
-#               (type, detail, request id: Maybe<String>)
-#            2, message (String), status, body type, body message, code,
-#               SDK class name, request id                   -> cause, type
-#               (Maybe<String>), message (Maybe<String>: none keeps the raw one)
-#            3, stop reason, request id (Maybe<String>)      -> cause, message
-#            4, block                                        -> message
-#            5, deadline in ms as the host writes it (String) -> message
-#            6, a repeated line (String)                     -> the line as shown
-#            7, limit, period (Nats), the shown line quoted   -> message,
-#               the period recorded (Nat)
-#
-# Malformed input, or input left after the request, answers
-# `E stream_failure: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./stream_failure.bend as Sf
 
-# A request of the entry
 type Req is Data:
   QClassify{t: Maybe<&2, String>, st: Maybe<&2, Nat>}
   QMessage{k: Sf.Cause, t: Maybe<&2, String>, st: Maybe<&2, Nat>, d: Maybe<&2, String>, r: Maybe<&2, String>}
@@ -39,9 +11,6 @@ type Req is Data:
   QStalled{ms: String}
   QShown{line: String}
   QRepeating{limit: Nat, period: Nat, q: String}
-
-# Maybe values and tags
-# ---------------------
 
 def get_mstr.of(r: W.Dec<String>) -> W.Dec<Maybe<&2, String>>:
   match r:
@@ -63,7 +32,6 @@ def get_mstr.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<String> at the start of s
 def get_mstr(s: String) -> W.Dec<Maybe<&2, String>>:
   get_mstr.tag(W.get_nat(s))
 
@@ -87,7 +55,6 @@ def get_mnat.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<Nat> at the start of s
 def get_mnat(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_mnat.tag(W.get_nat(s))
 
@@ -128,7 +95,6 @@ def get_cause.tag(r: W.Dec<Nat>) -> W.Dec<Sf.Cause>:
     case W.Bad{}:
       W.Bad{}
 
-# a cause at the start of s
 def get_cause(s: String) -> W.Dec<Sf.Cause>:
   get_cause.tag(W.get_nat(s))
 
@@ -149,12 +115,8 @@ def get_block.tag(r: W.Dec<Nat>) -> W.Dec<Sf.Block>:
     case W.Bad{}:
       W.Bad{}
 
-# a block at the start of s
 def get_block(s: String) -> W.Dec<Sf.Block>:
   get_block.tag(W.get_nat(s))
-
-# Requests
-# --------
 
 def get_classify.st(t: Maybe<&2, String>, dec: W.Dec<Maybe<&2, Nat>>) -> W.Dec<Req>:
   match dec:
@@ -335,12 +297,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# The entry
-# ---------
 
 def put_mstr(m: Maybe<&2, String>, rest: String) -> String:
   match m:
@@ -395,7 +353,6 @@ def put_repeat(x: Sf.Repeat) -> String:
     case Sf.Repeat{m, p}:
       W.put_str(m, W.put_nat(p, ""))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QClassify{t, st}:
@@ -429,6 +386,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("stream_failure: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

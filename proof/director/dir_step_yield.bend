@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dir_step_yield
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director

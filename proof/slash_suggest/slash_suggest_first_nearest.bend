@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW slash_suggest_first_nearest
-#
-# PROOF: the code's one pass (a right fold keeping the later candidate
-# only when strictly nearer) answers the spec's two passes: by induction on
-# the candidates, its nearest is the first candidate at the fewest edits
-# (ssn.nearest, with LA.ssb.dist for each distance and the Nat comparison
-# lemmas for the tie); its limit test of the typed name's UTF-8 bytes is
-# sp_ok (LSk.sl.bytes0, LA.ssb.ok).
-
 import Base
 import ../../bend/slash_suggest.bend as Ss
 import ../../bend/skill_load.bend as Sl
@@ -15,7 +6,6 @@ import ../../laws/skill_load.bend as SkillLoad
 import ../skill_load/base.bend as LSk
 import ./base.bend as LA
 
-# the nearest candidate the spec names: the first one at the fewest edits m
 def ssn.near(+w: String, cs: List<&2, String>, m: Maybe<&2, Nat>) -> Maybe<&2, Ss.Near>:
   match m:
     case None{}:
@@ -34,7 +24,6 @@ def ssn.keep(+w: String, +x: String, +t: List<&2, String>, +e: Nat, b: Bool, +eb
       %Equal.sym(Bool, Nat.is_eq(SlashSuggest.sp_lev(w, x), SlashSuggest.sp_lev(w, x)), True{}, LA.ssb.eq_refl(SlashSuggest.sp_lev(w, x))) : {Some{Ss.Near{0n, SlashSuggest.sp_lev(w, x)}} == Some{Ss.Near{SlashSuggest.sp_pick(_, 0n, Nat.add(1n, SlashSuggest.sp_at(w, SlashSuggest.sp_lev(w, x), t))), SlashSuggest.sp_lev(w, x)}} : Maybe<&2, Ss.Near>}
       {==}
 
-# one step of the fold: the head x before the rest's answer m
 def ssn.step(+w: String, +x: String, +t: List<&2, String>, m: Maybe<&2, Nat>) -> {Some{Ss.near.of(SlashSuggest.sp_lev(w, x), ssn.near(w, t, m))} == ssn.near(w, x <> t, Some{SlashSuggest.sp_low.min(SlashSuggest.sp_lev(w, x), m)}) : Maybe<&2, Ss.Near>}:
   match m:
     case None{}:
@@ -44,7 +33,6 @@ def ssn.step(+w: String, +x: String, +t: List<&2, String>, m: Maybe<&2, Nat>) ->
     case Some{+e}:
       ssn.keep(w, x, t, e, Nat.is_lt(e, SlashSuggest.sp_lev(w, x)), {==})
 
-# the code's nearest is the spec's first candidate at the fewest edits
 def ssn.nearest(+w: String, cs: List<&2, String>) -> {Ss.nearest(w, cs) == ssn.near(w, cs, SlashSuggest.sp_low(w, cs)) : Maybe<&2, Ss.Near>}:
   match cs:
     case Nil{}:

@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,26 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Kernel bootstrap / lifecycle benchmark harness (verifier tooling, not a
-//! test): measures the cold and warm kernel bootstrap paths, per-execute
-//! overhead, and snapshot/restore cost against a real `python -m rlm.repl`
-//! child.
-//!
-//! Usage:
-//!   `kernel_bench` ensure-python      — time `ensure_kernel_python`
-//!   `kernel_bench` boot               — full provisioner boot + N executes
-//!   `kernel_bench` snapshot-restore   — build a ~5 MiB namespace, time
-//!                                      snapshot + restore (+ idempotence)
-//!
-//! Environment:
-//!   `EUKHE_BENCH_SKILLS_DIR`   — skills directory (repo `skills/`); defaults to
-//!                           `../skills` relative to the crate
-//!   `EUKHE_KERNEL_DIR` / `EUKHE_KERNEL_PYTHON` / HOME as for the
-//!                           product paths themselves.
-//!
-//! Run cold with a fresh HOME (the pinned Python is fetched), then warm
-//! with the same HOME (nothing is fetched).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -78,8 +55,6 @@ fn ms(t: Instant) -> u64 {
   t.elapsed().as_millis() as u64
 }
 
-/// The kernel resolves its own Python, the product path: the cached
-/// search answer of the `ensure_kernel_python` call before it.
 fn manager_options(snapshot_dir: Option<&std::path::Path>) -> KernelManagerOptions {
   KernelManagerOptions {
     python: None,
@@ -159,7 +134,6 @@ async fn main() {
       let manager = boot_manager(&options).await;
       println!("kernel-boot-and-bootstrap-ms {}", ms(t));
 
-      // Per-execute overhead: trivial cells on the warmed kernel.
       let rounds: u32 = std::env::var("EUKHE_BENCH_EXEC_ROUNDS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -208,7 +182,6 @@ async fn main() {
       .expect("kernel python");
       let options = manager_options(Some(std::path::Path::new(&snapshot_dir)));
       let manager = boot_manager(&options).await;
-      // ~5 MiB namespace: one large bytes blob plus small scalars.
       manager
         .execute(
           "big = bytes(5 * 1024 * 1024)\nsmall = [i for i in range(100)]\nname = 'bench'",
@@ -229,8 +202,6 @@ async fn main() {
         })
         .await;
 
-      // Restore in a fresh kernel: cost + idempotence (restore twice,
-      // the second must produce the same namespace state).
       let manager2 = boot_manager(&options).await;
       let t = Instant::now();
       let first = manager2.restore_state().await.expect("restore");

@@ -1,21 +1,11 @@
-# eukhe: the proof of LAW semver_digit_only
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
 import ../wire/wire_nat_exact.bend as PWireNatExact
 
-# PROOF of LAW semver_digit_only: Sym.of compares the char with '0' to
-# '9', then '.', in turn (taken as free Bools, pdo.sym). It answers the
-# digit d only from a compare with d's char that answered True: Char.is_eq
-# is equality (pdo.char_eq, from U32.is_eq: wn_eq_sound), and Digit{k} is
-# Digit{d} only for k = d. '.' and any other char give no digit.
-
-# the symbol Sym.of picks from the answers of its eleven compares
 def pdo.sym(b0: Bool, b1: Bool, b2: Bool, b3: Bool, b4: Bool, b5: Bool, b6: Bool, b7: Bool, b8: Bool, b9: Bool, bd: Bool) -> Sv.Sym:
   Sv.Sym.when(b0, Sv.Digit{Sv.D0{}}, Sv.Sym.when(b1, Sv.Digit{Sv.D1{}}, Sv.Sym.when(b2, Sv.Digit{Sv.D2{}}, Sv.Sym.when(b3, Sv.Digit{Sv.D3{}}, Sv.Sym.when(b4, Sv.Digit{Sv.D4{}}, Sv.Sym.when(b5, Sv.Digit{Sv.D5{}}, Sv.Sym.when(b6, Sv.Digit{Sv.D6{}}, Sv.Sym.when(b7, Sv.Digit{Sv.D7{}}, Sv.Sym.when(b8, Sv.Digit{Sv.D8{}}, Sv.Sym.when(b9, Sv.Digit{Sv.D9{}}, Sv.Sym.when(bd, Sv.Dot{}, Sv.Other{})))))))))))
 
-# the digit of a symbol, D0 for none
 def pdo.dig(y: Sv.Sym) -> Sv.Dig:
   match y:
     case Sv.Digit{k}:
@@ -34,7 +24,6 @@ def pdo.IfD(y: Sv.Sym, G: Type) -> Type:
     case Sv.Other{}:
       Unit
 
-# a symbol that is no digit is not Digit{d}
 def pdo.dot(-G: Type, -d: Sv.Dig, e: {Sv.Dot{} == Sv.Digit{d} : Sv.Sym}) -> G:
   %e : pdo.IfD(_, G)
   Unit{}
@@ -43,13 +32,11 @@ def pdo.other(-G: Type, -d: Sv.Dig, e: {Sv.Other{} == Sv.Digit{d} : Sv.Sym}) -> 
   %e : pdo.IfD(_, G)
   Unit{}
 
-# Char.is_eq is equality
 def pdo.char_eq(c: Char, k: Char, e: {Char.is_eq(c, k) == True{} : Bool}) -> {c == k : Char}:
   match c k:
     case Chr{+x} Chr{+y}:
       Equal.cong(U32, Char, u => Chr{u}, x, y, PWireNatExact.wn_eq_sound(x, y, e))
 
-# a compare with k's char answered True and picked Digit{k}, which is Digit{d}
 def pdo.hit(-c: Char, -k: Sv.Dig, -d: Sv.Dig, ec: {c == Sv.Dig.chr(k) : Char}, h: {Sv.Digit{k} == Sv.Digit{d} : Sv.Sym}) -> {c == Sv.Dig.chr(d) : Char}:
   Equal.trans(Char, c, Sv.Dig.chr(k), Sv.Dig.chr(d), ec, Equal.cong(Sv.Dig, Char, Sv.Dig.chr, k, d, Equal.cong(Sv.Sym, Sv.Dig, pdo.dig, Sv.Digit{k}, Sv.Digit{d}, h)))
 

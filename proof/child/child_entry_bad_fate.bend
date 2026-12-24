@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_fate
-#
-# PROOF: the request tag 1 reads back; the cut fate decodes to Bad
-# (bf.cut: presence 1 read back when spelled, then a number that does not
-# read), so the move answers the fate error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

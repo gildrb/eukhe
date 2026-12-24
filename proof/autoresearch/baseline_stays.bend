@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW baseline_stays: an accepted step other than a
-# flag only appends rows (LAW rows_kept), and rows appended after a kept
-# one leave the first kept metric
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS
@@ -23,7 +19,6 @@ def bst.at(k: Maybe<&2, ArD.Dec>, +f1: Maybe<&2, ArD.Dec>, -f2: Maybe<&2, ArD.De
     case Some{y}:
       h
 
-# rows appended after a kept one leave the first kept metric
 def bst.app(rs: List<&2, ArS.Row>, +ys: List<&2, ArS.Row>, +seg: Nat, +x: ArD.Dec, h: {ArS.first(rs, seg) == Some{x} : Maybe<&2, ArD.Dec>}) -> {ArS.first(List.append(&2, ArS.Row, rs, ys), seg) == Some{x} : Maybe<&2, ArD.Dec>}:
   match rs:
     case Nil{}:

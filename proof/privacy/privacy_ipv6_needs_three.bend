@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW privacy_ipv6_needs_three
-#
-# PROOF: the IPv6 reader decides as the spec (pdc.decides), and the spec
-# takes no address that is not counted (pn3.take); the text of a `::`
-# address starts with `::` or with a hex group then `:`, from which the
-# IPv4 grammar reads no quad (pnn.text6).
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../spec/harness/privacy.bend as S
@@ -12,7 +5,6 @@ import ./base/decide.bend as LDc
 import ./base/none.bend as LNn
 import ../../laws/privacy/ip.bend as PrivacyIp
 
-# not counted: the spec takes no address
 def pn3.take(+a: Ip.Addr, +before: String, +t: String, +few: {S.counted(a) == False{} : Bool}) -> {S.take6(a, before, t) == None{} : Maybe<&2, Nat>}:
   %Equal.sym(Bool, S.counted(a), False{}, few) : {S.ans(Bool.and(Bool.and(Bool.and(Bool.and(_, S.digit(a)), Bool.not(S.special6(S.value6(a)))), S.free(S.last(before))), S.free(S.first(t))), String.length(S.text6(a, ""))) == None{} : Maybe<&2, Nat>}
   {==}

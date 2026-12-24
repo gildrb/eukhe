@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dir_step_out_of_steps
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director
@@ -7,7 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ./dir_lead_stays_when_the_loop_ends.bend as PL
 import ./base.bend as LA
 
-# a settle with one step left that keeps the loop running is a continue
 def po.cont1(d: Dr.Dec, +s: List<&2, Dr.Layer>, +vs: List<&2, Dr.Verdict>, +cap: Nat, +t: List<&2, Dr.Layer>, h: {Dr.settle(d, 1n, s, vs, cap) == Dr.Loop{0n, t, None{}} : Dr.Loop}) -> {d == Dr.Dec{Dr.Cont{}, t} : Dr.Dec}:
   match d:
     case Dr.Dec{o, +t2}:
@@ -19,7 +16,6 @@ def po.cont1(d: Dr.Dec, +s: List<&2, Dr.Layer>, +vs: List<&2, Dr.Verdict>, +cap:
         case Dr.Failed{}:
           LLogicLogic.absurd({Dr.Dec{Dr.Failed{}, t2} == Dr.Dec{Dr.Cont{}, t} : Dr.Dec}, Equal.sym(Bool, True{}, False{}, Equal.cong(Dr.Loop, Bool, x => Dr.ended(x), Dr.Loop{1n, Dr.kept(s, vs, cap), Some{Dr.Failed{}}}, Dr.Loop{0n, t, None{}}, h)))
 
-# a continue with no step left yields with the kept stack
 def po.settle0(d: Dr.Dec, +s: List<&2, Dr.Layer>, +vs: List<&2, Dr.Verdict>, +cap: Nat, eo: {Dr.Dec.out(d) == Dr.Cont{} : Dr.Out}) -> {Dr.settle(d, 0n, s, vs, cap) == Dr.Loop{0n, Dr.kept(s, vs, cap), Some{Dr.Hand{}}} : Dr.Loop}:
   match d:
     case Dr.Dec{o, t}:

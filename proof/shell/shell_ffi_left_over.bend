@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW shell_ffi_left_over
-# The decoder reads the request back with the input after it (LASh.sh.rt); that input is not empty, so the request is not the whole input (Wr.end is String.is_empty).
-
 import Base
 import ../../bend/ffi_shell.bend as FSh
 import ../../bend/wire.bend as Wr

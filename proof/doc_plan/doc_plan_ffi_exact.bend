@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_ffi_exact
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
@@ -16,8 +14,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_ffi_exact: what the decoder reads is spelled, fits, and so is the input after it (dp.pr); a reply that is no error form has nothing after the question.
 
 def dp.ex_end(-s: String, r: String, +q: FDp.Req, pr: {s == DocPlan.spell_req(q, r) : String} & {DocPlan.req_fits(q) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FDp.ffi.done(q, Wr.end(r))) == False{} : Bool}) -> Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>:
   match r:

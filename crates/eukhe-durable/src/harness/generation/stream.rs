@@ -32,7 +32,6 @@ impl Monitors {
         let view = history.view(cx).await?;
         match view.entries.iter().rev().find(|entry| entry.id == id) {
           Some(entry) => Some(Arc::clone(entry)),
-          // A compaction may have moved the feedback outside the active range.
           None => runtime.entry(id, cx).await?.map(Arc::new),
         }
       }
@@ -94,16 +93,12 @@ impl Monitors {
 }
 
 struct ThrottleState {
-  /// The stream's live partial when it changed since the last commit.
   pending: Option<Partial>,
   timer: Option<JoinHandle<()>>,
-  /// Settles with the commit in flight; absent when none is.
   in_flight: Option<oneshot::Receiver<SessionResult<()>>>,
   stopped: bool,
 }
 
-/// Partials commit as trailing writes at most every `interval` with one
-/// commit in flight.
 #[derive(Clone)]
 struct Throttle {
   state: Arc<Mutex<ThrottleState>>,
@@ -118,7 +113,6 @@ impl Throttle {
     self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Start the timer unless one runs or a commit is in flight.
   fn arm(&self, state: &mut ThrottleState) {
     if state.timer.is_none() && state.in_flight.is_none() {
       let throttle = self.clone();
@@ -140,7 +134,6 @@ impl Throttle {
     if state.stopped {
       return;
     }
-    // Copy synchronously (TS `copyJson(partial, { omitUndefinedProperties: true })`).
     let message = to_json(&partial).map_err(SessionError::from);
     let (sender, receiver) = oneshot::channel();
     state.in_flight = Some(receiver);
@@ -151,8 +144,6 @@ impl Throttle {
         Ok(message) => throttle.commit(message).await,
         Err(error) => Err(error),
       };
-      // Rejections after an abort mark or close are expected; the
-      // committed state stays consistent.
       let result = match result {
         Err(error) if !throttle.runtime.signal().aborted() => throttle.runtime.report(error),
         Ok(()) | Err(_) => Ok(()),
@@ -190,8 +181,6 @@ impl Throttle {
       .await
   }
 
-  /// Stop the throttle and await the commit in flight, so no stale partial
-  /// lands after the outcome.
   async fn stop(&self) -> SessionResult<()> {
     let in_flight = {
       let mut state = self.lock();
@@ -202,15 +191,12 @@ impl Throttle {
       state.in_flight.take()
     };
     match in_flight {
-      // A dropped sender means the commit task was cancelled with the runtime.
       Some(in_flight) => in_flight.await.unwrap_or(Ok(())),
       None => Ok(()),
     }
   }
 }
 
-/// Stops the throttle when the request ends early (TS `finally`): a dropped
-/// request must not leave a timer committing partials.
 struct StopOnDrop(Throttle);
 
 impl Drop for StopOnDrop {
@@ -223,9 +209,6 @@ impl Drop for StopOnDrop {
   }
 }
 
-/// The provider context of a request over `messages`: the system prompt and
-/// the tool loadout travel as positional system messages, so the context
-/// sets neither.
 pub(super) fn request_context(messages: Vec<Message>) -> PiContext {
   PiContext {
     system_prompt: None,
@@ -234,10 +217,6 @@ pub(super) fn request_context(messages: Vec<Message>) -> PiContext {
   }
 }
 
-/// Stream one request and return the terminal message. Partials commit as
-/// trailing writes at most every `progress.partial_interval_ms` (default
-/// 100 ms) with one commit in flight; the end stops the throttle and awaits
-/// that commit, so no stale partial lands after the outcome.
 pub(super) async fn stream_response(
   runtime: &Runtime,
   model: &Model,
@@ -261,8 +240,6 @@ pub(super) async fn stream_response(
     interval: Duration::from_secs_f64(interval.max(0.0) / 1000.0),
   };
   let _guard = StopOnDrop(throttle.clone());
-  // Cancel only this send. The invocation signal still owns cancellation
-  // of the generation and wins over a concurrent correction.
   let stopper = monitors
     .0
     .iter()
@@ -295,8 +272,6 @@ pub(super) async fn stream_response(
     state.pending = Some(partial.clone());
     throttle.arm(&mut state);
   }
-  // The provider settles any budget reservation before its terminal
-  // event. Never dispatch the correction while that spend is outstanding.
   throttle.stop().await?;
   let message = events.result().await;
   Ok((message, interruption))

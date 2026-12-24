@@ -23,10 +23,6 @@ use crate::protocol::{response_failure, response_success};
 
 const CHILD_SESSION: &str = "0192a000-0000-7000-8000-00000000c001";
 
-/// What the fake supervisor saw, the resident sessions it lists, whether
-/// no worker hosts the child (its non-waking probes answer the
-/// unknown-session error), and the run outcome the child answers (an
-/// answered run when unset).
 #[derive(Default)]
 struct Supervisor {
   commands: Vec<Value>,
@@ -68,8 +64,6 @@ fn answer(shared: &Shared, id: &str, command: &Value) -> crate::protocol::Daemon
     "kill" if command["activeSessionId"] == "gone" => {
       response_failure(Some(id), command_type, "Unknown active session: gone", None)
     }
-    // A passivated child's spawn-time routing id resolves nowhere; its
-    // durable session id wakes it.
     "rename" if command["activeSessionId"] == "child-passivated" => response_failure(
       Some(id),
       command_type,
@@ -142,7 +136,6 @@ fn answer(shared: &Shared, id: &str, command: &Value) -> crate::protocol::Daemon
   }
 }
 
-/// Serve the fake supervisor on `socket`.
 async fn serve_fake_supervisor(shared: Shared, socket: &Path) {
   let listener = bind_transport(socket, eukhe_bend::rules::fsmode::peer_verdict)
     .await
@@ -179,8 +172,6 @@ async fn serve_fake_supervisor(shared: Shared, socket: &Path) {
 }
 
 async fn host(shared: &Shared, agent_dir: &std::path::Path) -> SupervisorChildSessions {
-  // Inside the test's short-named temp dir: the path stays within the
-  // AF_UNIX limit even under macOS's long per-user TMPDIR.
   let socket = agent_dir.join("supervisor.sock");
   serve_fake_supervisor(Arc::clone(shared), &socket).await;
   let sessions = SupervisorChildSessions::new(
@@ -247,8 +238,6 @@ async fn spawn_creates_once_under_the_requested_session_id() {
   assert_eq!(creates[0]["config"]["spawnedByRequestId"], "call-1");
 }
 
-/// A child create carries the family its parent has at spawn time
-/// (`cvarFamily`, read from the parent's live source).
 #[tokio::test]
 async fn spawn_carries_the_parents_cvar_family() {
   use eukhe_core::settings::cvar::{AgentLayer, Set, Sets};
@@ -346,7 +335,6 @@ async fn keyed_calls_run_once_and_a_settled_child_reports() {
   assert_eq!(kills[0]["rlmChildId"], "sub-0192a000");
 }
 
-/// Write the child's display entry (`rlm-subagent.json`) with `status`.
 fn write_child_display(agent_dir: &std::path::Path, status: &str) {
   let child_dir = agent_dir
     .join("session-artifacts")
@@ -375,9 +363,6 @@ fn resumed_wait() -> RlmChildWaitRequest {
   }
 }
 
-/// A restarted parent's resumed watch (the host never spawned the child)
-/// that finds the child idle while its display entry still says `running`
-/// settles it as interrupted; the display stays `running`.
 #[tokio::test]
 async fn a_resumed_watch_fails_a_child_whose_run_was_interrupted() {
   let dir = tempfile::tempdir().unwrap();
@@ -403,9 +388,6 @@ async fn a_resumed_watch_fails_a_child_whose_run_was_interrupted() {
   assert_eq!(display.status, crate::rlm_ledger::DisplayStatus::Running);
 }
 
-/// A resumed watch over an interrupted child no worker hosts (the parent's
-/// death closed it) settles it as interrupted from the non-waking probe
-/// alone: the idle wait, which would wake the passivated child, never runs.
 #[tokio::test]
 async fn a_resumed_watch_leaves_an_unhosted_interrupted_child_passive() {
   let dir = tempfile::tempdir().unwrap();
@@ -429,8 +411,6 @@ async fn a_resumed_watch_leaves_an_unhosted_interrupted_child_passive() {
   );
 }
 
-/// A resumed watch over a child whose display a settle already completed
-/// reports the settle (the run finished before the restart).
 #[tokio::test]
 async fn a_resumed_watch_settles_a_completed_child() {
   let dir = tempfile::tempdir().unwrap();
@@ -446,10 +426,6 @@ async fn a_resumed_watch_settles_a_completed_child() {
   );
 }
 
-/// Regression (stuck.md cause 3): a child whose run ended while a
-/// background job it started still runs is observed idle with that job,
-/// not settled, and its display entry stays `running`. The old watch read
-/// "idle twice" as settled and completed the child.
 #[tokio::test]
 async fn an_idle_child_with_a_pending_job_is_not_settled() {
   let dir = tempfile::tempdir().unwrap();
@@ -471,9 +447,6 @@ async fn an_idle_child_with_a_pending_job_is_not_settled() {
   assert_eq!(display.status, crate::rlm_ledger::DisplayStatus::Running);
 }
 
-/// Regression (stuck.md causes 3 and 6): a child whose run ended on a
-/// provider error settles failed with the provider's kind, never as a
-/// completed run.
 #[tokio::test]
 async fn a_child_run_ended_by_a_provider_error_settles_failed() {
   let dir = tempfile::tempdir().unwrap();
@@ -501,10 +474,6 @@ async fn a_child_run_ended_by_a_provider_error_settles_failed() {
   assert_eq!(display.status, crate::rlm_ledger::DisplayStatus::Running);
 }
 
-/// Regression (H5): a live child whose probes fail (refused as
-/// overloaded) is a failed poll, which the parent's watch counts toward
-/// unreachable. The old host answered `Running`, so a child that never
-/// answered was watched forever.
 #[tokio::test]
 async fn a_live_child_whose_probes_fail_is_a_failed_poll() {
   let dir = tempfile::tempdir().unwrap();
@@ -519,9 +488,6 @@ async fn a_live_child_whose_probes_fail_is_a_failed_poll() {
   assert_eq!(commands_of(&shared, "get_worker_liveness").len(), 1);
 }
 
-/// A child whose probes fail and whose worker process is gone (no
-/// resident, or one the supervisor stopped) settles as failed at once,
-/// typed `WorkerExited` (its in-flight effects are unknown).
 #[tokio::test]
 async fn a_child_whose_worker_is_gone_settles_failed() {
   let dir = tempfile::tempdir().unwrap();
@@ -553,9 +519,6 @@ async fn deleting_a_child_no_worker_answers_is_a_no_op() {
     .unwrap();
 }
 
-/// H5: the watch stops a stuck child through the `rlm` kill path: a plain
-/// kill of its worker (no ledger delete, so its session stays), once per
-/// key; a child no worker hosts is already stopped.
 #[tokio::test]
 async fn stopping_a_child_kills_its_worker_once_and_keeps_its_session() {
   let dir = tempfile::tempdir().unwrap();
@@ -581,10 +544,6 @@ async fn stopping_a_child_kills_its_worker_once_and_keeps_its_session() {
     .unwrap();
 }
 
-/// TS `spawnMessage`: the task prompt is admitted as the parent's
-/// `agent_message` row (`details.id` `spawn:<child id>`, the raw prompt as
-/// `details.message`, the parent endpoint with its live name, no `target`),
-/// and the model context is the `[task from parent]`-labeled task.
 #[tokio::test]
 async fn the_task_prompt_lands_as_the_parents_spawn_kickoff() {
   let dir = tempfile::tempdir().unwrap();
@@ -627,17 +586,11 @@ async fn the_task_prompt_lands_as_the_parents_spawn_kickoff() {
   );
 }
 
-/// A child prompt sent while the supervisor is down (`kill -9`: its stale
-/// socket refuses connects, and the workers live on for the restarted
-/// supervisor) waits for the supervisor to accept again: the child gets
-/// its prompt once, and the prompt never fails the child as undelivered.
 #[tokio::test]
 async fn a_prompt_waits_out_a_supervisor_restart() {
   let dir = tempfile::tempdir().unwrap();
   let shared = Shared::default();
   let socket = dir.path().join("supervisor.sock");
-  // The killed supervisor's socket file stays behind, refusing connects
-  // (never listening, so no concurrent fork's descriptor copy revives it).
   drop(crate::socket::bind_dead_socket(&socket));
   let sessions = SupervisorChildSessions::new(
     Arc::new(crate::supervisor_link::SupervisorLink::new(socket.clone())),
@@ -656,14 +609,11 @@ async fn a_prompt_waits_out_a_supervisor_restart() {
     "sub-0192a000".to_owned(),
     "Investigate".to_owned(),
   ));
-  // The refused connect fails at once; the prompt stays pending, waiting
-  // for the supervisor instead of failing.
   assert!(
     futures::poll!(prompt.as_mut()).is_pending(),
     "a prompt against a down supervisor waits for it"
   );
   assert_eq!(commands_of(&shared, "prompt").len(), 0);
-  // The restarted supervisor binds the same path.
   std::fs::remove_file(&socket).unwrap();
   serve_fake_supervisor(Arc::clone(&shared), &socket).await;
   prompt.await.unwrap();
@@ -672,11 +622,6 @@ async fn a_prompt_waits_out_a_supervisor_restart() {
   assert_eq!(prompts[0]["admissionId"], "rlm:7:prompt");
 }
 
-/// `rlm.rename` over the supervisor: a self rename addresses this worker's
-/// own routing id (by an absent selector or the routing id itself) without
-/// a parent marker, a foreign selector is refused, and a child rename
-/// carries `renamedBy: "parent"`, waking a passivated child by its durable
-/// session id.
 #[tokio::test]
 async fn rename_routes_self_and_child_renames_through_the_supervisor() {
   let dir = tempfile::tempdir().unwrap();
@@ -743,8 +688,6 @@ async fn rename_routes_self_and_child_renames_through_the_supervisor() {
   );
 }
 
-/// The files under `dir` (relative path → content), `.jj` and `.git` left
-/// out.
 fn files_under(dir: &Path) -> BTreeMap<String, String> {
   let mut files = BTreeMap::new();
   let mut pending = vec![dir.to_path_buf()];
@@ -779,11 +722,6 @@ fn file_map(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
     .collect()
 }
 
-/// Spawn `sub-0192a000` isolated in a parent whose workspace (`parent`)
-/// holds `a.txt`, `b.txt`, `c.txt`, a `.gitignore` and an ignored
-/// `target/x`; assert the child's create names its copy as its cwd and
-/// the copy holds the files not ignored, in the work root beside
-/// `agent_dir` (created here). Returns the host and the workspace root.
 async fn spawn_isolated(
   agent_dir: &Path,
   parent: &Path,
@@ -827,8 +765,6 @@ async fn spawn_isolated(
     .map(|create| create["config"]["cwd"].clone())
     .collect();
   assert_eq!(cwds, [json!(tree.to_string_lossy())]);
-  // The copy is a jj workspace; no `.git` exists until the child first
-  // runs git.
   assert_eq!(
     (
       tree.join(".jj").is_dir(),
@@ -849,8 +785,6 @@ async fn spawn_isolated(
   (sessions, root)
 }
 
-/// The hand-back of `sub-0192a000` over the parent's three files, all in
-/// its scope.
 fn handback_request() -> RlmChildHandbackRequest {
   RlmChildHandbackRequest {
     session_id: CHILD_SESSION.to_owned(),
@@ -860,7 +794,6 @@ fn handback_request() -> RlmChildHandbackRequest {
   }
 }
 
-/// The run without its duration (the one field a test cannot know).
 fn timeless(run: CheckRun) -> CheckRun {
   match run {
     CheckRun::None => CheckRun::None,
@@ -882,11 +815,6 @@ fn timeless(run: CheckRun) -> CheckRun {
   }
 }
 
-/// S3: an isolated child works in its own copy of the parent's workspace
-/// (the files its `.gitignore` does not ignore). Its hand-back takes what
-/// only the child changed, keeps the parent's content where both changed
-/// (the child's version kept aside), and repeats as the same record. A
-/// child without a workspace hands back nothing.
 #[tokio::test]
 async fn an_isolated_child_works_on_a_copy_handed_back_at_its_end() {
   let dir = tempfile::tempdir().unwrap();
@@ -937,10 +865,6 @@ async fn an_isolated_child_works_on_a_copy_handed_back_at_its_end() {
   );
 }
 
-/// The integration waits for no check: the hand-back puts the child's
-/// work in the parent's workspace at once and keeps the child's
-/// checkout; the checks then run in the checkout and in the parent, each
-/// reporting its start and end on the feed, and close the checkout.
 #[tokio::test]
 async fn a_hand_back_integrates_before_its_checks_run() {
   let dir = tempfile::tempdir().unwrap();
@@ -1004,9 +928,6 @@ async fn a_hand_back_integrates_before_its_checks_run() {
   );
 }
 
-/// A deleted isolated child's workspace stays as it is: the delete takes
-/// nothing back, and the parent's later hand-back takes the child's
-/// changes in its scope.
 #[tokio::test]
 async fn deleting_an_isolated_child_leaves_its_workspace_for_the_hand_back() {
   let dir = tempfile::tempdir().unwrap();
@@ -1051,11 +972,6 @@ async fn deleting_an_isolated_child_leaves_its_workspace_for_the_hand_back() {
   );
 }
 
-/// Migration: a child an older Eukhe spawned works in `<agent
-/// dir>/workspaces/<parent session>/<child>`. On first use the upgraded
-/// host moves the copy to the work root and leaves a symlink at the old
-/// place (the child's session keeps its cwd there); the hand-back loses
-/// none of the child's changes.
 #[tokio::test]
 async fn a_workspace_in_the_agent_dir_moves_to_the_work_root() {
   let dir = tempfile::tempdir().unwrap();
@@ -1093,9 +1009,6 @@ async fn a_workspace_in_the_agent_dir_moves_to_the_work_root() {
   );
 }
 
-/// A move a crash cut once the copy was in the work root, before its
-/// symlink (made first as `<old>.link`) took the old place: the next use
-/// renames the symlink there.
 #[tokio::test]
 async fn a_workspace_move_cut_before_its_link_ends_on_next_use() {
   let dir = tempfile::tempdir().unwrap();

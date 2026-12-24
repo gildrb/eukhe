@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW forward_once
-#
-# PROOF of LAW forward_once: every seq the first pick hands on is at most
-# its new cursor b (wb_top_bound); every seq the second pick hands on is
-# past b (wb_new_gt); so none is both (wb_disjoint).
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker/forward.bend as WorkerForward

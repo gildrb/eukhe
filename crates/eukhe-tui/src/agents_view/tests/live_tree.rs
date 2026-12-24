@@ -1,7 +1,5 @@
 use super::*;
 
-/// A running root, its two children (spawned in that order), and a
-/// grandchild under the first child.
 fn three_level_roster() -> Vec<serde_json::Value> {
   let spawned = |id: &str, parent: &str, name: &str, created: &str, depth: u64| {
     let mut summary = child_summary(id, parent, name);
@@ -31,8 +29,6 @@ fn three_level_roster() -> Vec<serde_json::Value> {
   ]
 }
 
-/// The list paints the tree: each row's guide, status icon, and title
-/// lead its session cell (the model and cost/age columns follow).
 #[test]
 fn the_list_paints_the_running_tree_nested() {
   let mode = fresh_mode(three_level_roster());
@@ -62,8 +58,6 @@ fn the_list_paints_the_running_tree_nested() {
   );
 }
 
-/// Down and Up walk the tree in display order, and Enter on the
-/// grandchild opens it with its ancestor chain.
 #[test]
 fn the_arrows_walk_the_tree_in_display_order() {
   let mut mode = fresh_mode(three_level_roster());
@@ -86,9 +80,6 @@ fn the_arrows_walk_the_tree_in_display_order() {
   assert_eq!(opened.expanded_ancestors, ["r", "a"]);
 }
 
-/// The program key on a live tree's root shows the spawn program above
-/// the branches it launched, the code rows on the root's trunk guide;
-/// a second press hides it.
 #[test]
 fn the_program_shows_on_the_live_trunk() {
   let mut roster = three_level_roster();

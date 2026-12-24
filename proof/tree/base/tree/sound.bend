@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/sound
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/bool.bend as LBool
@@ -28,9 +26,6 @@ def pt.del_sound(+t: List<&2, Tr.Ent>, +x: Nat, +st: {Tr.sound(t) == True{} : Bo
   +so = LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), st)
   +ro = LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), st)
   LBool.tree.pt.and_t(Tr.sorted(R), Tr.rooted(R), LATreeSorted.pt.sorted_prune_go(t, [x], Tr.gone.at(t, [x]), so), LATreeRooted.pt.rooted_prune_go(t, [x], Tr.gone.at(t, [x]), {==}, Nil{}, Nil{}, {==}, LATreeSorted.pt.upl_of(t, Nil{}, ro, so)))
-
-# The journal
-# -----------
 
 def apply_sound(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}, r: Tr.Rec) -> {Tr.sound(Tr.apply(t, r)) == True{} : Bool}:
   match r:

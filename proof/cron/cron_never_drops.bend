@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_never_drops
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -36,9 +34,6 @@ def cron_step.pc.or_l(a: Bool, b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, 
 
 def cron_step.pc.or_r(a: Bool, b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   cron.pc.or_r(a, b, h)
-
-# Nothing is dropped
-# ------------------
 
 def pc.or_mono(a: Bool, b: Bool, -b2: Bool, h: {Bool.or(a, b) == True{} : Bool}, f: {b == True{} : Bool} -> {b2 == True{} : Bool}) -> {Bool.or(a, b2) == True{} : Bool}:
   match a:
@@ -117,7 +112,6 @@ def pc.MDP(m: Maybe<&2, Nat>) -> Nat:
     case Some{x}:
       x
 
-# the corrupt file t is moved aside
 def pc.heal_has(bad: Maybe<&2, Nat>, +t: Nat, +aside: List<&2, Nat>, h: {bad == Some{t} : Maybe<&2, Nat>}) -> {Cr.has(t, Cr.heal(bad, aside)) == True{} : Bool}:
   match bad:
     case None{}:

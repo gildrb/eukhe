@@ -1,9 +1,3 @@
-# eukhe: lemmas of the model_name entry proofs: each decoder stage answers
-# Got only for the spelling of what it read, every count, length and Nat
-# within the wire (the stage carries `pre`, the input spelled up to its
-# field; lists: a loop predicate with the count, the dcw.ents pattern of
-# proof/doc_commit/entry/list_ents.bend).
-
 import Base
 import ../../../bend/model_name.bend as M
 import ../../../bend/ffi_model_name.bend as FM
@@ -22,9 +16,6 @@ import ../base.bend as LA
 
 def mnx.app(-s: String, +k: Nat, -s0: String, -y: String, pre: {s == Wr.put_nat(k, s0) : String}, e: {s0 == y : String}) -> {s == Wr.put_nat(k, y) : String}:
   Equal.trans(String, s, Wr.put_nat(k, s0), Wr.put_nat(k, y), pre, Equal.cong(String, String, z => Wr.put_nat(k, z), s0, y, e))
-
-# A rule
-# ------
 
 def mnx.RulP(s: String, d: Wr.Dec<M.Rule>) -> Type:
   match d:
@@ -126,12 +117,8 @@ def mnx.rule_tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a rule decoded is spelled, and fits
 def mnx.rule(+s: String) -> mnx.RulP(s, FM.get_rule(s)):
   mnx.rule_tag(s, Wr.get_nat(s), {==})
-
-# A set (a list of rules)
-# -----------------------
 
 def mnx.RPL(s: String, m: Nat, d: Wr.Dec<List<&2, M.Rule>>) -> Type:
   match d:
@@ -195,12 +182,8 @@ def mnx.r_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a set decoded is spelled, and fits
 def mnx.set(+s: String) -> mnx.RLS(s, FM.get_set(s)):
   mnx.r_top(s, Wr.get_nat(s), {==})
-
-# The sets
-# --------
 
 def mnx.SPL(s: String, m: Nat, d: Wr.Dec<List<&2, List<&2, M.Rule>>>) -> Type:
   match d:
@@ -264,12 +247,8 @@ def mnx.s_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# the sets decoded are spelled, and fit
 def mnx.sets(+s: String) -> mnx.SLS(s, Wr.get_list(~List<&2, M.Rule>, ~FM.get_set, s)):
   mnx.s_top(s, Wr.get_nat(s), {==})
-
-# The groups
-# ----------
 
 def mnx.GP(s: String, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
@@ -351,12 +330,8 @@ def mnx.g_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# the groups decoded are spelled, and fit
 def mnx.groups(+s: String) -> mnx.GLS(s, Wr.get_list(~List<&2, String>, ~FM.get_strs, s)):
   mnx.g_top(s, Wr.get_nat(s), {==})
-
-# The request
-# -----------
 
 def mnx.RP(s: String, d: Wr.Dec<FM.Req>) -> Type:
   match d:
@@ -402,7 +377,5 @@ def mnx.x_req(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the decoder reads from s is the spelling of what it read, then
-# its rest, and fits the wire
 def mnx.rp_all(+s: String) -> mnx.RP(s, FM.get_req(s)):
   mnx.x_req(s, Wr.get_nat(s), {==})

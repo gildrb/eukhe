@@ -4,24 +4,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::Focus;
 
-/// How many match offsets an ambiguity error lists.
 const LISTED_MATCHES: usize = 8;
 
-/// Which part of the matched text becomes the selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectPart {
-  /// The matched text itself.
   #[default]
   Text,
-  /// A zero-length caret before the match.
   Start,
-  /// A zero-length caret after the match.
   End,
 }
 
-/// Selects `text` where it follows `prefix` and precedes `suffix`; empty
-/// context matches anywhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextSelectRequest {
   pub text: String,
@@ -33,25 +26,20 @@ pub struct TextSelectRequest {
   pub part: SelectPart,
 }
 
-/// The selection read back after `select_text`, in UTF-16 code units.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextSelection {
   pub start: u32,
   pub length: u32,
-  /// The selected text, empty for a caret.
   pub text: String,
-  /// Typing and accessibility insertion act on the focused element.
   pub focus: Focus,
 }
 
-/// A selection in UTF-16 code units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Utf16Range {
   pub(crate) start: usize,
   pub(crate) length: usize,
 }
 
-/// The context a request gives, as errors name it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
   pub prefix: String,
@@ -73,7 +61,6 @@ impl fmt::Display for Context {
   }
 }
 
-/// Why a request named no single range.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TextRangeError {
@@ -98,7 +85,6 @@ pub enum TextRangeError {
     text: String,
     matched: usize,
     context: Context,
-    /// The first matches' offsets.
     offsets: Vec<usize>,
   },
 }
@@ -130,9 +116,6 @@ impl fmt::Display for Offsets<'_> {
 }
 
 impl TextSelectRequest {
-  /// The one range of `value` this request names. Refuses when the text does
-  /// not occur, occurs only outside the given context, or occurs more than
-  /// once in it.
   pub(crate) fn locate(&self, value: &str) -> Result<Utf16Range, TextRangeError> {
     if self.text.is_empty() && self.prefix.is_empty() && self.suffix.is_empty() {
       return Err(TextRangeError::Unplaced);
@@ -201,14 +184,10 @@ impl TextSelectRequest {
   }
 }
 
-/// The text of `value` in a UTF-16 range, or `None` when the range runs past
-/// the end or splits a surrogate pair.
 pub(crate) fn utf16_slice(value: &str, range: Utf16Range) -> Option<&str> {
   value.get(utf16_byte_range(value, range)?)
 }
 
-/// The UTF-8 byte range of a UTF-16 range in `value`, or `None` when the range
-/// runs past the end or splits a surrogate pair.
 fn utf16_byte_range(value: &str, range: Utf16Range) -> Option<std::ops::Range<usize>> {
   let start = utf16_byte_offset(value, range.start)?;
   let end = utf16_byte_offset(value, range.start.checked_add(range.length)?)?;

@@ -14,7 +14,6 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// `Date.now()`.
 pub fn now() -> u64 {
   std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
@@ -23,7 +22,6 @@ pub fn now() -> u64 {
     })
 }
 
-/// A user message with string content.
 pub fn user(text: &str) -> Message {
   Message::User(UserMessage {
     content: UserContent::Text(text.into()),
@@ -31,17 +29,14 @@ pub fn user(text: &str) -> Message {
   })
 }
 
-/// A catalog model.
 pub fn get_model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).unwrap_or_else(|| panic!("no built-in model {provider}/{id}"))
 }
 
-/// A model from its TS object literal.
 pub fn model_from(value: JsonValue) -> Model {
   serde_json::from_value(value).expect("valid model literal")
 }
 
-/// The base model of the convert-messages tests.
 pub fn sonnet_45_model() -> Model {
   model_from(json!({
       "id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
@@ -58,7 +53,6 @@ pub fn sonnet_45_model() -> Model {
   }))
 }
 
-/// `{ ...model, baseUrl }`.
 pub fn with_base_url(model: &Model, base_url: &str) -> Model {
   Model {
     base_url: base_url.to_owned(),
@@ -66,7 +60,6 @@ pub fn with_base_url(model: &Model, base_url: &str) -> Model {
   }
 }
 
-/// `{ messages }` normalized.
 pub fn context_of(messages: Vec<Message>) -> eukhe_types::pi_ai::TranscriptContext {
   normalize_context(Context {
     system_prompt: None,
@@ -75,7 +68,6 @@ pub fn context_of(messages: Vec<Message>) -> eukhe_types::pi_ai::TranscriptConte
   })
 }
 
-/// Options with `extra` keys and a scoped env.
 pub fn options(extra: JsonValue) -> ProviderStreamOptions {
   let mut options = ProviderStreamOptions::default();
   if let JsonValue::Object(extra) = extra {
@@ -84,7 +76,6 @@ pub fn options(extra: JsonValue) -> ProviderStreamOptions {
   options
 }
 
-/// A provider env from pairs.
 pub fn env(pairs: &[(&str, &str)]) -> ProviderEnv {
   pairs
     .iter()
@@ -92,7 +83,6 @@ pub fn env(pairs: &[(&str, &str)]) -> ProviderEnv {
     .collect()
 }
 
-/// Env that signs requests to the mock server with static credentials.
 pub fn mock_env() -> ProviderEnv {
   env(&[
     ("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE"),
@@ -100,28 +90,22 @@ pub fn mock_env() -> ProviderEnv {
   ])
 }
 
-/// An already aborted signal (TS `AbortSignal.abort()`).
 pub fn aborted_signal() -> AbortSignal {
   let controller = AbortController::new();
   controller.abort(None);
   controller.signal()
 }
 
-/// The thrown value of the thinking-payload tests' `PayloadCaptured`.
 pub fn payload_captured() -> Thrown {
   ErrorObject::named("PayloadCaptured", "payload captured").thrown()
 }
 
-/// What an `onPayload` hook returns after recording the payload.
 #[derive(Clone, Copy)]
 pub enum AfterCapture {
-  /// `return payload`.
   Continue,
-  /// `throw new PayloadCaptured()`.
   Throw,
 }
 
-/// An `onPayload` hook recording the payload into `slot`.
 pub fn capture_payload_hook(
   slot: Arc<Mutex<Option<JsonValue>>>,
   after: AfterCapture,
@@ -138,8 +122,6 @@ pub fn capture_payload_hook(
   })
 }
 
-/// The convert-messages / redacted-reasoning `capturePayload`: streams with
-/// `cacheRetention: "none"`, an aborted signal, and a recording `onPayload`.
 pub async fn capture_payload(model: &Model, messages: Vec<Message>) -> JsonValue {
   capture_payload_context(
     model,
@@ -152,7 +134,6 @@ pub async fn capture_payload(model: &Model, messages: Vec<Message>) -> JsonValue
   .await
 }
 
-/// [`capture_payload`] for a full context (prompt and tools).
 pub async fn capture_payload_context(model: &Model, context: Context) -> JsonValue {
   let _env = EnvGuard::new(&[]).await;
   let slot = Arc::new(Mutex::new(None));
@@ -169,7 +150,6 @@ pub async fn capture_payload_context(model: &Model, context: Context) -> JsonVal
   payload.expect("Expected Bedrock payload to be captured before request abort")
 }
 
-/// Encodes one event-stream message with string headers.
 pub fn frame(headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
   let mut header_bytes = Vec::new();
   for (name, value) in headers {
@@ -200,7 +180,6 @@ pub fn frame(headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
   out
 }
 
-/// An `event` message for one `ConverseStreamOutput` item `{ [type]: body }`.
 pub fn event_frame(item: &JsonValue) -> Vec<u8> {
   let (event_type, body) = item
     .as_object()
@@ -216,7 +195,6 @@ pub fn event_frame(item: &JsonValue) -> Vec<u8> {
   )
 }
 
-/// An `exception` message.
 pub fn exception_frame(exception_type: &str, body: &JsonValue) -> Vec<u8> {
   frame(
     &[
@@ -228,7 +206,6 @@ pub fn exception_frame(exception_type: &str, body: &JsonValue) -> Vec<u8> {
   )
 }
 
-/// An unmodeled `error` message.
 pub fn error_frame(code: &str, message: &str) -> Vec<u8> {
   frame(
     &[
@@ -240,32 +217,25 @@ pub fn error_frame(code: &str, message: &str) -> Vec<u8> {
   )
 }
 
-/// The event-stream body of `items`.
 pub fn event_stream(items: &[JsonValue]) -> Vec<u8> {
   items.iter().flat_map(event_frame).collect()
 }
 
-/// One canned HTTP answer.
 #[derive(Clone)]
 pub enum Reply {
-  /// A complete response.
   Response {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
   },
-  /// A 200 event-stream response whose body ends early: the connection
-  /// closes after `body` although more bytes were announced.
   Truncated {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
   },
-  /// Close the connection without answering.
   Hangup,
 }
 
 impl Reply {
-  /// A 200 event-stream response.
   pub fn events(headers: &[(&str, &str)], body: Vec<u8>) -> Self {
     let mut all = vec![(
       "content-type".to_owned(),
@@ -283,7 +253,6 @@ impl Reply {
     }
   }
 
-  /// A JSON error response.
   pub fn json(status: u16, headers: &[(&str, &str)], body: &JsonValue) -> Self {
     let mut all = vec![("content-type".to_owned(), "application/json".to_owned())];
     all.extend(
@@ -299,12 +268,10 @@ impl Reply {
   }
 }
 
-/// One request the server received.
 #[derive(Debug, Clone)]
 pub struct CapturedRequest {
   pub method: String,
   pub path: String,
-  /// Lowercased names, in arrival order.
   pub headers: Vec<(String, String)>,
   pub body: String,
 }
@@ -319,8 +286,6 @@ impl CapturedRequest {
   }
 }
 
-/// A local Bedrock stand-in answering each request with the next reply
-/// (the last reply repeats).
 pub struct MockBedrock {
   pub url: String,
   requests: Arc<Mutex<Vec<CapturedRequest>>>,
@@ -446,7 +411,6 @@ async fn write_reply(socket: &mut tokio::net::TcpStream, reply: Reply) -> std::i
   socket.shutdown().await
 }
 
-/// The AWS / proxy variables the Bedrock module reads from the process env.
 const ENV_KEYS: [&str; 18] = [
   "AWS_REGION",
   "AWS_DEFAULT_REGION",
@@ -470,9 +434,6 @@ const ENV_KEYS: [&str; 18] = [
 
 static ENV_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Serializes the tests of this binary on the process env (TS
-/// `vi.stubEnv`): clears the Bedrock variables, applies `values`, and
-/// restores everything on drop.
 pub struct EnvGuard {
   saved: Vec<(&'static str, Option<String>)>,
   _lock: tokio::sync::MutexGuard<'static, ()>,
@@ -488,7 +449,6 @@ impl EnvGuard {
     for key in ENV_KEYS {
       std::env::remove_var(key);
     }
-    // The SDK default chains must not reach real metadata services.
     std::env::set_var("AWS_EC2_METADATA_DISABLED", "true");
     for (key, value) in values {
       std::env::set_var(key, value);
@@ -496,7 +456,6 @@ impl EnvGuard {
     Self { saved, _lock: lock }
   }
 
-  /// `process.env[key] = value` while the guard holds the env.
   #[allow(clippy::unused_self)] // The guard proves the env lock is held.
   pub fn set(&self, key: &str, value: &str) {
     std::env::set_var(key, value);
@@ -514,7 +473,6 @@ impl Drop for EnvGuard {
   }
 }
 
-/// `message.diagnostics?.find((d) => d.type === type)` as JSON.
 pub fn find_diagnostic(message: &AssistantMessage, kind: &str) -> Option<JsonValue> {
   message
     .diagnostics

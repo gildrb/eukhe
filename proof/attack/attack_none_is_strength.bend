@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_none_is_strength
-#
-# PROOF: with no outcome nothing survived and none ran clean, so only
-# bend/strength.bend's certified is left (LA.am.cert_none).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

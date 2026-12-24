@@ -1,10 +1,3 @@
-# eukhe: lemmas of LAW tools_ffi_reads_only_requests, shared by the
-# spelled entry laws of tools, tiny, catalog_union and gateway_width (each
-# request is wire lists of Nats): what the list decoder reads is the
-# spelling of a list that fits (its count and every item), then its rest.
-#
-#   nl.nl(s) : nl.NL(s, Wr.get_list(~Nat, ~Wr.get_nat, s))
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../laws/base.bend as LawsBase
@@ -14,7 +7,6 @@ import ../../wire/wire_list_exact.bend as PWireListExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_nats_spells.bend as PWireNatsSpells
 
-# the item loop (m + 1 items): its items fit, and there are m + 1
 def nl.LF(d: Wr.Dec<List<&2, Nat>>, m: Nat) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -41,7 +33,6 @@ def nl.lf_go(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur : W
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# a list read fits: its count and every item
 def nl.F(d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -72,8 +63,6 @@ def nl.f_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>})
     case Wr.Bad{}:
       Unit{}
 
-# what the list decoder reads is the spelling of a list that fits, then
-# its rest
 def nl.NL(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -91,6 +80,5 @@ def nl.at(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {Wr.get_list(~Nat, ~Wr.get_n
 def nl.nl(+s: String) -> nl.NL(s, Wr.get_list(~Nat, ~Wr.get_nat, s)):
   nl.at(s, Wr.get_list(~Nat, ~Wr.get_nat, s), {==}, nl.f_top(s, Wr.get_nat(s), {==}))
 
-# s spelled up to a field a is s spelled up to its spelling b
 def nl.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))

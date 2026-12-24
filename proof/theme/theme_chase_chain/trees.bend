@@ -1,19 +1,9 @@
-# eukhe: lemmas of LAW theme_chase_chain: the chase over the variable
-# trees takes the steps of a walk over the variable list (cr.follow), so
-# the law's chain argument runs on the list walk.
-
 import Base
 import ../../../bend/color.bend as Co
 import ../../../bend/theme/chase.bend as TChase
 import ../../../bend/theme/file.bend as TFile
 import ../../../laws/theme.bend as Theme
 import ../base.bend as LA
-
-# The walk over the list
-# ----------------------
-# One step over the variable list: "" is the terminal default, a
-# #-string a hex color, any other string names a variable (met before: a
-# cycle; missing: not found); a number an index; anything else no color.
 
 def cr.ref(looped: Bool, found: Maybe<&2, TFile.Json>, seen: List<&2, Nat>, s: String, i: Nat) -> TChase.Step:
   match looped:
@@ -71,11 +61,6 @@ def cr.follow(fuel: Nat, +vars: List<&2, TFile.Var>, st: TChase.Step) -> TChase.
         case TChase.Go{seen, j}:
           cr.follow(f, vars, cr.next(vars, seen, j))
 
-# Values
-# ------
-# The model and the walk take the same steps: the seen check of a leaf
-# is the membership, the variable lookup of a leaf the list lookup.
-
 def pt.has_mem(xs: List<&2, Nat>, +i: Nat, hit: Bool) -> {TChase.seen.has(xs, i, hit) == Bool.or(hit, Theme.th.mem(xs, i)) : Bool}:
   match xs:
     case Nil{}:
@@ -114,14 +99,6 @@ def pt.numgot(m: Maybe<&2, U32>, s: String) -> {TChase.num.got(m, s) == Theme.th
     case Some{i}:
       {==}
 
-# The indexed chase
-# -----------------
-# The variable tree answers as the list (pt.vt_at), the seen tree as the
-# list of variables met (pt.st_sset), so each step over the trees is the
-# rule's step (pt.look_step) and the walks agree for any fuel
-# (pt.look_walk).
-
-# below the split, the first h variables answer as all of them
 def pt.val_take(xs: List<&2, TFile.Var>, +h: Nat, +i: Nat, lt: {Nat.is_lt(i, h) == True{} : Bool}) -> {TChase.var.val(List.take(&2, TFile.Var, xs, h), i) == TChase.var.val(xs, i) : Maybe<&2, TFile.Json>}:
   match xs:
     case Nil{}:
@@ -143,7 +120,6 @@ def pt.val_take(xs: List<&2, TFile.Var>, +h: Nat, +i: Nat, lt: {Nat.is_lt(i, h) 
                 case 1n+ip:
                   pt.val_take(rest, hp, ip, lt)
 
-# from the split on, the variables past the first h answer as all of them
 def pt.val_drop(xs: List<&2, TFile.Var>, +h: Nat, +i: Nat, ge: {Nat.is_lt(i, h) == False{} : Bool}) -> {TChase.var.val(List.drop(&2, TFile.Var, xs, h), Nat.sub(i, h)) == TChase.var.val(xs, i) : Maybe<&2, TFile.Json>}:
   match xs:
     case Nil{}:
@@ -175,7 +151,6 @@ def pt.vt_node(+h: Nat, +a: TChase.VT, +b: TChase.VT, +xs: List<&2, TFile.Var>, 
     case False{}:
       Equal.trans(Maybe<&2, TFile.Json>, TChase.vt.at(b, Nat.sub(i, h)), TChase.var.val(List.drop(&2, TFile.Var, xs, h), Nat.sub(i, h)), TChase.var.val(xs, i), ib, pt.val_drop(xs, h, i, e))
 
-# the tree of the variables answers as their list, whatever its splits
 def pt.vt_build(fuel: Nat, small: Bool, +xs: List<&2, TFile.Var>, +n: Nat, +i: Nat) -> {TChase.vt.at(TChase.vt.build(fuel, small, xs, n), i) == TChase.var.val(xs, i) : Maybe<&2, TFile.Json>}:
   match fuel:
     case 0n:
@@ -193,7 +168,6 @@ def pt.vt_build(fuel: Nat, small: Bool, +xs: List<&2, TFile.Var>, +n: Nat, +i: N
           +b = TChase.vt.build(f, Nat.is_le(r, 1n), tb, r)
           pt.vt_node(h, a, b, xs, i, Nat.is_lt(i, h), {==}, pt.vt_build(f, Nat.is_le(h, 1n), ta, h, i), pt.vt_build(f, Nat.is_le(r, 1n), tb, r, Nat.sub(i, h)))
 
-# Nat facts on both sides of a split
 def pt.split_lo_ne(+h: Nat, +a: Nat, +b: Nat, la: {Nat.is_lt(a, h) == True{} : Bool}, lb: {Nat.is_lt(b, h) == False{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match h:
     case 0n:
@@ -263,7 +237,6 @@ def pt.split_hi_eq(+h: Nat, +a: Nat, +b: Nat, la: {Nat.is_lt(a, h) == False{} : 
             case 1n+bp:
               pt.split_hi_eq(hp, ap, bp, la, lb)
 
-# the empty seen tree has met no variable
 def pt.st_empty_node(+h: Nat, +lo: TChase.ST, +hi: TChase.ST, +i: Nat, c: Bool, il: {TChase.st.mem(lo, i) == False{} : Bool}, ih: {TChase.st.mem(hi, Nat.sub(i, h)) == False{} : Bool}) -> {TChase.st.has(TChase.SN{h, lo, hi}, c, i) == False{} : Bool}:
   match c:
     case True{}:
@@ -278,7 +251,6 @@ def pt.st_empty(t: TChase.VT, +i: Nat) -> {TChase.st.mem(TChase.st.of(t), i) == 
     case TChase.VN{+h, +lo, +hi}:
       pt.st_empty_node(h, TChase.st.of(lo), TChase.st.of(hi), i, Nat.is_lt(i, h), pt.st_empty(lo, i), pt.st_empty(hi, Nat.sub(i, h)))
 
-# a variable added is met, and every one met before stays met
 def pt.st_add_node(+h: Nat, +lo: TChase.ST, +hi: TChase.ST, +k: Nat, +i: Nat, ck: Bool, ci: Bool, ek: {Nat.is_lt(k, h) == ck : Bool}, ei: {Nat.is_lt(i, h) == ci : Bool},
   il: {TChase.st.mem(TChase.st.add(lo, k), i) == Bool.or(Nat.is_eq(k, i), TChase.st.mem(lo, i)) : Bool},
   ih: {TChase.st.mem(TChase.st.add(hi, Nat.sub(k, h)), Nat.sub(i, h)) == Bool.or(Nat.is_eq(Nat.sub(k, h), Nat.sub(i, h)), TChase.st.mem(hi, Nat.sub(i, h))) : Bool})
@@ -296,7 +268,6 @@ def pt.st_add_node(+h: Nat, +lo: TChase.ST, +hi: TChase.ST, +k: Nat, +i: Nat, ck
       %pt.split_hi_eq(h, k, i, ek, ei) : {TChase.st.mem(TChase.st.add(hi, Nat.sub(k, h)), Nat.sub(i, h)) == Bool.or(_, TChase.st.mem(hi, Nat.sub(i, h))) : Bool}
       ih
 
-# adding a variable keeps the split
 def pt.ins_h(t: TChase.ST, c: Bool, +k: Nat) -> {TChase.st.h(TChase.st.ins(t, c, k)) == TChase.st.h(t) : Nat}:
   match t:
     case TChase.SL{xs}:
@@ -320,7 +291,6 @@ def pt.st_add(t: TChase.ST, +k: Nat, +i: Nat) -> {TChase.st.mem(TChase.st.add(t,
       %Equal.sym(Nat, TChase.st.h(TChase.st.ins(sn, ck, k)), TChase.st.h(sn), pt.ins_h(sn, ck, k)) : {TChase.st.has(TChase.st.ins(sn, ck, k), Nat.is_lt(i, _), i) == Bool.or(Nat.is_eq(k, i), TChase.st.mem(sn, i)) : Bool}
       pt.st_add_node(h, lo, hi, k, i, ck, Nat.is_lt(i, h), {==}, {==}, pt.st_add(lo, k, i), pt.st_add(hi, Nat.sub(k, h), Nat.sub(i, h)))
 
-# the seen tree of t's shape with the variables xs met (the last met first)
 def pt.sset(+t: TChase.VT, xs: List<&2, Nat>) -> TChase.ST:
   match xs:
     case Nil{}:
@@ -328,7 +298,6 @@ def pt.sset(+t: TChase.VT, xs: List<&2, Nat>) -> TChase.ST:
     case Con{k, rest}:
       TChase.st.add(pt.sset(t, rest), k)
 
-# the seen tree has met exactly the variables of the list
 def pt.st_sset(+t: TChase.VT, seen: List<&2, Nat>, +i: Nat) -> {TChase.st.mem(pt.sset(t, seen), i) == Theme.th.mem(seen, i) : Bool}:
   match seen:
     case Nil{}:
@@ -339,14 +308,12 @@ def pt.st_sset(+t: TChase.VT, seen: List<&2, Nat>, +i: Nat) -> {TChase.st.mem(pt
       %Equal.sym(Bool, TChase.st.mem(r, i), Theme.th.mem(rest, i), pt.st_sset(t, rest, i)) : {Bool.or(Nat.is_eq(k, i), _) == Bool.or(Nat.is_eq(k, i), Theme.th.mem(rest, i)) : Bool}
       {==}
 
-# the variable tree of a file and the steps over the trees
 def pt.vt(+vars: List<&2, TFile.Var>, +n: Nat) -> TChase.VT:
   TChase.vt.build(n, Nat.is_le(n, 1n), vars, n)
 
 def pt.vt_at(+vars: List<&2, TFile.Var>, +n: Nat, +i: Nat) -> {TChase.vt.at(pt.vt(vars, n), i) == Theme.th.var(vars, i) : Maybe<&2, TFile.Json>}:
   Equal.trans(Maybe<&2, TFile.Json>, TChase.vt.at(pt.vt(vars, n), i), TChase.var.val(vars, i), Theme.th.var(vars, i), pt.vt_build(n, Nat.is_le(n, 1n), vars, n, i), pt.var_val(vars, i))
 
-# a rule's step as a step over the trees
 def pt.conv(+t: TChase.VT, s: TChase.Step) -> TChase.FStep:
   match s:
     case TChase.Stop{g}:
@@ -393,7 +360,6 @@ def pt.look_str(+vars: List<&2, TFile.Var>, +n: Nat, +seen: List<&2, Nat>, s: St
     case SCon{+c, rest}:
       pt.look_sym(Char.is_eq(c, '#'), vars, n, seen, SCon{c, rest}, at)
 
-# a step over the trees is the rule's step
 def pt.look_step(+vars: List<&2, TFile.Var>, +n: Nat, +seen: List<&2, Nat>, j: TFile.Json) -> {TChase.look.step(pt.vt(vars, n), pt.sset(pt.vt(vars, n), seen), j) == pt.conv(pt.vt(vars, n), cr.next(vars, seen, j)) : TChase.FStep}:
   match j:
     case TFile.JStr{s, at}:
@@ -403,7 +369,6 @@ def pt.look_step(+vars: List<&2, TFile.Var>, +n: Nat, +seen: List<&2, Nat>, j: T
     case TFile.JOther{t}:
       {==}
 
-# the walk over the trees is the rule's walk, for any fuel
 def pt.look_walk(fuel: Nat, +vars: List<&2, TFile.Var>, +n: Nat, st: TChase.Step) -> {TChase.look.walk(fuel, pt.vt(vars, n), pt.conv(pt.vt(vars, n), st)) == cr.follow(fuel, vars, st) : TChase.Got}:
   match fuel:
     case 0n:
@@ -421,7 +386,5 @@ def pt.look_walk(fuel: Nat, +vars: List<&2, TFile.Var>, +n: Nat, st: TChase.Step
           %Equal.sym(TChase.FStep, TChase.look.step(V, pt.sset(V, seen), j), pt.conv(V, cr.next(vars, seen, j)), pt.look_step(vars, n, seen, j)) : {TChase.look.walk(f, V, _) == cr.follow(f, vars, cr.next(vars, seen, j)) : TChase.Got}
           pt.look_walk(f, vars, n, cr.next(vars, seen, j))
 
-# the chase is the walk over the list from no variable met, with one step
-# more than there are variables
 def pt.chase_walk(+vars: List<&2, TFile.Var>, j: TFile.Json) -> {TChase.chase(vars, j) == cr.follow(1n+List.length(&2, TFile.Var, vars), vars, TChase.Go{Nil{}, j}) : TChase.Got}:
   pt.look_walk(1n+List.length(&2, TFile.Var, vars), vars, List.length(&2, TFile.Var, vars), TChase.Go{Nil{}, j})

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_answer_skip_without_failure
-#
-# PROOF: with no failure the reply is not an error (dcq.no_fail); its notes are one report a file (dcq.notes), and the untried file's report names the first failure, past the last file (dcq.ff_all).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

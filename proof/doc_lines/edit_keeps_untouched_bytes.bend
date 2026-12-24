@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW edit_keeps_untouched_bytes
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
@@ -25,7 +23,6 @@ def pdl.le_add(s: Nat, +k: Nat, n: Nat, h: {Nat.is_le(Nat.add(s, k), n) == True{
     case 1n+p 1n+m:
       pdl.le_add(p, k, m, h)
 
-# the number of lines with an ending
 def pdl.count(ls: Dl.Lines) -> Nat:
   match ls:
     case Dl.More{t, e, r}:
@@ -33,7 +30,6 @@ def pdl.count(ls: Dl.Lines) -> Nat:
     case Dl.Last{t}:
       0n
 
-# the bytes of the first s lines (with their endings), then z
 def pdl.head(ls: Dl.Lines, s: Nat, z: List<&2, Dl.B>) -> List<&2, Dl.B>:
   match ls:
     case Dl.More{t, e, r}:
@@ -49,7 +45,6 @@ def pdl.head(ls: Dl.Lines, s: Nat, z: List<&2, Dl.B>) -> List<&2, Dl.B>:
         case 1n+m:
           List.append(&2, Dl.B, t, z)
 
-# the lines after the first j
 def pdl.drop(ls: Dl.Lines, j: Nat) -> Dl.Lines:
   match ls:
     case Dl.More{t, e, r}:
@@ -65,7 +60,6 @@ def pdl.drop(ls: Dl.Lines, j: Nat) -> Dl.Lines:
         case 1n+m:
           Dl.Last{[]}
 
-# the bytes of pieces, each with its separator, then z
 def pdl.pre(ps: List<&2, Dl.Piece>, c: Dl.End, z: List<&2, Dl.B>) -> List<&2, Dl.B>:
   match ps:
     case Nil{}:
@@ -76,7 +70,6 @@ def pdl.pre(ps: List<&2, Dl.Piece>, c: Dl.End, z: List<&2, Dl.B>) -> List<&2, Dl
           +s = Dl.sep(en, c)
           List.append(&2, Dl.B, t, List.append(&2, Dl.B, Dl.ebytes(s), pdl.pre(m, s, z)))
 
-# the carry after pieces
 def pdl.carry(ps: List<&2, Dl.Piece>, c: Dl.End) -> Dl.End:
   match ps:
     case Nil{}:
@@ -85,9 +78,6 @@ def pdl.carry(ps: List<&2, Dl.Piece>, c: Dl.End) -> Dl.End:
       match p:
         case Dl.Piece{t, en}:
           pdl.carry(m, Dl.sep(en, c))
-
-# Counting, taking and dropping lines
-# -----------------------------------
 
 def pdl.push_count(b: Dl.B, ls: Dl.Lines) -> {pdl.count(ls) == pdl.count(Dl.push(b, ls)) : Nat}:
   match ls:
@@ -111,7 +101,6 @@ def pdl.consR_count(ls: Dl.Lines) -> {pdl.count(ls) == pdl.count(Dl.cons(Dl.R{},
     case Dl.Last{t}:
       {==}
 
-# a body has one line with an ending for each `\n`
 def pdl.count_lfs(bs: List<&2, Dl.B>) -> {Dl.lfs(bs) == pdl.count(Dl.split(bs)) : Nat}:
   match bs:
     case Nil{}:
@@ -132,7 +121,6 @@ def pdl.fits(+bs: List<&2, Dl.B>, +n: Nat, h: {Nat.is_le(n, Dl.lfs(bs)) == True{
   %pdl.count_lfs(bs) : {Nat.is_le(n, _) == True{} : Bool}
   h
 
-# dropping whole lines drops their pieces
 def pdl.drop_pieces(ls: Dl.Lines, j: Nat, h: {Nat.is_le(j, pdl.count(ls)) == True{} : Bool}) -> {Dl.pieces(pdl.drop(ls, j)) == List.drop(&2, Dl.Piece, Dl.pieces(ls), j) : List<&2, Dl.Piece>}:
   match ls:
     case Dl.More{t, e, r}:
@@ -148,8 +136,6 @@ def pdl.drop_pieces(ls: Dl.Lines, j: Nat, h: {Nat.is_le(j, pdl.count(ls)) == Tru
         case 1n+m:
           Logic.absurd_true({Dl.pieces(pdl.drop(Dl.Last{t}, 1n+m)) == List.drop(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m) : List<&2, Dl.Piece>}, Equal.sym(Bool, False{}, True{}, h))
 
-# the first s pieces persist as the bytes of the first s lines, with any
-# carry
 def pdl.take_head(ls: Dl.Lines, s: Nat, +c: Dl.End, +z: List<&2, Dl.B>, h: {Nat.is_le(s, pdl.count(ls)) == True{} : Bool}) -> {pdl.head(ls, s, z) == pdl.pre(List.take(&2, Dl.Piece, Dl.pieces(ls), s), c, z) : List<&2, Dl.B>}:
   match ls:
     case Dl.More{+t, +e, +r}:
@@ -195,7 +181,6 @@ def pdl.consR_head(ls: Dl.Lines, +m: Nat, +z: List<&2, Dl.B>) -> {Dl.R{} <> pdl.
     case Dl.Last{t}:
       {==}
 
-# the bytes of the first s lines are the bytes up to the s-th `\n`
 def pdl.upto_head(bs: List<&2, Dl.B>, +s: Nat, +z: List<&2, Dl.B>) -> {List.append(&2, Dl.B, Dl.upto(bs, s), z) == pdl.head(Dl.split(bs), s, z) : List<&2, Dl.B>}:
   match bs:
     case Nil{}:
@@ -265,8 +250,6 @@ def pdl.consR_drop(ls: Dl.Lines, +m: Nat) -> {pdl.drop(ls, 1n+m) == pdl.drop(Dl.
     case Dl.Last{t}:
       {==}
 
-# the bytes after the j-th `\n` are the bytes of the lines after the
-# first j
 def pdl.from_drop(bs: List<&2, Dl.B>, +j: Nat) -> {Dl.from(bs, j) == LA.pdl.cat(pdl.drop(Dl.split(bs), j)) : List<&2, Dl.B>}:
   match bs:
     case Nil{}:
@@ -298,9 +281,6 @@ def pdl.from_drop(bs: List<&2, Dl.B>, +j: Nat) -> {Dl.from(bs, j) == LA.pdl.cat(
             case 1n+m:
               pdl.from_drop(rest, m)
 
-# Persisting a run of pieces
-# --------------------------
-
 def pdl.emit_split(P: List<&2, Dl.Piece>, +t: List<&2, Dl.B>, +en: Maybe<&2, Dl.End>, +q: Dl.Piece, +more: List<&2, Dl.Piece>, +c: Dl.End) -> {List.append(&2, Dl.B, t, List.append(&2, Dl.B, Dl.ebytes(Dl.sep(en, c)), pdl.pre(P, Dl.sep(en, c), Dl.start(q <> more, pdl.carry(P, Dl.sep(en, c)))))) == Dl.emit(List.append(&2, Dl.Piece, P, q <> more), c, Dl.Piece{t, en}) : List<&2, Dl.B>}:
   match P:
     case Nil{}:
@@ -312,8 +292,6 @@ def pdl.emit_split(P: List<&2, Dl.Piece>, +t: List<&2, Dl.B>, +en: Maybe<&2, Dl.
           %pdl.emit_split(pp2, t2, en2, q, more, s) : {List.append(&2, Dl.B, t, List.append(&2, Dl.B, Dl.ebytes(s), pdl.pre(Dl.Piece{t2, en2} <> pp2, s, Dl.start(q <> more, pdl.carry(Dl.Piece{t2, en2} <> pp2, s))))) == List.append(&2, Dl.B, t, List.append(&2, Dl.B, Dl.ebytes(s), _)) : List<&2, Dl.B>}
           {==}
 
-# persisting P then a run that is not empty: the bytes of P with their
-# separators, then the run persisted with the carry after P
 def pdl.start_split(P: List<&2, Dl.Piece>, +q: Dl.Piece, +more: List<&2, Dl.Piece>, +c: Dl.End) -> {pdl.pre(P, c, Dl.start(q <> more, pdl.carry(P, c))) == Dl.start(List.append(&2, Dl.Piece, P, q <> more), c) : List<&2, Dl.B>}:
   match P:
     case Nil{}:
@@ -355,9 +333,6 @@ def pdl.pre_nil(F: List<&2, Dl.Piece>, +c: Dl.End, +y: List<&2, Dl.B>) -> {List.
           %pdl.app_assoc(Dl.B, E, w, y) : {List.append(&2, Dl.B, List.append(&2, Dl.B, t, List.append(&2, Dl.B, E, w)), y) == List.append(&2, Dl.B, t, _) : List<&2, Dl.B>}
           pdl.app_assoc(Dl.B, t, List.append(&2, Dl.B, E, w), y)
 
-# The edit law
-# ------------
-
 def pdl.edit_eq(+bom: Bool, +bs: List<&2, Dl.B>, +s: Nat, +k: Nat, +xs: List<&2, List<&2, Dl.B>>, hs: {Nat.is_le(s, pdl.count(Dl.split(bs))) == True{} : Bool}, hj: {Nat.is_le(Nat.add(s, k), pdl.count(Dl.split(bs))) == True{} : Bool}) -> {Dl.persist(Dl.edit(Dl.load(Dl.Doc{bom, bs}), s, k, xs)) == Dl.Doc{bom, List.append(&2, Dl.B, Dl.upto(bs, s), List.append(&2, Dl.B, pdl.pre(Dl.fresh(xs), pdl.carry(List.take(&2, Dl.Piece, Dl.pieces(Dl.split(bs)), s), Dl.first(Dl.split(bs))), Nil{}), Dl.from(bs, Nat.add(s, k))))} : Dl.Doc}:
   +L = Dl.split(bs)
   +c0 = Dl.first(L)
@@ -379,7 +354,6 @@ def pdl.edit_eq(+bom: Bool, +bs: List<&2, Dl.B>, +s: Nat, +k: Nat, +xs: List<&2,
   %pdl.from_drop(bs, j) : {Dl.Doc{bom, List.append(&2, Dl.B, Dl.upto(bs, s), List.append(&2, Dl.B, x, _))} == rhs : Dl.Doc}
   {==}
 
-# the law edit_keeps_untouched_bytes
 def pdl.edit_keeps(+bom: Bool, +bs: List<&2, Dl.B>, +s: Nat, +k: Nat, +xs: List<&2, List<&2, Dl.B>>, fits: {Nat.is_le(Nat.add(s, k), Dl.lfs(bs)) == True{} : Bool}) -> &x: List<&2, Dl.B> -> {Dl.persist(Dl.edit(Dl.load(Dl.Doc{bom, bs}), s, k, xs)) == Dl.Doc{bom, List.append(&2, Dl.B, Dl.upto(bs, s), List.append(&2, Dl.B, x, Dl.from(bs, Nat.add(s, k))))} : Dl.Doc}:
   +hj = pdl.fits(bs, Nat.add(s, k), fits)
   +hs = pdl.le_add(s, k, pdl.count(Dl.split(bs)), hj)

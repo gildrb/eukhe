@@ -26,32 +26,14 @@ use eukhe_tui::interactive::{run_interactive, UiMode};
 mod terminal_options;
 use terminal_options::child_options;
 
-/// Bracketed paste on/off: the inline surface arms it at mount and on
-/// resume, and the suspend releases it before the process group stops.
 const PASTE_ENABLE: &str = "\x1b[?2004h";
 const PASTE_DISABLE: &str = "\x1b[?2004l";
-/// The status line's path segment: every session renders it, so it marks
-/// the first complete frame.
 const DOCK_ROW: &str = "[T] /tmp";
 
-/// The kitty capability query crossterm's support check writes (`\x1b[?u`
-/// then the primary-device-attributes query in one write). The port runs
-/// it once per process (the first mount); a resume that writes it again
-/// re-arms the 2s support check — crossterm's filtered poll holds the
-/// process-global event-reader lock for its whole budget, and the app
-/// reader's input goes blind until it expires (the strace-proven
-/// ~2s-after-every-resume blackout).
 const KITTY_QUERY: &str = "\x1b[?u\x1b[c";
 
-/// The child-mode socket: set (with the socket path) only when this very
-/// binary is re-executed as the product-under-test.
 const CHILD_SOCKET_ENV: &str = "EUKHE_SUSPEND_CHILD_SOCKET";
 
-/// The mock's wire traffic, in arrival order, for the timeout
-/// diagnostics: the requests the child sent and the responses the mock
-/// served. The dock-fed state (roster, heartbeats, bash capability,
-/// attach snapshot) all travels on this wire, so a timeout dump that
-/// includes it says exactly what the child was fed.
 static WIRE_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn log_wire(frame: &str) {
@@ -68,11 +50,6 @@ fn wire_log_dump() -> String {
     .join("\n")
 }
 
-/// The child half of the e2e: runs the real interactive loop in terminal
-/// mode against the parent's mock supervisor. A plain `cargo test` run
-/// (no `CHILD_SOCKET_ENV`) passes trivially — only the parent harnesses
-/// drive the real path; the ctrl+z and ctrl+g harnesses both re-exec it
-/// (ctrl+g passes VISUAL through the env).
 #[test]
 fn suspend_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -86,14 +63,8 @@ fn suspend_child_mode() {
   let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
-/// The two pty harnesses serialize: each drives process-group signals and
-/// a raw pty; running them concurrently made the byte-level waits flake
-/// on the shared 4-CPU sandbox.
 static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Whether this runner is attached to a controlling-terminal session.
-/// The real-signal stop/continue cycle runs in that class; without one
-/// the test skips with a loud note instead of running.
 fn sigtstp_session_runner() -> bool {
   if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
     eprintln!(
@@ -106,11 +77,6 @@ fn sigtstp_session_runner() -> bool {
   true
 }
 
-/// Whether the runner had a controlling-terminal session, sampled once
-/// before this test process's single setsid (`get_or_init` blocks the
-/// other harness threads until the session change has landed). Without
-/// one the tests skip before the setsid: nextest starts every test as a
-/// process-group leader, and setsid fails (EPERM) for a group leader.
 fn lead_fresh_session() -> bool {
   static HAD_CTTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
   *HAD_CTTY.get_or_init(|| {
@@ -135,12 +101,8 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
   };
   let mut harness = SuspendHarness::start(/*editor*/ None);
 
-  // The startup contract: the inline surface arms bracketed paste
-  // before any input is handled.
   harness.wait_from_start(PASTE_ENABLE, "startup bracketed-paste enable");
 
-  // The first mount runs the kitty capability query once (the
-  // once-per-process contract's positive side: the probe exists).
   harness.wait_from_start(KITTY_QUERY, "the first mount's kitty query");
   harness.wait_from_start(DOCK_ROW, "the first frame rendered");
 
@@ -152,7 +114,6 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
     "suspend bracketed-paste release",
   );
 
-  // SIGTSTP (from the app's own kill(0)) stops the process group.
   wait_for_stopped(
     harness.child_id(),
     "the app.suspend cycle stopped the group",
@@ -187,12 +148,6 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
   harness.finish();
 }
 
-/// Real-tty e2e for `app.editor.external` (TS `openExternalEditor`,
-/// default ctrl+g): ctrl+g hands the terminal to `$VISUAL`, the editor
-/// child writes the temp file, and the resumed surface replaces the
-/// editor draft with the saved text — one trailing newline stripped, so
-/// the caret parks on the edited line (a missed strip parks it on the
-/// wrapped second line).
 #[test]
 fn ctrl_g_hands_the_terminal_to_the_external_editor() {
   use std::os::unix::fs::PermissionsExt;
@@ -217,13 +172,10 @@ fn ctrl_g_hands_the_terminal_to_the_external_editor() {
 
   harness.wait_from_start(DOCK_ROW, "the first frame rendered");
 
-  // A draft in the editor row.
   let mark_draft = harness.mark();
   harness.write(b"draft");
   harness.wait_from(mark_draft, "draft", "the draft rendered in the editor");
 
-  // ctrl+g: the editor child runs on the handed-over terminal and the
-  // resumed repaint shows the saved text.
   let mark_edit = harness.mark();
   harness.write(&[0x07]);
   harness.wait_from(
@@ -244,11 +196,8 @@ fn ctrl_g_hands_the_terminal_to_the_external_editor() {
   harness.finish();
 }
 
-/// One pty-backed product child plus the mock supervisor it attaches to.
 struct SuspendHarness {
   child: Child,
-  /// The mock-supervisor server thread's join handle (it exits with the
-  /// child's connection).
   _server: std::thread::JoinHandle<()>,
   master: PtyReader,
 }
@@ -314,13 +263,10 @@ impl SuspendHarness {
 
   fn finish(mut self) {
     let _ = self.child.kill();
-    // Reap the child so no zombie is left behind.
     let _ = self.child.wait();
   }
 }
 
-/// Non-blocking reader over the pty master, collecting the raw byte
-/// stream the child writes.
 struct PtyReader {
   file: std::fs::File,
   output: Vec<u8>,
@@ -340,8 +286,6 @@ impl PtyReader {
     self.output.len()
   }
 
-  /// The bytes collected since the given mark (the region the
-  /// no-re-query assertion inspects).
   fn region_since(&self, mark: usize) -> Vec<u8> {
     self.output[mark..].to_vec()
   }
@@ -350,12 +294,6 @@ impl PtyReader {
     self.file.write_all(payload).expect("write to the pty");
   }
 
-  /// Read until the master goes quiet for `quiet_polls` consecutive
-  /// polls: the suspend's scrollback flush fills the pty's kernel-side
-  /// buffer, and a resume write that finds it full is silently dropped
-  /// by the pty driver — draining to silence first keeps every resume
-  /// byte (this is the whole difference between the flaky and the
-  /// deterministic harness).
   fn drain_until_quiet(&mut self, quiet_polls: usize) {
     let mut quiet = 0;
     while quiet < quiet_polls {
@@ -371,9 +309,6 @@ impl PtyReader {
     }
   }
 
-  /// Drain the master until the needle appears in the output collected
-  /// since the given mark, bounded by a generous harness deadline
-  /// (attach + first renders).
   fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -397,10 +332,6 @@ impl PtyReader {
     }
   }
 
-  /// `wait_from` with a caller-chosen bound: the paths this pins (the
-  /// resume's input freedom) must answer well inside the bound, while
-  /// the regression they lock out (the re-armed kitty support check's
-  /// 2s event-reader starvation) exceeds it.
   fn wait_from_bounded(&mut self, mark: usize, needle: &str, what: &str, bound: Duration) {
     let deadline = Instant::now() + bound;
     loop {
@@ -431,15 +362,6 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     .position(|window| window == needle)
 }
 
-/// A child process group of this very binary, re-executed in child mode
-/// with the pty slave as its terminal and no tmux (the tmux keyboard
-/// check must stay out of the way). The child lives in its own process
-/// group inside the runner's session: kill(0, SIGTSTP) stops the child
-/// and not this runner, and the stop holds — the child's parent, the
-/// session leader, sits in a different process group of the same
-/// session. The child's terminal is the harness pty, never a
-/// controlling terminal, so no background-group arbitration
-/// (SIGTTIN/SIGTTOU) applies to its I/O across the stop/continue cycle.
 fn spawn_child(
   socket: &std::path::Path,
   slave: &OwnedFd,
@@ -458,7 +380,6 @@ fn spawn_child(
     .stdin(slave_as_stdio(slave))
     .stdout(slave_as_stdio(slave))
     .stderr(slave_as_stdio(slave))
-    // Its own process group, inside the runner's session.
     .process_group(0);
   command.spawn().expect("spawn child")
 }
@@ -467,7 +388,6 @@ fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
   slave.try_clone().expect("clone pty slave").into()
 }
 
-/// Poll the child until SIGTSTP's default disposition stops it.
 fn wait_for_stopped(pid: u32, what: &str) {
   let deadline = Instant::now() + Duration::from_secs(10);
   loop {
@@ -483,8 +403,6 @@ fn wait_for_stopped(pid: u32, what: &str) {
   }
 }
 
-/// One attached session behind a mock supervisor socket (the same frame
-/// contract the headless e2e harness serves).
 struct MockSupervisor {
   listener: std::os::unix::net::UnixListener,
 }

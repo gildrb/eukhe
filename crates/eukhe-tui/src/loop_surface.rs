@@ -1,21 +1,13 @@
 use eukhe_types::loop_mode::{LoopCondition, LoopEvidence, LoopLimit, LoopPhase, LoopStatus};
 
-/// The columns the condition part takes at most: a longer command is cut
-/// with the ellipsis.
 const CONDITION_MAX_WIDTH: usize = 40;
 
-/// The status line's loop segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoopLabel {
   pub text: String,
-  /// A paused loop reads in the warning tone.
   pub paused: bool,
 }
 
-/// The loop's status-line label at `now_ms` (milliseconds since the
-/// epoch): the phase, then the limit, the condition and the last check,
-/// each when the loop has one. A session without a loop, or whose loop
-/// ended, carries no label.
 #[must_use]
 pub fn tray_loop_label(status: &LoopStatus, now_ms: u64) -> Option<LoopLabel> {
   let state = &status.state;
@@ -36,8 +28,6 @@ pub fn tray_loop_label(status: &LoopStatus, now_ms: u64) -> Option<LoopLabel> {
   })
 }
 
-/// `<remaining>/<initial>` of an iteration limit,
-/// the time left of a duration.
 fn limit_text(status: &LoopStatus, now_ms: u64) -> Option<String> {
   match status.limit? {
     LoopLimit::Iterations { iterations } => status
@@ -51,8 +41,6 @@ fn limit_text(status: &LoopStatus, now_ms: u64) -> Option<String> {
   }
 }
 
-/// `2h5m left`, `5m30s left`, `42s left`: the two largest units, a zero
-/// smaller one dropped; a started second counts whole.
 fn time_left(left_ms: u64) -> String {
   let total = left_ms.div_ceil(1_000);
   let (hours, minutes, seconds) = (total / 3_600, total % 3_600 / 60, total % 60);
@@ -65,9 +53,6 @@ fn time_left(left_ms: u64) -> String {
   }
 }
 
-/// `until: <command>` or `while: <command>`, for a stated condition
-/// `until (judged): <text>` or `while (judged): <text>`, on one line, cut
-/// to the part's width.
 fn condition_text(condition: &LoopCondition) -> String {
   let label = match (condition.until, condition.stated) {
     (true, false) => "until",
@@ -85,7 +70,6 @@ fn condition_text(condition: &LoopCondition) -> String {
   format!("{label}: {}", truncate_plain(&command, room))
 }
 
-/// `truncateToWidth` over unstyled text with the default `...` ellipsis.
 fn truncate_plain(text: &str, width: usize) -> String {
   let line: crate::Line = vec![crate::Span::raw(text.to_string())];
   crate::width::truncate_line(&line, width, crate::glyphs::ELLIPSIS)
@@ -94,7 +78,6 @@ fn truncate_plain(text: &str, width: usize) -> String {
     .collect::<String>()
 }
 
-/// What the last check of the condition showed.
 fn check_text(evidence: LoopEvidence) -> String {
   match evidence {
     LoopEvidence::Exited { code } => format!("last: exit {code}"),
@@ -108,19 +91,16 @@ fn check_text(evidence: LoopEvidence) -> String {
   }
 }
 
-/// The session view's loop state: the current `loop_update` payload.
 #[derive(Debug, Default)]
 pub struct LoopView {
   pub status: LoopStatus,
 }
 
 impl LoopView {
-  /// Seed the state from an attach snapshot (`state.loop`).
   pub fn seed(&mut self, status: LoopStatus) {
     self.status = status;
   }
 
-  /// Apply one `loop_update`: `true` when the status changed.
   pub fn apply_update(&mut self, status: LoopStatus) -> bool {
     if self.status == status {
       return false;
@@ -135,7 +115,6 @@ mod tests {
   use super::*;
   use eukhe_types::loop_mode::{LoopCheck, LoopEnd, LoopState};
 
-  /// The clock of the table.
   const NOW: u64 = 1_000_000;
 
   fn status(phase: LoopPhase) -> LoopStatus {
@@ -206,7 +185,6 @@ mod tests {
     })
   }
 
-  /// One row per phase, limit shape, condition shape and last check.
   #[test]
   fn the_label_table() {
     let mut full = counted(LoopPhase::Turn, 7, 10);
@@ -225,7 +203,6 @@ mod tests {
       status
     };
     let table = [
-      // No loop, or one that ended: no label.
       (status(LoopPhase::Off), None),
       (
         status(LoopPhase::Ended {
@@ -233,7 +210,6 @@ mod tests {
         }),
         None,
       ),
-      // The phases.
       (status(LoopPhase::Armed), label("Loop: next prompt repeats")),
       (status(LoopPhase::Turn), label("Loop running")),
       (status(LoopPhase::Judging), label("Loop checking")),
@@ -244,21 +220,17 @@ mod tests {
           paused: true,
         }),
       ),
-      // An iteration limit: remaining of initial.
       (
         counted(LoopPhase::Armed, 10, 10),
         label("Loop: next prompt repeats 10/10"),
       ),
       (counted(LoopPhase::Turn, 7, 10), label("Loop running 7/10")),
-      // A duration: the time left, a started second counted whole.
       (timed(7_500_000), label("Loop running 2h5m left")),
       (timed(7_200_000), label("Loop running 2h left")),
       (timed(330_000), label("Loop running 5m30s left")),
       (timed(300_000), label("Loop running 5m left")),
       (timed(41_001), label("Loop running 42s left")),
       (overdue, label("Loop running 0s left")),
-      // The condition, by polarity; a long command is cut and a
-      // multi-line one reads on one line.
       (
         conditioned(LoopPhase::Judging, "test -f done", true),
         label("Loop checking until: test -f done"),
@@ -275,7 +247,6 @@ mod tests {
         ),
         label("Loop running until: cargo test --workspace --all-t..."),
       ),
-      // The last check.
       (
         checked(LoopEvidence::Exited { code: 1 }),
         label("Loop running until: test -f done last: exit 1"),
@@ -296,7 +267,6 @@ mod tests {
         checked(LoopEvidence::Cancelled),
         label("Loop running until: test -f done last: cancelled"),
       ),
-      // A stated condition: the judge's ruling.
       (
         stated(LoopEvidence::Ruled { met: false }),
         label("Loop running until (judged): the tests pass last: judged not met"),
@@ -309,7 +279,6 @@ mod tests {
         stated(LoopEvidence::Unruled),
         label("Loop running until (judged): the tests pass last: judge could not decide"),
       ),
-      // Everything at once: limit, condition, last check.
       (
         full,
         label("Loop running 7/10 until: test -f done last: exit 1"),
@@ -320,8 +289,6 @@ mod tests {
     }
   }
 
-  /// A `loop_update` replaces the status the label reads; the same
-  /// status again changes nothing; an attach seed is the baseline.
   #[test]
   fn an_update_replaces_the_status() {
     let mut view = LoopView::default();

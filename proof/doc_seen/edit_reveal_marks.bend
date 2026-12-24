@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW edit_reveal_marks
-#
-# PROOF: the edit ends in edit.fin on the verdict's unseen lines and whole
-# flag; nothing unseen keeps the seen lines; a rejection appends a run of
-# one line per unseen line when whole (membership in an append is the or of
-# the two, a run of one line holds exactly that line), else keeps them.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen
@@ -42,7 +35,6 @@ def erm.or_comm(a: Bool, b: Bool) -> {Bool.or(a, b) == Bool.or(b, a) : Bool}:
     case False{} False{}:
       {==}
 
-# lo <= n <= hi with lo = hi = x: n is x
 def erm.le2(x: Nat, n: Nat) -> {Bool.and(Nat.is_le(x, n), Nat.is_le(n, x)) == Nat.is_eq(x, n) : Bool}:
   match x n:
     case 0n 0n:
@@ -54,7 +46,6 @@ def erm.le2(x: Nat, n: Nat) -> {Bool.and(Nat.is_le(x, n), Nat.is_le(n, x)) == Na
     case 1n+k 1n+m:
       erm.le2(k, m)
 
-# a line of runs xs then ys is a line of xs or of ys
 def erm.in_app(+n: Nat, xs: List<&2, Ds.Iv>, +ys: List<&2, Ds.Iv>) -> {DocSeen.seen.In(n, List.append(&2, Ds.Iv, xs, ys)) == Bool.or(DocSeen.seen.In(n, xs), DocSeen.seen.In(n, ys)) : Bool}:
   match xs:
     case Nil{}:
@@ -64,7 +55,6 @@ def erm.in_app(+n: Nat, xs: List<&2, Ds.Iv>, +ys: List<&2, Ds.Iv>) -> {DocSeen.s
       %Equal.sym(Bool, DocSeen.seen.In(n, List.append(&2, Ds.Iv, rest, ys)), Bool.or(DocSeen.seen.In(n, rest), DocSeen.seen.In(n, ys)), erm.in_app(n, rest, ys)) : {Bool.or(a, _) == Bool.or(Bool.or(a, DocSeen.seen.In(n, rest)), DocSeen.seen.In(n, ys)) : Bool}
       erm.or_assoc(a, DocSeen.seen.In(n, rest), DocSeen.seen.In(n, ys))
 
-# a line of the runs of one line each of xs is one of xs
 def erm.in_points(+n: Nat, xs: List<&2, Nat>) -> {DocSeen.seen.In(n, Ds.points(xs)) == DocSeen.seen.NatIn(n, xs) : Bool}:
   match xs:
     case Nil{}:

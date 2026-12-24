@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW grep_seen_counts
-#
-# PROOF: by cases on the entry and the matches left: a file of matches
-# searched is shown or paged out and counts one; every other entry (no
-# match, not searched, skipped) counts none.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
@@ -32,7 +26,6 @@ def sc.skip(rem: Nat, w: Sr.Reason, -n: Nat) -> {n == Nat.add(Nat.add(DocSearch.
     case 1n+r:
       {==}
 
-# an opened file, by the matches left, then the matches it holds
 def sc.opened(rem: Nat, h: Nat, i: Nat, big: Bool, +p: Nat, +s: Nat, +k: Nat, +n: Nat) -> {Sr.seen(Sr.Ent{i, Sr.Opened{h, big}}, rem, n) == Nat.add(DocSearch.ds_matched([Sr.out(Sr.Ent{i, Sr.Opened{h, big}}, p, s, k, rem, n)]), n) : Nat}:
   match rem:
     case 0n:

@@ -21,7 +21,6 @@ fn plain(rows: &[crate::Line]) -> Vec<String> {
   rows.iter().map(crate::app::plain_row).collect()
 }
 
-/// The history of one frame as plain text, with how it starts.
 fn history(view: &mut AgentView, width: usize) -> (FrameStart, Vec<String>) {
   let frame = view.compose(width, 24);
   (frame.start, plain(&frame.history))
@@ -37,10 +36,6 @@ fn streaming(text: &str) -> AssistantMessage {
   }
 }
 
-/// A width change, a detail change, and an edit to a committed entry
-/// write no history row again: only rows committed later reach the
-/// scrollback, at the width of their own frame (resize policy
-/// "preserve").
 #[test]
 fn committed_rows_are_written_once_whatever_changes_after_them() {
   let mut view = view_with(vec![user("first question")]);
@@ -68,8 +63,6 @@ fn committed_rows_are_written_once_whatever_changes_after_them() {
   assert_eq!((start, second), (FrameStart::Continue, alone));
 }
 
-/// One composed frame painted through the inline terminal onto `screen`;
-/// returns the bytes written.
 fn paint(
   view: &mut AgentView,
   term: &mut crate::inline_term::InlineTerminal,
@@ -93,10 +86,6 @@ fn paint(
   (frame.history.len(), bytes)
 }
 
-/// A rebuilt transcript never rewrites the old one: the scrollback keeps
-/// every old row as written (no screen or scrollback clear), one dim
-/// separator row names the break, and the new transcript commits below
-/// it. The frames after it continue.
 #[test]
 fn a_new_transcript_starts_below_a_separator_and_keeps_the_old_rows() {
   let _global = crate::inline_term::live_area_lock();
@@ -124,9 +113,6 @@ fn a_new_transcript_starts_below_a_separator_and_keeps_the_old_rows() {
   assert_eq!(history(&mut view, 60), (FrameStart::Continue, Vec::new()));
 }
 
-/// A streamed message shows at its pace: each frame shows more of it,
-/// never more than arrived; it stays live until all of it shows after
-/// the stream ends, and then commits whole, once.
 #[test]
 fn streamed_text_shows_at_its_pace_and_commits_whole() {
   let text = "word ".repeat(80);
@@ -164,11 +150,6 @@ fn streamed_text_shows_at_its_pace_and_commits_whole() {
   assert_eq!(committed, whole);
 }
 
-/// The loader row stays up after the turn ended while its answer's text
-/// still shows at its pace, and goes down with the frame that shows the
-/// last of it ("Turn visibility": the indicator is on
-/// while the reply streams, to its last character on screen). A new
-/// loader replaces the held row.
 #[test]
 fn the_loader_stays_up_until_the_streamed_text_all_shows() {
   let text = "word ".repeat(80);
@@ -192,7 +173,6 @@ fn the_loader_stays_up_until_the_streamed_text_all_shows() {
   if let Some(ChatEntry::Assistant(message)) = view.chat.get_mut(1) {
     message.streaming = false;
   }
-  // The turn's end stops the loader, then the run's end stops it again.
   view.stop_loader();
   assert_eq!(view.working, None, "the work ended");
   assert!(
@@ -217,8 +197,6 @@ fn the_loader_stays_up_until_the_streamed_text_all_shows() {
   assert!(held > 1, "the text was still behind its pace");
   assert_eq!(view.activity(), crate::activity::AgentActivity::Idle);
 
-  // A reveal cut short by the next turn: its loader takes over, and the
-  // next stop with nothing pacing takes the row down at once.
   view.push_entry(ChatEntry::Assistant(Box::new(streaming(&text))));
   view.start_loader(working, std::time::Instant::now());
   loader_shown(&mut view);
@@ -254,11 +232,6 @@ fn the_loader_stays_up_until_the_streamed_text_all_shows() {
   assert!(!loader_shown(&mut view));
 }
 
-/// A reply that failed after streaming text stays live while it is the
-/// last entry, its text paced out or not: a retry episode's outcome row
-/// may still retire its error row, and committed rows are never written
-/// again. It commits once an entry follows it, as it reads then -- here
-/// without the error row the outcome row replaced.
 #[test]
 fn a_failed_reply_stays_live_until_an_entry_follows_it() {
   let mut failed = streaming("Here is the pl");
@@ -292,9 +265,6 @@ fn a_failed_reply_stays_live_until_an_entry_follows_it() {
   assert_eq!((start, committed), (FrameStart::Continue, retired));
 }
 
-/// Ctrl+O while a message streams is no arrival: the pace keeps its
-/// place, so the text already on screen stays. The thinking block shows
-/// whole from its first frame and never paces.
 #[test]
 fn a_detail_change_while_streaming_keeps_the_shown_text() {
   let text = "word ".repeat(20);
@@ -333,9 +303,6 @@ fn a_detail_change_while_streaming_keeps_the_shown_text() {
   );
 }
 
-/// The live stack keeps the newest rows when the entries overflow it:
-/// the children are cut from their top, so the stack draws them whole
-/// and the dock stays at the bottom.
 #[test]
 fn the_live_stack_keeps_the_newest_rows_above_the_dock() {
   let mut view = view_with(vec![]);

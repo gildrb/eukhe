@@ -4,12 +4,10 @@ use serde_json::{json, Value};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::SessionSlot;
 
-/// The `export_*` command set over the hosted session's main conversation.
 pub(crate) struct ExportCommands {
   session: SessionSlot,
 }
 
-/// Which file an export writes.
 #[derive(Clone, Copy)]
 enum ExportFormat {
   Html,
@@ -30,15 +28,10 @@ impl ExportCommands {
     ExportCommands { session }
   }
 
-  /// `export_html`: render the session to a standalone HTML file; the
-  /// response carries the written path (TS `{ path }`).
   pub(crate) async fn export_html(&self, payload: &Value) -> DaemonResponse {
     self.export(ExportFormat::Html, payload).await
   }
 
-  /// `export_jsonl`: the main conversation's history re-chained linearly
-  /// into a JSONL file; the response carries the resolved path (TS
-  /// `{ path }`).
   pub(crate) async fn export_jsonl(&self, payload: &Value) -> DaemonResponse {
     self.export(ExportFormat::Jsonl, payload).await
   }
@@ -100,7 +93,6 @@ mod tests {
     }
   }
 
-  /// The HTML export writes the given path and renders the template.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn export_html_writes_the_session_data() {
     let fixture = Fixture::new();
@@ -116,8 +108,6 @@ mod tests {
     close(&slot).await;
   }
 
-  /// The JSONL export re-chains the transcript linearly under a fresh
-  /// header, and resolves relative paths against the session cwd.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn export_jsonl_rechains_the_transcript() {
     let fixture = Fixture::new();
@@ -144,14 +134,12 @@ mod tests {
     assert_eq!(messages.len(), 2, "{lines:?}");
     assert_eq!(messages[0]["message"]["role"], "user");
     assert_eq!(messages[1]["message"]["role"], "assistant");
-    // One linear chain: each line's parent is the line before it.
     for pair in lines[1..].windows(2) {
       assert_eq!(pair[1]["parentId"], pair[0]["id"], "{lines:?}");
     }
     close(&slot).await;
   }
 
-  /// Before `create` there is nothing to export: the TS initializing error.
   #[tokio::test]
   async fn export_requires_the_session() {
     let exports = ExportCommands::new(SessionSlot::default());

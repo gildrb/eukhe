@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW cvar_check_undeclared
-# Case by case on the declaration and the layer (LV.ck.undeclared_at).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

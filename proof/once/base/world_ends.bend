@@ -1,17 +1,9 @@
-# eukhe: lemmas the proofs of area once share: an effect ends once
-#
-# The invariant on.inv holds of the first world, every event keeps it
-# for every policy (on.step), so it holds after every history (on.run);
-# a world it holds of journaled at most one end (on.out).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# the invariant: an effect not ended has no end journaled; an ended one
-# has one at most and no launch in flight
 def on.inv(w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -29,7 +21,6 @@ def on.inv(w: S.World) -> Bool:
         case O.Void{}:
           Bool.and(Bool.not(live), Nat.is_le(d, 1n))
 
-# For a running effect every verdict preserves the counter invariant.
 def on.answer(v: O.Verdict, again: Nat, n: Nat, k: Nat, d: Nat, x: Nat) -> {Bool.or(Bool.not(Nat.is_eq(d, 0n)), on.inv(Once.wd_answer(v, O.Running{again}, n, k, d, x))) == True{} : Bool}:
   match v:
     case O.Skip{}:
@@ -178,7 +169,6 @@ def on.stepw(w: S.World, e: S.Ev, p: O.Policy) -> {Bool.or(Bool.not(on.inv(w)), 
     case S.Wd{l, live, hit, n, k, d, x}:
       on.step(e, live, hit, l, d, k, n, x, p)
 
-# the invariant holds after every history from a world it holds of
 def on.run(es: List<&2, S.Ev>, +w: S.World, +p: O.Policy, h: {on.inv(w) == True{} : Bool}) -> {on.inv(Once.wd_run(es, w, p)) == True{} : Bool}:
   match es:
     case Nil{}:

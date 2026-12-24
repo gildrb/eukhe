@@ -12,8 +12,6 @@ use crate::types::{
 use super::dispatch::MethodFuture;
 use super::provider::RemoteServiceProvider;
 
-/// Connects a provider to a binding without changing remote service
-/// semantics.
 pub(crate) fn create_loopback_service_transport(
   provider: RemoteServiceProvider,
 ) -> Arc<dyn RemoteServiceTransport> {
@@ -29,7 +27,6 @@ impl RemoteServiceTransport for LoopbackTransport {
     self.provider.invoke(call, context)
   }
 
-  /// Subscribes synchronously, like the TS async arrow function's body.
   fn subscribe(
     &self,
     service_id: &str,

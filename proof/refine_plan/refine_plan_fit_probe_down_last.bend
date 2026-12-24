@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_fit_probe_down_last
-#
-# PROOF: the code's budget test is R8's (LFit.rpf.fits); over it with the low bound no longer below len less one, the low bound is final.
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk

@@ -17,19 +17,14 @@ use super::super::{stream_with_options, OpenAICompletionsOptions};
 use crate::models::{CreateModelsOptions, Models};
 use crate::providers::all::builtin_models;
 
-/// Every built-in provider, auth from the request and the environment.
 pub(crate) fn builtin() -> Models {
   builtin_models(CreateModelsOptions::default())
 }
 
-/// A chat model from TS-shaped JSON.
 pub(crate) fn model(value: JsonValue) -> Model {
   serde_json::from_value(value).expect("valid model JSON")
 }
 
-/// The usual test model: `{ id, name, api: "openai-completions", provider,
-/// baseUrl, reasoning, input: ["text"], cost: 0, contextWindow: 128000,
-/// maxTokens: 4096 }`, with `overrides` merged on top.
 // Test helpers take literal JSON by value, mirroring the TS call shape.
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn test_model(overrides: JsonValue) -> Model {
@@ -53,18 +48,15 @@ pub(crate) fn test_model(overrides: JsonValue) -> Model {
   model(base)
 }
 
-/// `normalizeContext(context)` of TS-shaped context JSON.
 pub(crate) fn context(value: JsonValue) -> TranscriptContext {
   let context: Context = serde_json::from_value(value).expect("valid context JSON");
   normalize_context(context)
 }
 
-/// `normalizeContext({ messages: [{ role: "user", content: text, timestamp }] })`.
 pub(crate) fn user_context(text: &str) -> TranscriptContext {
   context(json!({ "messages": [{ "role": "user", "content": text, "timestamp": 1 }] }))
 }
 
-/// The chunks as an SSE body terminated by `data: [DONE]`.
 pub(crate) fn sse_body(chunks: &[JsonValue]) -> String {
   let mut body = String::new();
   for chunk in chunks {
@@ -76,7 +68,6 @@ pub(crate) fn sse_body(chunks: &[JsonValue]) -> String {
   body
 }
 
-/// The minimal successful stream: one chunk with `finish_reason: "stop"`.
 pub(crate) fn stop_chunks() -> Vec<JsonValue> {
   vec![json!({
       "id": "chatcmpl-test",
@@ -84,7 +75,6 @@ pub(crate) fn stop_chunks() -> Vec<JsonValue> {
   })]
 }
 
-/// A `fetch` answering every request with `chunks` as a 200 SSE response.
 // Test helpers take literal JSON by value, mirroring the TS call shape.
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn sse_fetch(chunks: Vec<JsonValue>) -> (FetchFunction, Requests) {
@@ -92,7 +82,6 @@ pub(crate) fn sse_fetch(chunks: Vec<JsonValue>) -> (FetchFunction, Requests) {
   mock_fetch(move |_| response(200, &[("content-type", "text/event-stream")], body.clone()))
 }
 
-/// A `fetch` answering every request with `status` and a JSON body.
 pub(crate) fn error_fetch(status: u16, body: &JsonValue) -> (FetchFunction, Requests) {
   let body = serde_json::to_string(body).expect("serialize body");
   mock_fetch(move |_| {
@@ -104,7 +93,6 @@ pub(crate) fn error_fetch(status: u16, body: &JsonValue) -> (FetchFunction, Requ
   })
 }
 
-/// Options with `api_key: "test"` and `fetch`.
 pub(crate) fn options_with_fetch(fetch: FetchFunction) -> OpenAICompletionsOptions {
   OpenAICompletionsOptions {
     stream: StreamOptions {
@@ -119,7 +107,6 @@ pub(crate) fn options_with_fetch(fetch: FetchFunction) -> OpenAICompletionsOptio
   }
 }
 
-/// Drain a stream: every event and the final message.
 pub(crate) async fn collect(
   stream: AssistantMessageEventStream,
 ) -> (Vec<AssistantMessageEvent>, AssistantMessage) {
@@ -128,8 +115,6 @@ pub(crate) async fn collect(
   (events, message)
 }
 
-/// Run one request whose server answers with `chunks`; returns the request
-/// the SDK sent and the final message.
 pub(crate) async fn run_with_chunks(
   model: &Model,
   context: &TranscriptContext,
@@ -149,8 +134,6 @@ pub(crate) async fn run_with_chunks(
   (recorded(&requests).into_iter().next(), events, message)
 }
 
-/// The JSON request body `buildParams` produced (TS: the `params` the fake
-/// `create` captured), for a request answered with a plain stop.
 pub(crate) async fn capture_payload(
   model: &Model,
   context: &TranscriptContext,
@@ -162,7 +145,6 @@ pub(crate) async fn capture_payload(
     .json()
 }
 
-/// An `on_payload` hook that records each payload it sees.
 pub(crate) fn payload_recorder() -> (
   crate::types::OnPayload<Model>,
   Arc<std::sync::Mutex<Vec<JsonValue>>>,

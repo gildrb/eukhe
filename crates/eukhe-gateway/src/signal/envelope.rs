@@ -3,16 +3,12 @@ use serde::Deserialize;
 
 use super::Peer;
 
-/// The most images one message hands to the agent.
 const MAX_IMAGES: usize = 4;
 
-/// `params` of a `receive` notification.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(super) enum ReceiveParams {
-  /// `--receive-mode=on-start`: `{envelope, account}`.
   Direct(Received),
-  /// `subscribeReceive`: `{subscription, result: {envelope, account}}`.
   Subscribed { result: Received },
 }
 
@@ -34,7 +30,6 @@ struct Envelope {
 #[serde(rename_all = "camelCase")]
 struct DataMessage {
   timestamp: u64,
-  /// Null when the message has no body (reactions, attachments only).
   message: Option<String>,
   #[serde(default)]
   attachments: Vec<Attachment>,
@@ -47,7 +42,6 @@ struct SyncMessage {
   sent_message: Option<SentMessage>,
 }
 
-/// A message one of the account's own devices sent.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SentMessage {
@@ -62,22 +56,18 @@ struct SentMessage {
 #[serde(rename_all = "camelCase")]
 struct Attachment {
   content_type: String,
-  /// Null when `signal-cli` did not store the attachment.
   id: Option<String>,
 }
 
-/// An image to fetch with `getAttachment`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ImageRef {
   pub(super) id: String,
   pub(super) content_type: String,
 }
 
-/// An accepted message whose images are not fetched yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Draft {
   pub(super) peer: Peer,
-  /// Who sent the attachments: `getAttachment`'s `recipient`.
   pub(super) sender: String,
   pub(super) timestamp: u64,
   pub(super) text: String,
@@ -100,9 +90,6 @@ pub(super) fn attachment_note(text: &mut String, content_type: &str, reason: &st
 }
 
 impl ReceiveParams {
-  /// The message this envelope carries for the gateway: a direct message
-  /// of an allowed sender, or a Note to Self from one of the account's own
-  /// devices. Everything else is dropped.
   pub(super) fn into_draft(self, account: &str, allow: &[String]) -> Option<Draft> {
     let (ReceiveParams::Direct(Received { envelope })
     | ReceiveParams::Subscribed {
@@ -137,8 +124,6 @@ impl ReceiveParams {
           sent_message: Some(sent),
         }),
       ) => {
-        // Sync messages come only from the account's own devices, so
-        // the source ACI is the account's ACI.
         let to_self = [
           sent.destination_number.as_deref(),
           sent.destination.as_deref(),

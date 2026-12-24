@@ -8,9 +8,6 @@ use crate::control::Token;
 use crate::error::Error;
 use crate::types::Window;
 
-/// A row's elements, each as its depth below the row and its identity, in
-/// walk order, hashed: two rows match when they hold the same elements in
-/// the same places. `None` when an element of the row has no identity.
 fn row_print<H>(row: &WalkNode<H>) -> Option<u64> {
   fn add<H>(node: &WalkNode<H>, depth: u32, hasher: &mut DefaultHasher) -> Option<()> {
     depth.hash(hasher);
@@ -25,7 +22,6 @@ fn row_print<H>(row: &WalkNode<H>) -> Option<u64> {
   Some(hasher.finish())
 }
 
-/// Every row of `tree`, outer before inner, with its [`row_print`].
 fn rows_of<H>(tree: &WalkNode<H>) -> Vec<(&WalkNode<H>, Option<u64>)> {
   let mut rows = Vec::new();
   let mut stack = vec![tree];
@@ -38,8 +34,6 @@ fn rows_of<H>(tree: &WalkNode<H>) -> Vec<(&WalkNode<H>, Option<u64>)> {
   rows
 }
 
-/// Where each element of a row of `tree` that no other row matches sits in
-/// it. An element of a row inside a row is placed in the inner one.
 pub(super) fn row_places<H: Clone + Eq + Hash>(
   tree: &WalkNode<H>,
   walk: &WholeWalk<H>,
@@ -82,16 +76,12 @@ pub(super) fn row_places<H: Clone + Eq + Hash>(
   places
 }
 
-/// A read of the whole window, from the root a ref's walk was taken from.
 pub(crate) struct WindowRead<H> {
   root: H,
   tree: Option<WalkNode<H>>,
   walk: WholeWalk<H>,
 }
 
-/// Reads the whole of `window`, as far as `bounds` did and at least as far
-/// as `find` does. `None` when the window id now names another window, or
-/// this walk could not read the whole window.
 fn read_whole<A: AxRead>(
   ax: &mut A,
   window: &Window,
@@ -112,7 +102,6 @@ fn read_whole<A: AxRead>(
       Marks::Skip,
     ),
   )?;
-  // A copy in a part the walk could not read would make a match ambiguous.
   Ok(
     state
       .whole(&root)
@@ -120,11 +109,6 @@ fn read_whole<A: AxRead>(
   )
 }
 
-/// Points `reference` at the element in its place in the one row of
-/// `window` that reads, element for element, as the ref's row did, once the
-/// app rebuilt that row from new elements. `Ok(None)` once the ref followed
-/// its row, or when there was no whole read; otherwise the read is returned
-/// for [`refind_in`].
 pub(crate) fn follow_row<A: AxRead>(
   ax: &mut A,
   registry: &mut Registry<A::Handle>,
@@ -166,11 +150,6 @@ pub(crate) fn follow_row<A: AxRead>(
   Ok(None)
 }
 
-/// The one element of `window` with the identity `reference` was read with,
-/// registered under the ref's window, for a `StaleRef` to name once the app
-/// destroyed the ref's element. The ref keeps naming the destroyed element:
-/// equal fields do not prove the match is the same control. Searches `read`
-/// when it comes from the root the identity was proved in.
 pub(crate) fn refind_in<A: AxRead>(
   ax: &mut A,
   registry: &mut Registry<A::Handle>,
@@ -223,10 +202,6 @@ pub(crate) fn refind_in<A: AxRead>(
   Ok(registry.live(found).then_some(found))
 }
 
-/// The one element of `window`, other than the one `reference` names, that
-/// reads with the role and label the ref was read with: where the control
-/// went once the app handed the ref's element to another control. Needs no
-/// proof, so the error says it is what this read found.
 pub(crate) fn find_read_as<A: AxRead>(
   ax: &mut A,
   registry: &mut Registry<A::Handle>,

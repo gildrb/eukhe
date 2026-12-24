@@ -1,12 +1,3 @@
-# eukhe: lemmas of area path_policy on the resolution of a path, split at
-# a prefix
-#
-# prw.split: walking p then s is walking s from the state p reaches (the
-# links left, the directory, whether a link looped: prw.st), so the laws of
-# the real path compare two suffixes from one state. prw.le_fuel: the links
-# left never grow. prw.stays: a loop is never undone. prw.more and
-# prw.up_to: a walk that ends unlooped ends the same with more links left.
-
 import Base
 import ../../../bend/path_policy.bend as Pp
 import ../../../bend/tools.bend as Tl
@@ -16,9 +7,6 @@ import ../base.bend as LA
 import ./root.bend as LAR
 import ./lemmas.bend as LAE
 import ../path_real_reaches_no_link.bend as PPathRealReachesNoLink
-
-# Lists and numbers
-# -----------------
 
 def prw.app_nil(xs: List<&2, Tl.Seg>) -> {List.append(&2, Tl.Seg, xs, Nil{}) == xs : List<&2, Tl.Seg>}:
   match xs:
@@ -50,7 +38,6 @@ def prw.le0(n: Nat) -> {Nat.is_le(0n, n) == True{} : Bool}:
     case 1n+k:
       {==}
 
-# a <= b gives a <= 1 + b
 def prw.le_step(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_le(a, 1n+b) == True{} : Bool}:
   match a:
     case 0n:
@@ -62,7 +49,6 @@ def prw.le_step(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.i
         case 1n+k:
           prw.le_step(i, k, h)
 
-# 1 + a <= b gives a <= b
 def prw.le_pred(a: Nat, b: Nat, h: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a:
     case 0n:
@@ -74,7 +60,6 @@ def prw.le_pred(a: Nat, b: Nat, h: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Na
         case 1n+k:
           prw.le_pred(i, k, h)
 
-# i <= k and k is not i: 1 + i <= k
 def prw.le_ne(i: Nat, k: Nat, h: {Nat.is_le(i, k) == True{} : Bool}, ne: {Nat.is_eq(k, i) == False{} : Bool}) -> {Nat.is_le(1n+i, k) == True{} : Bool}:
   match i:
     case 0n:
@@ -104,9 +89,6 @@ def prw.or_fr(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == 
     case False{}:
       h
 
-# Lookups
-# -------
-
 def prw.none_of(m: Maybe<&2, Pp.Link>, h: {Maybe.is_none(&2, Pp.Link, m) == True{} : Bool}) -> {m == None{} : Maybe<&2, Pp.Link>}:
   match m:
     case None{}:
@@ -114,11 +96,9 @@ def prw.none_of(m: Maybe<&2, Pp.Link>, h: {Maybe.is_none(&2, Pp.Link, m) == True
     case Some{v}:
       LA.pp.absurdF({Some{v} == None{} : Maybe<&2, Pp.Link>}, h)
 
-# the spec sees no link at k: the model's lookup finds none
 def prw.find_none(+ls: List<&2, Pp.Link>, +k: List<&2, Nat>, plain: {PathPolicy.pp_link_at(ls, k) == False{} : Bool}) -> {Pp.link.find(ls, k) == None{} : Maybe<&2, Pp.Link>}:
   prw.none_of(Pp.link.find(ls, k), Equal.trans(Bool, Maybe.is_none(&2, Pp.Link, Pp.link.find(ls, k)), Bool.not(PathPolicy.pp_link_at(ls, k)), True{}, PPathRealReachesNoLink.pp.find_spec(ls, k), Equal.cong(Bool, Bool, z => Bool.not(z), PathPolicy.pp_link_at(ls, k), False{}, plain)))
 
-# a link at k after links none of which sits at k is the one found at k
 def prw.find_first(ls1: List<&2, Pp.Link>, +k: List<&2, Nat>, +abs: Bool, +to: List<&2, Tl.Seg>, +ls2: List<&2, Pp.Link>, +first: {PathPolicy.pp_link_at(ls1, k) == False{} : Bool}) -> {Pp.link.find(List.append(&2, Pp.Link, ls1, Pp.Link{k, abs, to} <> ls2), k) == Some{Pp.Link{k, abs, to}} : Maybe<&2, Pp.Link>}:
   match ls1:
     case Nil{}:
@@ -131,11 +111,6 @@ def prw.find_first(ls1: List<&2, Pp.Link>, +k: List<&2, Nat>, +abs: Bool, +to: L
           %Equal.sym(Bool, Tl.ids.eq(a, k), False{}, e1) : {Pp.link.pick(_, Pp.Link{a, b, t}, Pp.link.find(List.append(&2, Pp.Link, rest, Pp.Link{k, abs, to} <> ls2), k)) == Some{Pp.Link{k, abs, to}} : Maybe<&2, Pp.Link>}
           prw.find_first(rest, k, abs, to, ls2, prw.or_fr(PathPolicy.pp_same(a, k), PathPolicy.pp_link_at(rest, k), first))
 
-# The walk, split
-# ---------------
-
-# the state a walk of p reaches: the links left, then the directory and
-# whether a link looped (look is the lookup of p's first name)
 def prw.st(fuel: Nat, p: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, looped: Bool, look: Maybe<&2, Pp.Link>) -> Nat & Pp.Res:
   match fuel:
     case 0n:
@@ -173,13 +148,11 @@ def prw.st(fuel: Nat, p: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2,
             case Tl.Here{}:
               prw.st(1n+f, rest, ls, at, looped, Pp.look.at(ls, rest, at))
 
-# the links a state has left
 def prw.fuel(t: Nat & Pp.Res) -> Nat:
   match t:
     case (f, r):
       f
 
-# the walk of s from a state
 def prw.cont(t: Nat & Pp.Res, +s: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>) -> Pp.Res:
   match t:
     case (f, r):
@@ -187,7 +160,6 @@ def prw.cont(t: Nat & Pp.Res, +s: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>) -> P
         case Pp.Res{+a, b}:
           Pp.go(f, s, ls, a, b, Pp.look.at(ls, s, a))
 
-# walking p then s is walking s from the state p reaches
 def prw.split(fuel: Nat, p: List<&2, Tl.Seg>, +s: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, +looped: Bool, +look: Maybe<&2, Pp.Link>, lk: {look == Pp.look.at(ls, p, at) : Maybe<&2, Pp.Link>}) -> {Pp.go(fuel, List.append(&2, Tl.Seg, p, s), ls, at, looped, Pp.look.at(ls, List.append(&2, Tl.Seg, p, s), at)) == prw.cont(prw.st(fuel, p, ls, at, looped, look), s, ls) : Pp.Res}:
   match fuel:
     case 0n:
@@ -231,7 +203,6 @@ def prw.split(fuel: Nat, p: List<&2, Tl.Seg>, +s: List<&2, Tl.Seg>, +ls: List<&2
             case Tl.Here{}:
               prw.split(1n+f, rest, s, ls, at, looped, Pp.look.at(ls, rest, at), {==})
 
-# the links left after p are never more than at its start
 def prw.le_fuel(fuel: Nat, p: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, +looped: Bool, look: Maybe<&2, Pp.Link>) -> {Nat.is_le(prw.fuel(prw.st(fuel, p, ls, at, looped, look)), fuel) == True{} : Bool}:
   match fuel:
     case 0n:
@@ -269,10 +240,6 @@ def prw.le_fuel(fuel: Nat, p: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: Lis
             case Tl.Here{}:
               prw.le_fuel(1n+f, rest, ls, at, looped, Pp.look.at(ls, rest, at))
 
-# The resolution, split
-# ---------------------
-
-# the state the resolution of p reaches
 def prw.T(+ls: List<&2, Pp.Link>, +p: List<&2, Tl.Seg>) -> Nat & Pp.Res:
   prw.st(40n, p, ls, Nil{}, False{}, Pp.look.at(ls, p, Nil{}))
 
@@ -286,10 +253,6 @@ def prw.real_end(+ls: List<&2, Pp.Link>, +p: List<&2, Tl.Seg>) -> {Pp.real(ls, p
 def prw.le_T(+ls: List<&2, Pp.Link>, +p: List<&2, Tl.Seg>) -> {Nat.is_le(prw.fuel(prw.T(ls, p)), 40n) == True{} : Bool}:
   prw.le_fuel(40n, p, ls, Nil{}, False{}, Pp.look.at(ls, p, Nil{}))
 
-# Loops and fuel
-# --------------
-
-# a walk that already looped ends looped
 def prw.stays(fuel: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, look: Maybe<&2, Pp.Link>) -> {Pp.Res.looped(Pp.go(fuel, segs, ls, at, True{}, look)) == True{} : Bool}:
   match fuel:
     case 0n:
@@ -327,13 +290,10 @@ def prw.stays(fuel: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: Li
             case Tl.Here{}:
               prw.stays(1n+f, rest, ls, at, Pp.look.at(ls, rest, at))
 
-# a walk that already looped never ends unlooped
 def prw.no_loop(-G: Type, +fuel: Nat, +segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, +look: Maybe<&2, Pp.Link>, +x: List<&2, Nat>, h: {Pp.go(fuel, segs, ls, at, True{}, look) == Pp.Res{x, False{}} : Pp.Res}) -> G:
   +c = Equal.cong(Pp.Res, Bool, z => Pp.Res.looped(z), Pp.go(fuel, segs, ls, at, True{}, look), Pp.Res{x, False{}}, h)
   LA.pp.absurdF(G, Equal.trans(Bool, False{}, Pp.Res.looped(Pp.go(fuel, segs, ls, at, True{}, look)), True{}, Equal.sym(Bool, Pp.Res.looped(Pp.go(fuel, segs, ls, at, True{}, look)), False{}, c), prw.stays(fuel, segs, ls, at, look)))
 
-# a walk with no links left that ends unlooped met no link: it ends the
-# same with any links left
 def prw.past_any(d: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, look: Maybe<&2, Pp.Link>, +x: List<&2, Nat>, h: {Pp.go(0n, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}) -> {Pp.go(d, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}:
   match d:
     case 0n:
@@ -355,7 +315,6 @@ def prw.past_any(d: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: Li
             case Tl.Here{}:
               prw.past_any(1n+e, rest, ls, at, Pp.look.at(ls, rest, at), x, h)
 
-# a walk that ends unlooped ends the same with one more link left
 def prw.more(g: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, look: Maybe<&2, Pp.Link>, +x: List<&2, Nat>, h: {Pp.go(g, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}) -> {Pp.go(1n+g, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}:
   match g:
     case 0n:
@@ -383,7 +342,6 @@ def prw.more(g: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&
             case Tl.Here{}:
               prw.more(1n+f, rest, ls, at, Pp.look.at(ls, rest, at), x, h)
 
-# the step of prw.up_to by the test b of 1 + H against g
 def prw.up_pick(b: Bool, +H: Nat, +g: Nat, +segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, +look: Maybe<&2, Pp.Link>, +x: List<&2, Nat>, eb: {Nat.is_eq(1n+H, g) == b : Bool}, ih: {Nat.is_le(g, H) == True{} : Bool} -> {Pp.go(g, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res} -> {Pp.go(H, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}, le: {Nat.is_le(g, 1n+H) == True{} : Bool}, h: {Pp.go(g, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}) -> {Pp.go(1n+H, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}:
   match b:
     case True{}:
@@ -392,7 +350,6 @@ def prw.up_pick(b: Bool, +H: Nat, +g: Nat, +segs: List<&2, Tl.Seg>, +ls: List<&2
     case False{}:
       prw.more(H, segs, ls, at, look, x, ih(prw.le_ne(g, 1n+H, le, eb), h))
 
-# a walk that ends unlooped with g links left ends the same with G >= g
 def prw.up_to(G: Nat, +g: Nat, +segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, +look: Maybe<&2, Pp.Link>, +x: List<&2, Nat>) -> {Nat.is_le(g, G) == True{} : Bool} -> {Pp.go(g, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res} -> {Pp.go(G, segs, ls, at, False{}, look) == Pp.Res{x, False{}} : Pp.Res}:
   match G:
     case 0n:

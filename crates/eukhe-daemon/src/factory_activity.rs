@@ -10,11 +10,6 @@ use serde_json::Value;
 use crate::worker::{CommandResult, Worker};
 use anyhow::bail;
 
-/// The `factory_activity` capability's advertisement gate: the factory is
-/// opt-in (`factory.enabled` in the shared settings file, default off),
-/// so a disabled factory never surfaces its lane — no capability, no
-/// dock group, no page. Both hello surfaces (the supervisor's and the
-/// worker's) advertise the lane only while the setting reads enabled.
 pub(crate) fn factory_lane_enabled(agent_dir: &Path) -> bool {
   eukhe_core::settings::SettingsManager::create(
     std::env::current_dir().unwrap_or_default(),
@@ -23,10 +18,6 @@ pub(crate) fn factory_lane_enabled(agent_dir: &Path) -> bool {
   .get_factory_enabled()
 }
 
-/// The capabilities a hello advertises: the default set, minus the
-/// `factory_activity` lane while the factory stays disabled (the opt-in
-/// gate; the settings read is fresh per connection, so a `/factory on`
-/// toggle surfaces on the next client start).
 pub(crate) fn advertised_server_capabilities(agent_dir: &Path) -> Vec<DaemonServerCapability> {
   let mut capabilities = crate::protocol::default_server_capabilities();
   if !factory_lane_enabled(agent_dir) {
@@ -36,9 +27,6 @@ pub(crate) fn advertised_server_capabilities(agent_dir: &Path) -> Vec<DaemonServ
 }
 
 impl Worker {
-  /// `factory_activity`: one factory action over the main conversation's
-  /// kernel (never booting one: "Kernel is not running" otherwise). A
-  /// `run` is model-preflighted first (the allowlist pin, request auth).
   pub(crate) async fn handle_factory_activity(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let action = payload
@@ -67,7 +55,6 @@ impl Worker {
 mod tests {
   use super::*;
 
-  /// The opt-in default: no settings file, no factory lane.
   #[test]
   fn the_factory_lane_stays_unadvertised_until_enabled() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -80,8 +67,6 @@ mod tests {
       "the default factory gate stays off: {disabled:?}"
     );
 
-    // `/factory on` persists `factory.enabled` in the settings file —
-    // the exact shared key the lane advertisement reads.
     let settings = serde_json::json!({ "factory": { "enabled": true } });
     std::fs::write(
       agent_dir.join("settings.json"),
@@ -94,8 +79,6 @@ mod tests {
       "the enabled factory advertises its lane: {enabled:?}"
     );
 
-    // `/factory off` re-reads as disabled: the lane leaves the
-    // advertisement again.
     let off = serde_json::json!({ "factory": { "enabled": false } });
     std::fs::write(
       agent_dir.join("settings.json"),
@@ -109,10 +92,6 @@ mod tests {
     );
   }
 
-  /// The lane validates the request, then answers the definitive
-  /// refusal while the session's kernel never booted (no python call
-  /// boots it during the test; a booted kernel answers its own factory
-  /// gate).
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn factory_activity_validates_and_never_boots_a_kernel() {
     let (_dir, worker) =

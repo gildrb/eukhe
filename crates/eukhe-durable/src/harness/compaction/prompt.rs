@@ -2,8 +2,6 @@ use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::json::{JsonObject, JsonValue};
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason};
 
-/// Longest tool result text, in UTF-16 code units, a serialized summary
-/// source keeps.
 const TOOL_RESULT_MAX_CHARS: usize = 2000;
 
 pub(super) const SUMMARY_PREFIX: &str =
@@ -47,8 +45,6 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.";
 
-/// The summary of a clean `stop` with text and no tool call; anything else
-/// is not a summary.
 pub(super) fn summary_text(message: &AssistantMessage) -> Option<String> {
   if message.stop_reason != StopReason::Stop || has_tool_call(message) {
     return None;
@@ -58,7 +54,6 @@ pub(super) fn summary_text(message: &AssistantMessage) -> Option<String> {
   (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// The failure message of a response that is not a summary.
 pub(super) fn summary_failure(message: &AssistantMessage) -> String {
   if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
     let reason = message
@@ -83,8 +78,6 @@ fn has_tool_call(message: &AssistantMessage) -> bool {
     .any(|content| matches!(content, AssistantContentBlock::ToolCall(_)))
 }
 
-/// The summarizer's user message: the serialized conversation, the prompt,
-/// and any instructions.
 pub(super) fn summary_prompt(messages: &[Message], instructions: Option<&str>) -> String {
   let focus = instructions.map_or_else(String::new, |instructions| {
     format!("\n\nAdditional focus: {instructions}")
@@ -95,13 +88,6 @@ pub(super) fn summary_prompt(messages: &[Message], instructions: Option<&str>) -
   )
 }
 
-/// Messages as plain text, so the summarizer reads a transcript instead of
-/// continuing it. System messages are omitted. Thinking is omitted too:
-/// providers return summaries of the real reasoning, and replayed thinking is
-/// often not part of the live context (a block that does not match its
-/// request is dropped), so including it can make the request larger than the
-/// context it summarizes. Visible text, tool calls, and tool results record
-/// what happened.
 #[must_use]
 pub fn serialize_conversation(messages: &[Message]) -> String {
   let mut parts: Vec<String> = Vec::new();
@@ -121,7 +107,6 @@ pub fn serialize_conversation(messages: &[Message]) -> String {
             AssistantContentBlock::Thinking(_) => {}
             AssistantContentBlock::Text(block) => text.push(block.text.as_ref()),
             AssistantContentBlock::ToolCall(call) => {
-              // `Object.entries()` enumerates in JS own-key order.
               let arguments = JsonObject::from_iter(
                 call
                   .arguments
@@ -159,9 +144,6 @@ pub fn serialize_conversation(messages: &[Message]) -> String {
   parts.join("\n\n")
 }
 
-/// TS `text.slice(0, maxChars)` plus a note, counting UTF-16 code units; the
-/// cut never splits a character, so a surrogate pair straddling the limit
-/// is dropped whole.
 fn truncate(text: &str, max_chars: usize) -> String {
   let length: usize = text.chars().map(char::len_utf16).sum();
   if length <= max_chars {
@@ -183,8 +165,6 @@ fn truncate(text: &str, max_chars: usize) -> String {
   )
 }
 
-/// JS `String.prototype.trim` whitespace: `WhiteSpace` and `LineTerminator`.
-/// Rust's `White_Space` adds U+0085 and lacks U+FEFF.
 fn is_js_whitespace(character: char) -> bool {
   (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
 }

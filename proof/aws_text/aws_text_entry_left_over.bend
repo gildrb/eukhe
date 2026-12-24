@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW aws_text_entry_left_over
-
 import Base
 import ../../bend/ffi_aws_text.bend as FA
 import ../../bend/wire.bend as Wr

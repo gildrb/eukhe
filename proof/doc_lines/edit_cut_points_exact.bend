@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW edit_cut_points_exact: the model's count and cut points step
-# alike with the spec's, byte by byte
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

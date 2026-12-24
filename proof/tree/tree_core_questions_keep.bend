@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW tree_core_questions_keep
-#
-# PROOF: from the core of any journal rs, the asks qs reach the core of rs
-# followed by the records of qs (qk.go, by induction on qs): a record steps
-# the core of rs to the core of rs with it at its end (tc.note), a plan or
-# a snapshot leaves it as it was (tc.plan_keeps, tc.snap_keeps). From the
-# open (rs empty) that is the core of the records of qs, so every next ask
-# answers the same.
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -20,7 +11,6 @@ def qk.app_snoc(A: List<&2, Tr.Rec>, +r: Tr.Rec, +C: List<&2, Tr.Rec>) -> {List.
     case +a <> +t:
       Equal.cong(List<&2, Tr.Rec>, List<&2, Tr.Rec>, l => a <> l, List.append(&2, Tr.Rec, List.append(&2, Tr.Rec, t, [r]), C), List.append(&2, Tr.Rec, t, r <> C), qk.app_snoc(t, r, C))
 
-# the asks qs from the core of rs reach the core of rs and their records
 def qk.go(qs: List<&2, Tr.Ask>, +hs: List<&2, Nat>, +rs: List<&2, Tr.Rec>) -> {Tree.tree.asks(qs, Tr.core.feed(hs, rs)) == Tr.core.feed(hs, List.append(&2, Tr.Rec, rs, Tree.tree.notes(qs))) : Tr.St}:
   match qs:
     case Nil{}:

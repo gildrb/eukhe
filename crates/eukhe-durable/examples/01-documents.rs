@@ -1,5 +1,3 @@
-//! Store document state next to transcript entries.
-//! Run: `cargo run -p eukhe-durable --example 01-documents`
 use std::io::Write;
 use std::sync::Arc;
 
@@ -18,10 +16,6 @@ struct Notes {
   text: String,
 }
 
-// A document is a JSON object attached to something; here, one per conversation.
-// "rewindable" keeps old values readable, so you can ask what the document
-// looked like when a particular entry was written.
-// The fork policy says what a forked copy of the conversation starts with (see 02-forks.rs).
 static NOTES: RewindableConversationDoc<Notes> = match RewindableConversationDoc::define(
   DocDefinition {
     kind: "example.notes",
@@ -30,7 +24,6 @@ static NOTES: RewindableConversationDoc<Notes> = match RewindableConversationDoc
     migrate: None,
     checkpoint_when: None,
   },
-  // A fork starts with the value these notes had at the fork entry.
   RewindableFork::AsOf,
 ) {
   Ok(token) => token,
@@ -44,7 +37,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// `console.log` of a document snapshot: its JSON, or `undefined` when absent.
 fn show(value: Option<Arc<JsonObject>>) -> String {
   value.map_or_else(
     || "undefined".to_owned(),
@@ -52,10 +44,7 @@ fn show(value: Option<Arc<JsonObject>>) -> String {
   )
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-/// Session and output failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -77,8 +66,6 @@ pub async fn run(
     )
     .await?;
 
-  // tx.doc() returns an editable draft of the document (created on first use).
-  // Writes to it are saved when the commit finishes.
   let first_entry = session
     .commit(
       move |tx| async move {
@@ -107,8 +94,6 @@ pub async fn run(
     )
     .await?;
 
-  // snapshot() reads the latest value. snapshot_as_of() reads the value that
-  // was saved in the same commit as the given entry.
   let latest = session.snapshot(&NOTES, chat.id, context).await?;
   writeln!(out, "latest notes: {}", show(latest))?;
   let at_first = session

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW headless_settle_entry_malformed_exact
-#
-# PROOF: the entry reads every input as the laws' reader does (hs.req);
-# where that reader finds no whole request (it fails, or input is left
-# over), the entry answers its error form, and a request read whole
-# contradicts the premise.
-
 import Base
 import ../../bend/headless_settle.bend as Hs
 import ../../bend/ffi_headless_settle.bend as FHs

@@ -41,8 +41,6 @@ fn completed_stream() -> AssistantMessageEventStream {
   stream
 }
 
-/// The captured `options.headers` of the last dispatched call
-/// (`Some(None)`: a call without headers).
 type Captured = Arc<Mutex<Option<Option<ProviderHeaders>>>>;
 
 fn recording_streams() -> (ProviderStreams, Captured) {
@@ -97,7 +95,6 @@ fn session_options(
   options
 }
 
-// Regression test for https://github.com/earendil-works/pi/issues/9326
 #[test]
 fn maps_session_id_for_stream_requests_even_without_cache_retention() {
   let (recording, captured) = recording_streams();
@@ -144,7 +141,6 @@ fn maps_session_id_for_stream_simple_requests_even_without_cache_retention() {
   );
 }
 
-/// `it.each` of "preserves a case-insensitive caller override".
 fn preserves_caller_override(value: Option<&str>) {
   let (recording, captured) = recording_streams();
   let streams = with_opencode_session_header(recording);

@@ -5,22 +5,17 @@ use fancy_regex::Regex;
 
 use super::registry::ModelRegistry;
 
-/// The limits of a reference model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReferenceLimits {
   pub(crate) context_window: u64,
   pub(crate) max_tokens: u64,
 }
 
-/// The reference index: the reference of each lowercased model id,
-/// and of the longest model-like segment after the last `/` of each id.
 struct ReferenceIndex {
   exact: HashMap<String, ReferenceLimits>,
   suffix_alias: HashMap<String, ReferenceLimits>,
 }
 
-/// Trailing markers a reseller appends without changing the model, each as
-/// `-marker` and `:marker`.
 const TRAILING_MARKERS: &[&str] = &[
   "customtools",
   "cloud",
@@ -44,10 +39,8 @@ const TRAILING_MARKERS: &[&str] = &[
   "search",
 ];
 
-/// Additional dash-only suffixes (billing, effort and routing variants).
 const TRAILING_SUFFIXES: &[&str] = &["-contributor", "-extra-high", "-none", "-max", "-wm"];
 
-/// The prefixes of a model-like segment.
 const FAMILY_PREFIXES: &[&str] = &[
   "claude", "gemini", "gpt", "grok", "glm", "qwen", "deepseek", "kimi", "mimo", "doubao", "ernie",
   "gemma", "minimax", "step", "command", "jamba", "llama", "o1", "o3", "o4", "o5",
@@ -78,11 +71,7 @@ const fn limits_of(context_window: u64, max_tokens: u64) -> ReferenceLimits {
   }
 }
 
-/// The reference index of `models`: each id exactly, and each id's
-/// longest model-like segment after its last `/` as a suffix alias.
 fn build_index<'a>(models: impl Iterator<Item = (&'a str, ReferenceLimits)>) -> ReferenceIndex {
-  // Reduce duplicates before deriving aliases, so every spelling
-  // inherits the same limits.
   let exact = largest_limits(models.map(|(id, limits)| (id.trim().to_lowercase(), limits)));
   let suffix_alias = largest_limits(exact.iter().filter_map(|(id, &limits)| {
     let (_, suffix) = id.rsplit_once('/')?;
@@ -95,7 +84,6 @@ fn build_index<'a>(models: impl Iterator<Item = (&'a str, ReferenceLimits)>) -> 
   }
 }
 
-/// `ReferenceLimits` orders by window, then output cap.
 fn largest_limits(
   models: impl Iterator<Item = (String, ReferenceLimits)>,
 ) -> HashMap<String, ReferenceLimits> {
@@ -109,14 +97,10 @@ fn largest_limits(
   by_id
 }
 
-/// `value` with its whitespace runs collapsed to single spaces and trimmed.
 fn normalize_whitespace(value: &str) -> String {
   value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The model-like segments of an id: the runs of `[a-z0-9.:-]` of the
-/// lowercased id that start with a model family and hold a digit, longest
-/// first (ties: the smaller segment).
 fn model_like_segments(lowered: &str) -> Vec<String> {
   let mut segments: Vec<String> = Vec::new();
   for segment in
@@ -135,8 +119,6 @@ fn model_like_segments(lowered: &str) -> Vec<String> {
   segments
 }
 
-/// The id without its bracketed affixes (`[Kiro] claude-opus-4-8`), most
-/// stripped first.
 fn bracket_stripped(model_id: &str) -> Vec<String> {
   if !model_id.contains(['[', ']', '【', '】']) {
     return Vec::new();
@@ -157,8 +139,6 @@ fn bracket_stripped(model_id: &str) -> Vec<String> {
   candidates
 }
 
-/// The id without its longest trailing marker or suffix; `None` when it
-/// has none or is nothing else.
 fn strip_trailing_marker<'a>(candidate: &'a str, lower: &str) -> Option<&'a str> {
   let marker = TRAILING_MARKERS
     .iter()
@@ -177,10 +157,7 @@ fn strip_trailing_marker<'a>(candidate: &'a str, lower: &str) -> Option<&'a str>
     .then(|| &candidate[..candidate.len() - length])
 }
 
-/// Search least stripped first, preferring exact ids to suffix aliases.
 fn resolve(model_id: &str, index: &ReferenceIndex) -> Option<ReferenceLimits> {
-  // A gateway wire id (`@provider/model`) is opaque: stripping it would
-  // name an unrelated catalog model.
   if model_id.starts_with('@') {
     return None;
   }
@@ -222,8 +199,6 @@ fn resolve(model_id: &str, index: &ReferenceIndex) -> Option<ReferenceLimits> {
   None
 }
 
-/// The limits of the built-in catalog model that `model_id` names; `None`
-/// when it names none.
 pub(crate) fn limits(model_id: &str) -> Option<ReferenceLimits> {
   resolve(model_id, &INDEX)
 }
@@ -232,8 +207,6 @@ pub(crate) fn limits(model_id: &str) -> Option<ReferenceLimits> {
 mod tests {
   use super::*;
 
-  /// A small catalog: one id under two providers, a namespaced id, and a
-  /// marker-suffixed id.
   fn index() -> ReferenceIndex {
     build_index(
       [
@@ -247,9 +220,6 @@ mod tests {
     )
   }
 
-  /// An id resolves through its affixes to the catalog model with the
-  /// largest limits; an opaque gateway id and an unknown id resolve to
-  /// nothing.
   #[test]
   fn a_custom_id_takes_the_limits_of_the_catalog_model_it_names() {
     let index = index();

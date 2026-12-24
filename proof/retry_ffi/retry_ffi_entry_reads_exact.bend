@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_entry_reads_exact
-# The entry decodes the request the laws' reader reads (LARetryFfi.rf.rq),
-# finds no input after it, and answers the model's decision, which each
-# exact law ties to its spec; the entry's reply writers write what the
-# laws spell (LARetryFfi.rf.delay, rf.switch).
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/retry.bend as R
@@ -15,7 +9,6 @@ import ../retry/failover_exact.bend as PFailoverExact
 import ./retry_wait_exact.bend as PRetryWaitExact
 import ./base.bend as LARetryFfi
 
-# the model's answer to a request is the specs' answer
 def re.answer(q: Fr.Req) -> {Fr.answer(q) == RetryFfi.spec_answer(q) : String}:
   match q:
     case Fr.QClassify{+f}:

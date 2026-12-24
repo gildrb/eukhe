@@ -1,21 +1,9 @@
-# eukhe: lemmas of the R2/R4/R6 laws of area child_env: the keep list and
-# the registry are read by String.eq (reflexive, sound), the upper case of
-# a name is env_case_eq's, a secret pattern is read by String.contains
-# (holds p between any texts, and only so), and the filter is a mask.
-#
-# A recursive proof takes the value it inspects as a parameter (Bend
-# matches only parameters), with an equation that names it; a step that
-# recurses gets the recursion as a function.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/child_env.bend as Env
 import ../../../laws/child_env.bend as ChildEnv
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../base.bend as LA
-
-# Logic
-# -----
 
 def pcn.or_r(a: Bool, -b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -38,7 +26,6 @@ def pcn.MI(m: Maybe<&2, String>, G: Type) -> Type:
     case Some{x}:
       G
 
-# None is not Some
 def pcn.none_some(-G: Type, -p: String, e: {None{} == Some{p} : Maybe<&2, String>}) -> G:
   %e : pcn.MI(_, G)
   Unit{}
@@ -50,12 +37,8 @@ def pcn.val(m: Maybe<&2, String>) -> String:
     case Some{x}:
       x
 
-# Some is injective
 def pcn.some_eq(-q: String, -p: String, e: {Some{q} == Some{p} : Maybe<&2, String>}) -> {q == p : String}:
   Equal.cong(Maybe<&2, String>, String, m => pcn.val(m), Some{q}, Some{p}, e)
-
-# Equality of chars and strings
-# -----------------------------
 
 def pcn.word_refl(n: Nat, w: Word(n)) -> {Word.cmp(n, w, w) == EQ{} : Cmp}:
   match n:
@@ -79,14 +62,12 @@ def pcn.u32_refl(x: U32) -> {U32.cmp(x, x) == EQ{} : Cmp}:
     case U32{w}:
       pcn.word_refl(32n, w)
 
-# a char is the char it is
 def pcn.char_refl(c: Char) -> {Char.is_eq(c, c) == True{} : Bool}:
   match c:
     case Chr{x}:
       %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, pcn.u32_refl(x)) : {Cmp.is_eq(_) == True{} : Bool}
       {==}
 
-# Char.is_eq is equality
 def pcn.char_sound(+c: Char, +d: Char, e: {Char.is_eq(c, d) == True{} : Bool}) -> {c == d : Char}:
   match c d:
     case Chr{+x} Chr{+y}:
@@ -102,7 +83,6 @@ def pcn.str_go_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}:
           %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, pcn.u32_refl(x)) : {String.order.go(t, t, _) == EQ{} : Cmp}
           pcn.str_go_refl(t)
 
-# String.eq(a, a) holds
 def pcn.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
   %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, pcn.str_go_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
   {==}
@@ -164,12 +144,8 @@ def pcn.str_fin(+a: String, +b: String, c: Cmp, ec: {String.order(a, b) == c : C
     case GT{}:
       Logic.absurd({a == b : String}, e)
 
-# String.eq is equality
 def pcn.str_sound(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   pcn.str_fin(a, b, String.order(a, b), {==}, e)
-
-# The keep list and the registry (R2, R6)
-# ---------------------------------------
 
 def pcn.listed_step(b: Bool, -r: String, +rest: List<&2, String>, +u: String, ih: {Env.listed(rest, u) == True{} : Bool}) -> {Env.listed.go(r <> rest, u, b) == True{} : Bool}:
   match b:
@@ -178,7 +154,6 @@ def pcn.listed_step(b: Bool, -r: String, +rest: List<&2, String>, +u: String, ih
     case False{}:
       ih
 
-# a list that holds n lists it
 def pcn.listed_name(xs: List<&2, String>, +n: String, +ys: List<&2, String>) -> {Env.listed(List.append(&2, String, xs, n <> ys), n) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -203,7 +178,6 @@ def pcn.listed_only_step(b: Bool, +r: String, +rest: List<&2, String>, +u: Strin
     case False{}:
       pcn.split_cons(r, rest, u, ih(h))
 
-# a list lists only names it holds
 def pcn.listed_only(ns: List<&2, String>, +u: String, h: {Env.listed(ns, u) == True{} : Bool}) -> pcn.Split(ns, u):
   match ns:
     case Nil{}:
@@ -211,7 +185,6 @@ def pcn.listed_only(ns: List<&2, String>, +u: String, h: {Env.listed(ns, u) == T
     case +r <> +rest:
       pcn.listed_only_step(String.eq(r, u), r, rest, u, {==}, h, x => pcn.listed_only(rest, u, x))
 
-# a name in ASCII upper case is its upper case
 def pcn.up_of(n: String, r: String, h: ChildEnv.env_case_eq(n, r)) -> {Env.up(n) == r : String}:
   match n r:
     case SNil{} SNil{}:
@@ -226,7 +199,6 @@ def pcn.up_of(n: String, r: String, h: ChildEnv.env_case_eq(n, r)) -> {Env.up(n)
       %pcn.up_of(t, u, e2) : {SCon{Char.to_upper(x), Env.up(t)} == SCon{Char.to_upper(x), _} : String}
       {==}
 
-# the upper case of a name is the name in ASCII upper case
 def pcn.case_up(n: String) -> ChildEnv.env_case_eq(n, Env.up(n)):
   match n:
     case SNil{}:
@@ -238,10 +210,6 @@ def pcn.case_of(+n: String, -r: String, e: {Env.up(n) == r : String}) -> ChildEn
   %e : ChildEnv.env_case_eq(n, _)
   pcn.case_up(n)
 
-# Secret patterns (R6)
-# --------------------
-
-# p starts p, then anything
 def pcn.sw_self(p: String, +c: String) -> {String.starts_with.go(p, String.append(p, c)) == True{} : Bool}:
   match p:
     case SNil{}:
@@ -257,7 +225,6 @@ def pcn.contains_if(b: Bool, -s: String, -p: String, ih: {String.contains(s, p) 
     case False{}:
       ih
 
-# p, then anything, holds p
 def pcn.contains_start(p: String, +c: String) -> {String.contains(String.append(p, c), p) == True{} : Bool}:
   match p:
     case SNil{}:
@@ -270,7 +237,6 @@ def pcn.contains_start(p: String, +c: String) -> {String.contains(String.append(
       %Equal.sym(Bool, String.starts_with.go(SCon{x, pt}, String.append(SCon{x, pt}, c)), True{}, pcn.sw_self(SCon{x, pt}, c)) : {String.contains.if(String.append(pt, c), SCon{x, pt}, _) == True{} : Bool}
       {==}
 
-# any text, then p, then any text, holds p
 def pcn.contains_mid(a: String, +p: String, +c: String) -> {String.contains(String.append(a, String.append(p, c)), p) == True{} : Bool}:
   match a:
     case SNil{}:
@@ -285,7 +251,6 @@ def pcn.matched_step(b: Bool, -q: String, +rest: List<&2, String>, +u: String, i
     case False{}:
       ih
 
-# a text that holds the i-th pattern of ps matches ps
 def pcn.matched_hit(ps: List<&2, String>, i: Nat, +p: String, +u: String, hp: {List.get(&2, String, ps, i) == Some{p} : Maybe<&2, String>}, hc: {String.contains(u, p) == True{} : Bool}) -> {Env.matched(ps, u) == True{} : Bool}:
   match ps i:
     case Nil{} _:
@@ -313,7 +278,6 @@ def pcn.matched_sound_step(b: Bool, +q: String, +rest: List<&2, String>, +u: Str
     case False{}:
       pcn.hit_cons(q, rest, u, ih(h))
 
-# a text that matches ps holds one of its patterns
 def pcn.matched_sound(ps: List<&2, String>, +u: String, h: {Env.matched(ps, u) == True{} : Bool}) -> pcn.Hit(ps, u):
   match ps:
     case Nil{}:
@@ -340,7 +304,6 @@ def pcn.sw_sound_step(b: Bool, +y: Char, +yt: String, +x: Char, +xt: String, eb:
     case False{}:
       Logic.absurd(pcn.Starts(SCon{y, yt}, SCon{x, xt}), h)
 
-# a text that starts with p is p, then a text
 def pcn.sw_sound(p: String, +s: String, h: {String.starts_with.go(p, s) == True{} : Bool}) -> pcn.Starts(p, s):
   match p:
     case SNil{}:
@@ -371,7 +334,6 @@ def pcn.contains_sound_step(b: Bool, +x: Char, +t: String, +p: String, eb: {Stri
     case False{}:
       pcn.mid_cons(x, t, p, ih(h))
 
-# a text that holds p is a text, then p, then a text
 def pcn.contains_sound(s: String, +p: String, h: {String.contains(s, p) == True{} : Bool}) -> pcn.Mid(p, s):
   match s:
     case SNil{}:
@@ -383,10 +345,6 @@ def pcn.contains_sound(s: String, +p: String, h: {String.contains(s, p) == True{
     case SCon{+x, +t}:
       pcn.contains_sound_step(String.starts_with(SCon{x, t}, p), x, t, p, {==}, h, z => pcn.contains_sound(t, p, z))
 
-# The order of the child (R4)
-# ---------------------------
-
-# the filter's own mask: each variable's pass test
 def pcn.mask(+reg: List<&2, String>, +ks: List<&2, String>, xs: List<&2, Env.Var>) -> List<&2, Bool>:
   match xs:
     case Nil{}:
@@ -401,7 +359,6 @@ def pcn.put_eq(b: Bool, v: Env.Var, r: List<&2, Env.Var>) -> {ChildEnv.env_pick.
     case False{}:
       {==}
 
-# the mask picks the filter's list
 def pcn.pick_keep(+reg: List<&2, String>, +ks: List<&2, String>, xs: List<&2, Env.Var>) -> {ChildEnv.env_pick(pcn.mask(reg, ks, xs), xs) == Env.keep(reg, ks, xs) : List<&2, Env.Var>}:
   match xs:
     case Nil{}:

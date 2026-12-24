@@ -10,13 +10,6 @@ use crate::auth::ProviderAuth;
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 use crate::types::{MaxTokensField, Model, ModelCompat, OpenAICompletionsCompat};
 
-/// The API route of `cloudflare-ai-gateway`: the gateway's `openai/`
-/// namespace rides chat completions (the `openai/` prefix stripped) at the
-/// `OpenAI` endpoint. The
-/// catalog's `OpenAI` models (bare ids at `/openai`) name `openai-responses`;
-/// every request of them goes out as an `OpenAI` chat-completions request:
-/// `store: false`, `reasoning_effort`, `max_completion_tokens`, the
-/// `system` role.
 fn openai_chat_completions(model: &Model) -> Model {
   let mut routed = model.clone();
   routed.api = Api::parse("openai-completions");
@@ -30,12 +23,6 @@ fn openai_chat_completions(model: &Model) -> Model {
   routed
 }
 
-/// TS `cloudflareAIGatewayProvider()`.
-///
-/// The api map is pinned to all three APIs: models.dev's gateway catalog
-/// drops and restores `workers-ai/*` (openai-completions) entries over time,
-/// and inference from `models` alone would otherwise reject the
-/// openai-completions entry whenever the generated catalog contains none.
 #[must_use]
 pub fn cloudflare_ai_gateway_provider() -> Provider {
   build_provider(CreateProviderOptions {

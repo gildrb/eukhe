@@ -1,23 +1,6 @@
-# ffi_doc_seen: the entry of the compiled Bend core for the seen-line
-# guard (bend/doc_seen.bend `check`; Rust: crates/eukhe-docs
-# hashline/seen.rs). Pure: no IO, no @unsafe, no foreign effect.
-#
-# Request (a record): the seen runs, then the anchors
-#   seen   List<Iv>   Iv = lo: Nat, hi: Nat
-#   ats    List<At>   At = line: Nat, width: Maybe<Nat>
-# Reply (a record, M.Check):
-#   unseen List<Nat>
-#   shown  List<Show> Show = line: Nat, cut: Maybe<Nat>
-#   whole  Bool
-# A malformed request, or one with input left over, answers the wire
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./doc_seen.bend as M
-
-# Maybe<Nat>
-# ----------
 
 def put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -49,9 +32,6 @@ def get_mnat.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 def get_mnat(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_mnat.tag(W.get_nat(s))
 
-# Iv
-# --
-
 def put_iv(iv: M.Iv, rest: String) -> String:
   match iv:
     case M.Iv{lo, hi}:
@@ -73,9 +53,6 @@ def get_iv.lo(r: W.Dec<Nat>) -> W.Dec<M.Iv>:
 
 def get_iv(s: String) -> W.Dec<M.Iv>:
   get_iv.lo(W.get_nat(s))
-
-# At
-# --
 
 def put_at(a: M.At, rest: String) -> String:
   match a:
@@ -99,9 +76,6 @@ def get_at.n(r: W.Dec<Nat>) -> W.Dec<M.At>:
 def get_at(s: String) -> W.Dec<M.At>:
   get_at.n(W.get_nat(s))
 
-# Show and Check (the reply)
-# --------------------------
-
 def put_show(x: M.Show, rest: String) -> String:
   match x:
     case M.Show{n, c}:
@@ -112,10 +86,6 @@ def put_check(c: M.Check, rest: String) -> String:
     case M.Check{u, s, w}:
       W.put_list(~Nat, ~W.put_nat, u, W.put_list(~M.Show, ~put_show, s, W.put_bool(w, rest)))
 
-# The request
-# -----------
-
-# the encoding of a request (what Rust writes; the laws read it back)
 def put_req(seen: List<&2, M.Iv>, ats: List<&2, M.At>, rest: String) -> String:
   W.put_list(~M.Iv, ~put_iv, seen, W.put_list(~M.At, ~put_at, ats, rest))
 
@@ -140,6 +110,5 @@ def run.seen(r: W.Dec<List<&2, M.Iv>>) -> String:
     case W.Bad{}:
       W.err("doc_seen: malformed seen runs")
 
-# the entry: a request in, the guard's verdict out
 def ffi(input: String) -> String:
   run.seen(W.get_list(~M.Iv, ~get_iv, input))

@@ -1,10 +1,5 @@
 use super::*;
 
-/// The ctrl+x stop-or-delete flow (TS `handleDeleteSelected`, the
-/// operator's missing-functionality report): the first press arms the
-/// confirm over the selected row with the stop|delete hint, the second
-/// press on the same row takes the dispatch, any other key clears the
-/// arm, and a moved selection never executes.
 #[test]
 fn ctrl_x_arms_then_executes_the_stop_or_delete() {
   let mut mode = mode_with_parent_and_child();
@@ -17,7 +12,6 @@ fn ctrl_x_arms_then_executes_the_stop_or_delete() {
   mode.selected = child_index;
   let child_identity = mode.rows[mode.selected].identity.clone();
   assert!(child_identity.contains('c'));
-  // First press: armed, no dispatch.
   mode.handle_key("ctrl+x");
   assert!(
     mode.pending_delete.is_some(),
@@ -27,10 +21,8 @@ fn ctrl_x_arms_then_executes_the_stop_or_delete() {
   let armed = mode.delete_arm_target().expect("an armed target");
   assert_eq!(armed.identity, child_identity);
   assert!(armed.stop, "the running subagent arms as stop");
-  // Any other key clears the arm.
   mode.handle_key("down");
   assert!(mode.pending_delete.is_none(), "another key clears the arm");
-  // Re-select the child, then arm and execute on the same row.
   mode.selected = mode
     .rows
     .iter()
@@ -52,8 +44,6 @@ fn ctrl_x_arms_then_executes_the_stop_or_delete() {
   }
 }
 
-/// The idle arm: an idle subagent arms as delete and dispatches the
-/// `delete_rlm_subagent` wire; the hint word follows the live work.
 #[test]
 fn ctrl_x_on_an_idle_subagent_deletes() {
   let mut mode = mode_with_parent_and_child();
@@ -79,13 +69,9 @@ fn ctrl_x_on_an_idle_subagent_deletes() {
   }
 }
 
-/// The armed hint renders the stop|delete word with the effective
-/// binding; any other row selection clears the arm before the press.
 #[test]
 fn the_delete_confirm_hint_and_the_cleared_arm() {
   let mut mode = mode_with_parent_and_child();
-  // Expand the parent's list so the child row materializes, then
-  // select it by its own rlmChildId.
   expand_parent(&mut mode);
   let child_index = mode
     .rows
@@ -112,10 +98,6 @@ fn the_delete_confirm_hint_and_the_cleared_arm() {
   assert!(mode.pending_delete_action.is_none());
 }
 
-/// The honest-success check: a `success` response whose own outcome
-/// field says nothing happened (`cancelled: false`, `deleted: false`)
-/// never reports Stopped/Deleted -- the status says what the wire
-/// said, not what the button hoped.
 #[test]
 fn a_no_effect_success_response_reports_nothing_changed() {
   let action = DeleteAction::StopSubagent {
@@ -157,10 +139,6 @@ fn a_no_effect_success_response_reports_nothing_changed() {
   assert!(!delete.effect_happened(&response));
 }
 
-/// The no-effect summary surfaces the wire's own explanation: the
-/// daemon's `error`/`reason` beats a bare `ok: false` (which hid
-/// the actual explanation), a string renders bare, and a payload
-/// without any explanation still shows its own text.
 #[test]
 fn the_no_effect_summary_surfaces_the_wires_explanation() {
   assert_eq!(
@@ -188,9 +166,6 @@ fn the_no_effect_summary_surfaces_the_wires_explanation() {
   assert_eq!(no_effect_summary(None), "nothing changed");
 }
 
-/// A row that settles between the presses re-arms instead of
-/// executing the stale word: the armed confirm rides the row's
-/// CURRENT live-work state.
 #[test]
 fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
   let mut mode = mode_with_parent_and_child();
@@ -200,7 +175,6 @@ fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
     .iter()
     .position(|row| row.summary.get("rlmChildId").is_some())
     .expect("the child row");
-  // Arm over the running child (the word is stop).
   mode.handle_key("ctrl+x");
   let armed = mode.delete_arm_target().expect("an armed target");
   assert!(armed.stop);
@@ -226,10 +200,6 @@ fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
   );
 }
 
-/// The confirm hint rides the armed row's CURRENT live work: a
-/// running row arms as stop, and the same row settled between the
-/// presses reads delete -- the word the next press re-confirms,
-/// never the stale stop the first press armed with.
 #[test]
 fn the_confirm_hint_rides_the_current_live_work() {
   let mut mode = mode_with_parent_and_child();
@@ -262,9 +232,6 @@ fn the_confirm_hint_rides_the_current_live_work() {
   );
 }
 
-/// A deleted path never reappears behind a slow catalog fetch: the
-/// `SavedLoaded` apply filters the recorded deleted paths, so a stale
-/// response cannot restore a row the daemon already deleted.
 #[test]
 fn a_deleted_path_survives_a_late_catalog_apply() {
   let mut mode = mode_with_anchor(None, Vec::new());
@@ -280,8 +247,6 @@ fn a_deleted_path_survives_a_late_catalog_apply() {
     Some("/x/gone.jsonl".to_string()),
   );
   assert_eq!(mode.saved.len(), 0);
-  // The in-flight fetch lands late with the deleted file still in
-  // its snapshot: the apply filters it.
   mode.apply_saved_loaded(vec![saved_catalog_row(
     "/x/gone.jsonl",
     "gone-1",
@@ -293,10 +258,6 @@ fn a_deleted_path_survives_a_late_catalog_apply() {
   );
 }
 
-/// A roster replacement retires the arm: the same row identity with
-/// a NEW live session (the worker was replaced) never inherits the
-/// armed confirm -- the second press confirms the session it acts
-/// on (a stale arm must not stop the replacement's new session).
 #[test]
 fn a_roster_replacement_retires_the_armed_confirm() {
   let mut mode = mode_with_parent_and_child();
@@ -305,15 +266,12 @@ fn a_roster_replacement_retires_the_armed_confirm() {
   let armed = mode.delete_arm_target().expect("an armed target");
   let key = armed.session_key;
   assert!(key.is_some());
-  // The roster replaces the agent: the same identity, a new live
-  // session id.
   mode.roster[0]["summary"]["activeSessionId"] = serde_json::json!("p-live-2");
   mode.rebuild_rows();
   assert!(
     mode.pending_delete.is_none(),
     "the replacement retires the arm"
   );
-  // The same session (no replacement) keeps it.
   mode.selected = 0;
   mode.handle_key("ctrl+x");
   mode.rebuild_rows();
@@ -323,10 +281,6 @@ fn a_roster_replacement_retires_the_armed_confirm() {
   );
 }
 
-/// A parent-session replacement retires an armed CHILD confirm:
-/// the child's own session survives the re-parenting, but its
-/// dispatch keys on the parent's session -- a second press must never
-/// act through a parent the confirmation never saw.
 #[test]
 fn a_parent_replacement_retires_the_armed_child_confirm() {
   let mut mode = mode_with_parent_and_child();
@@ -343,8 +297,6 @@ fn a_parent_replacement_retires_the_armed_child_confirm() {
     Some("p-live"),
     "the child arm keys on the parent's session"
   );
-  // The parent is replaced and the child re-parents: its own
-  // session is unchanged, the dispatch scoping is not.
   mode.roster[1]["summary"]["parentActiveSessionId"] = serde_json::json!("p2-live");
   mode.rebuild_rows();
   assert!(
@@ -353,10 +305,6 @@ fn a_parent_replacement_retires_the_armed_child_confirm() {
   );
 }
 
-/// A deleted saved row leaves the catalog by its own path: the
-/// removal keys on the session PATH (the daemon's key), never the
-/// display name -- the old message-contains check would leave the
-/// row in the Inactive list while the status said Deleted.
 #[test]
 fn a_deleted_saved_row_leaves_the_catalog_by_path() {
   let mut mode = mode_with_anchor(None, Vec::new());
@@ -384,8 +332,6 @@ fn a_deleted_saved_row_leaves_the_catalog_by_path() {
       .any(|saved| saved.get("path") == Some(&serde_json::json!("/x/stays.jsonl"))),
     "the other rows stay"
   );
-  // The name-matching trap: a path that never appears in any
-  // display name still matches by its own key.
   mode.delete_result(
     "Deleted session Some Other Name",
     StatusTone::Muted,
@@ -397,7 +343,6 @@ fn a_deleted_saved_row_leaves_the_catalog_by_path() {
   );
 }
 
-/// The delete hint renders the word for a row without live work.
 #[test]
 fn the_delete_confirm_hint_reads_delete_for_saved_rows() {
   let mut mode = mode_with_anchor(None, Vec::new());
@@ -407,7 +352,6 @@ fn the_delete_confirm_hint_reads_delete_for_saved_rows() {
     "an old session",
   )];
   mode.rebuild_rows();
-  // The saved row sits in the Inactive section.
   let saved_index = mode
     .rows
     .iter()

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_late_stops
-#
-# PROOF: each step is rewritten to the advance past the failure cap with the
-# deadline test replaced by True, the premise (lb.go_time, lb.ran_time);
-# funded and not spent, the halt computes to out-of-time and the advance to
-# that report and end.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

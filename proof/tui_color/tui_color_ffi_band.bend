@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW tui_color_ffi_band
-# The request reads back whole (LA.tcf.dec). The entry's test of a share
-# num / D (D = 1 + dp) asks whether t reaches need = num * q + Q, with
-# w = q * D + r and num * r + dp = Q * D + R (R <= dp); the model asks
-# whether w * num <= t * D. With P = num * q * D and K = num * r,
-# w * num = P + K (fb.wn), and K <= Q * D <= K + dp (fb.kq, fb.qk):
-# - need <= t: w * num = P + K <= P + Q * D = need * D <= t * D;
-# - t < need: t * D + D <= need * D = P + Q * D <= P + K + dp, so
-#   t * D < P + K = w * num.
-# So the two tests agree on every share (fb.reach), and the entry's band
-# is the model's (fb.band_go).
-
 import Base
 import ../../bend/ffi_tui_color.bend as FTC
 import ../../bend/tui_color.bend as TC
@@ -17,9 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/tui_color.bend as TuiColor
 import ../base/nat.bend as LNat
 import ./base.bend as LA
-
-# Arithmetic
-# ----------
 
 def fb.mul_comm(+a: Nat, +b: Nat) -> {Nat.mul(a, b) == Nat.mul(b, a) : Nat}:
   match a:
@@ -30,26 +15,19 @@ def fb.mul_comm(+a: Nat, +b: Nat) -> {Nat.mul(a, b) == Nat.mul(b, a) : Nat}:
       %fb.mul_comm(p, b) : {Nat.add(b, Nat.mul(p, b)) == Nat.add(b, _) : Nat}
       {==}
 
-# rewrite the left side of a <= that holds
 def fb.le_rw_l(-x: Nat, -y: Nat, -z: Nat, e: {x == y : Nat}, h: {Nat.is_le(x, z) == True{} : Bool}) -> {Nat.is_le(y, z) == True{} : Bool}:
   %e : {Nat.is_le(_, z) == True{} : Bool}
   h
 
-# rewrite the right side of a <= that holds
 def fb.le_rw_r(-x: Nat, -y: Nat, -z: Nat, e: {y == z : Nat}, h: {Nat.is_le(x, y) == True{} : Bool}) -> {Nat.is_le(x, z) == True{} : Bool}:
   %e : {Nat.is_le(x, _) == True{} : Bool}
   h
 
-# a + d <= b + d gives a <= b
 def fb.le_cancel_r(+a: Nat, +b: Nat, +d: Nat, +h: {Nat.is_le(Nat.add(a, d), Nat.add(b, d)) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   +h1 = fb.le_rw_l(Nat.add(a, d), Nat.add(d, a), Nat.add(b, d), LNat.add_comm(a, d), h)
   +h2 = fb.le_rw_r(Nat.add(d, a), Nat.add(b, d), Nat.add(d, b), LNat.add_comm(b, d), h1)
   LA.pu.le_add_cancel_l(d, a, b, h2)
 
-# The share test
-# --------------
-
-# w * num = num * q * D + num * r
 def fb.wn(+num: Nat, +dp: Nat, +w: Nat) -> {Nat.mul(w, num) == Nat.add(Nat.mul(Nat.mul(num, Nat.div(w, 1n+dp)), 1n+dp), Nat.mul(num, Nat.mod(w, 1n+dp))) : Nat}:
   +d = {1n+dp : Nat}
   +q = Nat.div(w, d)
@@ -62,7 +40,6 @@ def fb.wn(+num: Nat, +dp: Nat, +w: Nat) -> {Nat.mul(w, num) == Nat.add(Nat.mul(N
   %e : {Nat.add(_, Nat.mul(num, r)) == rhs : Nat}
   {==}
 
-# K <= Q * D: K + dp = Q * D + R with R <= dp
 def fb.kq(+k: Nat, +dp: Nat) -> {Nat.is_le(k, Nat.mul(Nat.div(Nat.add(k, dp), 1n+dp), 1n+dp)) == True{} : Bool}:
   +x = Nat.add(k, dp)
   +qd = Nat.mul(Nat.div(x, 1n+dp), 1n+dp)
@@ -71,17 +48,14 @@ def fb.kq(+k: Nat, +dp: Nat) -> {Nat.is_le(k, Nat.mul(Nat.div(Nat.add(k, dp), 1n
   +h2 = fb.le_rw_l(Nat.add(qd, rr), x, Nat.add(qd, dp), LA.pu.div_eq(x, dp), h1)
   fb.le_cancel_r(k, qd, dp, h2)
 
-# Q * D <= K + dp
 def fb.qk(+k: Nat, +dp: Nat) -> {Nat.is_le(Nat.mul(Nat.div(Nat.add(k, dp), 1n+dp), 1n+dp), Nat.add(k, dp)) == True{} : Bool}:
   +x = Nat.add(k, dp)
   +qd = Nat.mul(Nat.div(x, 1n+dp), 1n+dp)
   fb.le_rw_r(qd, Nat.add(qd, Nat.mod(x, 1n+dp)), x, LA.pu.div_eq(x, dp), LNat.le_add_right(qd, Nat.mod(x, 1n+dp)))
 
-# need * D = P + Q * D
 def fb.nd(+a: Nat, +qq: Nat, +dp: Nat) -> {Nat.mul(Nat.add(a, qq), 1n+dp) == Nat.add(Nat.mul(a, 1n+dp), Nat.mul(qq, 1n+dp)) : Nat}:
   LA.pu.mul_add_r(a, qq, 1n+dp)
 
-# need <= t: the model's test holds
 def fb.le_case(+num: Nat, +dp: Nat, +t: Nat, +w: Nat, +h: {Nat.is_le(FTC.need(num, dp, w), t) == True{} : Bool}) -> {Nat.is_le(Nat.mul(w, num), Nat.mul(t, 1n+dp)) == True{} : Bool}:
   +d = {1n+dp : Nat}
   +k = Nat.mul(num, Nat.mod(w, d))
@@ -94,7 +68,6 @@ def fb.le_case(+num: Nat, +dp: Nat, +t: Nat, +w: Nat, +h: {Nat.is_le(FTC.need(nu
   %Equal.sym(Nat, Nat.mul(w, num), Nat.add(p, k), fb.wn(num, dp, w)) : {Nat.is_le(_, Nat.mul(t, d)) == True{} : Bool}
   h2
 
-# t < need: the model's test fails
 def fb.gt_case(+num: Nat, +dp: Nat, +t: Nat, +w: Nat, +h: {Nat.is_le(FTC.need(num, dp, w), t) == False{} : Bool}) -> {Nat.is_le(Nat.mul(w, num), Nat.mul(t, 1n+dp)) == False{} : Bool}:
   +d = {1n+dp : Nat}
   +k = Nat.mul(num, Nat.mod(w, d))
@@ -120,7 +93,6 @@ def fb.pick(+b: Bool, +num: Nat, +dp: Nat, +t: Nat, +w: Nat, +eb: {Nat.is_le(FTC
     case False{}:
       Equal.sym(Bool, Nat.is_le(Nat.mul(w, num), Nat.mul(t, 1n+dp)), False{}, fb.gt_case(num, dp, t, w, eb))
 
-# the entry's test of a share is the model's
 def fb.reach(+f: TC.Frac, +t: Nat, +w: Nat) -> {FTC.reach(f, t, w) == TC.reached(f, t, w) : Bool}:
   match f:
     case TC.Frac{+num, den}:
@@ -131,7 +103,6 @@ def fb.reach(+f: TC.Frac, +t: Nat, +w: Nat) -> {FTC.reach(f, t, w) == TC.reached
           %fb.pick(Nat.is_le(FTC.need(num, dp, w), t), num, dp, t, w, {==}) : {Bool.and(Nat.is_lt(0n, w), Nat.is_le(FTC.need(num, dp, w), t)) == Bool.and(Nat.is_lt(0n, w), _) : Bool}
           {==}
 
-# the entry's band is the model's, on any list of shares
 def fb.band_go(+fs: List<&2, TC.Frac>, +t: Nat, +w: Nat) -> {FTC.band.go(fs, t, w) == TC.band.go(fs, t, w) : Nat}:
   match fs:
     case Nil{}:

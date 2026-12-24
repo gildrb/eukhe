@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW semver_release_is_next
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
 import ../base/logic/logic.bend as LLogicLogic
 
-# PROOF of LAW semver_release_is_next: the workspace version reads as
-# X.Y.0, so Rel.release is Rel.guard of the next release n of X.Y; a guard
-# answers n or nothing, so a release r is n.
-
-# the version m holds, d for none
 def rin.val(m: Maybe<&2, Sv.Ver>, d: Sv.Ver) -> Sv.Ver:
   match m:
     case None{}:

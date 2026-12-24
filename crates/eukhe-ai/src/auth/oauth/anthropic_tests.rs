@@ -38,9 +38,6 @@ fn call_count(calls: &Calls) -> usize {
   calls.lock().unwrap_or_else(PoisonError::into_inner).len()
 }
 
-/// The authorize URL carries every parameter Claude's authorize page
-/// requires, in Claude Code's order, with a `state` of its own: the PKCE
-/// verifier never rides the browser URL.
 #[test]
 fn the_authorize_url_pins_claude_codes_parameters() {
   let pkce = crate::auth::oauth::pkce::generate_pkce().expect("pkce");
@@ -305,7 +302,6 @@ async fn anthropic_oauth_login_resolves_through_the_manual_code_prompt_and_abort
     .unwrap_or_else(PoisonError::into_inner)
     .iter()
     .any(|kind| matches!(kind, AuthPromptKind::ManualCode { .. })));
-  // the prompt's signal is aborted once login settles, so UIs can dismiss it
   let signal = manual_signal
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
@@ -328,7 +324,6 @@ async fn completes_login_through_the_browser_callback_and_shows_the_sign_in_page
   assert!(login.page.body.contains("Signed in to Anthropic."));
 }
 
-// #10571
 #[tokio::test]
 async fn falls_back_to_a_free_callback_port_when_the_preferred_port_cannot_be_bound() {
   let login = login_through_browser_callback(true).await;
@@ -353,9 +348,6 @@ struct BrowserCallbackLogin {
   page: Page,
 }
 
-/// `loginThroughBrowserCallback()`. Rust-only: `block_preferred_port` binds
-/// the blocker (TS `listen(blocker, 53692)`) after the fetch mock's test lock
-/// is held, so it cannot collide with sibling tests using port 53692.
 async fn login_through_browser_callback(block_preferred_port: bool) -> BrowserCallbackLogin {
   let exchanged: Arc<Mutex<(Option<String>, Option<String>)>> = Arc::default();
   let recorded = Arc::clone(&exchanged);
@@ -443,8 +435,6 @@ async fn login_through_browser_callback(block_preferred_port: bool) -> BrowserCa
     page,
   }
 }
-
-// From test/oauth-auth.test.ts.
 
 #[tokio::test]
 async fn anthropic_to_auth_derives_the_api_key_from_the_access_token() {

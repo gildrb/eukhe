@@ -1,45 +1,32 @@
 use crate::wire::{Reader, WireError};
 use crate::{expect_core, Entry, Stepper};
 
-/// What a race found ready at one poll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Ready {
-  /// The awaited event is done.
   pub work: bool,
-  /// The cancel signal fired.
   pub cancel: bool,
-  /// The deadline passed.
   pub deadline: bool,
 }
 
-/// What ends a race.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
-  /// The awaited event.
   Work,
-  /// The cancel signal.
   Cancel,
-  /// The deadline.
   Deadline,
 }
 
-/// The deadline a wait opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Deadline {
-  /// The wait has none.
   Never,
-  /// One instant: the wait's one tick is its timer firing.
   Set,
 }
 
-/// One wait, kept in the compiled core.
 #[derive(Debug)]
 pub struct Wait {
   stepper: Stepper,
 }
 
 impl Wait {
-  /// A wait with `deadline`, and the end its open answers.
   #[must_use]
   pub fn open(deadline: Deadline) -> (Self, Option<End>) {
     let opened = Stepper::open_with(
@@ -58,7 +45,6 @@ impl Wait {
     (Wait { stepper }, end)
   }
 
-  /// The end the poll that found `ready` brings; `None`: none yet.
   pub fn poll(&mut self, ready: Ready) -> Option<End> {
     self.stepper.decide(
       |w| {
@@ -69,7 +55,6 @@ impl Wait {
   }
 }
 
-/// The ends of a reply: none, or one.
 fn get_end(r: &mut Reader<'_>) -> Result<Option<End>, WireError> {
   r.optional(|r| r.choice("a race's end", &[End::Work, End::Deadline, End::Cancel]))
 }
@@ -78,9 +63,6 @@ fn get_end(r: &mut Reader<'_>) -> Result<Option<End>, WireError> {
 mod tests {
   use super::{Deadline, End, Ready, Wait};
 
-  /// The compiled core is reached: the open, an empty poll, then the
-  /// event and the cancel ready at once (the rule itself is pinned by
-  /// `laws/wait.bend`).
   #[test]
   fn the_wait_runs_in_the_core() {
     let (mut wait, opened) = Wait::open(Deadline::Set);

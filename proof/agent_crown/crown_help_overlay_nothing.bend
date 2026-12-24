@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW crown_help_overlay_nothing
-#
-# PROOF: a help leaf's scope is empty; overlay with the empty scope keeps
-# cur by its cases, and conflicts with it is writes, by induction on a.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

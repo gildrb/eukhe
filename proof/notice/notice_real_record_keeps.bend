@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_real_record_keeps
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo
@@ -7,7 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
 
-# a hidden restore notice stays held: the record only adds (LA.nt.held_rec)
 def nrk.at(b: Bool, +rs: List<&2, No.Seen>, +sid: String, +q: String, +ms: List<&2, No.Msg>, +s: String, h: {No.visible.at(rs, q, No.notice.of(b, s)) == False{} : Bool}) -> {No.visible.at(No.record(rs, sid, ms), q, No.notice.of(b, s)) == False{} : Bool}:
   match b:
     case True{}:

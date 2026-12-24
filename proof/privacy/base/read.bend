@@ -1,16 +1,9 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: texts
-# and symbol lists, a hex or decimal char's symbol, and the reader over
-# the text an address writes (a group, an IPv4, the items of an address)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
 import ./chars.bend as LIp
-
-# Texts and lists
-# ---------------
 
 def prd.sym_app(a: String, -b: String) -> {Ip.Sym.list(String.append(a, b)) == List.append(&2, Ip.Sym, Ip.Sym.list(a), Ip.Sym.list(b)) : List<&2, Ip.Sym>}:
   match a:
@@ -84,10 +77,6 @@ def prd.sub_add(+a: Nat, b: Nat) -> {Nat.sub(Nat.add(a, b), b) == a : Nat}:
       %Equal.sym(Nat, Nat.add(a, 1n+p), 1n+Nat.add(a, p), prd.add_succ(a, p)) : {Nat.sub(_, 1n+p) == a : Nat}
       prd.sub_add(a, p)
 
-# Chars
-# -----
-
-# a decimal digit's symbol is Dig
 def prd.dec_sym(c: Char, +h: {S.dec(c) == True{} : Bool}) -> {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}:
   match c:
     case Chr{+x}:
@@ -115,14 +104,10 @@ def prd.hex1(b: Bool, +x: U32, +h: {Bool.or(b, Bool.or(S.in(x, 97, 102), S.in(x,
     case False{}:
       prd.hex2(Cx.in(x, 97, 102), x, h)
 
-# a hex digit's symbol is Dig or Hx
 def prd.hex_sym(c: Char, +h: {S.hex(c) == True{} : Bool}) -> Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}, {Ip.Sym.of(c) == Ip.Hx{c} : Ip.Sym}>:
   match c:
     case Chr{+x}:
       prd.hex1(Cx.in(x, 48, 57), x, h)
-
-# Runs
-# ----
 
 def prd.cut_s(r: Ip.Cut) -> String:
   match r:
@@ -148,7 +133,6 @@ def prd.run_c(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}, 
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Hx{c}, d) : {Ip.run(_ <> ys) == Ip.run.cons(c, Ip.run(ys)) : Ip.Cut}
       {==}
 
-# the run of hex digits over a text of hex digits, then X
 def prd.run_hex(g: String, +X: List<&2, Ip.Sym>, +h: {S.all_hex(g) == True{} : Bool}) -> {Ip.run(List.append(&2, Ip.Sym, Ip.Sym.list(g), X)) == Ip.Cut{String.append(g, prd.cut_s(Ip.run(X))), prd.cut_rest(Ip.run(X))} : Ip.Cut}:
   match g:
     case SNil{}:
@@ -160,7 +144,6 @@ def prd.run_hex(g: String, +X: List<&2, Ip.Sym>, +h: {S.all_hex(g) == True{} : B
       %Equal.sym(Ip.Cut, Ip.run(List.append(&2, Ip.Sym, Ip.Sym.list(t), X)), Ip.Cut{String.append(t, prd.cut_s(Ip.run(X))), prd.cut_rest(Ip.run(X))}, prd.run_hex(t, X, ht)) : {Ip.run.cons(c, _) == Ip.Cut{SCon{c, String.append(t, prd.cut_s(Ip.run(X)))}, prd.cut_rest(Ip.run(X))} : Ip.Cut}
       {==}
 
-# no hex digit, `:` or `.`: no run
 def prd.run_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.run(y <> ys) == Ip.Cut{SNil{}, y <> ys} : Ip.Cut}:
   match y:
     case Ip.Dig{c}:
@@ -184,7 +167,6 @@ def prd.drun_c(c: Char, +ys: List<&2, Ip.Sym>, +h: {S.dec(c) == True{} : Bool}) 
   %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Dig{c}, prd.dec_sym(c, h)) : {Ip.drun(_ <> ys) == Ip.run.cons(c, Ip.drun(ys)) : Ip.Cut}
   {==}
 
-# the run of decimal digits over a text of decimal digits, then X
 def prd.drun_dec(g: String, +X: List<&2, Ip.Sym>, +h: {S.all_dec(g) == True{} : Bool}) -> {Ip.drun(List.append(&2, Ip.Sym, Ip.Sym.list(g), X)) == Ip.Cut{String.append(g, prd.cut_s(Ip.drun(X))), prd.cut_rest(Ip.drun(X))} : Ip.Cut}:
   match g:
     case SNil{}:
@@ -196,7 +178,6 @@ def prd.drun_dec(g: String, +X: List<&2, Ip.Sym>, +h: {S.all_dec(g) == True{} : 
       %Equal.sym(Ip.Cut, Ip.drun(List.append(&2, Ip.Sym, Ip.Sym.list(t), X)), Ip.Cut{String.append(t, prd.cut_s(Ip.drun(X))), prd.cut_rest(Ip.drun(X))}, prd.drun_dec(t, X, ht)) : {Ip.run.cons(c, _) == Ip.Cut{SCon{c, String.append(t, prd.cut_s(Ip.drun(X)))}, prd.cut_rest(Ip.drun(X))} : Ip.Cut}
       {==}
 
-# no decimal digit: no digit run
 def prd.drun_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_dec(LIp.pip.kind(y)) == False{} : Bool}) -> {Ip.drun(y <> ys) == Ip.Cut{SNil{}, y <> ys} : Ip.Cut}:
   match y:
     case Ip.Dig{c}:
@@ -216,9 +197,6 @@ def prd.drun_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_dec(LIp.pip.kind(y)
     case Ip.Oth{}:
       {==}
 
-# The reader over a group
-# -----------------------
-
 def prd.grp_hex(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}, {Ip.Sym.of(c) == Ip.Hx{c} : Ip.Sym}>, +ys: List<&2, Ip.Sym>, +s: List<&2, Ip.Sym>, +p: Nat, +acc: Ip.Acc) -> {Ip.read(Ip.Sym.of(c) <> ys, Ip.Grp{s, 1n+p}, acc) == Ip.read(ys, Ip.Grp{s, p}, acc) : Ip.Read}:
   match e:
     case Inl{+d}:
@@ -228,7 +206,6 @@ def prd.grp_hex(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Hx{c}, d) : {Ip.read(_ <> ys, Ip.Grp{s, 1n+p}, acc) == Ip.read(ys, Ip.Grp{s, p}, acc) : Ip.Read}
       {==}
 
-# the hex digits of g read inside a group with room for them
 def prd.read_hexes(g: String, +X: List<&2, Ip.Sym>, +s: List<&2, Ip.Sym>, room: Nat, +acc: Ip.Acc, +h: {S.all_hex(g) == True{} : Bool}, +hl: {Nat.is_le(String.length(g), room) == True{} : Bool}) -> {Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(g), X), Ip.Grp{s, room}, acc) == Ip.read(X, Ip.Grp{s, Nat.sub(room, String.length(g))}, acc) : Ip.Read}:
   match g:
     case SNil{}:
@@ -261,7 +238,6 @@ def prd.begin_hex(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sy
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Hx{c}, d) : {Ip.read(_ <> ys, Ip.Begin{}, acc) == Ip.read(ys, Ip.Grp{_ <> ys, 3n}, acc) : Ip.Read}
       {==}
 
-# the room a group leaves
 def prd.room(g: String) -> Nat:
   match g:
     case SNil{}:
@@ -269,7 +245,6 @@ def prd.room(g: String) -> Nat:
     case SCon{c, t}:
       Nat.sub(3n, String.length(t))
 
-# a group read from where a group may start, up to the char after it
 def prd.group_open(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(g) == True{} : Bool}) -> {Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(g), X), Ip.Open{}, acc) == Ip.read(X, Ip.Grp{List.append(&2, Ip.Sym, Ip.Sym.list(g), X), prd.room(g)}, acc) : Ip.Read}:
   match g:
     case SNil{}:
@@ -282,7 +257,6 @@ def prd.group_open(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(g
       +ys = List.append(&2, Ip.Sym, Ip.Sym.list(t), X)
       Equal.trans(Ip.Read, Ip.read(Ip.Sym.of(c) <> ys, Ip.Open{}, acc), Ip.read(ys, Ip.Grp{Ip.Sym.of(c) <> ys, 3n}, acc), Ip.read(X, Ip.Grp{Ip.Sym.of(c) <> ys, Nat.sub(3n, String.length(t))}, acc), prd.open_hex(c, prd.hex_sym(c, hc), ys, acc), prd.read_hexes(t, X, Ip.Sym.of(c) <> ys, 3n, acc, ht, hl))
 
-# a group read from the start of the text, up to the char after it
 def prd.group_begin(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(g) == True{} : Bool}) -> {Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(g), X), Ip.Begin{}, acc) == Ip.read(X, Ip.Grp{List.append(&2, Ip.Sym, Ip.Sym.list(g), X), prd.room(g)}, acc) : Ip.Read}:
   match g:
     case SNil{}:
@@ -295,14 +269,10 @@ def prd.group_begin(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(
       +ys = List.append(&2, Ip.Sym, Ip.Sym.list(t), X)
       Equal.trans(Ip.Read, Ip.read(Ip.Sym.of(c) <> ys, Ip.Begin{}, acc), Ip.read(ys, Ip.Grp{Ip.Sym.of(c) <> ys, 3n}, acc), Ip.read(X, Ip.Grp{Ip.Sym.of(c) <> ys, Nat.sub(3n, String.length(t))}, acc), prd.begin_hex(c, prd.hex_sym(c, hc), ys, acc), prd.read_hexes(t, X, Ip.Sym.of(c) <> ys, 3n, acc, ht, hl))
 
-# the group that started at start is g
 def prd.group_is(+g: String, +X: List<&2, Ip.Sym>, +h: {S.all_hex(g) == True{} : Bool}, +hr: {Ip.run(X) == Ip.Cut{SNil{}, X} : Ip.Cut}) -> {Ip.group(List.append(&2, Ip.Sym, Ip.Sym.list(g), X)) == g : String}:
   %Equal.sym(Ip.Cut, Ip.run(List.append(&2, Ip.Sym, Ip.Sym.list(g), X)), Ip.Cut{String.append(g, prd.cut_s(Ip.run(X))), prd.cut_rest(Ip.run(X))}, prd.run_hex(g, X, h)) : {Ip.group.of(_) == g : String}
   %Equal.sym(Ip.Cut, Ip.run(X), Ip.Cut{SNil{}, X}, hr) : {String.append(g, prd.cut_s(_)) == g : String}
   prd.app_nil(g)
-
-# The end of a group
-# ------------------
 
 def prd.grp_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -start: List<&2, Ip.Sym>, -r: Nat, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(y <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, y <> ys) : Ip.Read}:
   match y:
@@ -402,7 +372,6 @@ def prd.grp_sep(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Hx{c}, d) : {Ip.read(Ip.Col{} <> (_ <> ys), Ip.Grp{start, r}, acc) == Ip.read(_ <> ys, Ip.Open{}, Ip.Acc.push(acc, Ip.group(start))) : Ip.Read}
       {==}
 
-# no hex digit, `:` or `.` is no decimal digit
 def prd.stop6_dec(k: S.CKind, +h: {S.k_stop6(k) == True{} : Bool}) -> {S.k_dec(k) == False{} : Bool}:
   match k:
     case S.KDec{}:
@@ -429,7 +398,6 @@ def prd.not_true(b: Bool, +h: {Bool.not(b) == True{} : Bool}) -> {b == False{} :
     case False{}:
       {==}
 
-# what does not go on with an IPv4 starts with no decimal digit
 def prd.drun_end4(t: String, +h: {S.stops4(t) == True{} : Bool}) -> {Ip.drun(Ip.Sym.list(t)) == Ip.Cut{SNil{}, Ip.Sym.list(t)} : Ip.Cut}:
   match t:
     case SNil{}:

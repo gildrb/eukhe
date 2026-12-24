@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW headless_exit_budget_unanswered_fails
-#
-# PROOF: without the final answer from the reserve each of the three is a
-# failure of its own: the wait at the deadline after the command
-# (hxu.deadline), a run the budget refused below the wait
-# (hx.facts_fail), a terminal entry the budget refused below the run
-# (hx.facts_fail, hx.run_fails); each code is 1.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../laws/headless_exit.bend as HeadlessExit

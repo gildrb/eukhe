@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW move_keeps_other_files_in_place
-#
-# PROOF: a free destination takes the rename arm; the rename keeps a file with another name in its place (dcl.renamed_at, dcl.put_other).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm

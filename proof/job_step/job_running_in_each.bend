@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_running_in_each
-# Induction on the first table: "and" regroups; one slot is its own
-# check.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

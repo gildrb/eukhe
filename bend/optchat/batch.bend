@@ -1,5 +1,3 @@
-# optchat: the fast batch fitx (not run: bend/optchat/stepx.bend): line sizes, the merge pass, the laid-out view
-
 import Base
 import ./bits.bend as OBits
 import ./node.bend as ONode
@@ -9,7 +7,6 @@ import ./sizemap.bend as OSizemap
 import ./ancestors.bend as OAncestors
 import ./order.bend as OOrder
 
-# The lines: their sizes (a map) and the view's size, in one pass.
 def fitx.lines(v: List<&2, ONode.Node>, +ph: Nat, +info: OInfo.Info, s: OSizemap.Sizes, z: Nat) -> OSizemap.Sizes & Nat:
   match v:
     case Nil{}:
@@ -18,9 +15,6 @@ def fitx.lines(v: List<&2, ONode.Node>, +ph: Nat, +info: OInfo.Info, s: OSizemap
       +sz = OFit.line_size(ph, info, x)
       fitx.lines(rest, ph, info, OSizemap.fitx.put(s, x, sz), Nat.add(z, sz))
 
-# The pass: in that order, merge each pair whose two halves are lines now,
-# while the view is over budget. lines: the line sizes (merged parents
-# included), size: the view's bytes, acc: the merged parents, newest first.
 type Pass is Data:
   Pass{lines: OSizemap.Sizes, size: Nat, acc: List<&2, ONode.Node>}
 
@@ -54,8 +48,6 @@ def fitx.pass(ps: List<&2, OAncestors.Cand>, over: Bool, +budget: Nat, s: Pass) 
       +s2 = fitstepx(h, s)
       fitx.pass(rest, Nat.is_gt(fitx.size(s2), budget), budget, s2)
 
-# The view after the merges: a line stays unless merged; a merged parent
-# takes the place of its first line.
 def fitx.low(x: ONode.Node) -> Bool:
   match x:
     case ONode.Node{l, i}:
@@ -94,8 +86,6 @@ def fitx.done(+fuel: Nat, v: List<&2, ONode.Node>, s: Pass) -> List<&2, ONode.No
     case Pass{lines, size, acc}:
       (List.reverse(&2, ONode.Node, acc), fitx.lay(v, fuel, lines))
 
-# the fuel of a walk up the tree: a node of a tiling of T messages has a
-# level below the bits of T
 def fitx.run(+t: List<&2, Bool>, +budget: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>, lines: OSizemap.Sizes, +size: Nat) -> List<&2, ONode.Node> & List<&2, ONode.Node>:
   +fuel = List.length(&2, Bool, t)
   +ps = OOrder.fitx.sort(t, Pair.fst(List<&2, OAncestors.Cand>, OSizemap.Sizes, OAncestors.fitx.all(v, fuel, info, (Nil{}, OSizemap.SzEnd{}))))
@@ -113,10 +103,8 @@ def fitx.go(+t: List<&2, Bool>, +budget: Nat, +info: OInfo.Info, +v: List<&2, ON
   +z = size
   fitx.if(Nat.is_gt(z, budget), t, budget, info, v, lines, z)
 
-# = fit(Last{}, t, budget, ph, info, v) on a view that tiles 0..T
 def fitx(+t: List<&2, Bool>, +budget: Nat, +ph: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>) -> List<&2, ONode.Node> & List<&2, ONode.Node>:
   fitx.go(t, budget, info, v, fitx.lines(v, ph, info, OSizemap.SzEnd{}, 0n))
 
-# the view after fitx
 def fitx.view(+t: List<&2, Bool>, +budget: Nat, +ph: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>) -> List<&2, ONode.Node>:
   Pair.snd(List<&2, ONode.Node>, List<&2, ONode.Node>, fitx(t, budget, ph, info, v))

@@ -11,10 +11,6 @@ use super::deps::HostDeps;
 use crate::tiny::judge::judge_classifier;
 use crate::tiny::{role_settings, Role, TinyHome};
 
-/// The extension of one session, with its own sandbox: every script runs in
-/// a fresh `QuickJS` VM on its own thread, without a memory limit beyond the
-/// process's. The `judge` role reads the session's current settings at
-/// each call.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let settings = Arc::clone(&deps.settings);

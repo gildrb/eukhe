@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proof of LAW push_agrees_always: nat
-
 import Base
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/node.bend as ONode
@@ -21,7 +19,6 @@ def pa.double_add(a: Nat, +b: Nat) -> {Nat.double(Nat.add(a, b)) == Nat.add(Nat.
     case 1n+p:
       LLogicNat.pa.succ(1n+Nat.double(Nat.add(p, b)), 1n+Nat.add(Nat.double(p), Nat.double(b)), LLogicNat.pa.succ(Nat.double(Nat.add(p, b)), Nat.add(Nat.double(p), Nat.double(b)), pa.double_add(p, b)))
 
-# b + 1 + k is above b
 def pa.gt_add(b: Nat, -k: Nat) -> {Nat.is_gt(Nat.add(b, 1n+k), b) == True{} : Bool}:
   match b:
     case 0n:
@@ -95,7 +92,6 @@ def pa.swap_mid(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.
       Equal.cong(Nat, Nat, z => Nat.add(a, z), Nat.add(b, c), Nat.add(c, b), LNat.add_comm(b, c)),
       Equal.sym(Nat, Nat.add(Nat.add(a, c), b), Nat.add(a, Nat.add(c, b)), pa.add_assoc(a, c, b))))
 
-# 2·2^l·(R + 3/2) + 2·2^l·(i + 2) = (3 + 2R + 2·2^l·(R + 1)) + 1 + 2k
 def pa.ineq(+l: Nat, +R: Nat, +vi: Nat, +k: Nat, e: {LLLogic.pa.sh(l, 3n+vi) == Nat.add(k, 2n+R) : Nat})
   -> {Nat.add(Nat.double(LLLogic.pa.sh(l, 3n+Nat.double(R))), Nat.double(LLLogic.pa.sh(l, 2n+vi))) == Nat.add(Nat.add(3n+Nat.double(R), Nat.double(LLLogic.pa.sh(l, 2n+Nat.double(R)))), 1n+Nat.double(k)) : Nat}:
   +A = LLLogic.pa.sh(l, 1n)

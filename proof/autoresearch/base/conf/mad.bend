@@ -1,8 +1,3 @@
-# eukhe: the code's 4 MAD (bend/autoresearch/stats.bend conf.go) is the
-# spec's (spec/autoresearch/stats.bend mad4), for the proof of LAW
-# confidence_exact: metrics shifted by the smallest are the spec's
-# integers moved by a constant, which neither sorting nor deviations see
-
 import Base
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/stats.bend as ArT
@@ -15,10 +10,6 @@ import ./order.bend as CO
 import ./sort.bend as CS
 import ./median.bend as CM
 
-# Shifted metrics
-# ---------------
-
-# a metric's shifted integer is the smallest's plus its distance to it
 def ac.o_shift(+K: Nat, +sc: Nat, +lo: ArD.Dec, +v: ArD.Dec, +glo: {CO.ac.good(K, sc, lo) == True{} : Bool}, +gv: {CO.ac.good(K, sc, v) == True{} : Bool}, +le: {Nat.is_le(CO.ac.o(K, sc, lo), CO.ac.o(K, sc, v)) == True{} : Bool}) -> {CO.ac.o(K, sc, v) == Nat.add(CO.ac.o(K, sc, lo), ArT.big.val(ArT.diff(v, lo, sc))) : Nat}:
   +c = CO.ac.o(K, sc, lo)
   +ov = CO.ac.o(K, sc, v)
@@ -77,9 +68,6 @@ def ac.zs_len(vs: List<&2, ArD.Dec>, +sc: Nat) -> {CS.ac.zlen(SS.zs_of(vs, sc)) 
       %ac.zs_len(t, sc) : {1n+CS.ac.zlen(SS.zs_of(t, sc)) == 1n+_ : Nat}
       {==}
 
-# The MAD
-# -------
-
 def ac.nlen_NU(+K: Nat, +c: Nat, +NU: List<&2, Nat>, +zs: List<&2, SS.Z>, +n: Nat, +E1: {CS.ac.offs(K, zs) == CS.ac.addc(c, NU) : List<&2, Nat>}, +lz: {CS.ac.zlen(zs) == n : Nat}) -> {CS.ac.nlen(NU) == n : Nat}:
   %CS.ac.addc_len(c, NU) : {_ == n : Nat}
   %E1 : {CS.ac.nlen(_) == n : Nat}
@@ -90,7 +78,6 @@ def ac.lt_by(+i: Nat, +a: Nat, +b: Nat, +e: {a == b : Nat}, +h: {Nat.is_lt(i, b)
   %Equal.sym(Nat, a, b, e) : {Nat.is_lt(i, _) == True{} : Bool}
   h
 
-# the code's 4 MAD, as a value, is the spec's
 def ac.mad(+K: Nat, +sc: Nat, +base: ArD.Dec, +V: List<&2, ArD.Dec>, +gb: {CO.ac.good(K, sc, base) == True{} : Bool}, +gs: {CO.ac.allgood(K, sc, V) == True{} : Bool}, +hn: {Nat.is_lt(0n, SS.len(V)) == True{} : Bool}) -> {ArT.big.val(ArT.med2(ArT.sort(ArT.devs(ArT.sort(ArT.shifted(V, ArT.low(base, V), sc)), ArT.med2(ArT.sort(ArT.shifted(V, ArT.low(base, V), sc)), SS.len(V)))), SS.len(V))) == SS.mad4(V, sc) : Nat}:
   +n = SS.len(V)
   +lo = ArT.low(base, V)

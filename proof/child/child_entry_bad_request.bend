@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_request
-#
-# PROOF: the request tag does not read, so the entry's first stage
-# answers the bad request error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

@@ -30,7 +30,6 @@ fn polling() -> NativeWatchOptions {
   }
 }
 
-/// A fresh directory, canonical so reported paths compare as written.
 struct Root {
   _dir: TempDir,
   path: PathBuf,
@@ -52,7 +51,6 @@ impl Root {
       .to_owned()
   }
 
-  /// `env.writeFile`: parents are created.
   fn write(&self, path: &str, content: &str) {
     let path = self.path.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("create parents");
@@ -118,8 +116,6 @@ fn snapshot(changes: &Changes) -> Vec<WatchChange> {
     .clone()
 }
 
-/// Whether a change reports `path`: an overflow, or a reported path at or
-/// above it.
 fn covers(change: &WatchChange, path: &str) -> bool {
   match change {
     WatchChange::Overflow => true,
@@ -130,7 +126,6 @@ fn covers(change: &WatchChange, path: &str) -> bool {
   }
 }
 
-/// Wait up to three seconds for a change, after `change`, that reports `path`.
 async fn expect_change(changes: &Changes, path: &str, change: impl FnOnce()) {
   let from = snapshot(changes).len();
   change();
@@ -157,7 +152,6 @@ async fn reports_a_missing_files_creation_changes_replacement_and_removal(
   let path = root.absolute("AGENTS.md");
   expect_change(&changes, &path, || root.write("AGENTS.md", "one")).await;
   expect_change(&changes, &path, || root.write("AGENTS.md", "two!")).await;
-  // Editors replace a file by renaming a new one over it.
   expect_change(&changes, &path, || {
     root.write("AGENTS.md.tmp", "three");
     root.rename("AGENTS.md.tmp", "AGENTS.md");
@@ -180,7 +174,6 @@ async fn follows_directories_created_together_with_their_contents(options: Nativ
   let root = Root::new();
   root.create_dir("skills");
   let (watcher, changes) = root.watch(vec![recursive("skills")], &options).await;
-  // Written before any watcher on the new directories can exist.
   let skill = root.absolute("skills/a/b/SKILL.md");
   expect_change(&changes, &skill, || {
     root.write("skills/a/b/SKILL.md", "one");
@@ -338,7 +331,6 @@ async fn keeps_watching_after_a_callback_panics(options: NativeWatchOptions) {
     );
     tokio::time::sleep(Duration::from_millis(20)).await;
   }
-  // The panicking call reported the creation; later changes still arrive.
   expect_change(&changes, &root.absolute("file.txt"), || {
     root.write("file.txt", "two!");
   })
@@ -381,7 +373,6 @@ in_both_modes!(
   keeps_watching_after_a_callback_panics,
 );
 
-/// Port of `NativeExecutionEnv watch limits`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refuses_a_tree_over_the_directory_budget_and_stops_with_an_error_when_one_grows_past_it() {
   let root = Root::new();
@@ -429,8 +420,6 @@ async fn refuses_a_tree_over_the_directory_budget_and_stops_with_an_error_when_o
   watcher.close(&BACKGROUND_CONTEXT).await;
 }
 
-/// An unreadable target directory fails `open` with node.ts `toFileError` of
-/// Node's `scandir` error.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refuses_an_unreadable_target_directory() {
   use std::os::unix::fs::PermissionsExt;
@@ -439,7 +428,6 @@ async fn refuses_an_unreadable_target_directory() {
   root.create_dir("locked");
   let locked = root.path.join("locked");
   fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
-  // Privileged users read anything; nothing to check then.
   let readable = fs::read_dir(&locked).is_ok();
   let (result, _) = root.open(vec![target("locked")], &native()).await;
   fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
@@ -461,7 +449,6 @@ async fn refuses_an_unreadable_target_directory() {
   );
 }
 
-/// Changes are reported in JS's default sort order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reports_paths_sorted_by_utf16_code_units() {
   let root = Root::new();
@@ -469,7 +456,6 @@ async fn reports_paths_sorted_by_utf16_code_units() {
   root.write("staging/\u{1F600}", "b");
   let (watcher, changes) = root.watch(vec![target("dir")], &polling()).await;
   let dir = root.absolute("dir");
-  // One rename: the next snapshot has the directory and both entries.
   expect_change(&changes, &dir, || root.rename("staging", "dir")).await;
   let Some(WatchChange::Paths(paths)) = snapshot(&changes).pop() else {
     panic!("paths reported: {:?}", snapshot(&changes));

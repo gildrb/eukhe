@@ -13,7 +13,6 @@ use crate::auth::{
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 use crate::utils::diagnostics::Thrown;
 
-/// The API key variables read in order when no stored credential exists.
 const API_KEY_ENV_VARS: [&str; 2] = ["OMP_API_KEY", "STENCIL_API_KEY"];
 
 struct StencilApiKeyAuth;
@@ -24,8 +23,6 @@ fn bearer_headers(key: &str) -> ProviderHeaders {
     .collect()
 }
 
-/// The auth result with its key also sent as `Authorization: Bearer`, the
-/// header the Stencil Cloud gateway accepts on every wire API.
 fn with_bearer(mut result: AuthResult) -> AuthResult {
   if let Some(headers) = result.auth.api_key.as_deref().map(bearer_headers) {
     result.auth.headers = Some(headers);

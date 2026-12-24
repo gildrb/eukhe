@@ -43,11 +43,9 @@ fn serve(listener: &UnixListener) {
     match command_type.as_str() {
       "attach" => {
         write_json(&mut writer, &attach_data(id));
-        // The reply streams on its own handle while this loop keeps answering.
         let stream_writer = writer.try_clone().expect("clone stream socket");
         std::thread::spawn(move || stream_reply(stream_writer));
       }
-      // create, get_commands, get_session_stats, detach: one success covers all.
       _ => {
         write_json(
           &mut writer,
@@ -128,7 +126,6 @@ fn attach_data(id: &str) -> Value {
 }
 
 fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
-  // Scrub the ambient TMUX variable: its startup notice must not reach the frames.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -153,7 +150,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
 #[test]
 fn the_quiet_tick_materializes_autocomplete_while_a_reply_streams() {
   let frames = run_plan(vec![
-    // The `/` must land mid-stream: the barrier waits for a rendered delta first.
     HeadlessStep::WaitRender {
       needle: "reply delta".to_string(),
       timeout_ms: BARRIER_TIMEOUT_MS,
@@ -173,20 +169,14 @@ fn the_quiet_tick_materializes_autocomplete_while_a_reply_streams() {
 
 #[test]
 fn a_typed_command_burst_submits_as_typed() {
-  let mut steps = vec![
-    // The burst lands mid-stream, like a fast typist over a busy turn.
-    HeadlessStep::WaitRender {
-      needle: "reply delta".to_string(),
-      timeout_ms: BARRIER_TIMEOUT_MS,
-    },
-  ];
-  // The keys land 15ms apart: each gap stays far inside the 50ms window, their sum
-  // crosses it, so a window anchored at the first key closes mid-burst.
+  let mut steps = vec![HeadlessStep::WaitRender {
+    needle: "reply delta".to_string(),
+    timeout_ms: BARRIER_TIMEOUT_MS,
+  }];
   for key in ["/", "n", "a", "m", "e"] {
     steps.push(HeadlessStep::Type(key.to_string()));
     steps.push(HeadlessStep::WaitMs(15));
   }
-  // The Enter rides with the burst's tail, the typed-ahead submit path.
   steps.push(HeadlessStep::Type("\r".to_string()));
   steps.push(HeadlessStep::WaitRender {
     needle: "Session name: busy stream session".to_string(),

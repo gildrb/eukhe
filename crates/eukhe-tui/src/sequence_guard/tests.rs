@@ -28,14 +28,14 @@ fn sgr(button: u8, x: u16, y: u16, press: bool) -> String {
 
 fn report_corpus() -> Vec<String> {
   vec![
-    sgr(0, 13, 2, true),   // left press
-    sgr(32, 14, 2, true),  // left drag
-    sgr(0, 14, 2, false),  // left release
-    sgr(64, 20, 5, true),  // wheel up
-    sgr(65, 20, 5, true),  // wheel down
-    sgr(0, 100, 30, true), // three-digit coordinates
-    sgr(35, 7, 9, true),   // hover motion
-    sgr(1, 3, 4, true),    // middle press
+    sgr(0, 13, 2, true),
+    sgr(32, 14, 2, true),
+    sgr(0, 14, 2, false),
+    sgr(64, 20, 5, true),
+    sgr(65, 20, 5, true),
+    sgr(0, 100, 30, true),
+    sgr(35, 7, 9, true),
+    sgr(1, 3, 4, true),
   ]
 }
 
@@ -80,8 +80,6 @@ fn assert_every_split_is_consumed_or_passed(stream: &[u8]) {
     );
   }
 }
-
-// -- the read-boundary defect and its repair ------------------------
 
 fn read_projection(stream: &[u8], split_after: &[usize]) -> Vec<Event> {
   let mut ends: Vec<usize> = split_after
@@ -138,8 +136,6 @@ fn model_parse(buf: &[u8], more: bool) -> ModelParse {
         Err(_) => ModelParse::Invalid,
       };
     }
-    // The control rows of `parse_event`, then
-    // `char_code_to_event` (uppercase bytes carry SHIFT).
     return match buf[0] {
       b'\r' => ModelParse::Event(Event::Key(KeyCode::Enter.into())),
       b'\t' => ModelParse::Event(Event::Key(KeyCode::Tab.into())),
@@ -168,7 +164,6 @@ fn model_parse(buf: &[u8], more: bool) -> ModelParse {
     };
   }
   if buf.len() == 1 {
-    // The defect: a lone `ESC` at a partial-read tail commits.
     return if more {
       ModelParse::More
     } else {
@@ -184,7 +179,6 @@ fn model_parse(buf: &[u8], more: bool) -> ModelParse {
       let payload = &buf[2..];
       let last = *payload.last().expect("non-empty");
       if payload[0] == b'M' {
-        // X10: `ESC [ M Cb Cx Cy`.
         if buf.len() < 6 {
           return ModelParse::More;
         }
@@ -237,8 +231,6 @@ fn model_parse(buf: &[u8], more: bool) -> ModelParse {
         b'B' => ModelParse::Event(Event::Key(KeyCode::Down.into())),
         b'C' => ModelParse::Event(Event::Key(KeyCode::Right.into())),
         b'D' => ModelParse::Event(Event::Key(KeyCode::Left.into())),
-        // rxvt mouse (`parse_csi_rxvt_mouse`): `cb ; cx ; cy`
-        // behind a digit-led CSI, `M` at the end.
         b'M' if payload[0].is_ascii_digit() => {
           let text = std::str::from_utf8(&payload[..payload.len() - 1]).expect("corpus is ascii");
           let mut fields = text.split(';');
@@ -314,8 +306,6 @@ fn model_parse(buf: &[u8], more: bool) -> ModelParse {
           match codepoint {
             27 => ModelParse::Event(Event::Key(KeyEvent::new(KeyCode::Esc, modifiers))),
             13 => ModelParse::Event(Event::Key(KeyEvent::new(KeyCode::Enter, modifiers))),
-            // The patched crossterm's `BARE_CSI_U` provenance: a
-            // digits-only body is the bare printable form.
             c => ModelParse::Event(Event::Key(KeyEvent::new_with_kind_and_state(
               KeyCode::Char(char::from_u32(c).expect("corpus")),
               modifiers,
@@ -434,7 +424,6 @@ fn a_report_final_m_arriving_shifted_is_still_consumed() {
     char_press('2'),
     Event::Key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::SHIFT)),
   ];
-  // The reassembled left press decodes to the press crossterm parses.
   assert_eq!(
     run_guard(events),
     read_projection(sgr(0, 13, 2, true).as_bytes(), &[])
@@ -458,7 +447,6 @@ fn a_drag_burst_with_one_bad_boundary_never_leaks() {
     sgr(0, 16, 3, false),
   ]
   .concat();
-  // The boundary lands after the drag report's `ESC`.
   let second_start = stream.find("\x1b[<32;14;2").expect("drag report in stream");
   let events = read_projection(stream.as_bytes(), &[second_start + 1]);
   let outputs = run_guard(events);
@@ -487,7 +475,6 @@ fn a_split_wheel_report_decodes_to_the_scroll_event() {
   for report in [
     sgr(64, 20, 5, true),
     sgr(65, 1, 1, true),
-    // Wheel up with shift and control; wheel down with alt, released.
     sgr(0b0101_0100, 120, 40, true),
     sgr(0b0100_1001, 7, 9, false),
   ] {
@@ -517,8 +504,6 @@ fn a_split_wheel_report_keeps_the_stream_order() {
   assert_eq!(run_guard(events), read_projection(stream.as_bytes(), &[]));
 }
 
-// -- held Esc behavior ----------------------------------------------
-
 #[test]
 fn a_held_esc_flushes_as_the_key_press_at_the_deadline() {
   let mut guard = SequenceGuard::default();
@@ -535,7 +520,6 @@ fn a_held_esc_flushes_as_the_key_press_at_the_deadline() {
 
 #[test]
 fn esc_then_a_character_within_the_window_is_the_alt_combo() {
-  // crossterm's single-read parse of `\x1ba`: alt+a.
   let mut guard = SequenceGuard::default();
   let now = Instant::now();
   assert_eq!(guard.feed(esc_press(), now).len(), 0);
@@ -629,8 +613,6 @@ fn poll_deadline_is_the_remaining_hold() {
   assert_eq!(guard.poll_deadline(now + HOLD), Some(Duration::ZERO));
 }
 
-// -- reassembled key sequences --------------------------------------
-
 #[test]
 fn a_split_arrow_key_arrives_as_the_key() {
   let outputs = run_guard(read_projection(b"\x1b[A", &[1]));
@@ -674,7 +656,6 @@ fn a_split_csi_u_printable_arrives_as_the_character() {
 
 #[test]
 fn every_split_of_an_x10_mouse_report_is_consumed_or_passed() {
-  // `ESC [ M Cb Cx Cy` with Cb=0x20 (left press), Cx=0x21, Cy=0x22.
   assert_every_split_is_consumed_or_passed(&[0x1b_u8, b'[', b'M', 0x20, 0x21, 0x22]);
 }
 
@@ -695,8 +676,6 @@ fn a_split_bracketed_paste_end_marker_is_consumed() {
   let outputs = run_guard(read_projection(b"\x1b[201~", &[1]));
   assert_eq!(leaks(&outputs).len(), 0);
 }
-
-// -- the review fixes: expiry, rxvt, keypad CSI-u, UTF-8 ALT ------
 
 #[test]
 fn an_expired_hold_flushes_the_esc_before_the_next_key() {
@@ -730,7 +709,6 @@ fn an_expired_half_assembled_sequence_drops_and_the_key_types() {
 fn every_split_of_an_rxvt_report_is_consumed_or_passed() {
   assert_every_split_is_consumed_or_passed(b"\x1b[32;30;40;M");
   assert_every_split_is_consumed_or_passed(b"\x1b[64;30;40;M");
-  // Malformed fields are consumed the same way.
   let outputs = run_guard(read_projection(b"\x1b[0;0;0M", &[1]));
   assert_eq!(outputs, Vec::new());
 }
@@ -757,8 +735,6 @@ fn a_split_keypad_csi_u_arrives_as_the_key() {
       KeyEventState::KEYPAD,
     ))]
   );
-  // The rest of the functional range stays consumed (TS drops it
-  // too, and no surface dispatches it).
   let outputs = run_guard(read_projection(b"\x1b[57427u", &[1]));
   assert_eq!(outputs, Vec::new());
 }
@@ -777,7 +753,6 @@ fn a_split_legacy_function_key_form_stays_ts_exact() {
 
 #[test]
 fn a_split_alt_modified_character_keeps_the_alt() {
-  // Alt+é: `\x1b` then the two UTF-8 bytes of é.
   let outputs = run_guard(read_projection("\x1b\u{e9}".as_bytes(), &[1]));
   assert_eq!(
     leaks(&outputs),
@@ -786,8 +761,6 @@ fn a_split_alt_modified_character_keeps_the_alt() {
       KeyModifiers::ALT
     ))]
   );
-  // Alt+É arrives SHIFT-modified (crossterm adds SHIFT to
-  // uppercase characters).
   let outputs = run_guard(read_projection("\x1b\u{c9}".as_bytes(), &[1]));
   assert_eq!(
     leaks(&outputs),
@@ -882,8 +855,6 @@ fn a_split_shift_enter_inserts_a_newline_in_the_editor() {
   editor.handle_input("a");
   editor.handle_input(&id);
   assert_eq!(editor.get_lines(), vec!["a", ""]);
-  // The newline press carries only its Changed event -- a submit
-  // never rides along.
   assert!(
     editor
       .take_events()

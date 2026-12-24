@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW revive_ffi_answers
-# The request's Bools and numbers read back (the wire's round trips,
-# Wire.wire_bool_round_trip and LWire.pw6.nat); the entry's veto put on the
-# wire is the spec's reply (LRv.rvb.reply: its freshness is the spec's).
-
 import Base
 import ../../bend/ffi_revive.bend as FR
 import ../../bend/revive.bend as Rv
@@ -15,11 +10,9 @@ import ../base/wire.bend as LWire
 import ./base.bend as LRv
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
-# a Bool reads back (turned around for rewriting)
 def rfa.bool(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
 
-# a spelled lease reads back
 def rfa.lease(l: Maybe<&2, Nat>, +r: String, h: {Revive.rv_lease_fits(l) == True{} : Bool}) -> {Wr.Got{l, r} == FR.get_lease(Wr.get_nat(Revive.rv_spell_lease(l, r))) : Wr.Dec<Maybe<&2, Nat>>}:
   match l:
     case None{}:
@@ -30,7 +23,6 @@ def rfa.lease(l: Maybe<&2, Nat>, +r: String, h: {Revive.rv_lease_fits(l) == True
       %LWire.pw6.nat(p, r, h) : {Wr.Got{Some{p}, r} == FR.get_lease.pid(_) : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# a spelled busy record reads back
 def rfa.busy(b: Rv.Busy, +r: String, h: {Revive.rv_busy_fits(b) == True{} : Bool}) -> {Wr.Got{b, r} == FR.get_busy(Wr.get_nat(Revive.rv_spell_busy(b, r))) : Wr.Dec<Rv.Busy>}:
   match b:
     case Rv.NoBusy{}:

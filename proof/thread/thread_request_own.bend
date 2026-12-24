@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW thread_request_own
-#
-# PROOF: the session wrote every message of its chat (tro.log: a message
-# is kept only when its session is s); a slice of the chat (a drop, then a
-# take) keeps only messages of the chat (tro.drop, tro.take), so every
-# view line's covered messages are the session's (tro.lines), and so is
-# every turn of the transcript (tro.turns); a request appends the two
-# (tro.app).
-
 import Base
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
@@ -21,7 +12,6 @@ def tro.keep(b: Bool, +s: Nat, +who: Nat, +body: Nat, rest: List<&2, Th.Msg>, eb
     case False{}:
       hr
 
-# session s wrote every message of its chat
 def tro.log(+s: Nat, evs: List<&2, Th.Msg>) -> {S.own(s, Th.log(s, evs)) == True{} : Bool}:
   match evs:
     case Nil{}:
@@ -50,7 +40,6 @@ def tro.take(+s: Nat, xs: List<&2, Th.Msg>, n: Nat, h: {S.own(s, xs) == True{} :
       +hh = h
       LA.thb.and_i(S.mine(s, x), S.own(s, List.take(&2, Th.Msg, t, p)), LA.thb.and_l(S.mine(s, x), S.own(s, t), hh), tro.take(s, t, p, LA.thb.and_r(S.mine(s, x), S.own(s, t), hh)))
 
-# every view line over the chat covers only the session's messages
 def tro.lines(+s: Nat, +lg: List<&2, Th.Msg>, view: List<&2, Th.Span>, +h: {S.own(s, lg) == True{} : Bool}) -> {S.items_own(s, Th.lines(lg, view)) == True{} : Bool}:
   match view:
     case Nil{}:
@@ -61,7 +50,6 @@ def tro.lines(+s: Nat, +lg: List<&2, Th.Msg>, view: List<&2, Th.Span>, +h: {S.ow
           +ow = tro.take(s, List.drop(&2, Th.Msg, lg, st), c, tro.drop(s, lg, st, h))
           LA.thb.and_i(S.own(s, List.take(&2, Th.Msg, List.drop(&2, Th.Msg, lg, st), c)), S.items_own(s, Th.lines(lg, t)), ow, tro.lines(s, lg, t, h))
 
-# every turn of the session's messages is the session's
 def tro.turns(+s: Nat, ms: List<&2, Th.Msg>, h: {S.own(s, ms) == True{} : Bool}) -> {S.items_own(s, Th.turns(ms)) == True{} : Bool}:
   match ms:
     case Nil{}:

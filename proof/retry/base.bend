@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area retry share
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/retry.bend as R
@@ -25,12 +23,6 @@ def rp.add_none(+s: Nat, +x: Nat, e: {x == 0n : Nat}) -> {Nat.add(s, x) == s : N
   %Equal.sym(Nat, x, 0n, e) : {Nat.add(s, _) == s : Nat}
   rp.add_zero(s)
 
-# (R2) The jitter: the remainder of a draw
-# ----------------------------------------
-# Nat.mod(a, 1+p) is the remainder Nat.divmod.go(a, p, 0, 0) counts: r
-# counts the units since the last wrap, m the units left before the next.
-
-# the remainder does not read the quotient
 def rx.dm_snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, e, r)) : Nat}:
   match n:
     case 0n:
@@ -42,8 +34,6 @@ def rx.dm_snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat,
         case 1n+mp:
           rx.dm_snd(np, mp, d, e, 1n+r)
 
-# 1 + m more units (m: the units left before the wrap) wrap the remainder
-# to 0, with m + r left before the next wrap
 def rx.dm_wrap(m: Nat, x: Nat, +d: Nat, +r: Nat) -> {Nat.divmod.go(Nat.add(1n+m, x), m, d, r) == Nat.divmod.go(x, Nat.add(m, r), 1n+d, 0n) : Nat & Nat}:
   match m:
     case 0n:
@@ -52,7 +42,6 @@ def rx.dm_wrap(m: Nat, x: Nat, +d: Nat, +r: Nat) -> {Nat.divmod.go(Nat.add(1n+m,
       %LNat.add_succ(mp, r) : {Nat.divmod.go(Nat.add(1n+mp, x), mp, d, 1n+r) == Nat.divmod.go(x, _, 1n+d, 0n) : Nat & Nat}
       rx.dm_wrap(mp, x, d, 1n+r)
 
-# j units, no more than the m left before the wrap, add j to the remainder
 def rx.dm_small(j: Nat, m: Nat, +d: Nat, +r: Nat, h: {Nat.is_le(j, m) == True{} : Bool}) -> {Pair.snd(Nat, Nat, Nat.divmod.go(j, m, d, r)) == Nat.add(j, r) : Nat}:
   match j m:
     case 0n m:
@@ -63,7 +52,6 @@ def rx.dm_small(j: Nat, m: Nat, +d: Nat, +r: Nat, h: {Nat.is_le(j, m) == True{} 
       %LNat.add_succ(jp, r) : {Pair.snd(Nat, Nat, Nat.divmod.go(jp, mp, d, 1n+r)) == _ : Nat}
       rx.dm_small(jp, mp, d, 1n+r, h)
 
-# the remainder never passes p, the units of a whole turn less one
 def rx.dm_below(n: Nat, m: Nat, +d: Nat, +r: Nat, +p: Nat, e: {Nat.add(m, r) == p : Nat}) -> {Nat.is_le(Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)), p) == True{} : Bool}:
   match n:
     case 0n:
@@ -76,17 +64,14 @@ def rx.dm_below(n: Nat, m: Nat, +d: Nat, +r: Nat, +p: Nat, e: {Nat.add(m, r) == 
         case 1n++mp:
           rx.dm_below(np, mp, d, 1n+r, p, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), p, LNat.add_succ(mp, r), e))
 
-# a draw j below 1 + p is its own remainder
 def rx.mod_small(+j: Nat, +p: Nat, h: {Nat.is_le(j, p) == True{} : Bool}) -> {Nat.mod(j, 1n+p) == j : Nat}:
   Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(j, p, 0n, 0n)), Nat.add(j, 0n), j, rx.dm_small(j, p, 0n, 0n, h), LNat.add_zero(j))
 
-# a draw 1 + p later has the same remainder
 def rx.mod_period(+p: Nat, +x: Nat) -> {Nat.mod(Nat.add(1n+p, x), 1n+p) == Nat.mod(x, 1n+p) : Nat}:
   +w = Equal.cong(Nat & Nat, Nat, q => Pair.snd(Nat, Nat, q), Nat.divmod.go(Nat.add(1n+p, x), p, 0n, 0n), Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n), rx.dm_wrap(p, x, 0n, 0n))
   +z = Equal.cong(Nat, Nat, k => Pair.snd(Nat, Nat, Nat.divmod.go(x, k, 1n, 0n)), Nat.add(p, 0n), p, LNat.add_zero(p))
   Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(1n+p, x), p, 0n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, p, 0n, 0n)), w, Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, p, 1n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, p, 0n, 0n)), z, rx.dm_snd(x, p, 1n, 0n, 0n)))
 
-# the remainder of a draw under 1 + p is at most p
 def rx.mod_below(+x: Nat, +p: Nat) -> {Nat.is_le(Nat.mod(x, 1n+p), p) == True{} : Bool}:
   rx.dm_below(x, p, 0n, 0n, p, LNat.add_zero(p))
 
@@ -97,7 +82,6 @@ def rx.lt_zero(i: Nat) -> {Nat.is_lt(i, 0n) == False{} : Bool}:
     case 1n+k:
       {==}
 
-# j < 1 + p is j <= p
 def rx.lt_succ(j: Nat, p: Nat) -> {Nat.is_lt(j, 1n+p) == Nat.is_le(j, p) : Bool}:
   match j:
     case 0n:
@@ -113,7 +97,6 @@ def rx.lt_succ(j: Nat, p: Nat) -> {Nat.is_lt(j, 1n+p) == Nat.is_le(j, p) : Bool}
         case 1n+q:
           rx.lt_succ(i, q)
 
-# the jitter of a draw under a positive step is below the step
 def rx.jit_below(S: Nat, +d: Nat, pos: {Nat.is_gt(S, 0n) == True{} : Bool}) -> {Nat.is_lt(R.jitter.draw(S, d), S) == True{} : Bool}:
   match S:
     case 0n:
@@ -122,7 +105,6 @@ def rx.jit_below(S: Nat, +d: Nat, pos: {Nat.is_gt(S, 0n) == True{} : Bool}) -> {
       %Equal.sym(Bool, Nat.is_lt(Nat.mod(d, 1n+p), 1n+p), Nat.is_le(Nat.mod(d, 1n+p), p), rx.lt_succ(Nat.mod(d, 1n+p), p)) : {_ == True{} : Bool}
       rx.mod_below(d, p)
 
-# a draw below the step is its own jitter
 def rx.jit_small(S: Nat, +j: Nat, h: {Nat.is_lt(j, S) == True{} : Bool}) -> {R.jitter.draw(S, j) == j : Nat}:
   match S:
     case 0n:
@@ -130,16 +112,12 @@ def rx.jit_small(S: Nat, +j: Nat, h: {Nat.is_lt(j, S) == True{} : Bool}) -> {R.j
     case 1n++p:
       rx.mod_small(j, p, Equal.trans(Bool, Nat.is_le(j, p), Nat.is_lt(j, 1n+p), True{}, Equal.sym(Bool, Nat.is_lt(j, 1n+p), Nat.is_le(j, p), rx.lt_succ(j, p)), h))
 
-# a draw one step later has the same jitter
 def rx.jit_period(S: Nat, +d: Nat) -> {R.jitter.draw(S, Nat.add(S, d)) == R.jitter.draw(S, d) : Nat}:
   match S:
     case 0n:
       {==}
     case 1n+p:
       rx.mod_period(p, d)
-
-# (R6) The idle deadline
-# ----------------------
 
 def rp.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
   match n:
@@ -154,12 +132,6 @@ def rp.le_add(n: Nat, +d: Nat) -> {Nat.is_le(n, Nat.add(n, d)) == True{} : Bool}
       LNat.zero_le(d)
     case 1n+p:
       rp.le_add(p, d)
-
-# The exact laws
-# --------------
-
-# Order facts
-# -----------
 
 def rx.lt_le(c: Cmp, e: {Cmp.is_lt(c) == True{} : Bool}) -> {Cmp.is_le(c) == True{} : Bool}:
   match c:
@@ -179,7 +151,6 @@ def rx.le_of_not_gt(c: Cmp, e: {Cmp.is_gt(c) == False{} : Bool}) -> {Cmp.is_le(c
     case GT{}:
       LLogicLogic.absurd_true({False{} == True{} : Bool}, e)
 
-# a <= b and b <= c give a <= c
 def rx.le_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
     case 0n b c:
@@ -191,7 +162,6 @@ def rx.le_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool
     case 1n+p 1n+q 1n+r:
       rx.le_trans(p, q, r, h1, h2)
 
-# a <= b and c > b give a <= c
 def rx.le_gt(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_gt(c, b) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
     case 0n b c:
@@ -203,7 +173,6 @@ def rx.le_gt(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, 
     case 1n+p 1n+q 1n+r:
       rx.le_gt(p, q, r, h1, h2)
 
-# min(a, b) = a when a <= b
 def rx.min_l(+a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.min(a, b) == a : Nat}:
   match a b:
     case 0n b:
@@ -214,7 +183,6 @@ def rx.min_l(+a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.mi
       %rx.min_l(p, q, h) : {1n+Nat.min(p, q) == 1n+_ : Nat}
       {==}
 
-# min(a, b) = b when b <= a
 def rx.min_r(+a: Nat, +b: Nat, h: {Nat.is_le(b, a) == True{} : Bool}) -> {Nat.min(a, b) == b : Nat}:
   match a b:
     case 0n 0n:
@@ -227,7 +195,6 @@ def rx.min_r(+a: Nat, +b: Nat, h: {Nat.is_le(b, a) == True{} : Bool}) -> {Nat.mi
       %rx.min_r(p, q, h) : {1n+Nat.min(p, q) == 1n+_ : Nat}
       {==}
 
-# min(a, b) > x when a > x and b > x
 def rx.gt_min(+a: Nat, +b: Nat, +x: Nat, ha: {Nat.is_gt(a, x) == True{} : Bool}, hb: {Nat.is_gt(b, x) == True{} : Bool}) -> {Nat.is_gt(Nat.min(a, b), x) == True{} : Bool}:
   match a b x:
     case 0n b 0n:
@@ -243,7 +210,6 @@ def rx.gt_min(+a: Nat, +b: Nat, +x: Nat, ha: {Nat.is_gt(a, x) == True{} : Bool},
     case 1n+p 1n+q 1n+r:
       rx.gt_min(p, q, r, ha, hb)
 
-# a > b gives b < a
 def rx.gt_lt(+a: Nat, +b: Nat, h: {Nat.is_gt(a, b) == True{} : Bool}) -> {Nat.is_lt(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -255,7 +221,6 @@ def rx.gt_lt(+a: Nat, +b: Nat, h: {Nat.is_gt(a, b) == True{} : Bool}) -> {Nat.is
     case 1n+p 1n+q:
       rx.gt_lt(p, q, h)
 
-# 0 < x gives 0 < b + x
 def rx.lt0_add(b: Nat, +x: Nat, h: {Nat.is_lt(0n, x) == True{} : Bool}) -> {Nat.is_lt(0n, Nat.add(b, x)) == True{} : Bool}:
   match b:
     case 0n:
@@ -263,7 +228,6 @@ def rx.lt0_add(b: Nat, +x: Nat, h: {Nat.is_lt(0n, x) == True{} : Bool}) -> {Nat.
     case 1n+q:
       {==}
 
-# x > d - b gives d < b + x
 def rx.lt_sub(+d: Nat, +b: Nat, +x: Nat, h: {Nat.is_lt(Nat.sub(d, b), x) == True{} : Bool}) -> {Nat.is_lt(d, Nat.add(b, x)) == True{} : Bool}:
   match d b:
     case 0n b:
@@ -273,18 +237,12 @@ def rx.lt_sub(+d: Nat, +b: Nat, +x: Nat, h: {Nat.is_lt(Nat.sub(d, b), x) == True
     case 1n+p 1n+q:
       rx.lt_sub(p, q, x, h)
 
-# Bool facts
-# ----------
-
 def rx.and_f(a: Bool, -b: Bool, e: {b == False{} : Bool}) -> {Bool.and(a, b) == False{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
       {==}
-
-# (R2) The step: the bounded doubling is the doubling, capped
-# -----------------------------------------------------------
 
 def rx.twice_zero(k: Nat) -> {0n == Retry.rs.twice(k, 0n) : Nat}:
   match k:
@@ -293,7 +251,6 @@ def rx.twice_zero(k: Nat) -> {0n == Retry.rs.twice(k, 0n) : Nat}:
     case 1n+j:
       rx.twice_zero(j)
 
-# b <= twice(k, b)
 def rx.twice_ge(k: Nat, +b: Nat) -> {Nat.is_le(b, Retry.rs.twice(k, b)) == True{} : Bool}:
   match k:
     case 0n:
@@ -318,28 +275,21 @@ def rx.double_go(k: Nat, h: Bool, +b: Nat, +cap: Nat, eh: {R.double.halt(b, cap)
     case 1n+j False{}:
       rx.double_go(j, R.double.halt(Nat.add(b, b), cap), Nat.add(b, b), cap, {==})
 
-# the bounded doubling of the model is min(b doubled k times, cap)
 def rx.double(k: Nat, +b: Nat, +cap: Nat) -> {R.double(k, b, cap) == Nat.min(Retry.rs.twice(k, b), cap) : Nat}:
   rx.double_go(k, R.double.halt(b, cap), b, cap, {==})
 
-# the step of the model is the step R2 states (retry_step_exact's lemma)
 def rx.step(+base: Nat, +attempt: Nat, +cap: Nat) -> {R.jitter.step(base, attempt, cap) == Retry.rs.step(base, attempt, cap) : Nat}:
   rx.double(Nat.sub(attempt, 1n), base, cap)
 
-# the wait with no server wait is the jitter under R2's step
 def rx.wait_of(+base: Nat, +attempt: Nat, +cap: Nat, +draw: Nat) -> {R.retry_wait(base, attempt, cap, draw, None{}) == R.After{R.jitter.draw(Retry.rs.step(base, attempt, cap), draw)} : R.Delay}:
   %Equal.sym(Nat, R.jitter.step(base, attempt, cap), Retry.rs.step(base, attempt, cap), rx.step(base, attempt, cap)) : {R.After{R.jitter.draw(_, draw)} == R.After{R.jitter.draw(Retry.rs.step(base, attempt, cap), draw)} : R.Delay}
   {==}
 
-# the Nat and Bool round trips, turned for rewriting
 def rw.rt(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
 def rw.brt(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
-
-# Round trip
-# ----------
 
 def rw.mnat_rt(m: Maybe<&2, Nat>, +rest: String, h: {Retry.rs.mfits(m) == True{} : Bool}) -> {Fr.get_mnat(Fr.put_mnat(m, rest)) == Wr.Got{m, rest} : Wr.Dec<Maybe<&2, Nat>>}:
   match m:
@@ -439,7 +389,6 @@ def rw.facts_rt(f: R.Facts, +rest: String, h: {Retry.rs.req_fits(Fr.QClassify{f}
       %rw.brt(t, rest) : {Fr.get_facts.text(p, l, st, k, _) == Wr.Got{F, rest} : Wr.Dec<R.Facts>}
       {==}
 
-# one attempt fits the wire
 def rw.fit1(t: R.Tried) -> Bool:
   match t:
     case R.Tried{at, w}:
@@ -462,7 +411,6 @@ def rw.tried_rt(t: R.Tried, +rest: String, +h: {rw.fit1(t) == True{} : Bool}) ->
       %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fr.get_mnat(Fr.put_mnat(w, rest)), Wr.Got{w, rest}, rw.mnat_rt(w, rest, LLogicBool.and_r(LawsBase.wire_fits(at), Retry.rs.mfits(w), h))) : {Fr.get_tried.wait(at, _) == Wr.Got{R.Tried{at, w}, rest} : Wr.Dec<R.Tried>}
       {==}
 
-# the items of a list of attempts, then rest
 def rw.items(ts: List<&2, R.Tried>, rest: String) -> String:
   match ts:
     case Nil{}:
@@ -478,7 +426,6 @@ def rw.go(ts: List<&2, R.Tried>, +rest: String) -> {Wr.put_list.go(~R.Tried, ~Fr
       %Equal.sym(Nat & String, Wr.put_list.go(~R.Tried, ~Fr.put_tried, r, rest), (R.length(r), rw.items(r, rest)), rw.go(r, rest)) : {Wr.put_list.step(~R.Tried, ~Fr.put_tried, t, _) == (1n+R.length(r), Fr.put_tried(t, rw.items(r, rest))) : Nat & String}
       {==}
 
-# a list of attempts is its count, then its items
 def rw.put_list(+ts: List<&2, R.Tried>, +rest: String) -> {Wr.put_list(~R.Tried, ~Fr.put_tried, ts, rest) == Wr.put_nat(R.length(ts), rw.items(ts, rest)) : String}:
   Equal.cong(Nat & String, String, x => Wr.put_list.fin(x), Wr.put_list.go(~R.Tried, ~Fr.put_tried, ts, rest), (R.length(ts), rw.items(ts, rest)), rw.go(ts, rest))
 
@@ -499,7 +446,6 @@ def rw.list_start(ts: List<&2, R.Tried>, +rest: String, +hf: {Retry.rs.tried_fit
     case +t <> +r:
       rw.list_go(r, t, rest, hf)
 
-# the model's count of attempts is the list's length
 def rw.len(ts: List<&2, R.Tried>) -> {R.length(ts) == List.length(&2, R.Tried, ts) : Nat}:
   match ts:
     case Nil{}:
@@ -508,7 +454,6 @@ def rw.len(ts: List<&2, R.Tried>) -> {R.length(ts) == List.length(&2, R.Tried, t
       %rw.len(rest) : {1n+R.length(rest) == 1n+_ : Nat}
       {==}
 
-# a list of attempts that fits reads back
 def rw.list_rt(+ts: List<&2, R.Tried>, +rest: String, hl: {LawsBase.wire_fits(List.length(&2, R.Tried, ts)) == True{} : Bool}, +hf: {Retry.rs.tried_fit(ts) == True{} : Bool}) -> {Wr.get_list(~R.Tried, ~Fr.get_tried, Wr.put_list(~R.Tried, ~Fr.put_tried, ts, rest)) == Wr.Got{ts, rest} : Wr.Dec<List<&2, R.Tried>>}:
   %Equal.sym(String, Wr.put_list(~R.Tried, ~Fr.put_tried, ts, rest), Wr.put_nat(R.length(ts), rw.items(ts, rest)), rw.put_list(ts, rest)) : {Wr.get_list(~R.Tried, ~Fr.get_tried, _) == Wr.Got{ts, rest} : Wr.Dec<List<&2, R.Tried>>}
   %rw.rt(R.length(ts), rw.items(ts, rest), Equal.trans(Bool, LawsBase.wire_fits(R.length(ts)), LawsBase.wire_fits(List.length(&2, R.Tried, ts)), True{}, Equal.cong(Nat, Bool, k => LawsBase.wire_fits(k), R.length(ts), List.length(&2, R.Tried, ts), rw.len(ts)), hl)) : {Wr.get_list.start(~R.Tried, ~Fr.get_tried, _) == Wr.Got{ts, rest} : Wr.Dec<List<&2, R.Tried>>}
@@ -557,7 +502,6 @@ def rw.req_rt(q: Fr.Req, +rest: String, +h: {Retry.rs.req_fits(q) == True{} : Bo
       %rw.rt(i, rest, h) : {Fr.get_stall(_) == Wr.Got{Fr.QStall{i}, rest} : Wr.Dec<Fr.Req>}
       {==}
 
-# a retryable failed poll of a live job, below: under retry.maxRetries
 def rp.job_again(below: Bool, +failed: Nat, +left: Nat, +gap: Nat) -> {R.live.failed(Bool.and(below, Nat.is_gt(left, 0n)), failed, left, gap) == Retry.rs.job.again(below, failed, left, gap) : R.Step}:
   match below:
     case True{}:
@@ -569,7 +513,6 @@ def rp.job_again(below: Bool, +failed: Nat, +left: Nat, +gap: Nat) -> {R.live.fa
     case False{}:
       {==}
 
-# a deferred reply with ms left
 def rp.job_later(+ms: Nat, +gap: Nat) -> {R.live.pending(Nat.is_eq(ms, 0n), ms, gap) == Retry.rs.job.later(ms, gap) : R.Step}:
   match ms:
     case 0n:
@@ -577,7 +520,6 @@ def rp.job_later(+ms: Nat, +gap: Nat) -> {R.live.pending(Nat.is_eq(ms, 0n), ms, 
     case 1n+k:
       {==}
 
-# the step is the spec's step (a lemma of law deferred_run_exact)
 def rp.job_step(+fails: Nat, +budget: Nat, +job: R.Job, +got: R.Got) -> {R.step(fails, budget, job, got) == Retry.rs.job_step(fails, budget, job, got) : R.Step}:
   match job:
     case R.NoJob{}:

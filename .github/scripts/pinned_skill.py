@@ -40,7 +40,6 @@ def skill_dir() -> Path:
     clone.parent.mkdir(parents=True, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix=f"{rev}.", dir=clone.parent)
     try:
-      # git's own output goes to stderr: stdout is the path.
       if subprocess.run(
         ["git", "clone", "--quiet", "--no-checkout", REPOSITORY, tmp], stdout=sys.stderr
       ).returncode:

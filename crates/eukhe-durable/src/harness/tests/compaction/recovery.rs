@@ -142,8 +142,6 @@ async fn fails_the_run_with_model_error_when_its_blocking_compaction_is_orphaned
   assert_eq!(checkpoint["threshold"], JsonValue::from(true));
   let child = compaction_tasks(&chat).await.remove(0).id;
   chat.harness.close(context()).await.unwrap();
-  // Store the compaction as a newer version than this process registers,
-  // for example after a downgrade.
   let storage = jsonl(&path).await;
   let mut stored = storage.task(child, context()).await.unwrap().unwrap();
   stored.version = 2;
@@ -233,7 +231,6 @@ async fn resends_an_interrupted_summarization_once_and_counts_only_the_answered_
   ));
   let requests = chat.faux.summary_requests();
   assert_eq!(requests.len(), 2);
-  // The resent request is the same, except for message timestamps.
   let untimed = |messages: &[eukhe_types::pi_ai::Message]| {
     messages
       .iter()
@@ -252,7 +249,6 @@ async fn resends_an_interrupted_summarization_once_and_counts_only_the_answered_
   );
   let after = usage(&chat).await.models["faux/faux-1"];
   assert!(after.input > before.input);
-  // One answer's output: "SUMMARY" in the faux model's tokenizer.
   assert_eq!(
     after.output - before.output,
     u64::from(eukhe_tokens::Encoding::O200kBase.count("SUMMARY"))
@@ -311,8 +307,6 @@ async fn keeps_a_generation_waiting_on_its_blocking_compaction_across_reopen() {
   chat
     .faux
     .summary(gated(&deferred(), summary("SUMMARY"), Some(&reached)));
-  // The faux model window is 128k; this blocking threshold needs a small
-  // context window.
   chat.set_policy(CompactionPolicy {
     reserve_tokens: 128_000.0 - 700.0,
     ..BLOCKING
@@ -380,16 +374,12 @@ async fn keeps_a_queued_summary_across_reopen_and_places_it_at_the_next_boundary
   chat.harness.close(context()).await.unwrap();
 }
 
-// ─── Blocked compaction ───────────────────────────────────────────────────
-
 #[tokio::test]
 async fn survives_reopen_blocked_and_is_orphaned_on_abort_with_its_status_removed() {
   let directory = tempfile::tempdir().unwrap();
   let path = directory.path().to_owned();
   let setup = Arc::new(chat_setup(RegisterFauxProviderOptions::default()));
   let OpenChat { harness, root } = open_chat(jsonl(&path).await, &setup, None).await.unwrap();
-  // A compaction stored by a newer version than this process registers, for
-  // example after a downgrade.
   let newer = define_task(TaskDefinition::<JsonValue, JsonValue, JsonValue, ()>::new(
     "pi.compaction",
     2,

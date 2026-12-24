@@ -22,11 +22,8 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::str_width;
 use crate::Line;
 
-/// The output continuation indent (TS `OUTPUT_INDENT`).
 const OUTPUT_INDENT: &str = "   ";
 
-/// Both the footer and the card use the same parsed execution and shell
-/// override. A partial cell can display a shell without taking its status.
 struct Cell<'a> {
   card: &'a ToolCallCard,
   code: &'a str,
@@ -50,7 +47,6 @@ impl<'a> Cell<'a> {
     self.card.wire_error() || self.details.status.as_deref() == Some("error")
   }
 
-  /// The cell status (TS `statusKind`).
   fn status(&self) -> Status {
     let card = self.card;
     if let (false, Some(background)) = (card.result_partial, &self.background) {
@@ -83,13 +79,10 @@ impl<'a> Cell<'a> {
   }
 }
 
-/// The settled cell's `x`: the status mark [`render`] draws.
 pub(super) fn failed(card: &ToolCallCard) -> bool {
   Cell::new(card).status() == Status::Error
 }
 
-/// Render the python cell card: the fixed summary line, then the expanded
-/// code and output rows when conversation detail is `all`.
 #[must_use]
 pub fn render(
   card: &ToolCallCard,
@@ -105,8 +98,6 @@ pub fn render(
   let body = bash.as_ref().map_or(cell.code, |cell| cell.body.as_str());
   let input = body.lines().filter(|line| !line.trim().is_empty()).count();
 
-  // The top line is identical collapsed or expanded, so detail toggles
-  // never shift the layout or indentation.
   let mut rows = vec![collapsed_line(
     &cell,
     input,
@@ -125,7 +116,6 @@ pub fn render(
   element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
 
-/// The fixed marker + summary line (TS `collapsedLine`).
 fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bool) -> Element {
   let details = &cell.details;
   let card = cell.card;
@@ -180,9 +170,6 @@ fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bo
   parts.element()
 }
 
-/// The job the cell's call names on its summary line: `job <id>` once the
-/// cell detached into it, `waiting on <id>` while the call waits on
-/// another cell's job.
 fn job_part(card: &ToolCallCard, details: &IpythonDetails) -> Option<String> {
   let job = details.job.as_ref()?;
   match (details.status.as_deref(), card.result_partial) {
@@ -192,8 +179,6 @@ fn job_part(card: &ToolCallCard, details: &IpythonDetails) -> Option<String> {
   }
 }
 
-/// The job a running `python` call waits on (its live details' `waiting`
-/// status: the kernel is held by that detached cell).
 #[must_use]
 pub fn waited_job(card: &ToolCallCard) -> Option<eukhe_types::daemon::WaitingJob> {
   let result = card
@@ -206,15 +191,8 @@ pub fn waited_job(card: &ToolCallCard) -> Option<eukhe_types::daemon::WaitingJob
   read_job(&result.details["job"])
 }
 
-/// A cell renders as bash when its executed `bash()` lines are at least
-/// `1/BASH_DOMINANCE_DIVISOR` of the cell's non-blank lines. 2 means the bash
-/// lines are at least as many as the remaining Python lines (B >= P - B):
-/// literal commands also appear in the cell source, so P - B estimates
-/// the non-bash Python.
 const BASH_DOMINANCE_DIVISOR: usize = 2;
 
-/// `^in vout lines` (TS `lineCounts`): non-empty input
-/// lines, output lines of the result text.
 fn line_counts(input: usize, output: usize) -> Option<String> {
   let mut segments: Vec<String> = Vec::new();
   if input > 0 {
@@ -230,14 +208,10 @@ fn line_counts(input: usize, output: usize) -> Option<String> {
   }
 }
 
-/// `True` when the line is a magic `!command` line (TS `MAGIC_LINE_PATTERN`).
 fn is_magic_line(statement: &str) -> bool {
   statement.trim_start().starts_with('!')
 }
 
-/// The expanded source rows (TS `renderCode`): the first line guttered
-/// `BRANCH`, continuation lines indented; bash cells and magic
-/// lines render in bashMode, python lines syntax highlighted.
 fn render_code(rows: &mut Vec<Element>, code: &str, is_bash_cell: bool, theme: &Theme) {
   let branch = || vec![Inline::role(crate::glyphs::BRANCH, ThemeColor::Dim)];
   if code.is_empty() {
@@ -280,10 +254,6 @@ fn render_code(rows: &mut Vec<Element>, code: &str, is_bash_cell: bool, theme: &
   }
 }
 
-/// TS `renderSentAgentMessages`: one summary row per sent receipt below
-/// the code (blank-separated when expanded), the `BRANCH`-guttered body only
-/// in the expanded view. The summary carries no body preview (the TS
-/// sent rows are the receipt summary alone).
 fn render_sent_agent_messages(
   rows: &mut Vec<Element>,
   details: &IpythonDetails,
@@ -304,8 +274,6 @@ fn render_sent_agent_messages(
     } else {
       AgentMessageDirection::Queued
     };
-    // TS: truncateToWidth(summary, max(1, width - 1), "...") then the
-    // one-space `addPlain` margin.
     let summary = crate::custom_message::render::agent_message_summary_line(
       direction,
       &sent.counterpart,
@@ -319,8 +287,6 @@ fn render_sent_agent_messages(
       )),
     });
     if expanded {
-      // The body carries its own one-column margin; the rest of the
-      // card's margin moves it under the summary.
       let shift = MARGIN - 1;
       rows.extend(
         crate::custom_message::render::agent_message_body(
@@ -338,9 +304,6 @@ fn render_sent_agent_messages(
   }
 }
 
-/// One indented card row (TS `addWrapped`): the first wrapped row carries
-/// `gutter`, continuation rows the matching indent, all after the card's
-/// margin; each row is cut at the width so a narrow pane cannot overflow.
 fn wrapped(gutter: Vec<Inline>, body: Vec<Inline>) -> Element {
   Element::Inset {
     left: MARGIN,

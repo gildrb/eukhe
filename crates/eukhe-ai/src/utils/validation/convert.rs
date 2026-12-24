@@ -7,7 +7,6 @@ use super::regexp::{JsRegExp, RegExpCache};
 use crate::typebox::algebra;
 use crate::utils::js::{js_object_entries, number_to_js_string};
 
-/// `Value.Convert` state: the regexps compiled by `Value.Check` calls.
 #[derive(Default)]
 pub(crate) struct Converter {
   regexps: RegExpCache,
@@ -16,13 +15,10 @@ pub(crate) struct Converter {
 type Converted = Result<Option<JsValue>, JsError>;
 
 impl Converter {
-  /// `Value.Convert(type, value)` with its result discarded.
   pub(crate) fn convert(&self, type_: &JsonValue, value: &mut JsValue) -> Result<(), JsError> {
     self.convert_type(type_, value).map(drop)
   }
 
-  /// `FromType(context, type, value)`: mutates `value` in place and returns
-  /// `Some` when the TS returns a different value.
   fn convert_type(&self, type_: &JsonValue, value: &mut JsValue) -> Converted {
     match algebra::kind(type_) {
       Some("Array") => self.convert_array(type_, value),
@@ -48,7 +44,6 @@ impl Converter {
     }
   }
 
-  /// `value[key] = FromType(type, value[key])`.
   fn convert_member(&self, type_: &JsonValue, member: &mut JsValue) -> Result<(), JsError> {
     if let Some(replacement) = self.convert_type(type_, member)? {
       *member = replacement;
@@ -56,7 +51,6 @@ impl Converter {
     Ok(())
   }
 
-  /// `FromArray`: `TryArray` wraps a non-array, then maps the items.
   fn convert_array(&self, type_: &JsonValue, value: &mut JsValue) -> Converted {
     let items_type = type_.get("items").unwrap_or(&JsonValue::Null);
     let items = if let JsValue::Array(items) = value {
@@ -75,13 +69,10 @@ impl Converter {
     Ok(Some(JsValue::Array(mapped)))
   }
 
-  /// `FromObject` and `FromRecord`: keys in `properties` or `patternProperties`
-  /// act as anchored regexps (`^key$`, no flags).
   fn convert_object(&self, type_: &JsonValue, value: &mut JsValue, field: &str) -> Converted {
     let (JsValue::Object(object), Some(JsonValue::Object(map))) = (value, type_.get(field)) else {
       return Ok(None);
     };
-    // `Guard.EntriesRegExp` compiles every key before converting any values.
     let patterns = js_object_entries(map)
       .map(|(key, property)| Ok((JsRegExp::new(&format!("^{key}$"), "")?, property)))
       .collect::<Result<Vec<_>, JsError>>()?;
@@ -91,8 +82,6 @@ impl Converter {
         .filter(|(key, _)| regexp.test(key))
         .try_for_each(|(_, member)| self.convert_member(property, member))
     })?;
-    // `FromAdditionalProperties` runs once per nonmatching pattern, after
-    // all matched conversions, even for keys another pattern matched.
     if let Some(additional @ (JsonValue::Object(_) | JsonValue::Array(_))) =
       type_.get("additionalProperties")
     {
@@ -106,7 +95,6 @@ impl Converter {
     Ok(None)
   }
 
-  /// `FromTuple`: converts the leading items in place.
   fn convert_tuple(&self, type_: &JsonValue, value: &mut JsValue) -> Result<(), JsError> {
     let JsValue::Array(items) = value else {
       return Ok(());
@@ -121,8 +109,6 @@ impl Converter {
       .try_for_each(|(item_type, item)| self.convert_member(item_type, item))
   }
 
-  /// `FromUnion`: keep a value some member accepts; else the first member
-  /// conversion (of a clone) the whole union accepts.
   fn convert_union(&self, type_: &JsonValue, value: &JsValue) -> Converted {
     let members = type_
       .get("anyOf")
@@ -150,7 +136,6 @@ impl Converter {
     Ok(None)
   }
 
-  /// `Value.Check(context, type, value)`: the interpreted checker rooted at `type`.
   fn check(&self, type_: &JsonValue, value: &JsValue) -> Result<bool, JsError> {
     let root = JsValue::from_json(type_);
     let mut engine = Engine::new(&root, &self.regexps, Mode::Interpreted);
@@ -158,8 +143,6 @@ impl Converter {
   }
 }
 
-/// `Clone(value)` (`system/memory/clone.mjs`): plain objects drop the unsafe
-/// keys (`__proto__`, `constructor`, `prototype`).
 fn typebox_clone(value: &JsValue) -> JsValue {
   match value {
     JsValue::Array(items) => JsValue::Array(items.iter().map(typebox_clone).collect()),
@@ -172,7 +155,6 @@ fn typebox_clone(value: &JsValue) -> JsValue {
   }
 }
 
-/// `FromLiteral`: the matching `Try*` conversion when it yields the constant.
 fn from_literal(type_: &JsonValue, value: &JsValue) -> Converted {
   let constant = type_.get("const").map(JsValue::from_json);
   let Some(constant) = constant else {
@@ -202,7 +184,6 @@ fn text_boolean(text: &str) -> Option<bool> {
   }
 }
 
-/// `TryBoolean`.
 fn try_boolean(value: &JsValue) -> Option<bool> {
   match value {
     JsValue::Bool(flag) => Some(*flag),
@@ -217,7 +198,6 @@ fn try_boolean(value: &JsValue) -> Option<bool> {
   }
 }
 
-/// `TryNumber`.
 fn try_number(value: &JsValue) -> Option<f64> {
   match value {
     JsValue::Bool(flag) => Some(f64::from(*flag)),
@@ -228,8 +208,6 @@ fn try_number(value: &JsValue) -> Option<f64> {
   }
 }
 
-/// `TryNumber` of a string: `+value`, then `true`/`false`, then a
-/// safe-range `BigInt` literal (`123n`).
 fn number_from_string(text: &str) -> Option<f64> {
   let coerced = string_to_number(text);
   if coerced.is_finite() {
@@ -255,7 +233,6 @@ fn number_from_string(text: &str) -> Option<f64> {
   Some(if negative { -number } else { number })
 }
 
-/// `TryNull`.
 fn try_null(value: &JsValue) -> bool {
   match value {
     JsValue::Bool(flag) => !flag,
@@ -271,7 +248,6 @@ fn try_null(value: &JsValue) -> bool {
   }
 }
 
-/// `TryString`.
 fn try_string(value: &JsValue) -> Option<String> {
   match value {
     JsValue::Bool(flag) => Some(flag.to_string()),

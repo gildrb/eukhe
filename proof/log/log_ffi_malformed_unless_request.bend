@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW log_ffi_malformed_unless_request
-#
-# Each decoder layer that answers Got gives the prefix of the encoding
-# (wire_nat_exact) and a Nat that fits (wire_nat_decoded_fits); a Bad
-# layer or an unknown Maybe tag answers the malformed error, which the
-# premise refutes. The rest after the last newline is whatever is left.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_log.bend as FLg
@@ -27,7 +20,6 @@ def lmr.pair(+s: String, +x: String, +b: Bool, e1: {s == x : String}, e2: {b == 
 def lmr.G(+s: String) -> Type:
   &len: Nat -> &last: Maybe<&2, Nat> -> &rest: String -> {(s, Bool.and(LawsBase.wire_fits(len), Log.log_last_fits(last))) == (Log.log_spell_req_then(len, last, rest), True{}) : String & Bool}
 
-# the length, then the last newline, then the rest
 def lmr.fin(+s: String, +n: Nat, -s1: String, +m: Maybe<&2, Nat>, +s2: String, ex: {s == Wr.put_nat(n, s1) : String}, ex1: {s1 == Log.log_spell_last(m, s2) : String}, fn: {LawsBase.wire_fits(n) == True{} : Bool}, fm: {Log.log_last_fits(m) == True{} : Bool}) -> lmr.G(s):
   +e = Equal.trans(String, s, Wr.put_nat(n, s1), Wr.put_nat(n, Log.log_spell_last(m, s2)), ex, Equal.cong(String, String, z => Wr.put_nat(n, z), s1, Log.log_spell_last(m, s2), ex1))
   (n, (m, (s2, lmr.pair(s, Log.log_spell_req_then(n, m, s2), Bool.and(LawsBase.wire_fits(n), Log.log_last_fits(m)), e, lmr.and_tt(LawsBase.wire_fits(n), Log.log_last_fits(m), fn, fm)))))

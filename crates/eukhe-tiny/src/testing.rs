@@ -2,7 +2,6 @@ use crate::catalog::{CatalogModel, ChatTemplate, ModelKind};
 use crate::engine::Engine;
 use crate::protocol::{ChatReply, ChatRequest, StopReason, WorkerFailure};
 
-/// A text model with no files: installed once its dir exists.
 pub static ECHO: CatalogModel = CatalogModel {
   id: "echo",
   title: "Echo (tests)",
@@ -13,12 +12,8 @@ pub static ECHO: CatalogModel = CatalogModel {
   files: &[],
 };
 
-/// The chat message that makes [`Echo`] exit its process (a worker that
-/// dies mid-request).
 pub const CRASH: &str = "crash";
 
-/// The engine of [`ECHO`]: chat answers the last message's text; the
-/// message [`CRASH`] exits the process with status 3.
 pub struct Echo;
 
 impl Engine for Echo {

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW grep_tag_fates
-#
-# PROOF: by induction on ss, `fates` maps each scan on its own; the three
-# one-file pages and the empty one compute.
-
 import Base
 import ../../bend/doc_tags.bend as Dt
 import ../../laws/doc_tags.bend as DocTags

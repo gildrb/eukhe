@@ -47,14 +47,12 @@ impl Pending {
   }
 }
 
-/// One contiguous source range in payload order, before expansion to edits.
 struct SpanHunk {
   range: ParsedRange,
   line_num: u32,
   clipboard: bool,
 }
 
-/// Token-to-edit executor for one section body.
 #[derive(Default)]
 struct Executor {
   edits: Vec<Edit>,
@@ -343,7 +341,6 @@ impl Executor {
       } => PasteTarget::Span { range },
       BlockTarget::Gap(cursor) => PasteTarget::Gap { cursor },
     };
-    // A register or colonless header pastes, a colon header inserts its body rows.
     if pending.had_colon {
       self
         .edits
@@ -379,8 +376,6 @@ impl Executor {
   }
 
   fn normalize_overlaps(&mut self) -> Result<(), ParseFailure> {
-    // Delay overlap diagnostics until all syntax and file ops have passed.
-    // Accepted spans are disjoint, so sorting by end also sorts by start.
     let mut by_end = BTreeMap::<u32, &SpanHunk>::new();
     let mut dropped = HashSet::new();
     for hunk in &self.spans {
@@ -478,7 +473,6 @@ fn parse_bare_range(text: &str) -> Option<ParsedRange> {
     end: Anchor { line: end },
   })
 }
-/// The clipped row a contamination fault quotes.
 fn preview(trimmed: &str) -> String {
   if trimmed.chars().count() > 48 {
     format!("{}…", trimmed.chars().take(48).collect::<String>())
@@ -544,7 +538,6 @@ fn strip_uniform_bare_prefixes(rows: &mut [PayloadRow]) {
   }
 }
 
-/// A payload row that may carry one leading hashline prefix.
 fn bare_payload_row(row: &PayloadRow) -> bool {
   row.bare && !row.text.trim().is_empty()
 }
@@ -559,7 +552,6 @@ fn literal_value(text: &str) -> bool {
   quoted || value.parse::<f64>().is_ok()
 }
 
-/// Parse a complete hashline section body.
 pub(crate) fn parse_patch(diff: &str) -> Result<Parsed, HashlineParseError> {
   let mut executor = Executor::default();
   for token in tokenize(diff) {

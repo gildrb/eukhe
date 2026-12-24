@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of area cvar_layers share: the entry reads
-# back what the laws' spellers write, and its reply writers write what
-# the laws' spellers write.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar_layers.bend as FCL
@@ -13,16 +9,12 @@ import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../cvar/base.bend as LA
 
-# Round trips
-# -----------
-
 def cl.and_l(+a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   LA.cvar.pv.and_l(a, b, h)
 
 def cl.and_r(+a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   LA.cvar.pv.and_r(a, b, h)
 
-# a Bool reads back, whatever follows it
 def cl.bool_rt(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
 
@@ -73,7 +65,6 @@ def cl.flag_rt(f: Cv.Flag, rest: String) -> {Wr.Got{f, rest} == FCL.get_flag.go(
       %LWire.pw6.nat(1n, rest, {==}) : {Wr.Got{Cv.Replicate{}, rest} == FCL.get_flag.go(_) : Wr.Dec<Cv.Flag>}
       {==}
 
-# a declaration the laws spell reads back, whatever follows it
 def cl.decl_rt(d: Cv.Decl, +rest: String, +h: {Cl.decl_fits(d) == True{} : Bool}) -> {Wr.Got{d, rest} == FCL.get_decl(Cl.spell_decl(d, rest)) : Wr.Dec<Cv.Decl>}:
   match d:
     case Cv.Decl{+i, +t, +c, +p, +r, +v}:
@@ -91,7 +82,6 @@ def cl.decl_rt(d: Cv.Decl, +rest: String, +h: {Cl.decl_fits(d) == True{} : Bool}
       %cl.val_rt(v, rest, cl.and_r(LawsBase.wire_fits(i), Cl.val_fits(v), h)) : {g == FCL.get_decl.init(i, t, c, p, r, _) : Wr.Dec<Cv.Decl>}
       {==}
 
-# a set the laws spell reads back, whatever follows it
 def cl.bind_rt(b: Cv.Bind, +rest: String, +h: {Cl.bind_fits(b) == True{} : Bool}) -> {Wr.Got{b, rest} == FCL.get_bind(Cl.spell_bind(b, rest)) : Wr.Dec<Cv.Bind>}:
   match b:
     case Cv.Bind{+i, +v}:
@@ -100,7 +90,6 @@ def cl.bind_rt(b: Cv.Bind, +rest: String, +h: {Cl.bind_fits(b) == True{} : Bool}
       %cl.val_rt(v, rest, cl.and_r(LawsBase.wire_fits(i), Cl.val_fits(v), h)) : {g == FCL.get_bind.val(i, _) : Wr.Dec<Cv.Bind>}
       {==}
 
-# the items after the first read back, the first one being x
 def cl.decls_rt(t: List<&2, Cv.Decl>, +x: Cv.Decl, +rest: String, +h: {Cl.decls_all(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == FCL.get_decls.go(List.length(&2, Cv.Decl, t), FCL.get_decl(Cl.spell_decl(x, Cl.spell_decls.items(t, rest)))) : Wr.Dec<List<&2, Cv.Decl>>}:
   match t:
     case Nil{}:
@@ -111,7 +100,6 @@ def cl.decls_rt(t: List<&2, Cv.Decl>, +x: Cv.Decl, +rest: String, +h: {Cl.decls_
       %cl.decls_rt(u, y, rest, cl.and_r(Cl.decl_fits(x), Cl.decls_all(y <> u), h)) : {Wr.Got{x <> y <> u, rest} == FCL.get_decls.cons(x, _) : Wr.Dec<List<&2, Cv.Decl>>}
       {==}
 
-# a list the laws spell reads back, whatever follows it
 def cl.decls_full(xs: List<&2, Cv.Decl>, +rest: String, +h: {Cl.decls_fit(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == FCL.get_decls(Wr.get_nat(Cl.spell_decls(xs, rest))) : Wr.Dec<List<&2, Cv.Decl>>}:
   match xs:
     case Nil{}:
@@ -122,7 +110,6 @@ def cl.decls_full(xs: List<&2, Cv.Decl>, +rest: String, +h: {Cl.decls_fit(xs) ==
       %LWire.pw6.nat(n, Cl.spell_decls.items(x <> t, rest), cl.and_l(LawsBase.wire_fits(n), Cl.decls_all(x <> t), h)) : {Wr.Got{x <> t, rest} == FCL.get_decls(_) : Wr.Dec<List<&2, Cv.Decl>>}
       cl.decls_rt(t, x, rest, cl.and_r(LawsBase.wire_fits(n), Cl.decls_all(x <> t), h))
 
-# the items after the first read back, the first one being x
 def cl.binds_rt(t: List<&2, Cv.Bind>, +x: Cv.Bind, +rest: String, +h: {Cl.binds_all(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == FCL.get_binds.go(List.length(&2, Cv.Bind, t), FCL.get_bind(Cl.spell_bind(x, Cl.spell_binds.items(t, rest)))) : Wr.Dec<List<&2, Cv.Bind>>}:
   match t:
     case Nil{}:
@@ -133,7 +120,6 @@ def cl.binds_rt(t: List<&2, Cv.Bind>, +x: Cv.Bind, +rest: String, +h: {Cl.binds_
       %cl.binds_rt(u, y, rest, cl.and_r(Cl.bind_fits(x), Cl.binds_all(y <> u), h)) : {Wr.Got{x <> y <> u, rest} == FCL.get_binds.cons(x, _) : Wr.Dec<List<&2, Cv.Bind>>}
       {==}
 
-# a list the laws spell reads back, whatever follows it
 def cl.binds_full(xs: List<&2, Cv.Bind>, +rest: String, +h: {Cl.binds_fit(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == FCL.get_binds(Wr.get_nat(Cl.spell_binds(xs, rest))) : Wr.Dec<List<&2, Cv.Bind>>}:
   match xs:
     case Nil{}:
@@ -144,7 +130,6 @@ def cl.binds_full(xs: List<&2, Cv.Bind>, +rest: String, +h: {Cl.binds_fit(xs) ==
       %LWire.pw6.nat(n, Cl.spell_binds.items(x <> t, rest), cl.and_l(LawsBase.wire_fits(n), Cl.binds_all(x <> t), h)) : {Wr.Got{x <> t, rest} == FCL.get_binds(_) : Wr.Dec<List<&2, Cv.Bind>>}
       cl.binds_rt(t, x, rest, cl.and_r(LawsBase.wire_fits(n), Cl.binds_all(x <> t), h))
 
-# an agent the laws spell reads back, whatever follows it
 def cl.ag_rt(a: Cv.Ag, +rest: String, +h: {Cl.ag_fits(a) == True{} : Bool}) -> {Wr.Got{a, rest} == FCL.get_ag(Cl.spell_ag(a, rest)) : Wr.Dec<Cv.Ag>}:
   match a:
     case Cv.Ag{+p, +s}:
@@ -153,7 +138,6 @@ def cl.ag_rt(a: Cv.Ag, +rest: String, +h: {Cl.ag_fits(a) == True{} : Bool}) -> {
       %cl.binds_full(s, rest, cl.and_r(Cl.binds_fit(p), Cl.binds_fit(s), h)) : {g == FCL.get_ag.sets(p, _) : Wr.Dec<Cv.Ag>}
       {==}
 
-# the items after the first read back, the first one being x
 def cl.ags_rt(t: List<&2, Cv.Ag>, +x: Cv.Ag, +rest: String, +h: {Cl.ags_all(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == FCL.get_ags.go(List.length(&2, Cv.Ag, t), FCL.get_ag(Cl.spell_ag(x, Cl.spell_ags.items(t, rest)))) : Wr.Dec<List<&2, Cv.Ag>>}:
   match t:
     case Nil{}:
@@ -164,7 +148,6 @@ def cl.ags_rt(t: List<&2, Cv.Ag>, +x: Cv.Ag, +rest: String, +h: {Cl.ags_all(x <>
       %cl.ags_rt(u, y, rest, cl.and_r(Cl.ag_fits(x), Cl.ags_all(y <> u), h)) : {Wr.Got{x <> y <> u, rest} == FCL.get_ags.cons(x, _) : Wr.Dec<List<&2, Cv.Ag>>}
       {==}
 
-# a list the laws spell reads back, whatever follows it
 def cl.ags_full(xs: List<&2, Cv.Ag>, +rest: String, +h: {Cl.ags_fit(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == FCL.get_ags(Wr.get_nat(Cl.spell_ags(xs, rest))) : Wr.Dec<List<&2, Cv.Ag>>}:
   match xs:
     case Nil{}:
@@ -174,9 +157,6 @@ def cl.ags_full(xs: List<&2, Cv.Ag>, +rest: String, +h: {Cl.ags_fit(xs) == True{
       +n = List.length(&2, Cv.Ag, x <> t)
       %LWire.pw6.nat(n, Cl.spell_ags.items(x <> t, rest), cl.and_l(LawsBase.wire_fits(n), Cl.ags_all(x <> t), h)) : {Wr.Got{x <> t, rest} == FCL.get_ags(_) : Wr.Dec<List<&2, Cv.Ag>>}
       cl.ags_rt(t, x, rest, cl.and_r(LawsBase.wire_fits(n), Cl.ags_all(x <> t), h))
-
-# Writers
-# -------
 
 def cl.val_put(v: Cv.Val, rest: String) -> {FCL.put_val(v, rest) == Cl.spell_val(v, rest) : String}:
   match v:
@@ -254,7 +234,6 @@ def cl.tog_put(t: Cv.Tog, rest: String) -> {FCL.put_tog(t, rest) == Cl.spell_tog
             case Cv.VBool{c}:
               {==}
 
-# per declaration, the value and the layered value, as the laws spell them
 def cl.values_items(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, +rest: String) -> {FCL.put_values.items(xs, ds, cfg, fam, rest) == Cl.spell_values.items(xs, ds, cfg, fam, rest) : String}:
   match xs:
     case Nil{}:
@@ -267,7 +246,6 @@ def cl.values_items(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List<&2
       %cl.mval_put(lv, pu) : {FCL.put_mval(vv, FCL.put_mval(lv, pu)) == Cl.spell_mval(vv, _) : String}
       cl.mval_put(vv, FCL.put_mval(lv, pu))
 
-# the entry's writers answer every request as the laws spell the decision
 def cl.answer(a: FCL.Ask) -> {FCL.answer(a) == Cl.spell_answer(a) : String}:
   match a:
     case FCL.AskRegistry{ds}:

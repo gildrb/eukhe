@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_entry_answers
-# The laws' spelling of a request is the entry's encoding (LARetryFfi.rf.req),
-# so the entry answers as laws/retry.bend's retry_ffi_* laws state; the
-# entry's reply writers write what the laws spell.
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/retry.bend as R

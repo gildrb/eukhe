@@ -5,22 +5,12 @@ use super::{
 use crate::chat::{ChatEntry, StatusKind};
 use crate::glyphs::WARN;
 
-/// Why the startup open failed.
 pub(super) enum OpenFailure {
-  /// The daemon did not start, or the UI could not attach to it.
   Connect(anyhow::Error),
-  /// The attached daemon's open failed.
   Open(anyhow::Error),
 }
 
-/// End the surface whose daemon never came up or never took the UI's
-/// connection: on a terminal the error shows in the frame until the next
-/// key, then the terminal goes back and the error returns (the CLI prints
-/// it on the plain screen as well).
-///
 /// # Errors
-///
-/// Returns `error`, or a draw failure.
 pub(super) async fn finish_failed_connect(
   error: anyhow::Error,
   exit_guard: &ExitGuard,
@@ -29,7 +19,6 @@ pub(super) async fn finish_failed_connect(
   ui_rx: &mut mpsc::UnboundedReceiver<UiInput>,
 ) -> Result<InteractiveOutcome> {
   if renderer.is_terminal() {
-    // Keys typed before the error showed do not acknowledge it.
     while ui_rx.try_recv().is_ok() {}
     view.push_entry(ChatEntry::Status {
       text: format!("{WARN} Error: {error:#}"),
@@ -63,20 +52,7 @@ pub(super) async fn finish_failed_connect(
   Err(error)
 }
 
-/// End the surface whose startup open failed with `error`.
-///
-/// A daemon refusal for the startup create/attach/resume (the daemon is
-/// alive and refused THIS request -- a remembered id whose worker is
-/// gone, or a saved-session create the daemon refuses, e.g. "Session is
-/// already active in <id>" while another instance holds the session
-/// file) and a response/handshake timeout (the daemon alive but slow at
-/// load -- operator directive 2026-09-24) hand off to the agents view
-/// instead of dying to the shell. Only transport/protocol failures
-/// (daemon down, unanswerable socket) stay fatal.
-///
 /// # Errors
-///
-/// Returns `error` when it is fatal, after the terminal is handed back.
 pub(super) fn finish_failed_open(
   error: anyhow::Error,
   selection: &SessionSelection,
@@ -108,16 +84,12 @@ pub(super) fn finish_failed_open(
     }
   });
   let Some(notice) = notice else {
-    // The surface is already up: hand the terminal back before the
-    // CLI reports the failure on the plain screen.
     if renderer.is_terminal() {
       exit_guard.arm_for_exit();
     }
     renderer.finish(SurfaceExit::Process, view);
     return Err(error);
   };
-  // The handoff keeps the process alive: disarm the double-Ctrl+C
-  // force-quit watchdog like the normal agents-view handoff does.
   exit_guard.cancel();
   let frames = renderer.finish(SurfaceExit::Handoff, view);
   Ok(InteractiveOutcome {

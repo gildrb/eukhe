@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW shape_first_none
-#
-# PROOF: `first` of one shape is the spec's search from the text start
-# (shape_first_of), so the walk answers none (LM.slm.gone); an Anywhere walk
-# then passes every place with no answer (LM.slm.nl, by induction on the
-# text before the place), an AtStart one may start only at the text start,
-# whose answer is its first test (LM.slm.none_top).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

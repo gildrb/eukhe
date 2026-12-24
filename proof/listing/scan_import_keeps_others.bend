@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW scan_import_keeps_others
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls

@@ -1,6 +1,5 @@
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, StopReason, TextContent, Usage};
 
-/// TS `fauxAssistantMessage(content, { stopReason, errorMessage })`.
 pub(crate) fn faux_assistant_message(
   content: Vec<AssistantContentBlock>,
   stop_reason: StopReason,
@@ -28,7 +27,6 @@ pub(crate) fn faux_assistant_message(
   }
 }
 
-/// TS `fauxAssistantMessage(text)`.
 pub(crate) fn faux_text_message(text: &str) -> AssistantMessage {
   faux_assistant_message(
     vec![AssistantContentBlock::Text(TextContent::new(text))],
@@ -37,7 +35,6 @@ pub(crate) fn faux_text_message(text: &str) -> AssistantMessage {
   )
 }
 
-/// TS `fauxAssistantMessage("", { stopReason, errorMessage })`.
 pub(crate) fn faux_stop_message(
   stop_reason: StopReason,
   error_message: Option<&str>,

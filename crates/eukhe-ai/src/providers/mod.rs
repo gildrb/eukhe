@@ -102,12 +102,8 @@ use eukhe_types::pi_ai::AnyModel;
 
 use crate::model_catalog::{ChatModelCatalog, ClassifierModelCatalog, ImageModelCatalog};
 
-/// Shared built-in baselines by provider id.
 type Baselines = HashMap<&'static str, Arc<[AnyModel]>>;
 
-/// The baseline models of built-in provider `id`, converted from its
-/// generated catalogs once per process: every `Models` collection (one per
-/// session open) shares it instead of deep-cloning the catalog.
 pub(crate) fn builtin_baseline(
   id: &'static str,
   build: impl FnOnce() -> Vec<AnyModel>,
@@ -117,18 +113,14 @@ pub(crate) fn builtin_baseline(
   Arc::clone(baselines.entry(id).or_insert_with(|| build().into()))
 }
 
-/// A generated chat catalog as provider models (TS
-/// `Object.values(X_MODELS)`).
 pub(crate) fn chat_models(catalog: &ChatModelCatalog) -> Vec<AnyModel> {
   catalog.values().cloned().map(AnyModel::Chat).collect()
 }
 
-/// A generated image catalog as provider models.
 pub(crate) fn image_models(catalog: &ImageModelCatalog) -> Vec<AnyModel> {
   catalog.values().cloned().map(AnyModel::Image).collect()
 }
 
-/// A generated classifier catalog as provider models.
 pub(crate) fn classifier_models(catalog: &ClassifierModelCatalog) -> Vec<AnyModel> {
   catalog
     .values()

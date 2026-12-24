@@ -1,6 +1,5 @@
 use super::{AgentView, CatalogLanding, DaemonCommand, Map, ModelCatalogUpdate, SessionUi, Value};
 
-/// The report lines of a `refresh_models` answer.
 fn report_lines(answer: &Value) -> Vec<String> {
   answer
     .get("lines")
@@ -13,7 +12,6 @@ fn report_lines(answer: &Value) -> Vec<String> {
 }
 
 impl SessionUi {
-  /// Start a refresh of the signed-in providers' model lists.
   pub(super) fn start_models_refresh(&mut self, view: &mut AgentView) {
     self.note("Refreshing model lists...", view);
     let client = self.client.clone();
@@ -39,8 +37,6 @@ impl SessionUi {
     });
   }
 
-  /// Fold what landed on the catalog channel: a fetched catalog, a
-  /// refresh's catalog and report lines, or a refresh's error row.
   pub(crate) fn apply_catalog_landing(&mut self, landing: CatalogLanding, view: &mut AgentView) {
     match landing {
       CatalogLanding::Fetched(update) => self.apply_model_catalog(update, view),

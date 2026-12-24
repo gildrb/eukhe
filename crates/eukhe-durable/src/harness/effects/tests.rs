@@ -28,8 +28,6 @@ async fn open(path: &std::path::Path) -> OpenChat {
   open_chat(jsonl(path).await, &setup, None).await.unwrap()
 }
 
-/// Start the run `key`, then record `drafts` in one commit: the run's
-/// number and the effects as recorded.
 async fn run_recording(
   chat: &OpenChat,
   key: &'static str,
@@ -53,10 +51,6 @@ async fn run_recording(
     .unwrap()
 }
 
-/// Ids follow on across runs, a replayed key records nothing new and
-/// gives the effect as first recorded, a replayed run start numbers
-/// nothing new, the ledger survives a reopen, and each run's report holds
-/// exactly its effects and the steps it treated as not run.
 #[tokio::test]
 async fn each_effect_is_recorded_once_in_its_run_and_survives_a_reopen() {
   let (_dir, path) = store_path();
@@ -147,8 +141,6 @@ async fn each_effect_is_recorded_once_in_its_run_and_survives_a_reopen() {
   reopened.harness.close(context()).await.unwrap();
 }
 
-/// A ledger an earlier release wrote (no `run`, no `ran`) reads as empty
-/// and records from `e1` in run 1.
 #[tokio::test]
 async fn a_ledger_written_before_runs_reads_none_and_records() {
   let old: EffectsState = from_json(&serde_json::json!({ "unknown": [] }).into()).unwrap();

@@ -46,8 +46,6 @@ async fn forwards_raw_smithy_response_headers_to_on_response() {
     .result()
     .await;
 
-  // The empty event stream documents that the callback fires before the
-  // stream is consumed.
   assert_eq!(result.stop_reason, StopReason::Error);
   let responses = responses
     .lock()

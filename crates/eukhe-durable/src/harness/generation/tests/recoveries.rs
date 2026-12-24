@@ -21,14 +21,10 @@ use crate::types::SubmissionStatus;
 
 pub(super) const ASK: &str = "go";
 
-/// Thinking of 47 characters: the faux provider counts 12 output tokens.
 pub(super) const THINKING: &str = "The user wants a plan. First I check the files.";
 
-/// The last message of each request the model got.
 pub(super) type Seen = Arc<Mutex<Vec<String>>>;
 
-/// A step that records the last message of its request, then replies
-/// with `content` and `stop_reason`.
 pub(super) fn reply(
   seen: &Seen,
   content: Vec<FauxContentBlock>,
@@ -56,20 +52,15 @@ pub(super) fn tick(id: &str) -> FauxContentBlock {
   faux_tool_call("tick", serde_json::Map::new(), Some(id.to_owned()))
 }
 
-/// How a run settled: its status, reason and detail.
 pub(super) type Settled = (SubmissionStatus, Option<String>, Option<JsonValue>);
 
-/// Run one input to its end: how it settled, and the messages of the
-/// transcript (its system entries aside), as `describe_message` shows them.
 pub(super) async fn settle(setup: &ChatSetup) -> (Settled, Vec<String>) {
   let (settled, lines, _) = settle_stops(setup).await;
   (settled, lines)
 }
 
-/// The stop reason and error of each assistant message of a transcript.
 pub(super) type Stops = Vec<(StopReason, Option<String>)>;
 
-/// [`settle`], and the stop reason and error of each assistant message.
 pub(super) async fn settle_stops(setup: &ChatSetup) -> (Settled, Vec<String>, Stops) {
   let chat = open_chat(Arc::new(MemoryStorage::new()), setup, None)
     .await
@@ -77,8 +68,6 @@ pub(super) async fn settle_stops(setup: &ChatSetup) -> (Settled, Vec<String>, St
   run_to_end(chat).await
 }
 
-/// [`settle`] with the agent at the thinking level `level`, and the stop
-/// reason and error of each assistant message.
 async fn settle_at(setup: &ChatSetup, level: ModelThinkingLevel) -> (Settled, Vec<String>, Stops) {
   let chat = open_chat(Arc::new(MemoryStorage::new()), setup, None)
     .await
@@ -121,7 +110,6 @@ async fn run_to_end(OpenChat { harness, root }: OpenChat) -> (Settled, Vec<Strin
     .filter_map(|message| match message {
       Message::System(_) => None,
       Message::User(_) | Message::Assistant(_) => Some(describe_message(message)),
-      // An error result shows its text, not only `error`.
       Message::ToolResult(result) => Some(format!(
         "result:{}:{}:{}",
         result.tool_call_id,
@@ -156,8 +144,6 @@ pub(super) fn user(text: &str) -> String {
   format!("user:{text}")
 }
 
-/// The length note of `attempt`, the `row`th of `cap` in a row, for a
-/// reply of only [`THINKING`].
 fn length_note(attempt: u64, row: u32, cap: u32) -> String {
   user(&format!(
     "Harness note, attempt {attempt}: your previous reply hit the 12-token output limit \
@@ -195,8 +181,6 @@ async fn a_length_stop_while_reasoning_is_retried_with_a_length_note_and_answers
   );
 }
 
-/// With no thinking level below the agent's (`off`), the ladder is the 3
-/// length notes; then the run fails, saying what it tried.
 #[tokio::test]
 async fn length_stops_while_reasoning_fail_the_run_after_three_length_notes() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -236,7 +220,6 @@ async fn length_stops_while_reasoning_fail_the_run_after_three_length_notes() {
   assert_eq!(setup.faux.get_pending_response_count(), 1);
 }
 
-/// A reasoning faux model: its ladder offers off to high.
 fn reasoning_setup() -> ChatSetup {
   chat_setup(RegisterFauxProviderOptions {
     models: Some(vec![FauxModelDefinition {
@@ -247,12 +230,8 @@ fn reasoning_setup() -> ChatSetup {
   })
 }
 
-/// What each request the model got held: its messages (system ones aside,
-/// as `describe_message` shows them) and its thinking level.
 type Asked = Arc<Mutex<Vec<(Vec<String>, Option<ThinkingLevel>)>>>;
 
-/// A step that records its request in `asked`, then replies with
-/// `content` and `stop_reason`.
 fn asked(
   asked: &Asked,
   content: Vec<FauxContentBlock>,
@@ -280,13 +259,6 @@ fn asked(
   })
 }
 
-/// Regression (v0.10.59, "only 58076 characters of thinking"): a reasoning
-/// model that keeps hitting the output limit while it reasons is not
-/// failed after 3 identical retries. Its ladder's last rung retries once
-/// one thinking level lower (`medium` below `high`), for that request
-/// only, and the answer lands. Every rung is quiet (no stop carries an
-/// error) and drops the cut reasoning: each retry sends the input and its
-/// one note.
 #[tokio::test]
 async fn length_stops_while_reasoning_climb_to_a_lower_level_and_answer() {
   let setup = reasoning_setup();
@@ -336,8 +308,6 @@ async fn length_stops_while_reasoning_climb_to_a_lower_level_and_answer() {
   );
 }
 
-/// Past the last rung the run fails, saying every rung it tried; the stop
-/// keeps the stop reason length.
 #[tokio::test]
 async fn length_stops_while_reasoning_fail_after_the_lower_level() {
   let setup = reasoning_setup();
@@ -376,8 +346,6 @@ async fn length_stops_while_reasoning_fail_after_the_lower_level() {
   assert_eq!(setup.faux.get_pending_response_count(), 1);
 }
 
-/// The redirect note of `attempt` for the call `same` with `{}`, the
-/// `row`th in a row.
 fn redirect_note(attempt: u64, row: u32) -> String {
   user(&format!(
     "Harness note, attempt {attempt}: you made the same tool calls 5 times in a row, and \
@@ -444,7 +412,6 @@ async fn a_hermes_tool_call_leaked_as_text_is_rebuilt_and_runs() {
     reply(&requests, vec![faux_text("done")], StopReason::Stop),
   ]);
   let ((status, reason, detail), lines) = settle(&setup).await;
-  // The rebuilt call's id names the request's cutoff and attempt.
   let result = lines
     .iter()
     .find(|line| line.starts_with("result:leak_"))
@@ -466,7 +433,6 @@ async fn a_hermes_tool_call_leaked_as_text_is_rebuilt_and_runs() {
   );
 }
 
-/// The leak note of `attempt`, the `row`th in a row.
 fn leak_note(attempt: u64, row: u32) -> String {
   user(&format!(
     "Harness note, attempt {attempt}: your previous reply wrote a tool call as hermes markup \
@@ -477,8 +443,6 @@ fn leak_note(attempt: u64, row: u32) -> String {
   ))
 }
 
-/// Markup is never an answer (law `rec_leak_notes_then_fails`): before, the third
-/// broken leak stood as the run's final answer.
 #[tokio::test]
 async fn a_broken_leaked_tool_call_is_noted_and_then_fails_the_run_after_two_notes() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -540,8 +504,6 @@ async fn a_reply_with_stop_reason_stop_runs_its_tool_calls() {
   );
 }
 
-/// The `truncated` result of a call of `tick` in a reply of 5 output
-/// tokens (the faux provider's `o200k_base` count of its two calls).
 fn truncated(id: &str) -> String {
   format!(
     "result:{id}:true:<harness>\n[error] Tool tick was not run: the reply hit the 5-token \
@@ -561,7 +523,6 @@ async fn no_call_of_a_reply_cut_at_the_output_limit_runs() {
     reply(&requests, vec![tick("c2")], StopReason::ToolUse),
     reply(&requests, vec![faux_text("done")], StopReason::Stop),
   ]);
-  // The tool's first run is the call of the next reply: `tick 0`.
   assert_eq!(
     (settle(&setup).await, seen(&requests)),
     (
@@ -586,10 +547,6 @@ async fn no_call_of_a_reply_cut_at_the_output_limit_runs() {
   );
 }
 
-/// A noted retry goes out at once, and the policy has no retries left. A
-/// transient retry would wait a full-jitter draw of up to 10^12 ms (the
-/// policy's base delay and cap): below the test's 60 s with a chance of
-/// 6 in 10^8.
 #[tokio::test]
 async fn a_noted_retry_is_sent_at_once_and_spends_no_retry() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());

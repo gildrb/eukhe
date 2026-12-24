@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW restart_turn_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (restart_turn_entry_reads), so the entry answers the model's answer,
-# encoded as the spec spells it (rtm.reply).
-
 import Base
 import ../../bend/restart_turn.bend as Rt
 import ../../bend/ffi_restart_turn.bend as FRt

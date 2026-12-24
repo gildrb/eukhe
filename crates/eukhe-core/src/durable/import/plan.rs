@@ -26,25 +26,19 @@ use crate::session::{
   migrate_to_current_version, parse_session_entries, session_path, timestamp_to_millis,
 };
 
-/// Where an imported entry's context range starts (`EntryRecord.head`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PlannedHead {
-  /// Not a head marker.
   None,
-  /// The range starts at the entry itself.
   SelfEntry,
-  /// The range starts at the planned entry with this index.
   Planned(usize),
 }
 
-/// One durable entry to append; `draft.head` is unset, see `head`.
 #[derive(Debug, Clone)]
 pub(super) struct PlannedEntry {
   pub(super) draft: EntryDraft,
   pub(super) head: PlannedHead,
 }
 
-/// What the import writes.
 #[derive(Debug, Clone)]
 pub(super) struct ImportPlan {
   pub(super) session_id: String,
@@ -53,26 +47,17 @@ pub(super) struct ImportPlan {
   pub(super) thinking_level: Option<ModelThinkingLevel>,
   pub(super) leaf_id: Option<String>,
   pub(super) entries: Vec<PlannedEntry>,
-  /// Branch rows neither imported as entries nor applied to agent state.
   pub(super) skipped_rows: usize,
 }
 
-/// Plan the import of a legacy session file's content.
-///
 /// # Errors
-///
-/// The content has no session header, the branch's thinking level is not a
-/// known level, or a row does not convert to the durable shapes.
 pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
   let mut entries = parse_session_entries(content);
-  // Migration fills ids and versions in place; it never turns a non-header
-  // row into a header, so the first row is answered once, by the match below.
   migrate_to_current_version(&mut entries);
   let (session_id, cwd) = match entries.first() {
     Some(FileEntry::Header { header }) => (header.id.to_string(), header.cwd.clone()),
     _ => return Err(ImportError::MissingHeader),
   };
-  // A header-only file has no entries, so no leaf (the header is not one).
   let leaf_id = entries
     .last()
     .filter(|entry| !matches!(entry, FileEntry::Header { .. }))
@@ -106,15 +91,12 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
 
 struct Planner<'a> {
   source: &'a [FileEntry],
-  /// File indices in the active branch, in root-to-leaf order.
   branch: &'a [usize],
   model: Option<ModelRef>,
   thinking_level: Option<&'a str>,
   entries: Vec<PlannedEntry>,
-  /// Branch position of each planned entry.
   positions: Vec<usize>,
   skipped_rows: usize,
-  /// Tool name of each assistant tool call planned so far, by call id.
   tool_names: HashMap<String, String>,
 }
 
@@ -203,8 +185,6 @@ impl<'a> Planner<'a> {
         )?;
         self.push(position, draft, PlannedHead::None);
       }
-      // Service tiers have no durable agent field; child usage is
-      // already folded into its assistant message by the parser.
       FileEntry::ServiceTierChange { .. }
       | FileEntry::ChildUsageAttributed { .. }
       | FileEntry::Label { .. }
@@ -216,8 +196,6 @@ impl<'a> Planner<'a> {
     Ok(())
   }
 
-  /// `message`, with a legacy tool result's missing `toolName` taken from
-  /// the assistant tool call it answers; records assistant tool calls.
   fn named_tool_result<'m>(&mut self, message: &'m AgentMessage) -> Cow<'m, AgentMessage> {
     match message {
       AgentMessage::Assistant(assistant) => {
@@ -242,11 +220,6 @@ impl<'a> Planner<'a> {
     }
   }
 
-  /// A `pi.compaction` entry whose range starts at the first imported
-  /// entry from `firstKeptEntryId` up to the compaction, or at itself when
-  /// nothing before it is kept. Legacy rows do not record why they ran:
-  /// rows with custom instructions came from `/compact` (`manual`), the
-  /// rest are recorded as `threshold`.
   fn compaction(
     &self,
     position: usize,
@@ -265,8 +238,6 @@ impl<'a> Planner<'a> {
           .position(|&planned| planned >= first_kept)
       })
       .map_or(PlannedHead::SelfEntry, PlannedHead::Planned);
-    // The typed summary: the legacy text without its file-list blocks,
-    // the lists from the row's details.
     let files = |key: &str| -> Vec<String> {
       payload
         .details
@@ -309,7 +280,6 @@ impl<'a> Planner<'a> {
   }
 }
 
-/// The durable entry of one `message` row.
 fn message_draft(message: &AgentMessage, id: &str) -> Result<EntryDraft, ImportError> {
   let model = llm_view(message, id)?;
   Ok(match message {
@@ -375,8 +345,6 @@ fn typed<D>(model: Option<Vec<Message>>, data: D) -> TypedEntryDraft<D> {
   }
 }
 
-/// What the legacy session sent the model for `message`, in pi-ai shapes;
-/// `None` when it sent nothing.
 fn llm_view(message: &AgentMessage, id: &str) -> Result<Option<Vec<Message>>, ImportError> {
   let converted = convert_to_llm(std::slice::from_ref(message));
   if converted.is_empty() {
@@ -385,8 +353,6 @@ fn llm_view(message: &AgentMessage, id: &str) -> Result<Option<Vec<Message>>, Im
   converted
     .iter()
     .map(|message| match message {
-      // A nameless tool result went out with an empty name; the old
-      // shape omits an empty name, the pi-ai shape requires it.
       AgentMessage::ToolResult(result) if result.tool_name.is_empty() => {
         let mut value = to_value(message, id)?;
         if let Some(object) = value.as_object_mut() {
@@ -410,8 +376,6 @@ fn to_value<T: Serialize>(value: &T, id: &str) -> Result<serde_json::Value, Impo
   })
 }
 
-/// Legacy-session (`eukhe_types::ai`/`session`) JSON into its pi-ai shape: both
-/// use the same camelCase wire form.
 fn convert<T: Serialize, U: DeserializeOwned>(value: &T, id: &str) -> Result<U, ImportError> {
   serde_json::to_value(value)
     .and_then(serde_json::from_value)

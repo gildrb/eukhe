@@ -20,128 +20,74 @@ use crate::{
   },
 };
 
-/// Maximum time allotted to the traversal.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// One `glob` call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobRequest {
-  /// Globs, files, or directories relative to the working directory,
-  /// separated by `;` (`src/**/*.ts; test/**/*.ts`). A bare glob such as
-  /// `*.rs` matches at any depth; a directory lists everything under it.
   pub path: String,
-  /// Include dot-prefixed files and directories.
   pub hidden: bool,
-  /// Respect `.gitignore`, `.ignore`, git excludes, and the global gitignore.
   pub gitignore: bool,
-  /// Paths returned, at most 200 (the default; `bend/doc_glob.bend`
-  /// `most`).
   pub limit: Option<NonZeroUsize>,
-  /// Ranked paths to skip before the returned ones; pages a long result.
   pub skip: u64,
 }
 
-/// A failed `glob`. `Display` is the model-facing message.
 #[derive(Debug, thiserror::Error)]
 pub enum GlobError {
-  /// The input contained no usable path target.
   #[error("`path` must contain non-empty globs or paths")]
   EmptyPath,
-  /// A traversal would start at the filesystem root.
   #[error("Searching from root directory '/' is not allowed")]
   RootSearch,
-  /// Every target, or the sole target, was missing.
   #[error("Path not found: {}", .paths.join(", "))]
-  PathNotFound {
-    /// Missing targets in request order.
-    paths: Vec<String>,
-  },
-  /// A glob's base is a file, not a directory.
+  PathNotFound { paths: Vec<String> },
   #[error("Path is not a directory: {path}")]
-  PathNotDirectory {
-    /// The rejected target.
-    path: String,
-  },
-  /// A `scheme://` target, which has no local filesystem walk.
+  PathNotDirectory { path: String },
   #[error("{scheme}:// targets are not supported yet")]
-  UnsupportedScheme {
-    /// Lowercase scheme without punctuation.
-    scheme: String,
-  },
-  /// A glob did not compile.
+  UnsupportedScheme { scheme: String },
   #[error("invalid glob pattern {pattern}: {source}")]
   InvalidPattern {
-    /// The rejected pattern.
     pattern: String,
-    /// The parser's explanation.
     #[source]
     source: globset::Error,
   },
-  /// The host's gate refused a target.
   #[error("Did not list {path}: {reason}")]
   Refused {
-    /// The target as the model wrote it.
     path: String,
-    /// Why the host's gate refused it.
     #[source]
     reason: AccessRefusal,
   },
-  /// The filesystem failed.
   #[error(transparent)]
   Workspace(#[from] std::io::Error),
-  /// A walk result lay outside the canonical traversal root.
   #[error("glob result escaped the canonical traversal root")]
   EscapedRoot,
 }
 
-/// One matching path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobMatch {
-  /// Path relative to the working directory (absolute outside it), `/`
-  /// separated; directories end in `/`.
   pub path: String,
-  /// Modification time in milliseconds since the Unix epoch; 0 when unknown.
   pub modified_ms: u64,
-  /// Whether the path names a directory.
   pub is_dir: bool,
 }
 
-/// A `glob` result: typed matches, notices, and the model-facing text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobOutput {
-  /// Newest first, then by path.
   pub matches: Vec<GlobMatch>,
-  /// Targets skipped because they were missing.
   pub missing_paths: Vec<String>,
-  /// Whether the deadline ended the walk.
   pub timed_out: bool,
-  /// Whether matches were left out (deadline or limit).
   pub truncated: bool,
-  /// Ranked paths skipped before `matches`.
   pub skip: u64,
-  /// The `skip` that returns the next paths, when more follow.
   pub next_skip: Option<u64>,
-  /// Timeout, paging, skipped-entry, and missing-path notices.
   pub notices: Vec<Notice>,
-  /// Model-facing listing: `# dir/` headings and bare file names.
   pub text: String,
 }
 
 impl GlobOutput {
-  /// The text followed by one `<diag>` line per notice.
   #[must_use]
   pub fn render(&self) -> String {
     crate::notice::with_notices(self.text.clone(), &self.notices)
   }
 }
 
-/// Lists paths matching `request.path` under `cwd`, each target after
-/// `gate` let the list of its real path.
-///
 /// # Errors
-/// [`GlobError`] for an empty or root target, a URL target, every target
-/// missing, a file used as a glob base, a bad glob, a target the gate
-/// refused, or a filesystem failure.
 pub(crate) fn glob(
   cwd: &Path,
   request: &GlobRequest,
@@ -210,8 +156,6 @@ fn glob_until(
         path: input.clone(),
         reason,
       })?;
-    // Walk the canonical root, but keep an external absolute root's spelling
-    // for display, normalizing only lexical `.` and `..`.
     let visible_root = (Path::new(&base).is_absolute() && !canonical.starts_with(&root))
       .then(|| crate::path::lexical_normalize(&target_path));
     found_paths += 1;
@@ -337,8 +281,6 @@ fn glob_until(
   })
 }
 
-/// The `;`-separated inputs; one input when the whole spelling exists or has
-/// no top-level `;`.
 fn split_inputs(root: &Path, raw: &str) -> Result<Vec<String>, GlobError> {
   if fs::metadata(root.join(raw)).is_ok() {
     return Ok(vec![raw.to_owned()]);
@@ -360,9 +302,6 @@ fn split_inputs(root: &Path, raw: &str) -> Result<Vec<String>, GlobError> {
   }
 }
 
-/// Splits an input at its first glob segment into a base directory and a
-/// pattern; a glob in the first segment matches at any depth under `.`.
-/// Without a glob, the input is the base and the pattern is `None`.
 fn parse_find_pattern(input: &str) -> (String, Option<String>) {
   let normalized = input.replace('\\', "/");
   let Some(start) = glob_start(&normalized) else {
@@ -382,9 +321,7 @@ fn parse_find_pattern(input: &str) -> (String, Option<String>) {
 
 struct WalkOutcome {
   timed_out: bool,
-  /// `.git` and `node_modules` entries the walk did not enter.
   excluded: Tally,
-  /// Entries the walk could not read.
   unreadable: Tally,
 }
 

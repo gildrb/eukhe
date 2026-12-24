@@ -35,7 +35,6 @@ pub(crate) fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// Kernel boots and cells run in real time.
 pub(crate) const WAIT_MS: u64 = 90_000;
 
 use super::kernel_test_lock;
@@ -43,8 +42,6 @@ use super::kernel_test_lock;
 mod factory_report;
 mod query;
 
-/// Directories, models, and the faux provider of one session that survive a
-/// reopen, like a worker host's own objects.
 pub(crate) struct Fixture {
   pub(crate) dir: TempDir,
   pub(crate) faux: FauxProviderHandle,
@@ -71,7 +68,6 @@ impl Fixture {
     self.open_configured(|_| {}).await
   }
 
-  /// Open with `configure` applied to the config last.
   pub(crate) async fn open_configured(
     &self,
     configure: impl FnOnce(&mut SessionConfig),
@@ -97,8 +93,6 @@ impl Fixture {
     open_session(config, cx()).await.expect("session opens")
   }
 
-  /// The namespace snapshot manifest of `conversation`'s kernel (written
-  /// after its payload).
   fn manifest_file(&self, conversation: ConversationId) -> PathBuf {
     manifest_path_in(
       crate::kernel::state_snapshot::session_snapshots_dir(
@@ -216,12 +210,9 @@ where
   }
 }
 
-/// The running cell's output as the live observers get it, each
-/// `tool_execution_update` applied in order; storage holds none of it.
 pub(crate) struct LiveOutput {
   _stream: AgentEventStream,
   text: Arc<Mutex<String>>,
-  /// Every published `details` change, in order.
   details: Arc<Mutex<Vec<JsonValue>>>,
 }
 
@@ -301,7 +292,6 @@ async fn streams_cell_output_into_the_live_tool_slot_and_answers_with_the_python
   let id = submit(&session, "go").await;
 
   wait_for_live_output(&live, "streamed\n").await;
-  // The durable slot says the call runs; its output is never stored.
   let slot = first_slot(&session).await.expect("a running slot");
   assert_eq!((slot.name.as_str(), slot.output), ("python", None));
   std::fs::write(&gate, "").expect("open the gate");
@@ -321,9 +311,6 @@ async fn streams_cell_output_into_the_live_tool_slot_and_answers_with_the_python
   session.close(cx()).await.expect("close");
 }
 
-/// A call that boots the kernel shows its startup stages, then moves its
-/// details to `running` once the kernel is up, so live clients (which show a
-/// `starting` call's stage note instead of its output) show the cell output.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_that_showed_startup_stages_publishes_running_before_its_output() {
   let _kernel = kernel_test_lock().await;
@@ -362,9 +349,6 @@ async fn a_call_that_showed_startup_stages_publishes_running_before_its_output()
   session.close(cx()).await.expect("close");
 }
 
-/// The end of a long cell output reaches the model (G2): the result keeps
-/// the head and the tail within the default bound, one `output_bounded`
-/// diagnostic names the omitted middle, and the artifact holds everything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn long_cell_output_keeps_its_end_and_spills_the_whole_to_an_artifact() {
   let _kernel = kernel_test_lock().await;
@@ -402,8 +386,6 @@ async fn long_cell_output_keeps_its_end_and_spills_the_whole_to_an_artifact() {
   session.close(cx()).await.expect("close");
 }
 
-/// A result value past the runtime's frame size reaches the artifact whole:
-/// nothing clips it before the one bound.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_huge_result_value_reaches_the_artifact_whole() {
   let _kernel = kernel_test_lock().await;
@@ -460,7 +442,6 @@ async fn abort_interrupts_the_running_cell_and_the_kernel_stays_usable() {
   assert!(first[0].is_error, "{first:?}");
   assert!(result_text(&first[0]).starts_with("started\n"), "{first:?}");
 
-  // The interrupt left the kernel idle: the next cell runs at once.
   fixture
     .faux
     .set_responses(vec![python("c2", "print(20 + 22)"), text("done")]);
@@ -514,15 +495,12 @@ async fn a_crash_mid_cell_answers_interrupted_and_the_reopened_kernel_revives_it
   let live = live_output(&session).await;
   let second = submit(&session, "block").await;
   wait_for_live_output(&live, "started\n").await;
-  // The worker dies: nothing more commits, and its kernel child dies too.
   session.harness().close(cx()).await.expect("harness close");
   let killed = std::process::Command::new("kill")
     .args(["-9", &pid])
     .status()
     .expect("kill runs");
   if !killed.success() {
-    // Under load the harness teardown reaped the child first; the
-    // kernel just has to be dead from here on.
     let alive = std::process::Command::new("kill")
       .args(["-0", &pid])
       .status()
@@ -539,8 +517,6 @@ async fn a_crash_mid_cell_answers_interrupted_and_the_reopened_kernel_revives_it
   assert_eq!(results.len(), 3, "{results:?}");
   assert_eq!(results[1].tool_call_id, "c2");
   assert!(results[1].is_error);
-  // Its streamed output was never stored: the crash lost it, and the
-  // interrupted answer holds only what is durable.
   assert_eq!(
         result_text(&results[1]),
         "<harness>\n[error] Tool python was interrupted and may have partially run. Check the state it changes (files, processes, jobs) before you run it again.\n</harness>"
@@ -548,7 +524,6 @@ async fn a_crash_mid_cell_answers_interrupted_and_the_reopened_kernel_revives_it
   assert_eq!(results[2].tool_call_id, "c3");
   assert_eq!(result_text(&results[2]), "42\n");
 
-  // `x` revived in full: nothing was lost, so the model is told nothing.
   assert!(
     !all.iter().any(|entry| {
       entry.kind == "eukhe.custom"
@@ -564,8 +539,6 @@ async fn a_crash_mid_cell_answers_interrupted_and_the_reopened_kernel_revives_it
   session.close(cx()).await.expect("close");
 }
 
-/// What a probe handler saw: the call id, its conversation, the payload's
-/// `n`, and whether the requesting cell's source rode along.
 type SeenCall = (Option<String>, Option<ConversationId>, Value, bool);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -630,14 +603,9 @@ async fn boundary_requests_schedule_and_the_requested_refinement_runs_after_the_
       }],
   })
   .to_string();
-  fixture.faux.set_responses(vec![
-    python("c1", code),
-    // The refinement planner's request, made by the after_tools hook.
-    text(&proposal),
-    text("done"),
-  ]);
-  // A one-turn session is too short to compact whatever the size of the
-  // roster's tool declarations, which count toward the kept tail.
+  fixture
+    .faux
+    .set_responses(vec![python("c1", code), text(&proposal), text("done")]);
   std::fs::write(
     fixture.dir.path().join("agent").join("settings.json"),
     r#"{"compaction":{"keepRecentTokens":1000000}}"#,
@@ -681,7 +649,6 @@ async fn boundary_requests_schedule_and_the_requested_refinement_runs_after_the_
       ),
     ]
   );
-  // The rows land between the requesting round and the final answer.
   let notice = all
     .iter()
     .position(|entry| custom_type(entry).as_deref() == Some("refinement_notice"))
@@ -698,8 +665,6 @@ async fn boundary_requests_schedule_and_the_requested_refinement_runs_after_the_
   session.close(cx()).await.expect("close");
 }
 
-/// The out-of-band kernel lanes never boot a kernel: a conversation whose
-/// kernel never started answers the definitive "Kernel is not running".
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn kernel_activity_answers_not_running_without_a_booted_kernel() {
   let fixture = Fixture::new();
@@ -731,9 +696,6 @@ async fn kernel_activity_answers_not_running_without_a_booted_kernel() {
   session.close(cx()).await.expect("close");
 }
 
-/// After a cell booted the conversation's kernel, the bash lane reaches its
-/// handle registry (the catalog lists the background handle; an unknown
-/// handle is the kernel's own refusal).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn kernel_bash_activity_reaches_the_booted_kernel() {
   let _kernel = kernel_test_lock().await;
@@ -782,9 +744,6 @@ async fn kernel_bash_activity_reaches_the_booted_kernel() {
   session.close(cx()).await.expect("close");
 }
 
-/// A factory `run` is preflighted before the kernel is asked: a spec whose
-/// declared model resolves nowhere fails loudly even with no kernel booted;
-/// a spec the host cannot read passes through to the kernel lane.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn kernel_factory_run_is_preflighted_before_the_kernel() {
   use crate::refinement::{empty_harness_state, save_harness_state, HarnessEntry, RefinementKind};
@@ -846,8 +805,6 @@ async fn kernel_factory_run_is_preflighted_before_the_kernel() {
   session.close(cx()).await.expect("close");
 }
 
-/// The root conversation's kernel in the session's pool, when one was
-/// created (never creates one).
 fn root_kernel(session: &EukheSession) -> Option<super::kernels::ConversationKernel> {
   session
     .deps()
@@ -878,15 +835,10 @@ fn process_alive(pid: i32) -> bool {
     .success()
 }
 
-/// The daemon's prewarm (TS `prewarmIpythonKernel`): a top-level session
-/// that asks for it boots its kernel at open with no `python` call, so a
-/// compaction with no tool use still lands the hidden `ipython_state`
-/// notice (the `kernel_prewarm` contract on the durable pool).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_prewarmed_root_boots_at_open_and_its_compaction_lands_the_state_notice() {
   let _kernel = kernel_test_lock().await;
   let fixture = Fixture::new();
-  // A tiny keep window so the short conversation still finds a cut.
   std::fs::write(
     fixture.dir.path().join("agent").join("settings.json"),
     r#"{"compaction":{"keepRecentTokens":1}}"#,
@@ -897,7 +849,6 @@ async fn a_prewarmed_root_boots_at_open_and_its_compaction_lands_the_state_notic
     .await;
   wait_for_prewarmed_boot(&session).await;
 
-  // Plain text turns (no tool use), then the summarizer's reply.
   fixture.faux.set_responses(vec![
     text("history one noted"),
     text("history two noted"),
@@ -948,12 +899,6 @@ async fn a_prewarmed_root_boots_at_open_and_its_compaction_lands_the_state_notic
   session.close(cx()).await.expect("close");
 }
 
-/// The TS depth gate: a subagent session keeps the lazy first-call start
-/// despite the prewarm flag, and a fresh root without the flag (and
-/// without a snapshot) stays lazy too. The prewarm decision is made while
-/// the session opens (a firing prewarm creates the conversation's kernel
-/// before `open_session` returns), so an empty pool right after open is
-/// conclusive.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn subagents_and_unflagged_roots_stay_lazy() {
   let fixture = Fixture::new();
@@ -978,8 +923,6 @@ async fn subagents_and_unflagged_roots_stay_lazy() {
   unflagged.close(cx()).await.expect("close");
 }
 
-/// Closing a session takes its prewarmed kernel process down (the old
-/// engine's `kernel_teardown` prewarm contract on the durable pool).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn closing_a_session_kills_its_prewarmed_kernel_process() {
   let _kernel = kernel_test_lock().await;
@@ -997,11 +940,8 @@ async fn closing_a_session_kills_its_prewarmed_kernel_process() {
   .await;
 }
 
-/// The blocking budget of the detach tests: long enough for a booted
-/// kernel to start a cell, far shorter than the cells they hold open.
 const TEST_BUDGET_MS: u64 = 3_000;
 
-/// Open with `toolBlockingBudgetMs` set and every settled job captured.
 async fn open_with_budget(
   fixture: &Fixture,
 ) -> (
@@ -1025,7 +965,6 @@ async fn open_with_budget(
   (session, settled)
 }
 
-/// A cell that loops until `gate` exists, printing `started` first.
 pub(crate) fn gated_cell(gate: &std::path::Path, then: &str) -> String {
   format!(
         "import os, time\nprint('started', flush=True)\nwhile not os.path.exists({gate:?}):\n    time.sleep(0.02)\n{then}",
@@ -1033,7 +972,6 @@ pub(crate) fn gated_cell(gate: &std::path::Path, then: &str) -> String {
     )
 }
 
-/// The turn's submission settles within `bound`; a held turn fails the test.
 async fn settle_within(session: &EukheSession, id: SubmissionId, bound: Duration) {
   let settled = tokio::time::timeout(bound, settle(session, id)).await;
   assert_eq!(
@@ -1059,10 +997,6 @@ async fn job_request(session: &EukheSession, request: &str, data: Value) -> Valu
   .expect("the jobs request")
 }
 
-/// Cause 1 of the stuck-session audit: a cell that outlives the runtime's
-/// blocking budget no longer holds the turn (ADR 0010). Its call settles
-/// `detached` with the output so far and a job reference, the turn goes
-/// on, and the cell's end settles the job with its whole output.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cell_past_the_blocking_budget_detaches_and_its_end_settles_the_job() {
   let _kernel = kernel_test_lock().await;
@@ -1105,7 +1039,6 @@ async fn a_cell_past_the_blocking_budget_detaches_and_its_end_settles_the_job() 
       output: "started\nfinished\n42".to_owned(),
     }
   );
-  // A wait that names the job takes it even though its notice was sent.
   let waited = job_request(&session, "jobs.wait", json!({ "targets": [job] })).await;
   assert_eq!(waited["end"], "job", "{waited}");
   assert_eq!(waited["job"]["state"], "ok");
@@ -1113,11 +1046,6 @@ async fn a_cell_past_the_blocking_budget_detaches_and_its_end_settles_the_job() 
   session.close(cx()).await.expect("close");
 }
 
-/// A job's notice handed to the session's wake counts as a queued input
-/// until the wake has queued it: a wait polling in between ends on that
-/// message, which follows its result. Before, the job read delivered and
-/// no input read queued yet, so the wait answered "Nothing to wait for"
-/// (`jobs_wait_e2e` under load, where the wake's admission task ran late).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_notice_on_its_way_into_the_conversation_ends_a_wait_as_a_message() {
   let _kernel = kernel_test_lock().await;
@@ -1132,7 +1060,6 @@ async fn a_notice_on_its_way_into_the_conversation_ends_a_wait_as_a_message() {
     json!({ "toolBlockingBudgetMs": TEST_BUDGET_MS }).to_string(),
   )
   .expect("settings");
-  // The wake keeps each notice in admission until the test releases it.
   let (admitting_tx, mut admitting) = tokio::sync::mpsc::unbounded_channel();
   let session = fixture
     .open_configured(move |config| {
@@ -1153,7 +1080,6 @@ async fn a_notice_on_its_way_into_the_conversation_ends_a_wait_as_a_message() {
   let waited = job_request(&session, "jobs.wait", json!({})).await;
   assert_eq!(waited["end"], "message", "{waited}");
 
-  // Admitted (here: dropped), the notice is no longer the wait's.
   drop(admission);
   let nothing = session
     .deps()
@@ -1174,10 +1100,6 @@ async fn a_notice_on_its_way_into_the_conversation_ends_a_wait_as_a_message() {
   session.close(cx()).await.expect("close");
 }
 
-/// A `jobs.wait` that watches a detached cell when it ends takes its
-/// result: the session's job-settled notice is not sent as well. Before,
-/// the wait was clamped to the blocking budget and every result also
-/// reached the session as a notice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_waited_job_is_delivered_by_the_wait_alone() {
   let _kernel = kernel_test_lock().await;
@@ -1201,7 +1123,6 @@ async fn a_waited_job_is_delivered_by_the_wait_alone() {
     call: None,
     signal: None,
   }));
-  // The wait outlives the blocking budget: it is no longer clamped to it.
   assert!(
     tokio::time::timeout(Duration::from_millis(TEST_BUDGET_MS + 500), &mut waiting)
       .await
@@ -1240,11 +1161,6 @@ async fn a_waited_job_is_delivered_by_the_wait_alone() {
   session.close(cx()).await.expect("close");
 }
 
-/// A call that finds the kernel held by a detached cell is answered at
-/// once with the job, without running its code or waiting for the job;
-/// `jobs.cancel` stops the job through the kernel's abort, its reply
-/// carries the end (the agent's own stop sends no notice), and the kernel
-/// serves the next cell.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_on_a_kernel_held_by_a_job_reports_it_busy_and_a_cancel_stops_the_job() {
   let _kernel = kernel_test_lock().await;

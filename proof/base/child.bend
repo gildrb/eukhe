@@ -1,14 +1,8 @@
-# eukhe: lemmas the proofs of two or more areas share: child
-
 import Base
 import ../../bend/child.bend as Ch
 import ./logic/logic.bend as LLogicLogic
 import ./nat.bend as LNat
 
-# The watch
-# ---------
-
-# an owed report stays owed through any more polls
 def pc.owe_stops(hs: List<&2, Ch.Hush>, +cfg: Ch.Cfg, +k: Ch.Report) -> {Ch.Next.watching(Ch.hush(hs, cfg, Ch.Owe{k})) == False{} : Bool}:
   match hs:
     case Nil{}:
@@ -16,7 +10,6 @@ def pc.owe_stops(hs: List<&2, Ch.Hush>, +cfg: Ch.Cfg, +k: Ch.Report) -> {Ch.Next
     case h <> t:
       pc.owe_stops(t, cfg, k)
 
-# the token the watch holds is no progress
 def pc.moved_self(+tok: Maybe<&2, Nat>) -> {False{} == Ch.moved(tok, tok) : Bool}:
   match tok:
     case None{}:
@@ -25,8 +18,6 @@ def pc.moved_self(+tok: Maybe<&2, Nat>) -> {False{} == Ch.moved(tok, tok) : Bool
       %Equal.sym(Bool, Nat.is_eq(x, x), True{}, LNat.eq_refl(x)) : {False{} == Bool.not(_) : Bool}
       {==}
 
-# from the clock spend(r, tok, n), quiet polls hs, at least r of them,
-# end the watch: each takes 1 ms or more off the r ms left
 def pc.stall(hs: List<&2, Ch.Hush>, +cfg: Ch.Cfg, +r: Nat, +tok: Maybe<&2, Nat>, +n: Nat, long: {Nat.is_le(r, List.length(&2, Ch.Hush, hs)) == True{} : Bool}) -> {Ch.Next.watching(Ch.hush(hs, cfg, Ch.spend(r, tok, n))) == False{} : Bool}:
   match hs:
     case Nil{}:
@@ -59,7 +50,6 @@ def pc.stall(hs: List<&2, Ch.Hush>, +cfg: Ch.Cfg, +r: Nat, +tok: Maybe<&2, Nat>,
                     case 1n+u:
                       pc.stall(t, cfg, Nat.sub(p, dt), tok, 1n+u, LNat.le_trans(Nat.sub(p, dt), p, List.length(&2, Ch.Hush, t), LNat.sub_le(p, dt), long))
 
-# a clock with nothing left ends at the next quiet poll
 def pc.spent(h: Ch.Hush, hs: List<&2, Ch.Hush>, +cfg: Ch.Cfg, +tok: Maybe<&2, Nat>, +n: Nat) -> {Ch.Next.watching(Ch.hush(h <> hs, cfg, Ch.Watch{Ch.W{tok, 0n, n}})) == False{} : Bool}:
   match h:
     case Ch.Same{+dt}:

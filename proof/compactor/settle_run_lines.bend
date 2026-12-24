@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW settle_run_lines
-# Induction on the outcomes, over the view: an outcome of a call of line
-# j changes line k by Pend.after when j is k and leaves it as it was
-# otherwise (srl.hit, by induction on the view and both indexes), so line
-# k ends as Pend.run of the outcomes of its own calls (srl.go), which is
-# the count's line (pend_run_counts).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 import ./pend_run_counts.bend as PPendRunCounts
 
-# a view line after the outcomes os, by Pend.run
 def srl.run(os: List<&2, C.Outcome>, m: Maybe<&2, C.Pend>) -> Maybe<&2, C.Pend>:
   match m:
     case None{}:
@@ -48,7 +40,6 @@ def srl.go(es: List<&2, C.End>, +ps: List<&2, C.Pend>, +k: Nat) -> {List.get(&2,
       Equal.trans(Maybe<&2, C.Pend>, List.get(&2, C.Pend, C.run(rest, h), k), srl.run(oo, List.get(&2, C.Pend, h, k)), srl.run(Compactor.keep_if(Nat.is_eq(j, k), o, oo), List.get(&2, C.Pend, ps, k)),
         srl.go(rest, h, k), srl.hit(ps, j, k, o, oo))
 
-# Pend.run is the count's line
 def srl.counts(+os: List<&2, C.Outcome>, m: Maybe<&2, C.Pend>) -> {srl.run(os, m) == Compactor.line_after(os, m) : Maybe<&2, C.Pend>}:
   match m:
     case None{}:

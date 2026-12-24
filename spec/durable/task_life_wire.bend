@@ -1,18 +1,8 @@
-# durable (spec): the wire of the task lifecycle entry
-# (bend/ffi_task_life.bend) as the laws of area task_life
-# (laws/task_life.bend, section entry) read it: the requests and replies
-# spelled with the wire primitives only (bend/wire.bend; their round
-# trips: laws/wire.bend), and what fits the wire. A spec: the shipped code
-# never calls it.
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
-
-# Spellers: a request as Rust writes it
-# -------------------------------------
 
 def w_policy(p: Tl.Policy, rest: String) -> String:
   match p:
@@ -91,7 +81,6 @@ def w_row(r: Tl.Row, rest: String) -> String:
 def w_bools(xs: List<&2, Bool>, rest: String) -> String:
   Wr.put_list(~Bool, ~Wr.put_bool, xs, rest)
 
-# a request, then rest
 def w_req(q: FTl.Req, rest: String) -> String:
   match q:
     case FTl.QStep{x, e}:
@@ -104,9 +93,6 @@ def w_req(q: FTl.Req, rest: String) -> String:
       Wr.put_nat(3n, w_mark(a, w_mark(b, rest)))
     case FTl.QCascade{x, m, rs}:
       Wr.put_nat(4n, w_st(x, w_mark(m, Wr.put_list(~Tl.Row, ~w_row, rs, rest))))
-
-# Spellers: the reply, as Rust reads it
-# -------------------------------------
 
 def w_why(y: Tl.Why) -> Nat:
   match y:
@@ -134,18 +120,6 @@ def w_joined(r: Bool & List<&2, Bool>) -> String:
   (ok, ms) = r
   Wr.put_bool(ok, w_bools(ms, ""))
 
-# the reply to a request: the rules' decision, spelled as Rust reads it.
-# The rules are the model's (bend/task_life.bend); the laws of
-# laws/task_life.bend state them: step by task_life_live_steps,
-# task_life_only_running_commits, task_life_running_commits,
-# task_life_held_steps and task_life_terminal_absorbs; resume by
-# task_life_resume_moves_only_running, task_life_resume_rechecks_fail_fast
-# and task_life_resume_rechecks_only_fail_fast; join by
-# task_life_join_may_run, task_life_join_marks_live_unfailed,
-# task_life_join_all_settled_quiet, task_life_join_fail_fast_quiet and
-# task_life_join_fail_fast_aborts; merge by task_life_mark_merge; cascade
-# by task_life_cascade_keeps_others, task_life_cascade_needs_intent,
-# task_life_cascade_request and task_life_cascade_restart
 def w_reply(q: FTl.Req) -> String:
   match q:
     case FTl.QStep{x, e}:
@@ -158,9 +132,6 @@ def w_reply(q: FTl.Req) -> String:
       w_mark(Tl.merge(a, b), "")
     case FTl.QCascade{x, m, rs}:
       Wr.put_list(~Tl.Mark, ~w_mark, Tl.cascade(x, m, rs), "")
-
-# Bounds: every handle and count of a request fits the wire
-# ----------------------------------------------------------
 
 def fit_outcome(o: Tl.Outcome) -> Bool:
   match o:

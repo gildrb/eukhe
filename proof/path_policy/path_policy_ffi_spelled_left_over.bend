@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_spelled_left_over
-#
-# PROOF of LAW path_policy_ffi_spelled_left_over: the spec's spelling is
-# the entry's encoding (pe.put), which reads back with the rest after it
-# (path_policy_ffi_request_round_trip); the rest is not empty, so the
-# entry answers the left-over error.
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp

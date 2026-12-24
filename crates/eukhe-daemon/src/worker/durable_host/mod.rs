@@ -29,7 +29,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Why a session could not be hosted.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum HostError {
   #[error(transparent)]
@@ -40,31 +39,17 @@ pub(crate) enum HostError {
   Session(#[from] SessionError),
 }
 
-/// A create-config faux script (`script`) as the model collection every
-/// session of the worker shares: its responses are consumed in order across
-/// the worker's sessions (a replacement continues the script where the
-/// replaced session left it).
-///
-/// `"chatMemory": true` in the script (verification seam, default off)
-/// gives the worker's root sessions the chat memory like an unscripted
-/// session; the compactor's model calls (lines too long to be free) then
-/// take the script's next responses, in order with the turns'.
 #[derive(Clone)]
 pub(crate) struct ScriptedModels {
   models: Models,
   model: ModelRequest,
-  /// The scripted model the compactor asks, when the script opts into
-  /// the chat memory.
   compactor: Option<Model>,
-  /// The scripted provider, whose request counter tests observe.
   #[cfg(test)]
   provider: eukhe_ai::providers::faux_script::FauxScriptProvider,
 }
 
 impl ScriptedModels {
   /// # Errors
-  ///
-  /// The script is malformed.
   pub(crate) fn parse(script: &serde_json::Value) -> Result<Self, FauxScriptError> {
     let chat_memory = script
       .get("chatMemory")
@@ -85,18 +70,11 @@ impl ScriptedModels {
     })
   }
 
-  /// Model requests the script has served so far: the provider takes
-  /// the script's next response when a request starts.
   #[cfg(test)]
   pub(crate) fn requests(&self) -> u64 {
     self.provider.call_count()
   }
 
-  /// The compactor of a script that opts into the chat memory
-  /// (`"chatMemory": true`), for the chat of session `session_id`;
-  /// `None` keeps scripted sessions without it. Its collection is its
-  /// own over the script's rows (their response queue stays shared), and
-  /// every request it sends passes that session's budget.
   pub(crate) fn chat_memory_summarizer(
     &self,
     agent_dir: &Path,
@@ -116,13 +94,6 @@ impl ScriptedModels {
     })
   }
 
-  /// Whether the script serves instead of `request`: the script serves
-  /// every turn of the session, whatever model the create named (the old
-  /// scripted engine ignored the selection), so a missing request or one
-  /// naming another provider (a scripted RLM child inheriting its
-  /// parent's off-catalog selector) runs on the scripted model, since
-  /// the script's collection holds no other provider to resolve it
-  /// against.
   pub(crate) fn overrides(&self, request: Option<&ModelRequest>) -> bool {
     request.is_none_or(|request| {
       request
@@ -133,8 +104,6 @@ impl ScriptedModels {
   }
 }
 
-/// The chat memory's compactor on a faux script: each call completes on
-/// the scripted model (taking the script's next response).
 pub(crate) struct ScriptedSummarizer {
   models: Models,
   model: Model,
@@ -152,30 +121,22 @@ impl eukhe_core::memory::Summarizer for ScriptedSummarizer {
       let message = models
         .complete_simple(&model, context, SimpleStreamOptions::default().into())
         .await;
-      // A scripted reply arrives whole: its response starts with it.
       started.signal();
       Ok(message)
     })
   }
 }
 
-/// What the worker opens a session with.
 pub(crate) struct HostRequest {
-  /// The eukhe session config (cwd, id, storage, role, model, memory...).
   pub(crate) config: SessionConfig,
-  /// The worker's faux script models: the session's models become them
-  /// and its model the scripted one.
   pub(crate) scripted: Option<ScriptedModels>,
 }
 
-/// One open session on the worker.
 pub(crate) struct HostedSession {
   session_id: String,
   storage_dir: Option<PathBuf>,
   harness: Harness,
   deps: Arc<HostDeps>,
-  /// `None` once closed. Commands clone the `Arc` for the duration of
-  /// one call; [`HostedSession::close`] closes it.
   session: Mutex<Option<Arc<EukheSession>>>,
   lease: Mutex<Option<Arc<SessionLease>>>,
   bridge: Mutex<Option<EventBridge>>,
@@ -192,14 +153,7 @@ impl std::fmt::Debug for HostedSession {
 }
 
 impl HostedSession {
-  /// Take the storage lease (JSONL storages), open the session (legacy
-  /// import, Harness open, root, services, `resume()`), and return it.
-  /// The event bridge starts separately ([`HostedSession::show`]).
-  ///
   /// # Errors
-  ///
-  /// The lease is held by a live process, or the session cannot be
-  /// opened.
   pub(crate) async fn open(
     request: HostRequest,
     agent_dir: &Path,
@@ -228,8 +182,6 @@ impl HostedSession {
     };
     let mut models_json_diagnostics = Vec::new();
     if let Some(scripted) = scripted {
-      // The agent dir's `models.json` composes over the script (its
-      // models list and switch like the old registry's).
       models_json_diagnostics = compose_models_json(&scripted.models, agent_dir);
       if scripted.overrides(config.model.as_ref()) {
         config.model = Some(scripted.model);
@@ -238,7 +190,6 @@ impl HostedSession {
     }
     let session_id = config.session_id.clone();
     let session = open_session(config, cx).await?;
-    // Each bad models.json entry shows on the settings-error row.
     session
       .deps()
       .settings
@@ -259,12 +210,10 @@ impl HostedSession {
     })
   }
 
-  /// The durable session id (`UUIDv7`).
   pub(crate) fn session_id(&self) -> &str {
     &self.session_id
   }
 
-  /// `<sessions_dir>/<id>/`; `None` for an in-memory (`noSession`) session.
   pub(crate) fn storage_dir(&self) -> Option<&Path> {
     self.storage_dir.as_deref()
   }
@@ -277,37 +226,20 @@ impl HostedSession {
     &self.deps
   }
 
-  /// The open session.
-  ///
   /// # Errors
-  ///
-  /// `Harness is closed` after [`HostedSession::close`].
   pub(crate) fn session(&self) -> SessionResult<Arc<EukheSession>> {
     lock(&self.session)
       .clone()
       .ok_or_else(|| SessionError::error("Harness is closed"))
   }
 
-  /// The conversation the user talks to (the session's main
-  /// conversation: the root unless a fork or tree move changed it).
-  ///
   /// # Errors
-  ///
-  /// `Harness is closed`.
   pub(crate) fn main(&self) -> SessionResult<Conversation> {
     Ok(self.session()?.main())
   }
 
-  /// Resolves once every event batch committed so far reached the wire
-  /// (immediately without a bridge).
-  ///
-  /// A commit publishes to its listeners in turn on the session line, so
-  /// a submission waiter can wake before the event stream queued the same
-  /// commit's frames. One read on the line first passes that publication.
   pub(crate) async fn events_delivered(&self) {
     if let Ok(main) = self.main() {
-      // A closed harness ends the event stream too, which resolves
-      // `delivered` below: the barrier read has nothing left to pass.
       let barrier = self
         .harness
         .conversation(main.id(), &eukhe_chord::context::BACKGROUND_CONTEXT);
@@ -321,11 +253,7 @@ impl HostedSession {
     }
   }
 
-  /// Show `conversation`: stop the previous bridge, start one on it.
-  ///
   /// # Errors
-  ///
-  /// The event stream cannot be attached.
   pub(crate) async fn show(
     &self,
     conversation: &Conversation,
@@ -361,12 +289,7 @@ impl HostedSession {
     Ok(())
   }
 
-  /// Stop the bridge, close the Harness (pending commits flush), and
-  /// release the storage lease. Idempotent.
-  ///
   /// # Errors
-  ///
-  /// The Harness close fails (the lease is released either way).
   pub(crate) async fn close(&self, cx: &Context) -> SessionResult<()> {
     let bridge = lock(&self.bridge).take();
     if let Some(bridge) = bridge {
@@ -383,9 +306,6 @@ impl HostedSession {
   }
 }
 
-/// The worker's session slot: the hosted session once `create` opened it.
-/// Feature handlers clone the `Arc` out and never hold the slot's lock
-/// across an await.
 #[derive(Clone, Default)]
 pub(crate) struct SessionSlot {
   inner: Arc<Mutex<Option<Arc<HostedSession>>>>,
@@ -396,7 +316,6 @@ impl SessionSlot {
     lock(&self.inner).clone()
   }
 
-  /// Install `session`, returning the replaced one (the caller closes it).
   pub(crate) fn replace(&self, session: Arc<HostedSession>) -> Option<Arc<HostedSession>> {
     lock(&self.inner).replace(session)
   }
@@ -405,7 +324,6 @@ impl SessionSlot {
     lock(&self.inner).take()
   }
 
-  /// Take the installed session only if it is `expected`.
   pub(crate) fn take_if(&self, expected: &Arc<HostedSession>) -> Option<Arc<HostedSession>> {
     let mut current = lock(&self.inner);
     if current
@@ -419,9 +337,6 @@ impl SessionSlot {
   }
 }
 
-/// The storage of a session: `<sessions_dir>/<id>/`. A `sessionPath` names
-/// either that directory or a legacy `<sessions_dir>/<id>.jsonl` (imported
-/// on first open into the sibling directory).
 #[must_use]
 pub(crate) fn storage_for_path(path: &Path) -> (String, PathBuf) {
   if path
@@ -441,8 +356,6 @@ pub(crate) fn storage_for_path(path: &Path) -> (String, PathBuf) {
   }
 }
 
-/// Whether a durable session exists at `path` (its directory, or a legacy
-/// file still to import).
 #[must_use]
 pub(crate) fn session_exists(path: &Path) -> bool {
   let (_, dir) = storage_for_path(path);
@@ -463,7 +376,6 @@ mod tests {
         dir.to_path_buf()
       )
     );
-    // A legacy JSONL file maps to the sibling directory it imports into.
     assert_eq!(
       storage_for_path(Path::new("/s/abc.jsonl")),
       ("abc".to_owned(), PathBuf::from("/s/abc"))

@@ -10,23 +10,14 @@ use crate::models::resolver::{model_reference as registry_reference, scope_match
 use crate::models::roles::role_table;
 use crate::settings::SettingsManager;
 
-/// What a request does after its model failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-  /// The run's own retry goes on with the model.
   Keep,
-  /// The request goes on with the model at this place of the candidates,
-  /// then the defaults.
   Switch(usize),
-  /// The request waits for the usage limit's reset at `until_ms`.
   Hold { until_ms: u64 },
-  /// The request ends with this failure: the cause its report names.
   End(Why),
 }
 
-/// The models the user configured, in the order a failed request tries
-/// them ([`configured_references`]), as the runtime's models: each is one
-/// of `available` (its provider has credentials), once.
 #[must_use]
 pub fn configured_models(settings: &SettingsManager, available: &[Model]) -> Vec<Model> {
   let registry: Vec<RegistryModel> = available
@@ -39,13 +30,6 @@ pub fn configured_models(settings: &SettingsManager, available: &[Model]) -> Vec
     .collect()
 }
 
-/// The models the user configured to do the run's work ("provider/model-id"),
-/// in the order a failed request tries them: the `enabledModels` scope, then
-/// the model of each work role ([`does_work`]), in `ModelRole::ALL` order
-/// (the chat role's is `defaultProvider`/`defaultModel`). A model configured
-/// only for a side job (memory, summaries, titles, judgments, translation,
-/// `rlm.query`) is none. Each is one of `available` (its provider has
-/// credentials), once.
 #[must_use]
 pub fn configured_references(
   settings: &SettingsManager,
@@ -75,10 +59,6 @@ pub fn configured_references(
   references
 }
 
-/// Whether `role`'s model does the run's work (the chat, the worker,
-/// subagents, turns with images, the phone gateway), so a failed run may
-/// go on with it. A side job's model (memory, summaries, `rlm.query`,
-/// titles, judgments, translation, speech, dictation) never takes the run.
 const fn does_work(role: ModelRole) -> bool {
   match role {
     ModelRole::Chat
@@ -97,10 +77,6 @@ const fn does_work(role: ModelRole) -> bool {
   }
 }
 
-/// The default model of each provider the user is signed in to, in
-/// provider id order: each is one of `available` (its provider has
-/// credentials) and the provider's default
-/// ([`eukhe_ai::quirks::provider_defaults`]).
 #[must_use]
 pub fn signed_in_defaults(available: &[Model]) -> Vec<Model> {
   provider_defaults()
@@ -108,15 +84,8 @@ pub fn signed_in_defaults(available: &[Model]) -> Vec<Model> {
     .collect()
 }
 
-/// What a request does after its model failed for `why`, with the
-/// configured `candidates` in order, the signed-in `defaults` in order,
-/// and the models it already `tried` (its own model first)
-/// (`rules::choose`). Each model is named by its first place in
-/// `candidates`, then `defaults`, then `tried`; a switch names its place
-/// in `candidates` then `defaults`.
 #[must_use]
 pub fn step(why: Why, candidates: &[Model], defaults: &[Model], tried: &[Model]) -> Step {
-  // A reference always denotes its first position across all three lists.
   let mut positions = std::collections::HashMap::new();
   let ids: Vec<u64> = candidates
     .iter()
@@ -145,14 +114,8 @@ pub fn step(why: Why, candidates: &[Model], defaults: &[Model], tried: &[Model])
   }
 }
 
-/// The fix an end report on a provider without a usable login names,
-/// before the provider's id.
 pub(crate) const LOGIN_FIX: &str = "Fix: run eukhe and type /login";
 
-/// The report of a request that ended because `from` failed for `cause`
-/// ([`Step::End`]) and no other model could take it: the cause and the
-/// one command that fixes it. `None` for a cause with no such command
-/// (the provider's own failure stands).
 #[must_use]
 pub fn end_report(cause: Why, from: &Model, error: &str) -> Option<String> {
   match cause {
@@ -165,8 +128,6 @@ pub fn end_report(cause: Why, from: &Model, error: &str) -> Option<String> {
   }
 }
 
-/// Why a request left `from`, for the run's report: the failure, with the
-/// provider's own error.
 #[must_use]
 pub fn reason(why: Why, from: &Model, error: &str) -> String {
   match why {
@@ -214,7 +175,6 @@ mod tests {
     }
   }
 
-  /// The candidates of the settings `settings` over `available`.
   fn candidates(settings: &serde_json::Value, available: &[Model]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("settings.json"), settings.to_string()).unwrap();
@@ -225,10 +185,6 @@ mod tests {
       .collect()
   }
 
-  /// A model the user configured to do the run's work whose provider has
-  /// credentials is a candidate: the scope's in its order, then the work
-  /// roles' (chat, image, subagent, worker, gateway); one without
-  /// credentials (absent from `available`) never is.
   #[test]
   fn candidates_are_the_work_models_with_credentials() {
     let available = [
@@ -263,9 +219,6 @@ mod tests {
     );
   }
 
-  /// A model configured only for a side job (memory, summaries,
-  /// `rlm.query`) is no candidate, though its provider has credentials;
-  /// the same model configured for work too keeps its work place.
   #[test]
   fn a_side_jobs_model_is_a_candidate_only_when_it_also_does_work() {
     let available = [
@@ -304,9 +257,6 @@ mod tests {
     );
   }
 
-  /// The default model of every provider with credentials, in provider
-  /// id order: another model of a signed-in provider is none, nor is the
-  /// default of a provider without credentials.
   #[test]
   fn defaults_are_the_signed_in_providers_default_models() {
     let default = |provider: &str| {
@@ -327,8 +277,6 @@ mod tests {
     );
   }
 
-  /// The core's choice names a model by its place: past the tried ones,
-  /// the candidates first, then the defaults; an end carries its cause.
   #[test]
   fn the_step_names_the_first_untried_candidate_then_default() {
     let candidates = [model("p", "a"), model("q", "b"), model("r", "c")];
@@ -365,9 +313,6 @@ mod tests {
     );
   }
 
-  /// An end on a provider without a usable login names the cause and
-  /// the command that signs in again; every other end keeps the
-  /// provider's own failure.
   #[test]
   fn an_end_on_a_login_names_the_login_command() {
     let from = model("anthropic", "claude-haiku-4-5");

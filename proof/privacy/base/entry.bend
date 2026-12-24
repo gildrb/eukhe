@@ -1,7 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section entry: the
-# entry's decoders read back what the laws spell, and its replies are the
-# laws' spellings
-
 import Base
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/token.bend as Tk
@@ -16,8 +12,6 @@ def pen.and_i(a: Bool, -b: Bool, +ea: {a == True{} : Bool}, +eb: {b == True{} : 
       eb
     case False{}:
       ea
-# The call
-# --------
 
 def pen.code(m: Maybe<&2, Nat>) -> {FP.code(m) == PE.answer(m) : Nat}:
   match m:
@@ -26,7 +20,6 @@ def pen.code(m: Maybe<&2, Nat>) -> {FP.code(m) == PE.answer(m) : Nat}:
     case Some{n}:
       {==}
 
-# the entry's answers are the laws' answers
 def pen.answers(cs: List<&2, FP.Cand>) -> {FP.answers(cs) == PE.answers(cs) : List<&2, Nat>}:
   match cs:
     case Nil{}:
@@ -38,7 +31,6 @@ def pen.answers(cs: List<&2, FP.Cand>) -> {FP.answers(cs) == PE.answers(cs) : Li
           %Equal.sym(List<&2, Nat>, FP.answers(rest), PE.answers(rest), pen.answers(rest)) : {PE.answer(Ip.ip(b, r)) <> _ == PE.answer(Ip.ip(b, r)) <> PE.answers(rest) : List<&2, Nat>}
           {==}
 
-# the strings of the candidates pair back into them
 def pen.pairs(cs: List<&2, FP.Cand>) -> {FP.pairs(PE.cand_strs(cs)) == Some{cs} : Maybe<&2, List<&2, FP.Cand>>}:
   match cs:
     case Nil{}:
@@ -49,7 +41,6 @@ def pen.pairs(cs: List<&2, FP.Cand>) -> {FP.pairs(PE.cand_strs(cs)) == Some{cs} 
           %Equal.sym(Maybe<&2, List<&2, FP.Cand>>, FP.pairs(PE.cand_strs(rest)), Some{rest}, pen.pairs(rest)) : {FP.pairs.cons(FP.Cand{b, r}, _) == Some{FP.Cand{b, r} <> rest} : Maybe<&2, List<&2, FP.Cand>>}
           {==}
 
-# an odd count of strings pairs into nothing
 def pen.pairs_odd(cs: List<&2, FP.Cand>, -x: String) -> {FP.pairs(List.append(&2, String, PE.cand_strs(cs), [x])) == None{} : Maybe<&2, List<&2, FP.Cand>>}:
   match cs:
     case Nil{}:
@@ -59,9 +50,6 @@ def pen.pairs_odd(cs: List<&2, FP.Cand>, -x: String) -> {FP.pairs(List.append(&2
         case FP.Cand{+b, +r}:
           %Equal.sym(Maybe<&2, List<&2, FP.Cand>>, FP.pairs(List.append(&2, String, PE.cand_strs(rest), [x])), None{}, pen.pairs_odd(rest, x)) : {FP.pairs.cons(FP.Cand{b, r}, _) == None{} : Maybe<&2, List<&2, FP.Cand>>}
           {==}
-
-# Classes
-# -------
 
 def pen.tag_fit(c: Tk.Class) -> {LawsBase.wire_fits(Tk.Class.tag(c)) == True{} : Bool}:
   match c:
@@ -100,9 +88,6 @@ def pen.of_tag(c: Tk.Class) -> {Tk.Class.of(Tk.Class.tag(c)) == Some{c} : Maybe<
       {==}
     case Tk.Iban{}:
       {==}
-
-# Scrub
-# -----
 
 def pen.len_tags(vs: List<&2, Tk.Val>) -> {List.length(&2, Nat, PE.val_tags(vs)) == List.length(&2, Tk.Val, vs) : Nat}:
   match vs:
@@ -154,15 +139,11 @@ def pen.tok_codes(ts: List<&2, Tk.Tok>) -> {FP.tok_codes(ts) == PE.tok_codes(ts)
       %Equal.sym(List<&2, Nat>, FP.tok_codes(rest), PE.tok_codes(rest), pen.tok_codes(rest)) : {PE.tok_code(t) <> _ == PE.tok_code(t) <> PE.tok_codes(rest) : List<&2, Nat>}
       {==}
 
-# the entry's reply to a Scrub is the laws'
 def pen.reply(r: Tk.Toks) -> {FP.step.scrub(r) == PE.scrub_reply(r) : FP.St & String}:
   match r:
     case Tk.Toks{b, +ts}:
       %Equal.sym(List<&2, Nat>, FP.tok_codes(ts), PE.tok_codes(ts), pen.tok_codes(ts)) : {(FP.Live{b}, Wr.put_list(~Nat, ~Wr.put_nat, _, "")) == PE.scrub_reply(Tk.Toks{b, ts}) : FP.St & String}
       {==}
-
-# Restore
-# -------
 
 def pen.len_rtags(rs: List<&2, Tk.Ref>) -> {List.length(&2, Nat, PE.ref_tags(rs)) == List.length(&2, Tk.Ref, rs) : Nat}:
   match rs:
@@ -212,7 +193,6 @@ def pen.zip_refs(rs: List<&2, Tk.Ref>) -> {FP.zip_refs(PE.ref_tags(rs), PE.ref_i
           %Equal.sym(Maybe<&2, List<&2, Tk.Ref>>, FP.zip_refs(PE.ref_tags(rest), PE.ref_indexes(rest)), Some{rest}, pen.zip_refs(rest)) : {FP.zip_refs.cons(Some{c}, i, _) == Some{Tk.Ref{c, i} <> rest} : Maybe<&2, List<&2, Tk.Ref>>}
           {==}
 
-# the values found, as the entry spells them and as the laws do
 def pen.found(fs: List<&2, Maybe<&2, String>>) -> {FP.put_found.items(fs, "") == PE.found_items(fs) : String}:
   match fs:
     case Nil{}:

@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW call_lift_entry_exact
-#
-# PROOF: the entry's request reader (FCl.get_req, a list of FCl.get_call)
-# is LawsBase.wire_read_list (wire_list_reads_items): the
-# count, then exactly that many calls. Each stage answers Got{x, rest}
-# only for an input that is the spec's spelling of x before rest, with
-# every count and length within the wire (clx.*: a predicate per decoder
-# answer, carried stage by stage with wire_str_exact, wire_strs_exact,
-# wire_nat_exact and their decoded_fits laws). The entry answers a value
-# only for a request read whole with nothing left: that input is the
-# spelled request (clx.top).
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../bend/ffi_call_lift.bend as FCl
@@ -29,10 +17,6 @@ import ../wire/wire_strs_spells.bend as PWireStrsSpells
 import ../base/staging.bend as LStg
 import ../base/bool.bend as LBool
 
-# Calls
-# -----
-
-# what a call reader's answer says about its input s
 def clx.CP(s: String, d: Wr.Dec<Cl.Call>) -> Type:
   match d:
     case Wr.Got{c, r}:
@@ -67,7 +51,6 @@ def clx.fam(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<Stri
     case Wr.Bad{}:
       Unit{}
 
-# the call reader accepts only spelled calls that fit
 def clx.call(+s: String) -> clx.CP(s, FCl.get_call(s)):
   clx.fam(s, Wr.get_str(s), {==})
 
@@ -75,10 +58,6 @@ def clx.call_at(+s: String, -d: Wr.Dec<Cl.Call>, ed: {FCl.get_call(s) == d : Wr.
   %ed : clx.CP(s, _)
   clx.call(s)
 
-# The calls
-# ---------
-
-# what the item reader's answer says about its input s (n calls)
 def clx.IP(s: String, n: Nat, d: Wr.Dec<List<&2, Cl.Call>>) -> Type:
   match d:
     case Wr.Got{cs, r}:
@@ -86,7 +65,6 @@ def clx.IP(s: String, n: Nat, d: Wr.Dec<List<&2, Cl.Call>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a call before calls read
 def clx.cons(-s: String, +c: Cl.Call, +r1: String, -n: Nat, d: Wr.Dec<List<&2, Cl.Call>>, ih: clx.IP(r1, n, d), cp: {s == SpW.w_call(c, r1) : String} & {SpW.fit_call(c) == True{} : Bool}) -> clx.IP(s, 1n+n, LawsBase.wire_items.cons(Cl.Call, c, d)):
   match d:
     case Wr.Got{+cs, +r}:
@@ -96,7 +74,6 @@ def clx.cons(-s: String, +c: Cl.Call, +r1: String, -n: Nat, d: Wr.Dec<List<&2, C
     case Wr.Bad{}:
       Unit{}
 
-# m + 1 calls, the first read from s as cur
 def clx.items(m: Nat, cur: Wr.Dec<Cl.Call>, +s: String, er: {FCl.get_call(s) == cur : Wr.Dec<Cl.Call>}) -> clx.IP(s, 1n+m, LawsBase.wire_items.then(Cl.Call, cur, r => LawsBase.wire_items(~Cl.Call, ~FCl.get_call, m, r))):
   match m cur:
     case 0n Wr.Got{+c, +r1}:
@@ -115,10 +92,6 @@ def clx.items_of(n: Nat, +s: String) -> clx.IP(s, n, LawsBase.wire_items(~Cl.Cal
     case 1n+m:
       clx.items(m, FCl.get_call(s), s, {==})
 
-# The request
-# -----------
-
-# what the request reader's answer says about its input s
 def clx.RP(s: String, d: Wr.Dec<List<&2, Cl.Call>>) -> Type:
   match d:
     case Wr.Got{cs, r}:
@@ -147,7 +120,6 @@ def clx.count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def clx.top(-s: String, d: Wr.Dec<List<&2, Cl.Call>>, rp: clx.RP(s, d), ok: {LawsBase.wire_opens_err(FCl.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, List<&2, Cl.Call>, cs => {s == SpW.w_req(cs, "") : String} & {SpW.fit_req(cs) == True{} : Bool}>:
   match d:
     case Wr.Got{+cs, rest}:

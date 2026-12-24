@@ -39,7 +39,6 @@ pub(super) fn window(window: &Window) -> Result<Capture, Error> {
   })
 }
 
-/// Straight alpha from Quartz's premultiplied pixels, as PNG stores them.
 fn unpremultiply(mut rgba: Vec<u8>) -> Vec<u8> {
   for pixel in rgba.as_chunks_mut::<4>().0 {
     let alpha = u16::from(pixel[3]);

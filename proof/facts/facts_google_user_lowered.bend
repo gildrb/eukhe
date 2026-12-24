@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_google_user_lowered
-#
-# PROOF: a budget above the high is not below the minimal (the minimal is
-# at most the high: LA.fg.mh), so the clamp takes its high branch.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

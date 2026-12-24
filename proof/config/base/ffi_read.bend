@@ -1,16 +1,8 @@
-# eukhe: lemmas the proofs of the config entry share (bend/ffi_config.bend),
-# its reader: the entry reads every input as the laws' reader does (one
-# lemma per stage, each a case split on the stage's input; a list by
-# induction on its count).
-
 import Base
 import ../../../bend/config.bend as Cf
 import ../../../bend/ffi_config.bend as FC
 import ../../../bend/wire.bend as Wr
 import ../../../spec/settings/config.bend as CS
-
-# Logic
-# -----
 
 def pfc.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -19,13 +11,9 @@ def pfc.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       Unit
 
-# a claim that Some is None proves anything
 def pfc.some_none(-A: Data, -x: A, -G: Type, e: {Some{x} == None{} : Maybe<&2, A>}) -> G:
   %e : pfc.if_none(A, _, G)
   Unit{}
-
-# The reader, stage by stage
-# --------------------------
 
 def pfc.entry_v(k: Nat, r: Wr.Dec<Nat>) -> {FC.get_entry.v(k, r) == CS.cf_r_entry.v(k, r) : Wr.Dec<Cf.Entry>}:
   match r:
@@ -136,7 +124,6 @@ def pfc.entries_cons(x: Cf.Entry, r: Wr.Dec<List<&2, Cf.Entry>>) -> {FC.get_entr
     case Wr.Bad{}:
       {==}
 
-# the entry's loop over the items reads as the wire's
 def pfc.entries_go(n: Nat, cur: Wr.Dec<Cf.Entry>) -> {FC.get_entries.go(n, cur) == Wr.get_list.go(~Cf.Entry, ~CS.cf_r_entry, n, cur) : Wr.Dec<List<&2, Cf.Entry>>}:
   match n:
     case 0n:
@@ -173,7 +160,6 @@ def pfc.leaves_cons(x: Cf.Leaf, r: Wr.Dec<List<&2, Cf.Leaf>>) -> {FC.get_leaves.
     case Wr.Bad{}:
       {==}
 
-# the entry's loop over the items reads as the wire's
 def pfc.leaves_go(n: Nat, cur: Wr.Dec<Cf.Leaf>) -> {FC.get_leaves.go(n, cur) == Wr.get_list.go(~Cf.Leaf, ~CS.cf_r_leaf, n, cur) : Wr.Dec<List<&2, Cf.Leaf>>}:
   match n:
     case 0n:
@@ -210,7 +196,6 @@ def pfc.slots_cons(x: Cf.Slot, r: Wr.Dec<List<&2, Cf.Slot>>) -> {FC.get_slots.co
     case Wr.Bad{}:
       {==}
 
-# the entry's loop over the items reads as the wire's
 def pfc.slots_go(n: Nat, cur: Wr.Dec<Cf.Slot>) -> {FC.get_slots.go(n, cur) == Wr.get_list.go(~Cf.Slot, ~CS.cf_r_slot, n, cur) : Wr.Dec<List<&2, Cf.Slot>>}:
   match n:
     case 0n:
@@ -247,7 +232,6 @@ def pfc.pkeys_cons(x: Cf.PKey, r: Wr.Dec<List<&2, Cf.PKey>>) -> {FC.get_pkeys.co
     case Wr.Bad{}:
       {==}
 
-# the entry's loop over the items reads as the wire's
 def pfc.pkeys_go(n: Nat, cur: Wr.Dec<Cf.PKey>) -> {FC.get_pkeys.go(n, cur) == Wr.get_list.go(~Cf.PKey, ~CS.cf_r_pkey, n, cur) : Wr.Dec<List<&2, Cf.PKey>>}:
   match n:
     case 0n:
@@ -302,7 +286,6 @@ def pfc.nameds_cons(x: Cf.Named, r: Wr.Dec<List<&2, Cf.Named>>) -> {FC.get_named
     case Wr.Bad{}:
       {==}
 
-# the entry's loop over the items reads as the wire's
 def pfc.nameds_go(n: Nat, cur: Wr.Dec<Cf.Named>) -> {FC.get_nameds.go(n, cur) == Wr.get_list.go(~Cf.Named, ~CS.cf_r_named, n, cur) : Wr.Dec<List<&2, Cf.Named>>}:
   match n:
     case 0n:
@@ -523,7 +506,6 @@ def pfc.ask_tag(t: Nat, +s: String) -> {FC.get_ask.tag(t, s) == CS.cf_r_ask.tag(
     case 5n+p:
       {==}
 
-# the entry reads every input as the laws' reader does
 def pfc.ask(r: Wr.Dec<Nat>) -> {FC.get_ask(r) == CS.cf_r_ask(r) : Wr.Dec<FC.Ask>}:
   match r:
     case Wr.Got{t, s}:

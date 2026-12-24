@@ -16,38 +16,26 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::supervisor::{Outbound, Supervisor};
 use crate::supervisor_link::SupervisorLink;
 
-/// The frame a waiting acquire receives before its answer.
 pub(crate) const QUEUED_FRAME: &str = "provider_admission_queued";
 
-/// The frame a background slot's connection receives when an interactive
-/// request preempted it (possibly before the acquire's answer).
 pub(crate) const PREEMPTED_FRAME: &str = "provider_admission_preempted";
 
-/// How long a worker waits for the supervisor connection itself (the slot
-/// wait has no deadline).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The global settings file as the registry's limits last read it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LimitsSource {
-  /// No read yet.
   Unread,
-  /// Read when the file had this stamp (`None`: the file was absent).
   Read(Option<FileStamp>),
 }
 
-/// The slots one supervisor connection holds, and the token that ends its
-/// waits when it closes.
 struct ConnectionSlots {
   closed: CancellationToken,
   permits: Vec<ProviderPermit>,
 }
 
-/// The supervisor's admission state.
 pub(crate) struct SupervisorAdmission {
   agent_dir: PathBuf,
   registry: AdmissionRegistry,
-  /// The settings stamp the registry's limits were read at.
   loaded: Mutex<LimitsSource>,
   connections: Mutex<HashMap<String, ConnectionSlots>>,
 }
@@ -62,7 +50,6 @@ impl SupervisorAdmission {
     }
   }
 
-  /// Re-read the limits when the global settings file changed.
   fn refresh_limits(&self) {
     let path = self.agent_dir.join("settings.json");
     let current = stamp(&path);
@@ -79,11 +66,6 @@ impl SupervisorAdmission {
     self.registry.apply_limits(&limits);
   }
 
-  /// Register `connection_id` as holding admission state; `None` when the
-  /// connection already closed (`open` reports whether it is live). The
-  /// check runs under the table lock, and [`Self::close_connection`]
-  /// runs after the connection left the live set, so a closed connection
-  /// can never be registered after its cleanup.
   fn open(&self, connection_id: &str, open: impl FnOnce() -> bool) -> Option<CancellationToken> {
     let mut connections = self
       .connections
@@ -106,8 +88,6 @@ impl SupervisorAdmission {
     Some(closed)
   }
 
-  /// Hand `permit` to its connection; `false` (the permit drops, the slot
-  /// frees) when the connection closed meanwhile.
   fn keep(&self, connection_id: &str, permit: ProviderPermit) -> bool {
     let mut connections = self
       .connections
@@ -120,7 +100,6 @@ impl SupervisorAdmission {
     true
   }
 
-  /// A connection closed: its slots free and its waits end.
   pub(crate) fn close_connection(&self, connection_id: &str) {
     let removed = self
       .connections
@@ -133,7 +112,6 @@ impl SupervisorAdmission {
     }
   }
 
-  /// The counters of `provider_id`.
   #[cfg(test)]
   pub(crate) fn snapshot(&self, provider_id: &str) -> eukhe_core::admission::AdmissionSnapshot {
     self.registry.controller(provider_id).snapshot()
@@ -141,8 +119,6 @@ impl SupervisorAdmission {
 }
 
 impl ProviderAdmission for SupervisorAdmission {
-  /// The supervisor's own requests (its chat memory's compactor) take
-  /// their slots in this process.
   #[tracing::instrument(level = "debug", skip_all, fields(provider = %request.provider_id))]
   async fn acquire(&self, request: AdmissionRequest) -> Result<ModelPermit, AdmissionError> {
     self.refresh_limits();
@@ -150,7 +126,6 @@ impl ProviderAdmission for SupervisorAdmission {
   }
 }
 
-/// The acquire command's inputs.
 pub(crate) struct AcquireCommand<'a> {
   pub(crate) command_id: &'a str,
   pub(crate) type_name: &'a str,
@@ -161,9 +136,6 @@ pub(crate) struct AcquireCommand<'a> {
 }
 
 impl Supervisor {
-  /// `provider_admission_acquire`: take a provider slot for this connection.
-  /// Fair offer and ticket waits share one queued frame; saturation waits rather
-  /// than becoming a provider error. A preempted background slot gets its frame.
   pub(crate) async fn handle_provider_admission_acquire(
     self: &Arc<Self>,
     acquire: AcquireCommand<'_>,
@@ -197,7 +169,6 @@ impl Supervisor {
     let acquire = controller.acquire(
       priority,
       QueuedNotice::new(move || {
-        // The receiver belongs to this handler and may have closed with it.
         let _ = queued.send(());
       }),
     );
@@ -213,7 +184,6 @@ impl Supervisor {
           .await
           .map_err(|_| ())
       } else {
-        // An immediate acquisition drops its unused once-only notice.
         Ok(())
       }
     };
@@ -232,8 +202,6 @@ impl Supervisor {
         }
       }
       permit = &mut acquire => {
-        // A wait can become ready in the poll that fires its notice. Finish
-        // that one frame before the answer, retaining a drop-owned permit.
         tokio::select! {
           biased;
           () = closed.cancelled() => return failure("the admission connection closed"),
@@ -253,8 +221,6 @@ impl Supervisor {
     match priority {
       AdmissionPriority::Interactive => {}
       AdmissionPriority::Background => {
-        // The frame may beat the answer, which the worker allows
-        // for; a closed connection holds no slot to preempt.
         let frame = json!({
             "type": PREEMPTED_FRAME,
             "commandId": command_id,
@@ -264,8 +230,6 @@ impl Supervisor {
         tokio::spawn(async move {
           tokio::select! {
               () = preempted.cancelled() => {
-                  // A connection closing meanwhile fails the
-                  // send: its worker is gone with the slot.
                   let _ = stream.send((vec![Outbound::Line(frame)], false)).await;
               }
               () = closed.cancelled() => {}
@@ -281,8 +245,6 @@ impl Supervisor {
   }
 }
 
-/// A worker's admission authority: the supervisor, over a dedicated link
-/// connection per request that stays open while the request holds its slot.
 pub(crate) struct LinkAdmission {
   link: SupervisorLink,
   worker_token: String,
@@ -297,9 +259,6 @@ impl LinkAdmission {
   }
 }
 
-/// Keeps a background slot's connection, watched for a preemption, until
-/// its permit drops: the watch ends then, and the connection closes with
-/// it.
 struct Watching(tokio::task::JoinHandle<()>);
 
 impl Drop for Watching {
@@ -321,7 +280,6 @@ impl ProviderAdmission for LinkAdmission {
       on_queued,
     } = request;
     let mut on_queued = Some(on_queued);
-    // Set by a preemption, which may come before the answer.
     let preempted = CancellationToken::new();
     let preempted_early = preempted.clone();
     let command = json!({
@@ -356,8 +314,6 @@ impl ProviderAdmission for LinkAdmission {
       return Ok(match priority {
         AdmissionPriority::Interactive => ModelPermit::holding(connection),
         AdmissionPriority::Background => {
-          // A connection that ends takes the slot with it: a
-          // preemption as well.
           let watched = preempted.clone();
           let watch = tokio::spawn(async move {
             if let Err(error) = connection.until_frame(PREEMPTED_FRAME).await {

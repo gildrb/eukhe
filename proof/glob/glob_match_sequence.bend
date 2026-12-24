@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW glob_match_sequence
-#
-# PROOF: a branch's alternatives are the products of its first token's
-# alternatives with those of the rest (seq.cross); the products match
-# exactly the splits (GS.gs.cross, from the concatenation of items,
-# GS.gs.cat); each side of a split is the token alone, or the rest alone
-# (GS.gs.m1, GS.gs.m). The empty branch's one alternative is no item.
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems

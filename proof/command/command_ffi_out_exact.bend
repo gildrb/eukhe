@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_ffi_out_exact
-#
-# PROOF of LAW command_ffi_out_exact: the key reply reader reads a line,
-# then open, then submit; each is a wire value its exactness law inverts
-# (wire_str_exact, wire_bool_exact), threading the equation of the input so
-# far, and the decoded line fits (wire_str_decoded_fits), so an accepted
-# reply is the grammar's spelling of what it read, then the rest, and fits.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr
@@ -17,7 +9,6 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 import ./base/reply.bend as LACommandReply
 
-# what a key reply reader answer says about its input s
 def cox_out(s: String, d: Wr.Dec<FCmd.OutW>) -> Type:
   match d:
     case Wr.Got{+x, r}:
@@ -56,7 +47,6 @@ def cox_line(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<Str
     case Wr.Bad{}:
       Unit{}
 
-# every key reply the reader accepts is its spelling, and fits
 def cox_all(+s: String) -> cox_out(s, FCmd.get_out(s)):
   cox_line(s, Wr.get_str(s), {==})
 

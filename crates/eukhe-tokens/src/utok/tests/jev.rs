@@ -60,8 +60,6 @@ fn encode_is_none() {
   assert_eq!(Encoding::Jev.encode("hello"), None);
 }
 
-/// A whole-word entry only matches the entire piece; inside a longer piece
-/// it falls to the base merge table, where `token` is not reachable.
 #[test]
 fn whole_words_match_only_whole_pieces() {
   assert_eq!(Encoding::Jev.count("token"), 1);

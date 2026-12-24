@@ -15,10 +15,7 @@ use super::super::{
 };
 use super::{abort_result, blocking, file_info_from_metadata, listed_entry_info};
 
-/// Bytes the text line reader and the line scan read at a time.
 const READ_CHUNK: usize = 64 * 1024;
-/// Largest single read of a `BinaryReader`, so a huge `length` allocates only
-/// as much as the file yields.
 const BINARY_READ_CHUNK: u64 = 1024 * 1024;
 
 fn closed_result<T>(what: &str, path: &str) -> Result<T, FileError> {
@@ -29,7 +26,6 @@ fn closed_result<T>(what: &str, path: &str) -> Result<T, FileError> {
   ))
 }
 
-/// Up to `length` bytes of `file` at `offset`, on the blocking pool.
 async fn read_at(
   file: &Arc<File>,
   offset: u64,
@@ -63,7 +59,6 @@ struct TextLineState {
   ended: bool,
 }
 
-/// Strict LF reader; it reports whether its final line was newline-terminated.
 pub(super) struct NativeTextLineReader {
   path: String,
   state: tokio::sync::Mutex<TextLineState>,
@@ -108,8 +103,6 @@ impl NativeTextLineReader {
           terminated: false,
         }));
       }
-      // Explicit positions allow an aborted read to be retried without
-      // skipping bytes.
       let chunk = read_at(&file, state.byte_offset, READ_CHUNK, &self.path, cx).await?;
       state.byte_offset += chunk.len() as u64;
       if chunk.is_empty() {
@@ -135,14 +128,12 @@ impl TextLineReader for NativeTextLineReader {
   fn close<'a>(&'a self, _cx: &'a Context) -> BoxFuture<'a, ()> {
     Box::pin(async move {
       let mut state = self.state.lock().await;
-      // Dropping the last handle closes the file; closing is best-effort.
       state.file = None;
       state.buffered.clear();
     })
   }
 }
 
-/// Positional reads from one opened regular file.
 pub(super) struct NativeBinaryReader {
   path: String,
   file: Mutex<Option<Arc<File>>>,
@@ -255,7 +246,6 @@ impl BinaryReader for NativeBinaryReader {
 
   fn close<'a>(&'a self, _cx: &'a Context) -> BoxFuture<'a, ()> {
     Box::pin(async move {
-      // Dropping the last handle closes the file; closing is best-effort.
       self
         .file
         .lock()
@@ -270,8 +260,6 @@ struct DirState {
   done: bool,
 }
 
-/// Pages of one directory's entries, in the order the file system returns
-/// them.
 pub(super) struct NativeDirReader {
   path: String,
   state: tokio::sync::Mutex<DirState>,

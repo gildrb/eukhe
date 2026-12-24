@@ -45,7 +45,6 @@ from pathlib import Path
 IMPORT = re.compile(r"^import\s+(\S+\.bend)\s+as\s+\S+", re.M)
 IMPORT_ALIAS = re.compile(r"^import\s+(\S+\.bend)\s+as\s+(\S+)", re.M)
 INDEX = "PROOF_CHANGED.bend"
-# How every proof is checked or chosen: a change runs them all.
 FULL_PATHS = {".github/scripts/toolchain.env", ".github/scripts/bend_proofs.py"}
 
 

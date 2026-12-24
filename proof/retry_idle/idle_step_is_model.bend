@@ -1,4 +1,3 @@
-# eukhe: the proof of LAW idle_step_is_model
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

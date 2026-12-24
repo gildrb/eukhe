@@ -52,7 +52,6 @@ async fn rules_repairs_a_miss_then_corrects_each_new_turn_without_replaying_the_
 
 #[tokio::test]
 async fn repeat_gap_rearms_after_ten_messages_and_restarts_on_each_injection() {
-  // Every reply matches, including the two immediate correction attempts.
   let fixture = open(&["stale"; 9].map(|text| json!(text))).await;
   let dir = fixture.session.deps().agent_dir.join("rules");
   std::fs::create_dir(&dir).unwrap();
@@ -62,7 +61,6 @@ async fn repeat_gap_rearms_after_ten_messages_and_restarts_on_each_injection() {
     )
     .unwrap();
 
-  // The correction and next user message count as two. Turn six reaches ten.
   for (turn, expected) in [1, 1, 1, 1, 1, 2, 2].into_iter().enumerate() {
     fixture.ask("Check the evidence").await;
     assert_eq!(

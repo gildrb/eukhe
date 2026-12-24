@@ -25,11 +25,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, tmp_dir: &Path) -> Daemon {
   )
 }
 
-/// The socket file a crashed endpoint leaves behind: bound but never
-/// listening, so a connect is refused even while a descriptor copy lives.
-/// A bound-then-dropped LISTENER gives no such guarantee in a test process:
-/// a concurrent test's `fork` copies its descriptor, and the copy keeps the
-/// socket accepting until that child's `exec` closes it.
 fn bind_dead_socket(path: &Path) {
   let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)
     .expect("dead socket fixture: create");
@@ -37,13 +32,10 @@ fn bind_dead_socket(path: &Path) {
   socket.bind(&address).expect("dead socket fixture: bind");
 }
 
-/// The file a live endpoint at `socket` leaves in its dir: its pid record
-/// (the endpoint itself is an abstract socket).
 fn record(socket: &Path) -> PathBuf {
   eukhe_types::platform::transport::record_path(socket)
 }
 
-/// The pid recorded for the endpoint at `socket`.
 fn recorded_pid(socket: &Path) -> u32 {
   std::fs::read_to_string(record(socket))
     .expect("pid record")
@@ -52,15 +44,12 @@ fn recorded_pid(socket: &Path) -> u32 {
     .expect("a pid")
 }
 
-/// One client connection over the supervisor socket.
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
 }
 
 impl Client {
-  /// Connect and read the hello. The supervisor serves clients while
-  /// the boot sweep runs in the background.
   fn connect(socket: &Path) -> Client {
     let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
     let writer = stream.try_clone().expect("clone");
@@ -116,7 +105,6 @@ impl Client {
   }
 }
 
-/// The sorted entries of a directory.
 fn entries(dir: &Path) -> Vec<PathBuf> {
   let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
     .expect("read dir")
@@ -126,8 +114,6 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
   entries
 }
 
-/// The supervisor can greet clients before it has swept stale endpoints
-/// and released its cleanup locks.
 fn wait_for_boot_sweep(socket_dir: &Path, supervisor_only: &[PathBuf]) {
   let deadline = Instant::now() + Duration::from_secs(10);
   let mut remaining = entries(socket_dir);
@@ -141,8 +127,6 @@ fn wait_for_boot_sweep(socket_dir: &Path, supervisor_only: &[PathBuf]) {
   );
 }
 
-/// Liveness that ignores zombies (a killed child nobody has reaped yet
-/// keeps its `/proc` entry until the status is collected).
 fn process_alive(pid: u64) -> bool {
   let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
     return false;
@@ -154,7 +138,6 @@ fn process_alive(pid: u64) -> bool {
   !state.starts_with('Z') && !state.starts_with('X')
 }
 
-/// The worker socket path and pid the session's descriptor records.
 fn worker_of(agent_dir: &Path, socket: &Path, session_id: &str) -> (PathBuf, u64) {
   let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
   let descriptor = std::fs::read_dir(&descriptor_dir)
@@ -176,12 +159,6 @@ fn worker_of(agent_dir: &Path, socket: &Path, session_id: &str) -> (PathBuf, u64
   )
 }
 
-/// The guard against the per-user socket dir filling up with worker
-/// sockets of test (and custom-socket) daemons: the worker socket lives
-/// beside the supervisor's socket while the session runs, the default
-/// socket dir never appears, a stopped session leaves no worker socket,
-/// and a dead predecessor's worker socket and orphaned lock dir are gone
-/// before any client requests a worker.
 #[test]
 fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -265,7 +242,6 @@ fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket()
     &json!({ "type": "kill", "activeSessionId": active_id }),
   );
   assert_eq!(killed["success"], true, "kill failed: {killed}");
-  // The worker unlinks its socket on its routed close, before it exits.
   let deadline = Instant::now() + Duration::from_secs(30);
   while process_alive(worker_pid) && Instant::now() < deadline {
     std::thread::sleep(Duration::from_millis(50));
@@ -289,14 +265,10 @@ fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket()
   drop(daemon);
 }
 
-/// The default socket of `agent_dir`: `daemon.sock` in its run dir.
 fn default_socket(agent_dir: &Path) -> PathBuf {
   agent_dir.join("run").join("daemon.sock")
 }
 
-/// A client the way eukhe's clients connect: both ends' rules of the
-/// compiled core, so the supervisor must run as this uid and be the
-/// process recorded for the socket.
 fn connect_as_client(
   socket: &Path,
 ) -> std::io::Result<Box<dyn eukhe_types::platform::transport::BlockingTransportStream>> {
@@ -306,9 +278,6 @@ fn connect_as_client(
   )
 }
 
-/// Two clients reach the supervisor on the default socket at once: it
-/// listens in the agent dir's run dir (mode 0700), as an abstract socket
-/// with no file at the path, and its pid is the one recorded there.
 #[test]
 fn two_clients_share_the_supervisor_in_the_run_dir() {
   use std::os::unix::fs::PermissionsExt as _;
@@ -351,10 +320,6 @@ fn two_clients_share_the_supervisor_in_the_run_dir() {
   drop(daemon);
 }
 
-/// What a crash leaves in the run dir - a socket file nobody listens on
-/// (an earlier release's) and the pid record of a process that is gone -
-/// does not stop the next supervisor: it binds, records its own pid, and
-/// clients accept it.
 #[test]
 fn a_stale_socket_and_record_do_not_stop_the_next_supervisor() {
   use std::os::unix::fs::PermissionsExt as _;
@@ -368,7 +333,6 @@ fn a_stale_socket_and_record_do_not_stop_the_next_supervisor() {
   std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700)).expect("private");
   let socket = default_socket(&agent_dir);
   bind_dead_socket(&socket);
-  // Above the kernel's pid limit (2^22): no process has it.
   std::fs::write(record(&socket), "4194305\n").expect("stale record");
   assert!(connect_as_client(&socket).is_err(), "nothing serves yet");
 
@@ -386,11 +350,6 @@ fn a_stale_socket_and_record_do_not_stop_the_next_supervisor() {
   drop(daemon);
 }
 
-/// Child mode of [`a_process_of_another_uid_is_refused_at_both_ends`]:
-/// this test binary, run as another uid. `connect`: connect to the
-/// abstract name and print what came back (`closed` when the listener
-/// closed without a frame); `listen`: bind the abstract name first, print
-/// `listening`, and hold it.
 const OTHER_UID_ROLE: &str = "EUKHE_TEST_OTHER_UID_ROLE";
 const OTHER_UID_PATH: &str = "EUKHE_TEST_OTHER_UID_PATH";
 
@@ -428,11 +387,6 @@ fn other_uid_child_mode() {
   }
 }
 
-/// This test binary as another uid: a copy others may read and run, run
-/// by `unshare` in a user namespace that maps the user's subordinate uids
-/// (`/etc/subuid`) and switches to its root, which is a subordinate uid
-/// outside. `None` when the host cannot do that (no `unshare --map-auto`,
-/// no subordinate uids).
 fn other_uid_command(copy_dir: &Path, role: &str, path: &Path) -> Option<std::process::Command> {
   use std::os::unix::fs::PermissionsExt as _;
   let exe = copy_dir.join("other-uid-child");
@@ -479,7 +433,6 @@ fn other_uid_command(copy_dir: &Path, role: &str, path: &Path) -> Option<std::pr
   Some(command)
 }
 
-/// The first `other-uid:` line a child printed.
 fn other_uid_line(child: &mut std::process::Child) -> String {
   let stdout = child.stdout.take().expect("child stdout");
   BufReader::new(stdout)
@@ -489,9 +442,6 @@ fn other_uid_line(child: &mut std::process::Child) -> String {
     .unwrap_or_default()
 }
 
-/// A process of another uid is refused at both ends: the supervisor
-/// closes its connection before a frame (no hello), and a client refuses
-/// an abstract name it bound first, even with its pid on record.
 #[test]
 fn a_process_of_another_uid_is_refused_at_both_ends() {
   let copy_dir = tempfile::Builder::new()

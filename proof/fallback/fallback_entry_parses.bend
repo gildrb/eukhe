@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fallback_entry_parses
-#
-# PROOF: by the failure: its Nats lead to the parse of the candidates, the
-# signed-in defaults and the tried models, whose counts cut them back
-# apart (LA.fbb.split_app, once per count).
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../bend/ffi_fallback.bend as FFb

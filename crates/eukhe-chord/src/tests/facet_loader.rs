@@ -23,7 +23,6 @@ fn bg() -> Context {
   BACKGROUND_CONTEXT.clone()
 }
 
-/// The typed process-local `GenerationValue`.
 #[derive(Clone)]
 struct GenerationValue {
   name: String,
@@ -220,7 +219,6 @@ async fn read_remote(handle: &crate::ServiceHandle) -> Result<String, ChordError
   )
 }
 
-/// The consumer of the local generation value, recording its handle.
 fn generation_consumer(
   trace: Recorder<String>,
   local_value: Recorder<crate::ServiceHandle>,

@@ -20,8 +20,6 @@ use wire_client::WireClient;
 
 const BUDGET: Duration = Duration::from_secs(60);
 
-/// A supervisor with one scripted session; answers the guard and the
-/// pinned worker.
 fn daemon_with_a_worker(dir: &Path) -> (Daemon, OwnedFd) {
   let socket = dir.join("daemon.sock");
   let agent_dir = dir.join("agent");
@@ -58,7 +56,6 @@ fn daemon_with_a_worker(dir: &Path) -> (Daemon, OwnedFd) {
   (daemon, worker)
 }
 
-/// The supervisor's live children (`/proc/<pid>/stat`'s parent field).
 fn children_of(parent: u32) -> Vec<u32> {
   std::fs::read_dir("/proc")
     .expect("read /proc")
@@ -76,7 +73,6 @@ fn children_of(parent: u32) -> Vec<u32> {
     .collect()
 }
 
-/// Whether the pinned process has exited (its pidfd polls readable).
 fn exited(worker: &OwnedFd) -> bool {
   let mut fds = [PollFd::new(worker, PollFlags::IN)];
   let now = Timespec {
@@ -110,7 +106,6 @@ fn a_crashed_daemons_guard_stops_its_orphaned_worker() {
   let dir = tempfile::tempdir().expect("temp dir");
   let (mut daemon, worker) = daemon_with_a_worker(dir.path());
 
-  // The crash leaves the worker running, orphaned.
   daemon.kill_supervisor();
   assert!(
     !exited(&worker),

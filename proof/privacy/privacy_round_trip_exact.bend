@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW privacy_round_trip_exact
-#
-# PROOF: the scrub is one step for the text's values (ptx.out_m, ptx.out_ys);
-# restored piece by piece, each value's token restores to it in the map
-# after the step (psc.tok_ok), and later values move no index (ptx.keep):
-# ptx.round_trip.
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ./base/text.bend as LPx

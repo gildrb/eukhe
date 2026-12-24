@@ -3,10 +3,6 @@ use std::collections::HashMap;
 use super::connection_store::{McpConnectionRecord, McpConnectionStatus as RecordStatus};
 use crate::auth::types::AuthCredential;
 
-/// Connection status vocabulary shared with the kernel host-request
-/// contract. "connected" requires a verified handshake (connection record),
-/// never bare token presence; "pending" means credentials exist but
-/// verification has not succeeded yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpConnectionStatus {
@@ -18,7 +14,6 @@ pub enum McpConnectionStatus {
   Error,
 }
 
-/// The computed state of one connection at one endpoint.
 #[derive(Debug, Clone)]
 pub(crate) struct HttpStatusResult {
   pub status: McpConnectionStatus,
@@ -27,7 +22,6 @@ pub(crate) struct HttpStatusResult {
   pub record: Option<McpConnectionRecord>,
 }
 
-/// Credentials resolved from the on-disk auth store, keyed by provider id.
 pub struct SnapshotCredentials {
   pub(crate) credentials: HashMap<String, AuthCredential>,
 }
@@ -49,22 +43,16 @@ fn bearer_token_present(bearer_token_env_var: &str) -> bool {
   std::env::var(bearer_token_env_var).is_ok_and(|value| !value.trim().is_empty())
 }
 
-/// Options for [`http_connection_status`].
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HttpStatusOptions<'a> {
   pub connection_id: &'a str,
   pub endpoint: &'a str,
   pub uses_oauth: bool,
   pub bearer_token_env_var: Option<&'a str>,
-  /// The connection authenticates with a pasted static token credential.
   pub static_token: bool,
-  /// Declared no-auth endpoint: dispatchable without credentials (the
-  /// kernel handshakes).
   pub declared_no_auth: bool,
 }
 
-/// Status for an HTTP connection with an optional OAuth credential or static
-/// bearer token (TS `httpConnectionStatus`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn http_connection_status(
   options: &HttpStatusOptions<'_>,
@@ -86,8 +74,6 @@ pub(crate) fn http_connection_status(
   }
   let credential_key = super::catalog_views::mcp_credential_key(connection_id);
   if options.uses_oauth && options.bearer_token_env_var.is_none() {
-    // ONE shared grant-usability rule: wrong-type, empty-access, unbound,
-    // cross-endpoint, and expired-no-refresh grants are all unusable.
     match super::catalog_views::oauth_grant_usable(
       credentials.get(&credential_key),
       options.endpoint,
@@ -102,7 +88,6 @@ pub(crate) fn http_connection_status(
         super::catalog_views::OAuthGrantUsabilityReason::Unbound
         | super::catalog_views::OAuthGrantUsabilityReason::CrossEndpoint,
       ) => {
-        // Endpoint binding: a token must prove where it belongs.
         return binding_error(record);
       }
       Err(super::catalog_views::OAuthGrantUsabilityReason::ExpiredNoRefresh) => {
@@ -247,7 +232,6 @@ fn record_driven(record: Option<McpConnectionRecord>, pending_hint: &str) -> Htt
   }
 }
 
-/// One account's honestly-computed state (TS `McpAccountState`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpAccountState {
   pub connection_id: String,
@@ -290,8 +274,6 @@ fn account_state_for(
   }
 }
 
-/// Every account of a service (primary first), each with its computed state
-/// (TS `accountStatesFor`).
 pub(crate) fn account_states_for(
   service: &super::service_catalog::McpServiceDescriptor,
   credentials: &SnapshotCredentials,
@@ -316,8 +298,6 @@ pub(crate) fn account_states_for(
   std::iter::once(service.service_id.as_str())
     .chain(aliases)
     .map(|connection_id| {
-      // The repair endpoint: an installed record/credential endpoint
-      // the account is bound to wins over the catalog URL.
       let endpoint = repair_endpoint(connection_id, service, credentials, records)
         .unwrap_or_else(|| url.to_string());
       account_state_for(
@@ -336,8 +316,6 @@ pub(crate) fn account_states_for(
     .collect()
 }
 
-/// The endpoint an installed account is pinned to, when a record or bound
-/// credential proves it (endpoint pinning: the catalog URL may have moved).
 fn repair_endpoint(
   connection_id: &str,
   service: &super::service_catalog::McpServiceDescriptor,

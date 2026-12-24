@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW error_body_blank
-#
-# PROOF: the code's start trim of white space only is empty
-# (LA.ebr.start_ws), and an empty trimmed text is no body.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

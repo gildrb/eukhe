@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_ended_ordinal_replays
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/workflow.bend as W

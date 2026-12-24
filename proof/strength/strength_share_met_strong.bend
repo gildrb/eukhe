@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_share_met_strong
-#
-# PROOF: the mark is on the state now (LS.sv.eq_refl); the premises decide each
-# later stage of the model (LS.sg.strong).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

@@ -1,38 +1,12 @@
-# ffi_undo: the entry of the compiled Bend core for the per-turn workspace
-# snapshots (bend/undo.bend; Rust: eukhe-bend rules/undo.rs, called by
-# crates/eukhe-core/src/undo). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  0, live (List<Nat>), base (Nat), event (Nat)   a step
-#            1, rows (List<Nat>)                          what /undo does
-#            2, rows (List<Nat>)                          what /diff says
-#   base     0 none, 1 + t the first turn t
-#   event    0 undo, 1 diff the turn, 2 diff all, 3 + t turn t starts
-#   rows     three Nats per row: before, now (0 absent, 1 + b blob b), held
-#            (0 no, 1 yes)
-#   reply    step: the answer (0 took, 1 restore + turn, 2 refused,
-#            3 compare + turn, 4 no snapshot), the live turns (List<Nat>),
-#            the base (Nat)
-#            undo: one Nat per row (0 keep, 1 remove, 2 write)
-#            diff: one Nat per row (0 same, 1 differs, 2 skipped)
-#
-# Malformed input (a row cut short, a held flag past 1, an unknown tag),
-# or input left after the request, answers `E undo: malformed request`,
-# never a default. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./undo.bend as U
 
-# A request of the entry
 type Req is Data:
   QStep{st: U.St, ev: U.Ev}
   QFix{rows: List<&2, U.Row>}
   QSeen{rows: List<&2, U.Row>}
 
-# Requests
-# --------
-
-# a Nat that may be absent: 0 none, 1 + t some t
 def maybe_of(n: Nat) -> Maybe<&2, Nat>:
   match n:
     case 0n:
@@ -58,7 +32,6 @@ def rows_of.cons(r: U.Row, m: Maybe<&2, List<&2, U.Row>>) -> Maybe<&2, List<&2, 
     case Some{rs}:
       Some{r <> rs}
 
-# the rows of a list of Nats, three per row
 def rows_of(ns: List<&2, Nat>) -> Maybe<&2, List<&2, U.Row>>:
   match ns:
     case Nil{}:
@@ -144,12 +117,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# Replies
-# -------
 
 def put_act(a: U.Act, rest: String) -> String:
   match a:
@@ -203,10 +172,6 @@ def seen_codes(ss: List<&2, U.Seen>) -> List<&2, Nat>:
         case U.Skipped{}:
           2n <> seen_codes(t)
 
-# The entry
-# ---------
-
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QStep{st, ev}:
@@ -230,6 +195,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("undo: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

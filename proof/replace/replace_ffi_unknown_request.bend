@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW replace_ffi_unknown_request
-#
-# PROOF of LAW replace_ffi_unknown_request: the request tag 2 + n reads
-# as itself when it fits and as Bad when too long (ws_nat_read); both
-# ways the request is Bad, so the entry answers the malformed error.
-
 import Base
 import ../../bend/ffi_replace.bend as FRp
 import ../../bend/wire.bend as Wr

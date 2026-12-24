@@ -5,35 +5,12 @@ use eukhe_types::platform::transport::TransportListener;
 
 use super::{anyhow, Arc, Ordering, Result, Supervisor};
 
-/// The backoff before retrying a non-recoverable accept error (Codex
-/// parity: the control-socket acceptor sleeps 1s between retries).
 pub(super) const BACKOFF: Duration = Duration::from_secs(1);
 
-/// Consecutive non-recoverable accept failures the loop survives; the
-/// [`GIVE_UP_AFTER`]-th escalates the transport error out of `run`.
-///
-/// Sixty 1s-backoff retries keep the supervisor alive through transient
-/// fd-pressure storms, while a listener that failed every accept for a
-/// solid minute is permanently broken: a deaf supervisor holding the
-/// socket-path bind singleton is worse than a dead one - it blocks a
-/// fresh supervisor from serving the socket. Any accepted connection
-/// resets the count; recoverable transport noise neither spends nor
-/// resets it.
 pub(super) const GIVE_UP_AFTER: u32 = 60;
 
-/// Consecutive recoverable accept errors after which the loop takes the
-/// same backoff. Scattered transport noise retries immediately (Codex
-/// parity), but a stream of immediately-ready recoverable errors must
-/// not spin the loop hot or flood the log: after this many, one
-/// [`BACKOFF`] sleep bounds the loop to a handful of retries and log
-/// lines per second (the log's rotation bounds the disk side).
 pub(super) const RECOVERABLE_STORM_AFTER: u32 = 8;
 
-/// The 1s pause between retries, ended early by a shutdown wake: the
-/// loop may not hold the daemon exit (and the socket-path release
-/// behind it) hostage to the full backoff. Both wake sites store the
-/// accept-loop exit flag before the notify, so a consumed wake always
-/// means the loop is exiting.
 async fn retry_backoff(supervisor: &Supervisor) {
   tokio::select! {
       () = tokio::time::sleep(BACKOFF) => {}
@@ -41,21 +18,7 @@ async fn retry_backoff(supervisor: &Supervisor) {
   }
 }
 
-/// Serve clients until `begin_shutdown` completes its stop pass and
-/// sets the accept-loop exit flag.
-///
-/// Owns the bound listener: every return path drops it, so the listener
-/// is closed before the caller's exit cleanup runs (the TS graceful-
-/// shutdown order - daemon-supervisor.ts:7436-7491 awaits the "daemon
-/// server" close step, then runs the "daemon socket" cleanup step). A
-/// live listener at the socket path after this returns can only be a
-/// successor's, which is what makes the cleanup's liveness probe sound.
-///
 /// # Errors
-///
-/// Returns the transport's accept error once [`GIVE_UP_AFTER`]
-/// consecutive non-recoverable accept failures exhaust the give-up
-/// budget; the caller exits the process, releasing the socket bind.
 pub(super) async fn serve(
   supervisor: &Arc<Supervisor>,
   listener: Box<dyn TransportListener>,
@@ -86,8 +49,6 @@ pub(super) async fn serve(
                     }
                     continue;
                 }
-                // The hard error's own backoff cools the storm
-                // streak too, like any other wait.
                 recoverable_streak = 0;
                 consecutive_failures += 1;
                 if consecutive_failures >= GIVE_UP_AFTER {
@@ -103,7 +64,6 @@ pub(super) async fn serve(
                 continue;
             }
         },
-        // begin_shutdown fired: loop back and fall out of the loop.
         () = supervisor.shutdown_notify.notified() => continue,
     };
     consecutive_failures = 0;
@@ -135,16 +95,8 @@ mod tests {
 
   use super::*;
 
-  /// The scripted accept results, shared so the test can read what the
-  /// loop consumed after the stand-in is moved into `serve` (the
-  /// owned-listener shape the production loop takes now).
   type ScriptedResults = Arc<Mutex<VecDeque<io::Result<Box<dyn TransportStream>>>>>;
 
-  /// A stand-in transport listener that replays a scripted accept
-  /// sequence. When the script drains, the stand-in runs the
-  /// supervisor's shutdown wake (the accept-loop exit flag plus the
-  /// notify) and parks: `serve` falls out of its loop exactly the way
-  /// a real listener does once `begin_shutdown` completes.
   struct ScriptedAccepts {
     results: ScriptedResults,
     supervisor: Arc<Supervisor>,
@@ -179,20 +131,11 @@ mod tests {
     )
   }
 
-  /// One end of an in-memory duplex as the accepted stream - the
-  /// portable stand-in for the local socket pair (the connection
-  /// dispatch takes any `TransportStream`; the loop's error policy is
-  /// socket-free). The dropped peer
-  /// half makes the accepted side read EOF, like a client that
-  /// connected and vanished.
   fn accepted_stream() -> Box<dyn TransportStream> {
     let (_, accepted) = tokio::io::duplex(4096);
     Box::new(DuplexTransport(Mutex::new(accepted)))
   }
 
-  /// A duplex end as a [`TransportStream`]: a plain memory stream has
-  /// no `into_split`, so the halves come from the shared-lock split
-  /// (the `Mutex` cover carries the `Sync` the transport bound asks).
   struct DuplexTransport(Mutex<tokio::io::DuplexStream>);
 
   impl TransportStream for DuplexTransport {
@@ -203,11 +146,6 @@ mod tests {
     }
   }
 
-  /// A recoverable transport error must not exit the accept loop (an
-  /// exit orphans every hosted session's worker), and scattered
-  /// noise below [`RECOVERABLE_STORM_AFTER`] must not burn the
-  /// backoff: the loop retries immediately, like Codex's
-  /// control-socket acceptor.
   #[tokio::test(start_paused = true)]
   async fn recoverable_accept_errors_do_not_exit_the_loop() {
     let dir = TempDir::new().unwrap();
@@ -240,11 +178,6 @@ mod tests {
     );
   }
 
-  /// A storm of immediately-ready recoverable errors must not spin the
-  /// loop hot or flood the log (Macroscope review): every
-  /// [`RECOVERABLE_STORM_AFTER`] consecutive errors take one backoff,
-  /// and the storm never spends the give-up budget - twice the budget
-  /// of recoverable errors still serves the client behind them.
   #[tokio::test(start_paused = true)]
   async fn recoverable_error_storms_back_off_but_never_escalate() {
     let dir = TempDir::new().unwrap();
@@ -279,9 +212,6 @@ mod tests {
     );
   }
 
-  /// A non-recoverable accept error (fd pressure, kernel buffer
-  /// exhaustion) must back off and keep serving: the scripted client
-  /// behind it is accepted after exactly one backoff.
   #[tokio::test(start_paused = true)]
   async fn non_recoverable_accept_errors_back_off_and_keep_serving() {
     let dir = TempDir::new().unwrap();
@@ -316,10 +246,6 @@ mod tests {
     );
   }
 
-  /// The give-up budget counts consecutive failures: a served
-  /// connection between two sub-budget bursts resets it, so a
-  /// repeating transient error with live client traffic never
-  /// escalates.
   #[tokio::test(start_paused = true)]
   async fn a_served_connection_resets_the_give_up_budget() {
     let dir = TempDir::new().unwrap();
@@ -347,17 +273,10 @@ mod tests {
     );
   }
 
-  /// A listener that failed every accept for the whole give-up budget
-  /// is permanently broken: the loop escalates the transport error
-  /// so the process releases the singleton socket bind for a fresh
-  /// supervisor - and it stops at exactly the budget, neither earlier
-  /// nor later.
   #[tokio::test(start_paused = true)]
   async fn permanent_accept_failure_escalates_after_the_budget() {
     let dir = TempDir::new().unwrap();
     let supervisor = test_supervisor(&dir);
-    // The script overflows the budget so the exact stop point is
-    // observable in what the loop left unconsumed.
     let overflow = 40;
     let mut results = VecDeque::new();
     for _ in 0..(GIVE_UP_AFTER + overflow) {
@@ -383,9 +302,6 @@ mod tests {
     );
   }
 
-  /// During the terminal stop pass the loop is exiting by flag, not by
-  /// error: accept errors in that window neither back off nor spend
-  /// the give-up budget.
   #[tokio::test(start_paused = true)]
   async fn accept_errors_while_shutting_down_do_not_back_off_or_escalate() {
     let dir = TempDir::new().unwrap();
@@ -415,9 +331,6 @@ mod tests {
     );
   }
 
-  /// A shutdown wake must end an in-flight backoff early: the loop may
-  /// not hold the daemon exit (and the socket-path release behind it)
-  /// hostage to the full second (Macroscope review).
   #[tokio::test(start_paused = true)]
   async fn a_shutdown_wake_ends_the_backoff_early() {
     let dir = TempDir::new().unwrap();

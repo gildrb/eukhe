@@ -19,7 +19,6 @@ pub(super) trait Snapshot: Clone + PartialEq + Send + 'static {
   ) -> impl Future<Output = SessionResult<Self>> + Send;
 }
 
-/// Changed values only. Dropping the receiver stops the subscription.
 pub struct DocumentUpdates<T> {
   receiver: mpsc::UnboundedReceiver<T>,
   unsubscribe: Unsubscribe,
@@ -27,7 +26,6 @@ pub struct DocumentUpdates<T> {
 }
 
 impl<T> DocumentUpdates<T> {
-  /// Ends when the session closes, the context is cancelled or a read fails.
   pub async fn next(&mut self) -> Option<T> {
     self.receiver.recv().await
   }
@@ -68,11 +66,9 @@ pub(super) fn watch<T: Snapshot>(
   conversation_id: ConversationId,
   cx: &Context,
 ) -> SessionResult<DocumentUpdates<T>> {
-  // One pending tick covers every commit before the next snapshot read.
   let (ticks, mut ticked) = mpsc::channel(1);
   let listener: CommitListener = Arc::new(move |publication, _| {
     if changes_document(&[T::KIND], publication, conversation_id) {
-      // Full means already scheduled; closed means the reader stopped.
       let _ = ticks.try_send(());
     }
   });

@@ -1,14 +1,3 @@
-# ffi_tools: the entry of the compiled Bend core for an internal URL's
-# path (bend/tools.bend section 3 `resolve`; crates/eukhe-docs/src/url.rs
-# `walk`). The request is the path's segments (Rust splits at `/`; a name
-# is the index of its segment), each a code: 0 Up (`..`), 1 Here (`.` or
-# empty), 2 + n Name{n}. The reply is the names the path reaches, deepest
-# first, or none when it goes above its root. The wire format is
-# bend/wire.bend; malformed input answers the error form.
-#
-#   request  List<Nat>                         (the segment codes)
-#   reply    0 (above the root) | 1 then List<Nat> (the names, deepest first)
-
 import Base
 import ./wire.bend as W
 import ./tools.bend as Tl
@@ -67,7 +56,6 @@ def put_names(m: Maybe<&2, List<&2, Nat>>, rest: String) -> String:
     case Some{xs}:
       W.put_nat(1n, W.put_list(~Nat, ~W.put_nat, xs, rest))
 
-# the reply to a request read whole (done: nothing is left)
 def reply(done: Bool, gs: List<&2, Tl.Seg>) -> String:
   match done:
     case True{}:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_allow_example
-#
-# PROOF: both sides compute equal.
-
 import Base
 import ../../bend/ffi_glob.bend as FG
 import ../../bend/wire.bend as Wr

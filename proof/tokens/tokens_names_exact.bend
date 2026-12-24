@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tokens_names_exact
-
 import Base
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens

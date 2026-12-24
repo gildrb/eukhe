@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_elapsed
-#
-# PROOF: the request tag, settings and clock read back; the elapsed ms
-# do not read, so the verdict answers the elapsed ms error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

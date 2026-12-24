@@ -9,9 +9,6 @@ use futures::FutureExt;
 use crate::durable::pending::{pending_work, PendingWorkError};
 use crate::durable::HostDeps;
 
-/// The `pending_work` hook of `pi.generation` over the session's deps
-/// (held weakly: the deps hold the Harness that holds this hook). A closed
-/// session owns no work; a read that fails fails the generation.
 pub(crate) fn pending_work_hook(deps: &Arc<HostDeps>) -> HookRegistration {
   let deps: Weak<HostDeps> = Arc::downgrade(deps);
   hook(

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW facts_price_no_row_none
-#
-# PROOF: both lookups find nothing (LA.fp.none_m, LA.fp.none_a).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

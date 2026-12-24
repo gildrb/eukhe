@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW run_conservation
-# By induction over the history, from any state whose ids are runs 1..K
-# (K: the rows and the pending run, ArS.St.started): each step keeps that
-# and adds to K one exactly for an accepted start (ah.rc): a start takes
-# id 1 + K and moves the pending run to the rows; an init or a log moves
-# it to the rows; a flag keeps the rows' ids and number; the other steps
-# keep the rows. So K after the history is the accepted starts, and the
-# logged and abandoned rows plus the pending run are K (AR.ah.count).
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
@@ -18,12 +9,9 @@ import ./base/history.bend as AH
 import ./best_is_best/order.bend as AO
 import ./run_conservation/ids.bend as AR
 
-# the ids of s are runs 1..K
 def ah.HI(s: ArS.St) -> Data:
   {AutoresearchHistory.ar_ids(s) == AutoresearchHistory.ar_upto(AR.ah.K(s)) : List<&2, Nat>}
 
-# after the answer r of a step on s (a start when b): K grows by one for
-# an accepted start, and the ids are runs 1..K
 def ah.RS(+s: ArS.St, +b: Bool, r: ArS.Res) -> Type:
   {AR.ah.K(ArM.ar_after(r, s)) == Nat.add(ArM.ar_one(Bool.and(b, ArM.ar_took(r))), AR.ah.K(s)) : Nat} & ah.HI(ArM.ar_after(r, s))
 
@@ -35,14 +23,9 @@ def ah.rs_i(-s: ArS.St, -b: Bool, -r: ArS.Res, p: ah.RS(s, b, r)) -> ah.HI(ArM.a
   (k, i) = p
   i
 
-# same count and ids
 def ah.rc_eq(-s: ArS.St, -s2: ArS.St, +hk: {AR.ah.K(s2) == AR.ah.K(s) : Nat}, hid: {AutoresearchHistory.ar_ids(s2) == AutoresearchHistory.ar_ids(s) : List<&2, Nat>}, hi: ah.HI(s)) -> {AR.ah.K(s2) == AR.ah.K(s) : Nat} & ah.HI(s2):
   (hk, Equal.trans(List<&2, Nat>, AutoresearchHistory.ar_ids(s2), AutoresearchHistory.ar_ids(s), AutoresearchHistory.ar_upto(AR.ah.K(s2)), hid, Equal.trans(List<&2, Nat>, AutoresearchHistory.ar_ids(s), AutoresearchHistory.ar_upto(AR.ah.K(s)), AutoresearchHistory.ar_upto(AR.ah.K(s2)), hi, Equal.cong(Nat, List<&2, Nat>, AutoresearchHistory.ar_upto, AR.ah.K(s), AR.ah.K(s2), Equal.sym(Nat, AR.ah.K(s2), AR.ah.K(s), hk)))))
 
-# The steps
-# ---------
-
-# the pending run moved to the rows, abandoned
 def ah.rc_ab(-cfg2: Maybe<&2, ArS.Cfg>, -seg2: Nat, -mode2: ArS.Mode, +m: String, -cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, -mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>, hi: ah.HI(ArS.St{cfg, seg, mode, runs, pend})) -> {AR.ah.K(ArS.St{cfg2, seg2, mode2, ArS.snoc(runs, ArS.abandon(m, seg, pend)), None{}}) == AR.ah.K(ArS.St{cfg, seg, mode, runs, pend}) : Nat} & ah.HI(ArS.St{cfg2, seg2, mode2, ArS.snoc(runs, ArS.abandon(m, seg, pend)), None{}}):
   +ab = ArS.abandon(m, seg, pend)
   +hk = Equal.trans(Nat, Nat.add(ArS.rlen(ArS.snoc(runs, ab)), 0n), ArS.rlen(ArS.snoc(runs, ab)), Nat.add(ArS.rlen(runs), ArS.pcount(pend)), AH.ah.add_zero(ArS.rlen(ArS.snoc(runs, ab))), Equal.trans(Nat, ArS.rlen(ArS.snoc(runs, ab)), Nat.add(ArS.rlen(runs), ArS.rlen(ab)), Nat.add(ArS.rlen(runs), ArS.pcount(pend)), AR.ah.rlen_snoc(runs, ab), Equal.cong(Nat, Nat, x => Nat.add(ArS.rlen(runs), x), ArS.rlen(ab), ArS.pcount(pend), AR.ah.rlen_ab(m, seg, pend))))
@@ -79,7 +62,6 @@ def ah.rc_init(er: Maybe<&2, String>, old: Maybe<&2, ArS.Cfg>, fresh: Bool, harn
             case False{}:
               ah.rc_keep(ArP.same(o, c), c, ArS.Cfg.metric(o), Some{o}, seg, mode, runs, pend, hi)
 
-# an accepted start: id 1 + K
 def ah.rc_begin(ok: Bool, +c: ArS.Cfg, +seg: Nat, +mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>, hi: ah.HI(ArS.St{Some{c}, seg, mode, runs, pend})) -> ah.RS(ArS.St{Some{c}, seg, mode, runs, pend}, True{}, ArP.begin.at(ok, 1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend)), c, seg, mode, runs, pend)):
   match ok:
     case False{}:
@@ -146,7 +128,6 @@ def ah.rc_fin0(pend: Maybe<&2, ArS.Pend>, -neg: Bool, -code: Nat, -timeout: Bool
             case None{}:
               ({==}, hi)
 
-# a logged run moves to the rows
 def ah.rc_done(+cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, +mode: ArS.Mode, +runs: List<&2, ArS.Row>, +id: Nat, +kvs: List<&2, ArL.Kv>, +fin: Maybe<&2, Bool>, +st: ArS.Status, +desc: String, -eff: ArS.Eff, hi: ah.HI(ArS.St{cfg, seg, mode, runs, Some{ArS.Pend{id, kvs, fin}}})) -> ah.RS(ArS.St{cfg, seg, mode, runs, Some{ArS.Pend{id, kvs, fin}}}, False{}, ArP.log.done(cfg, seg, mode, runs, ArS.Pend{id, kvs, fin}, st, desc, eff)):
   +r = ArS.row(ArS.primary(cfg), seg, ArS.Pend{id, kvs, fin}, Some{st}, desc)
   +runs2 = ArS.snoc(runs, [r])
@@ -230,7 +211,6 @@ def ah.rc_flag(ok: Bool, +n: Nat, +cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, +mode: Ar
     case False{}:
       ({==}, hi)
 
-# one step keeps the ids runs 1..K, and K counts the accepted starts
 def ah.rc(s: ArS.St, e: ArS.Ev, hi: ah.HI(s)) -> ah.RS(s, ArM.ar_is_begin(e), ArP.step(s, e)):
   match s:
     case ArS.St{+cfg, +seg, +mode, +runs, +pend}:
@@ -249,9 +229,6 @@ def ah.rc(s: ArS.St, e: ArS.Ev, hi: ah.HI(s)) -> ah.RS(s, ArM.ar_is_begin(e), Ar
           ah.rc_flag(ArL.some(reason), n, cfg, seg, mode, runs, pend, hi)
         case ArS.SetMode{m}:
           ah.rc_eq(ArS.St{cfg, seg, mode, runs, pend}, ArS.St{cfg, seg, m, runs, pend}, {==}, Equal.trans(List<&2, Nat>, AutoresearchHistory.ar_ids(ArS.St{cfg, seg, m, runs, pend}), AutoresearchHistory.ar_ids.rows(runs, AR.ah.tl(pend)), AutoresearchHistory.ar_ids(ArS.St{cfg, seg, mode, runs, pend}), AR.ah.ids_tl(cfg, seg, m, runs, pend), Equal.sym(List<&2, Nat>, AutoresearchHistory.ar_ids(ArS.St{cfg, seg, mode, runs, pend}), AutoresearchHistory.ar_ids.rows(runs, AR.ah.tl(pend)), AR.ah.ids_tl(cfg, seg, mode, runs, pend))), hi)
-
-# Histories
-# ---------
 
 def ah.G(evs: List<&2, ArS.Ev>, +s: ArS.St) -> Type:
   {AR.ah.K(ArM.ar_run.go(evs, s)) == Nat.add(AutoresearchHistory.ar_starts.go(evs, s), AR.ah.K(s)) : Nat} & ah.HI(ArM.ar_run.go(evs, s))

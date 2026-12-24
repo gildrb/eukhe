@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_turn_under
-# The plan is the spec's (LAW infer_threshold_plan_exact). A request
-# within the hard window reads the threshold of its last turn alone, which
-# is under every one, and the gate passes Under.
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../laws/infer_threshold.bend as InferThreshold
@@ -12,7 +7,6 @@ def ttu.gate(-o: M.Over, -c: Maybe<&2, Nat>, -xs: List<&2, Nat>, -base: Nat, -tg
   %Equal.sym(M.Over, o, M.Under{}, eo) : {InferThreshold.gate_spec(_, c, xs, base, tgt) == M.Under{} : M.Over}
   {==}
 
-# within the window, the threshold is the last turn's
 def ttu.due(-t: Nat, +last: Nat, +v: Nat, +r: M.Z, +m: M.Z, within: {InferThreshold.past_spec(t, r, 1n+v) == False{} : Bool}, under: {InferThreshold.over_spec(True{}, last, 1n+v, r, m) == M.Under{} : M.Over}) -> {InferThreshold.due_spec(True{}, t, last, 1n+v, r, m) == M.Under{} : M.Over}:
   %Equal.sym(Bool, InferThreshold.past_spec(t, r, 1n+v), False{}, within) : {InferThreshold.due_spec.at(_, last, r, m, 1n+v) == M.Under{} : M.Over}
   under

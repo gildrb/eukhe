@@ -1,18 +1,7 @@
-# eukhe: lemmas the proofs of area doc_seen share
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen
-
-# ==== seen ====
-# proof_doc_seen: the seen-line laws of LAWS.bend section documents (F11):
-# an edit applies exactly on seen anchors, a rejection names the unseen
-# anchors, shows the first `cap` of them that are lines (cut past
-# `cols`), and marks them seen only when it showed them all whole, so a
-# straight retry applies exactly then.
-# Logic and numbers
-# -----------------
 
 def documents.pv.and_l(p: Bool, q: Bool, h: {Bool.and(p, q) == True{} : Bool}) -> {p == True{} : Bool}:
   match p:
@@ -32,10 +21,6 @@ def pv.and_tt(p: Bool, q: Bool, hp: {p == True{} : Bool}, hq: {q == True{} : Boo
   %Equal.sym(Bool, p, True{}, hp) : {Bool.and(_, q) == True{} : Bool}
   hq
 
-# Membership in the seen runs
-# ---------------------------
-
-# the guard's tail loop is the spec's membership
 def pv.mem_go(ivs: List<&2, Ds.Iv>, +n: Nat, h: Bool) -> {Ds.mem.go(ivs, n, h) == Bool.or(h, DocSeen.seen.In(n, ivs)) : Bool}:
   match ivs:
     case Nil{}:
@@ -63,9 +48,6 @@ def pv.in_of_mem(+n: Nat, +ivs: List<&2, Ds.Iv>, h: {Ds.mem(n, ivs) == True{} : 
 def pv.mem_of_in(+n: Nat, +ivs: List<&2, Ds.Iv>, h: {DocSeen.seen.In(n, ivs) == True{} : Bool}) -> {Ds.mem(n, ivs) == True{} : Bool}:
   %Equal.sym(Bool, Ds.mem(n, ivs), DocSeen.seen.In(n, ivs), pv.mem_eq(n, ivs)) : {_ == True{} : Bool}
   h
-
-# The spec of the unseen anchors, shown lines and whole reveal
-# ------------------------------------------------------------
 
 def pv.put_keep(+a: Ds.At, u: List<&2, Ds.At>, b: Bool) -> {Ds.unseen.put(a, u, b) == DocSeen.seen.Unseen.keep(a, u, b) : List<&2, Ds.At>}:
   match b:
@@ -107,9 +89,6 @@ def pv.whole_eq(b: Bool, +u: List<&2, Ds.At>) -> {Ds.whole.go(b, u) == Bool.and(
     case False{}:
       {==}
 
-# Seen anchors: the edit applies
-# ------------------------------
-
 def pv.subset_nil(+seen: List<&2, Ds.Iv>, ats: List<&2, Ds.At>, +h: {DocSeen.seen.Sub(Ds.lines(ats), seen) == True{} : Bool}) -> {Ds.unseen(seen, ats) == Nil{} : List<&2, Ds.At>}:
   match ats:
     case Nil{}:
@@ -124,9 +103,6 @@ def pv.edit_seen_applies(+seen: List<&2, Ds.Iv>, +ats: List<&2, Ds.At>, all: {Do
   %Equal.sym(List<&2, Ds.At>, Ds.unseen(seen, ats), Nil{}, pv.subset_nil(seen, ats, all)) : {Ds.Step.applied(Ds.edit.go(seen, Ds.check.go(_))) == True{} : Bool}
   {==}
 
-# The reveal: lists, lengths and the guard's pieces
-# -------------------------------------------------
-
 def dsr.put_app(+a: Ds.At, r: List<&2, Ds.At>, ys: List<&2, Ds.At>, b: Bool) -> {Ds.unseen.put(a, List.append(&2, Ds.At, r, ys), b) == List.append(&2, Ds.At, Ds.unseen.put(a, r, b), ys) : List<&2, Ds.At>}:
   match b:
     case True{}:
@@ -134,7 +110,6 @@ def dsr.put_app(+a: Ds.At, r: List<&2, Ds.At>, ys: List<&2, Ds.At>, b: Bool) -> 
     case False{}:
       {==}
 
-# the unseen anchors of xs then ys: those of xs, then those of ys
 def dsr.unseen_app(+seen: List<&2, Ds.Iv>, xs: List<&2, Ds.At>, +ys: List<&2, Ds.At>) -> {Ds.unseen(seen, List.append(&2, Ds.At, xs, ys)) == List.append(&2, Ds.At, Ds.unseen(seen, xs), Ds.unseen(seen, ys)) : List<&2, Ds.At>}:
   match xs:
     case Nil{}:
@@ -151,7 +126,6 @@ def dsr.shows_put_app(+n: Nat, w: Maybe<&2, Nat>, r: List<&2, Ds.Show>, ys: List
     case Some{x}:
       {==}
 
-# the lines shown of xs then ys: those of xs, then those of ys
 def dsr.shows_app(xs: List<&2, Ds.At>, +ys: List<&2, Ds.At>) -> {Ds.shows(List.append(&2, Ds.At, xs, ys)) == List.append(&2, Ds.Show, Ds.shows(xs), Ds.shows(ys)) : List<&2, Ds.Show>}:
   match xs:
     case Nil{}:
@@ -169,7 +143,6 @@ def dsr.and_assoc(a: Bool, -b: Bool, -c: Bool) -> {Bool.and(a, Bool.and(b, c)) =
     case False{}:
       {==}
 
-# xs then ys fit whole: both do
 def dsr.fits_app(xs: List<&2, Ds.At>, +ys: List<&2, Ds.At>) -> {Ds.fits(List.append(&2, Ds.At, xs, ys)) == Bool.and(Ds.fits(xs), Ds.fits(ys)) : Bool}:
   match xs:
     case Nil{}:
@@ -180,7 +153,6 @@ def dsr.fits_app(xs: List<&2, Ds.At>, +ys: List<&2, Ds.At>) -> {Ds.fits(List.app
           %Equal.sym(Bool, Ds.fits(List.append(&2, Ds.At, rest, ys)), Bool.and(Ds.fits(rest), Ds.fits(ys)), dsr.fits_app(rest, ys)) : {Bool.and(Ds.fits.w(w), _) == Bool.and(Bool.and(Ds.fits.w(w), Ds.fits(rest)), Ds.fits(ys)) : Bool}
           dsr.and_assoc(Ds.fits.w(w), Ds.fits(rest), Ds.fits(ys))
 
-# a list no longer than n is its own first n items
 def dsr.take_all(xs: List<&2, Ds.At>, n: Nat, h: {Nat.is_le(List.length(&2, Ds.At, xs), n) == True{} : Bool}) -> {List.take(&2, Ds.At, xs, n) == xs : List<&2, Ds.At>}:
   match xs n:
     case Nil{} m:
@@ -191,7 +163,6 @@ def dsr.take_all(xs: List<&2, Ds.At>, n: Nat, h: {Nat.is_le(List.length(&2, Ds.A
       %Equal.sym(List<&2, Ds.At>, List.take(&2, Ds.At, t, p), t, dsr.take_all(t, p, h)) : {x <> _ == x <> t : List<&2, Ds.At>}
       {==}
 
-# a list is its own first length items
 def dsr.take_self(xs: List<&2, Ds.At>) -> {List.take(&2, Ds.At, xs, List.length(&2, Ds.At, xs)) == xs : List<&2, Ds.At>}:
   match xs:
     case Nil{}:
@@ -200,7 +171,6 @@ def dsr.take_self(xs: List<&2, Ds.At>) -> {List.take(&2, Ds.At, xs, List.length(
       %Equal.sym(List<&2, Ds.At>, List.take(&2, Ds.At, t, List.length(&2, Ds.At, t)), t, dsr.take_self(t)) : {x <> _ == x <> t : List<&2, Ds.At>}
       {==}
 
-# the first length(xs) items of xs then ys are xs
 def dsr.take_len(xs: List<&2, Ds.At>, ys: List<&2, Ds.At>) -> {List.take(&2, Ds.At, List.append(&2, Ds.At, xs, ys), List.length(&2, Ds.At, xs)) == xs : List<&2, Ds.At>}:
   match xs:
     case Nil{}:
@@ -250,7 +220,6 @@ def dsr.le_add_r(a: Nat, +b: Nat, +m: Nat, h: {Nat.is_le(Nat.add(a, b), m) == Tr
     case 1n++k:
       dsr.le_add_r(k, b, m, dsr.le_succ(Nat.add(k, b), m, h))
 
-# the premises on the spec's unseen anchors, on the guard's
 def dsr.le_unseen(+seen: List<&2, Ds.Iv>, +ats: List<&2, Ds.At>, +m: Nat, -v: Bool, h: {Nat.is_le(List.length(&2, Ds.At, DocSeen.seen.Unseen(seen, ats)), m) == v : Bool}) -> {Nat.is_le(List.length(&2, Ds.At, Ds.unseen(seen, ats)), m) == v : Bool}:
   %Equal.sym(List<&2, Ds.At>, Ds.unseen(seen, ats), DocSeen.seen.Unseen(seen, ats), pv.unseen_eq(seen, ats)) : {Nat.is_le(List.length(&2, Ds.At, _), m) == v : Bool}
   h
@@ -259,6 +228,5 @@ def dsr.len_unseen(+seen: List<&2, Ds.Iv>, +ats: List<&2, Ds.At>, -k: Nat, h: {L
   %Equal.sym(List<&2, Ds.At>, Ds.unseen(seen, ats), DocSeen.seen.Unseen(seen, ats), pv.unseen_eq(seen, ats)) : {List.length(&2, Ds.At, _) == k : Nat}
   h
 
-# a seen line's membership in the guard's tail loop, as a Bool equation
 def dsr.mem_is(+n: Nat, +seen: List<&2, Ds.Iv>, -v: Bool, h: {DocSeen.seen.In(n, seen) == v : Bool}) -> {Ds.mem(n, seen) == v : Bool}:
   Equal.trans(Bool, Ds.mem(n, seen), DocSeen.seen.In(n, seen), v, pv.mem_eq(n, seen), h)

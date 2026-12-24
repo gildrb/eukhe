@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_tree_rule_protects
-#
-# PROOF: a Tree rule on p covers every path k ++ p (pcc.under_app), so the
-# rules cover it (pcc.covers_app), the policy protects it (pcc.prot_cover)
-# and, not Secret, it is Protected (pcc.protects_class).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/policy.bend as PathPolicy

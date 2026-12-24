@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of the completion laws of area theme share
-# (theme_parse_*): the parse of a file that reads, the value at a place of
-# the palette, the role of the tokens below the background, the builtin of
-# a mode, the background's fallbacks.
-
 import Base
 import ../../../bend/color.bend as Co
 import ../../../bend/theme/bundled.bend as TBundled
@@ -13,11 +8,6 @@ import ../../../bend/theme/token.bend as TToken
 import ../../../laws/theme.bend as Theme
 import ../base.bend as LA
 
-# The parse
-# ---------
-
-# the parse of a file that reads: its palette over the background it
-# completes to, its mode, its own background, its export backgrounds
 def pp.parsed(+cols: List<&2, TFile.Ent>, +pg: Maybe<&2, Co.Rgb>, cd: Maybe<&2, Co.Rgb>, io: Maybe<&2, Co.Rgb>) -> TPalette.Parsed:
   +b = TPalette.background(cols, pg)
   TPalette.Painted{TPalette.vals(TPalette.fill.map(cols, b, TToken.toks())), Co.light(b), TPalette.declared(cols), pg, cd, io}
@@ -26,10 +16,6 @@ def pp.painted(+f: TFile.RFile, +nm: String, +cols: List<&2, TFile.Ent>, +pg: Ma
   %Equal.sym(TReader.Read, TReader.read(f), TReader.Loaded{TFile.Th{nm, cols, pg, cd, io}}, h) : {TPalette.parse.of(_) == pp.parsed(cols, pg, cd, io) : TPalette.Parsed}
   {==}
 
-# The value at a place
-# --------------------
-
-# the n tokens k, k + 1, ...
 def pp.upto(n: Nat, +k: Nat) -> List<&2, U32>:
   match n:
     case 0n:
@@ -65,8 +51,6 @@ def pp.lt_succ(i: Nat, n: Nat, h: {Nat.is_lt(i, n) == True{} : Bool}) -> {Nat.is
     case 1n+p 1n+q:
       pp.lt_succ(p, q, h)
 
-# the value at place i of the palette of the tokens k, k + 1, ...: token
-# k + i's value, the terminal default when unset
 def pp.get(+cols: List<&2, TFile.Ent>, +bg: Co.Rgb, n: Nat, +k: Nat, i: Nat, lt: {Nat.is_lt(i, n) == True{} : Bool})
   -> {List.get(&2, TFile.Val, TPalette.vals(TPalette.fill.map(cols, bg, pp.upto(n, k))), i) == Some{TPalette.or_else(TFile.Val, TPalette.fill(cols, bg, U32.from_nat(Nat.add(k, i))), TFile.Dflt{})} : Maybe<&2, TFile.Val>}:
   match n i:
@@ -80,11 +64,6 @@ def pp.get(+cols: List<&2, TFile.Ent>, +bg: Co.Rgb, n: Nat, +k: Nat, i: Nat, lt:
     case 1n+m 1n+p:
       %Equal.sym(Nat, Nat.add(k, 1n+p), 1n+Nat.add(k, p), pp.add_succ(k, p)) : {List.get(&2, TFile.Val, TPalette.vals(TPalette.fill.map(cols, bg, pp.upto(1n+m, k))), 1n+p) == Some{TPalette.or_else(TFile.Val, TPalette.fill(cols, bg, U32.from_nat(_)), TFile.Dflt{})} : Maybe<&2, TFile.Val>}
       pp.get(cols, bg, m, 1n+k, p, lt)
-
-# The tokens below the background
-# -------------------------------
-# Every token below 57 is ink or a surface other than the background:
-# none is the background or the foreground (a finite check, computed once).
 
 def pp.ink(r: TToken.Role) -> Bool:
   match r:
@@ -124,7 +103,6 @@ def pp.ink_at(n: Nat, +k: Nat, i: Nat, +h: {pp.inks(n, k) == True{} : Bool}, lt:
       %Equal.sym(Nat, Nat.add(k, 1n+p), 1n+Nat.add(k, p), pp.add_succ(k, p)) : {pp.ink(TToken.kind(U32.from_nat(_))) == True{} : Bool}
       pp.ink_at(m, 1n+k, p, LA.themes.pt.and_r(pp.ink(TToken.kind(U32.from_nat(k))), pp.inks(m, 1n+k), h), lt)
 
-# a token of an ink role keeps the value the file writes
 def pp.fill_ink(r: TToken.Role, +cols: List<&2, TFile.Ent>, +bg: Co.Rgb, +t: U32, -v: TFile.Val, hr: {pp.ink(r) == True{} : Bool}, hg: {TToken.get(cols, t) == Some{v} : Maybe<&2, TFile.Val>}) -> {TPalette.fill.k(r, cols, bg, t) == Some{v} : Maybe<&2, TFile.Val>}:
   match r:
     case TToken.Req{}:
@@ -143,9 +121,6 @@ def pp.fill_ink(r: TToken.Role, +cols: List<&2, TFile.Ent>, +bg: Co.Rgb, +t: U32
     case TToken.Foreground{}:
       LA.themes.pt.absurdF({TPalette.fill.k(TToken.Foreground{}, cols, bg, t) == Some{v} : Maybe<&2, TFile.Val>}, hr)
 
-# The builtin of a mode
-# ---------------------
-
 def pp.at_hexs(m: Maybe<&2, Co.Rgb>, h: {Maybe.is_some(&2, Co.Rgb, m) == True{} : Bool}) -> {Some{TFile.Hex{TPalette.or_else(Co.Rgb, m, Co.Rgb{0, 0, 0})}} == Theme.th.hexs(m) : Maybe<&2, TFile.Val>}:
   match m:
     case None{}:
@@ -153,8 +128,6 @@ def pp.at_hexs(m: Maybe<&2, Co.Rgb>, h: {Maybe.is_some(&2, Co.Rgb, m) == True{} 
     case Some{c}:
       {==}
 
-# token k of the builtin the code fills a mode from is the laws' builtin
-# of that mode (the tables have token k)
 def pp.mode(b: Bool, +k: Nat, hl: {Maybe.is_some(&2, Co.Rgb, List.get(&2, Co.Rgb, TPalette.table.light(), k)) == True{} : Bool}, he: {Maybe.is_some(&2, Co.Rgb, List.get(&2, Co.Rgb, TPalette.table.forge(), k)) == True{} : Bool})
   -> {Some{TFile.Hex{TPalette.at(TPalette.defaults(b), k)}} == Theme.th.builtin.val(b, k) : Maybe<&2, TFile.Val>}:
   match b:
@@ -162,9 +135,6 @@ def pp.mode(b: Bool, +k: Nat, hl: {Maybe.is_some(&2, Co.Rgb, List.get(&2, Co.Rgb
       pp.at_hexs(List.get(&2, Co.Rgb, TPalette.table.light(), k), hl)
     case False{}:
       pp.at_hexs(List.get(&2, Co.Rgb, TPalette.table.forge(), k), he)
-
-# The background's fallbacks
-# --------------------------
 
 def pp.paints(m: Maybe<&2, TFile.Val>) -> {TPalette.concrete.of(m) == Theme.th.paints(m) : Maybe<&2, Co.Rgb>}:
   match m:
@@ -179,7 +149,6 @@ def pp.paints(m: Maybe<&2, TFile.Val>) -> {TPalette.concrete.of(m) == Theme.th.p
         case TFile.Hex{c}:
           {==}
 
-# the color a written value paints, as the code computes it
 def pp.conc(+m: Maybe<&2, TFile.Val>, -r: Maybe<&2, Co.Rgb>, h: {Theme.th.paints(m) == r : Maybe<&2, Co.Rgb>}) -> {r == TPalette.concrete.of(m) : Maybe<&2, Co.Rgb>}:
   Equal.sym(Maybe<&2, Co.Rgb>, TPalette.concrete.of(m), r, Equal.trans(Maybe<&2, Co.Rgb>, TPalette.concrete.of(m), Theme.th.paints(m), r, pp.paints(m), h))
 

@@ -35,8 +35,6 @@ fn end_with_error(target: &WeakAssistantMessageEventStream, message: AssistantMe
   });
 }
 
-/// Forwards `source` into `target`; returns the failure of a stream the
-/// repetition guard cut (`target` is then left open for it).
 #[tracing::instrument(level = "trace", skip_all)]
 async fn forward_stream(
   target: &WeakAssistantMessageEventStream,
@@ -84,8 +82,6 @@ where
   }
 }
 
-/// What watches a stream behind [`watched_lazy_stream`]: the stream-idle
-/// deadline and the repetition guard, each when armed.
 #[derive(Debug, Default)]
 pub(crate) struct StreamWatch {
   pub(crate) idle: Option<StreamIdle>,
@@ -93,17 +89,11 @@ pub(crate) struct StreamWatch {
   pub(crate) cancellation: Option<StreamCancellation>,
 }
 
-/// A [`StreamWatch`] borrowed by the task forwarding its stream.
 struct WatchRefs<'a> {
   idle: Option<&'a StreamIdle>,
   repeat: Option<&'a mut StreamRepeat>,
 }
 
-/// Returns a stream synchronously while running async setup (auth
-/// resolution, lazy module loading) behind it on a spawned task. Setup
-/// failures terminate the stream with an error event.
-///
-/// Must be called inside a tokio runtime.
 pub fn lazy_stream<F>(model: &Model, setup: F) -> AssistantMessageEventStream
 where
   F: Future<Output = Result<AssistantMessageEventStream, Thrown>> + Send + 'static,
@@ -111,11 +101,6 @@ where
   watched_lazy_stream(model, StreamWatch::default(), setup)
 }
 
-/// [`lazy_stream`] under `watch`: when neither the setup nor the stream
-/// shows life for the stream-idle deadline, the request is aborted and the
-/// stream ends with a retryable `stream_stalled` error; when the repetition
-/// guard cuts the stream, the request is aborted and the stream ends with a
-/// retryable `stream_repeating` error.
 pub(crate) fn watched_lazy_stream<F>(
   model: &Model,
   watch: StreamWatch,
@@ -171,19 +156,15 @@ where
   outer
 }
 
-/// Deferred-response capabilities a lazily loaded chat API declares before
-/// it loads: TS `LazyApiCapabilities`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LazyApiCapabilities {
   pub fetch_deferred: bool,
   pub cancel_deferred: bool,
 }
 
-/// Loads an API module: the TS dynamic `import()`.
 pub type LoadApi =
   Arc<dyn Fn() -> BoxFuture<'static, Result<ProviderStreams, Thrown>> + Send + Sync>;
 
-/// Missing deferred support on a loaded module whose lazy wrapper declared it.
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 pub enum LazyApiError {
   #[error("API does not support deferred responses")]
@@ -192,9 +173,6 @@ pub enum LazyApiError {
   CancelDeferredUnsupported,
 }
 
-/// Wraps a lazily loaded API implementation as [`ProviderStreams`]. The
-/// module loads on every call through `load` (which caches as it sees fit);
-/// load failures terminate the returned stream with an error event.
 #[must_use]
 pub fn lazy_api(load: LoadApi, capabilities: LazyApiCapabilities) -> ProviderStreams {
   let stream_load = Arc::clone(&load);

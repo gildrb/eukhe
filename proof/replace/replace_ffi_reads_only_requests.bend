@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW replace_ffi_reads_only_requests
-#
-# PROOF of LAW replace_ffi_reads_only_requests: the decoder accepts only
-# spellings: each stage (request tag, versions, flag, caller tag) is a
-# wire value its exactness law inverts (wire_nat_exact, wire_str_exact,
-# wire_bool_exact), threading the equation of the input so far; a decoded
-# version fits (wire_str_decoded_fits). A tag past the last one is Bad.
-# When the answer is not the error form, nothing is left after the
-# request; that request is the witness, and the entry answers it with the
-# spelled reply (rfe.answer).
-
 import Base
 import ../../bend/ffi_replace.bend as FRp
 import ../../bend/replace.bend as Rp
@@ -23,16 +12,12 @@ import ../wire/wire_str_exact.bend as PWireStrExact
 import ../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 import ./base.bend as LAReplace
 
-# what a request decoder answer says about its input s: s spells it, and
-# it fits
 def rfo(s: String, d: Wr.Dec<FRp.Req>) -> Type:
   match d:
     case Wr.Got{+q, rest}:
       {s == Replace.rp_spell_req(q, rest) : String} & {Replace.rp_req_fits(q) == True{} : Bool}
     case Wr.Bad{}:
       Unit
-
-# ---- a relation: 0, client, daemon, same ----
 
 def rfo.rel_same(-s0: String, +c: String, +d: String, +s3: String,
   pre: {s0 == Wr.put_nat(0n, Wr.put_str(c, Wr.put_str(d, s3))) : String},
@@ -61,7 +46,6 @@ def rfo.rel_d(-s0: String, +c: String, +s2: String,
     case Wr.Bad{}:
       Unit{}
 
-# a relation request: its client version
 def rfo.rel(-s0: String, +s1: String, pre: {s0 == Wr.put_nat(0n, s1) : String}, r: Wr.Dec<String>, er: {Wr.get_str(s1) == r : Wr.Dec<String>}) -> rfo(s0, FRp.get_relation(r)):
   match r:
     case Wr.Got{+c, +s2}:
@@ -72,8 +56,6 @@ def rfo.rel(-s0: String, +s1: String, pre: {s0 == Wr.put_nat(0n, s1) : String}, 
         Wire.wire_str_decoded_fits(s1, c, s2, e2), Wr.get_str(s2), {==})
     case Wr.Bad{}:
       Unit{}
-
-# ---- a verdict: 1, client, daemon, same, caller ----
 
 def rfo.ver_tag(-s0: String, +c: String, +d: String, +same: Bool, -s4: String, kt: Nat, +s5: String,
   pre: {s0 == Wr.put_nat(1n, Wr.put_str(c, Wr.put_str(d, Wr.put_bool(same, s4)))) : String},
@@ -129,7 +111,6 @@ def rfo.ver_d(-s0: String, +c: String, +s2: String,
     case Wr.Bad{}:
       Unit{}
 
-# a verdict request: its client version
 def rfo.ver(-s0: String, +s1: String, pre: {s0 == Wr.put_nat(1n, s1) : String}, r: Wr.Dec<String>, er: {Wr.get_str(s1) == r : Wr.Dec<String>}) -> rfo(s0, FRp.get_verdict(r)):
   match r:
     case Wr.Got{+c, +s2}:
@@ -140,8 +121,6 @@ def rfo.ver(-s0: String, +s1: String, pre: {s0 == Wr.put_nat(1n, s1) : String}, 
         Wire.wire_str_decoded_fits(s1, c, s2, e2), Wr.get_str(s2), {==})
     case Wr.Bad{}:
       Unit{}
-
-# ---- the request ----
 
 def rfo.tag(+s0: String, t: Nat, +s1: String, ex: {s0 == Wr.put_nat(t, s1) : String}) -> rfo(s0, FRp.get_req.tag(t, s1)):
   match t:
@@ -159,13 +138,9 @@ def rfo.top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and fits
 def rfo.all(+s: String) -> rfo(s, FRp.get_req(s)):
   rfo.top(s, Wr.get_nat(s), {==})
 
-# ---- the entry ----
-
-# the claim: s spells a request that fits, and the entry answers it
 def rfo.goal(+s: String) -> Type:
   &q: FRp.Req -> {(s, (Replace.rp_req_fits(q), FRp.ffi(s))) == (Replace.rp_spell_req(q, ""), (True{}, Replace.rp_spell_answer(q))) : String & (Bool & String)}
 

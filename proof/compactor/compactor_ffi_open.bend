@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW compactor_ffi_open
-# The tries read back (LWire.pw6.nat); then line.open decides on the tries
-# alone (the node and the input stay in Rust): no tries ends with the
-# input cut, any other count asks.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/ffi_compactor.bend as FC

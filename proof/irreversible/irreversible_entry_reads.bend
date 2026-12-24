@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW irreversible_entry_reads
-#
-# PROOF: each field of a spelled request reads back, the rest untouched
-# (LA.irb.rt).
-
 import Base
 import ../../laws/irreversible.bend as Irreversible
 import ./base.bend as LA

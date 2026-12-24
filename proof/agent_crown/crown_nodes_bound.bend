@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW crown_nodes_bound
-#
-# PROOF: the root crown has one node and no help leaf. Every event keeps
-# the nodes plus the help leaves within max_nodes (base/reach.bend
-# ac_reach.step_nb): a tree event's step under max_nodes less the help
-# leaves adds only the nodes its room allows (base/grow.bend
-# ac_grow.size_step, no tree invariant needed), and the view and its
-# undoing keep the tree's size; a help is admitted only with room for one
-# more; a help leaf's spend or end keeps their count.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

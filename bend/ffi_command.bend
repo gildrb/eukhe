@@ -1,29 +1,7 @@
-# ffi_command: the entry of the compiled Bend core for the paths of the
-# slash commands (bend/command.bend: resolve, menu, key). Rust
-# (crates/eukhe-tui/src/command_paths.rs) sends the whole table with each
-# question: names cross as strings, and the entry turns their chars into
-# the codes the model reads (and the model's lines back into chars).
-#
-# Wire (crates/eukhe-bend/WIRE.md):
-#   Ent    = a record (path: List<String>, alias: List<String>, run: Bool,
-#            free: Bool, arg: Bool)
-#   Sel    = tag 0 NoRow | 1 Row (Nat)
-#   Press  = tag 0 Tab | 1 Enter
-#   Query  = tag 0 Resolve (line: String) | 1 Menu (line: String)
-#            | 2 Key (line: String, sel: Sel, press: Press)
-#   request  a record (table: List<Ent>, query: Query)
-#   reply    Resolve: tag 0 Runs (List<String>, String) | 1 Opens
-#            (List<String>) | 2 Unknown (List<String>, String) | 3 NoCmd
-#            Menu: tag 0 Names | 1 Kids (List<String>, List<Nat>) | 2 Shut
-#            Key: a record (line: String, open: Bool, submit: Bool)
-# A malformed request, or one with input left over, answers the error
-# form.
-
 import Base
 import ./wire.bend as W
 import ./command.bend as M
 
-# An entry of the table as it crosses: its names as strings.
 type EntW is Data:
   EntW{path: List<&2, String>, alias: List<&2, String>, run: Bool, free: Bool, arg: Bool}
 
@@ -34,9 +12,6 @@ type Query is Data:
 
 type Req is Data:
   Req{table: List<&2, EntW>, query: Query}
-
-# Chars and codes
-# ---------------
 
 def codes(s: String) -> List<&2, Nat>:
   match s:
@@ -78,17 +53,11 @@ def ents(t: List<&2, EntW>) -> List<&2, M.Ent>:
     case Con{e, r}:
       ent(e) <> ents(r)
 
-# Strings
-# -------
-
 def put_strs(xs: List<&2, String>, rest: String) -> String:
   W.put_list(~String, ~W.put_str, xs, rest)
 
 def get_strs(s: String) -> W.Dec<List<&2, String>>:
   W.get_list(~String, ~W.get_str, s)
-
-# Entries
-# -------
 
 def put_ent(e: EntW, rest: String) -> String:
   match e:
@@ -138,9 +107,6 @@ def put_table(t: List<&2, EntW>, rest: String) -> String:
 
 def get_table(s: String) -> W.Dec<List<&2, EntW>>:
   W.get_list(~EntW, ~get_ent, s)
-
-# Queries
-# -------
 
 def put_sel(x: M.Sel, rest: String) -> String:
   match x:
@@ -266,9 +232,6 @@ def get_query.go(d: W.Dec<Nat>) -> W.Dec<Query>:
 def get_query(s: String) -> W.Dec<Query>:
   get_query.go(W.get_nat(s))
 
-# The request
-# -----------
-
 def put_req(r: Req, rest: String) -> String:
   match r:
     case Req{t, q}:
@@ -291,10 +254,6 @@ def get_req.table(d: W.Dec<List<&2, EntW>>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.table(get_table(s))
 
-# Replies
-# -------
-
-# The answers as they cross: names and lines as strings.
 type ResW is Data:
   RunsW{path: List<&2, String>, args: String}
   OpensW{path: List<&2, String>}
@@ -476,7 +435,6 @@ def get_out.line(d: W.Dec<String>) -> W.Dec<OutW>:
 def get_out(s: String) -> W.Dec<OutW>:
   get_out.line(W.get_str(s))
 
-# the model's answer to a question about table t
 def answer(+t: List<&2, M.Ent>, q: Query) -> String:
   match q:
     case QResolve{l}:
@@ -505,6 +463,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("command: malformed request")
 
-# a table and a question in, the model's answer out
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

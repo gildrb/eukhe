@@ -1,7 +1,3 @@
-// Settings: a dialog with its sections as vertical tabs (desktop and
-// tablet), a full-screen view with a list of sections, each opening its
-// own view (phone). Deep-linked: #/c/<id>/settings/<section>; Back works.
-
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tabs from "@radix-ui/react-tabs";
 import * as stylex from "@stylexjs/stylex";
@@ -55,7 +51,6 @@ export function Settings({
   const open = section !== null;
   const close = () => navigate(chatHref(sessionId));
   const known = SECTIONS.find((entry) => entry.id === section);
-  // The phone shows the list first; larger screens open on General.
   const current = known ?? (phone ? null : SECTIONS[0]);
 
   return (
@@ -64,7 +59,6 @@ export function Settings({
         {phone ? null : <Dialog.Overlay {...stylex.props(styles.overlay)} />}
         <Dialog.Content
           aria-describedby={undefined}
-          // The panel itself takes focus: a focused close button would show its ring and tooltip.
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             if (event.target instanceof HTMLElement) event.target.focus();

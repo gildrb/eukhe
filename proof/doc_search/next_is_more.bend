@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW next_is_more: the continuation is some exactly when the
-# list after s + k is not empty
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

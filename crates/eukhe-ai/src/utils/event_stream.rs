@@ -14,11 +14,8 @@ use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, Partial, Respo
 
 type Completion<T, R> = Box<dyn Fn(&T) -> Option<R> + Send + Sync>;
 
-/// What a waiting consumer received.
 enum Delivery<T> {
-  /// Still waiting; holds the consumer's latest waker.
   Waiting(Waker),
-  /// An event (`Some`) or the end of the stream (`None`).
   Ready(Option<T>),
 }
 
@@ -43,8 +40,6 @@ struct State<T> {
   queue: VecDeque<T>,
   waiting: VecDeque<Arc<Waiter<T>>>,
   done: bool,
-  /// Set by [`EventStream::into_result`]: events no consumer is waiting
-  /// for are dropped instead of queued.
   discard: bool,
 }
 
@@ -53,7 +48,6 @@ struct Inner<T, R> {
   result: OnceLock<R>,
   resolved: Notify,
   completion: Completion<T, R>,
-  /// Absent unless a weak producer observes consumer lifetime.
   dropped: OnceLock<CancellationToken>,
 }
 
@@ -88,7 +82,6 @@ impl<T, R> Drop for Inner<T, R> {
   }
 }
 
-/// Generic event stream for async iteration (TS `EventStream<T, R>`).
 pub struct EventStream<T, R = T> {
   inner: Arc<Inner<T, R>>,
 }
@@ -114,8 +107,6 @@ impl<T, R> fmt::Debug for EventStream<T, R> {
 }
 
 impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
-  /// A stream that completes at the first event for which `is_complete`
-  /// holds, resolving the final result with `extract_result(event)`.
   pub fn new(
     is_complete: impl Fn(&T) -> bool + Send + Sync + 'static,
     extract_result: impl Fn(&T) -> R + Send + Sync + 'static,
@@ -140,7 +131,6 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     }
   }
 
-  /// Deliver an event. Ignored after the stream is done.
   pub fn push(&self, event: T) {
     self.push_or(event, drop);
   }
@@ -153,7 +143,6 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     }
     let resolved =
       (self.inner.completion)(&event).is_some_and(|result| self.inner.result.set(result).is_ok());
-    // Selection and delivery are indivisible to a cancelling consumer.
     let wake = if let Some(waiter) = state.waiting.pop_front() {
       waiter.deliver(Some(event))
     } else {
@@ -171,8 +160,6 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     }
   }
 
-  /// End the stream, resolving the final result with `result` when given
-  /// (and not resolved yet). Waiting consumers see the end.
   pub fn end(&self, result: Option<R>) {
     let state = self.inner.lock();
     if let Some(result) = result {
@@ -181,8 +168,6 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     self.inner.finish(state, /*wake*/ None);
   }
 
-  /// A consumer (TS `for await`) that yields queued and future events until
-  /// the stream ends.
   #[must_use]
   pub fn events(&self) -> EventStreamIter<T, R> {
     EventStreamIter {
@@ -191,10 +176,8 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     }
   }
 
-  /// The final result. Pending forever when the stream ends without one.
   pub async fn result(&self) -> R {
     loop {
-      // Register before reading: a resolution between the two cannot be lost.
       let notified = self.inner.resolved.notified();
       if let Some(result) = self.inner.result.get() {
         return result.clone();
@@ -203,10 +186,6 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     }
   }
 
-  /// [`EventStream::result`] for a caller that reads no events: queued
-  /// events are dropped and later ones are no longer queued (a consumer
-  /// already waiting on another handle still receives them), so a
-  /// result-only request holds the result, not every event.
   pub async fn into_result(self) -> R {
     {
       let mut state = self.inner.lock();
@@ -217,7 +196,6 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
   }
 }
 
-/// One consumer of an [`EventStream`]; a [`Stream`] of its events.
 pub struct EventStreamIter<T, R> {
   stream: EventStream<T, R>,
   waiter: Option<Arc<Waiter<T>>>,
@@ -266,7 +244,6 @@ impl<T, R> Stream for EventStreamIter<T, R> {
 }
 
 impl<T, R> Drop for EventStreamIter<T, R> {
-  /// Forward an unconsumed event to the next waiter, or return it to the queue.
   fn drop(&mut self) {
     let Some(waiter) = self.waiter.take() else {
       return;
@@ -296,29 +273,15 @@ impl<T, R> Drop for EventStreamIter<T, R> {
   }
 }
 
-/// Event stream of one assistant response (TS `AssistantMessageEventStream`):
-/// completes at `done` or `error` with the final assistant message.
-///
-/// It also times the response: the final message (`done` or `error` event, or
-/// the result passed to `end()`) gets `duration_ms` and `timing` (the first
-/// byte at `start`, the first and the last token at the text, thinking and
-/// tool-call starts and deltas), measured with a monotonic clock from the
-/// stream's creation, unless the message already has a duration or its
-/// `timestamp` predates the stream. A stream that forwards a response which
-/// started elsewhere, such as a deferred result fetched later, therefore
-/// leaves it untimed.
 #[derive(Clone, Debug)]
 pub struct AssistantMessageEventStream {
   inner: EventStream<AssistantMessageEvent, AssistantMessage>,
-  /// The live partial of [`Self::push_partial`], created at its first call.
   partial: Arc<OnceLock<Partial>>,
   started_at: u64,
   started_at_monotonic: Instant,
   marks: Arc<Mutex<StreamMarks>>,
 }
 
-/// A producer's non-owning handle. Only streams, event iterators and result
-/// futures retain consumer ownership; this handle cannot keep a response alive.
 #[derive(Clone, Debug)]
 pub struct WeakAssistantMessageEventStream {
   inner: Weak<Inner<AssistantMessageEvent, AssistantMessage>>,
@@ -329,13 +292,10 @@ pub struct WeakAssistantMessageEventStream {
   marks: Arc<Mutex<StreamMarks>>,
 }
 
-/// Request-local cancellation that follows its caller and aborts upstream work
-/// when its forwarding owner exits. It never aborts the caller or sibling work.
 #[derive(Debug)]
 pub struct StreamCancellation {
   controller: AbortController,
   signal: AbortSignal,
-  // Combined signals follow sources weakly; retain the parent's entire chain.
   #[expect(
     dead_code,
     reason = "retains cancellation propagation through combined signals"
@@ -375,8 +335,6 @@ impl Drop for StreamCancellation {
 }
 
 impl WeakAssistantMessageEventStream {
-  /// Borrow the live stream for a synchronous publication. Do not retain the
-  /// returned handle across a wait: it owns the same lifetime as a consumer.
   #[must_use]
   pub fn upgrade(&self) -> Option<AssistantMessageEventStream> {
     Some(AssistantMessageEventStream {
@@ -390,7 +348,6 @@ impl WeakAssistantMessageEventStream {
     })
   }
 
-  /// Resolves when the last stream handle, iterator or result owner is dropped.
   pub async fn closed(&self) {
     self.dropped.cancelled().await;
   }
@@ -400,14 +357,12 @@ impl WeakAssistantMessageEventStream {
     self.inner.strong_count() == 0
   }
 
-  /// Publish only while a consumer still owns this response.
   pub fn push(&self, event: AssistantMessageEvent) {
     if let Some(stream) = self.upgrade() {
       stream.push(event);
     }
   }
 
-  /// End only while a consumer still owns this response.
   pub fn end(&self, result: Option<AssistantMessage>) {
     if let Some(stream) = self.upgrade() {
       stream.end(result);
@@ -421,7 +376,6 @@ impl WeakAssistantMessageEventStream {
   }
 }
 
-/// When the stream reached each [`ResponseTiming`] mark, after its creation.
 #[derive(Debug, Default)]
 struct StreamMarks {
   first_byte: Option<Duration>,
@@ -436,7 +390,6 @@ impl Default for AssistantMessageEventStream {
 }
 
 impl AssistantMessageEventStream {
-  /// An empty stream.
   #[must_use]
   pub fn new() -> Self {
     let started_at = crate::utils::now_ms();
@@ -452,8 +405,6 @@ impl AssistantMessageEventStream {
     }
   }
 
-  /// A producer handle that does not retain consumers or their event queue.
-  /// Cloned streams, iterators and result-only consumers keep it open together.
   #[must_use]
   pub fn downgrade(&self) -> WeakAssistantMessageEventStream {
     WeakAssistantMessageEventStream {
@@ -471,14 +422,11 @@ impl AssistantMessageEventStream {
     }
   }
 
-  /// See [`EventStream::push`]. Marks the first byte and the tokens, and
-  /// times the final message of a `done` or `error` event.
   pub fn push(&self, mut event: AssistantMessageEvent) {
     self.mark(&mut event);
     self.inner.push(event);
   }
 
-  /// A consumer can close the event queue without settling the result.
   pub(crate) fn push_with_result(&self, mut event: AssistantMessageEvent) {
     self.mark(&mut event);
     self.inner.push_or(event, |rejected| {
@@ -513,9 +461,6 @@ impl AssistantMessageEventStream {
     }
   }
 
-  /// Publish `output` as the stream's live partial, then push the event
-  /// `event` builds around it. The partial is shared, so publication reuses
-  /// its immutable text.
   pub fn push_partial(
     &self,
     output: &AssistantMessage,
@@ -527,23 +472,18 @@ impl AssistantMessageEventStream {
       Partial::new(output.clone())
     });
     let event = event(partial.clone());
-    // A partial made from `output` already equals it.
     if !fresh {
       partial.publish(output, &event);
     }
     self.push(event);
   }
 
-  /// Publish `output` as the live partial without an event: a change the
-  /// event protocol has no event for (TS mutates its live partial in
-  /// place). Before the first event there is no partial to update.
   pub fn publish_partial(&self, output: &AssistantMessage) {
     if let Some(partial) = self.partial.get() {
       partial.replace(output);
     }
   }
 
-  /// See [`EventStream::end`]. Times the given result.
   pub fn end(&self, mut result: Option<AssistantMessage>) {
     if let Some(message) = &mut result {
       self.time(message);
@@ -567,31 +507,25 @@ impl AssistantMessageEventStream {
     });
   }
 
-  /// See [`EventStream::events`].
   #[must_use]
   pub fn events(&self) -> EventStreamIter<AssistantMessageEvent, AssistantMessage> {
     self.inner.events()
   }
 
-  /// See [`EventStream::result`].
   pub async fn result(&self) -> AssistantMessage {
     self.inner.result().await
   }
 
-  /// See [`EventStream::into_result`].
   pub async fn into_result(self) -> AssistantMessage {
     self.inner.into_result().await
   }
 }
 
-/// `elapsed` in whole milliseconds (TS `Math.round(performance.now() -
-/// start)`).
 fn whole_ms(elapsed: Duration) -> u64 {
   let rounded = (elapsed + Duration::from_micros(500)).as_millis();
   u64::try_from(rounded).unwrap_or(u64::MAX)
 }
 
-/// Factory for [`AssistantMessageEventStream`] (for use in extensions).
 #[must_use]
 pub fn create_assistant_message_event_stream() -> AssistantMessageEventStream {
   AssistantMessageEventStream::new()
@@ -708,7 +642,6 @@ mod tests {
     let stream = numbers(|_| false);
     let mut first = stream.events();
     let mut second = stream.events();
-    // Polling once registers each consumer as a waiter, like calling `next()` in TS.
     assert_eq!(first.next().now_or_never(), None);
     assert_eq!(second.next().now_or_never(), None);
     stream.push(1);

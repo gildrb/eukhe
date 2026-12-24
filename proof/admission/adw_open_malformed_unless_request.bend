@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_open_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled opens that fit, the rest after
-# them untouched (asx.open); when it reads none the entry answers the
-# malformed error, which the premise excludes.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

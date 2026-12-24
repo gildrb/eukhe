@@ -18,8 +18,6 @@ use crate::durable::rlm::tests::{
 };
 use crate::durable::{CustomEntryData, EukheSession, SessionConfig, SessionStorage, CUSTOM_ENTRY};
 
-/// Sets the kernel env of a test and puts the old values back when the
-/// test ends, also when it fails.
 struct KernelEnv(Vec<(&'static str, Option<OsString>)>);
 
 impl Drop for KernelEnv {
@@ -34,7 +32,6 @@ impl Drop for KernelEnv {
 }
 
 impl KernelEnv {
-  /// Set each variable (`None`: unset it) until the guard drops.
   fn set(vars: Vec<(&'static str, Option<OsString>)>) -> Self {
     let mut old = Vec::with_capacity(vars.len());
     for (name, value) in vars {
@@ -48,7 +45,6 @@ impl KernelEnv {
   }
 }
 
-/// The tests' own kernel interpreter (built before a test moves `HOME`).
 fn tests_python() -> OsString {
   SessionConfig::new("agent", "work", "session", SessionStorage::Memory)
     .kernel_python
@@ -56,8 +52,6 @@ fn tests_python() -> OsString {
     .into_os_string()
 }
 
-/// The kernel env of an offline machine that never fetched the Python: a
-/// new `HOME` (an empty `~/.eukhe/kernel`), no override, `EUKHE_OFFLINE`.
 fn offline_machine(home: &Path) -> KernelEnv {
   tests_python();
   std::fs::create_dir_all(home).expect("the fresh HOME");
@@ -74,12 +68,8 @@ fn offline_machine(home: &Path) -> KernelEnv {
   ])
 }
 
-/// The tool names and the prompt sections in force at each model request.
 type Seen = Arc<Mutex<Vec<(Vec<String>, String)>>>;
 
-/// A model step that records what the request offered (the tools and the
-/// prompt sections after every system message's additions, removals and
-/// replacements), then answers.
 fn recorded(seen: &Seen) -> FauxResponseStep {
   let seen = Arc::clone(seen);
   let reply = faux_assistant_message(
@@ -116,7 +106,6 @@ fn recorded(seen: &Seen) -> FauxResponseStep {
   })
 }
 
-/// The kernel-unavailable rows of the session's main conversation.
 async fn notices(session: &EukheSession) -> Vec<CustomEntryData> {
   entries(session)
     .await
@@ -127,21 +116,12 @@ async fn notices(session: &EukheSession) -> Vec<CustomEntryData> {
     .collect()
 }
 
-/// Who has the session open.
 #[derive(Clone, Copy)]
 enum Host {
-  /// An interactive client is attached: it shows the session's
-  /// notification the first time since the kernel was last usable
-  /// (what the TUI does at its attach).
   Interactive,
-  /// Print, json or rpc mode: nothing shows a notification.
   Headless,
 }
 
-/// One open of the fixture's session with one model turn: whether the
-/// model was offered `python` (its request's tools, checked against the
-/// agent's), and the notification `host` showed. No open leaves a
-/// kernel-unavailable row in the session.
 async fn open_and_ask(
   fixture: &Fixture,
   seen: &Seen,
@@ -175,7 +155,6 @@ async fn open_and_ask(
   (offered, shown)
 }
 
-/// A model step that calls `tool` with `arguments`.
 fn call(tool: &str, id: &str, arguments: Value) -> FauxResponseStep {
   let Value::Object(arguments) = arguments else {
     unreachable!("an object literal");
@@ -194,8 +173,6 @@ fn call(tool: &str, id: &str, arguments: Value) -> FauxResponseStep {
   .into()
 }
 
-/// Is `notice` the notification of a fetch that failed because the
-/// machine is offline.
 fn is_offline_notice(notice: &str) -> bool {
   notice.starts_with(&format!(
         "The Python kernel cannot start: {KERNEL_FETCH_FAILED}: EUKHE_OFFLINE is set and uv {} is not fetched yet.",
@@ -207,15 +184,6 @@ fn is_offline_notice(notice: &str) -> bool {
         )
 }
 
-/// Regression (Local Studio): a session whose kernel cannot start offered
-/// the python tool. The kernel's Python is fetched on its own, so the
-/// only machine without a kernel is one that never fetched it and is
-/// offline: there the model is offered no python tool, its prompt says
-/// the session has no Python REPL, and the user is told by a notification
-/// saying the fetch failed, once per state: at the first interactive
-/// session, not a reopened one, not the second, not once a kernel works,
-/// and once more at the first session after it is gone again. A headless
-/// run (print, json, rpc) neither shows it nor uses it up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn offline_without_the_python_is_not_offered_and_notified_once() {
   let _env_lock = KERNEL_ENV_LOCK.lock().await;
@@ -224,7 +192,6 @@ async fn offline_without_the_python_is_not_offered_and_notified_once() {
   let home = fixture.dir.path().join("home");
   let _env = offline_machine(&home);
   let seen = Seen::default();
-  // A fresh session of the fixture's install: its own id and storage.
   let fresh = |n: u8| {
     let dir = fixture
       .dir
@@ -264,10 +231,6 @@ async fn offline_without_the_python_is_not_offered_and_notified_once() {
   assert_eq!(after, (false, None));
 }
 
-/// The open writes no notice row into a new session of an offline machine
-/// without the Python (the row made the TUI hide its start banner, `/tree`
-/// open an empty panel, rpc `get_state` count one message); the session
-/// reports the notification instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_session_without_the_python_holds_no_notice_row() {
   let _env_lock = KERNEL_ENV_LOCK.lock().await;
@@ -287,9 +250,6 @@ async fn a_new_session_without_the_python_holds_no_notice_row() {
   assert_eq!(rows, Vec::new());
 }
 
-/// A session stored while the notice was still a row keeps it: it opens,
-/// its next turn runs, the row stays where it was and no second one
-/// joins it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_stored_with_the_notice_row_still_opens() {
   let _env_lock = KERNEL_ENV_LOCK.lock().await;
@@ -323,10 +283,6 @@ async fn a_session_stored_with_the_notice_row_still_opens() {
   assert!(rows[0].display && !rows[0].input);
 }
 
-/// A fetch that fails between the open and the first call (the session
-/// opened with a kernel; the machine then has none and is offline): the
-/// python tool answers with the failed fetch and the command that
-/// retries it, and the other tools run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_fetch_answers_the_python_tool_and_spares_the_other_tools() {
   let _env_lock = KERNEL_ENV_LOCK.lock().await;
@@ -365,9 +321,6 @@ async fn a_failed_fetch_answers_the_python_tool_and_spares_the_other_tools() {
   assert_eq!(answers, ["ran", "fetch failed", "fetch failed", "ran"]);
 }
 
-/// A working kernel is offered with no notice on a machine without the
-/// pinned Python: the `EUKHE_KERNEL_PYTHON` override, or the session's own
-/// interpreter (both the tests' kernel), starts it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_named_interpreter_is_offered_without_a_notice() {
   let _env_lock = KERNEL_ENV_LOCK.lock().await;
@@ -387,10 +340,6 @@ async fn a_named_interpreter_is_offered_without_a_notice() {
   assert_eq!(configured, (true, None));
 }
 
-/// The open's wait on the first fetch (paused time, a stand-in fetch): a
-/// fetch whose first download is answered holds the open only until that
-/// answer, not for the download or [`super::OPEN_FETCH_WAIT`], and goes on
-/// after the open (a fresh install started each CLI run 2 s late).
 #[tokio::test(start_paused = true)]
 async fn an_online_fetch_holds_the_open_only_until_its_first_answer() {
   let reached = Arc::new(tokio::sync::Notify::new());
@@ -412,9 +361,6 @@ async fn an_online_fetch_holds_the_open_only_until_its_first_answer() {
   fetched.await.expect("the fetch goes on after the open");
 }
 
-/// An offline machine's fetch fails before any answer: that failure is the
-/// open's verdict, as soon as it fails. One that fails right after its
-/// first answer, before the open looked, is still the verdict.
 #[tokio::test(start_paused = true)]
 async fn a_fetch_that_fails_before_the_open_looked_is_the_verdict() {
   let reached = tokio::sync::Notify::new();
@@ -446,8 +392,6 @@ async fn a_fetch_that_fails_before_the_open_looked_is_the_verdict() {
   );
 }
 
-/// A fetch that neither fails nor gets an answer of its own (uv installing
-/// the Python) holds the open for [`super::OPEN_FETCH_WAIT`] at most.
 #[tokio::test(start_paused = true)]
 async fn a_silent_fetch_holds_the_open_for_the_wait_at_most() {
   let reached = tokio::sync::Notify::new();

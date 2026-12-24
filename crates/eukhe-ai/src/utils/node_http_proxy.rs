@@ -4,7 +4,6 @@ use eukhe_types::pi_ai::ProviderEnv;
 
 use super::provider_env::get_provider_env_value;
 
-/// Default ports of the schemes `proxy-from-env` knows.
 fn default_proxy_port(protocol: &str) -> Option<u16> {
   match protocol {
     "ftp" => Some(21),
@@ -15,32 +14,25 @@ fn default_proxy_port(protocol: &str) -> Option<u16> {
   }
 }
 
-/// Error message for SOCKS/PAC proxy URLs.
 pub const UNSUPPORTED_PROXY_PROTOCOL_MESSAGE: &str =
     "Unsupported proxy protocol. SOCKS and PAC proxy URLs are not supported; use an HTTP or HTTPS proxy URL.";
 
-/// Proxy resolution failures.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProxyError {
-  /// `Invalid proxy URL "<proxy>": <reason>`.
   #[error("Invalid proxy URL {proxy}: {reason}", proxy = serde_json::Value::String(.proxy.clone()))]
   InvalidUrl { proxy: String, reason: String },
-  /// A proxy URL whose protocol is not `http:` or `https:`.
   #[error("{UNSUPPORTED_PROXY_PROTOCOL_MESSAGE} Got {protocol}")]
   UnsupportedProtocol { protocol: String },
-  /// `reqwest` rejected the proxy URL.
   #[error("{0}")]
   Client(String),
 }
 
-/// Process-environment lookup (injectable for tests).
 type ProcessEnv<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 fn process_env(name: &str) -> Option<String> {
   get_provider_env_value(name, None)
 }
 
-// Keys come from literal lowercase names or the parsed URL's scheme.
 fn get_proxy_env(key: &str, env: Option<&ProviderEnv>, process: ProcessEnv<'_>) -> Option<String> {
   let uppercase_key = key.to_ascii_uppercase();
   let scoped = |name: &str| {
@@ -63,7 +55,6 @@ fn strip_brackets(host: &str) -> &str {
   }
 }
 
-/// Decimal port prefix. The entry splitter already consumed JS whitespace.
 fn parse_int(text: &str) -> Option<i64> {
   let (negative, digits) = match text.as_bytes().first() {
     Some(b'-') => (true, &text[1..]),
@@ -75,7 +66,6 @@ fn parse_int(text: &str) -> Option<i64> {
   Some(if negative { -value } else { value })
 }
 
-/// Entries borrow the lowercased list. Unbracketed IPv6 has no port suffix.
 fn parse_no_proxy_entry(entry: &str) -> (&str, i64) {
   if let Some((host, rest)) = entry
     .strip_prefix('[')
@@ -172,13 +162,7 @@ fn resolve_with(
   }
 }
 
-/// The HTTP(S) proxy for requests to `target_url`, from `env` overrides then
-/// the process environment (`<scheme>_proxy`, `all_proxy`, `no_proxy`, either case).
-///
 /// # Errors
-///
-/// [`ProxyError::InvalidUrl`] for an unparsable proxy value and
-/// [`ProxyError::UnsupportedProtocol`] for SOCKS/PAC/other schemes.
 pub fn resolve_http_proxy_url_for_target(
   target_url: &str,
   env: Option<&ProviderEnv>,
@@ -186,13 +170,7 @@ pub fn resolve_http_proxy_url_for_target(
   resolve_with(target_url, env, &process_env)
 }
 
-/// The `reqwest` proxy config for requests to `target_url` (the Node HTTP
-/// agent the TS module configures).
-///
 /// # Errors
-///
-/// See [`resolve_http_proxy_url_for_target`]; [`ProxyError::Client`] when
-/// `reqwest` rejects the URL.
 pub fn reqwest_proxy_for_target(
   target_url: &str,
   env: Option<&ProviderEnv>,

@@ -14,18 +14,12 @@ use crate::supervisor::Supervisor;
 use crate::util;
 use serde_json::Map;
 
-/// TS `PEER_TRANSPORT_GRANT_TTL_MS`: how long a minted grant stays valid.
 pub(crate) const PEER_TRANSPORT_GRANT_TTL_MS: u64 = 10_000;
-/// TS `issuePeerTransport` worker round-trip budget for the grant push.
 const GRANT_REGISTRATION_TIMEOUT_MS: u64 = 3_000;
 
-/// Who a minted grant admits on the target worker's socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PeerGrantPurpose {
-  /// A session client attaching directly (TS `issuePeerTransport`).
   SessionClient,
-  /// A peer worker delivering agent messages directly, bypassing the
-  /// supervisor's route plane (thin-supervisor stage 3).
   Worker,
 }
 
@@ -39,8 +33,6 @@ impl PeerGrantPurpose {
 }
 
 impl Supervisor {
-  /// `get_direct_worker_transport`: resolve the session, mint a grant,
-  /// register it with the worker, and return the ticket.
   pub(crate) async fn handle_get_direct_worker_transport(
     self: &std::sync::Arc<Self>,
     command_id: &str,
@@ -54,8 +46,6 @@ impl Supervisor {
     )
   }
 
-  /// `get_worker_peer_transport` (a worker's supervisor-link request):
-  /// mint a worker-to-worker peer ticket for direct delivery.
   pub(crate) async fn handle_get_worker_peer_transport(
     self: &std::sync::Arc<Self>,
     command_id: &str,
@@ -77,8 +67,6 @@ impl Supervisor {
     )
   }
 
-  /// Port of `issuePeerTransport`. Errors carry the TS worker-state
-  /// strings so clients see the same diagnosis.
   async fn issue_direct_transport(
     self: &std::sync::Arc<Self>,
     selector: &str,
@@ -89,14 +77,6 @@ impl Supervisor {
       .await
   }
 
-  /// `get_worker_peer_transport`: a worker acting for its session asks
-  /// for a single-use `worker`-purpose grant on a target worker's direct
-  /// socket, so agent-message delivery bypasses the supervisor's route
-  /// plane. The requester authenticates with its worker token (the TS
-  /// `list_agent_peers` lookup), the target resolves through the roster
-  /// with the same errors as the `send_message` arm. Family messages pass
-  /// the kin check ([`crate::kin_gate`]); peer messages address any other
-  /// live session.
   async fn issue_worker_peer_transport(
     self: &std::sync::Arc<Self>,
     worker_token: &str,
@@ -123,10 +103,6 @@ impl Supervisor {
       .await
   }
 
-  /// The shared mint path (TS `issuePeerTransport` body): availability,
-  /// exact process identity, grant push into worker memory, then the
-  /// ticket. The supervisor is out of the streaming path once the ticket
-  /// returns.
   async fn mint_peer_transport_ticket(
     self: &std::sync::Arc<Self>,
     resident: &std::sync::Arc<ResidentWorker>,
@@ -198,13 +174,6 @@ impl Supervisor {
     })
   }
 
-  /// TS `requireAvailableWorkerClient`: the worker must be connected and
-  /// ready, and not stopping. Ready includes the session-create boundary
-  /// (a fresh create, or a replacement's create replay): a worker that
-  /// registered but has not finished opening its session refuses every
-  /// command, and a peer grant burns on first use, so the ticket waits
-  /// for the boundary like the supervisor's routed commands do (the
-  /// refusal sends the caller down that routed path).
   pub(crate) async fn require_available_worker_client(
     &self,
     resident: &std::sync::Arc<ResidentWorker>,
@@ -241,8 +210,6 @@ fn ticket_response(
   }
 }
 
-/// TS `effectiveWorkerState` (shared with the create-reuse seam's typed
-/// `worker is {state}` answers).
 pub(crate) fn effective_worker_state(
   connected: bool,
   lifecycle: DaemonWorkerLifecycle,
@@ -265,8 +232,6 @@ pub(crate) fn effective_worker_state(
   }
 }
 
-/// Mint one single-use grant for a worker instance and session, valid for
-/// [`PEER_TRANSPORT_GRANT_TTL_MS`].
 fn mint_grant(
   worker_instance_id: &str,
   active_session_id: &str,
@@ -305,10 +270,6 @@ mod tests {
     );
   }
 
-  /// A supervisor over a fresh agent dir (kept alive by the returned
-  /// dir) whose spawn ledger records `bbb222` and `ccc333` as children
-  /// of `aaa111`; `ddd444` is another root. Each worker's session file
-  /// is `<sessions>/<worker id>.jsonl`.
   async fn worker_ticket_supervisor() -> (tempfile::TempDir, Arc<Supervisor>) {
     let dir = tempfile::TempDir::new().unwrap();
     let agent_dir = dir.path().join("agent");
@@ -349,9 +310,6 @@ mod tests {
     (dir, supervisor)
   }
 
-  /// The worker-peer ticket arm authenticates by worker token, refuses
-  /// self-targeting with the TS `send_message` string, and mints only
-  /// for the requester's parent or children (the kin check).
   #[tokio::test]
   async fn worker_peer_ticket_auth_and_self_target() {
     use crate::registry::ResidentWorker;
@@ -403,7 +361,6 @@ mod tests {
         std::path::PathBuf::from("/d.json"),
       )
     };
-    // An unknown token answers with the TS auth error.
     let rejected = supervisor
       .handle_get_worker_peer_transport("t1", "get_worker_peer_transport", "nope", "aaa111", None)
       .await;
@@ -412,8 +369,6 @@ mod tests {
       rejected.error.as_deref(),
       Some("Worker authentication failed")
     );
-    // A known requester targeting itself answers with the TS
-    // self-target string.
     supervisor
       .registry
       .insert(tokenized("aaa111", "tok-a"))
@@ -426,8 +381,6 @@ mod tests {
       self_target.error.as_deref(),
       Some("Agent messaging cannot target the sending session")
     );
-    // A known requester with an unknown target answers with the TS
-    // unknown-session error.
     let unknown = supervisor
       .handle_get_worker_peer_transport(
         "t3",
@@ -442,8 +395,6 @@ mod tests {
       unknown.error.as_deref(),
       Some("Unknown active session: no-such-session")
     );
-    // A different resident without a live worker connection reaches
-    // the mint path and answers with the not-connected state.
     let target = tokenized("bbb222", "tok-b");
     target
       .peer_transport_capable
@@ -472,7 +423,6 @@ mod tests {
       starting.error.as_deref(),
       Some("Session worker is starting")
     );
-    // Another root is no kin of the requester: refused before any mint.
     supervisor
       .registry
       .insert(tokenized("ddd444", "tok-d"))
@@ -485,8 +435,6 @@ mod tests {
       stranger.error.as_deref(),
       Some("Cannot message ddd444: agents message only their parent and their own children")
     );
-    // The same non-kin target under the peer audience skips the kin
-    // gate and reaches the transport capability check.
     let peer = supervisor
       .handle_get_worker_peer_transport(
         "t7",

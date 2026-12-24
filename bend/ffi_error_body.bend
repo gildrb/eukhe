@@ -1,30 +1,11 @@
-# ffi_error_body: the entry of the compiled Bend core for what a
-# provider's HTTP error shows (bend/error_body.bend; Rust: eukhe-bend
-# rules/error_body.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   probe    0 nothing usable | 1, text (String) | 2, object (String: the
-#            serialized object, which has a key)
-#   request  0, body, error, response (probes)  -> body (Maybe<String>)
-#            1, carried (Bool), status, body, prefix (Maybe<String>),
-#               message (String)                       -> display (String)
-#            2, text (String), cap (Nat)               -> the cut text (String)
-#
-# Malformed input, or input left after the request, answers
-# `E error_body: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./error_body.bend as Eb
 
-# A request of the entry
 type Req is Data:
   QBody{b: Eb.Probe, e: Eb.Probe, r: Eb.Probe}
   QShow{c: Bool, st: Maybe<&2, String>, b: Maybe<&2, String>, p: Maybe<&2, String>, m: String}
   QTruncate{t: String, max: Nat}
-
-# Maybe values and probes
-# -----------------------
 
 def get_mstr.of(r: W.Dec<String>) -> W.Dec<Maybe<&2, String>>:
   match r:
@@ -46,7 +27,6 @@ def get_mstr.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<String> at the start of s
 def get_mstr(s: String) -> W.Dec<Maybe<&2, String>>:
   get_mstr.tag(W.get_nat(s))
 
@@ -86,12 +66,8 @@ def get_probe.tag(r: W.Dec<Nat>) -> W.Dec<Eb.Probe>:
     case W.Bad{}:
       W.Bad{}
 
-# a probe at the start of s
 def get_probe(s: String) -> W.Dec<Eb.Probe>:
   get_probe.tag(W.get_nat(s))
-
-# Requests
-# --------
 
 def get_body.r(b: Eb.Probe, e: Eb.Probe, d: W.Dec<Eb.Probe>) -> W.Dec<Req>:
   match d:
@@ -178,14 +154,9 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
 
-# The entry
-# ---------
-
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QBody{b, e, r}:
@@ -209,6 +180,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("error_body: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

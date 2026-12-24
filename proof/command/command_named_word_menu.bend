@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_named_word_menu
-#
-# PROOF of LAW command_named_word_menu: as command_named_word_resolves,
-# with the menu: the loose words of q and w, then a space and any text,
-# cut before the text's last word and walk onto e's path with e before
-# the text (nm_menu_line), for w and for the canonical name y alike.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

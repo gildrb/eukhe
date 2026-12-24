@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_step_left_over_spelled
-#
-# PROOF: the key reads back with the rest untouched (wire_nat_round_trip);
-# the rest is not empty, so the press answers the left-over error.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

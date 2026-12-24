@@ -4,8 +4,6 @@ use serde::Deserialize;
 
 use super::revision::{Revision, parse_revision, parse_revision_prefix};
 
-/// A model's structured identity; `class` is `"unknown"` when no class
-/// matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ModelIdentity {
   pub(crate) class: &'static str,
@@ -32,7 +30,6 @@ struct Class {
   overrides: Vec<IdentityOverride>,
 }
 
-/// Declaration order is specificity, from weakest to strongest.
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 enum MatcherKind {
@@ -67,7 +64,6 @@ struct RevisionPrefix {
 
 #[derive(Deserialize)]
 struct IdentityOverride {
-  /// Exact (case-insensitive) bare model id; otherwise `glob` applies.
   model: Option<String>,
   glob: Option<String>,
   provider: Option<String>,
@@ -104,9 +100,7 @@ struct Lane {
 #[serde(rename_all = "camelCase")]
 struct SuffixRule {
   suffix: String,
-  /// The effort tier the suffix names; only its presence matters here.
   effort: Option<String>,
-  /// The suffix marks a thinking variant (`X-thinking` of `X`).
   #[serde(default)]
   thinking: bool,
   except_bare_prefix: Option<String>,
@@ -115,8 +109,6 @@ struct SuffixRule {
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
   let mut rules: Rules = serde_json::from_str(include_str!("taxonomy.json"))
     .expect("taxonomy.json is the checked-in model identity rule set");
-  // Exact ids and provider scopes compare case-insensitively. Normalize
-  // the catalog side once, not for each model we classify.
   for rule in rules
     .classes
     .iter_mut()
@@ -129,13 +121,10 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
   rules
 });
 
-/// The part of an id after its last `/`.
 pub(crate) fn bare_of(id: &str) -> &str {
   id.rfind('/').map_or(id, |slash| &id[slash + 1..])
 }
 
-/// Anchored `*`-wildcard match: `*` spans any substring, the literal text
-/// stays anchored in order. Both sides are pre-lowercased.
 pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
   let Some((head, rest)) = pattern.split_once('*') else {
     return value == pattern;
@@ -153,8 +142,6 @@ pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
   remainder.ends_with(last)
 }
 
-/// `value` is `token`, or starts with it followed by `-`, `_`, `.`, `:` or a
-/// digit.
 fn bounded_match(value: &str, token: &str) -> bool {
   value.strip_prefix(token).is_some_and(|tail| {
     matches!(
@@ -181,8 +168,6 @@ fn non_wildcard_bytes(glob: &str) -> usize {
   glob.bytes().filter(|&byte| byte != b'*').count()
 }
 
-/// Only a tie between distinct candidates at the highest rank is
-/// ambiguous. A later higher rank clears any earlier tie.
 fn unique_best<R: Ord, T: Copy>(
   candidates: impl Iterator<Item = (R, T)>,
   same: impl Fn(T, T) -> bool,
@@ -206,7 +191,6 @@ fn unique_best<R: Ord, T: Copy>(
   }
 }
 
-/// Multiple matching globs for the same family still name one winner.
 fn rank_families(class: &'static Class, subject: &str) -> Result<Option<&'static str>, ()> {
   let matches = class
     .families
@@ -221,7 +205,6 @@ fn rank_families(class: &'static Class, subject: &str) -> Result<Option<&'static
   )
 }
 
-/// A Bedrock-style `vendor.model` id with the class namespace stripped.
 fn strip_class_namespace<'a>(class: &Class, bare: &'a str) -> Option<&'a str> {
   let separator = bare.find(['.', ':'])?;
   if separator == 0 || separator == bare.len() - 1 {
@@ -239,8 +222,6 @@ fn classify_family(class: &'static Class, bare: &str) -> Option<&'static str> {
   if let Ok(family) = rank_families(class, bare) {
     return family;
   }
-  // A Bedrock-style `vendor.model` id names the product after the class
-  // namespace; only ambiguities are rescored.
   strip_class_namespace(class, bare).and_then(|scoped| rank_families(class, scoped).ok().flatten())
 }
 
@@ -260,8 +241,6 @@ fn extract_revision(class: &Class, bare: &str) -> Option<Revision> {
       continue;
     };
     let digit = tail.find(|c: char| c.is_ascii_digit())?;
-    // The parsed triple is the revision; formatting and reparsing it
-    // would give the same one.
     return parse_revision_prefix(&tail[digit..]);
   }
   None
@@ -275,8 +254,6 @@ pub(super) fn unknown() -> ModelIdentity {
   }
 }
 
-/// Class, family and revision of a logical id. A pinned class bypasses
-/// class competition, but uses the same family and revision rules.
 fn classify_ranks(model: &str, pinned: Option<&str>) -> ModelIdentity {
   let lower = model.trim().to_lowercase();
   let bare = bare_of(&lower);
@@ -306,9 +283,6 @@ fn classify_ranks(model: &str, pinned: Option<&str>) -> ModelIdentity {
   }
 }
 
-/// The reviewed identity override for a bare wire id: exact model first
-/// (provider-scoped, then unscoped), then the most specific glob (scoped,
-/// else unscoped).
 fn find_identity_override(
   lower_provider: &str,
   bare_model: &str,
@@ -321,7 +295,6 @@ fn find_identity_override(
       .as_deref()
       .is_none_or(|scope| scope == lower_provider)
   };
-  // Scoped rules precede global ones; ties keep the first exact declaration.
   let exact = rules
     .clone()
     .filter(|rule| rule.model.as_deref() == Some(&lower_bare))
@@ -334,13 +307,10 @@ fn find_identity_override(
       .filter_map(|rule| rule.glob.as_deref().map(|glob| (rule, glob)))
       .filter(|(_, glob)| glob_match(glob, &lower_bare))
       .map(|(rule, glob)| ((rule.provider.is_some(), non_wildcard_bytes(glob)), rule));
-    // A tie at the winning scope and specificity is ambiguous.
     unique_best(patterns, |_, _| false).ok().flatten()
   })
 }
 
-/// The longest declared suffix `subject` (a lowercased id) ends in, effort
-/// suffixes only when `effort_only`; the first of equally long ones wins.
 fn longest_suffix_rule(subject: &str, effort_only: bool) -> Option<&'static SuffixRule> {
   let subject_bare = bare_of(subject);
   RULES
@@ -358,16 +328,12 @@ fn longest_suffix_rule(subject: &str, effort_only: bool) -> Option<&'static Suff
     .min_by_key(|rule| std::cmp::Reverse(rule.suffix.len()))
 }
 
-/// The reviewed effort family that lists `lower` (a lowercased id) as an
-/// alias on `lower_provider`.
 fn effort_family(lower_provider: &str, lower: &str) -> Option<&'static EffortFamily> {
   RULES.collapse.effort_families.iter().find(|family| {
     family.provider == lower_provider && family.aliases.iter().any(|alias| alias == lower)
   })
 }
 
-/// `model` up to byte `end` of its lowercased form; a non-ASCII id whose
-/// lowercase changes length falls back to the lowercased bytes.
 fn id_prefix<'a>(model: &'a str, lower: &str, end: usize) -> std::borrow::Cow<'a, str> {
   use std::borrow::Cow;
   model
@@ -376,10 +342,6 @@ fn id_prefix<'a>(model: &'a str, lower: &str, end: usize) -> std::borrow::Cow<'a
     .map_or_else(|| Cow::Owned(lower[..end].to_owned()), Cow::Borrowed)
 }
 
-/// The logical model a thinking-variant id names: `X` for `X-thinking`
-/// when the longest declared suffix of the id marks a thinking variant.
-/// `None` for a reviewed effort-family alias, an effort suffix or no
-/// suffix. A selector naming a retired thinking variant resolves to it.
 #[must_use]
 pub fn thinking_variant_logical_id<'a>(
   provider: &str,
@@ -393,8 +355,6 @@ pub fn thinking_variant_logical_id<'a>(
   Some(id_prefix(model, &lower, lower.len() - rule.suffix.len()))
 }
 
-/// The logical id after collapsing a declared thinking or effort suffix
-/// (the effort it names does not change identity).
 fn collapse_variant_id<'a>(lower_provider: &str, model: &'a str) -> std::borrow::Cow<'a, str> {
   use std::borrow::Cow;
   let collapse = &RULES.collapse;
@@ -420,7 +380,6 @@ fn collapse_variant_id<'a>(lower_provider: &str, model: &'a str) -> std::borrow:
     {
       continue;
     }
-    // The lane wraps effort tiers only; thinking variants never lane.
     let Some(rule) = longest_suffix_rule(trimmed, true) else {
       continue;
     };
@@ -436,9 +395,6 @@ fn collapse_variant_id<'a>(lower_provider: &str, model: &'a str) -> std::borrow:
   Cow::Borrowed(model)
 }
 
-/// Lenient classification of `model_id` on `provider`: reviewed
-/// override first, then suffix collapse, then class/family/revision ranks
-/// over the logical id.
 pub(crate) fn classify_model(provider: &str, model_id: &str) -> ModelIdentity {
   let trimmed = model_id.trim();
   let lower_provider = provider.to_lowercase();
@@ -447,7 +403,6 @@ pub(crate) fn classify_model(provider: &str, model_id: &str) -> ModelIdentity {
     let identity = classify_ranks(logical, found.class.as_deref());
     return ModelIdentity {
       family: found.family.as_deref().or(identity.family),
-      // An unparsable pinned revision compares like an absent one.
       revision: found
         .revision
         .as_deref()
@@ -478,8 +433,6 @@ mod tests {
     }
   }
 
-  // Identity cases (the logical id, effort and thinking-variant facts are
-  // not kept here).
   #[test]
   fn extracts_dashed_revisions_and_classifies_namespaced_ids_by_bare_name() {
     let opus = identity("anthropic", Some("opus"), Some([4, 6, 0]));
@@ -625,13 +578,11 @@ mod tests {
       classify_model("vercel-ai-gateway", "glm-4.6-thinking").class,
       "glm"
     );
-    // qwen3.6-max is a product SKU, not an effort variant.
     assert_eq!(
       collapse_variant_id("alibaba-token-plan", "qwen3.6-max"),
       "qwen3.6-max"
     );
     assert_eq!(collapse_variant_id("openai", "gpt-5.5-High"), "gpt-5.5");
-    // Cursor's effort lane: the effort sits before the `-fast` lane token.
     assert_eq!(
       collapse_variant_id("cursor", "gpt-5.5-high-fast"),
       "gpt-5.5-fast"
@@ -642,8 +593,6 @@ mod tests {
     );
   }
 
-  /// Only a thinking suffix names a thinking variant; the logical id
-  /// keeps the selector's spelling.
   #[test]
   fn thinking_variants_name_their_logical_model() {
     assert_eq!(

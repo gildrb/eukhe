@@ -5,7 +5,6 @@ fn the_status_indicator_maps_the_ts_labels() {
   let stored_api_key = AuthCredential::ApiKey {
     key: "k".to_string(),
   };
-  // A matching stored credential is configured.
   assert_eq!(
     status_indicator(
       Some(&stored_api_key),
@@ -20,7 +19,6 @@ fn the_status_indicator_maps_the_ts_labels() {
       label: "configured".to_string()
     })
   );
-  // A subscription credential on an api-key row warns.
   assert_eq!(
     status_indicator(
       Some(&AuthCredential::Oauth {
@@ -43,7 +41,6 @@ fn the_status_indicator_maps_the_ts_labels() {
       label: "subscription configured".to_string()
     })
   );
-  // An env key marks the api-key row configured.
   assert_eq!(
     status_indicator(
       None,
@@ -59,7 +56,6 @@ fn the_status_indicator_maps_the_ts_labels() {
       label: "env: OPENAI_API_KEY".to_string()
     })
   );
-  // An unconfigured subscription row stays muted.
   assert_eq!(
     status_indicator(None, &AuthStatus::default(), AuthType::Oauth),
     Some(AuthStatusIndicator {
@@ -67,12 +63,10 @@ fn the_status_indicator_maps_the_ts_labels() {
       label: "unconfigured".to_string()
     })
   );
-  // An unconfigured api-key row hides its meta (TS inline rule).
   assert_eq!(
     status_indicator(None, &AuthStatus::default(), AuthType::ApiKey),
     None
   );
-  // A stale credential warns.
   assert_eq!(
     status_indicator(
       None,
@@ -101,13 +95,8 @@ fn the_display_names_match_the_ts_map() {
 fn the_api_key_login_rule_matches_ts() {
   let mut built_in = std::collections::HashSet::new();
   built_in.insert("anthropic");
-  // The display-name map marks api-key logins.
   assert!(is_api_key_login_provider("openai", &built_in));
-  // A provider the built-in set does not know is a custom api-key
-  // provider.
   assert!(is_api_key_login_provider("my-endpoint", &built_in));
-  // A built-in provider without a display name is not an api-key
-  // login (its subscription flows apply).
   assert!(!is_api_key_login_provider("faux", &{
     let mut set = std::collections::HashSet::new();
     set.insert("faux");
@@ -135,10 +124,6 @@ async fn login_options_list_providers_only() {
   assert!(!rows.iter().any(|row| row.id.starts_with("mcp:")));
 }
 
-/// Port of the TS #2645 warning detection: the ban-risk warning is
-/// reported exactly when the active Anthropic credential is the
-/// subscription (a stored OAuth login or an `sk-ant-oat` key), and
-/// its text names the risk.
 #[tokio::test]
 async fn the_anthropic_subscription_warning_matches_the_active_credential() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -147,10 +132,8 @@ async fn the_anthropic_subscription_warning_matches_the_active_credential() {
   std::env::remove_var("ANTHROPIC_API_KEY");
   let auth = ProviderAuth::new(dir.path(), agent.clone());
 
-  // No credential: no warning.
   assert_eq!(auth.anthropic_subscription_warning().await, None);
 
-  // A plain API key: no warning (an API key avoids the risk).
   let mut storage = eukhe_core::auth::AuthStorage::create(&agent);
   storage
     .set(
@@ -162,7 +145,6 @@ async fn the_anthropic_subscription_warning_matches_the_active_credential() {
     .unwrap();
   assert_eq!(auth.anthropic_subscription_warning().await, None);
 
-  // A subscription token key (TS `isAnthropicSubscriptionAuthKey`).
   storage
     .set(
       "anthropic",
@@ -179,7 +161,6 @@ async fn the_anthropic_subscription_warning_matches_the_active_credential() {
   assert!(warning.contains("restricted or banned"));
   assert!(warning.contains("An Anthropic API key avoids the risk"));
 
-  // A stored OAuth login is the subscription too.
   storage
     .set(
       "anthropic",
@@ -199,7 +180,6 @@ async fn the_anthropic_subscription_warning_matches_the_active_credential() {
     .unwrap();
   assert!(auth.anthropic_subscription_warning().await.is_some());
 
-  // An env subscription key resolves active with no stored credential.
   storage.remove("anthropic").unwrap();
   std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-oat-env");
   assert!(auth.anthropic_subscription_warning().await.is_some());
@@ -231,14 +211,12 @@ async fn login_stores_an_api_key_and_logout_removes_it() {
     }
     other => panic!("expected the store status, got {other:?}"),
   }
-  // An empty key answers the TS error.
   assert_eq!(
     auth.login(&row, Some("")).await,
     ProviderAuthOutcome::Error(
       "Failed to save API key for OpenAI: API key cannot be empty.".to_string()
     )
   );
-  // The logout lists the stored account and removes it.
   let stored = auth.logout_options().await;
   assert_eq!(
     stored

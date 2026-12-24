@@ -1,17 +1,7 @@
-# eukhe: lemmas of area privacy, section ip: the grammar's version
-# context (bend/privacy/context.bend) is the spec's (S7,
-# spec/harness/privacy_context.bend): each symbol of the reader stands for
-# the spec's kind of its char, and each step over the line, read from its
-# end, is the spec's step over those kinds
-
 import Base
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy_context.bend as V
 
-# Kinds
-# -----
-
-# the spec's kind of a symbol
 def pcx.vk(y: Cx.VSym) -> V.VKind:
   match y:
     case Cx.Bl{}:
@@ -44,7 +34,6 @@ def pcx.vk_when(b: Bool, -y: Cx.VSym, -m: Cx.VSym) -> {pcx.vk(Cx.VSym.when(b, y,
     case False{}:
       {==}
 
-# the tests of Cx.VSym.of and of V.vkind, from the k-th on
 def pcx.cr18(+x: U32) -> Cx.VSym:
   Cx.VSym.when(U32.is_eq(x, 95), Cx.Wc{Chr{x}}, Cx.Ot{})
 
@@ -216,13 +205,11 @@ def pcx.kd1(+x: U32) -> {pcx.vk(pcx.cr1(x)) == pcx.sr1(x) : V.VKind}:
 def pcx.kd0(+x: U32) -> {pcx.vk(pcx.cr0(x)) == pcx.sr0(x) : V.VKind}:
   Equal.trans(V.VKind, pcx.vk(pcx.cr0(x)), V.vwhen(U32.is_eq(x, 32), pcx.vk(Cx.Bl{}), pcx.vk(pcx.cr1(x))), pcx.sr0(x), pcx.vk_when(U32.is_eq(x, 32), Cx.Bl{}, pcx.cr1(x)), Equal.cong(V.VKind, V.VKind, z => V.vwhen(U32.is_eq(x, 32), V.VBlank{}, z), pcx.vk(pcx.cr1(x)), pcx.sr1(x), pcx.kd1(x)))
 
-# the reader's symbol of a char has the spec's kind of the char
 def pcx.kind_of(c: Char) -> {pcx.vk(Cx.VSym.of(c)) == V.vkind(c) : V.VKind}:
   match c:
     case Chr{+x}:
       pcx.kd0(x)
 
-# the spec's kinds of symbols
 def pcx.vks(vs: List<&2, Cx.VSym>) -> List<&2, V.VKind>:
   match vs:
     case Nil{}:
@@ -233,10 +220,6 @@ def pcx.vks(vs: List<&2, Cx.VSym>) -> List<&2, V.VKind>:
 def pcx.cons(-k: V.VKind, -a: List<&2, V.VKind>, -b: List<&2, V.VKind>, e: {a == b : List<&2, V.VKind>}) -> {k <> a == k <> b : List<&2, V.VKind>}:
   Equal.cong(List<&2, V.VKind>, List<&2, V.VKind>, z => k <> z, a, b, e)
 
-# The line
-# --------
-
-# the symbols of a text are the kinds of its chars
 def pcx.list(r: String) -> {pcx.vks(Cx.VSym.list(r)) == V.vkinds(r) : List<&2, V.VKind>}:
   match r:
     case SNil{}:
@@ -245,7 +228,6 @@ def pcx.list(r: String) -> {pcx.vks(Cx.VSym.list(r)) == V.vkinds(r) : List<&2, V
       %Equal.sym(V.VKind, pcx.vk(Cx.VSym.of(c)), V.vkind(c), pcx.kind_of(c)) : {_ <> pcx.vks(Cx.VSym.list(t)) == V.vkind(c) <> V.vkinds(t) : List<&2, V.VKind>}
       pcx.cons(V.vkind(c), pcx.vks(Cx.VSym.list(t)), V.vkinds(t), pcx.list(t))
 
-# the line is cut at the spec's newline
 def pcx.line(vs: List<&2, Cx.VSym>) -> {pcx.vks(Cx.line(vs)) == V.vcut(pcx.vks(vs)) : List<&2, V.VKind>}:
   match vs:
     case Nil{}:
@@ -275,7 +257,6 @@ def pcx.line(vs: List<&2, Cx.VSym>) -> {pcx.vks(Cx.line(vs)) == V.vcut(pcx.vks(v
         case Cx.Ot{}:
           pcx.cons(V.VOther{}, pcx.vks(Cx.line(t)), V.vcut(pcx.vks(t)), pcx.line(t))
 
-# trailing blanks dropped as the spec drops them
 def pcx.blanks(vs: List<&2, Cx.VSym>) -> {pcx.vks(Cx.blanks(vs)) == V.vtrim(pcx.vks(vs)) : List<&2, V.VKind>}:
   match vs:
     case Nil{}:
@@ -305,7 +286,6 @@ def pcx.blanks(vs: List<&2, Cx.VSym>) -> {pcx.vks(Cx.blanks(vs)) == V.vtrim(pcx.
         case Cx.Ot{}:
           {==}
 
-# punctuation dropped as the spec drops it
 def pcx.punct(vs: List<&2, Cx.VSym>) -> {pcx.vks(Cx.punct(vs)) == V.vstrip(pcx.vks(vs)) : List<&2, V.VKind>}:
   match vs:
     case Nil{}:
@@ -335,7 +315,6 @@ def pcx.punct(vs: List<&2, Cx.VSym>) -> {pcx.vks(Cx.punct(vs)) == V.vstrip(pcx.v
         case Cx.Ot{}:
           {==}
 
-# blanks dropped first change nothing the spec strips
 def pcx.strip_trim(ks: List<&2, V.VKind>) -> {V.vstrip(V.vtrim(ks)) == V.vstrip(ks) : List<&2, V.VKind>}:
   match ks:
     case Nil{}:
@@ -355,10 +334,6 @@ def pcx.strip_trim(ks: List<&2, V.VKind>) -> {V.vstrip(V.vtrim(ks)) == V.vstrip(
         case V.VOther{}:
           {==}
 
-# Operators and words
-# -------------------
-
-# the line ends with a requirement operator exactly when the spec says
 def pcx.op(vs: List<&2, Cx.VSym>) -> {Cx.op(vs) == V.vop(pcx.vks(vs)) : Bool}:
   match vs:
     case Nil{}:
@@ -414,7 +389,6 @@ def pcx.op(vs: List<&2, Cx.VSym>) -> {Cx.op(vs) == V.vop(pcx.vks(vs)) : Bool}:
         case Cx.Ot{}:
           {==}
 
-# the last word is the spec's
 def pcx.word(vs: List<&2, Cx.VSym>) -> {Cx.word(vs) == V.vword(pcx.vks(vs)) : String}:
   match vs:
     case Nil{}:
@@ -463,15 +437,10 @@ def pcx.holds(w: String, +k: String) -> {Cx.holds(w, k) == V.vhas(w, k) : Bool}:
       %Equal.sym(Bool, Cx.starts(k, SCon{c, t}), V.vpre(k, SCon{c, t}), pcx.starts(k, SCon{c, t})) : {Bool.or(_, Cx.holds(t, k)) == Bool.or(V.vpre(k, SCon{c, t}), V.vhas(t, k)) : Bool}
       Equal.cong(Bool, Bool, z => Bool.or(V.vpre(k, SCon{c, t}), z), Cx.holds(t, k), V.vhas(t, k), pcx.holds(t, k))
 
-# a version word exactly when the spec says
 def pcx.name(+w: String) -> {Cx.vword(w) == V.vname(w) : Bool}:
   %Equal.sym(Bool, Cx.holds(w, "noisrev"), V.vhas(w, "noisrev"), pcx.holds(w, "noisrev")) : {Bool.or(_, Bool.or(String.eq(w, "rev"), Bool.or(String.eq(w, "v"), Bool.or(String.eq(w, "esaeler"), String.eq(w, "gat"))))) == V.vname(w) : Bool}
   {==}
 
-# The context
-# -----------
-
-# the context of a line read from its end is the spec's
 def pcx.go(+vs: List<&2, Cx.VSym>) -> {Cx.vctx.go(Cx.blanks(vs)) == V.vctx.of(pcx.vks(vs)) : Bool}:
   %Equal.sym(Bool, Cx.op(Cx.blanks(vs)), V.vop(pcx.vks(Cx.blanks(vs))), pcx.op(Cx.blanks(vs))) : {Bool.or(_, Cx.vword(Cx.word(Cx.punct(Cx.blanks(vs))))) == V.vctx.of(pcx.vks(vs)) : Bool}
   %Equal.sym(List<&2, V.VKind>, pcx.vks(Cx.blanks(vs)), V.vtrim(pcx.vks(vs)), pcx.blanks(vs)) : {Bool.or(V.vop(_), Cx.vword(Cx.word(Cx.punct(Cx.blanks(vs))))) == V.vctx.of(pcx.vks(vs)) : Bool}
@@ -482,11 +451,9 @@ def pcx.go(+vs: List<&2, Cx.VSym>) -> {Cx.vctx.go(Cx.blanks(vs)) == V.vctx.of(pc
   %Equal.sym(List<&2, V.VKind>, V.vstrip(V.vtrim(pcx.vks(vs))), V.vstrip(pcx.vks(vs)), pcx.strip_trim(pcx.vks(vs))) : {Bool.or(V.vop(V.vtrim(pcx.vks(vs))), V.vname(V.vword(_))) == V.vctx.of(pcx.vks(vs)) : Bool}
   {==}
 
-# the line of a text before a position, as the spec reads it
 def pcx.cut(+r: String) -> {pcx.vks(Cx.line(Cx.VSym.list(r))) == V.vcut(V.vkinds(r)) : List<&2, V.VKind>}:
   Equal.trans(List<&2, V.VKind>, pcx.vks(Cx.line(Cx.VSym.list(r))), V.vcut(pcx.vks(Cx.VSym.list(r))), V.vcut(V.vkinds(r)), pcx.line(Cx.VSym.list(r)), Equal.cong(List<&2, V.VKind>, List<&2, V.VKind>, z => V.vcut(z), pcx.vks(Cx.VSym.list(r)), V.vkinds(r), pcx.list(r)))
 
-# S7: the grammar's version context of every text is the spec's
 def pcx.vctx(+before: String) -> {Cx.vctx(before) == V.vctx(before) : Bool}:
   %pcx.cut(String.reverse(before)) : {Cx.vctx.go(Cx.blanks(Cx.line(Cx.VSym.list(String.reverse(before))))) == V.vctx.of(_) : Bool}
   pcx.go(Cx.line(Cx.VSym.list(String.reverse(before))))

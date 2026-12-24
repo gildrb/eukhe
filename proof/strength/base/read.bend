@@ -1,8 +1,3 @@
-# eukhe: lemmas of the entry proofs of area strength: the entry's decoder
-# reads every input as the laws' reader does (sr.vlabel to sr.req: stage
-# by stage; the gauges by their item loop, sr.list_go; the slots and the
-# actor as the verify entry's, LR.vr.slots, LR.vr.actor)
-
 import Base
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
@@ -11,9 +6,6 @@ import ../../../bend/ffi_verify.bend as FV
 import ../../../bend/wire.bend as Wr
 import ../../../spec/verified/strength_wire.bend as SW
 import ../../verify/base/read.bend as LR
-
-# Labels, bars, marks, gauges
-# ---------------------------
 
 def sr.vlabel(d: Wr.Dec<Nat>) -> {FS.get_vlabel(d) == SW.r_vlabel(d) : Wr.Dec<V.Label>}:
   match d:
@@ -114,7 +106,6 @@ def sr.gauge(+s: String) -> {FS.get_gauge(s) == SW.r_gauge(s) : Wr.Dec<St.Gauge>
   %sr.bar(Wr.get_nat(s)) : {FS.get_gauge.bar(FS.get_bar(Wr.get_nat(s))) == SW.r_gauge.bar(_) : Wr.Dec<St.Gauge>}
   sr.gauge_bar(FS.get_bar(Wr.get_nat(s)))
 
-# the item loops read the same gauges
 def sr.list_go(n: Nat, cur: Wr.Dec<St.Gauge>) -> {Wr.get_list.go(~St.Gauge, ~FS.get_gauge, n, cur) == Wr.get_list.go(~St.Gauge, ~SW.r_gauge, n, cur) : Wr.Dec<List<&2, St.Gauge>>}:
   match n:
     case 0n:
@@ -147,8 +138,6 @@ def sr.list_start(d: Wr.Dec<Nat>) -> {Wr.get_list.start(~St.Gauge, ~FS.get_gauge
 def sr.gauges(s: String) -> {FS.get_gauges(s) == SW.r_gauges(s) : Wr.Dec<List<&2, St.Gauge>>}:
   sr.list_start(Wr.get_nat(s))
 
-# Requests
-# --------
 def sr.settle_gs(l: V.Label, now: Nat, d: Wr.Dec<List<&2, St.Gauge>>) -> {FS.get_req.settle_gs(l, now, d) == SW.r_req.settle_gs(l, now, d) : Wr.Dec<FS.Req>}:
   match d:
     case Wr.Got{gs, s}:
@@ -268,7 +257,6 @@ def sr.strength(d: Wr.Dec<Nat>) -> {FS.get_req.strength(d) == SW.r_req.strength(
     case Wr.Bad{}:
       {==}
 
-# the entry's decoder is the laws' reader
 def sr.req(d: Wr.Dec<Nat>) -> {FS.get_req(d) == SW.r_req(d) : Wr.Dec<FS.Req>}:
   match d:
     case Wr.Got{t, +s}:

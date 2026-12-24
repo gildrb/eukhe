@@ -1,41 +1,9 @@
-# ffi_arg_repair: the entry of the compiled Bend core for charitable
-# argument repair (bend/arg_repair.bend; Rust: eukhe-bend
-# rules/arg_repair.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  the schema: its declared arguments (List: the name, the
-#            `type` and the `items.type` as Maybe<String>), whether it is
-#            closed (Bool); the dialect: its aliases, then its refused keys
-#            (List each: two Strings, the key then the canonical name or
-#            the hint); the sent arguments (List: the key, its decoding as
-#            Maybe<String>, the value)
-#   value    0 null | 1 a boolean (Bool) | 2 a number (its JSON text) |
-#            3 a string: its text (Maybe<String>), its f64 reading's JSON
-#            text (Maybe<String>), its shape (0 plain | 1 opens with `{`,
-#            reads as an object (Bool) | 2 opens with `[`, reads as an array
-#            (Bool)) | 4 an array | 5 an object
-#   reply    0, the outs (List: the name, the value read as Maybe<to>), the
-#            records (List: 0 an alias, the key then the name | 1 a value
-#            read as the declared type, the name) | 1, the refusal (0 refused: the key,
-#            the hint | 1 unknown: the key, the declared names
-#            (List<String>) | 2 ambiguous: the name, the first key, the key)
-#   to       0 a boolean (Bool) | 1 a number (its JSON text) | 2 a string |
-#            3 the one-item array of the sent string | 4 the object, 5 the
-#            array the sent string spells
-#
-# Malformed input, or input left after the request, answers
-# `E arg_repair: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./arg_repair.bend as Ar
 
-# A request of the entry
 type Req is Data:
   Req{schema: Ar.Schema, dialect: Ar.Dialect, args: List<&2, Ar.Arg>}
-
-# Requests
-# --------
 
 def get_ms.some(r: W.Dec<String>) -> W.Dec<Maybe<&2, String>>:
   match r:
@@ -60,7 +28,6 @@ def get_ms.start(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<String> at the start of s
 def get_ms(s: String) -> W.Dec<Maybe<&2, String>>:
   get_ms.start(W.get_nat(s))
 
@@ -85,7 +52,6 @@ def get_prop.name(r: W.Dec<String>) -> W.Dec<Ar.Prop>:
     case W.Bad{}:
       W.Bad{}
 
-# a declared argument at the start of s
 def get_prop(s: String) -> W.Dec<Ar.Prop>:
   get_prop.name(W.get_str(s))
 
@@ -103,7 +69,6 @@ def get_kv.key(r: W.Dec<String>) -> W.Dec<Ar.KV>:
     case W.Bad{}:
       W.Bad{}
 
-# an alias or a refused key at the start of s
 def get_kv(s: String) -> W.Dec<Ar.KV>:
   get_kv.key(W.get_str(s))
 
@@ -219,7 +184,6 @@ def get_arg.key(r: W.Dec<String>) -> W.Dec<Ar.Arg>:
     case W.Bad{}:
       W.Bad{}
 
-# a sent argument at the start of s
 def get_arg(s: String) -> W.Dec<Ar.Arg>:
   get_arg.key(W.get_str(s))
 
@@ -258,12 +222,8 @@ def get_req.props(r: W.Dec<List<&2, Ar.Prop>>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.props(W.get_list(~Ar.Prop, ~get_prop, s))
-
-# Replies
-# -------
 
 def put_to(t: Ar.To, rest: String) -> String:
   match t:
@@ -315,7 +275,6 @@ def put_verdict(v: Ar.Verdict) -> String:
     case Ar.Rejected{x}:
       W.put_nat(1n, put_refusal(x, ""))
 
-# the reply of a request: the model's verdict, encoded
 def answer(q: Req) -> String:
   match q:
     case Req{sc, d, xs}:
@@ -335,6 +294,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("arg_repair: malformed request")
 
-# the entry: decode the request, answer the model's verdict
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

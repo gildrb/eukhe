@@ -1,8 +1,3 @@
-# eukhe: lemmas of the entry proofs of area arg_repair: a spelled request
-# reads back (ae.*_rt, from the wire round trips), the reply encoders are
-# the spec spellers (ae.verdict), and no answer opens with 'E'
-# (ae.answer_ok)
-
 import Base
 import ../../../bend/arg_repair.bend as Ar
 import ../../../bend/ffi_arg_repair.bend as FAr
@@ -16,17 +11,11 @@ import ../../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../../wire/wire_strs_spells.bend as PWireStrsSpells
 
-# Fits
-# ----
-
 def ae.l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   AB.ab.and_l(a, b, e)
 
 def ae.r(+a: Bool, +b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   AB.ab.and_r(a, b, e)
-
-# Items
-# -----
 
 def ae.ms_rt(m: Maybe<&2, String>, +rest: String, h: {ArgRepair.ar_fit_ms(m) == True{} : Bool}) -> {FAr.get_ms(ArgRepair.ar_w_ms(m, rest)) == Wr.Got{m, rest} : Wr.Dec<Maybe<&2, String>>}:
   match m:
@@ -110,10 +99,6 @@ def ae.arg_rt(a: Ar.Arg, +rest: String, h: {ArgRepair.ar_fit_arg(a) == True{} : 
       %Equal.sym(Wr.Dec<Ar.Val>, FAr.get_val(Wr.get_nat(ArgRepair.ar_w_val(v, rest))), Wr.Got{v, rest}, ae.val_rt(v, rest, ae.r(ArgRepair.ar_fit_ms(p), ArgRepair.ar_fit_val(v), h2))) : {FAr.get_arg.val(k, p, _) == Wr.Got{Ar.Arg{k, p, v}, rest} : Wr.Dec<Ar.Arg>}
       {==}
 
-# Lists
-# -----
-
-
 def ae.props.go_rt(+t: List<&2, Ar.Prop>, +x: Ar.Prop, +rest: String, h: {ArgRepair.ar_fit_props(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Ar.Prop, ~FAr.get_prop, List.length(&2, Ar.Prop, t), FAr.get_prop(ArgRepair.ar_w_prop(x, ArgRepair.ar_w_props.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ar.Prop>>}:
   match t:
@@ -127,7 +112,6 @@ def ae.props.go_rt(+t: List<&2, Ar.Prop>, +x: Ar.Prop, +rest: String, h: {ArgRep
       %Equal.sym(Wr.Dec<List<&2, Ar.Prop>>, Wr.get_list.go(~Ar.Prop, ~FAr.get_prop, List.length(&2, Ar.Prop, u), FAr.get_prop(r2)), Wr.Got{y <> u, rest}, ae.props.go_rt(u, y, rest, ae.r(ArgRepair.ar_fit_prop(x), ArgRepair.ar_fit_props(y <> u), hh))) : {Wr.get_list.cons(Ar.Prop, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Ar.Prop>>}
       {==}
 
-# a spelled list whose count and items fit reads back, the rest untouched
 def ae.props.rt(xs: List<&2, Ar.Prop>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Ar.Prop, xs)) == True{} : Bool}, hf: {ArgRepair.ar_fit_props(xs) == True{} : Bool}) ->
   {Wr.get_list(~Ar.Prop, ~FAr.get_prop, Wr.put_nat(List.length(&2, Ar.Prop, xs), ArgRepair.ar_w_props.items(xs, rest))) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Ar.Prop>>}:
   match xs:
@@ -138,7 +122,6 @@ def ae.props.rt(xs: List<&2, Ar.Prop>, +rest: String, hn: {LawsBase.wire_fits(Li
       +its = ArgRepair.ar_w_props.items(x <> t, rest)
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Ar.Prop, x <> t), its)), Wr.Got{List.length(&2, Ar.Prop, x <> t), its}, Wire.wire_nat_round_trip(List.length(&2, Ar.Prop, x <> t), its, hn)) : {Wr.get_list.start(~Ar.Prop, ~FAr.get_prop, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ar.Prop>>}
       ae.props.go_rt(t, x, rest, hf)
-
 
 def ae.kvs.go_rt(+t: List<&2, Ar.KV>, +x: Ar.KV, +rest: String, h: {ArgRepair.ar_fit_kvs(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Ar.KV, ~FAr.get_kv, List.length(&2, Ar.KV, t), FAr.get_kv(ArgRepair.ar_w_kv(x, ArgRepair.ar_w_kvs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ar.KV>>}:
@@ -153,7 +136,6 @@ def ae.kvs.go_rt(+t: List<&2, Ar.KV>, +x: Ar.KV, +rest: String, h: {ArgRepair.ar
       %Equal.sym(Wr.Dec<List<&2, Ar.KV>>, Wr.get_list.go(~Ar.KV, ~FAr.get_kv, List.length(&2, Ar.KV, u), FAr.get_kv(r2)), Wr.Got{y <> u, rest}, ae.kvs.go_rt(u, y, rest, ae.r(ArgRepair.ar_fit_kv(x), ArgRepair.ar_fit_kvs(y <> u), hh))) : {Wr.get_list.cons(Ar.KV, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Ar.KV>>}
       {==}
 
-# a spelled list whose count and items fit reads back, the rest untouched
 def ae.kvs.rt(xs: List<&2, Ar.KV>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Ar.KV, xs)) == True{} : Bool}, hf: {ArgRepair.ar_fit_kvs(xs) == True{} : Bool}) ->
   {Wr.get_list(~Ar.KV, ~FAr.get_kv, Wr.put_nat(List.length(&2, Ar.KV, xs), ArgRepair.ar_w_kvs.items(xs, rest))) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Ar.KV>>}:
   match xs:
@@ -164,7 +146,6 @@ def ae.kvs.rt(xs: List<&2, Ar.KV>, +rest: String, hn: {LawsBase.wire_fits(List.l
       +its = ArgRepair.ar_w_kvs.items(x <> t, rest)
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Ar.KV, x <> t), its)), Wr.Got{List.length(&2, Ar.KV, x <> t), its}, Wire.wire_nat_round_trip(List.length(&2, Ar.KV, x <> t), its, hn)) : {Wr.get_list.start(~Ar.KV, ~FAr.get_kv, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ar.KV>>}
       ae.kvs.go_rt(t, x, rest, hf)
-
 
 def ae.args.go_rt(+t: List<&2, Ar.Arg>, +x: Ar.Arg, +rest: String, h: {ArgRepair.ar_fit_args(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Ar.Arg, ~FAr.get_arg, List.length(&2, Ar.Arg, t), FAr.get_arg(ArgRepair.ar_w_arg(x, ArgRepair.ar_w_args.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ar.Arg>>}:
@@ -179,7 +160,6 @@ def ae.args.go_rt(+t: List<&2, Ar.Arg>, +x: Ar.Arg, +rest: String, h: {ArgRepair
       %Equal.sym(Wr.Dec<List<&2, Ar.Arg>>, Wr.get_list.go(~Ar.Arg, ~FAr.get_arg, List.length(&2, Ar.Arg, u), FAr.get_arg(r2)), Wr.Got{y <> u, rest}, ae.args.go_rt(u, y, rest, ae.r(ArgRepair.ar_fit_arg(x), ArgRepair.ar_fit_args(y <> u), hh))) : {Wr.get_list.cons(Ar.Arg, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Ar.Arg>>}
       {==}
 
-# a spelled list whose count and items fit reads back, the rest untouched
 def ae.args.rt(xs: List<&2, Ar.Arg>, +rest: String, hn: {LawsBase.wire_fits(List.length(&2, Ar.Arg, xs)) == True{} : Bool}, hf: {ArgRepair.ar_fit_args(xs) == True{} : Bool}) ->
   {Wr.get_list(~Ar.Arg, ~FAr.get_arg, Wr.put_nat(List.length(&2, Ar.Arg, xs), ArgRepair.ar_w_args.items(xs, rest))) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Ar.Arg>>}:
   match xs:
@@ -191,8 +171,6 @@ def ae.args.rt(xs: List<&2, Ar.Arg>, +rest: String, hn: {LawsBase.wire_fits(List
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Ar.Arg, x <> t), its)), Wr.Got{List.length(&2, Ar.Arg, x <> t), its}, Wire.wire_nat_round_trip(List.length(&2, Ar.Arg, x <> t), its, hn)) : {Wr.get_list.start(~Ar.Arg, ~FAr.get_arg, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ar.Arg>>}
       ae.args.go_rt(t, x, rest, hf)
 
-# The request
-# -----------
 def ae.req_rt.at(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +xs: List<&2, Ar.Arg>, +rest: String, h: {ArgRepair.ar_fit_req(FAr.Req{Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, xs}) == True{} : Bool}) -> {FAr.get_req(ArgRepair.ar_w_req(FAr.Req{Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, xs}, rest)) == Wr.Got{FAr.Req{Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, xs}, rest} : Wr.Dec<FAr.Req>}:
   +g0 = h
   +f0 = ae.l(LawsBase.wire_fits(List.length(&2, Ar.Prop, ps)), Bool.and(ArgRepair.ar_fit_props(ps), Bool.and(LawsBase.wire_fits(List.length(&2, Ar.KV, als)), Bool.and(ArgRepair.ar_fit_kvs(als), Bool.and(LawsBase.wire_fits(List.length(&2, Ar.KV, rs)), Bool.and(ArgRepair.ar_fit_kvs(rs), Bool.and(LawsBase.wire_fits(List.length(&2, Ar.Arg, xs)), ArgRepair.ar_fit_args(xs))))))), g0)
@@ -224,10 +202,6 @@ def ae.req_rt(q: FAr.Req, +rest: String, h: {ArgRepair.ar_fit_req(q) == True{} :
           match d:
             case Ar.Dialect{+als, +rs}:
               ae.req_rt.at(ps, cl, als, rs, xs, rest, h)
-
-
-# The reply
-# ---------
 
 def ae.to(t: Ar.To, -rest: String) -> {FAr.put_to(t, rest) == ArgRepair.ar_w_to(t, rest) : String}:
   match t:
@@ -271,7 +245,6 @@ def ae.outs.put_go(xs: List<&2, Ar.Out>, +rest: String) ->
       %ae.out(x, ArgRepair.ar_w_outs.items(t, rest)) : {(1n+List.length(&2, Ar.Out, t), FAr.put_out(x, ArgRepair.ar_w_outs.items(t, rest))) == (1n+List.length(&2, Ar.Out, t), _) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def ae.outs.put(+xs: List<&2, Ar.Out>, +rest: String) ->
   {Wr.put_list(~Ar.Out, ~FAr.put_out, xs, rest) == Wr.put_nat(List.length(&2, Ar.Out, xs), ArgRepair.ar_w_outs.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Ar.Out, ~FAr.put_out, xs, rest), (List.length(&2, Ar.Out, xs), ArgRepair.ar_w_outs.items(xs, rest)), ae.outs.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Ar.Out, xs), ArgRepair.ar_w_outs.items(xs, rest)) : String}
@@ -287,13 +260,11 @@ def ae.recs.put_go(xs: List<&2, Ar.Record>, +rest: String) ->
       %ae.rec(x, ArgRepair.ar_w_recs.items(t, rest)) : {(1n+List.length(&2, Ar.Record, t), FAr.put_record(x, ArgRepair.ar_w_recs.items(t, rest))) == (1n+List.length(&2, Ar.Record, t), _) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def ae.recs.put(+xs: List<&2, Ar.Record>, +rest: String) ->
   {Wr.put_list(~Ar.Record, ~FAr.put_record, xs, rest) == Wr.put_nat(List.length(&2, Ar.Record, xs), ArgRepair.ar_w_recs.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Ar.Record, ~FAr.put_record, xs, rest), (List.length(&2, Ar.Record, xs), ArgRepair.ar_w_recs.items(xs, rest)), ae.recs.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Ar.Record, xs), ArgRepair.ar_w_recs.items(xs, rest)) : String}
   {==}
 
-# the reply encoder is the spec speller
 def ae.verdict(v: Ar.Verdict) -> {FAr.put_verdict(v) == ArgRepair.ar_w_verdict(v) : String}:
   match v:
     case Ar.Repaired{+os, +rs}:
@@ -310,7 +281,6 @@ def ae.verdict(v: Ar.Verdict) -> {FAr.put_verdict(v) == ArgRepair.ar_w_verdict(v
         case Ar.Ambiguous{c, f, k}:
           {==}
 
-# the entry answers the model's verdict, spelled
 def ae.reply(q: FAr.Req) -> {FAr.answer(q) == ArgRepair.ar_w_reply(q) : String}:
   match q:
     case FAr.Req{+sc, +d, +xs}:
@@ -323,7 +293,6 @@ def ae.verdict_ok(v: Ar.Verdict) -> {LawsBase.wire_opens_err(FAr.put_verdict(v))
     case Ar.Rejected{x}:
       Wire.wire_nat_not_err(1n, FAr.put_refusal(x, ""))
 
-# every answer opens with a Nat: never 'E'
 def ae.answer_ok(q: FAr.Req) -> {LawsBase.wire_opens_err(FAr.answer(q)) == False{} : Bool}:
   match q:
     case FAr.Req{sc, d, xs}:

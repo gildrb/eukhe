@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW scan_example
-
 import Base
 import ../../laws/listing.bend as Listing
 

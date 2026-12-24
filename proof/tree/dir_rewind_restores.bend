@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dir_rewind_restores
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/tree.bend as Tr

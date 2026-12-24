@@ -38,7 +38,6 @@ fn redacted_delta(index: u64, bytes: &str) -> JsonValue {
     } })
 }
 
-/// The frames GPT-5.6 emits: encrypted reasoning, then text.
 fn redacted_reasoning_events() -> Vec<JsonValue> {
   vec![
     json!({ "messageStart": { "role": "assistant" } }),
@@ -134,7 +133,6 @@ async fn preserves_the_encrypted_reasoning_payload_on_the_assistant_message() {
     thinking.thinking_signature.as_deref(),
     Some(REDACTED_BASE64)
   );
-  // No streaming scratch state survives into the persisted message.
   let serialized = serde_json::to_value(&thinking).expect("serializes");
   assert!(serialized.get("redactedChunks").is_none());
 }
@@ -176,7 +174,6 @@ async fn joins_encrypted_reasoning_split_across_deltas() {
     thinking.thinking_signature.as_deref(),
     Some(REDACTED_BASE64)
   );
-  // The placeholder marks the block once, not once per delta.
   assert_eq!(&*thinking.thinking, "[Reasoning redacted]");
 }
 

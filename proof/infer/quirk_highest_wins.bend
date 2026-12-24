@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW quirk_highest_wins
-
 import Base
 import ../../laws/infer.bend as Infer
 import ./base.bend as LA

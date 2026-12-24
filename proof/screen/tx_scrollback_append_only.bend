@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tx_scrollback_append_only
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
@@ -20,18 +18,12 @@ def screen.ps.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> 
     case False{}:
       LLogicLogic.absurd({b == True{} : Bool}, h)
 
-# Numbers
-# -------
-
 def screen.ps.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:
     case 0n:
       {==}
     case 1n+p:
       screen.ps.eq_refl(p)
-
-# 1. The transcript
-# -----------------
 
 def ps.lcons(-x: Sc.Line, -a: List<&2, Sc.Line>, -b: List<&2, Sc.Line>, e: {a == b : List<&2, Sc.Line>}) -> {x <> a == x <> b : List<&2, Sc.Line>}:
   %e : {x <> a == x <> _ : List<&2, Sc.Line>}
@@ -44,7 +36,6 @@ def ps.run_app(pre: List<&2, Sc.Ev>, -post: List<&2, Sc.Ev>, +t: Sc.Tx) -> {Sc.r
     case +e <> rest:
       ps.run_app(rest, post, Sc.step(t, e))
 
-# a new active block at the end changes no scrollback
 def ps.sapp(bs: List<&2, Sc.Blk>, +i: Nat, +l: Nat) -> {Sc.scroll(bs) == Sc.scroll(List.append(&2, Sc.Blk, bs, [Sc.Blk{i, Sc.Active{}, l}])) : List<&2, Sc.Line>}:
   match bs:
     case Nil{}:
@@ -60,7 +51,6 @@ def ps.sapp(bs: List<&2, Sc.Blk>, +i: Nat, +l: Nat) -> {Sc.scroll(bs) == Sc.scro
             case Sc.Active{}:
               {==}
 
-# a growth or a final changes no scrollback
 def ps.sedit(bs: List<&2, Sc.Blk>, +x: Nat, hit: Bool, +g: Maybe<&2, Nat>) -> {Sc.scroll(bs) == Sc.scroll(Sc.edit.go(bs, x, g, hit)) : List<&2, Sc.Line>}:
   match bs:
     case Nil{}:
@@ -100,7 +90,6 @@ def ps.sedit(bs: List<&2, Sc.Blk>, +x: Nat, hit: Bool, +g: Maybe<&2, Nat>) -> {S
                 case False{}:
                   {==}
 
-# a flush keeps every prefix of the scrollback
 def ps.flush_pre(bs: List<&2, Sc.Blk>, X: List<&2, Sc.Line>, +h: {Sc.pre(X, Sc.scroll(bs)) == True{} : Bool}) -> {Sc.pre(X, Sc.scroll(Sc.flush(bs))) == True{} : Bool}:
   match bs:
     case Nil{}:

@@ -3,20 +3,14 @@ use std::collections::HashMap;
 use super::ordered::OrderedMap;
 use crate::json::JsonValue;
 
-/// Index of an inserted-value source in its context.
 pub(crate) type SourceId = usize;
 
-/// Where a piece's entries come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PieceKind {
-  /// Entries of the node's base array.
   Base,
-  /// Entries of an inserted source.
   Insert(SourceId),
 }
 
-/// A run of `length` entries of one source, starting at `start` and moving by
-/// `step` (`1` or `-1`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Piece {
   pub(crate) kind: PieceKind,
@@ -45,12 +39,10 @@ impl Piece {
     }
   }
 
-  /// The source index of the entry `offset` into the piece.
   pub(crate) fn at(&self, offset: usize) -> usize {
     (self.start as isize + self.step * offset as isize) as usize
   }
 
-  /// `start + step * length` as a signed position (may be `-1`).
   pub(crate) fn end_position(&self) -> isize {
     self.start as isize + self.step * self.length as isize
   }
@@ -89,7 +81,6 @@ pub(crate) struct PieceNode {
 
 pub(crate) type Tree = Option<Box<PieceNode>>;
 
-/// A piece's logical start and source-index bounds, for locating held entries.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PieceLocation {
   piece: Piece,
@@ -98,17 +89,13 @@ pub(crate) struct PieceLocation {
   maximum: usize,
 }
 
-/// The cached diff of the overlay against its base array.
 #[derive(Clone, Debug)]
 pub(crate) struct ArrayPlan {
-  /// `(start, length)` runs of removed base entries, from the end.
   pub(crate) remove_runs: Vec<(usize, usize)>,
   pub(crate) permutation: Option<Vec<usize>>,
-  /// `(logical index, first piece, end piece)` runs of inserted pieces.
   pub(crate) insert_runs: Vec<(usize, usize, usize)>,
 }
 
-/// Both source indexes share one cache lifetime.
 #[derive(Debug)]
 struct CachedLocations {
   base: Vec<PieceLocation>,
@@ -170,7 +157,6 @@ impl ArrayOverlay {
     }
   }
 
-  /// xorshift32 with shifts 13, 17, 5 from seed `0x9e3779b9`.
   fn next_priority(&mut self) -> u32 {
     let mut value = self.seed;
     value ^= value << 13;
@@ -180,7 +166,6 @@ impl ArrayOverlay {
     value
   }
 
-  /// A one-piece node with the next priority.
   #[allow(clippy::unnecessary_box_returns)] // nodes only ever live boxed in a parent link
   fn create_node(&mut self, piece: Piece) -> Box<PieceNode> {
     Box::new(PieceNode {
@@ -260,7 +245,6 @@ impl ArrayOverlay {
     self.join_normalized(joined, right_rest)
   }
 
-  /// The pieces in order (cached until the tree changes).
   pub(crate) fn pieces(&mut self) -> &[Piece] {
     if self.pieces.is_none() {
       let mut output = Vec::new();
@@ -293,7 +277,6 @@ impl ArrayOverlay {
     self.generation += 1;
   }
 
-  /// The piece holding logical `index` and the offset into it.
   pub(crate) fn locate(&self, mut index: usize) -> Option<(Piece, usize)> {
     let mut node = self.root.as_deref();
     while let Some(current) = node {
@@ -310,7 +293,6 @@ impl ArrayOverlay {
     None
   }
 
-  /// The rightmost piece.
   pub(crate) fn tail_piece(&self) -> Option<Piece> {
     self.root.as_deref().map(|root| rightmost(root).piece)
   }
@@ -349,7 +331,6 @@ impl ArrayOverlay {
     self.locations = Some(CachedLocations { base, inserted });
   }
 
-  /// The logical index of a source entry, if it is still in the array.
   pub(crate) fn find_entry_index(&mut self, kind: PieceKind, source_index: usize) -> Option<usize> {
     if kind == PieceKind::Base && !self.structural {
       return Some(source_index);
@@ -366,7 +347,6 @@ impl ArrayOverlay {
       return None;
     }
     #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
-    // indices stay far below isize::MAX
     let offset = (source_index as isize - location.piece.start as isize) / location.piece.step;
     #[allow(clippy::cast_sign_loss)] // checked non-negative
     (offset >= 0 && (offset as usize) < location.piece.length)
@@ -442,7 +422,6 @@ fn merge_pieces(pieces: &mut Vec<Piece>) {
   pieces.dedup_by(|later, earlier| merge_into(earlier, *later));
 }
 
-/// `appendMergedPiece`.
 pub(crate) fn append_merged(pieces: &mut Vec<Piece>, piece: Piece) {
   if !pieces
     .last_mut()
@@ -452,8 +431,6 @@ pub(crate) fn append_merged(pieces: &mut Vec<Piece>, piece: Piece) {
   }
 }
 
-/// Build the plan: removed base runs, the permutation of retained base
-/// entries, and the runs of inserted pieces (`buildArrayPlan`).
 pub(crate) fn build_plan(pieces: &[Piece], base_length: usize) -> ArrayPlan {
   let mut retained = vec![false; base_length];
   let mut target_base = Vec::new();

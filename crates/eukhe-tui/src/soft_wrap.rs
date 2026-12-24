@@ -3,30 +3,16 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::style::Style;
 use crate::{Line, Span};
 
-/// Marks the first row of a block. A private OSC string: zero-width for
-/// every width measurement, and never written to the terminal.
 const HEAD: &str = "\x1b]eukhe;wrap-head\x07";
-/// Marks every later row of a block.
 const CONTINUATION: &str = "\x1b]eukhe;wrap-next\x07";
 
-/// How a row sits in a soft-wrapped block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowWrap {
-  /// A row of its own.
   Single,
-  /// The first row of a block.
   Head,
-  /// A row that continues the row above it.
   Continuation,
 }
 
-/// Lay `text` (plain, control-free) out as a block at `width`: `indent`
-/// unstyled, then the text in `style`, each row's piece an OSC 8
-/// hyperlink to the whole text. Each row is filled the way the
-/// terminal's autowrap fills it -- to the last column, or one short when
-/// a wide grapheme would straddle the edge -- so the rows the terminal
-/// shows are exactly the rows returned. Text that fits one row is a
-/// single row.
 pub(crate) fn rows(indent: &str, text: &str, style: Style, width: usize) -> Vec<Line> {
   let width = width.max(1);
   let mut clipped = String::new();
@@ -73,7 +59,6 @@ pub(crate) fn rows(indent: &str, text: &str, style: Style, width: usize) -> Vec<
     .collect()
 }
 
-/// Where `row` sits in a block, read from its head marker.
 pub(crate) fn row_wrap(row: &[Span]) -> RowWrap {
   match row.first().map(|span| span.content.as_str()) {
     Some(HEAD) => RowWrap::Head,
@@ -82,7 +67,6 @@ pub(crate) fn row_wrap(row: &[Span]) -> RowWrap {
   }
 }
 
-/// The row without its marker span.
 pub(crate) fn content(row: &[Span]) -> &[Span] {
   match row_wrap(row) {
     RowWrap::Single => row,
@@ -90,8 +74,6 @@ pub(crate) fn content(row: &[Span]) -> &[Span] {
   }
 }
 
-/// Plain rows joined into the logical lines they show: every
-/// continuation row appended to the row above it.
 #[cfg(test)]
 pub(crate) fn logical_lines(rows: &[Line]) -> Vec<String> {
   let mut lines: Vec<String> = Vec::new();
@@ -131,10 +113,6 @@ mod tests {
     assert_eq!(row_wrap(&rows[0]), RowWrap::Single);
   }
 
-  /// No row of a block is wider than the screen, at any width: the
-  /// rows are written back to back under autowrap, and one row wider
-  /// than the screen would wrap on the terminal and desync the row
-  /// count the writer tracks (every later frame fails its check).
   #[test]
   fn no_row_is_wider_than_the_screen() {
     for width in [1usize, 2, 3, 4, 7] {
@@ -157,8 +135,6 @@ mod tests {
     }
   }
 
-  /// A grapheme wider than a whole row is dropped, not laid out past
-  /// the edge; a text with only such graphemes is one empty row.
   #[test]
   fn a_grapheme_wider_than_the_row_is_dropped() {
     let block = rows("", "ab\u{4e2d}\u{4e2d}", Style::default(), 1);
@@ -167,8 +143,6 @@ mod tests {
     assert_eq!(plain(&block), [""]);
   }
 
-  /// An indent wider than the screen is clipped to the screen's own
-  /// first row instead of overflowing it.
   #[test]
   fn a_wide_indent_is_clipped_to_the_screen() {
     let block = rows("    ", "abcdef", Style::default(), 2);

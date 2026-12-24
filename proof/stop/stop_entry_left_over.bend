@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_entry_left_over
-#
-# PROOF: the spelled request reads back with the rest after it (LA.stb.req); the rest is not empty, so the entry answers the error.
-
 import Base
 import ../../bend/ffi_stop.bend as FS
 import ../../bend/wire.bend as Wr

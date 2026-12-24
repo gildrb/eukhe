@@ -18,12 +18,9 @@ use crate::types::{
   SubmissionSettlement, TypedEntryDraft,
 };
 
-/// A queued submission: user input for a run, with the entry it is placed as
-/// when not `pi.user`, or a passive entry write.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "mode")]
 pub enum InboxItem {
-  /// Input admitted with `whenBusy: "steer"`.
   #[serde(rename = "steer")]
   Steer {
     id: SubmissionId,
@@ -33,7 +30,6 @@ pub enum InboxItem {
     #[serde(default = "user_origin")]
     origin: InputOrigin,
   },
-  /// Input admitted with `whenBusy: "followUp"` or no `whenBusy`.
   #[serde(rename = "followUp")]
   FollowUp {
     id: SubmissionId,
@@ -43,17 +39,12 @@ pub enum InboxItem {
     #[serde(default = "user_origin")]
     origin: InputOrigin,
   },
-  /// A passive write; `entry` is an `EntryDraft`, stored as plain JSON.
   #[serde(rename = "write")]
   Write { id: SubmissionId, entry: JsonValue },
 }
 
 impl InboxItem {
-  /// The queued item of submission `id` admitted as `draft`.
-  ///
   /// # Errors
-  ///
-  /// A write entry that is not strict JSON.
   pub(crate) fn queued(id: SubmissionId, draft: SubmissionDraft) -> SessionResult<Self> {
     Ok(match draft {
       SubmissionDraft::Write(WriteSubmissionDraft { entry, .. }) => Self::Write {
@@ -83,7 +74,6 @@ impl InboxItem {
     })
   }
 
-  /// The queued submission.
   #[must_use]
   pub fn id(&self) -> SubmissionId {
     match self {
@@ -92,14 +82,10 @@ impl InboxItem {
   }
 }
 
-/// An input item without `origin` is the user's input.
 fn user_origin() -> InputOrigin {
   InputOrigin::User
 }
 
-/// TS object-literal order: `{ id, mode, content, entry? }` /
-/// `{ id, mode, entry }`; an eukhe `origin` follows unless the input is the
-/// user's.
 impl Serialize for InboxItem {
   fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
     match self {
@@ -146,8 +132,6 @@ impl Serialize for InboxItem {
   }
 }
 
-/// Built-in queue of one conversation's submissions waiting for a boundary,
-/// in ID order.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InboxState {
   pub items: Vec<InboxItem>,
@@ -160,7 +144,6 @@ fn inbox_checkpoint_when(value: &JsonObject, _ops: &[Op], _info: CheckpointInfo)
     .is_some_and(<[JsonValue]>::is_empty)
 }
 
-/// The `pi.inbox` document token (TS `InboxDoc`).
 pub static INBOX_DOC: ConversationDoc<InboxState> = match ConversationDoc::define(
   DocDefinition {
     kind: "pi.inbox",
@@ -175,68 +158,46 @@ pub static INBOX_DOC: ConversationDoc<InboxState> = match ConversationDoc::defin
   Err(_) => panic!("invalid pi.inbox definition"),
 };
 
-/// The settings a boundary reads, on the Session line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueModes {
   pub steering_mode: QueueMode,
   pub follow_up_mode: QueueMode,
 }
 
-/// Where a boundary runs: after a tool round, or at the end of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryAt {
   PostTools,
   Final,
 }
 
-/// What a boundary reads before the commit's first table write, and the
-/// newest head it has seen so far.
 #[derive(Debug, Clone)]
 pub struct Boundary {
   pub conversation_id: ConversationId,
-  /// The `pi.inbox` draft.
   pub inbox: Draft,
   pub steering_mode: QueueMode,
   pub follow_up_mode: QueueMode,
-  /// Start of the active range, the newest head marker's `head`; advanced by
-  /// heads written in this commit.
   pub head: Option<EntryId>,
 }
 
 impl Boundary {
-  /// The `items` array draft of the inbox.
-  ///
   /// # Errors
-  ///
-  /// A tracker failure.
   pub fn items(&self) -> SessionResult<Draft> {
     Ok(self.inbox.child("items")?)
   }
 
-  /// Whether the inbox holds no item.
-  ///
   /// # Errors
-  ///
-  /// A tracker failure.
   pub fn is_empty(&self) -> SessionResult<bool> {
     Ok(self.items()?.is_empty()?)
   }
 }
 
-/// Selected user items, in ID order, and whether a `head: "self"` write (a
-/// reset) was placed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryResult {
   pub users: Vec<SubmissionId>,
   pub reset: bool,
 }
 
-/// Read what a boundary needs. Table reads must precede the commit's first
-/// table write, so callers prepare the boundary at the start of their commit.
-///
 /// # Errors
-///
-/// Transaction read and document failures.
 pub async fn prepare_boundary(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -256,7 +217,6 @@ pub async fn prepare_boundary(
   })
 }
 
-/// The mode string of the item JSON at `item`.
 fn mode_of(item: &JsonValue) -> Option<&str> {
   item.get("mode").and_then(JsonValue::as_str)
 }
@@ -282,17 +242,7 @@ fn unanswered(reason: &str) -> SubmissionSettlement {
   }
 }
 
-/// Place the queued items a boundary selects (spec §6): every write, the
-/// first or all steers, and at `final` the first or all follow-ups. A
-/// selected reset turns a `postTools` boundary into `final`. Writes are placed
-/// first and user items after them, each in ID order, so user items queued
-/// before a reset run in the new context. A write whose head targets an entry
-/// before the active range, including a range started earlier in this
-/// commit, is stale. Selected and stale items are removed positionally.
-///
 /// # Errors
-///
-/// Transaction, document, and JSON failures.
 pub async fn apply_boundary(
   tx: &Tx,
   boundary: &mut Boundary,
@@ -323,7 +273,6 @@ pub async fn apply_boundary(
   }
   users.sort_unstable();
 
-  // `append_entry()` copies the drafts' values; the items are removed only afterwards.
   for &index in &writes {
     let item = &items[index];
     let id = submission_id_of(item)?;
@@ -369,20 +318,13 @@ pub async fn apply_boundary(
   })
 }
 
-/// An input being placed: its content, the entry it is placed as when not
-/// `pi.user`, and who produced it.
 pub(crate) struct PlacedInput {
   pub content: UserContent,
   pub entry: Option<InputEntry>,
   pub origin: InputOrigin,
 }
 
-/// Append the entry an input is placed as: `entry`'s kind and data, or
-/// `pi.user` with the origin as data, with the user message of `content`.
-///
 /// # Errors
-///
-/// Transaction and JSON failures.
 pub(crate) async fn append_input(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -418,16 +360,11 @@ pub(crate) async fn append_input(
   )
 }
 
-/// Whether a write is display-only: it has no `model`, `head`, or `edits`
-/// (present counts, even if empty), so it changes nothing the model sees and
-/// needs no boundary.
 #[must_use]
 pub fn is_display_only(entry: &EntryDraft) -> bool {
   entry.model.is_none() && entry.head.is_none() && entry.edits.is_none()
 }
 
-/// Whether a reset (`head: "self"` write) is queued among the inbox `items`;
-/// entries appended before it leave the active range when it lands.
 #[must_use]
 pub fn has_queued_reset(items: &[JsonValue]) -> bool {
   items.iter().any(|item| {
@@ -435,8 +372,6 @@ pub fn has_queued_reset(items: &[JsonValue]) -> bool {
   })
 }
 
-/// Whether a compaction summary (a `pi.compaction` write) is queued among
-/// the inbox `items`: admitted, but neither placed nor settled `stale`.
 #[must_use]
 pub(crate) fn has_queued_summary(items: &[JsonValue]) -> bool {
   items.iter().any(|item| {
@@ -446,8 +381,6 @@ pub(crate) fn has_queued_summary(items: &[JsonValue]) -> bool {
   })
 }
 
-/// Whether a head write targets an entry before the active range, so placing
-/// it would bring back cut history.
 #[must_use]
 pub fn is_stale(boundary: &Boundary, entry: &EntryDraft) -> bool {
   match (entry.head, boundary.head) {
@@ -456,13 +389,10 @@ pub fn is_stale(boundary: &Boundary, entry: &EntryDraft) -> bool {
   }
 }
 
-/// An array index as the `i64` Draft positions take; arrays never reach
-/// `i64::MAX` items.
 fn index_i64(index: usize) -> i64 {
   i64::try_from(index).unwrap_or(i64::MAX)
 }
 
-/// The index of the item with submission `id`, if queued.
 fn find_item(items: &Draft, id: SubmissionId) -> SessionResult<Option<usize>> {
   for index in 0..items.len()? {
     let item = items.child(index)?;
@@ -475,11 +405,7 @@ fn find_item(items: &Draft, id: SubmissionId) -> SessionResult<Option<usize>> {
   Ok(None)
 }
 
-/// Remove a withdrawn submission's item; the caller settles the submission.
-///
 /// # Errors
-///
-/// Document and tracker failures.
 pub async fn remove_inbox_item(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -492,12 +418,6 @@ pub async fn remove_inbox_item(
   Ok(())
 }
 
-/// Withdraw every queued input of a conversation, as `Conversation.abort()`
-/// and abort cascades do: each settles `unanswered` with `aborted` and leaves
-/// the inbox; queued writes stay for later placement.
-///
-/// The future is `'static` so the scheduler can hold it as its
-/// `withdraw_inputs` callback.
 pub fn withdraw_queued_inputs(
   tx: Tx,
   conversation_id: ConversationId,

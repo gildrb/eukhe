@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_entry_exact
-#
-# PROOF: each decoder stage's answer is the spelling of what it read (rpx.*, from the wire exactness laws); an answer that is no error read a whole request with nothing left (rpx.top).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../bend/ffi_refine_plan.bend as FRp

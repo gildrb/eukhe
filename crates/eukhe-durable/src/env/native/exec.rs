@@ -26,11 +26,8 @@ use super::{create_temp_file, resolve_path, NativeExecutionEnv};
 const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
 const MAX_TIMEOUT_SECONDS: f64 = MAX_TIMEOUT_MS / 1000.0;
 const EXIT_STDIO_GRACE: Duration = Duration::from_millis(100);
-/// Bytes read from a pipe at a time, like Node's stream chunks.
 const PIPE_CHUNK: usize = 64 * 1024;
 
-/// Test-only slowdown of spill writes, standing in for the TS test's mocked
-/// slow `createWriteStream`.
 #[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct SpillHook {
@@ -38,7 +35,6 @@ pub(crate) struct SpillHook {
   pub(crate) writes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-/// JS `Number.prototype.toString()` of a finite or infinite double.
 pub(crate) fn js_number(value: f64) -> String {
   if value.is_nan() {
     return "NaN".to_owned();
@@ -50,7 +46,6 @@ pub(crate) fn js_number(value: f64) -> String {
     return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
   }
   let sign = if value < 0.0 { "-" } else { "" };
-  // Shortest round-trip digits, like the JS algorithm.
   let scientific = format!("{:e}", value.abs());
   let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
   let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
@@ -104,25 +99,20 @@ fn resolve_timeout_ms(timeout: Option<f64>) -> Result<Option<f64>, ExecutionErro
   Ok(Some(timeout_ms))
 }
 
-/// `access(path, F_OK)`, relative paths against the process cwd.
 async fn path_exists(path: &str) -> bool {
   tokio::fs::metadata(path).await.is_ok()
 }
 
-/// Kill a command's process group, or the process when it has none.
 pub(super) fn kill_process_tree(pid: u32) {
   let Ok(pid) = i32::try_from(pid) else {
     return;
   };
   let pid = Pid::from_raw(pid);
   if killpg(pid, Signal::SIGKILL).is_err() {
-    // Process already dead when this fails too.
     let _ = kill(pid, Signal::SIGKILL);
   }
 }
 
-/// `runCommand`: stdout and exit status of a helper command, killed after
-/// `timeout`.
 async fn run_command(command: &str, args: &[&str], timeout: Duration) -> (String, Option<i32>) {
   let Ok(mut child) = tokio::process::Command::new(command)
     .args(args)
@@ -138,7 +128,6 @@ async fn run_command(command: &str, args: &[&str], timeout: Duration) -> (String
   let collect = async {
     let mut bytes = Vec::new();
     if let Some(stdout) = &mut stdout {
-      // A read failure ends the output early; the status still decides.
       let _ = stdout.read_to_end(&mut bytes).await;
     }
     let status = child.wait().await;
@@ -170,7 +159,6 @@ async fn find_bash_on_path() -> Option<String> {
     .then_some(first_match)
 }
 
-/// How a shell receives its command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommandTransport {
   Argv,
@@ -183,8 +171,6 @@ struct ShellConfig {
   transport: CommandTransport,
 }
 
-/// `/^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/` of the path with
-/// `/` turned into `\` and lowercased.
 fn is_legacy_wsl_bash_path(path: &str) -> bool {
   let normalized = path.replace('/', "\\").to_lowercase();
   let mut chars = normalized.chars();
@@ -237,8 +223,6 @@ fn extend_env(env: &mut BTreeMap<OsString, OsString>, vars: &BTreeMap<String, St
   env.extend(vars.iter().map(|(key, value)| (key.into(), value.into())));
 }
 
-/// `getShellEnv`: the process environment, then the environment's variables,
-/// then the command's; or only the command's without inheritance.
 fn shell_env(
   base_env: Option<&BTreeMap<String, String>>,
   extra_env: Option<&BTreeMap<String, String>>,
@@ -261,10 +245,8 @@ fn spawn_error(message: String, cause: io::Error) -> ExecutionError {
   ExecutionError::new(ExecutionErrorCode::SpawnError, message).with_cause(Arc::new(cause))
 }
 
-/// Where the complete output goes once it crosses the spill thresholds.
 enum Spill {
   Disabled,
-  /// Below the thresholds: chunks kept for the spill's prefix.
   Pending {
     limits: ShellSpillOptions,
     prefix: Vec<Vec<u8>>,
@@ -272,7 +254,6 @@ enum Spill {
     newlines: u64,
   },
   Writing(SpillFile),
-  /// Creating or writing the spill failed; output is no longer kept.
   Failed(ExecutionError),
 }
 
@@ -309,7 +290,6 @@ fn spill_write_error(error: io::Error) -> ExecutionError {
   spill_error(format_args!("{code}: {description}, write")).with_cause(Arc::new(error))
 }
 
-/// The state of one running command, owned by its I/O task.
 struct Run {
   on_output: Option<OnShellOutput>,
   timeout: Option<f64>,
@@ -319,7 +299,6 @@ struct Run {
   stderr_decoder: StreamDecoder,
   callback_error: Option<ExecutionError>,
   spill: Spill,
-  /// Kept even on a failed open or write, for timeout and abort reports.
   spill_path: Option<String>,
   #[cfg(test)]
   spill_hook: Option<SpillHook>,
@@ -330,8 +309,6 @@ impl Run {
     kill_process_tree(self.pid);
   }
 
-  /// Deliver decoded text; no output reaches the caller after a callback
-  /// failed.
   fn emit(&mut self, text: &str, stream: OutputStream) {
     if text.is_empty() || self.callback_error.is_some() {
       return;
@@ -358,7 +335,6 @@ impl Run {
     self.kill();
   }
 
-  /// Create the spill file and write what was held back, then `chunk`.
   async fn start_spill(
     &mut self,
     prefix: Vec<Vec<u8>>,
@@ -391,8 +367,6 @@ impl Run {
     Ok(())
   }
 
-  /// One chunk of raw output: decode and deliver it, then keep it for the
-  /// spill.
   async fn feed(&mut self, stream: OutputStream, chunk: &[u8]) {
     let text = match stream {
       OutputStream::Stdout => self.stdout_decoder.decode(chunk),
@@ -409,7 +383,6 @@ impl Run {
         newlines,
       } => {
         *bytes += chunk.len() as u64;
-        // One more piece than newlines.
         *newlines += (chunk.split(|&byte| byte == b'\n').count() - 1) as u64;
         let lines = *newlines + u64::from(chunk.last() != Some(&b'\n'));
         if *bytes <= limits.after_bytes && lines <= limits.after_lines {
@@ -435,7 +408,6 @@ impl Run {
   }
 }
 
-/// Read once from an optional pipe; `None` once it ended.
 async fn read_pipe<'a, R: AsyncRead + Unpin>(
   pipe: &mut Option<R>,
   buffer: &'a mut [u8],
@@ -449,8 +421,6 @@ async fn read_pipe<'a, R: AsyncRead + Unpin>(
   }
 }
 
-/// Removes the command from the active set and stops its timeout and abort
-/// watcher when the command settles, also if its task unwinds.
 struct Settle {
   active: Arc<Mutex<HashSet<u32>>>,
   pid: u32,
@@ -468,18 +438,12 @@ impl Drop for Settle {
   }
 }
 
-/// The exit code of a finished command: a process killed by a signal (e.g.
-/// the OOM killer) has no exit code; map it to the conventional 128 + signal
-/// number so callers do not mistake it for a successful exit.
 fn exit_code(status: ExitStatus) -> i32 {
   status
     .code()
     .unwrap_or_else(|| status.signal().map_or(1, |signal| 128 + signal))
 }
 
-/// What to spawn: program, arguments, and the command a shell reads from
-/// stdin. A string runs through the shell; an argv array runs its program
-/// directly, without shell parsing.
 async fn resolve_command(
   env: &NativeExecutionEnv,
   command: &ExecCommand,
@@ -508,7 +472,6 @@ async fn resolve_command(
   }
 }
 
-/// Spawn the command in its own process group and return it with its pid.
 fn spawn_command(
   env: &NativeExecutionEnv,
   options: &ShellExecOptions,
@@ -529,14 +492,12 @@ fn spawn_command(
     .stdin(stdin)
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    // Its own process group, so a kill reaches every descendant.
     .process_group(0)
     .spawn()
     .map_err(|error| {
       let message = format!("spawn {program} {}", uv_code(&error));
       spawn_error(message, error)
     })?;
-  // A child that was never waited for still has its pid.
   let pid = child.id().ok_or_else(|| {
     ExecutionError::new(
       ExecutionErrorCode::SpawnError,
@@ -588,8 +549,6 @@ pub(super) async fn exec(
 
   if let (Some(command), Some(mut stdin)) = (stdin_command, child.stdin.take()) {
     tokio::spawn(async move {
-      // A shell that exits before reading its command closes the pipe;
-      // Node ignores the resulting stdin errors.
       let _ = stdin.write_all(command.as_bytes()).await;
       let _ = stdin.shutdown().await;
     });
@@ -624,8 +583,6 @@ pub(super) async fn exec(
     #[cfg(test)]
     spill_hook: env.spill_hook.clone(),
   };
-  // The command runs to completion even if the caller stops waiting, like
-  // the JS promise.
   let task = tokio::spawn(async move {
     let result = drive(child, run, &timed_out).await;
     drop(settle);
@@ -643,7 +600,6 @@ pub(super) async fn exec(
   }
 }
 
-/// Await `future`, or stay pending forever when there is none.
 async fn or_pending<F, T>(future: Option<F>) -> T
 where
   F: Future<Output = T>,
@@ -654,7 +610,6 @@ where
   }
 }
 
-/// Kill the command on timeout or abort until it settles.
 async fn watch_timeout_and_abort(
   pid: u32,
   timeout_ms: Option<f64>,
@@ -686,9 +641,6 @@ async fn watch_timeout_and_abort(
   }
 }
 
-/// Read both pipes until the command exited and its output ended, or until
-/// its output stayed idle for the grace period after it exited (a descendant
-/// may hold the pipes open), then settle.
 async fn drive(
   mut child: tokio::process::Child,
   mut run: Run,
@@ -698,7 +650,6 @@ async fn drive(
   let mut stderr = child.stderr.take();
   let mut stdout_buffer = vec![0; PIPE_CHUNK];
   let mut stderr_buffer = vec![0; PIPE_CHUNK];
-  // The exit status and when the output counts as idle after the exit.
   let mut exited: Option<(ExitStatus, Instant)> = None;
   let status = loop {
     if let Some((status, _)) = exited {
@@ -727,8 +678,6 @@ async fn drive(
       }
     }
   };
-  // Settling destroys the pipes: no output reaches the caller after exec
-  // settled, for example from a descendant holding stdio open.
   drop(stdout);
   drop(stderr);
 

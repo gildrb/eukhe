@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW runners_ffi_reads_only_requests
-#
-# PROOF: each decoder stage answers a value only for an input that spells it before the rest (wire_nat_exact, wire_bool_exact; rro.* carry the spelled prefix stage by stage); the entry answers no error only for a request read whole with nothing left (rro.top).
-
 import Base
 import ../../bend/ffi_runners.bend as FRu
 import ../../bend/wire.bend as Wr

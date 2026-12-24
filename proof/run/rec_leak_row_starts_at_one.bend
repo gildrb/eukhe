@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rec_leak_row_starts_at_one
-#
-# PROOF: by cases on the note: after any note but a leak note the leaks in a row are 0, below a cap of 1 + lk, so the leak gets note 1; a leak note contradicts the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/run/recovery.bend as RnRecovery

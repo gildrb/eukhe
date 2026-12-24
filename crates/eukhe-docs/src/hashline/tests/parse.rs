@@ -438,7 +438,6 @@ fn input_recovers_headers_nested_in_apply_patch_envelope_markers() {
   assert_eq!(patch[0].file_hash.as_deref(), Some("5275"));
   assert_eq!(patch[0].diff, "CUT 33.=38");
 
-  // Bracketed markers on their own rows: begin is skipped, end terminates.
   let patch = split_sections(
     "[*** Begin Patch]\n[a.ts#1a2b]\nPUT 2.=2:\n+B\n[*** End Patch]\n[b.ts#3c4d]\nCUT 1",
     cwd(),
@@ -458,7 +457,6 @@ fn input_rejects_multi_group_headers_instead_of_inventing_a_path() {
     assert!(error.contains("Input header must be"), "{header}: {error}");
   }
 
-  // Brackets inside a path stay addressable — dynamic-route files are real.
   let patch = split_sections("[app/[slug]/page.tsx#1A2B]\nCUT 1", cwd()).unwrap();
   assert_eq!(patch[0].path, "app/[slug]/page.tsx");
   assert_eq!(patch[0].file_hash.as_deref(), Some("1A2B"));

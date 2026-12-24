@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_restores_rows
-#
-# PROOF: by induction on the rows: each row's fix carries out to the row's goal (unr.cell, by cases on held and the two contents; two blobs the code calls the same are equal, LA.unb.nat_eq_true), and the goal of a row list is the row's goal before the rest's (unr.goal_cons).
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU
@@ -10,8 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/undo.bend as Undo
 import ./base.bend as LA
 
-
-# the content a row must have after /undo
 def unr.goal(b: Maybe<&2, Nat>, n: Maybe<&2, Nat>, h: Bool) -> Maybe<&2, Nat>:
   match h:
     case True{}:

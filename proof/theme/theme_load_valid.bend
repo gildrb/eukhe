@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_load_valid
-
 import Base
 import ../../bend/theme/chase.bend as TChase
 import ../../bend/theme/file.bend as TFile
@@ -10,9 +8,6 @@ import ../../laws/theme.bend as Theme
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# Loading and completion
-# ----------------------
-
 def themes.pt.some_inj(-A: Data, -a: A, -b: A, e: {Some{a} == Some{b} : Maybe<&2, A>}) -> {a == b : A}:
   Equal.cong(Maybe<&2, A>, A, m => TPalette.or_else(A, m, a), Some{a}, Some{b}, e)
 
@@ -20,7 +15,6 @@ def pt.con_nil(-G: Type, -x: U32, -xs: List<&2, U32>, e: {x <> xs == Nil{} : Lis
   %e : LLogicLogic.BD(List.is_empty(&2, U32, _), G, Unit)
   Unit{}
 
-# an empty missing list: no keep took its token
 def pt.keep_nil(c: Bool, +t: U32, +rest: List<&2, U32>, h: {TReader.missing.keep(c, t, rest) == Nil{} : List<&2, U32>}) -> {c == False{} : Bool}:
   match c:
     case True{}:
@@ -49,7 +43,6 @@ def pt.or_true_r(a: Bool, -b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) =
     case False{}:
       h
 
-# a token the missing list does not take is ok, when text is written
 def pt.ok_of(k: TToken.Role, +cols: List<&2, TFile.Ent>, +t: U32, +h9: {TToken.has(cols, 9) == True{} : Bool}, +hc: {Bool.and(TReader.required.k(k), Bool.not(TToken.has(cols, t))) == False{} : Bool}) -> {TToken.ok.k(k, cols, t) == True{} : Bool}:
   match k:
     case TToken.Req{}:
@@ -75,8 +68,6 @@ def pt.valid_go(+cols: List<&2, TFile.Ent>, +ts: List<&2, U32>, +h9: {TToken.has
       +here = pt.ok_of(TToken.kind(t), cols, t, h9, pt.keep_nil(c, t, TReader.missing.go(cols, rest), hm))
       LA.themes.pt.and_t(TToken.ok(cols, t), TToken.valid.go(cols, rest), here, more)
 
-# a required token at index k of ts is written when the missing list of
-# ts is empty
 def pt.miss_at(+cols: List<&2, TFile.Ent>, +ts: List<&2, U32>, +k: Nat, +t: U32, +hm: {TReader.missing.go(cols, ts) == Nil{} : List<&2, U32>}, +hg: {List.get(&2, U32, ts, k) == Some{t} : Maybe<&2, U32>}, +hr: {TReader.required(t) == True{} : Bool}) -> {TToken.has(cols, t) == True{} : Bool}:
   match ts k:
     case Nil{} q:
@@ -88,7 +79,6 @@ def pt.miss_at(+cols: List<&2, TFile.Ent>, +ts: List<&2, U32>, +k: Nat, +t: U32,
     case Con{+x, rest} 1n+p:
       pt.miss_at(cols, rest, p, t, pt.keep_rest(Bool.and(TReader.required(x), Bool.not(TToken.has(cols, x))), x, TReader.missing.go(cols, rest), hm), hg, hr)
 
-# a file with no missing token is valid
 def pt.valid_of(+es: List<&2, TFile.Ent>, +hm: {TReader.missing(es) == Nil{} : List<&2, U32>}) -> {TToken.valid.go(es, TToken.toks()) == True{} : Bool}:
   pt.valid_go(es, TToken.toks(), pt.miss_at(es, TToken.toks(), 9n, 9, hm, {==}, {==}), hm)
 

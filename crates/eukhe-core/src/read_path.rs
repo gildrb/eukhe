@@ -2,7 +2,6 @@ use std::path::Path;
 
 use unicode_normalization::UnicodeNormalization;
 
-/// U+00A0, U+2000-U+200A, U+202F, U+205F, U+3000 -> regular space.
 fn is_unicode_space(ch: char) -> bool {
   matches!(ch, '\u{00A0}' | '\u{202F}' | '\u{205F}' | '\u{3000}')
     || ('\u{2000}'..='\u{200A}').contains(&ch)
@@ -14,7 +13,6 @@ fn normalize_unicode_spaces(s: &str) -> String {
     .collect()
 }
 
-/// Replace " AM." / " PM." (case-insensitive) with a narrow no-break space variant.
 fn try_macos_screenshot_path(file_path: &str) -> String {
   let mut out = String::with_capacity(file_path.len());
   let chars: Vec<char> = file_path.chars().collect();
@@ -55,7 +53,6 @@ fn normalize_at_prefix(file_path: &str) -> &str {
   file_path.strip_prefix('@').unwrap_or(file_path)
 }
 
-/// Expand a leading `~` to the user's home directory (TS `expandPath`).
 fn expand_path(file_path: &str) -> String {
   let home = eukhe_types::platform::home_dir().map(|home| home.to_string_lossy().into_owned());
   expand_path_platform(file_path, home.as_deref())
@@ -73,7 +70,6 @@ fn expand_path_platform(file_path: &str, home: Option<&str>) -> String {
   normalized
 }
 
-/// Apply the shared lexical segment rules to borrowed path components.
 fn normalize_path_segments<'a>(parts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
   let mut segments = Vec::new();
   for part in parts {
@@ -90,7 +86,6 @@ fn normalize_path_segments<'a>(parts: impl IntoIterator<Item = &'a str>) -> Vec<
   segments
 }
 
-/// Node `path.posix.join(a, b)`: single-slash separation plus lexical normalization.
 fn posix_join(a: &str, b: &str) -> String {
   let segments = normalize_path_segments([a, b]);
   let mut joined = segments.join("/");
@@ -103,8 +98,6 @@ fn posix_join(a: &str, b: &str) -> String {
   joined
 }
 
-/// Node `path.posix.resolve(base, path)`: right-to-left resolution with
-/// lexical normalization of `.` and `..` segments.
 fn node_path_resolve(base: &str, path: &str) -> String {
   let cwd;
   let cwd_path;
@@ -122,7 +115,6 @@ fn node_path_resolve(base: &str, path: &str) -> String {
   joined
 }
 
-/// Resolve a path relative to the given cwd. Handles ~ expansion and absolute paths.
 fn resolve_to_cwd(file_path: &str, cwd: &str) -> String {
   let expanded = expand_path(file_path);
   if expanded.starts_with('/') {
@@ -131,8 +123,6 @@ fn resolve_to_cwd(file_path: &str, cwd: &str) -> String {
   node_path_resolve(cwd, &expanded)
 }
 
-/// Resolve a path relative to cwd, retrying with macOS filename variants
-/// (narrow no-break space in " AM."/" PM.", NFD decomposition, curly apostrophes).
 #[must_use]
 pub fn resolve_read_path(file_path: &str, cwd: &str) -> String {
   let resolved = resolve_to_cwd(file_path, cwd);
@@ -177,7 +167,6 @@ mod tests {
     );
     assert_eq!(expand_path_platform("/abs", Some("/home/u")), "/abs");
     assert_eq!(expand_path_platform("rel", Some("/home/u")), "rel");
-    // Non-breaking space after ~/ becomes a regular space.
     assert_eq!(
       expand_path_platform("~/\u{00A0}x", Some("/home/u")),
       "/home/u/ x"

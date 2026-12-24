@@ -1,8 +1,3 @@
-# eukhe: lemmas of the proofs of the glob queries: the alternatives of a
-# pattern list (compile) match a text exactly when a pattern globset
-# accepts matches it (gq.pat); a search over texts is an or over them
-# (gq.texts); drop on lists of texts.
-
 import Base
 import ../../../bend/glob/parse.bend as GParse
 import ../../../bend/glob/items.bend as GItems
@@ -24,7 +19,6 @@ def gq.pr(+o: GItems.Opts, res: Result<&2, &2, GParse.Err, GParse.Glob>, +rest: 
       %ih : {Bool.or(GS.gs.OL(bs, its), GS.gs.OL(bs, rest)) == Bool.or(GS.gs.OL(bs, its), _) : Bool}
       {==}
 
-# the alternatives of the patterns match s exactly when one they parse to does
 def gq.pat(+o: GItems.Opts, ps: List<&2, String>, +s: String) -> {GS.gs.OL(GItems.bytes(s), GQuery.compile(o, ps)) == Glob.sp_pat_hit(o, ps, s) : Bool}:
   match ps:
     case Nil{}:
@@ -32,7 +26,6 @@ def gq.pat(+o: GItems.Opts, ps: List<&2, String>, +s: String) -> {GS.gs.OL(GItem
     case p <> +r:
       gq.pr(o, GParse.parse(p), GQuery.compile(o, r), s, Glob.sp_pat_hit(o, r, s), gq.pat(o, r, s))
 
-# a search over the texts is an or over them
 def gq.texts(+o: GItems.Opts, +ps: List<&2, String>, ss: List<&2, String>) -> {GQuery.hit_any(ss, GQuery.compile(o, ps)) == Glob.sp_texts_hit(o, ps, ss) : Bool}:
   match ss:
     case Nil{}:
@@ -45,9 +38,6 @@ def gq.texts(+o: GItems.Opts, +ps: List<&2, String>, ss: List<&2, String>) -> {G
       %gq.pat(o, ps, s) : {Bool.or(GS.gs.OL(bs, xs), GQuery.hit_any(r, xs)) == Bool.or(_, Glob.sp_texts_hit(o, ps, r)) : Bool}
       %gq.texts(o, ps, r) : {Bool.or(GS.gs.OL(bs, xs), GQuery.hit_any(r, xs)) == Bool.or(GS.gs.OL(bs, xs), _) : Bool}
       {==}
-
-# Lists of texts
-# --------------
 
 def gq.drop0(ss: List<&2, String>) -> {List.drop(&2, String, ss, 0n) == ss : List<&2, String>}:
   match ss:

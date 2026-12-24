@@ -14,9 +14,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// The `get_rlm_children` snapshot of one child (TS `RlmChildAgentSnapshot`:
-/// its `status` is the raw run status, `done` where the kernel roster row
-/// reads `completed`).
 fn child_snapshot(record: &RlmChildRecord, parent_id: Option<&str>) -> Value {
   let entry = &record.entry;
   let mut snapshot = json!({
@@ -34,20 +31,13 @@ fn child_snapshot(record: &RlmChildRecord, parent_id: Option<&str>) -> Value {
   if let Some(answer) = &entry.answer_preview {
     snapshot["answerPreview"] = json!(answer);
   }
-  // The parent's own RLM node id (TS `_rlmParentNodeId`; absent for
-  // top-level sessions, where TS serializes the field out).
   if let Some(parent_id) = parent_id {
     snapshot["parentId"] = json!(parent_id);
   }
   snapshot
 }
 
-/// The children of the hosted session's main conversation as roster
-/// snapshots (the `get_rlm_children` children and the context tree's).
-///
 /// # Errors
-///
-/// The main conversation or the children document cannot be read.
 pub(crate) async fn rlm_child_snapshots(
   hosted: &HostedSession,
   parent_id: Option<&str>,
@@ -63,12 +53,6 @@ pub(crate) async fn rlm_child_snapshots(
 }
 
 impl Worker {
-  /// The supervisor-backed RLM child host sessions of this worker spawn
-  /// children through (`SessionConfig::children`), built once and rebound
-  /// to `identity` (the session being opened). A spawn without a model
-  /// inherits the parent's current model, read from the shown main
-  /// conversation's agent at spawn time. `None` for a worker without a
-  /// supervisor (standalone), whose sessions have no children.
   pub(crate) fn rlm_subagent_host(
     &self,
     identity: ParentIdentity,
@@ -101,7 +85,6 @@ impl Worker {
           .clone()
           .filter(|name| !name.is_empty())
       }));
-      // A child starts from the family this session has now.
       let session = self.session.clone();
       host.set_parent_cvar_family_source(Arc::new(move || {
         session.get().map_or_else(Vec::new, |hosted| {
@@ -131,9 +114,6 @@ impl Worker {
     Some(Arc::clone(host) as Arc<dyn RlmSubagentHost>)
   }
 
-  /// `get_rlm_children`: the authoritative child roster plus the session's
-  /// event sequence captured before the read (TS
-  /// `buildRlmChildSnapshotsWithPassiveRlmSubagents` freshness contract).
   pub(crate) async fn handle_get_rlm_children(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let (event_sequence, parent_id) = {
@@ -146,9 +126,6 @@ impl Worker {
     ))
   }
 
-  /// `cancel_rlm_child`: cancel one live child run by id. The TS wire
-  /// contract is `{ cancelled: boolean }` - an unknown or already-settled
-  /// child id answers `false`, never an error.
   pub(crate) async fn handle_cancel_rlm_child(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let Some(child_id) = payload.get("childId").and_then(Value::as_str) else {
@@ -159,10 +136,6 @@ impl Worker {
     Ok(Some(json!({ "cancelled": cancelled.is_some() })))
   }
 
-  /// `delete_rlm_subagent`: delete one inactive child by id. The TS wire
-  /// contract is `{ deleted: boolean }`, plus `reason: "running"` when a
-  /// live child refused the delete; a teardown failure surfaces as the
-  /// command failure.
   pub(crate) async fn handle_delete_rlm_subagent(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let Some(child_id) = payload.get("childId").and_then(Value::as_str) else {
@@ -184,11 +157,6 @@ impl Worker {
     }
   }
 
-  /// `set_rlm_max_depth`: set the session's recursion bound (durable, so a
-  /// resumed session keeps it), optionally persisting it as the global
-  /// settings default. The response is the TS `SetRlmMaxDepthResult`
-  /// (`{ maxDepth, source, globalSaved }` plus `globalError` when the
-  /// global write failed).
   pub(crate) async fn handle_set_rlm_max_depth(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let Some(max_depth) = payload
@@ -216,9 +184,6 @@ impl Worker {
     Ok(Some(result))
   }
 
-  /// `get_rlm_max_depth_status` (TS `getRlmMaxDepthStatus`): the runtime
-  /// bound set in this session (`source: "chat"`), else the session's
-  /// configured bound (`source: "default"`).
   pub(crate) async fn handle_get_rlm_max_depth_status(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;

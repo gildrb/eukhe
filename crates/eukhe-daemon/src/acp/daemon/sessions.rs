@@ -20,21 +20,17 @@ use crate::acp::wire_config::{
 };
 use crate::acp::wire_events::WireMappingState;
 
-/// What every session of this connection shares.
 pub(crate) struct Connection {
   pub(crate) options: DaemonAcpOptions,
-  /// The owner of the MCP servers this connection installs.
   pub(crate) mcp_owner_id: String,
 }
 
-/// A saved session to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedSessionTarget {
   pub session_path: String,
   pub cwd: PathBuf,
 }
 
-/// Which request starts a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartKind {
   New,
@@ -53,17 +49,10 @@ impl StartKind {
   }
 }
 
-/// The daemon session a start opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
-  /// A new saved session.
-  Fresh {
-    cwd: PathBuf,
-  },
-  /// A new session that ends with the connection (`--no-session`).
-  Memory {
-    cwd: PathBuf,
-  },
+  Fresh { cwd: PathBuf },
+  Memory { cwd: PathBuf },
   Saved(SavedSessionTarget),
 }
 
@@ -76,18 +65,15 @@ impl Target {
   }
 }
 
-/// The daemon session this connection attached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DaemonSession {
   pub(crate) active_session_id: String,
-  /// The durable id: the ACP session id.
   pub(crate) session_id: String,
   pub(crate) session_file: Option<String>,
   pub(crate) lifecycle: DaemonSessionLifecycle,
   pub(crate) cwd: PathBuf,
 }
 
-/// Why a session start failed.
 #[derive(Debug, thiserror::Error)]
 enum StartError {
   #[error("{0}")]
@@ -117,9 +103,6 @@ impl StartError {
   }
 }
 
-/// `session/new`, `session/load`, `session/resume`: open the session, check
-/// that a model can answer, install its MCP servers and pickers, host it,
-/// answer (a load replays the history first).
 pub(super) async fn handle_session_start(
   kind: StartKind,
   id: Value,
@@ -195,9 +178,6 @@ async fn start(
   Ok(())
 }
 
-/// The daemon session `kind` opens: a load or resume finds its saved
-/// session; the first `session/new` opens the CLI's selection; every other
-/// one a new session.
 async fn target(
   kind: StartKind,
   params: &types::NewSessionParams,
@@ -230,8 +210,6 @@ async fn target(
   }
 }
 
-/// Create and attach the daemon session of `target`. A failed attach
-/// releases the created session.
 async fn open_session(
   link: &DaemonLink,
   connection: &Connection,
@@ -308,16 +286,12 @@ async fn open_session(
   Ok(session)
 }
 
-/// What a session needs before it is hosted.
 struct Prepared {
   config: Arc<HostedConfig>,
   children: Vec<Value>,
   history: Vec<Value>,
 }
 
-/// Check the model, read the pickers, install the MCP servers, read the
-/// roster (and, for a load, the history). The caller releases the session
-/// on failure.
 async fn prepare(
   kind: StartKind,
   params: &types::NewSessionParams,
@@ -331,7 +305,6 @@ async fn prepare(
   if !has_model(state_value.as_ref())? {
     return Err(StartError::AuthRequired);
   }
-  // Discovery failure degrades to an empty list (TS catches it).
   let models = fetch_available_models(link, &daemon.active_session_id)
     .await
     .unwrap_or_default();
@@ -362,7 +335,6 @@ async fn prepare(
   })
 }
 
-/// Whether the session resolved a model; an unreadable state fails the start.
 fn has_model(state: Option<&Value>) -> Result<bool, StartError> {
   let state = state.ok_or(StartError::Daemon(DaemonCommandError::Refused {
     message: Some("the session's state could not be read".to_string()),
@@ -370,8 +342,6 @@ fn has_model(state: Option<&Value>) -> Result<bool, StartError> {
   Ok(!state.get("model").is_none_or(Value::is_null))
 }
 
-/// Host the prepared session and answer: the update producer opens after
-/// the answer (a load's history goes out before it).
 #[allow(clippy::too_many_arguments)] // The handler's whole context, passed once.
 async fn host(
   kind: StartKind,
@@ -418,8 +388,6 @@ async fn host(
     }
   }
   let daemon_session_id = daemon.active_session_id.clone();
-  // Installed before the answer leaves: a request right after it finds
-  // the session.
   {
     let mut guard = state.lock().await;
     guard.session_new_in_flight = false;
@@ -440,13 +408,10 @@ async fn host(
       producer.commit_session_new_response().await;
     }
   }
-  // In the start, before the next frame is read: a prompt's frames never
-  // interleave with these.
   publish_available_commands(link, &daemon_session_id, &producer).await;
   publish_usage(link, &daemon_session_id, &producer).await;
 }
 
-/// The session's history rows (`get_messages`).
 async fn history(link: &DaemonLink, session: &str) -> Result<Vec<Value>, DaemonCommandError> {
   let data = link
     .request_data(DaemonCommand::GetMessages {
@@ -481,10 +446,6 @@ pub(super) async fn replace_mcp_servers(
     .await
 }
 
-/// Let go of a daemon session: its MCP servers go; a `--no-session` one
-/// ends; a saved one never prompted is removed; any other is detached and
-/// its idle worker released after the daemon's grace (it stays saved and
-/// resumable by id). A failure is reported on stderr: nothing waits on it.
 pub(super) async fn release(link: &DaemonLink, connection: &Connection, session: &DaemonSession) {
   let outcome = async {
     replace_mcp_servers(
@@ -545,7 +506,6 @@ async fn message_count(
     .ok_or(DaemonCommandError::MissingField("messageCount"))
 }
 
-/// Stop a saved session and delete its storage.
 async fn discard(link: &DaemonLink, session: &DaemonSession) -> Result<(), DaemonCommandError> {
   link
     .request_ok(DaemonCommand::Kill {
@@ -571,7 +531,6 @@ async fn delete_saved(link: &DaemonLink, session_path: &str) -> Result<(), Daemo
     .await
 }
 
-/// One `list_saved_sessions` row.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedRow {
@@ -595,8 +554,6 @@ struct SavedList {
   sessions: Vec<SavedRow>,
 }
 
-/// The saved sessions of this connection's session dir: those of `cwd`,
-/// else of every cwd.
 async fn saved_sessions(
   link: &DaemonLink,
   connection: &Connection,
@@ -625,7 +582,6 @@ async fn saved_sessions(
     .map_err(DaemonCommandError::Decode)
 }
 
-/// `session/list`: the saved top-level sessions (of `cwd` when given).
 pub(super) async fn handle_session_list(
   id: Value,
   params: Value,
@@ -648,7 +604,6 @@ pub(super) async fn handle_session_list(
   let _ = tx.send(reply);
 }
 
-/// A row as ACP `SessionInfo`: its name, else its first message, titles it.
 fn session_info(row: SavedRow) -> Value {
   let title = [row.name, row.first_message]
     .into_iter()
@@ -664,8 +619,6 @@ fn session_info(row: SavedRow) -> Value {
   info
 }
 
-/// `session/delete`: remove a saved session. The hosted one is let go
-/// first (refused while a prompt runs); an unknown id is not found.
 pub(super) async fn handle_session_delete(
   id: Value,
   params: Value,
@@ -730,8 +683,6 @@ async fn delete_by_id(
   Ok(true)
 }
 
-/// `authenticate`: the user logged in outside the client; a probe session
-/// tells whether a model answers now.
 pub(super) async fn handle_authenticate(
   id: Value,
   params: Value,
@@ -769,7 +720,6 @@ pub(super) async fn handle_authenticate(
   let _ = tx.send(reply);
 }
 
-/// Publish `/compact`, `/rules`, prompt templates and skills.
 async fn publish_available_commands(link: &DaemonLink, session: &str, producer: &UpdateProducer) {
   let Ok(data) = link
     .request_data(DaemonCommand::GetCommands {
@@ -821,7 +771,6 @@ async fn publish_available_commands(link: &DaemonLink, session: &str, producer: 
     .await;
 }
 
-/// One `get_commands` entry (a prompt template or `skill:<name>`).
 fn available_command(command: &Value) -> Option<types::AvailableCommand> {
   let name = command.get("name").and_then(Value::as_str)?;
   Some(types::AvailableCommand {
@@ -840,8 +789,6 @@ fn available_command(command: &Value) -> Option<types::AvailableCommand> {
   })
 }
 
-/// Publish the context window in use and the cost so far
-/// (`get_session_stats`); nothing without a model context window.
 pub(super) async fn publish_usage(link: &DaemonLink, session: &str, producer: &UpdateProducer) {
   let Ok(stats) = link
     .request_data(DaemonCommand::GetSessionStats {

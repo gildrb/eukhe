@@ -46,7 +46,6 @@ use crate::utils::transcript::{
 };
 use crate::utils::wire_type::{parse_tag, wire_tag};
 
-/// An ordinary `ConverseStream` event. The decoder already separates exceptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum StreamMember {
@@ -58,7 +57,6 @@ enum StreamMember {
   Metadata,
 }
 
-/// A `messageStart` event's `role`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Role {
@@ -66,18 +64,14 @@ enum Role {
   Assistant,
 }
 
-/// How Claude's thinking content is returned (TS `BedrockThinkingDisplay`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BedrockThinkingDisplay {
-  /// Thinking blocks contain summarized thinking text (default here).
   Summarized,
-  /// Thinking content is redacted; the signature still travels back.
   Omitted,
 }
 
 impl BedrockThinkingDisplay {
-  /// The wire string.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
@@ -87,7 +81,6 @@ impl BedrockThinkingDisplay {
   }
 }
 
-/// TS `BedrockOptions.toolChoice`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BedrockToolChoice {
   Auto,
@@ -125,8 +118,6 @@ impl<'de> Deserialize<'de> for BedrockToolChoice {
   }
 }
 
-/// TS `BedrockOptions`: the shared stream options plus the Bedrock keys of
-/// [`ProviderStreamOptions::extra`].
 #[derive(Clone, Default)]
 pub(crate) struct BedrockOptions {
   pub(crate) stream: StreamOptions,
@@ -137,12 +128,10 @@ pub(crate) struct BedrockOptions {
   pub(crate) thinking_budgets: Option<ThinkingBudgets>,
   pub(crate) interleaved_thinking: Option<bool>,
   pub(crate) thinking_display: Option<BedrockThinkingDisplay>,
-  /// Cost allocation tags (`Record<string, string>`), sent as given.
   pub(crate) request_metadata: Option<JsonValue>,
   pub(crate) bearer_token: Option<String>,
 }
 
-/// One optional `extra` key; `null` counts as unset.
 fn extra_option<T: for<'de> Deserialize<'de>>(
   extra: &mut JsonObject,
   key: &str,
@@ -155,8 +144,6 @@ fn extra_option<T: for<'de> Deserialize<'de>>(
   }
 }
 
-/// Insert `key` into `map` only when `value` is present; `None` leaves the
-/// key absent.
 fn insert_if_some(map: &mut JsonObject, key: &str, value: Option<impl Into<JsonValue>>) {
   if let Some(value) = value {
     map.insert(key.to_owned(), value.into());
@@ -168,7 +155,6 @@ impl BedrockOptions {
     let ProviderStreamOptions { stream, mut extra } = options;
     let reasoning: Option<String> = extra_option(&mut extra, "reasoning")?;
     let reasoning = match reasoning.as_deref() {
-      // TS `!options.reasoning`: the empty string is unset.
       None | Some("") => None,
       Some(level) => Some(
         serde_json::from_value(JsonValue::String(level.to_owned()))
@@ -190,14 +176,7 @@ impl BedrockOptions {
   }
 }
 
-/// The Bedrock runtime client configuration `stream` builds for `model` and
-/// `options` (TS: the `BedrockRuntimeClientConfig` passed to
-/// `new BedrockRuntimeClient`). Exposed for inspection.
-///
 /// # Errors
-///
-/// Fails on malformed Bedrock options in `options.extra` or an unusable
-/// proxy environment value.
 pub fn client_config(
   model: &Model,
   options: &ProviderStreamOptions,
@@ -207,8 +186,6 @@ pub fn client_config(
     .map_err(|error| ErrorObject::new(error.to_string()).thrown())
 }
 
-/// Human-readable prefixes for Bedrock SDK exception names: downstream retry
-/// logic matches patterns like `server.?error` and `service.?unavailable`.
 fn bedrock_error_prefix(name: &str) -> &str {
   match name {
     "InternalServerException" => "Internal server error",
@@ -220,14 +197,11 @@ fn bedrock_error_prefix(name: &str) -> &str {
   }
 }
 
-/// Points users at the AWS docs on supported data retention modes.
 const BEDROCK_DATA_RETENTION_DOCS_URL: &str =
   "https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html";
 
-/// Over-long header values are dropped rather than truncated.
 const MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS: usize = 200;
 
-/// TS `formatBedrockError`.
 fn format_bedrock_error(failure: &BedrockFailure) -> String {
   let (error, service_exception) = match failure {
     BedrockFailure::Sdk(error) => (
@@ -251,15 +225,12 @@ fn format_bedrock_error(failure: &BedrockFailure) -> String {
   }
 }
 
-/// TS `normalizeDiagnosticValue`.
 fn normalize_diagnostic_value(value: Option<&str>) -> Option<String> {
   let trimmed = js_trim(value?);
   let length = utf16_len(trimmed);
   (length > 0 && length <= MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS).then(|| trimmed.to_owned())
 }
 
-/// TS `appendBedrockFailureDiagnostic`: status, modeled error code, and
-/// request id, each only when known.
 fn append_bedrock_failure_diagnostic(
   output: &mut AssistantMessage,
   failure: &BedrockFailure,
@@ -312,8 +283,6 @@ fn append_bedrock_failure_diagnostic(
   );
 }
 
-/// eukhe addition: the classified failure behind the `provider_stream_failure`
-/// diagnostic, as the old eukhe Bedrock provider recorded it.
 fn provider_error(
   failure: &BedrockFailure,
   error_message: &str,
@@ -346,12 +315,10 @@ fn provider_error(
   }
 }
 
-/// TS `new Error(message)` as a failure.
 fn error(message: impl Into<String>) -> BedrockFailure {
   BedrockFailure::Thrown(ErrorObject::new(message).thrown())
 }
 
-/// The request body `stream` builds (TS `commandInput`).
 fn build_command_input(
   model: &Model,
   context: &TranscriptContext,
@@ -371,14 +338,11 @@ fn build_command_input(
     .max_tokens
     .or_else(|| convert::is_anthropic_claude_model(model).then_some(model.max_tokens));
   let messages = context.messages();
-  // eukhe addition: the prompt's shared prefix and the session's tail.
   let (system_prefix, system_tail) = split_system_prompt(
     get_initial_system_message(messages),
     options.stream.system_cache_breakpoint.as_deref(),
   );
   let converted = convert::convert_messages(messages, model, cache_retention, env)?;
-  // eukhe addition: the message marks are fixed; the system cache points
-  // take a slot only when one is left.
   let system = convert::build_system_prompt(
     &system_prefix,
     &system_tail,
@@ -438,20 +402,16 @@ fn build_command_input(
   Ok(input)
 }
 
-/// The scratch state shared between the TS `try` body and its `catch`.
 struct StreamRun<'a> {
   model: &'a Model,
   options: &'a BedrockOptions,
   output: AssistantMessage,
   blocks: StreamBlocks,
   target: &'a AssistantMessageEventStream,
-  /// Kept outside the `try` so the `catch` can correlate a mid-stream
-  /// failure: exceptions delivered as stream events carry no HTTP metadata.
   response_request_id: Option<String>,
 }
 
 impl StreamRun<'_> {
-  /// The body of the TS `try` block up to `done`.
   async fn run(&mut self, context: &TranscriptContext) -> Result<DoneReason, BedrockFailure> {
     let config = client_config::resolve_client_config(self.model, self.options)
       .map_err(|proxy_error| error(proxy_error.to_string()))?;
@@ -510,7 +470,6 @@ impl StreamRun<'_> {
 
   fn apply_event(&mut self, item: StreamItem) -> Result<(), BedrockFailure> {
     let data = match item.value {
-      // Modeled exceptions carried as events reach the hook before failing.
       StreamValue::Exception(error, _) => return Err(BedrockFailure::Sdk(error)),
       StreamValue::Data(data) => data,
     };
@@ -568,8 +527,6 @@ impl StreamRun<'_> {
   }
 }
 
-/// Stream a response through Bedrock `ConverseStream` (TS `stream`). Must be
-/// called inside a tokio runtime.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -580,10 +537,7 @@ pub fn stream(
     Ok(options) => options,
     Err(thrown) => return lazy_stream(model, async move { Err(thrown) }),
   };
-  // Bedrock has no mid-conversation system messages; fold them into the
-  // leading prompt.
   let normalized_context = collapse_system_messages(context.clone());
-  // eukhe addition: too many marked blocks fail before the request is built.
   if convert::supports_prompt_caching(model, options.stream.request.env.as_ref()) {
     if let Some(error_stream) = excess_breakpoints_error(model, normalized_context.messages()) {
       return error_stream;
@@ -608,7 +562,6 @@ pub fn stream(
       response_request_id,
       ..
     } = run;
-    // A stream can settle without stopping every block, so finalize here.
     blocks.finalize(&mut output);
     let result = result.map_err(|failure| {
       super::RequestFailure::new(
@@ -640,16 +593,10 @@ pub fn stream(
   target
 }
 
-/// Whether `model` is prefix-bound (the rulebook's `thinking_block_binding`:
-/// Claude Opus, Sonnet and Haiku 5.5, Fable 5): it thinks adaptively even
-/// when a request sends no thinking field.
 fn prefix_bound(quirks: &Quirks<'_>) -> bool {
   quirks.thinking_block_binding() == Some(true)
 }
 
-/// Whether `model`'s thinking is explicitly disabled for `reasoning`: a
-/// reasoning model with no reasoning level whose rulebook answer is
-/// `disabled_thinking`.
 pub(crate) fn thinking_disabled(
   quirks: &Quirks<'_>,
   model: &Model,
@@ -658,18 +605,11 @@ pub(crate) fn thinking_disabled(
   model.reasoning && reasoning.is_none() && quirks.disabled_thinking() == Some(true)
 }
 
-/// Whether a `streamSimple` request of `model` with `reasoning` sends its
-/// forced tool choice (`any`, `tool`): a prefix-bound model's becomes
-/// `auto` unless its thinking is explicitly disabled (thinking off on a
-/// model of the rulebook's `disabled_thinking`); any other model keeps it
-/// and drops its thinking fields instead ([`build_command_input`]).
 pub(crate) fn keeps_forced_tool_choice(model: &Model, reasoning: Option<ThinkingLevel>) -> bool {
   let quirks = Quirks::of(model);
   !prefix_bound(&quirks) || thinking_disabled(&quirks, model, reasoning)
 }
 
-/// Maps provider-neutral [`SimpleStreamOptions`] to Bedrock options (TS
-/// `streamSimple`). Must be called inside a tokio runtime.
 #[must_use]
 // The by-value options are the `StreamSimpleFn` signature.
 #[allow(clippy::needless_pass_by_value)]
@@ -704,8 +644,6 @@ pub fn stream_simple(
 
   let mut thinking_budgets = options.thinking_budgets.clone();
   if convert::budget_thinking(model) {
-    // Thinking on top of the caller's answer cap (`None`: the catalog's
-    // max), through the one output cap rule, the answer's room kept.
     let adjusted = adjust_max_tokens_for_thinking(
       model,
       context,
@@ -716,8 +654,6 @@ pub fn stream_simple(
     base.max_tokens = Some(adjusted.max_tokens);
     let budget = adjusted.thinking_budget;
     if budget == 0 {
-      // No room to think under the cap: the request answers without
-      // thinking rather than send a budget the model refuses.
       extra.remove("reasoning");
     }
     let mut budgets = thinking_budgets.take().unwrap_or_default();
@@ -746,7 +682,6 @@ pub fn stream_simple(
   )
 }
 
-/// The `bedrock-converse-stream` API module (TS `bedrockProviderModule`).
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)

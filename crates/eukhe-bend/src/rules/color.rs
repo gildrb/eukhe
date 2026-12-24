@@ -3,7 +3,6 @@ use std::sync::LazyLock;
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 
-/// The xterm-256 index a 256-color terminal paints for `rgb`.
 #[must_use]
 pub fn to256(rgb: [u8; 3]) -> u8 {
   ask(0, rgb, |r| {
@@ -11,27 +10,22 @@ pub fn to256(rgb: [u8; 3]) -> u8 {
   })
 }
 
-/// Whether `rgb` is light: its relative luminance is above one half.
 #[must_use]
 pub fn light(rgb: [u8; 3]) -> bool {
   ask(1, rgb, crate::wire::read_bool)
 }
 
-/// The xterm-256 palette, read once from the core.
 static PALETTE: LazyLock<[[u8; 3]; 256]> = LazyLock::new(|| {
   Entry::Color.evaluate(Writer::new().tag(2), |r| {
     r.array("the 256 colors of the palette", get_rgb)
   })
 });
 
-/// The color of xterm-256 index `index`: the ANSI-16 table, the 6x6x6
-/// cube, then the 24-step gray ramp.
 #[must_use]
 pub fn ansi256(index: u8) -> [u8; 3] {
   PALETTE[usize::from(index)]
 }
 
-/// A color the reply holds: three channels of at most 255.
 pub(crate) fn get_rgb(r: &mut Reader<'_>) -> Result<[u8; 3], WireError> {
   let mut channel = || {
     let c = r.u32()?;
@@ -40,7 +34,6 @@ pub(crate) fn get_rgb(r: &mut Reader<'_>) -> Result<[u8; 3], WireError> {
   Ok([channel()?, channel()?, channel()?])
 }
 
-/// Both color questions send a singleton list and expect one answer.
 fn ask<T>(
   tag: u32,
   [red, green, blue]: [u8; 3],
@@ -62,8 +55,6 @@ fn ask<T>(
 mod tests {
   use super::*;
 
-  /// The core is reached: red quantizes to the cube's red, white is
-  /// light, index 1 is the ANSI-16 maroon.
   #[test]
   fn the_core_answers() {
     assert_eq!(

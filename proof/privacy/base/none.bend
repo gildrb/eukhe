@@ -1,7 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: texts
-# the IPv4 grammar reads no quad from (a hex group, then no `.`; three
-# octets, then no `.`)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
@@ -11,7 +7,6 @@ import ./chars.bend as LIp
 import ./read.bend as LRd
 import ./quad.bend as LQd
 
-# no `.` first
 def pnn.nodot(ys: List<&2, Ip.Sym>) -> Bool:
   match ys:
     case Nil{}:
@@ -86,8 +81,6 @@ def pnn.drun_c(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym},
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Hx{c}, x) : {pnn.nodot(LRd.prd.cut_rest(Ip.drun(_ <> ys))) == True{} : Bool}
       {==}
 
-# the digit run over a hex text, then Y (no digit, no `.` first), stops
-# before no `.`
 def pnn.drun(g: String, +Y: String, +hg: {S.all_hex(g) == True{} : Bool}, +h4: {S.stops4(Y) == True{} : Bool}, +hd: {pnn.nodot(Ip.Sym.list(Y)) == True{} : Bool}) -> {pnn.nodot(LRd.prd.cut_rest(Ip.drun(Ip.Sym.list(String.append(g, Y))))) == True{} : Bool}:
   match g:
     case SNil{}:
@@ -98,11 +91,9 @@ def pnn.drun(g: String, +Y: String, +hg: {S.all_hex(g) == True{} : Bool}, +h4: {
       +hr = LIp.pip.and_r(S.hex(c), S.all_hex(g2), hg)
       pnn.drun_c(c, LRd.prd.hex_sym(c, hc), Ip.Sym.list(String.append(g2, Y)), pnn.drun(g2, Y, hr, h4, hd))
 
-# a hex text, then Y: no quad
 def pnn.hex_quad(+g: String, +Y: String, +hg: {S.all_hex(g) == True{} : Bool}, +h4: {S.stops4(Y) == True{} : Bool}, +hd: {pnn.nodot(Ip.Sym.list(Y)) == True{} : Bool}) -> {Ip.quad(Ip.Sym.list(String.append(g, Y))) == None{} : Maybe<&2, Ip.QCut>}:
   pnn.qa(Ip.drun(Ip.Sym.list(String.append(g, Y))), pnn.drun(g, Y, hg, h4, hd))
 
-# no quad: no IPv4
 def pnn.v4(b: Bool, +X: String, +h: {Ip.quad(Ip.Sym.list(X)) == None{} : Maybe<&2, Ip.QCut>}) -> {Ip.v4.go(b, X) == None{} : Maybe<&2, Nat>}:
   match b:
     case False{}:
@@ -111,12 +102,8 @@ def pnn.v4(b: Bool, +X: String, +h: {Ip.quad(Ip.Sym.list(X)) == None{} : Maybe<&
       %Equal.sym(Maybe<&2, Ip.QCut>, Ip.quad(Ip.Sym.list(X)), None{}, h) : {Ip.v4.got(List.length(&2, Ip.Sym, Ip.Sym.list(X)), _) == None{} : Maybe<&2, Nat>}
       {==}
 
-# no quad: no IPv4, whatever comes before
 def pnn.v4_at(+before: String, +X: String, +h: {Ip.quad(Ip.Sym.list(X)) == None{} : Maybe<&2, Ip.QCut>}) -> {Ip.v4(before, X) == None{} : Maybe<&2, Nat>}:
   pnn.v4(Bool.and(Ip.edge4(Ip.last2(before, None{}, None{})), Bool.not(Cx.vctx(before))), X, h)
-
-# What follows an address
-# -----------------------
 
 def pnn.nodot_y(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {pnn.nodot(y <> ys) == True{} : Bool}:
   match y:
@@ -144,7 +131,6 @@ def pnn.stop_nodot(t: String, +h: {S.stops6(t) == True{} : Bool}) -> {pnn.nodot(
     case SCon{+c, u}:
       pnn.nodot_y(Ip.Sym.of(c), Ip.Sym.list(u), LRd.prd.stop_kind(c, h))
 
-# no word char, `:` or `.` does not go on with an IPv6
 def pnn.free_stop_k(k: S.CKind, +h: {S.k_free(k) == True{} : Bool}) -> {S.k_stop6(k) == True{} : Bool}:
   match k:
     case S.KDash{}:
@@ -171,10 +157,6 @@ def pnn.free_stop(t: String, +h: {S.free(S.first(t)) == True{} : Bool}) -> {S.st
     case SCon{+c, u}:
       pnn.free_stop_k(S.kind(c), h)
 
-# The text an address writes
-# --------------------------
-
-# an IPv4 alone first
 def pnn.isq(a: Ip.Addr) -> Bool:
   match a:
     case Ip.Full{gs, q}:
@@ -186,7 +168,6 @@ def pnn.isq(a: Ip.Addr) -> Bool:
     case Ip.Gap{l, r, q}:
       False{}
 
-# items joined after a hex group, then Y: no quad
 def pnn.join_quad(+g: String, rest: List<&2, String>, +Y: String, +hg: {S.all_hex(g) == True{} : Bool}, +h4: {S.stops4(Y) == True{} : Bool}, +hd: {pnn.nodot(Ip.Sym.list(Y)) == True{} : Bool}) -> {Ip.quad(Ip.Sym.list(S.join(g <> rest, Y))) == None{} : Maybe<&2, Ip.QCut>}:
   match rest:
     case Nil{}:
@@ -197,7 +178,6 @@ def pnn.join_quad(+g: String, rest: List<&2, String>, +Y: String, +hg: {S.all_he
 def pnn.grp_hex(+g: String, -rest: List<&2, String>, +h: {S.groups(g <> rest) == True{} : Bool}) -> {S.all_hex(g) == True{} : Bool}:
   LIp.pip.and_l(S.all_hex(g), Bool.and(Nat.is_le(1n, String.length(g)), Nat.is_le(String.length(g), 4n)), LIp.pip.and_l(S.group(g), S.groups(rest), h))
 
-# the text a shaped address writes that is not an IPv4 alone: no quad
 def pnn.text6(a: Ip.Addr, +t: String, +sh: {S.shaped(a) == True{} : Bool}, +st: {S.stops6(t) == True{} : Bool}, +hn: {pnn.isq(a) == False{} : Bool}) -> {Ip.quad(Ip.Sym.list(S.text6(a, t))) == None{} : Maybe<&2, Ip.QCut>}:
   match a:
     case Ip.Full{gs, +q}:

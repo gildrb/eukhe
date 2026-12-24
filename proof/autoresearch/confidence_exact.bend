@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW confidence_exact
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
@@ -17,7 +15,6 @@ import ./base/conf/order.bend as CO
 import ./base/conf/rows.bend as CR
 import ./base/conf/mad.bend as CA
 
-# 4 d, as the code doubles twice
 def ac.four(+v: Nat) -> {Nat.mul(v, 4n) == Nat.add(Nat.add(v, Nat.add(v, 0n)), Nat.add(Nat.add(v, Nat.add(v, 0n)), 0n)) : Nat}:
   +P0 = Nat.add(v, 0n)
   +Q = Nat.add(Nat.add(v, P0), 0n)
@@ -31,14 +28,12 @@ def ac.four(+v: Nat) -> {Nat.mul(v, 4n) == Nat.add(Nat.add(v, Nat.add(v, 0n)), N
   %Equal.sym(Nat, Q, Nat.add(v, P0), CN.ac.add_zero(Nat.add(v, P0))) : {Nat.add(v, Nat.add(v, Nat.add(v, P0))) == Nat.add(v, Nat.add(v, _)) : Nat}
   {==}
 
-# 40 d, as the code computes it: 10 (2 (2 d))
 def ac.forty(+v: Nat) -> {Nat.mul(Nat.add(Nat.add(v, Nat.add(v, 0n)), Nat.add(Nat.add(v, Nat.add(v, 0n)), 0n)), 10n) == Nat.mul(40n, v) : Nat}:
   %CN.ac.mul_comm(v, 40n) : {Nat.mul(Nat.add(Nat.add(v, Nat.add(v, 0n)), Nat.add(Nat.add(v, Nat.add(v, 0n)), 0n)), 10n) == _ : Nat}
   %CN.ac.mul_assoc(v, 4n, 10n) : {Nat.mul(Nat.add(Nat.add(v, Nat.add(v, 0n)), Nat.add(Nat.add(v, Nat.add(v, 0n)), 0n)), 10n) == _ : Nat}
   %Equal.sym(Nat, Nat.mul(v, 4n), Nat.add(Nat.add(v, Nat.add(v, 0n)), Nat.add(Nat.add(v, Nat.add(v, 0n)), 0n)), ac.four(v)) : {Nat.mul(Nat.add(Nat.add(v, Nat.add(v, 0n)), Nat.add(Nat.add(v, Nat.add(v, 0n)), 0n)), 10n) == Nat.mul(_, 10n) : Nat}
   {==}
 
-# the dividend the code builds is 40 d
 def ac.val_40(+D: List<&2, Nat>) -> {ArT.big.val(ArD.cat([0n], ArT.big.double(ArT.big.double(D)))) == Nat.mul(40n, ArT.big.val(D)) : Nat}:
   +v = ArT.big.val(D)
   +dD = ArT.big.double(D)
@@ -54,7 +49,6 @@ def ac.pos(x: Nat, h: {Nat.is_eq(x, 0n) == False{} : Bool}) -> {Nat.is_lt(0n, x)
     case 1n++p:
       {==}
 
-# the confidence once the MAD is known: none at 0, else the capped quotient
 def ac.mad_at(zb: Bool, +D: List<&2, Nat>, +MC: List<&2, Nat>, +m4: Nat, +d: Nat, +ez: {Nat.is_eq(m4, 0n) == zb : Bool}, +em: {ArT.big.val(MC) == m4 : Nat}, +ed: {ArT.big.val(D) == d : Nat}, +hD: {SD.digits_ok(D) == True{} : Bool}, +hM: {SD.digits_ok(MC) == True{} : Bool}) -> {ArT.conf.mad(zb, D, MC) == SS.confidence.mad(zb, m4, d) : Maybe<&2, Nat>}:
   match zb:
     case True{}:
@@ -68,8 +62,6 @@ def ac.mad_at(zb: Bool, +D: List<&2, Nat>, +MC: List<&2, Nat>, +m4: Nat, +d: Nat
       %Equal.sym(Nat, ArT.big.val(A), Nat.mul(40n, d), {%ed : {ArT.big.val(A) == Nat.mul(40n, _) : Nat}; ac.val_40(D) : {ArT.big.val(A) == Nat.mul(40n, d) : Nat}}) : {Some{SS.capped(Nat.div(_, m4))} == Some{SS.capped(Nat.div(Nat.mul(40n, d), m4))} : Maybe<&2, Nat>}
       {==}
 
-# the code's confidence of good metrics with a baseline and a best that
-# differ
 def ac.go_eq(+W: List<&2, ArD.Dec>, +base: ArD.Dec, +best: ArD.Dec, +gb: {CO.ac.good(CR.ac.ksum(W, SS.top(W)), SS.top(W), base) == True{} : Bool}, +gx: {CO.ac.good(CR.ac.ksum(W, SS.top(W)), SS.top(W), best) == True{} : Bool}, +gs: {CO.ac.allgood(CR.ac.ksum(W, SS.top(W)), SS.top(W), W) == True{} : Bool}, +hn: {Nat.is_lt(0n, SS.len(W)) == True{} : Bool}) -> {ArT.conf.go(W, SS.len(W), base, best) == SS.confidence.of(W, base, best) : Maybe<&2, Nat>}:
   +L = SS.len(W)
   +sc = SS.top(W)

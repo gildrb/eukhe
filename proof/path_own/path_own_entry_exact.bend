@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW path_own_entry_exact
-#
-# PROOF: each decoder stage answers Got only for the spelling of what it
-# read so far, every number within the wire (wire_list_exact,
-# wire_nat_exact, wire_bool_exact with their fits); a flat list that reads
-# as rules is the rules' spelling (pe.unflat, pox.rules_exact); a class
-# code is the code of the class it reads (pox.cls_exact); a value is
-# answered only for a request read whole, nothing left (pox.top).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/path_own.bend as Po
@@ -25,17 +16,12 @@ import ../wire/wire_list_exact.bend as PWireListExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./base.bend as LA
 
-# what a request decoder answers is the spelling of a request that fits,
-# then its rest
 def pox.Q(s: String, d: Wr.Dec<FPo.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
       {s == PathOwn.sp_po_req(q, r) : String} & {PathOwn.po_req_fits(q) == True{} : Bool}
     case Wr.Bad{}:
       Unit
-
-# The rules
-# ---------
 
 def pox.RuleX(xs: List<&2, Nat>, m: Maybe<&2, Po.Rule>) -> Type:
   match m:
@@ -51,7 +37,6 @@ def pox.RulesX(xss: List<&2, List<&2, Nat>>, m: Maybe<&2, List<&2, Po.Rule>>) ->
     case Some{rs}:
       {xss == PathOwn.sp_po_rules(rs) : List<&2, List<&2, Nat>>}
 
-# a path that reads as a rule is the rule's spelling
 def pox.rule_exact(xs: List<&2, Nat>) -> pox.RuleX(xs, FPo.rule.of(xs)):
   match xs:
     case Nil{}:
@@ -78,7 +63,6 @@ def pox.rules_cons(m1: Maybe<&2, Po.Rule>, +xs: List<&2, Nat>, h1: pox.RuleX(xs,
     case None{} None{}:
       Unit{}
 
-# paths that read as rules are the rules' spelling
 def pox.rules_exact(xss: List<&2, List<&2, Nat>>) -> pox.RulesX(xss, FPo.rules.of(xss)):
   match xss:
     case Nil{}:
@@ -108,14 +92,9 @@ def pox.rules_ok.of(+ns: List<&2, Nat>, mx: Maybe<&2, List<&2, List<&2, Nat>>>, 
     case Some{+xss}:
       pox.rules_ok.xss(ns, xss, LPpEntry.pe.unflat(ns, xss, emx), FPo.rules.of(xss), pox.rules_exact(xss))
 
-# a flat list that reads as rules is the rules' spelling
 def pox.rules_ok(+ns: List<&2, Nat>) -> pox.RulesOk(ns, FPo.rules.flat(Fl.unflat(ns))):
   pox.rules_ok.of(ns, Fl.unflat(ns), {==})
 
-# A class code
-# ------------
-
-# a code that reads as a class is the class's code
 def pox.cls_exact(k: Nat, +c: Pp.Cls, em: {FPo.cls.of(k) == Some{c} : Maybe<&2, Pp.Cls>}) -> {k == PathOwn.sp_po_code(c) : Nat}:
   match k:
     case 0n:
@@ -129,10 +108,6 @@ def pox.cls_exact(k: Nat, +c: Pp.Cls, em: {FPo.cls.of(k) == Some{c} : Maybe<&2, 
     case 4n+u:
       LPpEntry.pe.none_some(Pp.Cls, {4n+u == PathOwn.sp_po_code(c) : Nat}, c, em)
 
-# The stages, last first
-# ----------------------
-
-# the spelling of the rules rs, the path at, then s3
 def pox.S(rs: List<&2, Po.Rule>, at: List<&2, Nat>, s3: String) -> String:
   PathOwn.sp_po_ns(LA.po.F(rs), PathOwn.sp_po_ns(at, s3))
 
@@ -200,7 +175,6 @@ def pox.rules(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {Wr.get_list(~Nat, ~Wr.g
 def pox.T(s: String) -> Type:
   Sigma<&1, &1, FPo.Req, q => {s == PathOwn.sp_po_req(q, "") : String} & {PathOwn.po_req_fits(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def pox.top(-s: String, d: Wr.Dec<FPo.Req>, hq: pox.Q(s, d), ok: {LawsBase.wire_opens_err(FPo.run(d)) == False{} : Bool}) -> pox.T(s):
   match d:
     case Wr.Got{+q, rest}:

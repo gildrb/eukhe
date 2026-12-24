@@ -264,7 +264,6 @@ fn ctrl_o() -> HeadlessStep {
 fn turn_steps() -> Vec<HeadlessStep> {
   vec![
     HeadlessStep::WaitMs(200),
-    // The slash menu's popup draws its own chrome.
     HeadlessStep::Type("/".to_string()),
     HeadlessStep::SettleIdle,
     HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
@@ -274,8 +273,6 @@ fn turn_steps() -> Vec<HeadlessStep> {
       needle: "See the docs".to_string(),
       timeout_ms: 10_000,
     },
-    // Walk every detail level: the expanded cards draw the tool
-    // output and the thinking block.
     ctrl_o(),
     HeadlessStep::WaitMs(100),
     ctrl_o(),
@@ -286,8 +283,6 @@ fn turn_steps() -> Vec<HeadlessStep> {
 }
 
 fn run_turn(screen_mode: ScreenMode, steps: Vec<HeadlessStep>, height: u16) -> Vec<String> {
-  // The ambient TMUX variable adds a startup notice to the
-  // transcript; scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -347,8 +342,6 @@ fn a_tool_turn_renders_only_ascii_frames() {
 
 #[test]
 fn a_fullscreen_tool_turn_fills_the_screen_and_scrolls() {
-  // The dense transcript (one-row tool cards, no block spacers) must
-  // still overflow the screen for the scroll checks.
   const HEIGHT: u16 = 18;
   const MORE_BELOW: &str = "more below - Ctrl+End to follow";
   let key = |code, modifiers| HeadlessStep::Key(KeyEvent::new(code, modifiers));
@@ -362,7 +355,6 @@ fn a_fullscreen_tool_turn_fills_the_screen_and_scrolls() {
     key(KeyCode::Home, KeyModifiers::CONTROL),
     HeadlessStep::WaitMs(100),
   ]);
-  // Page through the whole transcript: every row passes the window.
   for _ in 0..8 {
     steps.push(key(KeyCode::PageDown, KeyModifiers::NONE));
     steps.push(HeadlessStep::WaitMs(50));

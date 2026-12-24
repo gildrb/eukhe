@@ -11,18 +11,13 @@ use super::store::{
 
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 
-/// A claimed dispatch paired with its optional settle callback.
 type PendingDispatch = (RunningDispatch, Option<Box<dyn FnOnce() + Send>>);
 
-/// Scheduler hooks: how claimed jobs actually run.
 pub trait AgentCronSchedulerHooks: Send + Sync {
-  /// Run one claimed job; return `Some("skipped")` to record a skip.
   fn run_job(
     &self,
     job: &super::AgentCronJob,
   ) -> impl Future<Output = anyhow::Result<Option<&'static str>>> + Send;
-  /// Observe a dispatch being handed to a lane; the returned closure is
-  /// invoked when the lane's work settles (even on errors).
   fn begin_dispatch(&self, _dispatch: &AgentCronDispatch) -> Option<Box<dyn FnOnce() + Send>> {
     None
   }
@@ -37,7 +32,6 @@ pub struct AgentCronScheduler<H: AgentCronSchedulerHooks> {
   timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-/// State shared with the timer task.
 pub struct SchedulerCore<H: AgentCronSchedulerHooks> {
   store: Arc<AgentCronJobStore>,
   hooks: Arc<H>,
@@ -64,7 +58,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     }
   }
 
-  /// Start the scheduler; recovers interrupted dispatches on first start.
   pub async fn start(&self) {
     self.core.stopped.store(false, Ordering::SeqCst);
     if !self.core.has_started.swap(true, Ordering::SeqCst) {
@@ -76,7 +69,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     self.schedule_next().await;
   }
 
-  /// Stop the timer loop.
   pub async fn stop(&self) {
     self.core.stopped.store(true, Ordering::SeqCst);
     if let Some(handle) = self.timer.lock().await.take() {
@@ -84,7 +76,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     }
   }
 
-  /// Re-evaluate the next wake time immediately.
   pub async fn wake(&self) {
     if self.core.stopped.load(Ordering::SeqCst) {
       return;
@@ -93,18 +84,12 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     self.schedule_next().await;
   }
 
-  /// Claim all due jobs and dispatch them. Returns how many ran.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a cron state lock or write fails.
   pub async fn run_due(&self) -> anyhow::Result<usize> {
     self.core.run_due_at(self.core.hooks.now()).await
   }
 }
 
-/// Panic-safe reset for the scheduler's run-pass flag: cleared on drop
-/// however the pass unwinds.
 struct RunningGuard<'a>(&'a AtomicBool);
 
 impl Drop for RunningGuard<'_> {
@@ -114,13 +99,7 @@ impl Drop for RunningGuard<'_> {
 }
 
 impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
-  /// Run one dispatch pass for jobs due at or before `now`, returning how
-  /// many dispatches ran. Returns `Ok(0)` without dispatching when the
-  /// scheduler is stopped or another pass is already running.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a cron state lock or write fails.
   pub async fn run_due_at(&self, now: u64) -> anyhow::Result<usize> {
     if (self.stopped.load(Ordering::SeqCst) && self.has_started.load(Ordering::SeqCst))
       || self
@@ -168,8 +147,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
     };
-    // Serialize per-session dispatches: the lane lock queues this run
-    // behind any in-flight work for the same session.
     let _guard = lane.lock().await;
     let result = self.run_dispatch(running, end_dispatch).await;
     let mut lanes = self.dispatch_lanes.lock().await;
@@ -177,8 +154,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
     result
   }
 
-  /// Run one claimed dispatch and record its result. The running dispatch
-  /// drops at the end, after the result is on record.
   async fn run_dispatch(
     &self,
     running: RunningDispatch,
@@ -217,13 +192,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
 }
 
 impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
-  /// (Re)start the wake timer to the next active run.
-  ///
-  /// The timer task parks on the wake notify while the store has no
-  /// active runs instead of exiting, so a catalog mutation's wake can
-  /// always re-arm it (the TS `recomputeScheduledSessionWake` shape:
-  /// every recompute arms a fresh timer). An exited task would leave
-  /// the notify with no waiter, and later wakes would reach nobody.
   async fn schedule_next(&self) {
     let mut timer = self.timer.lock().await;
     if timer.as_ref().is_some_and(|task| !task.is_finished()) {
@@ -238,8 +206,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
         tokio::pin!(notified);
         notified.as_mut().enable();
         let Some(next) = core.store.next_active_run_at() else {
-          // Nothing to fire: park until a mutation re-arms
-          // (an explicit stop is the only exit).
           if core.stopped.load(Ordering::SeqCst) {
             return;
           }
@@ -256,7 +222,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
         if core.stopped.load(Ordering::SeqCst) {
           return;
         }
-        // Fire the due batch and reschedule for the following run.
         core.run_due_at(core.hooks.now()).await.ok();
       }
     });
@@ -300,11 +265,6 @@ mod tests {
     }
   }
 
-  /// The re-arm regression behind the dogfood P0 (a heartbeat created
-  /// after the bind-time arm never fires): starting on an empty store
-  /// arms no timer (`schedule_next` returns without one), so the
-  /// mutation's wake — TS `cronScheduler.wake()` — must re-arm and fire
-  /// the job created afterwards.
   #[tokio::test]
   async fn wake_rearms_a_timer_for_a_job_created_after_start() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -316,12 +276,10 @@ mod tests {
       outcomes: Mutex::new(vec!["ran"]),
     });
     let scheduler = AgentCronScheduler::new(store.clone(), hooks);
-    // Empty store: the bind-time arm leaves no timer running.
     scheduler.start().await;
     store
       .create(&input("tick", "in 1m", now - 61_000))
       .expect("create job");
-    // The mutation's wake re-arms; the timer fires within milliseconds.
     scheduler.wake().await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while runs.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
@@ -334,12 +292,6 @@ mod tests {
     scheduler.stop().await;
   }
 
-  /// The frozen-heartbeat re-adoption incident's structural guard: a
-  /// dispatch that panics must not wedge the run-pass re-entrancy flag
-  /// at `true` — that silently no-ops every later pass while the timer
-  /// keeps firing (a job rows as active with a stale `nextRunAt` and
-  /// `runCount` 0 forever, exactly the governance session's frozen
-  /// `*/2` heartbeat after its supervisor restart re-adoption).
   #[tokio::test]
   async fn a_panicking_dispatch_does_not_wedge_the_run_pass() {
     struct PanickingHooks {
@@ -365,8 +317,6 @@ mod tests {
     let dir = tempfile::TempDir::new().unwrap();
     let store = Arc::new(AgentCronJobStore::new(dir.path().join("jobs.json")));
     let now = 1_700_000_000_000;
-    // Created 10m ago on the fixed test clock: due immediately (a
-    // job created at `now` would sit 10m out and never dispatch).
     store
       .create(&input("tick", "every 10m", now - 600_000))
       .unwrap();
@@ -375,8 +325,6 @@ mod tests {
       panic_first: AtomicBool::new(true),
     });
     let scheduler = Arc::new(AgentCronScheduler::new(Arc::clone(&store), hooks));
-    // The first pass panics inside its spawned task (the flag must
-    // not stay wedged).
     let first = tokio::time::timeout(
       std::time::Duration::from_secs(5),
       tokio::spawn({
@@ -385,12 +333,8 @@ mod tests {
       }),
     )
     .await
-    // The timeout layer unwraps; the panic surfaces as the join
-    // error underneath it.
     .expect("first pass settles");
     assert!(first.is_err(), "the panicking pass surfaced: {first:?}");
-    // A second job becomes due; the pass must still claim and run it
-    // (a wedged flag would silently skip forever).
     store
       .create(&input("tock", "every 10m", now - 600_000))
       .expect("second job");
@@ -409,15 +353,6 @@ mod tests {
     scheduler.stop().await;
   }
 
-  /// THE LIVE INCIDENT'S EXACT SHAPE: a catalog mutation whose wake
-  /// lands while a fire pass is in-flight must not strand or wedge
-  /// the schedule. The pre-fix abort canceled the future at its await
-  /// without running the pass's tail, so the claimed dispatch stayed
-  /// interrupted and every later pass marked the job skipped instead
-  /// of retrying (the governance session's beats froze exactly here:
-  /// the job was re-created from inside a running beat). The live
-  /// task now consumes the wake at its loop head, and a pass-head
-  /// recovery un-sticks any interrupted claim.
   #[tokio::test]
   async fn a_mutation_wake_during_an_in_flight_pass_does_not_wedge_the_flag() {
     struct BlockingHooks {
@@ -444,8 +379,6 @@ mod tests {
       block_first: AtomicBool::new(true),
     });
     let scheduler = AgentCronScheduler::new(Arc::clone(&store), Arc::clone(&hooks));
-    // The job is created already-due: the timer fires immediately on
-    // start. The pass parks inside its first delivery.
     store
       .create(&input("tick", "in 1m", now - 61_000))
       .expect("first job");
@@ -459,14 +392,10 @@ mod tests {
       1,
       "the first fire started"
     );
-    // A catalog mutation from inside the running beat: its wake
-    // aborts the timer task MID-PASS.
     store
       .create(&input("tock", "in 1m", now - 61_000))
       .expect("second job");
     scheduler.wake().await;
-    // The aborted pass's flag must not wedge: a fresh wake re-arms
-    // the timer and the second job's due pass must claim and run.
     scheduler.wake().await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while hooks.runs.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
@@ -480,11 +409,6 @@ mod tests {
     scheduler.stop().await;
   }
 
-  /// The timer task parks on an empty store instead of dying: the store
-  /// emptying mid-life (every job cancelled or completed) must leave a
-  /// parked timer a later mutation wake re-arms — the mid-life death
-  /// behind a re-adopted worker whose session never receives a due
-  /// fire again.
   #[tokio::test]
   async fn the_timer_parks_on_an_empty_store_and_re_arms_on_wake() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -497,7 +421,6 @@ mod tests {
     });
     let scheduler = AgentCronScheduler::new(store.clone(), hooks);
     scheduler.start().await;
-    // The store empties mid-life: the only job is cancelled.
     let job = store
       .create(&input("tick", "every 10m", now))
       .expect("first job");
@@ -505,8 +428,6 @@ mod tests {
       .cancel(&job.id, now)
       .unwrap()
       .expect("cancel the only job");
-    // The parked timer survives the empty era; a later mutation's
-    // job + wake must fire.
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
     while std::time::Instant::now() < deadline {
       tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -539,11 +460,9 @@ mod tests {
     });
     let scheduler = AgentCronScheduler::new(store.clone(), hooks);
     scheduler.start().await;
-    // Not due yet: nothing runs.
     let ran = scheduler.run_due().await.unwrap();
     assert_eq!(ran, 0);
     assert_eq!(runs.load(Ordering::SeqCst), 0);
-    // Due later (hooks.now() is fixed; the job fires every 10m).
     store
       .create(&input("tick2", "in 1m", now - 61_000))
       .unwrap();
@@ -567,7 +486,6 @@ mod tests {
     let scheduler = AgentCronScheduler::new(store.clone(), hooks);
     scheduler.start().await;
     let ran = scheduler.run_due().await.unwrap();
-    // The skip still claimed the job, so zero runs are counted.
     assert_eq!(ran, 0);
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     let jobs = store.list();
@@ -605,11 +523,6 @@ mod tests {
     assert_eq!(job.schedule.kind, ScheduleKind::Interval);
   }
 
-  /// The failure backoff: consecutive failed fires stretch the job's
-  /// next run past its schedule (2m, 4m, ... capped at 1h) and record
-  /// the error; one good run resets the stretch. Without it, a dead
-  /// model route re-fires at the job's full cadence forever (the
-  /// dogfood incident: ~120 fires of a failing every-2m heartbeat).
   #[tokio::test]
   async fn consecutive_failures_back_off_the_next_run() {
     const FIRST_PAUSE: u64 = 120_000;
@@ -619,7 +532,6 @@ mod tests {
     let start = 1_700_000_000_000;
     let job = store.create(&input("tick", "every 1m", start)).unwrap();
     let job_id = job.id.clone();
-    // First due moment: 60s after creation.
     let t1 = start + 61_000;
     let hooks = Arc::new(FailingHooks {
       runs: Arc::new(AtomicUsize::new(0)),
@@ -639,8 +551,6 @@ mod tests {
       crate::cron::parse_iso_millis(job.next_run_at.as_deref().unwrap()),
       Some(t1 + FIRST_PAUSE)
     );
-    // Failure 2 (clock advanced past the deferred run): the pause
-    // doubles.
     let t2 = t1 + FIRST_PAUSE + 1;
     *hooks.now.lock().unwrap() = t2;
     assert_eq!(scheduler.run_due().await.unwrap(), 1);
@@ -653,8 +563,6 @@ mod tests {
       crate::cron::parse_iso_millis(job.next_run_at.as_deref().unwrap()),
       Some(t2 + SECOND_PAUSE)
     );
-    // A good run clears the streak: the next run goes back to the
-    // bare schedule...
     let t3 = t2 + SECOND_PAUSE + 1;
     *hooks.now.lock().unwrap() = t3;
     *hooks.error.lock().unwrap() = None;
@@ -669,7 +577,6 @@ mod tests {
       crate::cron::parse_iso_millis(job.next_run_at.as_deref().unwrap()),
       Some(t3 + 60_000)
     );
-    // ...so the failure after it restarts at the base pause.
     let t4 = t3 + 60_000 + 1;
     *hooks.now.lock().unwrap() = t4;
     *hooks.error.lock().unwrap() = Some("model route gone".to_string());
@@ -685,7 +592,6 @@ mod tests {
     );
   }
 
-  /// Hooks whose runs can fail on demand, over a controllable clock.
   struct FailingHooks {
     runs: Arc<AtomicUsize>,
     error: std::sync::Mutex<Option<String>>,

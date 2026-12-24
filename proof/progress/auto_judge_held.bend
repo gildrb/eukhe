@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW auto_judge_held
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../laws/progress.bend as Progress

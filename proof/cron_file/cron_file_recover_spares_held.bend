@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cron_file_recover_spares_held
-# By induction on the jobs: a held job's recovery computes to Kept whether
-# or not a claim record of it was cleared (CS.recover keeps it uncleared,
-# and CS.recover.go keeps every status but Active); an active job's answer
-# is anything.
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

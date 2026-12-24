@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_any_entry_refuses
-#
-# PROOF: the entry answers either a decision, which opens with a Nat
-# (never 'E': wire_nat_not_err), or the one error form; so an answer
-# that opens with 'E' is that error form.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

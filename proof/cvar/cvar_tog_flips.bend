@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cvar_tog_flips
-# A declared cvar (an undeclared one has no value) the layer allows: the
-# verdict flips the value (LV.tg.allowed), the Bool b.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

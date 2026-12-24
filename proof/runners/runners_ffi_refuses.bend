@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW runners_ffi_refuses
-#
-# PROOF: the entry answers either the model's decision, which opens with a count (never 'E': the rosters compute), or the one error form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/ffi_runners.bend as FRu
 import ../../bend/wire.bend as Wr

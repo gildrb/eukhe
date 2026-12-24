@@ -8,7 +8,6 @@ pub(crate) struct Evaluated {
   pub(crate) keys: HashSet<String>,
 }
 
-/// `CheckContext`.
 pub(crate) struct CheckContext {
   root: Evaluated,
   nested: Vec<Evaluated>,
@@ -26,13 +25,10 @@ impl CheckContext {
     self.nested.push(Evaluated::default());
   }
 
-  /// While a traversal holds a depth, each pop has a matching push inside
-  /// that traversal. A failed child can leave a deeper top, never a shallower one.
   pub(crate) fn depth(&self) -> usize {
     self.nested.len()
   }
 
-  /// Read the captured frame live: nested evaluations can still mark it.
   pub(crate) fn evaluated_at(&self, depth: usize) -> &Evaluated {
     depth
       .checked_sub(1)
@@ -51,7 +47,6 @@ impl CheckContext {
     self.top().keys.insert(key.to_owned());
   }
 
-  /// `Merge(results)`: each context's top frame into this top frame.
   pub(crate) fn merge(&mut self, results: impl IntoIterator<Item = Self>) {
     let top = self.top();
     for mut context in results {
@@ -61,8 +56,6 @@ impl CheckContext {
     }
   }
 
-  /// Only a successful child pops and records its key or index. A failure
-  /// leaves the frame in place, including when a descendant leaked one.
   pub(crate) fn finish_child(
     &mut self,
     result: Result<bool, JsError>,
@@ -76,21 +69,16 @@ impl CheckContext {
   }
 }
 
-/// `TypeBox` `Settings.maxErrors`.
 const MAX_ERRORS: usize = 8;
 
-/// One `TypeBox` validation error, localized with the `en_US` messages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SchemaError {
   pub(crate) keyword: &'static str,
   pub(crate) instance_path: String,
-  /// `params.requiredProperties` of a `required` error.
   pub(crate) required_properties: Vec<String>,
   pub(crate) message: String,
 }
 
-/// `ErrorContext`: a [`CheckContext`] that also collects errors, up to
-/// `maxErrors` per context.
 pub(crate) struct ErrorContext {
   pub(crate) check: CheckContext,
   pub(super) reports: Reports,
@@ -109,7 +97,6 @@ impl ErrorContext {
   }
 }
 
-/// The ordered prefix that can be replayed into the enclosing context.
 #[derive(Default)]
 pub(super) struct Reports(Vec<SchemaError>);
 

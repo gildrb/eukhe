@@ -1,5 +1,3 @@
-# eukhe: proof of WA4, projecting only the old concurrency guarantee.
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Old

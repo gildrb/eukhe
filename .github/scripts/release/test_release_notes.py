@@ -76,7 +76,6 @@ def test_multi_area_subject_publishes() -> None:
 
 def test_areas_keep_log_order_and_member_order() -> None:
   got = groups(["tui: first", "shell: second", "tui: third"])
-  # tui is newest (first in the log), keeps its two members in log order.
   assert got == {"tui": ["first", "third"], "shell": ["second"]}
 
 

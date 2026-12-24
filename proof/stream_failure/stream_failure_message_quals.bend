@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_message_quals
-#
-# PROOF: the qualifiers are the parenthesized type, status, or both joined by ", " (LA.sfm.quals1-3: the message's trailing empty parts dropped, String.append re-associated, the cause's text is the table's).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

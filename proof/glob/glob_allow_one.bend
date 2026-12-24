@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW glob_allow_one
-#
-# PROOF: a list of one pattern decides as the pattern (GA.al.single); the
-# pattern is trimmed to p (GA.al.trim: White_Space dropped at the start,
-# then, reversed, at the end); then blank, wildcard and plain patterns
-# decide as sp_allow says (GA.al.e).
-
 import Base
 import ../../bend/glob/queries.bend as GQuery
 import ../../laws/glob.bend as Glob

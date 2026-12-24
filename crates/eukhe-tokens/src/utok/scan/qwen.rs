@@ -1,7 +1,6 @@
 use super::{cls, contraction_end, newline, punct_end, word_end, ws_end};
 use crate::utok::utf::Unit;
 
-/// End of the piece starting at `pos` (`pos < units.len()`).
 pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
   let e = contraction_end(units, pos);
   if e > pos {
@@ -12,7 +11,6 @@ pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
   }
   let (c, n) = U::decode(units, pos);
   if cls::is_number(c) {
-    // `\p{N}`: exactly one codepoint.
     return pos + n;
   }
   let punctuation = |c| cls::punctuation(c) && !cls::is_mark(c);
@@ -31,20 +29,18 @@ mod tests {
   use crate::utok::tests::support::random_strings;
   use crate::utok::{pretoken::Splitter, tables::QWEN3_PATTERN};
 
-  /// Qwen-torture: mark prefix/run overlap, single-codepoint numbers,
-  /// mark-free punctuation runs, contraction folds, whitespace trio.
   const TRICKY: &[&str] = &[
-    "\u{301}",            // lone mark: run via prefix backtrack
-    "\u{301}abc",         // mark prefix + letter run (one piece)
-    "a\u{301}\u{301}b",   // marks ride the run
-    "\u{301}\u{301}",     // mark prefix + mark run
-    "!\u{301}x .\u{301}", // prefix vs punct on mark boundary
-    " \u{301}x",          // space prefix + mark-led run
-    "१٣４56 ½Ⅻ①",         // \p{N} single: Devanagari/Arabic/fullwidth/vulgar/roman
-    "'ſ 'S it'\u{17f}",   // long-s contraction fold
-    "'Re'VE'lL'd 'r 'v",  // two-letter folds and near-misses
-    "。汉字，测试！",     // CJK punct prefix on letter runs
-    "x \r\n \n y",        // \s*[\r\n]+ through last newline
+    "\u{301}",
+    "\u{301}abc",
+    "a\u{301}\u{301}b",
+    "\u{301}\u{301}",
+    "!\u{301}x .\u{301}",
+    " \u{301}x",
+    "१٣４56 ½Ⅻ①",
+    "'ſ 'S it'\u{17f}",
+    "'Re'VE'lL'd 'r 'v",
+    "。汉字，测试！",
+    "x \r\n \n y",
     "a\r\nb\rc\nd",
     "  \n\t\n  end",
     "tail  ",

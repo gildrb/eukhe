@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW color_dist_symmetric: the distance of two channels
-# is the same either way round (cds.absd: the order one way is the flip of
-# the other, and two channels that compare equal are one value), so each
-# of the three terms is
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color
@@ -19,7 +14,6 @@ def cds.absd.at(p: Cmp, +a: U32, +b: U32, eq: {p == EQ{} : Cmp} -> {a == b : U32
     case GT{}:
       {==}
 
-# the distance of two channels, either way round
 def cds.absd(+a: U32, +b: U32) -> {Co.absdiff(a, b) == Co.absdiff(b, a) : U32}:
   %Equal.sym(Cmp, U32.cmp(b, a), LCw.cw.flip(U32.cmp(a, b)), LCw.cw.anti(b, a)) : {Co.absdiff(a, b) == Co.sel(Cmp.is_ge(_), (b - a : U32), (a - b : U32)) : U32}
   cds.absd.at(U32.cmp(a, b), a, b, PWireBoolExact.wr_cmp_eq(a, b))

@@ -138,7 +138,6 @@ fn session_model_reads_every_wire_shape() {
       "thinkingLevel": "high",
   });
   assert_eq!(session_model(&seeded), "glm-5.3-fast:high");
-  // "off" reads as noise: the bare model id, no suffix.
   let off = json!({
       "model": {"id": "internal/glm-5.3-fast"},
       "thinkingLevel": "off",
@@ -158,7 +157,6 @@ fn parent_with_child_renders_the_summary_row_and_nested_child() {
     roster_entry("p", "idle", &parent_summary("p")),
     roster_entry("c", "idle", &child_summary("c", "p", "worker one")),
   ];
-  // Collapsed: the parent, its ONE summary row, nothing else.
   let rows = rows_for(&roster, None, &[]);
   assert_eq!(rows.len(), 2);
   assert_eq!(rows[0].kind, RowKind::Agent);
@@ -169,7 +167,6 @@ fn parent_with_child_renders_the_summary_row_and_nested_child() {
   assert!(!rows[1].expanded);
   assert_eq!(rows[0].descendant_count, 1);
   assert_eq!(rows[0].running_subagent_count, 0);
-  // Expanded: the child nests under the ONE line at depth 1.
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   assert_eq!(rows.len(), 3);
   assert_eq!(rows[1].title, "1 subagents (0 running)");
@@ -189,8 +186,6 @@ fn deeper_descendants_roll_up_and_nest_recursively() {
     roster_entry("c", "idle", &child_summary("c", "p", "worker one")),
     roster_entry("gc", "idle", &grandchild),
   ];
-  // Collapsed: the parent's ONE line carries the whole subtree --
-  // total 2 (the child and the grandchild).
   let rows = rows_for(&roster, None, &[]);
   assert_eq!(rows[0].descendant_count, 2);
   assert_eq!(rows[0].running_subagent_count, 0);
@@ -219,8 +214,6 @@ fn deeper_descendants_roll_up_and_nest_recursively() {
     .identity
     .clone();
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl", child_identity.as_str()]);
-  // The parent, its line, the child, the child's line, the
-  // grandchild.
   assert_eq!(rows.len(), 5);
   assert_eq!(rows[4].kind, RowKind::Subagent);
   assert_eq!(rows[4].depth, 2);
@@ -250,15 +243,12 @@ fn summary_rows_stay_count_only() {
     .expect("summary row");
   assert_eq!(summary.title, "4 subagents (0 running)");
   assert!(summary.model.is_empty(), "no model rides the summary row");
-  // The child rows keep their own Model column entry (the expanded
-  // list renders them).
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   let child = rows
     .iter()
     .find(|row| row.title == "worker one")
     .expect("child row");
   assert_eq!(child.model, "glm-5.3-fast");
-  // The child's own line counts only its subtree, also count-only.
   let nested = rows
     .iter()
     .find(|row| row.kind == RowKind::SubagentSummary && row.depth == 2)
@@ -296,7 +286,6 @@ fn idle_descendants_aggregate_into_the_summary_row() {
   ];
   let rows = rows_for(&roster, None, &[]);
   assert_eq!(rows[1].title, "2 subagents (0 running)");
-  // The child's own line keeps the same walk: one grandchild.
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   let child_summary_row = rows
     .iter()
@@ -322,7 +311,6 @@ fn a_live_tree_folds_the_historical_fleet_behind_the_runners() {
       &child_summary(&format!("i{n}"), "p", &format!("old worker {n}")),
     ));
   }
-  // Collapsed: the parent, the six runners, the fold.
   let rows = rows_for(&roster, None, &[]);
   assert_eq!(rows.len(), 8);
   assert!(
@@ -334,7 +322,6 @@ fn a_live_tree_folds_the_historical_fleet_behind_the_runners() {
   assert_eq!(rows[7].kind, RowKind::SubagentSummary);
   assert_eq!(rows[7].title, "40 not running");
   assert!(!rows[7].expanded);
-  // Open: all forty render under the fold.
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   assert_eq!(rows.len(), 48);
   assert!(rows[7].expanded);
@@ -373,8 +360,6 @@ fn the_expanded_group_renders_each_agent_once() {
       "the row {row:?} renders more than once"
     );
   }
-  // The running grandchild renders through its own parent's line
-  // (every descendant reachable through the nesting alone).
   assert!(
     rows.iter().any(|row| row.title == "grandkid"),
     "the running grandchild renders in place: {rows:?}"
@@ -396,8 +381,6 @@ fn selection_pins_the_one_summary_line_identity() {
   let index = resolve_selection(&collapsed, 0, Some("subagents:file:/x/p.jsonl"), Some(&key));
   assert_eq!(collapsed[index].kind, RowKind::SubagentSummary);
   assert_eq!(collapsed[index].title, "1 not running");
-  // The legacy inactive-line identity no longer names a row: the
-  // fallback pins the selection onto the parent's own row.
   let index = resolve_selection(
     &collapsed,
     0,
@@ -414,7 +397,6 @@ fn the_selection_restores_onto_the_merged_group() {
     roster_entry("c", "running", &child_summary("c", "p", "worker one")),
     roster_entry("i", "idle", &child_summary("i", "p", "old worker")),
   ];
-  // The user selects the ONE line while it is collapsed.
   let collapsed = rows_for(&roster, None, &[]);
   let carried = "subagents:file:/x/p.jsonl";
   let index = resolve_selection(
@@ -440,8 +422,6 @@ fn the_selection_restores_onto_the_merged_group() {
   assert_eq!(expanded[index].kind, RowKind::SubagentSummary);
   assert_eq!(expanded[index].identity, carried);
   assert!(expanded[index].expanded);
-  // A carried child session key re-finds the child row inside the
-  // merged group.
   let index = resolve_selection(
     &expanded,
     0,
@@ -467,16 +447,12 @@ fn scoped_rows_lift_direct_children_and_exclude_the_root() {
     session_name: None,
   };
   let records = reconcile_unified_sessions(&roster, &[]);
-  // The subtree keeps the root; the rows exclude it.
   let subtree = scope_to_subtree(&records, &scope).expect("subtree");
   assert_eq!(subtree.len(), 2);
   let rows = rows_for(&roster, Some(&scope), &[]);
   assert_eq!(rows.len(), 1);
-  // A direct scope child lists as a top-level agent row.
   assert_eq!(rows[0].kind, RowKind::Agent);
   assert_eq!(rows[0].title, "worker one");
-  // The scope's ancestors: the root has none; its depth label is
-  // rlmDepth + 1.
   assert_eq!(scope_ancestors(&records, &scope).len(), 0);
   assert_eq!(
     resolve_scope(&records, &scope).map(|(root, _)| root),
@@ -574,8 +550,6 @@ fn forked_sessions_stay_top_level() {
     roster_entry("f", "idle", &fork),
   ];
   let rows = rows_for(&roster, None, &[]);
-  // The fork links to its source but never nests nor counts in the
-  // expander (TS `isSubagentDescendantRecord`).
   assert_eq!(rows[0].descendant_count, 0);
   assert_eq!(rows.len(), 2);
   assert!(rows.iter().all(|row| row.kind == RowKind::Agent));
@@ -592,7 +566,6 @@ fn ancestor_ids_walk_the_row_chain_root_most_first() {
     ancestor_session_ids(&rows, rows[2].parent_identity.as_deref()),
     vec!["p".to_string()]
   );
-  // A top-level row has no ancestors.
   assert_eq!(ancestor_session_ids(&rows, None).len(), 0);
 }
 
@@ -602,7 +575,6 @@ fn selection_resolves_identity_then_keys_and_pins_summary_rows() {
     roster_entry("p", "idle", &parent_summary("p")),
     roster_entry("c", "idle", &child_summary("c", "p", "worker one")),
   ];
-  // Identity wins (the parent's identity is its file alias).
   let collapsed = rows_for(&roster, None, &[]);
   let index = resolve_selection(&collapsed, 0, Some("file:/x/p.jsonl"), None);
   assert_eq!(index, 0);
@@ -616,8 +588,6 @@ fn selection_resolves_identity_then_keys_and_pins_summary_rows() {
     }),
   );
   assert_eq!(collapsed[index].kind, RowKind::SubagentSummary);
-  // Active-id fallback re-finds a re-attached session once its row
-  // renders (expand the parent to show the child).
   let expanded = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   let index = resolve_selection(
     &expanded,
@@ -629,7 +599,6 @@ fn selection_resolves_identity_then_keys_and_pins_summary_rows() {
     }),
   );
   assert_eq!(expanded[index].title, "worker one");
-  // Nothing resolves: the bounded current index survives.
   assert_eq!(resolve_selection(&collapsed, 1, None, None), 1);
 }
 
@@ -718,7 +687,6 @@ fn rollups_sum_costs_over_descendants_only() {
     "own 0 + deleted bucket 0.50 + live child subtree 0.50 = 1.00, got {}",
     parent.cost
   );
-  // Without the bucket the deleted spend vanishes (the pre-fix bug).
   let bare = json!({
       "path": "/x/p.jsonl", "id": "p",
       "usage": { "inputTokens": 0, "outputTokens": 0, "cost": 0.0 },
@@ -732,8 +700,6 @@ fn rollups_sum_costs_over_descendants_only() {
     bare_parent.cost
   );
   let rows = rows_for(&roster, None, &[]);
-  // The parent's Cost column shows the recursive total (TS
-  // `recursiveCost`), and the details layout carries it.
   assert!((rows[0].cost - 0.75).abs() < f64::EPSILON);
   let empty: HashMap<String, Rollup> = HashMap::new();
   let rows = build_rows(
@@ -744,7 +710,6 @@ fn rollups_sum_costs_over_descendants_only() {
     &empty,
     None,
   );
-  // Without rollups the per-pass walk fills the same totals.
   assert!((rows[0].cost - 0.75).abs() < f64::EPSILON);
   assert_eq!(rows[0].descendant_count, 1);
 }
@@ -786,8 +751,6 @@ fn an_active_query_ranks_hits_globally_ancestors_sink_last() {
     &records,
     &crate::agents_view_state::parse_search_query("sweep"),
   );
-  // The child hit and the top-level hits carry scores; the
-  // retained parent stays unscored.
   let by_name = |name: &str| {
     filtered
       .iter()
@@ -799,7 +762,6 @@ fn an_active_query_ranks_hits_globally_ancestors_sink_last() {
   assert!(by_name("siberian weeping pine").search_score.is_some());
   assert_eq!(by_name("zebra worker").search_score, None);
   let rollups: HashMap<String, Rollup> = HashMap::new();
-  // Expansion state must not reintroduce nesting under a query.
   let mut expanded = HashSet::new();
   expanded.insert("file:/x/orch.jsonl".to_string());
   let rows = build_rows(
@@ -843,8 +805,6 @@ fn an_active_query_ranks_hits_globally_ancestors_sink_last() {
 
 #[test]
 fn equal_scores_break_ties_by_recency_not_section() {
-  // Two scored hits with equal tier scores: the more recent one
-  // renders first even though it sits in a later section.
   let roster = vec![
     roster_entry(
       "old",
@@ -992,8 +952,6 @@ fn the_summary_line_cost_is_zero_when_nothing_bills() {
     .expect("the ONE line");
   assert_eq!(summary.title, "2 subagents (0 running)");
   assert!((summary.cost - 0.0).abs() < f64::EPSILON);
-  // No subagents: no summary row renders -- there is no collapsed
-  // row to bill.
   let lone = rows_for(
     &[roster_entry("p", "idle", &parent_summary("p"))],
     None,
@@ -1065,7 +1023,6 @@ fn a_live_tree_folds_a_fleet_scale_roster() {
       &child_summary(&format!("i{n}"), "p", &format!("old worker {n}")),
     ));
   }
-  // Collapsed: the parent, the two runners, the ONE fold line.
   let rows = rows_for(&roster, None, &[]);
   assert_eq!(rows.len(), 4);
   assert!(
@@ -1078,7 +1035,6 @@ fn a_live_tree_folds_a_fleet_scale_roster() {
   assert_eq!(rows[3].title, "331 not running");
   assert_eq!(rows[3].identity, "subagents:file:/x/p.jsonl");
   assert!(!rows[3].expanded);
-  // Open: all 331 render under the fold.
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   assert_eq!(
     rows.len(),
@@ -1091,7 +1047,6 @@ fn a_live_tree_folds_a_fleet_scale_roster() {
     rows[4..].iter().all(|row| row.section != Section::Running),
     "the 331 historical workers sit under the fold"
   );
-  // Every descendant renders exactly once.
   let mut seen: HashSet<String> = HashSet::new();
   for row in children {
     assert!(

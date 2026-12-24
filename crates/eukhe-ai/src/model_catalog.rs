@@ -7,9 +7,6 @@ use serde_json::value::RawValue;
 
 use eukhe_types::pi_ai::{ClassifierModel, ImageModel, Model, ModelType};
 
-/// Defines a provider's three catalog statics over its embedded data file
-/// (`data/<provider>.json`), the shared implementation of the `*_models`
-/// modules. Each catalog parses the data file's groups on first use.
 macro_rules! provider_model_catalogs {
   ($chat:ident, $image:ident, $classifier:ident, $provider:literal) => {
     static MODEL_GROUPS: std::sync::LazyLock<$crate::model_catalog::ModelGroups> =
@@ -41,36 +38,20 @@ macro_rules! provider_model_catalogs {
 
 pub(crate) use provider_model_catalogs;
 
-/// Models grouped by API, then keyed `"<type>:<id>"`: TS `ModelGroups`.
-/// Each model stays its JSON text in the embedded data file: a catalog
-/// parses only the models of its type, and no parsed tree of the whole
-/// file outlives the parse.
 pub type ModelGroups = IndexMap<String, IndexMap<String, &'static RawValue>>;
 
-/// Chat models of one provider keyed by id: TS `ChatModelCatalog`.
 pub type ChatModelCatalog = IndexMap<String, Model>;
 
-/// Image models of one provider keyed by id: TS `ImageModelCatalog`.
 pub type ImageModelCatalog = IndexMap<String, ImageModel>;
 
-/// Classifier models of one provider keyed by id: TS
-/// `ClassifierModelCatalog`.
 pub type ClassifierModelCatalog = IndexMap<String, ClassifierModel>;
 
-/// Parses a generated provider data file.
-///
 /// # Panics
-///
-/// Panics when the embedded data is not a JSON object of model objects; the
-/// build embeds the generated files verbatim, and the catalog tests parse
-/// every one.
 #[must_use]
 pub fn parse_model_groups(json: &'static str) -> ModelGroups {
   serde_json::from_str(json).expect("generated provider data is a JSON object of model groups")
 }
 
-/// The fields a catalog selects a model by. A model whose head does not
-/// parse (no type, an unknown type, no string id) is in no catalog.
 #[derive(Deserialize)]
 struct ModelHead<'a> {
   #[serde(rename = "type")]
@@ -98,32 +79,19 @@ fn flatten_model_catalog<T: DeserializeOwned>(
     .collect()
 }
 
-/// Chat models of `groups` keyed by id.
-///
 /// # Panics
-///
-/// Panics when a generated chat entry does not match the chat model shape.
 #[must_use]
 pub fn flatten_chat_model_catalog(_provider: &str, groups: &ModelGroups) -> ChatModelCatalog {
   flatten_model_catalog(groups, ModelType::Chat)
 }
 
-/// Image models of `groups` keyed by id.
-///
 /// # Panics
-///
-/// Panics when a generated image entry does not match the image model shape.
 #[must_use]
 pub fn flatten_image_model_catalog(_provider: &str, groups: &ModelGroups) -> ImageModelCatalog {
   flatten_model_catalog(groups, ModelType::Image)
 }
 
-/// Classifier models of `groups` keyed by id.
-///
 /// # Panics
-///
-/// Panics when a generated classifier entry does not match the classifier
-/// model shape.
 #[must_use]
 pub fn flatten_classifier_model_catalog(
   _provider: &str,

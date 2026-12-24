@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW deferred_bounded_in_time
-# With no ms left (0 as the job's left, or as a new job's budget) the
-# deadline test of a deferred reply cancels, and the repoll test of a
-# failed poll fails (its time-left conjunct is false): by cases on the job
-# and the reply.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# a failed poll whose repoll test fails is no poll
 def pb.failed(again: Bool, +failed: Nat, +left: Nat, +gap: Nat, e: {again == False{} : Bool}) -> {RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.failed(again, failed, left, gap))) == False{} : Bool}:
   match again:
     case True{}:

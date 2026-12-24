@@ -1,13 +1,7 @@
 use super::*;
 
-/// The lane's blocking budget: the script outlives it and detaches.
 const BUDGET_MS: u64 = 300;
 
-/// A daemon-attached child whose turn starts a script that detaches, ends
-/// with a status reply, and whose wake turn (the script's settle notice)
-/// answers `woken`. The script runs until the test writes a line to the
-/// returned FIFO: it outlives the budget and the turn however loaded the
-/// box, and ends only when the test lets it.
 fn spawn_job_lane() -> (AcpChild, std::path::PathBuf) {
   let home = tempfile::TempDir::new().unwrap();
   let socket = home.path().join("daemon.sock");
@@ -29,8 +23,6 @@ fn spawn_job_lane() -> (AcpChild, std::path::PathBuf) {
       ],
   });
   std::fs::write(home.path().join("worker-script.json"), script.to_string()).unwrap();
-  // The cwd is the home, so its `.eukhe` is both the agent dir and the
-  // project config dir: the short budget applies either way.
   let config_dir = home.path().join(".eukhe");
   std::fs::create_dir_all(&config_dir).unwrap();
   std::fs::write(
@@ -47,9 +39,6 @@ fn spawn_job_lane() -> (AcpChild, std::path::PathBuf) {
   (AcpChild::wrap(child, Some(home), socket), release)
 }
 
-/// Regression (the drill's "`end_turn` at 31 s while a 45 s job ran"): the
-/// completion reports the running job, the job's wake turn drains inside
-/// the hold, and the terminal frame and `end_turn` come after it.
 #[test]
 fn acp_prompt_holds_until_a_running_job_wakes_the_session() {
   let (mut client, release) = spawn_job_lane();
@@ -58,8 +47,6 @@ fn acp_prompt_holds_until_a_running_job_wakes_the_session() {
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "run the build" }] }),
   );
-  // Readiness is the completion update itself: the turn ended, the
-  // detached script still runs (it waits on the release FIFO).
   let completion = client.wait_frame(TIMEOUT, |frame| {
     let meta = update_meta(frame);
     meta["phase"] == "event" && !meta["quiescence"].is_null()
@@ -73,15 +60,11 @@ fn acp_prompt_holds_until_a_running_job_wakes_the_session() {
     (1, Some(0)),
     "one running job, no subagent: {completion}"
   );
-  // Let the script finish: its open of the FIFO is waiting for this
-  // writer, and the line ends its `read`.
   std::fs::OpenOptions::new()
     .write(true)
     .open(&release)
     .and_then(|mut fifo| std::io::Write::write_all(&mut fifo, b"go\n"))
     .expect("release the job");
-  // The job's wake turn drains inside the hold: its answer lands between
-  // the completion and the terminal.
   let mut woken = false;
   let terminal = client.wait_frame(TIMEOUT, |frame| {
     if update_meta(frame)["phase"] != "terminalQuiescence" {

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW compact_starts_early
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -53,9 +51,6 @@ def pi.lt_succ_r(+a: Nat, +b: Nat, +h: {Nat.is_lt(a, b) == True{} : Bool}) -> {N
     case 1n+p 1n+q:
       pi.lt_succ_r(p, q, h)
 
-# Early compaction
-# ----------------
-
 def pi.le_succ_false(+x: Nat, +lim: Nat, +h: {Nat.is_le(x, lim) == True{} : Bool}) -> {Nat.is_le(1n+lim, x) == False{} : Bool}:
   match x lim:
     case 0n _:
@@ -76,7 +71,6 @@ def pi.lt_sub(+x: Nat, +lim: Nat, +m: Nat, +h: {Nat.is_lt(x, Nat.sub(lim, m)) ==
       %Equal.sym(Nat, Nat.add(x, 1n+b), 1n+Nat.add(x, b), LA.pi.add_succ(x, b)) : {Nat.is_lt(_, 1n+a) == True{} : Bool}
       pi.lt_sub(x, a, b, h)
 
-# an index past i: the first reach from j > i
 def pi.later(+xs: List<&2, Nat>, +t: Nat, +j: Nat, hit: Bool, +i: Nat, +lt: {Nat.is_lt(i, j) == True{} : Bool}) -> {If.m.lt(Some{i}, If.first_at.go(xs, t, j, hit)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -88,7 +82,6 @@ def pi.later(+xs: List<&2, Nat>, +t: Nat, +j: Nat, hit: Bool, +i: Nat, +lt: {Nat
         case False{}:
           pi.later(rest, t, 1n+j, If.reach.at(rest, t), i, pi.lt_succ_r(i, j, lt))
 
-# below the threshold, the next size stays within the limit
 def pi.compact_go(+xs: List<&2, Nat>, +m: Nat, +lim: Nat, +prev: Nat, +i: Nat, hit: Bool, +eh: {If.reach.at(xs, Nat.sub(lim, m)) == hit : Bool}, +inv: {Nat.is_le(Nat.add(prev, m), lim) == True{} : Bool}, +st: {If.steps_le(xs, m, prev) == True{} : Bool}) -> {If.m.lt(If.first_at.go(xs, Nat.sub(lim, m), i, hit), If.first_at.go(xs, 1n+lim, i, If.reach.at(xs, 1n+lim))) == True{} : Bool}:
   match xs:
     case Nil{}:

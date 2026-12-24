@@ -1,7 +1,3 @@
-# NixOS module: `programs.eukhe`. The package for every user, and nix-ld:
-# the Python kernel runs on one pinned standalone CPython that eukhe fetches
-# on first use (~/.eukhe/kernel), a generic Linux build that needs the
-# /lib64 loader NixOS does not have. Without nix-ld the `python` tool fails.
 self:
 {
   config,
@@ -26,8 +22,6 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
-    # A default: `programs.nix-ld.enable = false;` turns it off (and the
-    # Python kernel with it).
     programs.nix-ld.enable = lib.mkDefault true;
   };
 }

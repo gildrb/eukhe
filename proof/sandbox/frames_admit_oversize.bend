@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW frames_admit_oversize
-# Past the limit, the length is not at most it (LAFr.fr.lt_nle).
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

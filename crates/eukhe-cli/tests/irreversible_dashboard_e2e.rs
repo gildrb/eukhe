@@ -207,7 +207,6 @@ async fn an_irreversible_step_runs_unasked_and_the_dashboard_reports_lists_and_n
     .await;
   assert_eq!(opened["type"], "reply", "{opened}");
 
-  // The push runs unasked; the end-of-run message follows the run's end.
   let sent = tab
     .request(json!({ "id": 2, "op": "prompt", "text": "Commit and push.", "mode": "followUp" }))
     .await;
@@ -221,14 +220,12 @@ async fn an_irreversible_step_runs_unasked_and_the_dashboard_reports_lists_and_n
     "the push ran without a question"
   );
 
-  // A run with nothing irreversible.
   let sent = tab
     .request(json!({ "id": 3, "op": "prompt", "text": "Anything else?", "mode": "followUp" }))
     .await;
   assert_eq!(sent["type"], "reply", "{sent}");
   tab.hear_until(|heard| ends(heard) == 2).await;
 
-  // The ledger; then `/undo` twice: the second prompt, then the first.
   let ledger = tab.run_text(4, json!({ "type": "get_ran_effects" })).await;
   let first_undo = tab.run_text(5, json!({ "type": "undo_turn" })).await;
   let second_undo = tab.run_text(6, json!({ "type": "undo_turn" })).await;

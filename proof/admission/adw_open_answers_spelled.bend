@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_open_answers_spelled
-#
-# PROOF: the spelled open is the entry's encoding (asp.lim); the decoder
-# reads that encoding back (paw.open), so the open answers the new
-# controller (awa.open), whose encoding is its spelling (asp.live).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

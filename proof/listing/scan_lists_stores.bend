@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW scan_lists_stores
-#
-# PROOF: the code's scan is the spec's verdicts (ls.scan_go); an entry's verdict lists n as a storage exactly when it is a storage directory named n (lsv.store1), folded over the entries (lsv.stores).
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls

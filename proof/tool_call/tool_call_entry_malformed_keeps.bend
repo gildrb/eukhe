@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_call_entry_malformed_keeps
-# Every path of the entry's step that answers the error form keeps the
-# call; a whole event that ends a running call answers a settle, which is
-# no error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tool_call.bend as Tc
@@ -11,8 +6,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/tool_call.bend as ToolCall
 import ./base.bend as LA
 
-# a whole event: only an end of a running call moves it, and its reply is
-# a settle
 def tmk.whole(c: Tc.C, e: Tc.Ev, bad: {String.eq(ToolCall.tc_reply(FTc.step.reply(Tc.step(c, e))), ToolCall.tc_bad_event()) == True{} : Bool}) -> {ToolCall.tc_state(FTc.step.reply(Tc.step(c, e))) == FTc.Call{c} : FTc.St}:
   match c:
     case Tc.Taking{}:

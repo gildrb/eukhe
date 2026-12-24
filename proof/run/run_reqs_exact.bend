@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW run_reqs_exact
-#
-# PROOF: the requests' step is rm.reqs.step (case by case) and a state's
-# phase is rm.ph; then induction on the inputs, from any state and any
-# requests: the run's step is run_step_exact (rmx.step).
-
 import Base
 import ../../bend/run/request.bend as RnRequest
 import ../../bend/run/state.bend as RnState

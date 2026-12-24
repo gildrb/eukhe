@@ -11,23 +11,15 @@ use super::host::{follow_mode, of};
 use super::ops::{direction_name, mode_name, Reply};
 use crate::durable::EukheSession;
 
-/// Why `/autoresearch` failed; the result row reads its `Display`.
 #[derive(Debug, thiserror::Error)]
 pub enum AutoresearchCommandError {
-  /// The Lab or its mode change failed.
   #[error("{0:#}")]
   Lab(#[source] anyhow::Error),
-  /// The turn that starts the loop was not admitted.
   #[error(transparent)]
   Submit(#[from] SessionError),
 }
 
-/// Run `/autoresearch <args>` on `conversation`; the text of its result
-/// row.
-///
 /// # Errors
-///
-/// The failure the result row reads.
 pub(crate) async fn execute(
   session: &EukheSession,
   conversation: &Conversation,
@@ -59,8 +51,6 @@ pub(crate) async fn execute(
       ))
     }
     goal => {
-      // The whole autoresearch run is one run: its limits fill now,
-      // before anything changes.
       let gate = std::sync::Arc::clone(&deps.budget);
       tokio::task::spawn_blocking(move || {
         gate.start_run(crate::durable::budget::RunStart {
@@ -95,7 +85,6 @@ pub(crate) async fn execute(
   }
 }
 
-/// The `/autoresearch status` line.
 fn status_text(snapshot: &Snapshot) -> String {
   let mode = mode_name(snapshot.mode);
   let Some(config) = &snapshot.config else {

@@ -72,7 +72,6 @@ fn hello_context() -> TranscriptContext {
   context(&json!({ "messages": [{ "role": "user", "content": "Hello", "timestamp": 1 }] }))
 }
 
-/// TS `streamAnthropic(model, context, { client: createFakeAnthropicClient(response) })`.
 fn fake_client_options(response: MockResponse) -> (AnthropicOptions, Captured) {
   let (fetch, captured) = mock_fetch(response);
   let mut options = AnthropicOptions::default();
@@ -86,12 +85,10 @@ async fn run(model: &Model, context: &TranscriptContext, body: String) -> Assist
   collect(stream_anthropic(model, context, options)).await.1
 }
 
-/// TS `minimalAnthropicEvents`.
 fn minimal_events() -> Vec<JsonValue> {
   text_response_events("Hello")
 }
 
-/// TS `createResponseModelSseResponse(model, contentBlock)`.
 fn response_model_sse(model: &str, content_block: &JsonValue) -> String {
   sse_of(&[
     json!({ "type": "message_start", "message": { "id": "msg_response_model", "model": model, "usage": { "input_tokens": 100, "output_tokens": 0 } } }),
@@ -164,7 +161,6 @@ async fn unsupported_model_omits_default_fallback_and_beta() {
 
 #[tokio::test]
 async fn keeps_signed_thinking_replayable_when_a_proxy_relabels_the_model() {
-  // Regression test for earendil-works/pi#9188.
   let model = get("anthropic", "claude-opus-5");
   let response_model = "kimi-for-coding";
   let initial_context = hello_context();
@@ -431,7 +427,6 @@ async fn repairs_malformed_sse_json_and_malformed_streamed_tool_json() {
           },
       }],
   }));
-  // TS String.raw: invalid `\H` escape and a literal tab inside the JSON string.
   let malformed_tool_json_delta = r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"A\H\",\"text\":\"col1<TAB>col2\"}"}}"#
         .replace("<TAB>", "\t");
   let usage = json!({ "input_tokens": 12, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 });

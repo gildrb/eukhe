@@ -1,20 +1,8 @@
-# eukhe: the proof of LAW union_fast
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
-
-# The fast union
-# --------------
-# `fast` is `union` (law union_fast). A table answers the lookup of its
-# list (`pcu.tab_find`): a put at key k answers e at k when k is empty and
-# leaves every other key as it was (`pcu.put_look`). Two keys k, j > 0
-# share a child exactly when k - 1 and j - 1 have the same parity, and
-# are equal exactly when they also have the same half (`pcu.inj`, with
-# `pcu.hf` and `pcu.pr`, the half and the parity by structure, equal to
-# Nat.div and Nat.mod by 2: `pcu.dm`).
 
 def pcu.hf(n: Nat) -> Nat:
   match n:
@@ -78,7 +66,6 @@ def pcu.sub0(n: Nat) -> {Nat.sub(n, 0n) == n : Nat}:
     case 1n+p:
       {==}
 
-# Nat.divmod by 2 is the half and the parity
 def pcu.dm(n: Nat, +d: Nat) -> {Nat.divmod.go(n, 1n, d, 0n) == (Nat.add(pcu.hf(n), d), pcu.bit(pcu.pr(n))) : Nat & Nat}:
   match n:
     case 0n:
@@ -97,7 +84,6 @@ def pcu.bit1(b: Bool) -> {Nat.is_eq(pcu.bit(b), 1n) == b : Bool}:
     case False{}:
       {==}
 
-# key 1 + m goes right exactly when m is odd
 def pcu.odd1(+m: Nat) -> {CU.key.odd(1n+m) == pcu.pr(m) : Bool}:
   %Equal.sym(Nat, Nat.sub(m, 0n), m, pcu.sub0(m)) : {Nat.is_eq(Nat.mod(_, 2n), 1n) == pcu.pr(m) : Bool}
   %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(pcu.hf(m), 0n), pcu.bit(pcu.pr(m))), pcu.dm(m, 0n)) : {Nat.is_eq(Pair.snd(Nat, Nat, _), 1n) == pcu.pr(m) : Bool}
@@ -110,7 +96,6 @@ def pcu.add0(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
     case 1n+p:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(p, 0n), p, pcu.add0(p))
 
-# the child key of 1 + m is the half of m
 def pcu.half1(+m: Nat) -> {CU.key.half(1n+m) == pcu.hf(m) : Nat}:
   %Equal.sym(Nat, Nat.sub(m, 0n), m, pcu.sub0(m)) : {Nat.div(_, 2n) == pcu.hf(m) : Nat}
   %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(pcu.hf(m), 0n), pcu.bit(pcu.pr(m))), pcu.dm(m, 0n)) : {Pair.fst(Nat, Nat, _) == pcu.hf(m) : Nat}
@@ -123,7 +108,6 @@ def pcu.and_f(x: Bool) -> {False{} == Bool.and(x, False{}) : Bool}:
     case False{}:
       {==}
 
-# two numbers are equal exactly when their parities and halves are
 def pcu.inj(m1: Nat, m2: Nat) -> {Nat.is_eq(m1, m2) == Bool.and(pcu.beq(pcu.pr(m1), pcu.pr(m2)), Nat.is_eq(pcu.hf(m1), pcu.hf(m2))) : Bool}:
   match m1:
     case 0n:
@@ -166,7 +150,6 @@ def pcu.beq_refl(b: Bool) -> {True{} == pcu.beq(b, b) : Bool}:
     case False{}:
       {==}
 
-# two keys > 0 on the same side are equal exactly when their child keys are
 def pcu.same_side(+m1: Nat, +m2: Nat, +b: Bool, e1: {CU.key.odd(1n+m1) == b : Bool}, e2: {CU.key.odd(1n+m2) == b : Bool}) -> {Nat.is_eq(CU.key.half(1n+m1), CU.key.half(1n+m2)) == Nat.is_eq(m1, m2) : Bool}:
   %Equal.sym(Nat, CU.key.half(1n+m1), pcu.hf(m1), pcu.half1(m1)) : {Nat.is_eq(_, CU.key.half(1n+m2)) == Nat.is_eq(m1, m2) : Bool}
   %Equal.sym(Nat, CU.key.half(1n+m2), pcu.hf(m2), pcu.half1(m2)) : {Nat.is_eq(pcu.hf(m1), _) == Nat.is_eq(m1, m2) : Bool}
@@ -176,7 +159,6 @@ def pcu.same_side(+m1: Nat, +m2: Nat, +b: Bool, e1: {CU.key.odd(1n+m1) == b : Bo
   %pcu.beq_refl(b) : {Nat.is_eq(pcu.hf(m1), pcu.hf(m2)) == Bool.and(_, Nat.is_eq(pcu.hf(m1), pcu.hf(m2))) : Bool}
   {==}
 
-# two keys > 0 on other sides differ
 def pcu.other_side(+m1: Nat, +m2: Nat, +b1: Bool, +b2: Bool, e1: {CU.key.odd(1n+m1) == b1 : Bool}, e2: {CU.key.odd(1n+m2) == b2 : Bool}, ne: {pcu.beq(b1, b2) == False{} : Bool}) -> {False{} == Nat.is_eq(m1, m2) : Bool}:
   %Equal.sym(Bool, Nat.is_eq(m1, m2), Bool.and(pcu.beq(pcu.pr(m1), pcu.pr(m2)), Nat.is_eq(pcu.hf(m1), pcu.hf(m2))), pcu.inj(m1, m2)) : {False{} == _ : Bool}
   %Equal.trans(Bool, b1, CU.key.odd(1n+m1), pcu.pr(m1), Equal.sym(Bool, CU.key.odd(1n+m1), b1, e1), pcu.odd1(m1)) : {False{} == Bool.and(pcu.beq(_, pcu.pr(m2)), Nat.is_eq(pcu.hf(m1), pcu.hf(m2))) : Bool}
@@ -184,7 +166,6 @@ def pcu.other_side(+m1: Nat, +m2: Nat, +b1: Bool, +b2: Bool, e1: {CU.key.odd(1n+
   %Equal.sym(Bool, pcu.beq(b1, b2), False{}, ne) : {False{} == Bool.and(_, Nat.is_eq(pcu.hf(m1), pcu.hf(m2))) : Bool}
   {==}
 
-# a key below 1 + f leaves its child key below f
 def pcu.lt_pred(q: Nat, g: Nat, h: {Nat.is_lt(1n+q, g) == True{} : Bool}) -> {Nat.is_lt(q, g) == True{} : Bool}:
   match q:
     case 0n:
@@ -236,8 +217,6 @@ def pcu.ne_tf() -> {pcu.beq(True{}, False{}) == False{} : Bool}:
 def pcu.ne_ft() -> {pcu.beq(False{}, True{}) == False{} : Bool}:
   {==}
 
-# a put at key k (fuel above k) puts e at k when k is empty and leaves
-# every other key as it was
 def pcu.put_look(fuel: Nat, t: CU.Tab, +k: Nat, +j: Nat, +ok: Bool, +oj: Bool, +e: CU.Ent, lt: {Nat.is_lt(k, fuel) == True{} : Bool}, +eok: {CU.key.odd(k) == ok : Bool}, +eoj: {CU.key.odd(j) == oj : Bool}) -> {CU.look(CU.put(fuel, t, k, CU.key.z(k), ok, e), j, CU.key.z(j), oj) == pcu.sel(Nat.is_eq(k, j), CU.keep(CU.look(t, j, CU.key.z(j), oj), e), CU.look(t, j, CU.key.z(j), oj)) : Maybe<&2, CU.Ent>}:
   match fuel:
     case 0n:
@@ -340,7 +319,6 @@ def pcu.or_none(m: Maybe<&2, CU.Ent>) -> {m == Maybe.or(&2, CU.Ent, m, None{}) :
     case Some{x}:
       {==}
 
-# one entry of the list: a put of the first entry of a key wins
 def pcu.tab_step(hit: Bool, +m: Maybe<&2, CU.Ent>, +e: CU.Ent, +rest: List<&2, CU.Ent>, +j: Nat) -> {Maybe.or(&2, CU.Ent, pcu.sel(hit, CU.keep(m, e), m), CU.find(rest, j)) == Maybe.or(&2, CU.Ent, m, CU.find.go(e <> rest, j, hit)) : Maybe<&2, CU.Ent>}:
   match hit:
     case True{}:
@@ -352,7 +330,6 @@ def pcu.tab_step(hit: Bool, +m: Maybe<&2, CU.Ent>, +e: CU.Ent, +rest: List<&2, C
     case False{}:
       {==}
 
-# the table of xs after t answers t's entry, else the first of xs
 def pcu.tab_find(xs: List<&2, CU.Ent>, +t: CU.Tab, +j: Nat) -> {CU.find.t(CU.tab(xs, t), j) == Maybe.or(&2, CU.Ent, CU.find.t(t, j), CU.find(xs, j)) : Maybe<&2, CU.Ent>}:
   match xs:
     case Nil{}:
@@ -365,7 +342,6 @@ def pcu.tab_find(xs: List<&2, CU.Ent>, +t: CU.Tab, +j: Nat) -> {CU.find.t(CU.tab
       %Equal.sym(Maybe<&2, CU.Ent>, CU.find.t(t2, j), pcu.sel(Nat.is_eq(k, j), CU.keep(m, e), m), pcu.put_look(1n+k, t, k, j, CU.key.odd(k), CU.key.odd(j), e, pcu.lt_succ(k), {==}, {==})) : {Maybe.or(&2, CU.Ent, _, CU.find(rest, j)) == Maybe.or(&2, CU.Ent, m, CU.find.go(e <> rest, j, Nat.is_eq(k, j))) : Maybe<&2, CU.Ent>}
       pcu.tab_step(Nat.is_eq(k, j), m, e, rest, j)
 
-# the bundled part by a table of the compiled catalog
 def pcu.bundled_t(bs: List<&2, CU.Ent>, +cs: List<&2, CU.Ent>) -> {CU.bundled.t(bs, CU.tab(cs, CU.TNil{})) == CU.bundled(bs, cs) : List<&2, CU.Ent>}:
   match bs:
     case Nil{}:
@@ -386,7 +362,6 @@ def pcu.seen_t(cs: List<&2, CU.Ent>, +bs: List<&2, CU.Ent>) -> {CU.seen.t(cs, CU
       %pcu.tab_find(bs, CU.TNil{}, kc) : {Maybe.is_some(&2, CU.Ent, CU.find.t(CU.tab(bs, CU.TNil{}), kc)) == Maybe.is_some(&2, CU.Ent, _) : Bool}
       {==}
 
-# the compiled part by a table of the bundle
 def pcu.extra_t(cs: List<&2, CU.Ent>, +bs: List<&2, CU.Ent>, s: Bool) -> {CU.extra.t(cs, CU.tab(bs, CU.TNil{}), s) == CU.extra.go(cs, bs, s) : List<&2, CU.Ent>}:
   match cs:
     case Nil{}:

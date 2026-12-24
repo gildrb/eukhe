@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rows_example
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls

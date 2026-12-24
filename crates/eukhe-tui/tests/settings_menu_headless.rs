@@ -374,8 +374,6 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
     rows[strip_index], "  1 General    2 Models    3 Display    4 Terminal    5 Editor    6 Agents",
     "the tabs sit four spaces apart (the spacing pass)"
   );
-  // A blank row rides between the search field's bottom rule and the
-  // strip, and between the strip and the settings list.
   assert_eq!(rows[strip_index - 1], "", "the blank above the strip");
   assert_eq!(
     rows[strip_index - 2],
@@ -411,22 +409,16 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
 #[test]
 fn the_arrows_cycle_values_and_the_writes_persist() {
   let mut steps = open_settings();
-  // Down x3 lands the selection on Quiet startup (General's fourth row).
   for _ in 0..3 {
     steps.push(HeadlessStep::Key(key(KeyCode::Down)));
   }
   steps.push(HeadlessStep::WaitMs(100));
-  // Right cycles false -> true (the toggle).
   steps.push(HeadlessStep::Key(key(KeyCode::Right)));
   steps.push(HeadlessStep::WaitMs(100));
-  // Left cycles back true -> false.
   steps.push(HeadlessStep::Key(key(KeyCode::Left)));
   steps.push(HeadlessStep::WaitMs(100));
-  // Enter keeps its cycle: false -> true again.
   steps.push(HeadlessStep::Key(key(KeyCode::Enter)));
   steps.push(HeadlessStep::WaitMs(100));
-  // 6 jumps to the Agents tab; down x2 lands on Idle worker eviction
-  // (a multi-option row: off/30/60/90/180/360).
   steps.push(HeadlessStep::Key(key(KeyCode::Char('6'))));
   steps.push(HeadlessStep::WaitMs(100));
   steps.push(HeadlessStep::Key(key(KeyCode::Down)));
@@ -436,8 +428,6 @@ fn the_arrows_cycle_values_and_the_writes_persist() {
   steps.push(HeadlessStep::Key(key(KeyCode::Left)));
   steps.push(HeadlessStep::WaitMs(150));
   let (frames, settings) = run_plan(steps);
-  // The toggle: the row shows true (Enter's cycle landed last), and
-  // the seam recorded the exact write sequence the arrows drove.
   let rows = frame_with(&frames, "Quiet startup");
   let row = rows
     .iter()
@@ -460,33 +450,23 @@ fn the_arrows_cycle_values_and_the_writes_persist() {
 #[test]
 fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
   let mut steps = open_settings();
-  // Right on General cycles Auto-compact's value; the General rows
-  // still own the frame (no tab switch).
   steps.push(HeadlessStep::Key(key(KeyCode::Right)));
   steps.push(HeadlessStep::WaitMs(100));
-  // Tab switches General -> Models.
   steps.push(HeadlessStep::Key(key(KeyCode::Tab)));
   steps.push(HeadlessStep::WaitMs(100));
-  // 1 jumps back to General.
   steps.push(HeadlessStep::Key(key(KeyCode::Char('1'))));
   steps.push(HeadlessStep::WaitMs(100));
-  // 3 jumps to Display.
   steps.push(HeadlessStep::Key(key(KeyCode::Char('3'))));
   steps.push(HeadlessStep::WaitMs(150));
   let (frames, _) = run_plan(steps);
-  // Right after the menu opened: the General tab's rows stayed up
-  // (the value cycled, not the tab).
   let after_right = frame_with(&frames, "Auto-compact");
   assert!(after_right.iter().any(|row| row.contains("Steering mode")));
   assert!(!after_right.iter().any(|row| row.contains("Transport")));
-  // Tab moved to Models (Transport renders) — the arrow's old job.
   let after_tab = frame_with(&frames, "Transport");
   assert!(after_tab.iter().any(|row| row.contains("Thinking level")));
-  // 1 jumped back to General.
   assert!(frame_with(&frames, "Warnings")
     .iter()
     .any(|row| row.contains("Quiet startup")));
-  // 3 jumped to Display.
   let display = frame_with(&frames, "Mermaid diagrams");
   assert!(display.iter().any(|row| row.contains("Theme")));
 }
@@ -494,7 +474,6 @@ fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
 #[test]
 fn opening_into_a_setting_keeps_the_top_rule_and_the_padding() {
   let mut steps = open_settings();
-  // 2 jumps to the Models tab; Enter opens the Thinking level submenu.
   steps.push(HeadlessStep::Key(key(KeyCode::Char('2'))));
   steps.push(HeadlessStep::WaitMs(100));
   steps.push(HeadlessStep::Key(key(KeyCode::Enter)));
@@ -509,23 +488,18 @@ fn opening_into_a_setting_keeps_the_top_rule_and_the_padding() {
     .iter()
     .position(|row| row == "  Thinking Level")
     .expect("the submenu title renders with its padding");
-  // The top rule stays: the rule row directly above the title.
   assert_eq!(
     rows[title_index - 1],
     RULE.repeat(100),
     "the menu's top rule stays over the submenu"
   );
-  // The description keeps its padding.
   let description = rows
     .iter()
     .find(|row| row.starts_with("  Select reasoning depth"))
     .expect("the padded description renders");
   assert!(description.contains("Select reasoning depth for thinking-capable models"));
-  // The submenu's options render through the shared menu-row grammar
-  // (the session's levels from the connection state).
   assert!(rows.iter().any(|row| row.contains("> low")));
   assert!(rows.iter().any(|row| row.contains("high")));
-  // The back hint carries the description's padding too.
   assert!(rows
     .iter()
     .any(|row| row.starts_with("  Enter select - Esc back")));

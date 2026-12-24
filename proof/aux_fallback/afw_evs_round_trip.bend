@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW afw_evs_round_trip
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../bend/ffi_aux_fallback.bend as FAf
@@ -11,11 +9,9 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ./afw_ev_round_trip.bend as PAfwEvRoundTrip
 
-# a ev reads back (turned around for rewriting)
 def pfw.ev(+e: Af.Ev, +rest: String, h: {AuxFallbackWire.afw_ev_fits(e) == True{} : Bool}) -> {Wr.Got{e, rest} == FAf.get_ev(FAf.put_ev(e, rest)) : Wr.Dec<Af.Ev>}:
   Equal.sym(Wr.Dec<Af.Ev>, FAf.get_ev(FAf.put_ev(e, rest)), Wr.Got{e, rest}, AuxFallbackWire.afw_ev_round_trip(e, rest, h))
 
-# the items of xs, then rest (Af.Ev; a copy of PROOF.bend wire's wr_items)
 def pfw.ev_items(xs: List<&2, Af.Ev>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -32,13 +28,11 @@ def pfw.ev_put_go(xs: List<&2, Af.Ev>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Af.Ev, ~FAf.put_ev, t, rest), (List.length(&2, Af.Ev, t), pfw.ev_items(t, rest)), pfw.ev_put_go(t, rest)) : {Wr.put_list.step(~Af.Ev, ~FAf.put_ev, x, _) == (1n+List.length(&2, Af.Ev, t), FAf.put_ev(x, pfw.ev_items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def pfw.ev_put(+xs: List<&2, Af.Ev>, -rest: String) ->
   {Wr.put_list(~Af.Ev, ~FAf.put_ev, xs, rest) == Wr.put_nat(List.length(&2, Af.Ev, xs), pfw.ev_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Af.Ev, ~FAf.put_ev, xs, rest), (List.length(&2, Af.Ev, xs), pfw.ev_items(xs, rest)), pfw.ev_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Af.Ev, xs), pfw.ev_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t (wr_list_go_rt for Af.Ev)
 def pfw.ev_go_rt(+t: List<&2, Af.Ev>, +x: Af.Ev, +rest: String,
   +hf: {AuxFallbackWire.afw_evs_fit(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Af.Ev, ~FAf.get_ev, List.length(&2, Af.Ev, t), FAf.get_ev(FAf.put_ev(x, pfw.ev_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Af.Ev>>}:

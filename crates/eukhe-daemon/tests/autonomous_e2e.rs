@@ -7,7 +7,6 @@ mod supervisor;
 use supervisor::process::Daemon;
 use supervisor::spawn_supervisor;
 
-// The durable session storage reader the CLI e2e suites share.
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
@@ -15,8 +14,6 @@ mod durable_store;
 mod event_client;
 type Client = event_client::Client<120, 180>;
 
-/// The harness: a supervisor and a faux-scripted session over the real
-/// agent engine.
 struct Harness {
   dir: tempfile::TempDir,
   _supervisor: Daemon,
@@ -35,8 +32,6 @@ fn setup(name: &str, responses: &Value) -> Harness {
     json!({ "engine": "faux", "responses": responses }).to_string(),
   )
   .expect("write faux script");
-  // The session works in a directory of its own: the checks fingerprint
-  // it, and the agent dir (the session's own storage) is outside it.
   let work = dir.path().join("work");
   std::fs::create_dir_all(&work).expect("work dir");
   let socket = dir.path().join(format!("{name}.sock"));
@@ -75,7 +70,6 @@ fn setup(name: &str, responses: &Value) -> Harness {
 }
 
 impl Harness {
-  /// Run one prompt to completion and drain its events.
   fn prompt(&mut self, id: &str, message: &str) {
     self.client.wire.send_command(
       id,
@@ -92,7 +86,6 @@ impl Harness {
       .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
   }
 
-  /// The session's durable main transcript (the only session in the dir).
   fn transcript(&self) -> durable_store::Transcript {
     let session_dir = self.dir.path().join("agent").join("sessions");
     let dirs = durable_store::session_dirs(&session_dir);
@@ -100,7 +93,6 @@ impl Harness {
     durable_store::read_transcript(&dirs[0])
   }
 
-  /// The wire events of one kind: `message_end` frames carrying the role.
   fn message_ends(&self, role: &str) -> Vec<Value> {
     self
       .client
@@ -114,9 +106,6 @@ impl Harness {
       .collect()
   }
 
-  /// The texts of the durable `eukhe.custom` rows of one `customType`: a
-  /// model-visible row carries its content as its model message, a
-  /// display-only one in `data.content`.
   fn custom_texts(&self, custom_type: &str) -> Vec<String> {
     self
       .transcript()
@@ -131,8 +120,6 @@ impl Harness {
   }
 }
 
-/// The message's text: user/assistant rows carry content blocks, custom
-/// rows a plain string.
 fn text_of(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -146,8 +133,6 @@ fn text_of(message: &Value) -> String {
   }
 }
 
-/// The durable message entries of one role (`pi.user`, `pi.assistant`), in
-/// order.
 fn durable_messages(harness: &Harness, role: &str) -> Vec<String> {
   harness
     .transcript()
@@ -157,7 +142,6 @@ fn durable_messages(harness: &Harness, role: &str) -> Vec<String> {
     .collect()
 }
 
-/// The durable `autonomous_status` row texts that start with `prefix`.
 fn durable_autonomous_rows(harness: &Harness, prefix: &str) -> Vec<String> {
   harness
     .custom_texts("autonomous_status")
@@ -194,8 +178,6 @@ fn autonomous_gate_is_a_check_whose_end_stops_the_run() {
     "events: {:?}",
     harness.client.events
   );
-  // The return is the checks' (a Director input with the evidence), not
-  // a continuation of the run's own.
   let durable_users = durable_messages(&harness, "user");
   assert_eq!(
     durable_users.len(),
@@ -229,14 +211,10 @@ fn autonomous_runs_until_its_budget_stops_it() {
     "limit",
     &json!([{ "text": "still working" }, { "text": "more work" }, { "text": "unused" }]),
   );
-  // The removed `--max-turns 2` is the run's limit of two model
-  // requests; no checks: the run is continued with its prompt.
   harness.prompt("enable", "/auto on --max-turns 2");
   harness.prompt("clear", "/accept clear");
   harness.prompt("go", "build the feature");
 
-  // The first answer is continued; the second is the run's final answer
-  // from the budget's reserve, and the budget stops the run.
   let assistants: Vec<String> = harness
     .message_ends("assistant")
     .iter()
@@ -248,8 +226,6 @@ fn autonomous_runs_until_its_budget_stops_it() {
     "events: {:?}",
     harness.client.events
   );
-  // The user sees their own prompt only: the continuation reaches the
-  // wire as a hidden custom message, which no client shows.
   let user_texts: Vec<String> = harness.message_ends("user").iter().map(text_of).collect();
   assert_eq!(user_texts, vec!["build the feature".to_string()]);
   let hidden: Vec<Value> = harness
@@ -268,7 +244,6 @@ fn autonomous_runs_until_its_budget_stops_it() {
     "plain continuation: {}",
     text_of(&hidden[0])
   );
-  // The model still reads the continuation: it is a durable user row.
   let durable_users = durable_messages(&harness, "user");
   assert!(
     durable_users
@@ -306,8 +281,6 @@ fn autonomous_runs_until_its_budget_stops_it() {
     "still working",
     "the continuation follows the settled answer"
   );
-  // The budget stop writes no row and no stream frame: the durable
-  // autonomous_status rows are the command's alone.
   assert!(
     durable_autonomous_rows(&harness, "[autonomous-stop:").is_empty(),
     "no durable stop row"
@@ -322,8 +295,6 @@ fn autonomous_runs_until_its_budget_stops_it() {
   );
 }
 
-/// `/goal` is removed: typed with a task it answers only its pointer to
-/// `/auto`. No run starts, no message is sent, the model is never asked.
 #[test]
 fn goal_answers_only_its_pointer() {
   let mut harness = setup("goal-pointer", &json!([{ "text": "never asked" }]));

@@ -30,7 +30,7 @@ def fill(area: str, law: str, *also: str) -> str:
 
 
 ENTRIES = [
-  ("a", "a_one", ("c",)),  # a_one also reads the law module c
+  ("a", "a_one", ("c",)),
   ("b", "b_one", ()),
   ("b", "b_two", ()),
   ("c", "c_one", ()),

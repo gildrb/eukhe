@@ -11,7 +11,6 @@ use eukhe_types::pi_ai::{
 use super::js::{json_stringify, utf16_len};
 use super::json_parse::{parse_streaming_json, parse_streaming_json_object};
 
-/// One frame of assistant-message progress.
 // Mirrors the TS union by value; frames are moved into the persisted log once.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,7 +71,6 @@ pub enum AssistantMessageFrame {
 }
 
 impl AssistantMessageFrame {
-  /// The `type` tag.
   #[must_use]
   pub const fn type_name(&self) -> &'static str {
     match self {
@@ -91,7 +89,6 @@ impl AssistantMessageFrame {
   }
 }
 
-/// A protocol violation in an event stream or frame sequence (the TS `Error` message).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct AssistantMessageFrameError(pub String);
@@ -100,7 +97,6 @@ fn error(message: String) -> AssistantMessageFrameError {
   AssistantMessageFrameError(message)
 }
 
-/// The kind of a content block, as its `type` tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BlockKind {
   Text,
@@ -119,13 +115,9 @@ impl BlockKind {
 }
 
 enum EncoderBlockState {
-  /// UTF-16 units from the start snapshot still covered by queued deltas.
   Text(usize),
   Thinking(usize),
-  CatchingUp {
-    snapshot: String,
-    json: String,
-  },
+  CatchingUp { snapshot: String, json: String },
   StreamingTool,
 }
 
@@ -201,8 +193,6 @@ fn wrong_block(
   ))
 }
 
-/// Whether `current` extends `snapshot` (strings by prefix, arrays and
-/// objects element-wise).
 fn is_json_prefix(snapshot: &JsonValue, current: &JsonValue) -> bool {
   match (snapshot, current) {
     (JsonValue::String(snapshot), current) => current
@@ -226,7 +216,6 @@ fn is_json_prefix(snapshot: &JsonValue, current: &JsonValue) -> bool {
   }
 }
 
-/// Consume the snapshot prefix, rounding a split surrogate pair forward.
 fn uncovered<'a>(delta: &'a str, remaining: &mut usize) -> Option<&'a str> {
   let mut chars = delta.chars();
   while *remaining > 0 {
@@ -241,9 +230,6 @@ fn uncovered<'a>(delta: &'a str, remaining: &mut usize) -> Option<&'a str> {
   (!suffix.is_empty()).then_some(suffix)
 }
 
-/// Encodes one assistant stream. Events may carry a live, advanced `partial`
-/// (TS shares one accumulator), so per-block offsets avoid replaying deltas
-/// already visible in a start snapshot.
 #[derive(Default)]
 pub struct AssistantMessageFrameEncoder {
   started: bool,
@@ -263,18 +249,12 @@ impl std::fmt::Debug for AssistantMessageFrameEncoder {
 }
 
 impl AssistantMessageFrameEncoder {
-  /// A fresh encoder.
   #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Encode one event; `Ok(None)` when it produces no frame.
-  ///
   /// # Errors
-  ///
-  /// The stream breaks the event protocol (events after a terminal event,
-  /// a second start, updates before start, blocks of the wrong kind, ...).
   #[allow(clippy::too_many_lines)] // One dispatch, with a snapshot only for starts and ends.
   pub fn encode(
     &mut self,
@@ -313,8 +293,6 @@ impl AssistantMessageFrameEncoder {
         self.terminal = true;
         Ok(None)
       }
-      // Progress changes no block: the frame protocol has no frame
-      // for it.
       AssistantMessageEvent::PromptProgress { .. } => Ok(None),
       AssistantMessageEvent::TextStart {
         content_index,
@@ -501,7 +479,6 @@ impl AssistantMessageFrameEncoder {
       State::CatchingUp { snapshot, json } => {
         json.push_str(delta);
         let arguments = parse_streaming_json(Some(json));
-        // Legacy calls may extend the snapshot without matching it exactly.
         if json_stringify(&arguments) != *snapshot
           && !is_json_prefix(&parse_streaming_json(Some(snapshot)), &arguments)
         {
@@ -518,8 +495,6 @@ impl AssistantMessageFrameEncoder {
   }
 }
 
-/// A frame can only start the next block. Snapshot content precedes this
-/// dense suffix and never counts as a block opened by a frame.
 struct Replay<'a> {
   prefix: usize,
   blocks: Vec<ReplayBlock<'a>>,
@@ -631,12 +606,7 @@ impl<'a> Replay<'a> {
   }
 }
 
-/// Replay frames without mutating them. `Ok(None)` when there is no start frame.
-///
 /// # Errors
-///
-/// The frame sequence is invalid (frames before start, a second start,
-/// blocks of the wrong kind, frames after a block's end, index gaps).
 #[allow(clippy::too_many_lines)] // One arm per frame type, as in TS.
 pub fn reduce_assistant_message_frames<'a>(
   frames: impl IntoIterator<Item = &'a AssistantMessageFrame>,

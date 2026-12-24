@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW model_name_entry_left_over
-#
-# PROOF: the spelled request reads back (mne.req_rt) with the rest left
-# over; a rest that is not empty is not the end, so the answer is the error.
-
 import Base
 import ../../bend/ffi_model_name.bend as FM
 import ../../bend/wire.bend as Wr

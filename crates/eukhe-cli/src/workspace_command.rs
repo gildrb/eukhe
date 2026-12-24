@@ -6,27 +6,23 @@ use eukhe_jj as jj;
 use crate::command_registry::{child_names, find_command_suggestion};
 use crate::public_command::{block_on, fail, run_parsed};
 
-/// The parsed `eukhe workspace` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WorkspaceCommand {
-  /// Create a checkout `name` at `destination` (default: beside the repo).
   Add {
     name: String,
     destination: Option<PathBuf>,
   },
-  /// List the repository's workspaces.
   List,
-  /// Snapshot the current workspace and list what changed.
   Status,
-  /// Merge workspace `source` into the current workspace.
-  Merge { source: String },
-  /// Undo the repository's last operation.
+  Merge {
+    source: String,
+  },
   Undo,
-  /// Forget workspace `name` and delete its directory.
-  Remove { name: String },
+  Remove {
+    name: String,
+  },
 }
 
-/// Why the `workspace` arguments do not parse.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum WorkspaceUsageError {
   #[error("Missing workspace command.")]
@@ -124,7 +120,6 @@ fn parse(args: &[String]) -> std::result::Result<WorkspaceCommand, WorkspaceUsag
   }
 }
 
-/// Run `eukhe workspace ...`; the process exit code.
 pub(crate) fn run_workspace_command(args: &[String]) -> i32 {
   run_parsed("workspace", parse(args), run)
 }

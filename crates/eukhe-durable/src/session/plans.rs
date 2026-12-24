@@ -14,18 +14,12 @@ use super::error::{SessionError, SessionResult};
 use super::observation::Ops;
 use super::transaction::{object_value, Definition, DocumentEntry, DocumentTarget, LoadedDocument};
 
-/// A staged submission change: a settlement, or the placement of a queued
-/// submission at its entry.
 #[derive(Clone, Debug)]
 pub(super) enum SubmissionChange {
   Settle(SubmissionSettlement),
   Placed(EntryId),
 }
 
-/// Complete record after applying one change. The compiled core decides
-/// (`eukhe_bend::rules::submission`, `laws/submission.bend`): placement
-/// turns a queued input `placed` and a queued write `done`; only a placed
-/// input can be answered; a settled record stays. `None` means unchanged.
 pub(super) fn apply_submission_change(
   current: &SubmissionRecord,
   change: &SubmissionChange,
@@ -60,8 +54,6 @@ pub(super) fn apply_submission_change(
     }
     Out::Moves(next) => next,
   };
-  // Queued and placed records carry no answer, reason, or detail: an
-  // unanswered record takes them from its settlement.
   let state = match (next, settlement) {
     (Sub::InputQueued, _) => SubmissionState::Input(InputSubmission::Queued),
     (Sub::InputPlaced { entry }, _) => SubmissionState::Input(InputSubmission::Placed {
@@ -101,7 +93,6 @@ pub(super) fn apply_submission_change(
   }))
 }
 
-/// The lifecycle of a submission state, as the core reads it.
 fn lifecycle(state: &SubmissionState) -> Sub {
   match state {
     SubmissionState::Input(InputSubmission::Queued) => Sub::InputQueued,
@@ -123,7 +114,6 @@ fn lifecycle(state: &SubmissionState) -> Sub {
   }
 }
 
-/// The record a plan writes: committed, or created by this commit.
 #[derive(Clone)]
 pub(super) enum PlanRecord {
   Committed(DocumentRecord),
@@ -146,35 +136,24 @@ impl PlanRecord {
   }
 }
 
-/// Prepared change of a tracked incarnation.
 pub(super) struct PlanChange {
   pub(super) tracker: Tracker,
   pub(super) prepared: Prepared,
-  /// Exact prepared operations shared by the stored delta and the publication.
   pub(super) ops: Ops,
   pub(super) version: u64,
-  /// The cached incarnation this change updates; absent when it creates one.
   pub(super) loaded: Option<Arc<LoadedDocument>>,
   pub(super) definition: Option<Definition>,
 }
 
-/// What one staged incarnation writes and publishes, decided once before
-/// Storage admission so adoption only applies it.
 pub(super) struct DocumentPlan {
   pub(super) address_id: String,
   pub(super) record: PlanRecord,
   pub(super) retire: bool,
-  /// Creation, copy, or change content; absent when only retirement is written.
   pub(super) content: Option<StorageWrite>,
-  /// Prepared change of a tracked incarnation; absent for fork copies and
-  /// retirement-only entries.
   pub(super) change: Option<PlanChange>,
-  /// Resolved before Storage admission so adoption performs no reads.
   pub(super) conversation_id: Option<ConversationId>,
 }
 
-/// Plan of one staged document: its record, content write, and prepared
-/// change. Retirement is decided later.
 pub(super) fn plan_document(document: &DocumentEntry) -> Option<DocumentPlan> {
   let target = document.target.as_ref()?;
   let address_id = document.address_id.clone();
@@ -235,15 +214,7 @@ pub(super) fn plan_document(document: &DocumentEntry) -> Option<DocumentPlan> {
   })
 }
 
-/// Plan of a loaded incarnation. The compiled core picks its content
-/// (`eukhe_bend::rules::doc_plan`, `laws/doc_plan.bend`): a version change
-/// stores a base even without operations; otherwise only a change stores a
-/// delta.
-///
 /// # Panics
-///
-/// On a definition version past the core's wire bound (14 digits) or an
-/// inconsistent build ([`expect_core`]).
 fn plan_loaded(
   document: &DocumentEntry,
   loaded: &Arc<LoadedDocument>,
@@ -300,13 +271,6 @@ fn plan_loaded(
   }
 }
 
-/// Whether adoption publishes the plan. The compiled core decides
-/// (`eukhe_bend::rules::doc_plan`, laws
-/// `doc_plan_unpublished_only_quiet_loaded` and
-/// `doc_plan_loaded_publishes_its_write`): every
-/// creation, copy, and retirement, and a loaded incarnation that writes
-/// content, which includes a migration-only base so observers of the older
-/// shape receive the new value.
 pub(super) fn publishes(plan: &DocumentPlan) -> bool {
   let change = match &plan.change {
     None => doc_plan::Change::None,

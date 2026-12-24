@@ -13,46 +13,29 @@ use super::connection_store::McpConnectionRecord;
 use super::service_catalog::{DescriptorTransport, McpServiceDescriptor};
 use super::McpServerConfig;
 
-/// The pinned-definition hint (TS `service-catalog.ts:1081,1102`): shown
-/// when a connection record outlives its catalog entry (no compiled
-/// built-in and no local source defines the service any more).
 pub(crate) const PINNED_FROM_RECORD_HINT: &str =
   "This service's catalog source is unavailable; its connection keeps the pinned definition.";
 
-/// One card for the service-catalog view (TS `McpPluginView`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpPluginView {
-  /// Catalog service id, or the user server name.
   pub service_id: String,
   pub label: String,
   pub connection_status: McpConnectionStatus,
-  /// True when the service can be connected through the host OAuth flow
-  /// right now.
   pub connectable: bool,
   pub add_account_allowed: Option<bool>,
-  /// Active login ownership, distinct from pending endpoint verification.
   pub login_pending: Option<bool>,
   pub uses_oauth: bool,
   pub source: ViewSource,
-  /// Kernel dispatch ids; empty unless credentials make dispatch possible.
   pub connection_ids: Vec<String>,
-  /// View-only marker: this row opens the inline paste panel (a
-  /// requires-setup token service with credential fields). Never a
-  /// connected/verified claim.
   pub paste_token: Option<bool>,
-  /// Catalog metadata aliases (searchable; never runtime claims).
   pub aliases: Option<Vec<String>>,
   pub description: Option<String>,
   pub category: Option<String>,
   pub publisher: Option<String>,
   pub docs_url: Option<String>,
-  /// Honest requirement or failure detail; non-empty for `setup_required` and
-  /// error states.
   pub setup_hint: Option<String>,
-  /// True when the catalog entry itself has not been vetted.
   pub unverified: Option<bool>,
-  /// From the connection record, when connected.
   pub verified_at: Option<u64>,
   pub tool_count: Option<usize>,
 }
@@ -65,7 +48,6 @@ pub enum ViewSource {
   Acp,
 }
 
-/// Inputs for the view builders.
 pub struct BuildViewsInputs<'a> {
   pub services: &'a [McpServiceDescriptor],
   pub user_servers: Option<&'a HashMap<String, McpServerConfig>>,
@@ -76,8 +58,6 @@ pub struct BuildViewsInputs<'a> {
 fn disconnected_status(service: &McpServiceDescriptor) -> (McpConnectionStatus, Option<String>) {
   use McpConnectionStatus::{NotConnected, SetupRequired};
 
-  // Services without authentication can need manual setup, but their
-  // connection status stays NotConnected even then.
   let manual = if service.auth_strategy == AuthStrategy::None {
     NotConnected
   } else {
@@ -196,8 +176,6 @@ fn base_catalog_service_view(
   }
 }
 
-/// Both views override the status on a reserved name. Only a conflict
-/// replaces the account hint in the inventory; cards also explain Disabled.
 struct CatalogBlock {
   status: McpConnectionStatus,
   conflict_hint: Option<String>,
@@ -327,7 +305,6 @@ impl BuildViewsInputs<'_> {
       .user_servers
       .into_iter()
       .flatten()
-      // Dead shadows: a user entry cannot override a built-in service.
       .filter(move |(name, _)| !reserved.contains(name.as_str()))
       .map(|(name, config)| {
         let view = user_server_view(name, config, self.credentials, self.records);
@@ -336,17 +313,11 @@ impl BuildViewsInputs<'_> {
   }
 }
 
-/// Cards for the service-catalog view (TS `buildPluginViews`): the resolved
-/// services plus user-declared servers, deduplicated per id (a user entry
-/// owns its id unless the service is a legacy builtin — dead shadows are
-/// dropped), sorted connected-first then label, then id.
 pub fn build_plugin_views(inputs: &BuildViewsInputs<'_>) -> Vec<McpPluginView> {
   let user_views: HashMap<_, _> = inputs
     .user_views()
     .map(|(name, _, view)| (name, view))
     .collect();
-  // A user-declared server owns the id for non-built-in services; no
-  // duplicate card.
   let mut views: Vec<McpPluginView> = inputs
     .services
     .iter()
@@ -391,27 +362,20 @@ pub fn build_plugin_views(inputs: &BuildViewsInputs<'_>) -> Vec<McpPluginView> {
   views
 }
 
-/// One row of the kernel connection inventory (TS `McpConnectionView`): the
-/// dispatch id `mcp.config` / `mcp.list_tools` / `mcp.call_tool` address,
-/// with its honestly-computed status. `setup_required` never appears — it
-/// maps to `not_connected` in the inventory rows.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpConnectionView {
-  /// The dispatch id: `mcp.config` + `list_tools`/`call_tool` address this.
   pub connection_id: String,
   pub service_id: Option<String>,
   pub label: String,
   pub status: McpConnectionStatus,
   pub uses_oauth: bool,
-  /// The transport (`http` / `stdio`).
   pub transport: String,
   pub login_pending: Option<bool>,
   pub source: ViewSource,
   pub setup_hint: Option<String>,
 }
 
-/// An ACP session server for [`build_connection_views`]: name + transport.
 pub struct AcpServerRow {
   pub name: String,
   pub transport: String,
@@ -432,10 +396,6 @@ impl AcpServerRow {
   }
 }
 
-/// The kernel connection inventory (TS `buildConnectionViews`): one row per
-/// dispatchable account of every service and user-declared server (the same
-/// centralized status the plugin cards compute), plus the session-scoped ACP
-/// servers a catalog/user id does not already shadow. Sorted by connectionId.
 pub fn build_connection_views(
   inputs: &BuildViewsInputs<'_>,
   acp_servers: &[AcpServerRow],
@@ -475,7 +435,6 @@ pub fn build_connection_views(
         connection_id: account.connection_id,
         service_id: Some(service.service_id.clone()),
         label,
-        // SetupRequired belongs only to discovery cards, never account states.
         status: block.as_ref().map_or(account.status, |block| block.status),
         login_pending: account.login_pending.then_some(true),
         uses_oauth: plugin.uses_oauth,
@@ -527,8 +486,6 @@ pub fn build_connection_views(
   views
 }
 
-/// Filter the plugin cards by an exact connection status (TS
-/// `filterPluginViewsByStatus`).
 pub fn filter_plugin_views_by_status(
   mut views: Vec<McpPluginView>,
   status: McpConnectionStatus,
@@ -537,9 +494,6 @@ pub fn filter_plugin_views_by_status(
   views
 }
 
-/// Search the plugin cards by service ids, labels, aliases, account ids,
-/// descriptions, categories, publishers, and docs URLs (TS
-/// `searchPluginViews`); the page is bounded by `limit`.
 pub fn search_plugin_views<'a>(
   views: &'a [McpPluginView],
   query: &str,
@@ -553,7 +507,6 @@ pub fn search_plugin_views<'a>(
     .collect()
 }
 
-/// Whether a searchable field of `view` contains the lowercase `needle`.
 fn plugin_view_matches(view: &McpPluginView, needle: &str) -> bool {
   [
     Some(view.service_id.as_str()),
@@ -570,8 +523,6 @@ fn plugin_view_matches(view: &McpPluginView, needle: &str) -> bool {
   .any(|field| field.to_lowercase().contains(needle))
 }
 
-/// A page cursor that is not a decimal index (`source`: the overflowing
-/// parse; `None` for a non-digit cursor).
 #[derive(Debug, thiserror::Error)]
 #[error("mcp.list_plugins received an invalid cursor")]
 pub struct InvalidPluginCursor {
@@ -579,8 +530,6 @@ pub struct InvalidPluginCursor {
   source: Option<std::num::ParseIntError>,
 }
 
-/// Decode one page cursor (TS `decodePluginCursor`): digits only, `None`
-/// for the first page.
 pub fn decode_plugin_cursor(cursor: Option<&str>) -> Result<usize, InvalidPluginCursor> {
   let cursor = cursor.unwrap_or_default();
   if cursor.is_empty() {
@@ -596,12 +545,6 @@ pub fn decode_plugin_cursor(cursor: Option<&str>) -> Result<usize, InvalidPlugin
     })
 }
 
-/// Slice one bounded page out of the plugin cards (TS `pagePluginViews`).
-///
-/// A cursor at or past the end yields an empty page and no continuation —
-/// the TS float-arithmetic outcome for any oversized cursor, which `usize`
-/// addition would otherwise overflow on (`cursor + limit` panics checked
-/// builds and wraps in release to a bogus low cursor).
 pub fn page_plugin_views(
   views: &[McpPluginView],
   cursor: usize,
@@ -650,8 +593,6 @@ mod connection_view_tests {
     record
   }
 
-  /// A usable OAuth grant bound to the service endpoint: what a Connected
-  /// row requires (the status machine refuses record-only claims).
   fn bound_grant(connection_id: &str) -> crate::auth::types::AuthCredential {
     crate::auth::types::AuthCredential::Oauth {
       access: format!("access-{connection_id}"),
@@ -695,11 +636,6 @@ mod connection_view_tests {
     SnapshotCredentials::empty()
   }
 
-  /// The TS `buildConnectionViews` contract: one row per dispatchable
-  /// account (the verified record wins), user-declared stdio servers get
-  /// rows, unshadowed ACP servers get rows, a legacy-builtin shadow (a
-  /// conflicting user entry) surfaces as an error row, and the whole
-  /// inventory sorts by connectionId.
   #[test]
   fn connection_views_cover_accounts_user_and_acp_rows() {
     let services = vec![
@@ -708,7 +644,6 @@ mod connection_view_tests {
     ];
     let mut records = HashMap::new();
     records.insert("alpha".to_string(), connected_record("alpha", "alpha"));
-    // A per-account record: its own dispatchable row.
     records.insert("alpha-2".to_string(), connected_record("alpha-2", "alpha"));
     let mut user_servers = HashMap::new();
     user_servers.insert(
@@ -725,8 +660,6 @@ mod connection_view_tests {
         call_timeout_ms: None,
       },
     );
-    // A conflicting user entry shadowing the legacy builtin: the
-    // inventory reports the ownership error row, not a dispatchable id.
     user_servers.insert(
       "linear".to_string(),
       McpServerConfig::Http {
@@ -769,16 +702,12 @@ mod connection_view_tests {
     assert_eq!(alpha.transport, "http");
     assert_eq!(alpha.source, ViewSource::Catalog);
     assert_eq!(alpha.service_id.as_deref(), Some("alpha"));
-    // The per-account row carries the account-suffixed label.
     let alpha_two = &views[1];
     assert_eq!(alpha_two.label, "alpha (alpha-2)");
     assert_eq!(alpha_two.status, McpConnectionStatus::Connected);
-    // The conflicted legacy builtin: an error row with the hint, never a
-    // dispatchable connection id beyond the id itself.
     let shadow = views.iter().find(|v| v.connection_id == "linear").unwrap();
     assert_eq!(shadow.status, McpConnectionStatus::Error);
     assert!(shadow.setup_hint.is_some());
-    // The user stdio server reports connected with its transport.
     let local = views
       .iter()
       .find(|v| v.connection_id == "local-tool")
@@ -786,7 +715,6 @@ mod connection_view_tests {
     assert_eq!(local.status, McpConnectionStatus::Connected);
     assert_eq!(local.transport, "stdio");
     assert_eq!(local.source, ViewSource::User);
-    // The ACP server joins as its own connected row.
     let acp = views
       .iter()
       .find(|v| v.connection_id == "session-tool")
@@ -795,9 +723,6 @@ mod connection_view_tests {
     assert_eq!(acp.source, ViewSource::Acp);
   }
 
-  /// An oversized cursor pages to an empty page with NO continuation
-  /// instead of overflowing `cursor + limit` (the TS float outcome; the
-  /// registered Macroscope finding on the review of the first push).
   #[test]
   fn oversized_cursor_yields_empty_page_without_overflow() {
     let views: Vec<McpPluginView> = (0..4)
@@ -826,7 +751,6 @@ mod connection_view_tests {
     let (page, next) = page_plugin_views(&views, 0, 2);
     assert_eq!(page.len(), 2);
     assert_eq!(next.as_deref(), Some("2"));
-    // A cursor past the end (incl. usize::MAX): empty page, no cursor.
     for cursor in [views.len(), usize::MAX] {
       let (page, next) = page_plugin_views(&views, cursor, 50);
       assert!(page.is_empty(), "cursor {cursor} must page empty");
@@ -834,8 +758,6 @@ mod connection_view_tests {
     }
   }
 
-  /// A service with no dispatchable accounts and no reserved conflict
-  /// produces NO row (TS skips the empty connectionIds path silently).
   #[test]
   fn connection_views_skip_undispatchable_services() {
     let services = vec![http_descriptor("beta", false)];

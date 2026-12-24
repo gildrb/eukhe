@@ -3,13 +3,10 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// The id of the fixture's `session_info` row (the tree's root).
 pub fn info_id(id: &str) -> String {
   format!("{id}-info")
 }
 
-/// The id of the fixture's last row: the last turn's assistant row, or
-/// the `session_info` row of a fixture without turns.
 pub fn leaf_id(id: &str, turns: usize) -> String {
   match turns.checked_sub(1) {
     Some(last) => format!("{id}-m{last}a"),
@@ -17,8 +14,6 @@ pub fn leaf_id(id: &str, turns: usize) -> String {
   }
 }
 
-/// One complete assistant message object with `text`, `usage` token
-/// counts, and `cost` as the output and total cost.
 pub fn assistant_message(
   text: &str,
   provider: &str,
@@ -34,9 +29,6 @@ pub fn assistant_message(
     )
 }
 
-/// Write `<dir>/<id>.jsonl`: a version-3 session header (`parentSession`
-/// and `rlmDepth` give the catalog the subagent linkage), the display
-/// name, and one user/assistant exchange per turn.
 pub fn write_fixture(
   dir: &Path,
   id: &str,

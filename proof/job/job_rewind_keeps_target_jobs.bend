@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_rewind_keeps_target_jobs
-# The kills are the model's rewind (job_rewind_refines), which keeps every
-# job of the target tree (rewind_keeps_target_jobs).
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job

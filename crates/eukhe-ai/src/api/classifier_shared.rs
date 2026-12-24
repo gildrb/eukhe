@@ -19,26 +19,20 @@ use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions}
 use crate::utils::sleep::timer_duration;
 use crate::utils::wire_type::parse_tag;
 
-/// A plain JS `Error` with `message`.
 pub(crate) fn error(message: impl Into<String>) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// TS `new URL(relative, base)`; `TypeError: Invalid URL` on failure.
 pub(crate) fn join_url(base: &str, relative: &str) -> Result<url::Url, Thrown> {
   url::Url::parse(base)
     .and_then(|base| base.join(relative))
     .map_err(|_| type_error("Invalid URL"))
 }
 
-/// TS `baseUrl.replace(/\/+$/u, "")`.
 pub(crate) fn trim_trailing_slashes(text: &str) -> &str {
   text.trim_end_matches('/')
 }
 
-/// An HTTP failure in the shape `retryProviderRequest` and
-/// `normalizeProviderError` understand: `status`, `headers` and the raw `body`
-/// (TS `ClassifierHttpError`).
 fn http_error(label: &str, status: u16, headers: HeaderMap, body: String) -> Thrown {
   let mut error = ErrorObject::new(format!("{label} returned {status}"));
   error.status = Some(Some(JsonValue::from(status)));
@@ -61,7 +55,6 @@ fn timeout_error(timeout_ms: f64) -> Thrown {
   error.thrown()
 }
 
-/// The `status` of a classifier HTTP error, when it has one.
 pub(crate) fn http_error_status(error: &Thrown) -> Option<f64> {
   error
     .downcast_ref::<ErrorObject>()?
@@ -78,7 +71,6 @@ fn network_error(error: reqwest::Error) -> Thrown {
   type_error(format!("fetch failed: {error}"))
 }
 
-/// `options.fetch ?? globalThis.fetch`.
 pub(crate) async fn send(
   fetch: Option<&FetchFunction>,
   request: reqwest::Request,
@@ -89,16 +81,12 @@ pub(crate) async fn send(
   }
 }
 
-/// A successful JSON response.
 pub(crate) struct JsonResponse {
   pub(crate) status: u16,
   pub(crate) headers: HeaderMap,
   pub(crate) body: JsonValue,
 }
 
-/// A request with `method`, `headers` and an optional `body`, as
-/// `new Request(url, init)` builds it: invalid header names/values reject
-/// with a `TypeError`.
 pub(crate) fn json_request(
   method: reqwest::Method,
   url: url::Url,
@@ -117,7 +105,6 @@ pub(crate) fn json_request(
   Ok(request)
 }
 
-/// One attempt of a JSON `POST`: [`fetch_json`] with `Method::POST`.
 pub(crate) async fn post_json(
   fetch: Option<&FetchFunction>,
   url: &str,
@@ -140,12 +127,6 @@ pub(crate) async fn post_json(
   .await
 }
 
-/// One attempt of a JSON request: `fetch(url, { method, headers, body,
-/// signal })` where `signal` combines the caller's signal with a fresh
-/// `AbortSignal.timeout(timeoutMs)`. A non-2xx response throws
-/// `"<label> returned <status>"` with the body; a timeout that is not a
-/// caller abort throws `"Request timed out after <ms>ms"`; a caller abort
-/// rejects with the signal's reason.
 #[allow(clippy::too_many_arguments)] // the `fetch` init fields, each named
 pub(crate) async fn fetch_json(
   fetch: Option<&FetchFunction>,
@@ -188,12 +169,10 @@ pub(crate) async fn fetch_json(
   exchange_until(exchange, signal, timed_out, timeout_error).await
 }
 
-/// TS `isRecord`.
 pub(crate) fn as_record(value: &JsonValue) -> Option<&JsonObject> {
   value.as_object()
 }
 
-/// `model.headers` as a header source.
 pub(crate) fn model_headers(model: &ClassifierModel) -> Option<ProviderHeaders> {
   model.headers.as_ref().map(|headers| {
     headers
@@ -203,7 +182,6 @@ pub(crate) fn model_headers(model: &ClassifierModel) -> Option<ProviderHeaders> 
   })
 }
 
-/// TS `requiredNumber`: a finite number, else `"<label> returned an invalid <field>"`.
 pub(crate) fn required_number(
   label: &str,
   value: Option<&JsonValue>,
@@ -215,7 +193,6 @@ pub(crate) fn required_number(
     .ok_or_else(|| error(format!("{label} returned an invalid {field}")))
 }
 
-/// Wire-level answer tags shared by Decisions and System One.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum AnswerType {
@@ -325,16 +302,10 @@ fn request_headers(
     .unwrap_or_default()
 }
 
-/// The retry options of a classifier request (`maxRetries` defaults to 2).
 pub(crate) fn retry_options(options: &ClassifierOptions) -> ProviderRetryOptions {
   ProviderRetryOptions::of(&options.request, Some(2))
 }
 
-/// Posts one JSON classifier request with bearer auth, `onPayload`/
-/// `onResponse` hooks, a fresh timeout per attempt, and provider retries.
-/// Returns the parsed response body; fails like the request did.
-/// `no_retry_statuses` lists HTTP statuses that fail at once although they
-/// are normally retried.
 pub(crate) async fn post_classifier_request(
   label: &str,
   url: &url::Url,
@@ -375,8 +346,6 @@ pub(crate) async fn post_classifier_request(
   Ok(response.body)
 }
 
-/// A positive finite token count, else 0. `Usage` counts are integers, so a
-/// fractional count is truncated.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, finite, below 2^53
 fn token_count(value: Option<&JsonValue>) -> u64 {
   value
@@ -385,9 +354,6 @@ fn token_count(value: Option<&JsonValue>) -> u64 {
     .map_or(0, |number| number as u64)
 }
 
-/// Usage from a `{ input_tokens, output_tokens }` object, priced from the
-/// model catalog like chat usage. A missing or malformed usage object leaves
-/// the result without usage instead of failing it.
 pub(crate) fn parse_classifier_usage(
   value: Option<&JsonValue>,
   model: &ClassifierModel,
@@ -410,7 +376,6 @@ pub(crate) fn parse_classifier_usage(
   Some(usage)
 }
 
-/// A fresh `stop` result for `model`.
 pub(crate) fn empty_result(model: &ClassifierModel) -> ClassifierResult {
   ClassifierResult {
     api: model.api.clone(),
@@ -424,7 +389,6 @@ pub(crate) fn empty_result(model: &ClassifierModel) -> ClassifierResult {
   }
 }
 
-/// Whether the caller's signal has aborted (`options.signal?.aborted`).
 pub(crate) fn aborted(options: &ClassifierOptions) -> bool {
   options
     .request
@@ -433,7 +397,6 @@ pub(crate) fn aborted(options: &ClassifierOptions) -> bool {
     .is_some_and(AbortSignal::aborted)
 }
 
-/// Records a caught classifier error on `output`.
 pub(crate) fn fail(
   output: &mut ClassifierResult,
   options: &ClassifierOptions,
@@ -443,7 +406,6 @@ pub(crate) fn fail(
   fail_with_message(output, options, provider_error_display(error, Some(prefix)));
 }
 
-/// Records a caught classifier failure message and its stop reason.
 pub(crate) fn fail_with_message(
   output: &mut ClassifierResult,
   options: &ClassifierOptions,

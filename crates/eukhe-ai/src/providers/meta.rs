@@ -7,7 +7,6 @@ use crate::auth::oauth::load_meta_oauth;
 use crate::auth::{env_api_key_auth, lazy_oauth, LazyOAuthInput, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `metaProvider()`.
 #[must_use]
 pub fn meta_provider() -> Provider {
   build_provider(CreateProviderOptions {

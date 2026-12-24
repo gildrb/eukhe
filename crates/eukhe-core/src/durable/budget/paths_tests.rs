@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// What starts a provider request, or builds or fills the collection one
-/// goes through.
 const ENTRIES: [&str; 15] = [
   ".stream(",
   ".stream_simple(",
@@ -21,19 +19,11 @@ const ENTRIES: [&str; 15] = [
   "SettingsSummarizer::in_process(",
 ];
 
-/// The session's model collection: gated at open
-/// (`durable::open::open_session`, `wrap_models_with_budget` with the
-/// session's gate, before admission; providers registered later too).
 const SESSION: &str =
   "HostDeps.models / the Harness's models: the session's collection, gated at open";
-/// A wrapper that re-wraps the rows a collection holds (same ids): the
-/// budget-gated row stays beneath it.
 const REWRAP: &str = "re-wraps rows the collection holds: the budget row stays innermost";
-/// The account of requests that belong to no task.
 const DAEMON: &str = "BudgetGate::daemon (the daemon account)";
 
-/// Every place that may reach a provider, how often it occurs in its file,
-/// and the gate that covers it.
 const GATED: &[(&str, &str, usize, &str)] = &[
     ("crates/eukhe-cli/src/chat_command.rs", "SettingsSummarizer::in_process(", 1, "the shared chat's compactor: SettingsSummarizer's default gate, BudgetGate::daemon"),
     ("crates/eukhe-cli/src/headless_session.rs", "SettingsSummarizer::in_process(", 1, "SettingsSummarizer::for_session(the session whose chat it compacts)"),
@@ -82,7 +72,6 @@ const GATED: &[(&str, &str, usize, &str)] = &[
     ("crates/eukhe-durable/src/harness/generation/stream.rs", ".stream_simple(", 1, SESSION),
 ];
 
-/// The `.rs` files under `dir`, recursively.
 fn rust_sources(dir: &Path, found: &mut Vec<PathBuf>) {
   let Ok(entries) = std::fs::read_dir(dir) else {
     return;
@@ -128,7 +117,6 @@ fn every_provider_request_path_passes_a_budget_gate() {
     let lines: Vec<&str> = text.lines().collect();
     for (at, line) in lines.iter().enumerate() {
       let trimmed = line.trim();
-      // An inline test module ends what the crate ships.
       let test_module = trimmed == "#[cfg(test)]"
         && lines.get(at + 1).is_some_and(|next| {
           let next = next.trim();

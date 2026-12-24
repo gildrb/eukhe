@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bind_first_wins
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar

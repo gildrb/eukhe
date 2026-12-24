@@ -1,11 +1,3 @@
-# eukhe: lemmas of the cron_file proofs: a claim pass and a recovery of
-# the code that runs (bend/cron_file.bend) are the specs' passes
-# (laws/cron_file/pass.bend). By induction on the jobs and the claim
-# records: each job's claim pass is CronStore.take_spec, each verdict
-# CronStore.clear_spec, each job's recovery CronStore.recover_spec
-# (proof/cron_store/base.bend), with the same claimed and cleared flags (a
-# key named by a claim record, Nat.is_eq turned around).
-
 import Base
 import ../../../bend/cron.bend as Cr
 import ../../../bend/cron_store.bend as CS
@@ -14,9 +6,6 @@ import ../../../laws/cron_store.bend as CronStore
 import ../../../laws/cron_file/pass.bend as CronFile
 import ../../cron_store/base.bend as LCs
 import ./logic.bend as LCfl
-
-# A claim pass
-# ------------
 
 def cfx.names(+k: Nat, m: Maybe<&2, Nat>) -> {CF.names(k, m) == CronFile.names_spec(k, m) : Bool}:
   match m:
@@ -45,9 +34,6 @@ def cfx.take(js: List<&2, CF.Slot>, +cs: List<&2, Maybe<&2, Nat>>, +d: Nat, +n: 
           %cfx.claimed(key, cs) : {CS.take(f, CF.claimed(key, cs), d, n) <> CF.take(t, cs, d, n) == CronStore.take_spec(f, _, d, n) <> CF.take(t, cs, d, n) : List<&2, CS.Took>}
           %LCs.cx.take(f, CF.claimed(key, cs), d, n) : {CS.take(f, CF.claimed(key, cs), d, n) <> CF.take(t, cs, d, n) == _ <> CF.take(t, cs, d, n) : List<&2, CS.Took>}
           {==}
-
-# A recovery
-# ----------
 
 def cfr.keeps(cs: List<&2, CF.Hold>) -> {CF.keeps(cs) == CronFile.keeps_spec(cs) : List<&2, Bool>}:
   match cs:

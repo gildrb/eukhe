@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_layered_last
-# A layer over a current value is its latest counting set, else that value
-# (LR.rs.layer_tag, LS.sv.or); a family chain is its agents' layers in
-# turn (LR.rs.chainm); the latest set of a concatenation is the later
-# part's, else the earlier part's (LR.rs.latest_app).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

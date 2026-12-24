@@ -1,7 +1,3 @@
-# eukhe: lemmas of area agent_crown for the budget (T14): under a Value
-# root limit the view of every reachable crown keeps the tree's invariant
-# (agent_tree's Good), so the tree's spend plus the help leaves' fits
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
@@ -14,10 +10,6 @@ import ./view.bend as V
 import ./grow.bend as Gw
 import ./reach.bend as R
 
-# Loads
-# -----
-
-# la charges no more than lb, load by load, at the same paths
 def ac_bud.lle1(x: A.Load, y: A.Load) -> Bool:
   match x y:
     case A.Load{p, n} A.Load{q, m}:
@@ -34,7 +26,6 @@ def ac_bud.lle(a: List<&2, A.Load>, b: List<&2, A.Load>) -> Bool:
     case Con{x, xt} Con{y, yt}:
       Bool.and(ac_bud.lle1(x, y), ac_bud.lle(xt, yt))
 
-# every load is at the path []
 def ac_bud.all_nil(ls: List<&2, A.Load>) -> Bool:
   match ls:
     case Nil{}:
@@ -48,7 +39,6 @@ def ac_bud.all_nil(ls: List<&2, A.Load>) -> Bool:
             case Con{d, q}:
               False{}
 
-# every load's path names a node of t
 def ac_bud.placed(t: T.Node, +ls: List<&2, A.Load>) -> Bool:
   match t:
     case T.Leaf{i}:
@@ -56,7 +46,6 @@ def ac_bud.placed(t: T.Node, +ls: List<&2, A.Load>) -> Bool:
     case T.Split{i, own, l, r}:
       Bool.and(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})))
 
-# every node of t spent at least the charges at its path
 def ac_bud.cov(t: T.Node, +ls: List<&2, A.Load>) -> Bool:
   match t:
     case T.Leaf{i}:
@@ -126,7 +115,6 @@ def ac_bud.down_x(+d: T.Dir, x: A.Load, y: A.Load, +xt: List<&2, A.Load>, +yt: L
           %epq : {ac_bud.lle(A.down(A.Load{p, n} <> xt, d), A.down(A.Load{_, m} <> yt, d)) == True{} : Bool}
           ac_bud.down_c(d, p, n, m, xt, yt, AR.at_reach.and_r(CS.path_is(p, q), Nat.is_le(n, m), h), ih)
 
-# loads charging no more stay so below a child
 def ac_bud.lle_down(+d: T.Dir, a: List<&2, A.Load>, b: List<&2, A.Load>, +h: {ac_bud.lle(a, b) == True{} : Bool}) -> {ac_bud.lle(A.down(a, d), A.down(b, d)) == True{} : Bool}:
   match a b:
     case Nil{} Nil{}:
@@ -165,7 +153,6 @@ def ac_bud.all_nil_lle(a: List<&2, A.Load>, b: List<&2, A.Load>, +h: {ac_bud.lle
     case Con{+x, +xt} Con{+y, +yt}:
       ac_bud.all_nil_x(x, y, xt, yt, AR.at_reach.and_l(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h), ac_bud.all_nil_lle(xt, yt, AR.at_reach.and_r(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h)))
 
-# placed reads only the paths
 def ac_bud.placed_lle(+t: T.Node, +a: List<&2, A.Load>, +b: List<&2, A.Load>, +h: {ac_bud.lle(a, b) == True{} : Bool}) -> {ac_bud.placed(t, a) == ac_bud.placed(t, b) : Bool}:
   match t:
     case T.Leaf{i}:
@@ -174,9 +161,6 @@ def ac_bud.placed_lle(+t: T.Node, +a: List<&2, A.Load>, +b: List<&2, A.Load>, +h
       %ac_bud.placed_lle(l, A.down(a, T.GoL{}), A.down(b, T.GoL{}), ac_bud.lle_down(T.GoL{}, a, b, h)) : {Bool.and(ac_bud.placed(l, A.down(a, T.GoL{})), ac_bud.placed(r, A.down(a, T.GoR{}))) == Bool.and(_, ac_bud.placed(r, A.down(b, T.GoR{}))) : Bool}
       %ac_bud.placed_lle(r, A.down(a, T.GoR{}), A.down(b, T.GoR{}), ac_bud.lle_down(T.GoR{}, a, b, h)) : {Bool.and(ac_bud.placed(l, A.down(a, T.GoL{})), ac_bud.placed(r, A.down(a, T.GoR{}))) == Bool.and(ac_bud.placed(l, A.down(a, T.GoL{})), _) : Bool}
       {==}
-
-# The view kept Good when charges drop
-# ------------------------------------
 
 def ac_bud.sc_same(+t: T.Node, -a: List<&2, A.Load>, -b: List<&2, A.Load>, -up: Bool) -> {T.scope_of(T.info(A.shift(t, b, up))) == T.scope_of(T.info(A.shift(t, a, up))) : List<&2, Bool>}:
   match t:
@@ -265,7 +249,6 @@ def ac_bud.rc_same(+st: T.Status, +l: T.Node, +r: T.Node, +la: List<&2, A.Load>,
       (el, er) = rc
       (AR.at_reach.tr(Bool, S.is_running(A.shift(l, lb, True{})), S.is_running(A.shift(l, la, True{})), z => {z == False{} : Bool}, ac_bud.run_same(l, la, lb, True{}), el), AR.at_reach.tr(Bool, S.is_running(A.shift(r, rb, True{})), S.is_running(A.shift(r, ra, True{})), z => {z == False{} : Bool}, ac_bud.run_same(r, ra, rb, True{}), er))
 
-# the view with charges no higher stays Good
 def ac_bud.good_lle(+t: T.Node, +a: List<&2, A.Load>, +b: List<&2, A.Load>, +k: Nat, +h: {ac_bud.lle(a, b) == True{} : Bool}, +g: AR.at_reach.Good(A.shift(t, b, True{}), k)) -> AR.at_reach.Good(A.shift(t, a, True{}), k):
   match t:
     case T.Leaf{i}:
@@ -298,14 +281,9 @@ def ac_bud.good_lle(+t: T.Node, +a: List<&2, A.Load>, +b: List<&2, A.Load>, +k: 
               +dr2 = AR.at_reach.tr(T.Lim, T.deadline_of(T.info(A.shift(r, rb, True{}))), T.deadline_of(T.info(A.shift(r, ra, True{}))), z => {S.lim_le(z, dl) == True{} : Bool}, ac_bud.dl_same(r, ra, rb, True{}), dr1)
               (tl2, (ac_bud.rc_same(st, l, r, la, lb, ra, rb, rc), (bu2, (dl2, (dr2, (ac_bud.good_lle(l, la, lb, kq, hl, gl), ac_bud.good_lle(r, ra, rb, kq, hr, gr)))))))
 
-# The charges taken off and put back
-# ----------------------------------
-
-# (y - h) + h = y when h <= y
 def ac_bud.sub_add_r(+h: Nat, +y: Nat, e: {Nat.is_le(h, y) == True{} : Bool}) -> {Nat.add(Nat.sub(y, h), h) == y : Nat}:
   Equal.trans(Nat, Nat.add(Nat.sub(y, h), h), Nat.add(h, Nat.sub(y, h)), y, AR.at_reach.add_comm(Nat.sub(y, h), h), AR.at_reach.sub_add(h, y, e))
 
-# where every node covers its charges, lowering then raising is the tree
 def ac_bud.roundtrip(+x: T.Node, +ls: List<&2, A.Load>, +h: {ac_bud.cov(x, ls) == True{} : Bool}) -> {A.shift(A.shift(x, ls, False{}), ls, True{}) == x : T.Node}:
   match x:
     case T.Leaf{i}:
@@ -321,12 +299,10 @@ def ac_bud.roundtrip(+x: T.Node, +ls: List<&2, A.Load>, +h: {ac_bud.cov(x, ls) =
           %ac_bud.roundtrip(r, A.down(ls, T.GoR{}), AR.at_reach.and_r(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{})), h2)) : {A.shift(A.shift(T.Split{T.Info{st, s, lim, sp, dl, q}, own, l, r}, ls, False{}), ls, True{}) == T.Split{T.Info{st, s, lim, sp, dl, q}, own, A.shift(A.shift(l, A.down(ls, T.GoL{}), False{}), A.down(ls, T.GoL{}), True{}), _} : T.Node}
           Equal.cong(Nat, T.Node, z => T.Split{T.Info{st, s, lim, z, dl, q}, own, A.shift(A.shift(l, A.down(ls, T.GoL{}), False{}), A.down(ls, T.GoL{}), True{}), A.shift(A.shift(r, A.down(ls, T.GoR{}), False{}), A.down(ls, T.GoR{}), True{})}, Nat.add(Nat.sub(sp, A.here(ls)), A.here(ls)), sp, ac_bud.sub_add_r(A.here(ls), sp, h1))
 
-# l <= x + l
 def ac_bud.le_add_l(+x: Nat, +l: Nat) -> {Nat.is_le(l, Nat.add(x, l)) == True{} : Bool}:
   %AR.at_reach.add_comm(l, x) : {Nat.is_le(l, _) == True{} : Bool}
   AR.at_reach.le_add_r(l, x)
 
-# the view covers its charges
 def ac_bud.cov_shift(+t: T.Node, +ls: List<&2, A.Load>) -> {ac_bud.cov(A.shift(t, ls, True{}), ls) == True{} : Bool}:
   match t:
     case T.Leaf{i}:
@@ -352,7 +328,6 @@ def ac_bud.placed_nil(+t: T.Node) -> {ac_bud.placed(t, []) == True{} : Bool}:
     case T.Split{i, own, l, r}:
       AR.at_reach.and_t(ac_bud.placed(l, []), ac_bud.placed(r, []), ac_bud.placed_nil(l), ac_bud.placed_nil(r))
 
-# loads all at [] have none below a child
 def ac_bud.down_nil(+d: T.Dir, ls: List<&2, A.Load>, h: {ac_bud.all_nil(ls) == True{} : Bool}) -> {A.down(ls, d) == [] : List<&2, A.Load>}:
   match ls:
     case Nil{}:
@@ -366,7 +341,6 @@ def ac_bud.down_nil(+d: T.Dir, ls: List<&2, A.Load>, h: {ac_bud.all_nil(ls) == T
             case Con{e, q}:
               Logic.absurd({A.down(A.Load{e <> q, n} <> rest, d) == [] : List<&2, A.Load>}, h)
 
-# a tree that grew from a covering, placed one covers the same charges
 def ac_bud.cov_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_grow.gr(a, b) == True{} : Bool}, +hc: {ac_bud.cov(a, ls) == True{} : Bool}, +hp: {ac_bud.placed(a, ls) == True{} : Bool}) -> {ac_bud.cov(b, ls) == True{} : Bool}:
   match a b:
     case T.Leaf{i} T.Leaf{j}:
@@ -380,7 +354,6 @@ def ac_bud.cov_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_gro
       +c1 = AR.at_reach.and_r(Nat.is_le(A.here(ls), T.spent_of(i)), Bool.and(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{}))), hc)
       AR.at_reach.and_t(Nat.is_le(A.here(ls), T.spent_of(j)), Bool.and(ac_bud.cov(l2, A.down(ls, T.GoL{})), ac_bud.cov(r2, A.down(ls, T.GoR{}))), AR.at_reach.le_trans(A.here(ls), T.spent_of(i), T.spent_of(j), AR.at_reach.and_l(Nat.is_le(A.here(ls), T.spent_of(i)), Bool.and(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{}))), hc), AR.at_reach.and_l(Nat.is_le(T.spent_of(i), T.spent_of(j)), Bool.and(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2)), hg)), AR.at_reach.and_t(ac_bud.cov(l2, A.down(ls, T.GoL{})), ac_bud.cov(r2, A.down(ls, T.GoR{})), ac_bud.cov_gr(l, l2, A.down(ls, T.GoL{}), AR.at_reach.and_l(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2), g1), AR.at_reach.and_l(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{})), c1), AR.at_reach.and_l(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), hp)), ac_bud.cov_gr(r, r2, A.down(ls, T.GoR{}), AR.at_reach.and_r(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2), g1), AR.at_reach.and_r(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{})), c1), AR.at_reach.and_r(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), hp))))
 
-# a tree that grew from a placed one is placed
 def ac_bud.placed_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_grow.gr(a, b) == True{} : Bool}, +hp: {ac_bud.placed(a, ls) == True{} : Bool}) -> {ac_bud.placed(b, ls) == True{} : Bool}:
   match a b:
     case T.Leaf{i} T.Leaf{j}:
@@ -393,7 +366,6 @@ def ac_bud.placed_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_
       +g1 = AR.at_reach.and_r(Nat.is_le(T.spent_of(i), T.spent_of(j)), Bool.and(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2)), hg)
       AR.at_reach.and_t(ac_bud.placed(l2, A.down(ls, T.GoL{})), ac_bud.placed(r2, A.down(ls, T.GoR{})), ac_bud.placed_gr(l, l2, A.down(ls, T.GoL{}), AR.at_reach.and_l(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2), g1), AR.at_reach.and_l(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), hp)), ac_bud.placed_gr(r, r2, A.down(ls, T.GoR{}), AR.at_reach.and_r(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2), g1), AR.at_reach.and_r(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), hp)))
 
-# a shift keeps the tree's shape
 def ac_bud.placed_shift(+t: T.Node, +ls: List<&2, A.Load>, +k: List<&2, A.Load>, +up: Bool) -> {ac_bud.placed(A.shift(t, k, up), ls) == ac_bud.placed(t, ls) : Bool}:
   match t:
     case T.Leaf{i}:
@@ -403,10 +375,6 @@ def ac_bud.placed_shift(+t: T.Node, +ls: List<&2, A.Load>, +k: List<&2, A.Load>,
       %ac_bud.placed_shift(r, A.down(ls, T.GoR{}), A.down(k, T.GoR{}), up) : {Bool.and(ac_bud.placed(A.shift(l, A.down(k, T.GoL{}), up), A.down(ls, T.GoL{})), ac_bud.placed(A.shift(r, A.down(k, T.GoR{}), up), A.down(ls, T.GoR{}))) == Bool.and(ac_bud.placed(A.shift(l, A.down(k, T.GoL{}), up), A.down(ls, T.GoL{})), _) : Bool}
       {==}
 
-# Sums
-# ----
-
-# every load's charge
 def ac_bud.lsum(ls: List<&2, A.Load>) -> Nat:
   match ls:
     case Nil{}:
@@ -416,7 +384,6 @@ def ac_bud.lsum(ls: List<&2, A.Load>) -> Nat:
         case A.Load{p, n}:
           Nat.add(n, ac_bud.lsum(rest))
 
-# (a + b) + (c + d) = (a + c) + (b + d)
 def ac_bud.interchange(+a: Nat, +b: Nat, +c: Nat, +d: Nat) -> {Nat.add(Nat.add(a, b), Nat.add(c, d)) == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}:
   %Equal.sym(Nat, Nat.add(Nat.add(a, b), Nat.add(c, d)), Nat.add(a, Nat.add(b, Nat.add(c, d))), AR.at_reach.add_assoc(a, b, Nat.add(c, d))) : {_ == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}
   %Equal.sym(Nat, Nat.add(b, Nat.add(c, d)), Nat.add(c, Nat.add(b, d)), AR.at_reach.add_lcomm(b, c, d)) : {Nat.add(a, _) == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}
@@ -438,7 +405,6 @@ def ac_bud.split_c(p: List<&2, T.Dir>, +n: Nat, +rest: List<&2, A.Load>, +ih: {a
           %AR.at_reach.add_lcomm(A.here(rest), n, Nat.add(ac_bud.lsum(A.down(rest, T.GoL{})), ac_bud.lsum(A.down(rest, T.GoR{})))) : {_ == Nat.add(A.here(rest), Nat.add(ac_bud.lsum(A.down(rest, T.GoL{})), Nat.add(n, ac_bud.lsum(A.down(rest, T.GoR{}))))) : Nat}
           Equal.cong(Nat, Nat, z => Nat.add(A.here(rest), z), Nat.add(n, Nat.add(ac_bud.lsum(A.down(rest, T.GoL{})), ac_bud.lsum(A.down(rest, T.GoR{})))), Nat.add(ac_bud.lsum(A.down(rest, T.GoL{})), Nat.add(n, ac_bud.lsum(A.down(rest, T.GoR{})))), AR.at_reach.add_lcomm(n, ac_bud.lsum(A.down(rest, T.GoL{})), ac_bud.lsum(A.down(rest, T.GoR{}))))
 
-# the charges add up: here, then below each child
 def ac_bud.lsum_split(ls: List<&2, A.Load>) -> {ac_bud.lsum(ls) == Nat.add(A.here(ls), Nat.add(ac_bud.lsum(A.down(ls, T.GoL{})), ac_bud.lsum(A.down(ls, T.GoR{})))) : Nat}:
   match ls:
     case Nil{}:
@@ -461,7 +427,6 @@ def ac_bud.here_all(ls: List<&2, A.Load>, h: {ac_bud.all_nil(ls) == True{} : Boo
             case Con{e, q}:
               Logic.absurd({A.here(A.Load{e <> q, n} <> rest) == ac_bud.lsum(A.Load{e <> q, n} <> rest) : Nat}, h)
 
-# the view of a placed tree spent the tree's spend plus every charge
 def ac_bud.spent_shift(+t: T.Node, +ls: List<&2, A.Load>, +hp: {ac_bud.placed(t, ls) == True{} : Bool}) -> {S.spent_all(A.shift(t, ls, True{})) == Nat.add(S.spent_all(t), ac_bud.lsum(ls)) : Nat}:
   match t:
     case T.Leaf{i}:
@@ -477,9 +442,6 @@ def ac_bud.spent_shift(+t: T.Node, +ls: List<&2, A.Load>, +hp: {ac_bud.placed(t,
           %Equal.sym(Nat, Nat.add(Nat.add(S.spent_all(l), ac_bud.lsum(A.down(ls, T.GoL{}))), Nat.add(S.spent_all(r), ac_bud.lsum(A.down(ls, T.GoR{})))), Nat.add(Nat.add(S.spent_all(l), S.spent_all(r)), Nat.add(ac_bud.lsum(A.down(ls, T.GoL{})), ac_bud.lsum(A.down(ls, T.GoR{})))), ac_bud.interchange(S.spent_all(l), ac_bud.lsum(A.down(ls, T.GoL{})), S.spent_all(r), ac_bud.lsum(A.down(ls, T.GoR{})))) : {Nat.add(Nat.add(sp, A.here(ls)), _) == Nat.add(Nat.add(sp, Nat.add(S.spent_all(l), S.spent_all(r))), Nat.add(A.here(ls), Nat.add(ac_bud.lsum(A.down(ls, T.GoL{})), ac_bud.lsum(A.down(ls, T.GoR{}))))) : Nat}
           ac_bud.interchange(sp, A.here(ls), Nat.add(S.spent_all(l), S.spent_all(r)), Nat.add(ac_bud.lsum(A.down(ls, T.GoL{})), ac_bud.lsum(A.down(ls, T.GoR{}))))
 
-# Value limits
-# ------------
-
 def ac_bud.lv(l: T.Lim) -> Bool:
   match l:
     case T.Unlimited{}:
@@ -494,7 +456,6 @@ def ac_bud.quiet_root(+t: T.Node, h: {S.quiet(t) == True{} : Bool}) -> {S.is_run
     case T.Split{+i, own, l, r}:
       AR.at_reach.not_t(T.running(T.st_of(i)), AR.at_reach.and_l(Bool.not(T.running(T.st_of(i))), Bool.and(S.quiet(l), S.quiet(r)), h))
 
-# under a quiet tree no node runs
 def ac_bud.quiet_node(p: List<&2, T.Dir>, +t: T.Node, -n: T.Node, e: {S.node_at(p, t) == Some{n} : Maybe<&2, T.Node>}, h: {S.quiet(t) == True{} : Bool}) -> {S.is_running(n) == False{} : Bool}:
   match p:
     case Nil{}:
@@ -514,7 +475,6 @@ def ac_bud.quiet_node(p: List<&2, T.Dir>, +t: T.Node, -n: T.Node, e: {S.node_at(
             case T.Split{+i, own, +l, +r}:
               ac_bud.quiet_node(rest, r, n, e, AR.at_reach.and_r(S.quiet(l), S.quiet(r), AR.at_reach.and_r(Bool.not(T.running(T.st_of(i))), Bool.and(S.quiet(l), S.quiet(r)), h)))
 
-# a running node's ancestors run
 def ac_bud.run_kid(c: Bool, +l: T.Node, +k: Nat, +g: AR.at_reach.Good(l, k), ec: {S.is_running(l) == c : Bool}, +rest: List<&2, T.Dir>, -n: T.Node, e: {S.node_at(rest, l) == Some{n} : Maybe<&2, T.Node>}, r: {S.is_running(n) == True{} : Bool}) -> {S.is_running(l) == True{} : Bool}:
   match c:
     case True{}:
@@ -522,7 +482,6 @@ def ac_bud.run_kid(c: Bool, +l: T.Node, +k: Nat, +g: AR.at_reach.Good(l, k), ec:
     case False{}:
       Logic.absurd_true({S.is_running(l) == True{} : Bool}, Equal.trans(Bool, True{}, S.is_running(n), False{}, Equal.sym(Bool, S.is_running(n), True{}, r), ac_bud.quiet_node(rest, l, n, e, AR.at_reach.quiet_of(l, k, g, ec))))
 
-# a child that holds part of a Value limit holds a Value
 def ac_bud.lplus_val(+sp: Nat, x: T.Lim, -y: T.Lim, lim: T.Lim, hl: {ac_bud.lv(lim) == True{} : Bool}, bu: {S.lim_le(AR.at_reach.lplus(T.Value{sp}, AR.at_reach.lplus(x, y)), lim) == True{} : Bool}) -> {ac_bud.lv(x) == True{} : Bool}:
   match x:
     case T.Unlimited{}:
@@ -553,7 +512,6 @@ def ac_bud.lplus_comm(x: T.Lim, y: T.Lim) -> {AR.at_reach.lplus(x, y) == AR.at_r
         case T.Value{+b}:
           Equal.cong(Nat, T.Lim, z => T.Value{z}, Nat.add(a, b), Nat.add(b, a), AR.at_reach.add_comm(a, b))
 
-# under a Value root every running node has a Value limit
 def ac_bud.run_value(p: List<&2, T.Dir>, +t: T.Node, +k: Nat, +g: AR.at_reach.Good(t, k), -n: T.Node, +e: {S.node_at(p, t) == Some{n} : Maybe<&2, T.Node>}, +r: {S.is_running(n) == True{} : Bool}, hv: {ac_bud.lv(T.limit_of(T.info(t))) == True{} : Bool}) -> {ac_bud.lv(T.limit_of(T.info(n))) == True{} : Bool}:
   match p:
     case Nil{}:
@@ -620,7 +578,6 @@ def ac_bud.drop_value(a: T.Lim, b: T.Lim, h: {ac_bud.lv(a) == True{} : Bool}) ->
         case T.Value{y}:
           {==}
 
-# a node with a Value limit has a Value free
 def ac_bud.free_value(+n: T.Node, h: {ac_bud.lv(T.limit_of(T.info(n))) == True{} : Bool}) -> {ac_bud.lv(T.free(n)) == True{} : Bool}:
   match n:
     case T.Leaf{i}:
@@ -638,9 +595,6 @@ def ac_bud.grant_n(f: T.Lim, -a: Nat, h: {ac_bud.lv(f) == True{} : Bool}) -> {A.
       Logic.absurd({A.lim_n(A.grant(T.Unlimited{}, a)) == a : Nat}, h)
     case T.Value{m}:
       {==}
-
-# The view after a help: the help's charge spent at its node
-# ---------------------------------------------------------
 
 def ac_bud.app_nil(xs: List<&2, A.Load>) -> {List.append(&2, A.Load, xs, []) == xs : List<&2, A.Load>}:
   match xs:
@@ -704,17 +658,14 @@ def ac_bud.down_snoc(+ls: List<&2, A.Load>, d: T.Dir, +x: A.Load) -> {A.down(Lis
     case T.GoR{}:
       ac_bud.down_snoc_r(ls, x)
 
-# a charge appended at another child, or at [], adds nothing below d
 def ac_bud.kid_none(+ls: List<&2, A.Load>, +d: T.Dir, +x: A.Load, e: {A.down([x], d) == [] : List<&2, A.Load>}) -> {A.down(List.append(&2, A.Load, ls, [x]), d) == A.down(ls, d) : List<&2, A.Load>}:
   %Equal.sym(List<&2, A.Load>, A.down(List.append(&2, A.Load, ls, [x]), d), List.append(&2, A.Load, A.down(ls, d), A.down([x], d)), ac_bud.down_snoc(ls, d, x)) : {_ == A.down(ls, d) : List<&2, A.Load>}
   %Equal.sym(List<&2, A.Load>, A.down([x], d), [], e) : {List.append(&2, A.Load, A.down(ls, d), _) == A.down(ls, d) : List<&2, A.Load>}
   ac_bud.app_nil(A.down(ls, d))
 
-# a charge appended below a child adds nothing here
 def ac_bud.here_none(+ls: List<&2, A.Load>, +d: T.Dir, +q: List<&2, T.Dir>, +a: Nat) -> {A.here(List.append(&2, A.Load, ls, [A.Load{d <> q, a}])) == A.here(ls) : Nat}:
   Equal.trans(Nat, A.here(List.append(&2, A.Load, ls, [A.Load{d <> q, a}])), Nat.add(A.here(ls), 0n), A.here(ls), ac_bud.here_snoc(ls, A.Load{d <> q, a}), AR.at_reach.add_zero(A.here(ls)))
 
-# sp + (h + (a + 0)) = (sp + h) + a
 def ac_bud.snoc_arith(+sp: Nat, +h: Nat, +a: Nat) -> {Nat.add(sp, Nat.add(h, Nat.add(a, 0n))) == Nat.add(Nat.add(sp, h), a) : Nat}:
   %Equal.sym(Nat, Nat.add(a, 0n), a, AR.at_reach.add_zero(a)) : {Nat.add(sp, Nat.add(h, _)) == Nat.add(Nat.add(sp, h), a) : Nat}
   Equal.sym(Nat, Nat.add(Nat.add(sp, h), a), Nat.add(sp, Nat.add(h, a)), AR.at_reach.add_assoc(sp, h, a))
@@ -723,7 +674,6 @@ def ac_bud.here_root(+ls: List<&2, A.Load>, +sp: Nat, +a: Nat) -> {Nat.add(sp, A
   %Equal.sym(Nat, A.here(List.append(&2, A.Load, ls, [A.Load{[], a}])), Nat.add(A.here(ls), Nat.add(a, 0n)), ac_bud.here_snoc(ls, A.Load{[], a})) : {Nat.add(sp, _) == Nat.add(Nat.add(sp, A.here(ls)), a) : Nat}
   ac_bud.snoc_arith(sp, A.here(ls), a)
 
-# a charge appended raises the node at its path
 def ac_bud.shift_snoc(p: List<&2, T.Dir>, +t: T.Node, +ls: List<&2, A.Load>, +a: Nat) -> {A.shift(t, List.append(&2, A.Load, ls, [A.Load{p, a}]), True{}) == CS.bump(p, A.shift(t, ls, True{}), a) : T.Node}:
   match p:
     case Nil{}:
@@ -770,7 +720,6 @@ def ac_bud.raise_add(+u: T.Node, -a: Nat) -> {CS.raise_root(u, a) == T.add_spent
         case T.Info{st, s, lim, sp, dl, q}:
           {==}
 
-# bumping the node n at p is spending at it
 def ac_bud.bump_put(p: List<&2, T.Dir>, +u: T.Node, -n: T.Node, +a: Nat, e: {S.node_at(p, u) == Some{n} : Maybe<&2, T.Node>}) -> {CS.bump(p, u, a) == S.put(p, u, T.add_spent(n, a)) : T.Node}:
   match p:
     case Nil{}:
@@ -791,7 +740,6 @@ def ac_bud.bump_put(p: List<&2, T.Dir>, +u: T.Node, -n: T.Node, +a: Nat, e: {S.n
             case T.Split{+i, +own, +l, +r}:
               Equal.cong(T.Node, T.Node, z => T.Split{i, own, l, z}, CS.bump(rest, r, a), S.put(rest, r, T.add_spent(n, a)), ac_bud.bump_put(rest, r, n, a, e))
 
-# a spend that fits a running node is taken
 def ac_bud.spend_took(+n: T.Node, +a: Nat, -k: Nat, er: {T.running(T.st_of(T.info(n))) == True{} : Bool}, ef: {T.lim_fits(a, T.free(n)) == True{} : Bool}) -> {T.local(T.OpSpend{a}, n, k) == T.Took{T.add_spent(n, a)} : T.Step}:
   match n:
     case T.Leaf{i}:
@@ -821,17 +769,12 @@ def ac_bud.spend_took(+n: T.Node, +a: Nat, -k: Nat, er: {T.running(T.st_of(T.inf
             case T.Cancelled{}:
               Logic.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Cancelled{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Cancelled{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
 
-# the tree's step for the help's charge at p
 def ac_bud.edit_spend(+p: List<&2, T.Dir>, +u: T.Node, +n: T.Node, +a: Nat, +k: Nat, e: {S.node_at(p, u) == Some{n} : Maybe<&2, T.Node>}, er: {T.running(T.st_of(T.info(n))) == True{} : Bool}, ef: {T.lim_fits(a, T.free(n)) == True{} : Bool}) -> {T.edit(p, u, T.OpSpend{a}, k) == T.Took{S.put(p, u, T.add_spent(n, a))} : T.Step}:
   %E.at_edit.edit_at(p, u, T.OpSpend{a}, k) : {_ == T.Took{S.put(p, u, T.add_spent(n, a))} : T.Step}
   %Equal.sym(Maybe<&2, T.Node>, S.node_at(p, u), Some{n}, e) : {E.at_edit.via(_, p, u, T.OpSpend{a}, k) == T.Took{S.put(p, u, T.add_spent(n, a))} : T.Step}
   %Equal.sym(T.Step, T.local(T.OpSpend{a}, n, E.at_edit.npred(p, k)), T.Took{T.add_spent(n, a)}, ac_bud.spend_took(n, a, E.at_edit.npred(p, k), er, ef)) : {E.at_edit.lift(_, p, u) == T.Took{S.put(p, u, T.add_spent(n, a))} : T.Step}
   {==}
 
-# Help leaves
-# -----------
-
-# a spend sp fits the Value limit lim (an Unlimited limit: no)
 def ac_bud.vfit(sp: Nat, lim: T.Lim) -> Bool:
   match lim:
     case T.Unlimited{}:
@@ -839,7 +782,6 @@ def ac_bud.vfit(sp: Nat, lim: T.Lim) -> Bool:
     case T.Value{x}:
       Nat.is_le(sp, x)
 
-# every running help leaf has a Value limit its spend fits
 def ac_bud.hv(hs: List<&2, A.Help>) -> Bool:
   match hs:
     case Nil{}:
@@ -897,7 +839,6 @@ def ac_bud.all_nil_snoc(ls: List<&2, A.Load>, -a: Nat, h: {ac_bud.all_nil(ls) ==
             case Con{d, q}:
               Logic.absurd({ac_bud.all_nil(List.append(&2, A.Load, A.Load{d <> q, n} <> rest, [A.Load{[], a}])) == True{} : Bool}, h)
 
-# a charge appended at a node of t keeps the loads placed
 def ac_bud.placed_snoc(+t: T.Node, +ls: List<&2, A.Load>, p: List<&2, T.Dir>, +a: Nat, +hp: {ac_bud.placed(t, ls) == True{} : Bool}, +hx: {Maybe.is_some(&2, T.Node, A.node_at(p, t)) == True{} : Bool}) -> {ac_bud.placed(t, List.append(&2, A.Load, ls, [A.Load{p, a}])) == True{} : Bool}:
   match t:
     case T.Leaf{i}:
@@ -934,11 +875,6 @@ def ac_bud.some_shift(m: Maybe<&2, T.Node>, -ls: List<&2, A.Load>, -up: Bool, -n
     case Some{x}:
       {==}
 
-# The invariant
-# -------------
-
-# a crown reachable from a root with the limit Value m: its view is Good
-# with the root's scope and limit, its loads are placed, its help leaves fit
 def ac_bud.CB(c: A.Crown, +b: T.Bounds, +s: List<&2, Bool>, +m: Nat) -> Data:
   match c:
     case A.Crown{+t, +hs}:
@@ -951,9 +887,6 @@ def ac_bud.inv_cb(+v: T.Node, +b: T.Bounds, +hs: List<&2, A.Help>, -s: List<&2, 
 def ac_bud.inv_uncb(+v: T.Node, +b: T.Bounds, +hs: List<&2, A.Help>, -s: List<&2, Bool>, -lim: T.Lim, +iv: AR.at_reach.Inv(v, A.cbounds(b, hs), s, lim)) -> AR.at_reach.Inv(v, b, s, lim):
   (g, rest) = iv
   (AR.at_reach.tr(Nat, T.bound_depth(A.cbounds(b, hs)), T.bound_depth(b), z => AR.at_reach.Good(v, z), R.ac_reach.depth_cb(b, hs), g), rest)
-
-# Tree events
-# -----------
 
 def ac_bud.one_lle(f: Bool, st: T.Status, lim: T.Lim, +sp: Nat, h1: {Bool.or(Bool.not(T.running(st)), ac_bud.vfit(sp, lim)) == True{} : Bool}) -> {Nat.is_le(A.charge_if(T.running(A.sweep_st(f, st)), lim, sp), A.charge_if(T.running(st), lim, sp)) == True{} : Bool}:
   match f:
@@ -989,7 +922,6 @@ def ac_bud.one_hv(f: Bool, st: T.Status, -lim: T.Lim, -sp: Nat, h1: {Bool.or(Boo
     case False{}:
       h1
 
-# the sweep only lowers charges
 def ac_bud.sweep_lle(hs: List<&2, A.Help>, +y: T.Node, +e: T.Ev, +hh: {ac_bud.hv(hs) == True{} : Bool}) -> {ac_bud.lle(A.loads(A.sweep(hs, y, e)), A.loads(hs)) == True{} : Bool}:
   match hs:
     case Nil{}:
@@ -1031,9 +963,6 @@ def ac_bud.on_cb(+s: T.Step, +t: T.Node, +hs: List<&2, A.Help>, +b: T.Bounds, +s
       ac_bud.on_took(x, t, hs, b, s0, m, e, hh, gro, pv, AR.at_reach.tr(T.Node, x, A.shift(A.shift(x, A.loads(hs), False{}), A.loads(hs), True{}), z => AR.at_reach.Inv(z, b, s0, T.Value{m}), Equal.sym(T.Node, A.shift(A.shift(x, A.loads(hs), False{}), A.loads(hs), True{}), x, ac_bud.roundtrip(x, A.loads(hs), cx)), ivx))
     case T.Refused{why}:
       cb
-
-# Help
-# ----
 
 def ac_bud.fit_cb(ok: Bool, +n: T.Node, +t: T.Node, +hs: List<&2, A.Help>, +p: List<&2, T.Dir>, +a: Nat, +margin: Nat, +b: T.Bounds, +s0: List<&2, Bool>, +m: Nat, +cb: ac_bud.CB(A.Crown{t, hs}, b, s0, m), +em: {A.node_at(p, A.view(t, hs)) == Some{n} : Maybe<&2, T.Node>}, +er: {T.running(T.st_of(T.info(n))) == True{} : Bool}, +eok: {T.lim_fits(a, T.free(n)) == ok : Bool}) -> ac_bud.CB(A.cafter(A.help_fit(ok, n, t, hs, p, a, margin), A.Crown{t, hs}), b, s0, m):
   match ok:
@@ -1080,10 +1009,6 @@ def ac_bud.help_cb(+mm: Maybe<&2, T.Node>, +t: T.Node, +hs: List<&2, A.Help>, +p
     case Some{+n}:
       ac_bud.run_cb(T.running(T.st_of(T.info(n))), n, t, hs, p, a, room, margin, b, s0, m, cb, em, {==})
 
-# Help leaf spend and end
-# -----------------------
-
-# a spend keeps the loads; the help leaves still fit
 def ac_bud.HB(r: A.HRes, +hs: List<&2, A.Help>) -> Data:
   match r:
     case A.HOk{xs}:
@@ -1155,7 +1080,6 @@ def ac_bud.hres_cb(+r: A.HRes, +t: T.Node, +hs: List<&2, A.Help>, +b: T.Bounds, 
     case A.HNo{why}:
       cb
 
-# an end lowers the loads; the help leaves still fit
 def ac_bud.HE(r: A.HRes, +hs: List<&2, A.Help>) -> Data:
   match r:
     case A.HOk{xs}:
@@ -1229,9 +1153,6 @@ def ac_bud.hres_cb_end(+r: A.HRes, +t: T.Node, +hs: List<&2, A.Help>, +b: T.Boun
     case A.HNo{why}:
       cb
 
-# The step and the run
-# --------------------
-
 def ac_bud.cb_iv(+t: T.Node, +hs: List<&2, A.Help>, +b: T.Bounds, +s0: List<&2, Bool>, +m: Nat, +cb: ac_bud.CB(A.Crown{t, hs}, b, s0, m)) -> AR.at_reach.Inv(A.view(t, hs), b, s0, T.Value{m}):
   (iv, cb1) = cb
   iv
@@ -1261,9 +1182,6 @@ def ac_bud.run_cb_all(evs: List<&2, A.CEv>, +b: T.Bounds, +c: A.Crown, +s0: List
     case Con{+e, es}:
       ac_bud.run_cb_all(es, b, A.cafter(A.hstep(b, c, e), c), s0, m, ac_bud.step_cb(b, c, e, s0, m, cb))
 
-# The bound
-# ---------
-
 def ac_bud.one_ch(st: T.Status, lim: T.Lim, +sp: Nat, h1: {Bool.or(Bool.not(T.running(st)), ac_bud.vfit(sp, lim)) == True{} : Bool}) -> {Nat.is_le(sp, A.charge_if(T.running(st), lim, sp)) == True{} : Bool}:
   match st:
     case T.Running{}:
@@ -1279,7 +1197,6 @@ def ac_bud.one_ch(st: T.Status, lim: T.Lim, +sp: Nat, h1: {Bool.or(Bool.not(T.ru
     case T.Cancelled{}:
       AR.at_reach.le_refl(sp)
 
-# what the help leaves spent is at most what they charge
 def ac_bud.hspent_le(hs: List<&2, A.Help>, +hh: {ac_bud.hv(hs) == True{} : Bool}) -> {Nat.is_le(CS.helps_spent(hs), ac_bud.lsum(A.loads(hs))) == True{} : Bool}:
   match hs:
     case Nil{}:
@@ -1300,6 +1217,5 @@ def ac_bud.fin(+c: A.Crown, +b: T.Bounds, +s0: List<&2, Bool>, +m: Nat, +cb: ac_
       +fb = AR.at_reach.tr(Nat, S.spent_all(A.shift(t, A.loads(hs), True{})), Nat.add(S.spent_all(t), ac_bud.lsum(A.loads(hs))), z => {Nat.is_le(z, m) == True{} : Bool}, ac_bud.spent_shift(t, A.loads(hs), hp), fa)
       AR.at_reach.le_trans(Nat.add(S.spent_all(t), CS.helps_spent(hs)), Nat.add(S.spent_all(t), ac_bud.lsum(A.loads(hs))), m, AR.at_reach.add_mono_l(S.spent_all(t), CS.helps_spent(hs), ac_bud.lsum(A.loads(hs)), ac_bud.hspent_le(hs, hh)), fb)
 
-# under a Value root limit every reachable crown's spend fits it
 def ac_bud.budget(+evs: List<&2, A.CEv>, +b: T.Bounds, +s: List<&2, Bool>, +m: Nat, +dl: T.Lim) -> {Nat.is_le(CS.crown_spent(A.crun(evs, b, A.cinit(s, T.Value{m}, dl))), m) == True{} : Bool}:
   ac_bud.fin(A.crun(evs, b, A.cinit(s, T.Value{m}, dl)), b, s, m, ac_bud.run_cb_all(evs, b, A.cinit(s, T.Value{m}, dl), s, m, (AR.at_reach.init_inv(b, s, T.Value{m}, dl), ({==}, {==}))))

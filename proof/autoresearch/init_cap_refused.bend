@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW init_cap_refused: the name passes the code's
-# test (AE.ev.name), and a cap of 0 fails its cap test
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP

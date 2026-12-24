@@ -5,9 +5,6 @@ use anyhow::{anyhow, Context, Result};
 use crate::session_archive::restore_session;
 use crate::session_store::{list_sessions, SessionInfo};
 
-/// One selector match against saved sessions (TS
-/// `resolveCatalogSessionMatch`): the session id is addressable by prefix,
-/// the name only exactly. More than one match is ambiguous.
 fn catalog_session_match<'a>(
   sessions: impl IntoIterator<Item = &'a SessionInfo>,
   selector: &str,
@@ -35,16 +32,6 @@ fn catalog_session_in_scope<'a>(
   catalog_session_match(sessions.iter(), selector)
 }
 
-/// Resolve one selector to a saved session (TS catalog `resolve`):
-/// cwd-scoped sessions first, the whole catalog second. The returned info
-/// carries the session's own cwd for the wake create. Misses are `None`,
-/// so the caller answers with its unknown-target error, not a catalog one.
-///
-/// A miss in the live catalog falls back to the archive (session-archiving
-/// parity with the TS archived lifecycle: an archived session stays
-/// reachable via its resume selector). The archived match RESTORES first —
-/// it moves back into the sessions dir — so the wake spawns over the live
-/// path and the session is fully addressable again.
 pub(crate) fn resolve_saved_session(
   sessions_dir: &Path,
   archive_dir: &Path,
@@ -115,12 +102,10 @@ mod tests {
     let dir = temp_dir();
     let archive = dir.join("archive");
     let (id, _path) = write_session(&dir, "/work/a", Some("alpha"));
-    // A different cwd still resolves through the global pass.
     let found = resolve_saved_session(&dir, &archive, "alpha", "/work/other")
       .unwrap()
       .expect("global fallback");
     assert_eq!(found.id, id);
-    // The local pass serves the session's own cwd.
     let found = resolve_saved_session(&dir, &archive, &id[..8], "/work/a")
       .unwrap()
       .expect("local pass");
@@ -145,7 +130,6 @@ mod tests {
     let archive = dir.join("archive");
     std::fs::create_dir_all(&archive).unwrap();
     let (id, path) = write_session(&archive, "/work/a", Some("alpha"));
-    // The archived file restores and resolves with its live path.
     let found = resolve_saved_session(&dir, &archive, "alpha", "/work/a")
       .unwrap()
       .expect("archived name resolves");
@@ -153,8 +137,6 @@ mod tests {
     assert_eq!(found.path, dir.join(session_file_name(&id)));
     assert!(dir.join(session_file_name(&id)).is_file(), "restored live");
     assert!(!path.is_file(), "left the archive");
-    // After the restore the live catalog serves the selector, and a
-    // second resolve does not fail (no stale archive row).
     let again = resolve_saved_session(&dir, &archive, "alpha", "/work/a")
       .unwrap()
       .expect("live again");

@@ -29,7 +29,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// A tool call of `dyn` with `arguments`.
 fn dyn_call(call_id: &str, arguments: &Value) -> AssistantMessage {
   let Value::Object(arguments) = arguments.clone() else {
     unreachable!("an object literal");
@@ -59,7 +58,6 @@ fn build_adds_the_intent_and_a_version_and_keeps_every_parameter() {
       "title": "v3",
       "properties": { "a": { "type": "string" }, "i": { "type": "string" } },
   }));
-  // The intent's wording is tool_contract's; this pins its place and type.
   let intent = build(&declared).json()["properties"]["i"].clone();
   assert_eq!(intent["type"], json!("string"));
   assert_eq!(
@@ -94,7 +92,6 @@ async fn the_roster_stays_fixed_while_a_late_tool_is_reached_through_dyn() {
   let faux = faux_provider(RegisterFauxProviderOptions::default());
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(faux.provider.clone());
-  // Each request records the roster it sends.
   let sent: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
   let step = |reply: AssistantMessage| {
     let sent = Arc::clone(&sent);
@@ -156,7 +153,6 @@ async fn the_roster_stays_fixed_while_a_late_tool_is_reached_through_dyn() {
     .expect("submitted");
   root.wait_for_idle(cx()).await.expect("idle");
 
-  // A host tool joins after the first request: only `dyn` reaches it.
   let late = ToolRegistration::new(
     "late_echo",
     "Echoes text.",
@@ -177,7 +173,6 @@ async fn the_roster_stays_fixed_while_a_late_tool_is_reached_through_dyn() {
     .expect("submitted");
   root.wait_for_idle(cx()).await.expect("idle");
 
-  // Every change of the roster is rejected.
   let rejection = |result: SessionResult<()>| {
     let Err(SessionError::Other(error)) = result else {
       panic!("not rejected");

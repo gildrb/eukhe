@@ -25,13 +25,10 @@ use crate::types::{
   DeliveryMode, MenuPress, Takeover, Window, WindowFilter, WindowId, WindowSelector,
 };
 
-/// Answers a caller; one that stopped waiting needs no answer.
 fn answer<T>(reply: &mpsc::SyncSender<T>, value: T) {
   reply.send(value).ok();
 }
 
-/// Opens the backend, reports it through `ready`, then serves `inbox` until
-/// every sender is gone.
 pub(super) fn run(
   options: &SessionOptions,
   cancel: CancelSource,
@@ -56,18 +53,15 @@ pub(super) fn run(
   }
 }
 
-/// The session's state on its worker thread.
 struct Worker<'o> {
   backend: Backend,
   registry: Registry<AxHandle>,
-  /// Each window's last delivered screenshot.
   frames: HashMap<WindowId, FrameGeometry>,
   listener: Listener,
   options: &'o SessionOptions,
   cancel: CancelSource,
 }
 
-/// What every attempt of one step shares.
 #[derive(Clone, Copy)]
 struct Attempt<'a> {
   window: &'a Window,
@@ -135,7 +129,6 @@ impl Worker<'_> {
     Ok(selector.resolve(self.backend.windows()?)?)
   }
 
-  /// Watches the user's input into `window`'s app from now on.
   fn touch(&mut self, window: &Window) {
     if let Some(pid) = window.pid {
       self.listener.touch(pid, &window.app);
@@ -208,8 +201,6 @@ impl Worker<'_> {
     applications::open(request)
   }
 
-  /// Runs `steps` in order under the input lease, stopping after the
-  /// first step that is not confirmed.
   fn act(
     &mut self,
     selector: &WindowSelector,
@@ -289,8 +280,6 @@ impl Worker<'_> {
     }
   }
 
-  /// Sends `input` in the background; when the background route refuses
-  /// and the policy allows it, reruns it once as a takeover.
   fn send<T>(
     &mut self,
     attempt: Attempt<'_>,
@@ -327,12 +316,9 @@ impl Worker<'_> {
     }
   }
 
-  /// Arms the physical Escape stop for a takeover.
   fn escape_stop(&self) -> Result<Option<EscapeMonitor>, Error> {
     match EscapeMonitor::start(self.cancel.emergency_stop()) {
       Ok(monitor) => Ok(Some(monitor)),
-      // A desktop without the stop takes over without it; a cancel
-      // still stops the takeover.
       Err(Error::Refused(Refusal::Unsupported {
         feature: Feature::EscapeStop,
       })) => Ok(None),
@@ -340,8 +326,6 @@ impl Worker<'_> {
     }
   }
 
-  /// Sends `input` to `reference`'s element, naming where the element went
-  /// when the app destroyed or relabelled it.
   fn on_element<T>(
     &mut self,
     attempt: Attempt<'_>,
@@ -355,8 +339,6 @@ impl Worker<'_> {
     result.map_err(|error| self.stale(attempt, reference, error, read))
   }
 
-  /// The live element `reference` names in the step's window, held to the
-  /// role and label it was read with.
   fn element(
     &mut self,
     attempt: Attempt<'_>,
@@ -405,8 +387,6 @@ impl Worker<'_> {
     Ok((handle, read))
   }
 
-  /// Points a ref read in a table row at the row's rebuilt copy once its
-  /// own element is gone; returns the whole read when no copy matched.
   fn follow_row(
     &mut self,
     attempt: Attempt<'_>,
@@ -428,8 +408,6 @@ impl Worker<'_> {
     }
   }
 
-  /// Turns an element's `Vanished` or `ReadsAs` into a `StaleRef` naming
-  /// the one candidate the window holds.
   fn stale(
     &mut self,
     attempt: Attempt<'_>,
@@ -492,15 +470,11 @@ impl Worker<'_> {
     Ok(Done::Delivered)
   }
 
-  /// After a write: a confirmed write to an element that now reads as
-  /// another control may have gone to that control.
   fn confirm_read_as(&mut self, reference: ElementRef) -> Result<(), Error> {
     let Some(held) = self.registry.held(reference) else {
       return Ok(());
     };
     let handle = self.registry.resolve(reference)?.0.clone();
-    // A read failing after the write (the app rebuilt the element) cannot
-    // tell: the write's own read-back stands.
     let Ok(props) = self.backend.props(&handle) else {
       return Ok(());
     };
@@ -534,9 +508,6 @@ impl Worker<'_> {
     .map(|()| Done::Delivered)
   }
 
-  /// The window a pointer step goes to, as it is now, and the global point:
-  /// an element's center, or a frame pixel mapped through the window's
-  /// last screenshot.
   fn point<'a>(
     &mut self,
     attempt: Attempt<'a>,
@@ -565,8 +536,6 @@ impl Worker<'_> {
     }
   }
 
-  /// Resolves `path` level by level against the menus the window offers,
-  /// then presses the command it names.
   fn menu(&mut self, attempt: Attempt<'_>, path: &MenuPath) -> Result<Done, Error> {
     let labels = path.labels();
     let mut resolved: Vec<String> = Vec::with_capacity(labels.len());

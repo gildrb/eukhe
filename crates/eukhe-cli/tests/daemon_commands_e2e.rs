@@ -22,12 +22,6 @@ mod process;
 use eukhe::eukhe_env;
 use process::Daemon;
 
-/// Environment keys this box's own eukhe worker sets; they must not leak
-/// into spawned daemons or their session workers. `EUKHE_PACKAGE_DIR` is
-/// scrubbed too: it overrides both binaries' package-manifest resolution,
-/// and a value pointing at the Rust checkout (where gate runners point it
-/// for kernel-runtime resolution) makes the TS CLI read a nonexistent
-/// `package.json` and exit before it can serve anything.
 const SCRUB_ENV: [&str; 10] = [
   "EUKHE_INTERNAL_DAEMON_WORKER",
   "EUKHE_INTERNAL_DAEMON_WORKER_TOKEN",
@@ -41,10 +35,6 @@ const SCRUB_ENV: [&str; 10] = [
   "EUKHE_PACKAGE_DIR",
 ];
 
-/// Locate the built `eukhe-daemon` binary next to this crate's `eukhe`
-/// binary. Cargo builds bins of the crate under test only, so this resolves
-/// under the workspace gate (`cargo test --workspace`) and asks for an
-/// explicit build otherwise.
 fn daemon_binary() -> PathBuf {
   let profile_dir = Path::new(env!("CARGO_BIN_EXE_eukhe"))
     .parent()
@@ -60,7 +50,6 @@ fn daemon_binary() -> PathBuf {
   daemon
 }
 
-/// The installed TS binary, when present (`EUKHE_TS_BINARY`).
 fn ts_binary() -> Option<PathBuf> {
   let path = PathBuf::from(std::env::var_os("EUKHE_TS_BINARY")?);
   path.exists().then_some(path)
@@ -87,8 +76,6 @@ fn spawn_daemon(binary: &Path, socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(&mut command, socket, Duration::from_secs(10))
 }
 
-/// A raw JSONL protocol client, mirroring the harness in
-/// `crates/eukhe-daemon/tests/supervisor_e2e/main.rs`.
 struct Wire {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -158,8 +145,6 @@ impl Wire {
   }
 }
 
-/// Create one session on the daemon (the scripted engine for the Rust
-/// supervisor, a real session worker for the TS one).
 fn create_session(
   wire: &mut Wire,
   id: &str,
@@ -187,8 +172,6 @@ fn create_session(
     .to_string()
 }
 
-/// Run a CLI binary in an isolated environment (agent dir + TMPDIR point into
-/// the temp dir so the default socket path resolves inside it too).
 fn run_cli(binary: &Path, dir: &Path, agent_dir: &Path, args: &[&str]) -> Output {
   let mut command = Command::new(binary);
   eukhe_env(&mut command)
@@ -210,8 +193,6 @@ fn stderr(output: &Output) -> String {
   String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Replace volatile tokens (age buckets, hex ids, uuids, timestamps) so outputs
-/// captured at different moments compare equal.
 fn normalize(text: &str) -> String {
   text
     .split('\n')
@@ -292,8 +273,6 @@ fn hex_display_id_normalizes_as_a_timestamp_even_when_it_reads_as_an_age() {
   assert_eq!(normalize_token("PM"), "<time>");
 }
 
-/// Recursively sort object keys so TS (insertion order) and Rust (sorted) JSON
-/// key orders compare equal.
 fn canonicalize(value: &Value) -> Value {
   match value {
     Value::Object(map) => {
@@ -310,14 +289,12 @@ fn canonicalize(value: &Value) -> Value {
   }
 }
 
-/// CLI args with the daemon socket flag prepended.
 fn list_args<'a>(socket: &'a str, rest: &[&'a str]) -> Vec<&'a str> {
   let mut args: Vec<&'a str> = vec!["--daemon-socket", socket];
   args.extend(rest.iter().copied());
   args
 }
 
-/// The two CLIs under comparison and their shared sandbox.
 struct CliPair {
   ts: PathBuf,
   rust: PathBuf,
@@ -326,7 +303,6 @@ struct CliPair {
 }
 
 impl CliPair {
-  /// Run one command through both CLIs and record any output mismatch.
   fn compare(&self, failures: &mut Vec<String>, ts_args: &[&str], rs_args: &[&str], label: &str) {
     let ts_out = run_cli(&self.ts, &self.dir, &self.agent_dir, ts_args);
     let rs_out = run_cli(&self.rust, &self.dir, &self.agent_dir, rs_args);
@@ -358,7 +334,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   let daemon = spawn_daemon(&daemon_binary(), &socket, &agent_dir);
   let socket_str = socket.to_string_lossy().to_string();
 
-  // Golden: empty list (TS binary output).
   let list = run_cli(
     &cli,
     dir.path(),
@@ -376,7 +351,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   );
   assert_eq!(stdout(&list_all), "No agents.\n");
 
-  // Golden: unknown list option (TS binary error).
   let bogus = run_cli(
     &cli,
     dir.path(),
@@ -386,7 +360,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   assert_eq!(bogus.status.code(), Some(2));
   assert_eq!(stderr(&bogus), "Error: Unknown list option: --bogus\n");
 
-  // Golden: empty sessions table messages (TS binary output).
   let sessions_empty = run_cli(
     &cli,
     dir.path(),
@@ -404,7 +377,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   );
   assert_eq!(stdout(&sessions_all), "No agents.\n");
 
-  // Golden: unknown sessions option (TS binary error).
   let sessions_bogus = run_cli(
     &cli,
     dir.path(),
@@ -417,7 +389,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     "Error: Unknown sessions option: --bogus\n"
   );
 
-  // One scripted session.
   let script = dir.path().join("script.json");
   std::fs::write(
     &script,
@@ -449,7 +420,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     "table shape must match the TS golden"
   );
 
-  // The --json output carries the daemon's summary rows unmodified.
   let list_json = run_cli(
     &cli,
     dir.path(),
@@ -492,8 +462,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     "sessions table shape must match the TS golden"
   );
 
-  // The sessions --json dump is the same list RPC data (the sessions
-  // command reuses it, TS `runSessions`).
   let sessions_json = run_cli(
     &cli,
     dir.path(),
@@ -507,7 +475,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     .expect("the parity session row in the sessions jsonl");
   assert_eq!(parity_row["name"], "parity");
 
-  // Golden: rename output (TS binary).
   let rename = run_cli(
     &cli,
     dir.path(),
@@ -517,7 +484,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   assert_eq!(rename.status.code(), Some(0), "{}", stderr(&rename));
   assert_eq!(stdout(&rename), format!("Renamed {session} to renamed\n"));
 
-  // Golden: stop output (TS binary).
   let stop = run_cli(
     &cli,
     dir.path(),
@@ -535,7 +501,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   );
   assert_eq!(stdout(&list), "No active agents.\n");
 
-  // Golden: unknown selector error (TS binary).
   let stop_missing = run_cli(
     &cli,
     dir.path(),
@@ -548,7 +513,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     "Error: Unknown active session: missing-selector\n"
   );
 
-  // Saved sessions still appear in list --all after the stop.
   let list_all = run_cli(
     &cli,
     dir.path(),
@@ -633,12 +597,6 @@ fn cli_connect_error_matches_ts_golden() {
   );
 }
 
-/// The schedule commands' usage errors fire in the public router's
-/// validation, before any daemon request, and every valid invocation passes
-/// validation and reaches the connection attempt. The goldens are the TS
-/// binary's byte-identical output; `--daemon-socket` before the command
-/// rotates into the schedule operands, a shape the TS CLI rejects with the
-/// same usage error.
 #[test]
 fn schedule_usage_errors_and_valid_invocations() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -678,14 +636,11 @@ fn schedule_usage_errors_and_valid_invocations() {
   ];
   for (args, golden) in usage_shapes {
     let out = run_cli(&cli, dir.path(), &agent_dir, &args);
-    // Missing input: the usage class exits 2.
     assert_eq!(out.status.code(), Some(2), "{args:?}");
     assert_eq!(stdout(&out), "", "{args:?}");
     assert_eq!(stderr(&out), golden, "{args:?}");
   }
 
-  // Valid invocations pass validation and fail only at the connection
-  // attempt (the temp TMPDIR holds no daemon socket): no usage message.
   let valid_shapes = [
     vec!["schedule", "list"],
     vec!["schedule", "list", "--all"],
@@ -700,8 +655,6 @@ fn schedule_usage_errors_and_valid_invocations() {
     assert_eq!(out.status.code(), Some(1), "{args:?}");
     let err = stderr(&out);
     if args.contains(&"--json") {
-      // A `--json` run reports the connect failure as the one-line
-      // machine document on stderr, stdout empty.
       assert_eq!(stdout(&out), "", "{args:?}");
       let document: serde_json::Value =
         serde_json::from_str(err.trim()).expect("json error document");
@@ -772,7 +725,6 @@ fn ts_daemon_differential_cli_output() {
     pair.compare(failures, ts_args, rs_args, label);
   };
 
-  // Both CLIs against the same TS daemon: identical normalized output.
   compare(&mut failures, &["list"], &["list"], "empty list");
   let (mut wire, hello) = Wire::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello", "TS daemon hello");
@@ -789,8 +741,6 @@ fn ts_daemon_differential_cli_output() {
     failures.push(format!("list --json: ts {ts_json} vs rs {rs_json}"));
   }
 
-  // The sessions operator table (TS #2422): the same list RPC rendered as
-  // the one-line-per-agent table, plus its flag surface.
   compare(
     &mut failures,
     &["sessions"],
@@ -809,10 +759,7 @@ fn ts_daemon_differential_cli_output() {
     &["sessions", "--bogus"],
     "sessions unknown option",
   );
-  // The sessions --json contract is jsonl rows now: the TS comparison
-  // for the old single-document shape no longer applies.
 
-  // Both renames target the same session with the same new name.
   let rename: Vec<&str> = vec!["rename", primary.as_str(), "parity-renamed"];
   compare(&mut failures, &rename, &rename, "rename");
   let ts_send = run_cli(
@@ -935,8 +882,6 @@ fn ts_daemon_differential_cli_output() {
     ],
     "daemon-socket before schedule cancel",
   );
-  // TS stops the primary session, the Rust CLI stops the secondary one:
-  // both must print the same golden output.
   let ts_stop_args: Vec<&str> = vec!["stop", primary.as_str()];
   let rust_stop_args: Vec<&str> = vec!["stop", tertiary.as_str()];
   compare(&mut failures, &ts_stop_args, &rust_stop_args, "stop");

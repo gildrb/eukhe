@@ -46,7 +46,6 @@ ENTRIES_RS = "crates/eukhe-bend/src/entries.rs"
 CORE_C = "crates/eukhe-bend/c/core.c"
 TOOLCHAIN = ROOT / ".github" / "scripts" / "toolchain.env"
 BEND_BIN = os.environ.get("BEND_BIN") or "bend"
-# The segments crates/eukhe-bend/c/shim.c enters.
 SEGMENTS = ("FID_ffi", "FID_open", "FID_step", "FID_close")
 
 AREA = re.compile(r"^ffi_([a-z][a-z0-9_]*)\.bend$")
@@ -250,10 +249,6 @@ def core_bend(xs: list[Area]) -> str:
   return "\n".join(o) + "\n"
 
 
-# The debugging CLI: `core call <entry> <input>` prints the call's reply;
-# `core open <entry> <input> [<event>...]` prints the open's reply, then each
-# step's reply. It reaches every entry with run-time data, so each keeps its
-# segment.
 CLI = [
   "",
   "# The debugging CLI (bend bend/core.bend call|open ...).",

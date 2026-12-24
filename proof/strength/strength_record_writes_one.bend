@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW strength_record_writes_one
-#
-# PROOF: with a check at the index, the model's put writes the checks with that
-# one's mark replaced (LS.sg.put_some), so the record is admitted; read at
-# every index j, those checks are the remarked one at the index and the
-# old ones elsewhere (LS.sg.nth_set: induction on j, the index and the
-# checks).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

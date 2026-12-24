@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_undo.bend answers Got{x, rest} only for an input that is the spec's spelling of x before rest, every number within the wire (unx.*: a predicate per decoder answer, carried stage by stage with wire_nat_exact, wire_nat_decoded_fits, wire_list_exact with wire_nats_spells, the glob area's ge.nats_fit, and LA.unb.rx for the rows). The entry answers a value only for a request read whole with nothing left.
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU
@@ -48,7 +44,6 @@ def unx.base(-s: String, +l: List<&2, Nat>, +s2: String, pre: {s == Wr.put_nat(0
     case Wr.Bad{}:
       Unit{}
 
-# a list of Nats decoded is its spelling, and fits
 def unx.nats(+s1: String, +l: List<&2, Nat>, +s2: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s1) == Wr.Got{l, s2} : Wr.Dec<List<&2, Nat>>}) -> {s1 == LawsBase.wire_spell_nats(l, s2) : String}:
   Equal.trans(String, s1, Wr.put_list(~Nat, ~Wr.put_nat, l, s2), LawsBase.wire_spell_nats(l, s2), Wire.wire_list_exact(s1, l, s2, ed), Wire.wire_nats_spells(l, s2))
 
@@ -107,7 +102,6 @@ def unx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def unx.top(-s: String, d: Wr.Dec<FU.Req>, rp: unx.RP(s, d), ok: {LawsBase.wire_opens_err(FU.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FU.Req, r => {s == Undo.sp_w_req(r, "") : String} & {Undo.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

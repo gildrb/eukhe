@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_rounds_quiet_while_many_left
-#
-# PROOF: the rounds left are 11 + x (LA.stb.sub_zero, LA.stb.sub_add), past the threshold of 10.
-
 import Base
 import ../../bend/stop.bend as S
 import ./base.bend as LA

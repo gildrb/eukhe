@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW work_list_entry_refuses
-#
-# PROOF: the entry answers either a hand-back, which opens with its tag
-# (never 'E': wire_nat_not_err), or the one error form; so an answer that
-# opens with 'E' is that error form.
-
 import Base
 import ../../bend/work_list.bend as Wl
 import ../../bend/ffi_work_list.bend as FWl

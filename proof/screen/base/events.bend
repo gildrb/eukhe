@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of laws/screen/events.bend share: equal ids, states and
-# lengths compare True, and conjunctions of True are True
-
 import Base
 import ../../../bend/screen.bend as Sc
 import ../../../laws/screen/events.bend as ScreenEvents
@@ -12,7 +9,6 @@ def ev.refl(n: Nat) -> {True{} == Nat.is_eq(n, n) : Bool}:
     case 1n+p:
       ev.refl(p)
 
-# a number equals itself
 def ev.t(+n: Nat) -> {Nat.is_eq(n, n) == True{} : Bool}:
   Equal.sym(Bool, True{}, Nat.is_eq(n, n), ev.refl(n))
 
@@ -25,7 +21,6 @@ def ev.st_refl(s: Sc.St) -> {True{} == ScreenEvents.tx_st_eq(s, s) : Bool}:
     case Sc.Comm{}:
       {==}
 
-# a state equals itself
 def ev.st_t(+s: Sc.St) -> {ScreenEvents.tx_st_eq(s, s) == True{} : Bool}:
   Equal.sym(Bool, True{}, ScreenEvents.tx_st_eq(s, s), ev.st_refl(s))
 

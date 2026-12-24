@@ -110,7 +110,6 @@ impl Drop for Teardown {
     }
     for pid in &self.workers {
       if let Ok(raw) = i32::try_from(*pid) {
-        // Best effort: the worker may already be gone.
         let _ = nix::sys::signal::kill(
           nix::unistd::Pid::from_raw(raw),
           nix::sys::signal::Signal::SIGKILL,
@@ -187,13 +186,10 @@ async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
     workers: Vec::new(),
   };
 
-  // The crash, ordered by observation: once the run holds, SIGKILL the
-  // supervisor (no graceful stop; its detached worker lives on).
   let kill_session_dir = session_dir.clone();
   let kill_descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket);
   let kill_socket = socket.clone();
   let kill = tokio::spawn(async move {
-    // The run holds once its prompt is in the storage.
     let deadline = Instant::now() + WAIT_BOUND;
     loop {
       let prompted = session_dirs(&kill_session_dir)
@@ -208,8 +204,6 @@ async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
       assert!(Instant::now() < deadline, "the run never started");
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // The session workers of the supervisor: the worker records it
-    // persists (each names its worker's pid).
     let workers: Vec<u32> =
       eukhe_daemon::descriptor::load_descriptors(&kill_descriptor_dir, &kill_socket)
         .into_iter()
@@ -307,7 +301,6 @@ async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session: {storages:?}");
   let transcript = read_transcript(&storages[0]);
-  // One prompt and one answer: the run finished once, nothing re-ran it.
   assert_eq!(role_texts(&transcript, "assistant"), ["survived"]);
   assert_eq!(
     role_texts(&transcript, "user")
@@ -316,8 +309,6 @@ async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
       .count(),
     1
   );
-  // The new supervisor adopted the worker that outlived the crash: it
-  // still runs (a replaced worker is stopped, a revived one is new).
   assert_eq!(workers.len(), 1, "one worker at the crash: {workers:?}");
   assert!(
     eukhe_types::platform::process::is_process_alive(workers[0]).expect("probe the worker"),

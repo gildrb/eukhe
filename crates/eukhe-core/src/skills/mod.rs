@@ -18,7 +18,6 @@ pub use prompt_templates::{
   LoadPromptTemplatesResult, PromptTemplate,
 };
 
-/// Source provenance for a resource (port of source-info.ts, synthetic form).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceInfo {
@@ -44,7 +43,6 @@ pub enum SourceOrigin {
   TopLevel,
 }
 
-/// Both resource kinds search the user directory before the project.
 fn resource_roots(agent_dir: &Path, cwd: &Path, folder: &str) -> [(&'static str, PathBuf); 2] {
   [
     ("user", agent_dir.join(folder)),
@@ -52,7 +50,6 @@ fn resource_roots(agent_dir: &Path, cwd: &Path, folder: &str) -> [(&'static str,
   ]
 }
 
-/// Sources that pick up a synthetic scope.
 fn scope_for_source(source: &str) -> SourceScope {
   match source {
     "user" => SourceScope::User,
@@ -61,8 +58,6 @@ fn scope_for_source(source: &str) -> SourceScope {
   }
 }
 
-/// Both loaders expand `~`, but without a home skills use `.` and templates
-/// use an empty path. Preserve the spelling in provenance and diagnostics.
 fn resource_path(input: &str, cwd: &Path, missing_home: &str) -> PathBuf {
   let path = input.trim();
   let Some(rest) = path.strip_prefix('~') else {
@@ -75,15 +70,11 @@ fn resource_path(input: &str, cwd: &Path, missing_home: &str) -> PathBuf {
   cwd.join(home)
 }
 
-/// Markdown entry test: the file carries a lowercase `.md` extension
-/// (TS `endsWith('.md')` parity: mixed-case suffixes stay undiscovered, and a
-/// bare `.md` name has no extension and does not count).
 #[must_use]
 pub(crate) fn markdown_file(path: &Path) -> bool {
   path.extension().is_some_and(|ext| ext == "md")
 }
 
-/// [`markdown_file`] for an entry name the directory listing gives as text.
 #[must_use]
 pub fn skill_markdown_name(name: &str) -> bool {
   markdown_file(Path::new(name))
@@ -104,7 +95,6 @@ pub fn create_synthetic_source_info(
   }
 }
 
-/// Python runtime metadata for a Python-backed skill.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillPythonMetadata {
@@ -113,7 +103,6 @@ pub struct SkillPythonMetadata {
   pub pyproject_path: PathBuf,
 }
 
-/// A discovered skill.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Skill {
@@ -141,19 +130,8 @@ impl Skill {
   }
 }
 
-/// The longest skill description the prompt lists, in characters.
 const SKILL_DESCRIPTION_CHARS: usize = 80;
 
-/// Format skills for a system prompt: inside `<skills>` tags, one
-/// `- name: description` line per skill, a Python skill's line naming its
-/// import (`- name (python: import): description`), under a heading that
-/// says where the skills' files are: `<dir>/<name>/SKILL.md:` for a run of
-/// skills whose directory is their name under one parent, else the skill's
-/// own file path. A description longer than [`SKILL_DESCRIPTION_CHARS`]
-/// keeps its first sentence when that has at least 40 characters, else its
-/// words up to the limit and `…` (omp's preview); the skill file has the
-/// rest. The core layer says how to load one. Skills with
-/// disableModelInvocation are excluded.
 #[must_use]
 pub fn format_skills_for_prompt(skills: &[Skill]) -> String {
   let mut text = String::new();
@@ -181,7 +159,6 @@ pub fn format_skills_for_prompt(skills: &[Skill]) -> String {
       text.push(')');
     }
     text.push_str(": ");
-    // One line: every run of whitespace a single space.
     let description = skill.description.split_whitespace().collect::<Vec<_>>();
     let description = description.join(" ");
     if description.chars().count() <= SKILL_DESCRIPTION_CHARS {
@@ -215,10 +192,6 @@ pub fn format_skills_for_prompt(skills: &[Skill]) -> String {
   format!("<skills>\n{}\n</skills>", text.trim_start_matches('\n'))
 }
 
-/// The `<skill ...>` message block of one skill: the file read and the
-/// frontmatter strip behind [`expand_skill_command`], shared with the
-/// server-side request expansion (`durable::skill_expand`). `None` when
-/// the skill file fails to read.
 #[must_use]
 pub(crate) fn skill_block(skill: &Skill) -> Option<String> {
   let content = std::fs::read_to_string(&skill.file_path).ok()?;
@@ -232,12 +205,6 @@ pub(crate) fn skill_block(skill: &Skill) -> Option<String> {
   ))
 }
 
-/// Expand skill commands (`/skill:<name> [args]`) into the `<skill ...>`
-/// message block. Port of `AgentSession._expandSkillCommand`: a non-skill
-/// input passes through unchanged; an unknown skill name passes through
-/// (the surfaces show their own unknown-command notice); a skill file that
-/// fails to read passes through. Returns the skill the expansion used so
-/// the caller can report the invocation.
 #[must_use]
 pub fn expand_skill_command<'a>(text: &str, skills: &'a [Skill]) -> (String, Option<&'a Skill>) {
   let Some((skill, args)) = command_resource(text, "skill:", skills, |skill| &skill.name) else {
@@ -253,8 +220,6 @@ pub fn expand_skill_command<'a>(text: &str, skills: &'a [Skill]) -> (String, Opt
   (block, Some(skill))
 }
 
-/// The first resource with the command's name wins. Arguments remain
-/// literal for skills; only a template parses them as words.
 fn command_resource<'a, T>(
   text: &str,
   prefix: &str,
@@ -304,8 +269,6 @@ mod tests {
     assert_eq!(used.map(|skill| skill.name.as_str()), Some("web-search"));
     let parsed = eukhe_types::skill_blocks::parse_skill_block(&expanded).expect("parses");
     assert_eq!(parsed.name, "web-search");
-    // TS block shape: the references note rides inside the body,
-    // ahead of the frontmatter-stripped skill content.
     assert_eq!(
       parsed.content,
       format!(
@@ -328,8 +291,6 @@ mod tests {
 
   #[test]
   fn an_empty_frontmatter_block_is_a_warned_skip_not_a_panic() {
-    // TS no-frontmatter semantics: the whole document is the body, the
-    // description is missing, the skill is NOT loaded (warning).
     let dir = tempfile::tempdir().expect("tempdir");
     let skill_dir = dir.path().join("bare");
     std::fs::create_dir_all(&skill_dir).expect("mkdir");
@@ -344,7 +305,6 @@ mod tests {
 
   #[test]
   fn an_empty_frontmatter_name_falls_back_to_the_parent_directory() {
-    // TS `frontmatter.name || parentDirName`.
     let dir = tempfile::tempdir().expect("tempdir");
     let skill_dir = dir.path().join("named-dir");
     std::fs::create_dir_all(&skill_dir).expect("mkdir");
@@ -433,8 +393,6 @@ mod tests {
     );
   }
 
-  /// A long description keeps its first sentence when that is long
-  /// enough, else its whole words up to the limit and `…`.
   #[test]
   fn long_descriptions_are_cut_at_a_sentence_or_a_word() {
     let skill = |name: &str, description: &str| Skill {

@@ -19,51 +19,34 @@ use crate::worker::durable_host::wire_messages::{
   assistant_context_tokens, entry_wire_message_with,
 };
 
-/// Records read per storage scan.
 const PAGE_SIZE: usize = 256;
 
-/// One shown entry of the tree.
 #[derive(Debug, Clone)]
 pub(crate) struct TreeEntry {
   pub(crate) record: EntryRecord,
-  /// The nearest shown ancestor (`parentId`); `None` at a root.
   pub(crate) parent: Option<EntryId>,
-  /// The context size the answer before it measured (a compaction's
-  /// `tokensBefore`).
   tokens_before: u64,
 }
 
-/// One user-facing conversation: where its own history starts and where it
-/// ends.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConversationTip {
   pub(crate) id: ConversationId,
-  /// Its newest visible entry (own, else the inherited fork point);
-  /// `None` for an empty conversation without a parent.
   pub(crate) tip: Option<EntryId>,
 }
 
-/// The projected tree of one session.
 #[derive(Debug, Default)]
 pub(crate) struct SessionTree {
-  /// Shown entries in id (creation) order.
   entries: Vec<TreeEntry>,
   by_id: HashMap<EntryId, usize>,
-  /// The user-facing conversations, ascending.
   conversations: Vec<ConversationTip>,
-  /// The main conversation's newest shown entry.
   leaf: Option<EntryId>,
 }
 
-/// Per conversation: its own entries with the shown leaf and context size
-/// through each, and where it inherits from.
 struct Lineage {
   parent: Option<ConversationParent>,
   own: Vec<(EntryId, Option<EntryId>, u64)>,
 }
 
-/// The shown leaf and context size through `at`, an entry visible to
-/// `conversation` (its own, or inherited through its ancestry).
 fn through(
   lineages: &HashMap<ConversationId, Lineage>,
   conversation: ConversationId,
@@ -84,11 +67,7 @@ fn through(
 }
 
 impl SessionTree {
-  /// Read the tree of `harness` with `main` as the main conversation.
-  ///
   /// # Errors
-  ///
-  /// The storage cannot be scanned.
   pub(crate) async fn load(
     harness: &Harness,
     main: ConversationId,
@@ -152,7 +131,6 @@ impl SessionTree {
     Ok(tree)
   }
 
-  /// The main conversation's newest shown entry.
   pub(crate) fn leaf(&self) -> Option<EntryId> {
     self.leaf
   }
@@ -165,8 +143,6 @@ impl SessionTree {
     &self.conversations
   }
 
-  /// `get_session_tree`'s `flatNodes`: every shown entry in creation
-  /// order with its label (`labels(id)` answers `(label, timestamp)`).
   pub(crate) fn flat_nodes(&self, labels: impl Fn(&str) -> Option<(String, String)>) -> Vec<Value> {
     self
       .entries
@@ -183,13 +159,10 @@ impl SessionTree {
       .collect()
   }
 
-  /// The wire entry of one shown entry.
   pub(crate) fn entry_json(&self, id: EntryId) -> Option<Value> {
     self.entry(id).and_then(entry_json)
   }
 
-  /// Every shown entry as typed session entries (the branch-summary
-  /// collection input).
   pub(crate) fn file_entries(&self) -> Vec<eukhe_types::session::FileEntry> {
     self
       .entries
@@ -199,8 +172,6 @@ impl SessionTree {
       .collect()
   }
 
-  /// `get_user_messages_for_forking`: the user messages with text, in
-  /// creation order (`{ entryId, text }`).
   pub(crate) fn user_messages_for_forking(&self) -> Vec<Value> {
     self
       .entries
@@ -213,10 +184,6 @@ impl SessionTree {
   }
 }
 
-/// The text of a user-message entry (TS `_extractUserMessageText`: the
-/// string content, or the text blocks joined); `None` for other entries,
-/// for user messages without text, and for the engine's own inputs
-/// ([`hidden_input`]: they show as hidden custom messages).
 pub(crate) fn user_entry_text(record: &EntryRecord) -> Option<String> {
   if record.kind != USER_ENTRY.kind() || hidden_input(record).is_some() {
     return None;
@@ -228,14 +195,10 @@ pub(crate) fn user_entry_text(record: &EntryRecord) -> Option<String> {
   (!text.is_empty()).then_some(text)
 }
 
-/// Whether the entry is a custom message (TS `custom_message`): a custom
-/// entry, or an engine's own input, which the wire shows as one.
 pub(crate) fn is_custom_entry(record: &EntryRecord) -> bool {
   record.kind == CUSTOM_ENTRY.kind() || hidden_input(record).is_some()
 }
 
-/// The text a custom-message entry re-enters in the editor (TS: the string
-/// content, or the concatenated text blocks); `None` without text.
 pub(crate) fn custom_entry_text(record: &EntryRecord) -> Option<String> {
   let message = entry_wire_message_with(record, 0)?;
   match message.get("content") {
@@ -248,8 +211,6 @@ pub(crate) fn custom_entry_text(record: &EntryRecord) -> Option<String> {
   }
 }
 
-/// The TS `SessionEntry` of one shown entry: `{type, id, parentId,
-/// timestamp, ...payload}`.
 fn entry_json(entry: &TreeEntry) -> Option<Value> {
   let record = &entry.record;
   let message = entry_wire_message_with(record, entry.tokens_before)?;
@@ -301,8 +262,6 @@ fn entry_json(entry: &TreeEntry) -> Option<Value> {
   Some(object)
 }
 
-/// The user-facing conversations (the root and the ownerless forks), in
-/// ascending id order; task-owned conversations are internal.
 async fn user_conversations(
   storage: &dyn Storage,
   cx: &Context,
@@ -328,8 +287,6 @@ async fn user_conversations(
   Ok(conversations)
 }
 
-/// The conversation's own entries, oldest first (its inherited history
-/// ends at the fork point, so the scan starts after it).
 async fn own_entries(
   storage: &dyn Storage,
   conversation: &ConversationRecord,

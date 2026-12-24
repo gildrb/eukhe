@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_watch_stays
-#
-# PROOF: by unfolding; a verdict that owes or is quiet by induction on
-# the polls (pgt.watch_owe, pgt.watch_quiet).
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

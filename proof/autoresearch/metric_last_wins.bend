@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW metric_last_wins
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
@@ -8,7 +6,6 @@ import ../../bend/autoresearch/state.bend as ArS
 import ../../laws/autoresearch/model.bend as Autoresearch
 import ./base/step.bend as AS
 
-# the empty list: the new name is the only one
 def lw.nil(b: Bool, d: ArD.Dec) -> {ArS.lookup.at(b, d, None{}) == Autoresearch.ar_pick(b, Some{d}, None{}) : Maybe<&2, ArD.Dec>}:
   match b:
     case True{}:
@@ -16,7 +13,6 @@ def lw.nil(b: Bool, d: ArD.Dec) -> {ArS.lookup.at(b, d, None{}) == Autoresearch.
     case False{}:
       {==}
 
-# a hit replaced by its new value: n is x or not, the same either way
 def lw.same(c: Bool, d: ArD.Dec, v: ArD.Dec, r: Maybe<&2, ArD.Dec>) -> {ArS.lookup.at(c, d, r) == Autoresearch.ar_pick(c, Some{d}, ArS.lookup.at(c, v, r)) : Maybe<&2, ArD.Dec>}:
   match c:
     case True{}:
@@ -24,7 +20,6 @@ def lw.same(c: Bool, d: ArD.Dec, v: ArD.Dec, r: Maybe<&2, ArD.Dec>) -> {ArS.look
     case False{}:
       {==}
 
-# k is x, n is x, but k is not n: impossible
 def lw.eqx(+k: String, +n: String, +x: String, hk: {k == x : String}, hn: {n == x : String}) -> {String.eq(k, n) == True{} : Bool}:
   %Equal.sym(String, k, x, hk) : {String.eq(_, n) == True{} : Bool}
   %Equal.sym(String, n, x, hn) : {String.eq(x, _) == True{} : Bool}

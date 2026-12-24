@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW core_facts_req_example
-
 import Base
 import ../../laws/facts/budgets.bend as FactsBudgets
 

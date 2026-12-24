@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stall_life_sums_calm
-# By induction on the gaps, the life walk from `last` adds the sum of the
-# gaps before the first one past the deadline to last (rl.go).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

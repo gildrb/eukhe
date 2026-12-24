@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW task_life_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_task_life.bend answers Got{x,
-# rest} only for an input that is the laws' spelling of x before rest
-# (spec/durable/task_life_wire.bend), with every handle and count of x
-# within the wire: a predicate per decoder answer (tx.*P), carried stage
-# by stage with wire_nat_exact, wire_nat_decoded_fits and wire_bool_exact;
-# a list's item loop tracks the items' spelling and their number, so the
-# count read (which fits) is the list's length (tx.ri_*, tx.bi_*). The
-# entry answers a value only for a request read whole with nothing left:
-# that input is the spelled request (tx.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
@@ -26,20 +14,15 @@ import ../log/base.bend as LLog
 import ./base.bend as LB
 import ./base/entry.bend as LE
 
-# s is f(a), and a is b: s is f(b)
 def tx.ch(-s: String, -a: String, -b: String, -f: String -> String, pre: {s == f(a) : String}, e: {a == b : String}) -> {s == f(b) : String}:
   Equal.trans(String, s, f(a), f(b), pre, Equal.cong(String, String, f, a, b, e))
 
-# both sides of an and are true
 def tx.and(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       eb
     case False{}:
       Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
-
-# Predicates: what a decoder's answer says about its input s
-# -----------------------------------------------------------
 
 def tx.PP(s: String, d: Wr.Dec<Tl.Policy>) -> Type:
   match d:
@@ -118,9 +101,6 @@ def tx.RP(s: String, d: Wr.Dec<FTl.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# Tags
-# ----
-
 def tx.policy(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> tx.PP(s, FTl.get_policy(d)):
   match d:
     case Wr.Got{+t, +s1}:
@@ -168,9 +148,6 @@ def tx.mark(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# Outcomes
-# --------
-
 def tx.out_h(-s: String, +x: Tl.Res, +s1: String, pre: {s == Wr.put_nat(SpW.w_res(x), s1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}) -> tx.OP(s, FTl.get_outcome.h(x, d)):
   match d:
     case Wr.Got{+h, +r}:
@@ -186,12 +163,8 @@ def tx.out_r(-s: String, d: Wr.Dec<Tl.Res>, rp: tx.ResP(s, d)) -> tx.OP(s, FTl.g
     case Wr.Bad{}:
       Unit{}
 
-# an outcome decoded at s is spelled there, and fits
 def tx.outcome(+s: String) -> tx.OP(s, FTl.get_outcome(FTl.get_res(Wr.get_nat(s)))):
   tx.out_r(s, FTl.get_res(Wr.get_nat(s)), tx.res(s, Wr.get_nat(s), {==}))
-
-# States
-# ------
 
 def tx.st_pend(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}) -> tx.SP(s, FTl.get_st.one(d, 0n)):
   match d:
@@ -259,9 +232,6 @@ def tx.st(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) ->
     case Wr.Bad{}:
       Unit{}
 
-# Next states
-# -----------
-
 def tx.nx_run(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}) -> tx.NP(s, FTl.get_next.run(d)):
   match d:
     case Wr.Got{+c, +r}:
@@ -307,9 +277,6 @@ def tx.next(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
           Unit{}
     case Wr.Bad{}:
       Unit{}
-
-# Transitions
-# -----------
 
 def tx.ev_commit_h(-s: String, +n: Tl.Next, +s2: String, pre: {s == Wr.put_nat(1n, SpW.w_next(n, s2)) : String}, fn: {SpW.fit_next(n) == True{} : Bool}, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s2) == d : Wr.Dec<Bool>}) -> tx.EP(s, FTl.get_ev.commit_h(n, d)):
   match d:
@@ -367,9 +334,6 @@ def tx.ev(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) ->
     case Wr.Bad{}:
       Unit{}
 
-# Rows
-# ----
-
 def tx.row_mark(-s: String, +l: Bool, +b: Bool, +s2: String, pre: {s == Wr.put_bool(l, Wr.put_bool(b, s2)) : String}, d: Wr.Dec<Tl.Mark>, mp: tx.MP(s2, d)) -> tx.RowP(s, FTl.get_row.mark(l, b, d)):
   match d:
     case Wr.Got{+m, +r}:
@@ -395,7 +359,6 @@ def tx.row_at(+s: String, -d: Wr.Dec<Tl.Row>, ed: {FTl.get_row(s) == d : Wr.Dec<
   %ed : tx.RowP(s, _)
   tx.row_live(s, Wr.get_bool(s), {==})
 
-# the item loop over m + 1 rows: their spelling, and how many
 def tx.RI(s: String, m: Nat, d: Wr.Dec<List<&2, Tl.Row>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -452,12 +415,8 @@ def tx.rs_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a list of rows decoded at s is spelled there, and its count fits
 def tx.rows(+s: String) -> tx.RsP(s, Wr.get_list(~Tl.Row, ~FTl.get_row, s)):
   tx.rs_top(s, Wr.get_nat(s), {==})
-
-# Lists of flags
-# --------------
 
 def tx.BI(s: String, m: Nat, d: Wr.Dec<List<&2, Bool>>) -> Type:
   match d:
@@ -515,12 +474,8 @@ def tx.bs_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a list of flags decoded at s is spelled there, and its count fits
 def tx.bools(+s: String) -> tx.LP(s, Wr.get_list(~Bool, ~Wr.get_bool, s)):
   tx.bs_top(s, Wr.get_nat(s), {==})
-
-# Requests
-# --------
 
 def tx.step_e(-s: String, +x: Tl.St, +s2: String, pre: {s == Wr.put_nat(0n, SpW.w_st(x, s2)) : String}, fx: {SpW.fit_st(x) == True{} : Bool}, d: Wr.Dec<Tl.Ev>, ep: tx.EP(s2, d)) -> tx.RP(s, FTl.get_req.step_e(x, d)):
   match d:
@@ -628,7 +583,6 @@ def tx.req(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -
 def tx.G(s: String) -> Type:
   Sigma<&1, &1, FTl.Req, q => {s == SpW.w_req(q, "") : String} & {SpW.fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def tx.top(-s: String, d: Wr.Dec<FTl.Req>, rp: tx.RP(s, d), ok: {LawsBase.wire_opens_err(FTl.ffi.got(d)) == False{} : Bool}) -> tx.G(s):
   match d:
     case Wr.Got{+q, rest}:

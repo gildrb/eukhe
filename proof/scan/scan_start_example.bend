@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW scan_start_example
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc
@@ -10,8 +8,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../base/logic/logic.bend as LLogicLogic
 import ../../laws/scan.bend as Scan
 import ./base.bend as LAScan
-
-# PROOF of LAW scan_start_example: each anchor computes.
 
 def Scan.scan_start_example():
   ({==}, ({==}, {==}))

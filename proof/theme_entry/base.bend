@@ -1,13 +1,3 @@
-# eukhe: lemmas of the proofs of area theme_entry
-# Every stage of the entry's decoder (bend/ffi_theme.bend get_*) answers a
-# value only for the spelling of that value as Rust writes it
-# (spec/theme/wire.bend), within the wire, then whatever follows: each
-# primitive by the wire's exactness and fit laws (wire_nat_exact,
-# wire_nat_decoded_fits, wire_str_exact, wire_str_decoded_fits,
-# wire_u32_exact, wire_bool_exact), each compound stage by its parts
-# (tx.*: P(s, d) says a decoded d was spelled in s). No reply opens with
-# 'E' (tx.reply_ok).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
@@ -30,10 +20,6 @@ import ../wire/wire_u32_exact.bend as PWireU32Exact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 
-# Logic
-# -----
-
-
 def tx.and(+a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
@@ -51,9 +37,6 @@ def tx.and_r(a: Bool, b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == Tr
       e
     case False{}:
       Logic.absurd_true({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, e))
-
-# Values
-# ------
 
 def tx.MNP(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -123,7 +106,6 @@ def tx.jother(-s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# a JSON value read was spelled
 def tx.json(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> tx.JP(s, FTh.get_json.go(d)):
   match d:
     case Wr.Got{+t, +s1}:
@@ -138,9 +120,6 @@ def tx.json(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
           Unit{}
     case Wr.Bad{}:
       Unit{}
-
-# Variables
-# ---------
 
 def tx.fvar(v: TFile.Var) -> Bool:
   match v:
@@ -173,7 +152,6 @@ def tx.var.go(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<St
 def tx.var(+s: String) -> tx.VP(s, FTh.get_var(s)):
   tx.var.go(s, Wr.get_str(s), {==})
 
-# the variables read after a count of 1 + n
 def tx.VGP(s: String, n: Nat, d: Wr.Dec<List<&2, TFile.Var>>) -> Type:
   match d:
     case Wr.Got{vs, r}:
@@ -235,7 +213,6 @@ def tx.vars.top(d: Wr.Dec<List<&2, TFile.Var>>, -s: String, -s1: String, +m: Nat
     case Wr.Bad{}:
       Unit{}
 
-# a count and the variables read were spelled
 def tx.vars(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> tx.VSP(s, FTh.get_vars(d)):
   match d:
     case Wr.Got{+n, +s1}:
@@ -248,9 +225,6 @@ def tx.vars(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
           tx.vars.top(FTh.get_vars.go(m, FTh.get_var(s1)), s, s1, m, Wire.wire_nat_exact(s, 1n+m, s1, ee), Wire.wire_nat_decoded_fits(s, 1n+m, s1, ee), tx.vars.go(m, s1, FTh.get_var(s1), tx.var(s1)))
     case Wr.Bad{}:
       Unit{}
-
-# Colors
-# ------
 
 def tx.MUP(s: String, d: Wr.Dec<Maybe<&2, U32>>) -> Type:
   match d:
@@ -378,7 +352,6 @@ def tx.cols.top(d: Wr.Dec<List<&2, TFile.REnt>>, -s: String, -s1: String, +m: Na
     case Wr.Bad{}:
       Unit{}
 
-# a count and the colors read were spelled
 def tx.cols(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> tx.CSP(s, FTh.get_cols(d)):
   match d:
     case Wr.Got{+n, +s1}:
@@ -391,9 +364,6 @@ def tx.cols(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
           tx.cols.top(FTh.get_cols.go(m, FTh.get_col(s1)), s, s1, m, Wire.wire_nat_exact(s, 1n+m, s1, ee), Wire.wire_nat_decoded_fits(s, 1n+m, s1, ee), tx.cols.go(m, s1, FTh.get_col(s1), tx.col(s1)))
     case Wr.Bad{}:
       Unit{}
-
-# Files
-# -----
 
 def tx.MJP(s: String, d: Wr.Dec<Maybe<&2, TFile.Json>>) -> Type:
   match d:
@@ -499,7 +469,6 @@ def tx.file.vars(d: Wr.Dec<List<&2, TFile.Var>>, -s: String, +nm: String, -s1: S
     case Wr.Bad{}:
       Unit{}
 
-# a theme file read was spelled
 def tx.file(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<String>}) -> tx.FP(s, FTh.get_file(d)):
   match d:
     case Wr.Got{+nm, +s1}:
@@ -507,9 +476,6 @@ def tx.file(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<Stri
       tx.file.vars(FTh.get_vars(Wr.get_nat(s1)), s, nm, s1, Wire.wire_str_exact(s, nm, s1, ee), Wire.wire_str_decoded_fits(s, nm, s1, ee), tx.vars(s1, Wr.get_nat(s1), {==}))
     case Wr.Bad{}:
       Unit{}
-
-# Sources
-# -------
 
 def tx.fmstr(m: Maybe<&2, String>) -> Bool:
   match m:
@@ -680,7 +646,6 @@ def tx.srcs.top(d: Wr.Dec<List<&2, TResolve.Src>>, -s: String, -s1: String, +m: 
     case Wr.Bad{}:
       Unit{}
 
-# a count and the sources read were spelled
 def tx.srcs(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> tx.SSP(s, FTh.get_srcs(d)):
   match d:
     case Wr.Got{+n, +s1}:
@@ -693,9 +658,6 @@ def tx.srcs(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
           tx.srcs.top(FTh.get_srcs.go(m, FTh.get_src(s1)), s, s1, m, Wire.wire_nat_exact(s, 1n+m, s1, ee), Wire.wire_nat_decoded_fits(s, 1n+m, s1, ee), tx.srcs.go(m, s1, FTh.get_src(s1), tx.src(s1)))
     case Wr.Bad{}:
       Unit{}
-
-# Requests
-# --------
 
 def tx.RQP(s: String, d: Wr.Dec<FTh.Req>) -> Type:
   match d:
@@ -746,7 +708,6 @@ def tx.shipped(-s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String},
     case Wr.Bad{}:
       Unit{}
 
-# a request read was spelled, every text, count and index within the wire
 def tx.req(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> tx.RQP(s, FTh.get_req.go(d)):
   match d:
     case Wr.Got{+t, +s1}:
@@ -762,9 +723,6 @@ def tx.req(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -
     case Wr.Bad{}:
       Unit{}
 
-# Replies
-# -------
-
 def tx.parsed_ok(p: TPalette.Parsed) -> {LawsBase.wire_opens_err(FTh.put_parsed(p, "")) == False{} : Bool}:
   match p:
     case TPalette.Rejected{f}:
@@ -779,7 +737,6 @@ def tx.resolved_ok(r: TResolve.Resolved) -> {LawsBase.wire_opens_err(FTh.put_res
         case TName.Res{+id, w}:
           Wire.wire_nat_not_err(U32.to_nat(id), Wr.put_bool(w, FTh.put_mcause(c, Wr.put_nat(List.length(&2, TChoice.Clash, k), FTh.put_clashes.items(k, Wr.put_nat(List.length(&2, Nat, b), FTh.put_nats.items(b, Wr.put_nat(List.length(&2, TResolve.Out, os), FTh.put_outs.items(os, FTh.put_mparsed(p, ""))))))))))
 
-# no reply opens with 'E'
 def tx.reply_ok(q: FTh.Req) -> {LawsBase.wire_opens_err(FTh.reply(q)) == False{} : Bool}:
   match q:
     case FTh.Load{f}:

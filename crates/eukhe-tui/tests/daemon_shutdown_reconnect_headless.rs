@@ -34,8 +34,6 @@ fn accept(listener: &UnixListener, what: &str, window: Duration) -> UnixStream {
   loop {
     match listener.accept() {
       Ok((stream, _)) => {
-        // macOS accept(2) hands the connection the listener's
-        // O_NONBLOCK (Linux does not); the serves read blocking.
         stream
           .set_nonblocking(false)
           .expect("blocking mock connection");
@@ -117,7 +115,6 @@ fn serve_first(listener: &UnixListener, window: Duration, shutdown: Shutdown) {
           }),
         );
         if matches!(shutdown, Shutdown::AfterTurn) {
-          // The post-turn refresh must not stall on the closed connection.
           write_session_event(
             &mut writer,
             &json!({
@@ -177,13 +174,10 @@ fn an_announced_shutdown_reconnects_when_the_daemon_comes_back() {
 
 #[test]
 fn a_turn_settling_with_the_shutdown_does_not_stall_the_recovery() {
-  // Shorter than the ten-second request timeout: a stalled refresh fails.
   check_recovery(Shutdown::AfterTurn, Duration::from_secs(5));
 }
 
 fn check_recovery(shutdown: Shutdown, window: Duration) {
-  // The ambient TMUX variable adds a startup notice to the transcript;
-  // scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -215,19 +209,15 @@ fn check_recovery(shutdown: Shutdown, window: Duration) {
   };
   let options = headless::options(socket);
   let outcome = runtime.block_on(run_interactive(options, UiMode::Headless(plan)));
-  // Background tasks can hold a connection past run_interactive's return.
   drop(runtime);
   let requests = handle.join().expect("mock supervisor restart");
   let outcome = outcome.expect("the recovered run returns normally");
   let all = outcome.frames.join("\n");
 
-  // TS #2458's waiting row: the announced closing armed the bounded
-  // shutdown recovery (not the hiccup loop).
   assert!(
     all.contains("the Eukhe daemon shut down; waiting for it to come back"),
     "the shutdown recovery armed at the notice:\n{all}"
   );
-  // The recovered window reports the restart version-honestly.
   let equal_banner = format!(
     "Daemon restarted (v{}) - reconnected",
     eukhe_build_info::VERSION
@@ -236,8 +226,6 @@ fn check_recovery(shutdown: Shutdown, window: Duration) {
     all.contains(&equal_banner),
     "the version-honest banner for the equal-version successor:\n{all}"
   );
-  // The hiccup loop never fired: the announced closing owns the
-  // recovery.
   assert!(
     !all.contains("reconnecting"),
     "the announced closing must not fall back to the hiccup loop:\n{all}"
@@ -246,8 +234,6 @@ fn check_recovery(shutdown: Shutdown, window: Duration) {
     !all.contains("reconnected to the daemon"),
     "the hiccup loop's recovery row must not appear:\n{all}"
   );
-  // The successor saw the reattach: the same session, by DURABLE id
-  // (the active id can change across a restart, TS #2458).
   let attached_by_durable_id = requests
     .iter()
     .any(|request| request.get("activeSessionId").and_then(Value::as_str) == Some("sess-1"));
@@ -255,7 +241,6 @@ fn check_recovery(shutdown: Shutdown, window: Duration) {
     attached_by_durable_id,
     "the reattach reached the successor by durable id: {requests:?}"
   );
-  // The saved-transcript close never fired: the pane recovered.
   assert!(
     !all.contains("The Eukhe daemon shut down while this window was attached"),
     "the expiry row must not appear when the daemon came back:\n{all}"

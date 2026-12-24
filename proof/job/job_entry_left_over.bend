@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_entry_left_over
-# The whole request reads back (the round trips); the input after it is
-# not empty, so the entry answers the input left over.
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/ffi_job_rewind.bend as FJr

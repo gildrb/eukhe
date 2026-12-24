@@ -4,7 +4,6 @@ use std::process::ExitCode;
 
 use eukhe_bend::rules::semver::{release, Release};
 
-/// The workspace manifest, relative to this crate.
 const MANIFEST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
 
 fn main() -> ExitCode {
@@ -31,7 +30,6 @@ fn main() -> ExitCode {
   }
 }
 
-/// Why no release version prints: bad usage (exit 2), or no release (exit 1).
 #[derive(Debug, thiserror::Error)]
 enum Failure {
   #[error("unexpected arguments {0:?}")]
@@ -61,7 +59,6 @@ enum Failure {
   },
 }
 
-/// Why the manifest names no workspace version.
 #[derive(Debug, thiserror::Error)]
 enum WorkspaceVersionError {
   #[error("cannot read {}: {source}", .manifest.display())]
@@ -109,7 +106,6 @@ fn run() -> Result<String, Failure> {
   }
 }
 
-/// `[workspace.package] version` of the manifest at `manifest`.
 fn workspace_version(manifest: &Path) -> Result<String, WorkspaceVersionError> {
   let text = std::fs::read_to_string(manifest).map_err(|source| WorkspaceVersionError::Read {
     manifest: manifest.to_path_buf(),

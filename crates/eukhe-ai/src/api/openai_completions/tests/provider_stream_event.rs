@@ -24,7 +24,6 @@ fn open_router_model() -> Model {
   }))
 }
 
-// Regression test for #9784.
 #[tokio::test]
 async fn exposes_provider_chunks_including_openrouter_metadata() {
   let first_chunk = json!({

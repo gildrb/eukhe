@@ -13,17 +13,13 @@ use crate::harness::types::ContextView;
 use crate::session::SessionResult;
 use crate::types::{ConversationId, EntryId};
 
-/// Longest delay `setTimeout` supports.
 const MAX_TIMER_DELAY: f64 = 2_147_483_647.0;
 
-/// One conversation's kept context. `idle_since` is the Harness time it was
-/// first seen idle.
 pub(crate) struct KeptContext {
   pub(super) range: Arc<ContextRange>,
   pub(super) idle_since: Option<f64>,
 }
 
-/// The pending expiry timer and the Harness time it fires for.
 pub(crate) struct Expiry {
   pub(super) at: f64,
   pub(super) timer: tokio::task::JoinHandle<()>,
@@ -43,14 +39,10 @@ impl TaskScheduler {
 }
 
 impl Inner {
-  /// `settings.context_retention_ms`. TS reports a throwing settings getter
-  /// here and drops the kept contexts; a Rust settings source cannot fail.
   fn context_retention_ms(&self) -> f64 {
     (self.settings)().context_retention_ms
   }
 
-  /// Resolve idle waiters, and drop each kept context whose conversation
-  /// has been idle for the retention period.
   pub(super) fn settle_idle(&self) {
     self.resolve_idle_waiters();
     let now = (self.now)();
@@ -83,9 +75,6 @@ impl Inner {
     self.schedule_expiry();
   }
 
-  /// Run [`Inner::settle_idle`] when the earliest idle context expires. A
-  /// tokio timer never keeps the process alive, so one is always kept (TS
-  /// keeps none where timers cannot be unreferenced).
   fn schedule_expiry(&self) {
     let retention = self.context_retention_ms();
     let now = (self.now)();
@@ -116,9 +105,6 @@ impl Inner {
     state.expiry = Some(Expiry { at, timer });
   }
 
-  /// `runtime.context()`: read through the conversation's kept range, and
-  /// keep the new one unless the invocation ended or a concurrent read
-  /// already kept a newer range.
   pub(super) fn read_kept_context(
     self: &Arc<Self>,
     conversation_id: ConversationId,
@@ -177,8 +163,6 @@ impl Inner {
           );
           false
         } else if retention > 0.0 {
-          // A read of another, idle conversation starts or continues
-          // its retention period.
           let idle_since = kept.and_then(|kept| kept.idle_since).unwrap_or(now);
           state.contexts.insert(
             conversation_id,

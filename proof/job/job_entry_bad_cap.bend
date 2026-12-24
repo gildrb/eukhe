@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_entry_bad_cap
-# The bound reads back (the round trip); a cap the entry reads is spelled
-# and fits (base/entry.bend), which the premise rules out.
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/ffi_job_rewind.bend as FJr

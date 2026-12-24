@@ -6,36 +6,24 @@ use anyhow::{bail, Context as _};
 use eukhe_bend::rules::autoresearch::{Event, Lab};
 
 use super::git::Workspace;
-/// The log file in a store directory.
 const EVENTS: &str = "events.jsonl";
 
-/// The notes file in a store directory.
 const NOTES: &str = "notes.md";
 
-/// Whether an append waits for the disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Durability {
-  /// fsync before the append returns: the event may have an effect.
   Synced,
-  /// Written, synced with the next [`Durability::Synced`] append: a
-  /// run's output line, which has no effect.
   Buffered,
 }
 
-/// The store of one repository branch.
 #[derive(Debug)]
 pub(crate) struct Store {
   dir: PathBuf,
   log: Option<File>,
-  /// The bytes of the log this store wrote or replayed.
   seen: u64,
 }
 
 impl Store {
-  /// The store directory of `root` on `branch` under `home`
-  /// (`~/.eukhe/autoresearch`): the root path with every `/` replaced
-  /// by `-`, then `--<branch>` (`/` in it also `-`; `HEAD` when
-  /// detached, `nogit` without git).
   pub(crate) fn dir_of(home: &Path, workspace: &Workspace) -> PathBuf {
     let root = workspace.root.to_string_lossy().replace('/', "-");
     let branch = match (&workspace.repo, workspace.branch.as_deref()) {
@@ -46,14 +34,7 @@ impl Store {
     home.join(format!("{root}--{branch}"))
   }
 
-  /// Open the store in `dir` and replay its log through a fresh Lab. A
-  /// last line cut short by a crash (no newline) never reached the disk
-  /// whole, so its effect never ran: it is dropped from the file.
-  ///
   /// # Errors
-  ///
-  /// The directory or log cannot be read or created, a line does not
-  /// decode, or the Lab refuses a logged event (the log is corrupt).
   pub(crate) fn open(dir: PathBuf) -> anyhow::Result<(Store, Lab)> {
     fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
     let path = dir.join(EVENTS);
@@ -99,22 +80,15 @@ impl Store {
     Ok((store, lab))
   }
 
-  /// The store directory.
   pub(crate) fn dir(&self) -> &Path {
     &self.dir
   }
 
-  /// Whether the log on disk is the one this store holds (another
-  /// process appended when it is not).
   pub(crate) fn current(&self) -> bool {
     fs::metadata(self.dir.join(EVENTS)).map_or(0, |meta| meta.len()) == self.seen
   }
 
-  /// Append `event` (accepted by the Lab) to the log.
-  ///
   /// # Errors
-  ///
-  /// The write or the sync fails.
   pub(crate) fn append(&mut self, event: &Event, durability: Durability) -> anyhow::Result<()> {
     let mut line = serde_json::to_string(event)?;
     line.push('\n');
@@ -141,18 +115,13 @@ impl Store {
     Ok(())
   }
 
-  /// The output directory of run `run` (`runs/NNNN`), created.
-  ///
   /// # Errors
-  ///
-  /// The directory cannot be created.
   pub(crate) fn run_dir(&self, run: u32) -> anyhow::Result<PathBuf> {
     let dir = self.dir.join("runs").join(format!("{run:04}"));
     fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
     Ok(dir)
   }
 
-  /// The notes file.
   pub(crate) fn notes_path(&self) -> PathBuf {
     self.dir.join(NOTES)
   }

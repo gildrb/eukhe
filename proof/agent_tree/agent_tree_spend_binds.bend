@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW agent_tree_spend_binds
-#
-# PROOF: with L = a + (c + k): the root's room is L - 0 = L and a <= L,
-# so the spend of a is taken (spend 0 + a = a); the room is then
-# L - a = c + k and c <= c + k, so the spend of c is taken (spend a + c);
-# the room is then L - (a + c) = k, and k + 1 <= k is False: NoBudget
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../laws/agent_tree.bend as AgentTree

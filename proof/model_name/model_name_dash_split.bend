@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW model_name_dash_split
-#
-# PROOF: a ++ (run ++ b) dashes as a, then the rest from the state a
-# leaves (LZ.mnz.app), which is "no separator before" since a ends with
-# no separator (LZ.mnz.last_f); the run's first char is a separator: one
-# `-`; the rest of the run adds nothing (LZ.mnz.run_skip); b starts with
-# no separator, so it dashes as alone (LZ.mnz.start_free).
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area retry_idle share
-
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
@@ -13,9 +11,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ./idle_wake_exact.bend as PIdleWakeExact
-
-# Nat facts
-# ---------
 
 def ri.gt_zero(d: Nat) -> {Nat.is_gt(0n, d) == False{} : Bool}:
   match d:
@@ -38,7 +33,6 @@ def ri.sub_zero(d: Nat) -> {Nat.sub(d, 0n) == d : Nat}:
     case 1n+q:
       {==}
 
-# a <= b <= c: a <= c
 def ri.ngt_trans(g: Nat, k: Nat, d: Nat, e1: {Nat.is_gt(g, k) == False{} : Bool}, e2: {Nat.is_gt(k, d) == False{} : Bool}) -> {Nat.is_gt(g, d) == False{} : Bool}:
   match g:
     case 0n:
@@ -54,7 +48,6 @@ def ri.ngt_trans(g: Nat, k: Nat, d: Nat, e1: {Nat.is_gt(g, k) == False{} : Bool}
             case 1n+r:
               ri.ngt_trans(p, q, r, e1, e2)
 
-# neither above the other: equal
 def ri.eq_of_ngt(k: Nat, d: Nat, e1: {Nat.is_gt(k, d) == False{} : Bool}, e2: {Nat.is_gt(d, k) == False{} : Bool}) -> {k == d : Nat}:
   match k:
     case 0n:
@@ -70,7 +63,6 @@ def ri.eq_of_ngt(k: Nat, d: Nat, e1: {Nat.is_gt(k, d) == False{} : Bool}, e2: {N
         case 1n++q:
           Equal.cong(Nat, Nat, x => 1n+x, p, q, ri.eq_of_ngt(p, q, e1, e2))
 
-# k below d: k and what is left of d make d
 def ri.add_sub(k: Nat, d: Nat, e: {Nat.is_gt(d, k) == True{} : Bool}) -> {Nat.add(k, Nat.sub(d, k)) == d : Nat}:
   match k:
     case 0n:
@@ -97,7 +89,6 @@ def ri.ngt_succ(x: Nat, p: Nat, e: {Nat.is_gt(x, p) == False{} : Bool}) -> {Nat.
         case 1n+b:
           ri.ngt_succ(a, b, e)
 
-# k - g is at most k
 def ri.sub_ngt(k: Nat, g: Nat) -> {Nat.is_gt(Nat.sub(k, g), k) == False{} : Bool}:
   match k:
     case 0n:
@@ -123,11 +114,6 @@ def ri.add_assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.
     case 1n++p:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(Nat.add(p, b), c), Nat.add(p, Nat.add(b, c)), ri.add_assoc(p, b, c))
 
-# An event, under a timer within the deadline
-# --------------------------------------------
-
-# the timer after an event that came: k - g when it came before the
-# timer, d - g when it came after a re-arm
 def ri.came(late: Bool, +g: Nat, +d: Nat, +k: Nat) -> Nat:
   match late:
     case False{}:
@@ -142,8 +128,6 @@ def ri.asel(over: Bool, +last: Nat, +d: Nat, c: Nat) -> RetryIdle.Arrive:
     case False{}:
       RetryIdle.ArrCame{c}
 
-# what an event g after last meets, the timer k <= d after last: the
-# stall at last + d past the deadline, else the event and the timer after it
 def ri.arr(+g: Nat, +d: Nat, +last: Nat, +k: Nat) -> RetryIdle.Arrive:
   ri.asel(Nat.is_gt(g, d), last, d, ri.came(Nat.is_gt(g, k), g, d, k))
 
@@ -178,7 +162,6 @@ def ri.a1(b1: Bool, +g: Nat, +d: Nat, +last: Nat, +k: Nat, +e1: {Nat.is_gt(g, k)
     case True{}:
       ri.a2(Nat.is_gt(d, k), g, d, last, k, {==}, e1, hk)
 
-# the loop meets an event as ri.arr says
 def ri.arrive(+g: Nat, +d: Nat, +last: Nat, +k: Nat, hk: {Nat.is_gt(k, d) == False{} : Bool}) -> {RetryIdle.arrive(g, d, last, k) == ri.arr(g, d, last, k) : RetryIdle.Arrive}:
   ri.a1(Nat.is_gt(g, k), g, d, last, k, {==}, hk)
 
@@ -196,12 +179,8 @@ def ri.l1(b: Bool, +g: Nat, +d: Nat, +last: Nat, +k: Nat, hk: {Nat.is_gt(k, d) =
     case False{}:
       ri.l2(Nat.is_gt(g, k), g, d, k, hk)
 
-# the timer after an event stays within the deadline
 def ri.left_ngt(+g: Nat, +d: Nat, +last: Nat, +k: Nat, hk: {Nat.is_gt(k, d) == False{} : Bool}) -> {Nat.is_gt(RetryIdle.arrive.left(ri.arr(g, d, last, k)), d) == False{} : Bool}:
   ri.l1(Nat.is_gt(g, d), g, d, last, k, hk)
-
-# The loop over the events
-# ------------------------
 
 def ri.m_nil(b: Bool, +g: Nat, +d: Nat, +last: Nat, +k: Nat) -> {RetryIdle.drive.sel(ri.asel(b, last, d, ri.came(Nat.is_gt(g, k), g, d, k)), Nil{}, Nat.add(last, g), RetryIdle.drive(Nil{}, d, Nat.add(last, g), RetryIdle.arrive.left(ri.asel(b, last, d, ri.came(Nat.is_gt(g, k), g, d, k))))) == Some{R.idle.sel(b, R.IdleStall{Nat.add(last, d)}, R.idle.go(Nil{}, d, Nat.add(last, g)))} : Maybe<&2, R.Idle>}:
   match b:
@@ -217,8 +196,6 @@ def ri.m_cons(b: Bool, +g: Nat, +h: Nat, +t: List<&2, Nat>, +d: Nat, +last: Nat,
     case False{}:
       ih
 
-# the loop ends the events g, rest after last as the idle model does,
-# from any timer within the deadline
 def ri.drive(rest: List<&2, Nat>, +g: Nat, +d: Nat, +last: Nat, +k: Nat, +hk: {Nat.is_gt(k, d) == False{} : Bool}) -> {RetryIdle.drive(g <> rest, d, last, k) == Some{R.idle.go(g <> rest, d, last)} : Maybe<&2, R.Idle>}:
   match rest:
     case Nil{}:
@@ -228,10 +205,6 @@ def ri.drive(rest: List<&2, Nat>, +g: Nat, +d: Nat, +last: Nat, +k: Nat, +hk: {N
       +ih = ri.drive(t, h, d, Nat.add(last, g), RetryIdle.arrive.left(ri.arr(g, d, last, k)), ri.left_ngt(g, d, last, k, hk))
       %Equal.sym(RetryIdle.Arrive, RetryIdle.arrive(g, d, last, k), ri.arr(g, d, last, k), ri.arrive(g, d, last, k, hk)) : {RetryIdle.drive.sel(_, h <> t, Nat.add(last, g), RetryIdle.drive(h <> t, d, Nat.add(last, g), RetryIdle.arrive.left(_))) == Some{R.idle.go(g <> (h <> t), d, last)} : Maybe<&2, R.Idle>}
       ri.m_cons(Nat.is_gt(g, d), g, h, t, d, last, k, ih)
-
-# The stepper (bend/ffi_retry_idle.bend)
-# --------------------------------------
-
 
 def ri.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -254,7 +227,6 @@ def ri.MD(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       G
 
-# None is not Some
 def ri.none_some(-A: Data, -G: Type, -x: A, h: {None{} == Some{x} : Maybe<&2, A>}) -> G:
   %h : ri.MD(A, _, G)
   Unit{}
@@ -266,7 +238,6 @@ def ri.get(-A: Data, m: Maybe<&2, A>, d: A) -> A:
     case Some{x}:
       x
 
-# Some is injective
 def ri.some_inj(-A: Data, +a: A, +b: A, h: {Some{a} == Some{b} : Maybe<&2, A>}) -> {a == b : A}:
   Equal.cong(Maybe<&2, A>, A, m => ri.get(A, m, a), Some{a}, Some{b}, h)
 
@@ -287,7 +258,6 @@ def ri.put_wake(w: R.Wake) -> {RetryIdle.spell_wake(w) == Fi.put_wake(w) : Strin
     case R.WakeSleep{us}:
       {==}
 
-# the stepper spells its replies as the laws do
 def ri.reply(m: Maybe<&2, R.Wake>) -> {RetryIdle.spell_reply(m) == Fi.put_reply(m) : String}:
   match m:
     case None{}:
@@ -296,15 +266,11 @@ def ri.reply(m: Maybe<&2, R.Wake>) -> {RetryIdle.spell_reply(m) == Fi.put_reply(
       %ri.put_wake(w) : {Wr.put_nat(1n, RetryIdle.spell_wake(w)) == Wr.put_nat(1n, _) : String}
       {==}
 
-# the reply of a step is the laws' spelling of the model's step
 def ri.reply_pair(p: R.IdleSt & Maybe<&2, R.Wake>) -> {Fi.reply(p) == (Fi.Live{RetryIdle.ri_mst(p)}, RetryIdle.spell_reply(RetryIdle.ri_mans(p))) : Fi.St & String}:
   match p:
     case (s, m):
       %ri.reply(m) : {(Fi.Live{s}, _) == (Fi.Live{s}, RetryIdle.spell_reply(m)) : Fi.St & String}
       {==}
-
-# The timer's decision is the one fire_ok calls right
-# ---------------------------------------------------
 
 def ri.flip(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_gt(b, a) : Bool}:
   match a:
@@ -321,7 +287,6 @@ def ri.flip(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_gt(b, a) : Bool}:
         case 1n+q:
           ri.flip(p, q)
 
-# Nat.is_eq says the two are equal
 def ri.eqn(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
@@ -340,7 +305,6 @@ def ri.eq_refl(a: Nat) -> {Nat.is_eq(a, a) == True{} : Bool}:
     case 1n+p:
       ri.eq_refl(p)
 
-# a + s, less a, is s
 def ri.sub_add(a: Nat, +s: Nat) -> {Nat.sub(Nat.add(a, s), a) == s : Nat}:
   match a:
     case 0n:
@@ -348,7 +312,6 @@ def ri.sub_add(a: Nat, +s: Nat) -> {Nat.sub(Nat.add(a, s), a) == s : Nat}:
     case 1n+p:
       ri.sub_add(p, s)
 
-# a not below b: b is at most a
 def ri.nlt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -360,7 +323,6 @@ def ri.nlt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is
     case 1n+p 1n+q:
       ri.nlt_le(p, q, h)
 
-# at most is never above
 def ri.le_ngt(c: Cmp, h: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_gt(c) == False{} : Bool}:
   match c:
     case LT{}:
@@ -370,7 +332,6 @@ def ri.le_ngt(c: Cmp, h: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_gt(c) == Fa
     case GT{}:
       LLogicLogic.absurd({Cmp.is_gt(GT{}) == False{} : Bool}, h)
 
-# the timer's decision is every answer fire_ok calls right
 def ri.wake_ok(held: Bool, +since: Nat, +d: Nat, w: R.Wake, ok: {RetryIdle.fire_ok(held, since, d, w) == True{} : Bool}) -> {R.idle.wake(held, since, d) == w : R.Wake}:
   match held:
     case True{}:
@@ -392,7 +353,6 @@ def ri.wake_ok(held: Bool, +since: Nat, +d: Nat, w: R.Wake, ok: {RetryIdle.fire_
           %he : {R.WakeSleep{Nat.sub(_, since)} == R.WakeSleep{s} : R.Wake}
           Equal.cong(Nat, R.Wake, x => R.WakeSleep{x}, Nat.sub(Nat.add(since, s), since), s, ri.sub_add(since, s))
 
-# a fire's decision, from the holds alive, is the answer fire_ok calls right
 def ri.fire_ok(+d: Nat, +last: Nat, holds: Nat, +now: Nat, w: R.Wake, ok: {RetryIdle.fire_ok(Nat.is_gt(holds, 0n), Nat.sub(now, last), d, w) == True{} : Bool}) -> {R.idle.fired(d, last, holds, R.idle.wake(R.idle.held(holds), Nat.sub(now, last), d)) == R.idle.fired(d, last, holds, w) : R.IdleSt & Maybe<&2, R.Wake>}:
   match holds:
     case 0n:
@@ -407,10 +367,6 @@ def ri.drop(holds: Nat) -> {R.idle.drop(holds) == Nat.sub(holds, 1n) : Nat}:
     case 1n+p:
       Equal.sym(Nat, Nat.sub(p, 0n), p, ri.sub_zero(p))
 
-# The entry's step
-# ----------------
-
-# a spelled event that fits is read whole: the stepper runs the model's step
 def ri.ev(s: R.IdleSt, e: R.IdleEv, fits: {RetryIdle.ev_fits(e) == True{} : Bool}) -> {Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)) == Fi.reply(R.idle.step(s, e)) : Fi.St & String}:
   match e:
     case R.IdleLife{now}:
@@ -425,14 +381,9 @@ def ri.ev(s: R.IdleSt, e: R.IdleEv, fits: {RetryIdle.ev_fits(e) == True{} : Bool
       %ri.nat_rt(now, "", fits) : {Fi.step.ev(s, Fi.get_ev.fire(_)) == Fi.reply(R.idle.step(s, R.IdleFire{now})) : Fi.St & String}
       {==}
 
-# every spelled event that fits moves the stepper as the model
 def ri.model(+s: R.IdleSt, +e: R.IdleEv, fits: {RetryIdle.ev_fits(e) == True{} : Bool}) -> {Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)) == (Fi.Live{RetryIdle.ri_mst(R.idle.step(s, e))}, RetryIdle.spell_reply(RetryIdle.ri_mans(R.idle.step(s, e)))) : Fi.St & String}:
   Equal.trans(Fi.St & String, Fi.step(Fi.Live{s}, RetryIdle.spell_ev(e)), Fi.reply(R.idle.step(s, e)), (Fi.Live{RetryIdle.ri_mst(R.idle.step(s, e))}, RetryIdle.spell_reply(RetryIdle.ri_mans(R.idle.step(s, e)))), ri.ev(s, e, fits), ri.reply_pair(R.idle.step(s, e)))
 
-# The entry's open
-# ----------------
-
-# a spelled open that fits is read whole, one field at a time
 def ri.open_spelled(+nan: Bool, +neg: Bool, +whole: Nat, +frac: Bool, +d: Nat, +fits: {Bool.and(LawsBase.wire_fits(whole), LawsBase.wire_fits(d)) == True{} : Bool}) -> {Fi.open(RetryIdle.spell_open(nan, neg, whole, frac, d)) == Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, d}) : Fi.St & String}:
   %ri.bool_rt(nan, Wr.put_bool(neg, Wr.put_nat(whole, Wr.put_bool(frac, Wr.put_nat(d, ""))))) : {Fi.open.go(Fi.get_open.go(_)) == Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, d}) : Fi.St & String}
   %ri.bool_rt(neg, Wr.put_nat(whole, Wr.put_bool(frac, Wr.put_nat(d, "")))) : {Fi.open.go(Fi.get_open.neg(nan, _)) == Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, d}) : Fi.St & String}
@@ -440,10 +391,6 @@ def ri.open_spelled(+nan: Bool, +neg: Bool, +whole: Nat, +frac: Bool, +d: Nat, +
   %ri.bool_rt(frac, Wr.put_nat(d, "")) : {Fi.open.go(Fi.get_open.frac(nan, neg, whole, _)) == Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, d}) : Fi.St & String}
   %ri.nat_rt(d, "", ri.and_r(LawsBase.wire_fits(whole), LawsBase.wire_fits(d), fits)) : {Fi.open.go(Fi.get_open.d(nan, neg, whole, frac, _)) == Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, d}) : Fi.St & String}
   {==}
-
-# What the entry reads is spelled
-# -------------------------------
-
 
 def ri.and2(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -453,8 +400,6 @@ def ri.under(-s: String, -s1: String, -y: String, -f: String -> String, e: {s ==
   %p : {s == f(_) : String}
   e
 
-# what a Nat decoder's answer says about its input s: the Nat spelled,
-# then the rest, and the Nat fits the wire
 def ri.PN(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{n, r}:
@@ -472,7 +417,6 @@ def ri.pn_go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def ri.pn(+s: String) -> ri.PN(s, Wr.get_nat(s)):
   ri.pn_go(s, Wr.get_nat(s), {==})
 
-# what a Bool decoder's answer says about its input s
 def ri.PB(s: String, d: Wr.Dec<Bool>) -> Type:
   match d:
     case Wr.Got{b, r}:
@@ -490,7 +434,6 @@ def ri.pb_go(+s: String, d: Wr.Dec<Bool>, +ed: {Wr.get_bool(s) == d : Wr.Dec<Boo
 def ri.pb(+s: String) -> ri.PB(s, Wr.get_bool(s)):
   ri.pb_go(s, Wr.get_bool(s), {==})
 
-# an event as Rust spells it, then r
 def ri.spell_ev_r(e: R.IdleEv, r: String) -> String:
   match e:
     case R.IdleLife{now}:
@@ -502,7 +445,6 @@ def ri.spell_ev_r(e: R.IdleEv, r: String) -> String:
     case R.IdleFire{now}:
       Wr.put_nat(3n, Wr.put_nat(now, r))
 
-# what the event decoder's answer says about its input s
 def ri.PE(s: String, d: Wr.Dec<R.IdleEv>) -> Type:
   match d:
     case Wr.Got{e, r}:
@@ -555,17 +497,14 @@ def ri.pe_top(-s: String, d: Wr.Dec<Nat>, pn: ri.PN(s, d)) -> ri.PE(s, Fi.get_ev
     case Wr.Bad{}:
       Unit{}
 
-# every event the decoder reads is spelled, and so is the input after it
 def ri.pe(+s: String) -> ri.PE(s, Fi.get_ev(s)):
   ri.pe_top(s, Wr.get_nat(s), ri.pn(s))
 
-# an open as Rust spells it, then r
 def ri.spell_open_r(o: Fi.Open, r: String) -> String:
   match o:
     case Fi.Open{nan, neg, whole, frac, d}:
       Wr.put_bool(nan, Wr.put_bool(neg, Wr.put_nat(whole, Wr.put_bool(frac, Wr.put_nat(d, r)))))
 
-# what the open decoder's answer says about its input s
 def ri.PO(s: String, d: Wr.Dec<Fi.Open>) -> Type:
   match d:
     case Wr.Got{o, r}:
@@ -610,12 +549,8 @@ def ri.po_top(-s: String, d: Wr.Dec<Bool>, pb: ri.PB(s, d)) -> ri.PO(s, Fi.get_o
     case Wr.Bad{}:
       Unit{}
 
-# every open the decoder reads is spelled, and so is the input after it
 def ri.po(+s: String) -> ri.PO(s, Fi.get_open(s)):
   ri.po_top(s, Wr.get_bool(s), ri.pb(s))
-
-# Replies are no error form
-# -------------------------
 
 def ri.put_reply_ok(m: Maybe<&2, R.Wake>) -> {LawsBase.wire_opens_err(Fi.put_reply(m)) == False{} : Bool}:
   match m:
@@ -624,7 +559,6 @@ def ri.put_reply_ok(m: Maybe<&2, R.Wake>) -> {LawsBase.wire_opens_err(Fi.put_rep
     case Some{w}:
       Wire.wire_nat_not_err(1n, Fi.put_wake(w))
 
-# the reply of a model step is no error form
 def ri.reply_ok(p: R.IdleSt & Maybe<&2, R.Wake>) -> {LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.reply(p))) == False{} : Bool}:
   match p:
     case (st, m):
@@ -658,7 +592,6 @@ def ri.live(+d: Nat, +last: Nat, e: R.IdleEv, +holds: Nat) -> {R.idle.live(d, la
     case R.IdleFire{now}:
       ri.fire(d, last, holds, now)
 
-# the model's step is the laws' step_spec
 def ri.step(s: R.IdleSt, e: R.IdleEv) -> {R.idle.step(s, e) == RetryIdle.step_spec(s, e) : R.IdleSt & Maybe<&2, R.Wake>}:
   match s:
     case R.IdleSt{d, last, holds, over}:

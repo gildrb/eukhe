@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/pick
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ./calm.bend as LAAdmissionCalm
@@ -27,7 +25,6 @@ def ad.pick_none_hi(r: Bool, -hi: Nat, -wb: Nat) -> {Ad.pick.go(r, 0n, 1n+hi, wb
     case True{}:
       {==}
 
-# with interactive slots held, background waiters do not matter
 def ad.pick_hi(r: Bool, wi: Nat, -a: Nat, -x: Nat, -y: Nat) -> {Ad.pick.go(r, wi, 1n+a, x) == Ad.pick.go(r, wi, 1n+a, y) : Maybe<&2, Ad.Cls>}:
   match r wi:
     case False{} _:
@@ -37,7 +34,6 @@ def ad.pick_hi(r: Bool, wi: Nat, -a: Nat, -x: Nat, -y: Nat) -> {Ad.pick.go(r, wi
     case True{} 1n+b:
       {==}
 
-# with interactive waiters, background waiters do not matter
 def ad.pick_wi(r: Bool, -b: Nat, -h: Nat, -x: Nat, -y: Nat) -> {Ad.pick.go(r, 1n+b, h, x) == Ad.pick.go(r, 1n+b, h, y) : Maybe<&2, Ad.Cls>}:
   match r:
     case False{}:
@@ -52,8 +48,6 @@ def ad.pick_wb(r: Bool, -x: Nat, -y: Nat) -> {Ad.pick.go(r, 0n, 0n, 1n+x) == Ad.
     case True{}:
       {==}
 
-# an interactive admit: after the preemption a slot goes to it only
-# while no interactive request waits; else no slot is free
 def ad.adm_ia0(+l: Ad.Lim, +hi: Nat, +wb1: Nat, r: Bool, u: Bool, er: {Ad.room(l, hi) == r : Bool}) -> {LALogic.ad.ok.n(l, Ad.bit(Ad.hit(Ad.Holding{}, Ad.Ia{}, Ad.Tk{Ad.Ia{}, Ad.admit.ia.st(r, u)}), hi), Ad.bit(Ad.hit(Ad.Waiting{}, Ad.Ia{}, Ad.Tk{Ad.Ia{}, Ad.admit.ia.st(r, u)}), 0n), 0n, wb1) == True{} : Bool}:
   match r u:
     case True{} _:
@@ -69,8 +63,6 @@ def ad.adm_ia0(+l: Ad.Lim, +hi: Nat, +wb1: Nat, r: Bool, u: Bool, er: {Ad.room(l
       %Equal.sym(Bool, Ad.room(l, hi), False{}, er) : {Bool.and(Bool.not(Maybe.is_some(&2, Ad.Cls, Ad.pick.go(_, 1n, hi, wb1))), AT.calm.n(1n, 0n)) == True{} : Bool}
       {==}
 
-# a background admit: a slot only when no request holds one
-# interactively or waits
 def ad.adm_bg0(+l: Ad.Lim, +hb: Nat, r: Bool, er: {Ad.room(l, hb) == r : Bool}) -> {LALogic.ad.ok.n(l, 0n, 0n, Ad.bit(Ad.hit(Ad.Holding{}, Ad.Bg{}, Ad.Tk{Ad.Bg{}, Ad.admit.bg.st(r)}), hb), Ad.bit(Ad.hit(Ad.Waiting{}, Ad.Bg{}, Ad.Tk{Ad.Bg{}, Ad.admit.bg.st(r)}), 0n)) == True{} : Bool}:
   match r:
     case True{}:
@@ -112,9 +104,6 @@ def ad.adm_bg_ok(+l: Ad.Lim, +ts: List<&2, Ad.Tk>, h: {LALogic.ad.ok(l, ts) == T
   +t2 = List.append(&2, Ad.Tk, ts, [y])
   LALogic.ad.ok.tr(l, hi, wi, Ad.bit(Ad.hit(Ad.Holding{}, Ad.Bg{}, y), hb), Ad.bit(Ad.hit(Ad.Waiting{}, Ad.Bg{}, y), wb), Ad.cnt(Ad.Holding{}, Ad.Ia{}, t2), Ad.cnt(Ad.Waiting{}, Ad.Ia{}, t2), Ad.cnt(Ad.Holding{}, Ad.Bg{}, t2), Ad.cnt(Ad.Waiting{}, Ad.Bg{}, t2), Equal.sym(Nat, Ad.cnt(Ad.Holding{}, Ad.Ia{}, t2), hi, LAAdmissionCnt.ad.app_off(Ad.Holding{}, Ad.Ia{}, ts, y, LABool.ad.and_f(Ad.Mode.of(Ad.Holding{}, st)))), Equal.sym(Nat, Ad.cnt(Ad.Waiting{}, Ad.Ia{}, t2), wi, LAAdmissionCnt.ad.app_off(Ad.Waiting{}, Ad.Ia{}, ts, y, LABool.ad.and_f(Ad.Mode.of(Ad.Waiting{}, st)))), Equal.sym(Nat, Ad.cnt(Ad.Holding{}, Ad.Bg{}, t2), Ad.bit(Ad.hit(Ad.Holding{}, Ad.Bg{}, y), hb), LAAdmissionCnt.ad.cnt_app(Ad.Holding{}, Ad.Bg{}, ts, y)), Equal.sym(Nat, Ad.cnt(Ad.Waiting{}, Ad.Bg{}, t2), Ad.bit(Ad.hit(Ad.Waiting{}, Ad.Bg{}, y), wb), LAAdmissionCnt.ad.cnt_app(Ad.Waiting{}, Ad.Bg{}, ts, y)), ad.adm_bg(l, hi, wi, wb, hb, h))
 
-# A grant keeps the invariant
-# ---------------------------
-
 def ad.ok_idle(+l: Ad.Lim, +hi: Nat, +hb: Nat, c: {AT.calm.n(0n, hb) == True{} : Bool}) -> {LALogic.ad.ok.n(l, hi, 0n, hb, 0n) == True{} : Bool}:
   +r = Ad.room(l, Nat.add(hi, hb))
   %Equal.sym(Maybe<&2, Ad.Cls>, Ad.pick.go(r, 0n, hi, 0n), None{}, ad.pick_none0(r, hi)) : {Bool.and(Bool.not(Maybe.is_some(&2, Ad.Cls, _)), AT.calm.n(0n, hb)) == True{} : Bool}
@@ -140,7 +129,6 @@ def ad.grant_ok(n: Nat, d: Maybe<&2, Ad.Cls>, +l: Ad.Lim, +t: List<&2, Ad.Tk>, +
     case 1n+f Some{Ad.Bg{}}:
       ad.grant_ok(f, Ad.pick(l, Ad.mark(Ad.Bg{}, t)), l, Ad.mark(Ad.Bg{}, t), {==}, LAAdmissionLe.ad.fuel_bg(t, f, LAAdmissionCnt.ad.bg_wi(t, LAAdmissionIsz.ad.pbg(l, t, ed)), LAAdmissionIsz.ad.bg_wb(t, LAAdmissionIsz.ad.pbg(l, t, ed)), fuel), LAAdmissionCalm.ad.calm_bg(t, LAAdmissionCnt.ad.bg_wi(t, LAAdmissionIsz.ad.pbg(l, t, ed)), LAAdmissionIsz.ad.bg_wb(t, LAAdmissionIsz.ad.pbg(l, t, ed))))
 
-# a ticket ends, then the waiters are granted
 def ad.end_grant(+l: Ad.Lim, +ts: List<&2, Ad.Tk>, +k: Nat, +c: Ad.Cls, +s: Ad.Sts, +e: {Ad.get(ts, k) == Some{Ad.Tk{c, s}} : Maybe<&2, Ad.Tk>}, cm: {AT.calm(ts) == True{} : Bool}) -> {LALogic.ad.ok(l, Ad.grant(l, Ad.put(ts, k, Ad.Ended{}))) == True{} : Bool}:
   +t2 = Ad.put(ts, k, Ad.Ended{})
   ad.grant_ok(Ad.waits(t2), Ad.pick(l, t2), l, t2, {==}, LAAdmissionLe.ad.le_refl(Ad.waits(t2)), LAAdmissionCalm.ad.end_calm(ts, k, c, s, e, cm))

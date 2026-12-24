@@ -1,6 +1,3 @@
-//! Execute the preserved v3 source before creating its journal, then reopen
-//! that same JSONL task under the production workflow continuation.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::Path;
@@ -40,8 +37,6 @@ use super::run_doc::{read_runs, tx_put_run, AgentRow, RunRecord};
 use super::run_task::{self, RunCheckpoint, RunServices, RunTask, RunTaskInput, RUN_TASK_KIND};
 use crate::durable::deps::{HarnessCell, HostRequestRegistry, SessionClosing};
 
-// Captured before embedded-js generation from the original v3 prelude,
-// origin/main fcc30738127dd1b5b689ada2bc0cb22b4c7e1e84. Never regenerate it.
 const V3_PRELUDE: &str = include_str!("fixtures/v3/prelude.js");
 const BODY: &str = r#"const cached = await agent("cached", { label: "cached" });
 const finished = await agent("finished", { label: "finished" });
@@ -210,9 +205,6 @@ struct Opened {
   faux: FauxProviderHandle,
 }
 
-/// The first invocation bypasses migration entirely. Only its host adapter
-/// translates the old batch request into the current service implementation;
-/// code mode journals the untouched v3 request and old reply shape.
 fn historical_options(options: &Arc<CodemodeToolOptions>) -> Arc<CodemodeToolOptions> {
   let mut options = options.as_ref().clone();
   for global in &mut options.globals {
@@ -269,8 +261,6 @@ fn historical_task(options: Arc<CodemodeToolOptions>, host: Arc<Host>) -> RunTas
         };
         run_codemode_task(options, Arc::clone(runtime.backend()), cx.clone(), code).await?;
         host.nominal_complete.store(true, Ordering::SeqCst);
-        // Stop after code mode persisted its nominal result but before the
-        // historical workflow task could advance to its report checkpoint.
         let signal = cx.abort_signal().expect("task invocation signal");
         Err(SessionError::Aborted(signal.cancelled().await))
       }
@@ -278,8 +268,6 @@ fn historical_task(options: Arc<CodemodeToolOptions>, host: Arc<Host>) -> RunTas
   )
 }
 
-/// Run the production continuation, then interrupt after its new store
-/// writes committed but before the workflow advances to its report.
 fn migrated_task(services: Arc<RunServices>, host: Arc<Host>) -> RunTask {
   define_task(
     TaskDefinition::new(
@@ -596,8 +584,6 @@ async fn upgrade(boundary: Boundary) {
   match boundary {
     Boundary::Pending => assert_eq!(original_journal.entries[1].issued_after, Some(4)),
     Boundary::NominalCompletion => {
-      // Finished precedes Idle: v3 committed its result without a final
-      // acknowledgement. Its queued host calls were never admitted.
       assert_eq!(original_journal.entries.len(), 2);
       assert_eq!(original_journal.entries[1].issued_after, None);
       assert_eq!(original_run.result.as_ref().unwrap().is_error, Some(false));
@@ -723,8 +709,6 @@ async fn upgrade(boundary: Boundary) {
   assert_eq!(journal.first_issued, original_journal.first_issued);
   let mut expected_entries = original_journal.entries.clone();
   if matches!(boundary, Boundary::NominalCompletion) {
-    // The continuation now waits to drain, so it acknowledges exactly the
-    // four original calls. Every previously recorded receipt stays exact.
     expected_entries[1].issued_after = Some(4);
   }
   assert_eq!(
@@ -762,8 +746,6 @@ async fn upgrade(boundary: Boundary) {
     let drained = replay(&current, task).await;
     assert!(drained.0.result.is_some());
     assert_eq!(drained.0.start, original_run.start);
-    // Both the original and the genuinely new delta are now committed.
-    // A second interruption must not replay either over these later edits.
     expected_store = json!({
       "preserve": "after-drain",
       "rewrite": "after-drain",

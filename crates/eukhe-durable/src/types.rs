@@ -11,7 +11,6 @@ mod tasks;
 mod tests;
 mod transcript;
 
-/// JSON object used as the root of every durable document.
 pub use eukhe_chord::json::JsonObject;
 
 pub use documents::{

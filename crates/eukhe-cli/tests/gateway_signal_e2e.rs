@@ -14,14 +14,9 @@ use eukhe::{daemon_mode_args, eukhe_env};
 use fake_signal_cli::{FakeSignalCli, WAIT};
 use process::Daemon;
 
-/// The gateway's Signal account.
 const ACCOUNT: &str = "+15550000001";
-/// The phone: the one allowed contact.
 const PHONE: &str = "+15550000002";
 
-/// The `eukhe` binary in an `env -i` environment over `home`: only the
-/// agent dir, offline mode, `PATH` and the kernel runtime the e2e tests
-/// share.
 fn clean_eukhe(home: &Path, agent_dir: &Path) -> Command {
   let mut command = Command::new(env!("CARGO_BIN_EXE_eukhe"));
   command
@@ -35,13 +30,10 @@ fn clean_eukhe(home: &Path, agent_dir: &Path) -> Command {
   command
 }
 
-/// A supervisor, the gateway, and the phone over one temp home.
 struct Setup {
   gateway: Child,
   phone: FakeSignalCli,
-  /// The temp home.
   home: PathBuf,
-  /// The sessions' workspace (`gateway.signal.cwd`).
   work: PathBuf,
   _daemon: Daemon,
   _root: tempfile::TempDir,
@@ -55,8 +47,6 @@ impl Drop for Setup {
 }
 
 impl Setup {
-  /// Start the daemon and the gateway; the sessions the gateway opens run
-  /// the faux model answering `responses` (faux-script steps) in order.
   fn start(responses: &Value) -> Setup {
     let root = tempfile::TempDir::new().expect("temp root");
     let home = root.path();
@@ -141,13 +131,10 @@ fn the_phone_gets_the_help_and_the_faux_models_answer() {
   );
 }
 
-/// The model's one step: push the workspace's commit to its `origin`.
 const PUSH: &str = "git push origin main";
 
-/// The push, as the end-of-run message and `/effects` name it.
 const PUSH_LINE: &str = "- e1 git push origin main (exec+net)";
 
-/// Run `git` in `dir`; its trimmed stdout.
 fn git(dir: &Path, args: &[&str]) -> String {
   let output = Command::new("git")
     .args(args)
@@ -174,8 +161,6 @@ fn an_irreversible_step_runs_unasked_and_the_phone_hears_it_once_at_the_end() {
       { "text": "Pushed." },
       { "text": "Nothing else to do." },
   ]));
-  // The workspace: one commit, its origin a local bare repository that
-  // has none yet.
   let remote = setup.home.join("remote.git");
   git(
     &setup.home,
@@ -207,14 +192,12 @@ fn an_irreversible_step_runs_unasked_and_the_phone_hears_it_once_at_the_end() {
     "the push ran without a question"
   );
 
-  // A run with nothing irreversible ends with no such message.
   let calm = phone.say("Anything else?");
   assert_eq!(
     phone.assert_run_never_says(&calm, "Irreversible effects ran this run:"),
     vec!["Nothing else to do.".to_owned()]
   );
 
-  // `/effects` lists the session's ledger.
   let effects = phone.say("/effects");
   assert_eq!(
     phone.wait_reply(&effects, "e1"),

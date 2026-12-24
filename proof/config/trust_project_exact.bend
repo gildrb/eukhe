@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW trust_project_exact
-# Key by key: each key's scope is the laws' (trust_classify_exact), and
-# its item applies exactly when the laws say (an induction on the keys).
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

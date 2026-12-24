@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rec_user_breaks_the_row
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as Run

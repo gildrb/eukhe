@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: director
-
 import Base
 import ../../../bend/director.bend as Dr
 import ../../../bend/tree.bend as Tr
@@ -11,7 +9,6 @@ import ./nat.bend as LANat
 import ./tree/rooted.bend as LATreeRooted
 import ./tree/sorted.bend as LATreeSorted
 
-# every key of encode(s) is at most twice the layers of s
 def pd.enc_lt(s: List<&2, Dr.Layer>, +m: Nat, +h: {Nat.is_lt(Nat.double(List.length(&2, Dr.Layer, s)), m) == True{} : Bool}) -> {LALogic.pd.lt_all(Dr.encode(s), m) == True{} : Bool}:
   match s:
     case Nil{}:

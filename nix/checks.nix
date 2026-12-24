@@ -1,18 +1,3 @@
-# The flake's checks (`nix flake check`), cheap enough for a gate: nothing
-# here downloads a release or compiles eukhe.
-#
-# - eval: every output of every system evaluates (packages, dev shells,
-#   apps, the overlay, the Home Manager module on Linux and macOS, the
-#   NixOS module), and what each promises holds: the module installs the
-#   package, the daemon is a systemd user service on Linux and a launchd
-#   agent on macOS, nixpkgs' rustc is at most one minor behind the release
-#   rust-toolchain.toml pins (nixpkgs trails rustup's stable).
-#   Built on one system, it covers all of them.
-# - home-manager: this system's Home Manager generation built with every
-#   option set (a stand-in eukhe and signal-cli, so nothing heavy is
-#   fetched), and the files it makes read back: ~/.eukhe links, the
-#   settings activation (its merge run on a saved and on a missing settings
-#   file), the daemon and gateway units.
 {
   self,
   nixpkgs,
@@ -26,7 +11,6 @@ let
   release = lib.importJSON ./release.json;
   rustChannel = (lib.importTOML ../rust-toolchain.toml).toolchain.channel;
 
-  # A Home Manager generation of a throwaway user with `extra` set.
   home =
     hostPkgs: extra:
     home-manager.lib.homeManagerConfiguration {
@@ -53,7 +37,6 @@ let
     };
   };
 
-  # What one system's outputs promise, evaluated (never built).
   evalSystem =
     other:
     let
@@ -128,10 +111,6 @@ in
 {
   eval =
     let
-      # nixpkgs updates rust weeks after a rustup release: it carried 1.99.1
-      # while rust-toolchain.toml pinned 1.100.1. The check holds nixpkgs to
-      # at most one minor behind the pin -- never ahead, never further behind;
-      # when nixpkgs catches up, restore the exact match.
       minor = version:
         let parts = lib.splitVersion version;
         in lib.toInt (builtins.elemAt parts 0) * 100 + lib.toInt (builtins.elemAt parts 1);
@@ -155,9 +134,6 @@ in
           merge="$(grep -o '/nix/store/[^ ]*/bin/eukhe-merge-settings' "$gen/activate")"
           settings="$(grep -o '/nix/store/[^ ]*-eukhe-settings.json' "$gen/activate")"
           jq -e '.memory.thinking == "medium"' "$settings"
-          # The activation's merge as the activation runs it: a saved file
-          # keeps what eukhe wrote there under the declared settings, mode
-          # 0600; a missing one becomes the declared settings.
           saved="$TMPDIR/saved/settings.json"
           mkdir -p "$TMPDIR/saved"
           echo '{"defaultModel": "m", "memory": {"model": "x", "thinking": "low"}}' >"$saved"

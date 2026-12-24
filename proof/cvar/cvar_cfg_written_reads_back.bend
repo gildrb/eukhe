@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_cfg_written_reads_back
-# The stores read x as the project's layer on the global file's on
-# settings.json's (LS.sv.stores); the global file's layer of x reads its
-# sets of x alone (LS.sv.only), the one valid set of v, a hit; the
-# project's layer sets nothing, so it keeps v (LS.sv.or).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

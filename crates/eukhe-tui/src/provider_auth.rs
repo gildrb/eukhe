@@ -7,7 +7,6 @@ use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
 
-/// The credential type a provider row logs in with (TS `authType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthType {
   Oauth,
@@ -15,7 +14,6 @@ pub enum AuthType {
 }
 
 impl AuthType {
-  /// The row's auth label (TS `authLabel`).
   #[must_use]
   pub fn label(self) -> &'static str {
     match self {
@@ -25,28 +23,18 @@ impl AuthType {
   }
 }
 
-/// How the login runs: the TUI prompts for the key in the panel, or the
-/// composition root runs the provider's flow against the inline auth
-/// panel (TS splits the same way: `showApiKeyLoginDialog` vs the
-/// OAuth/Bedrock login dialogs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthFlow {
-  /// Prompt for the key in the panel (TS `showPrompt("Enter API key:")`).
   ApiKeyPrompt,
-  /// Run the flow through the inline auth panel (browser OAuth, the
-  /// MCP device flow).
   TerminalFlow,
 }
 
-/// The status indicator of one row (TS `formatStatusIndicator`: the label
-/// plus its theme color).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthStatusIndicator {
   pub style: AuthStatusStyle,
   pub label: String,
 }
 
-/// The status label's color (TS `theme.fg` kinds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthStatusStyle {
   Success,
@@ -54,81 +42,44 @@ pub enum AuthStatusStyle {
   Muted,
 }
 
-/// One provider row (TS `AuthSelectorProvider` plus its rendered
-/// status).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRow {
   pub id: String,
   pub name: String,
   pub auth_type: AuthType,
-  /// The row's status indicator; `None` hides the trailing meta (TS's
-  /// unconfigured non-stale inline case).
   pub status: Option<AuthStatusIndicator>,
-  /// The login flow the row runs.
   pub flow: AuthFlow,
-  /// Whether a usable credential exists (TS
-  /// `getProviderAuthStatus(id).configured`), distinct from the
-  /// display indicator.
   pub configured: bool,
-  /// Whether this build carries the row's login flow (the codex
-  /// subscription row does; the not-yet-ported subscription providers
-  /// do not). An unavailable row renders dimmed with the "not
-  /// available" annotation and Enter is inert -- the menu states the
-  /// dead-end BEFORE selection instead of error-walling after it.
   pub available: bool,
-  /// A logout row's account: the text that names it to
-  /// [`ProviderAuthCommands::logout`] (its identity, or its place when it
-  /// has none). `None` on login rows and on an MCP server's row.
   pub account: Option<String>,
 }
 
-/// The outcome of one login/logout flow: the status row to show, the
-/// error row, or a silent cancel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderAuthOutcome {
   Status(String),
   Error(String),
-  /// The flow was cancelled (TS `AuthenticationResult`'s `cancelled`
-  /// state): silent -- no status row, no error row.
   Cancelled,
 }
 
-/// One stored account of a provider, as `/accounts` lists it (its place
-/// is its position, from 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountRow {
-  /// Who the login signs in as; empty when it names no one.
   pub identity: String,
-  /// The list's name for it: the identity, else `account <place>`.
   pub label: String,
-  /// The local time its usage limit resets (`14:05`, `Sat 14:05`), while
-  /// the limit lasts.
   pub limited_until: Option<String>,
 }
 
-/// The stored accounts of one provider, in login order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderAccounts {
   pub provider: String,
   pub accounts: Vec<AccountRow>,
 }
 
-/// The boxed-future shape of the hook's methods.
 pub type ProviderRowsFuture = Pin<Box<dyn std::future::Future<Output = Vec<ProviderRow>> + Send>>;
 pub type ProviderAuthFuture =
   Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>>;
 pub type ProviderAccountsFuture =
   Pin<Box<dyn std::future::Future<Output = Vec<ProviderAccounts>> + Send>>;
 
-/// The `/accounts` listing: per provider, each account by place and
-/// label, `(this session)` on the account `session` names for the
-/// provider (provider id -> identity), and its limit while it lasts.
-///
-/// ```text
-/// anthropic
-///   1. a@x.com [org-1]   (this session)
-///   2. b@y.com [org-2]   limited until 14:05
-/// ```
 #[must_use]
 pub fn accounts_text(
   providers: &[ProviderAccounts],
@@ -175,51 +126,23 @@ pub fn accounts_text(
     .join("\n")
 }
 
-/// `/login` + `/logout` provider auth, implemented by the composition
-/// root (credential storage, OAuth flows, and the provider catalog stay
-/// above this crate).
 pub trait ProviderAuthCommands: Send + Sync {
-  /// TS `getLoginProviderOptions`: the provider rows sorted TS-style
-  /// (configured first, oauth before api key, then by name).
   fn login_options(&self) -> ProviderRowsFuture;
-  /// The `/logout` rows: one per stored account (`<provider>: <label>`)
-  /// and per MCP server credential, sorted by name.
   fn logout_options(&self) -> ProviderRowsFuture;
-  /// TS `loginProvider`: store the key for `ApiKeyPrompt` rows. The
-  /// unavailable rows never reach this (the menu marks them before
-  /// selection); an OAuth row arriving here answers the silent
-  /// cancel, never an error wall.
   fn login(&self, provider: &ProviderRow, api_key: Option<&str>) -> ProviderAuthFuture;
-  /// TS `loginProvider` for the panel-driven flows (the MCP OAuth
-  /// login, the subscription logins): the TUI mounts the inline auth
-  /// panel ([`crate::auth_panel`]) and services the flow's requests
-  /// while it runs in the background; the future settles the flow's
-  /// outcome (the session sends it back through the panel channel).
   fn login_on_panel(
     &self,
     provider: &ProviderRow,
     panel: crate::auth_panel::AuthPanelHandle,
   ) -> ProviderAuthFuture;
-  /// Remove one stored account of `provider`: the one `account` names
-  /// (a place from 1 or an identity); `None` removes the provider's only
-  /// account (an MCP server's credential), and with several answers the
-  /// error that lists them.
   fn logout(&self, provider: &str, account: Option<&str>) -> ProviderAuthFuture;
-  /// Each provider's stored accounts (MCP servers left out), sorted by
-  /// provider id.
   fn accounts(&self) -> ProviderAccountsFuture;
-  /// TS `getAnthropicSubscriptionAuthWarning`: the composition root
-  /// reports the subscription-auth warning text when the stored
-  /// Anthropic credential is an OAuth login or the resolved key is a
-  /// subscription token (`sk-ant-oat...`); `None` when it is not.
   fn anthropic_subscription_warning(&self) -> ProviderWarningFuture;
 }
 
-/// The boxed-future shape of the subscription-auth warning lookup.
 pub type ProviderWarningFuture =
   Pin<Box<dyn std::future::Future<Output = Option<&'static str>> + Send>>;
 
-/// The handle the interactive options carry.
 #[derive(Clone)]
 pub struct ProviderAuthCommandsHandle(pub std::sync::Arc<dyn ProviderAuthCommands>);
 
@@ -229,75 +152,54 @@ impl std::fmt::Debug for ProviderAuthCommandsHandle {
   }
 }
 
-/// The Codex Subscription provider's id (the wire identifier eukhe-core's
-/// auth exports; carried here too because the TUI does not link the
-/// session engine).
 pub const OPENAI_CODEX_PROVIDER_ID: &str = "openai-codex";
 
-/// The other subscription providers' ids (the same wire identifiers,
-/// carried the same way).
 pub const ANTHROPIC_PROVIDER_ID: &str = "anthropic";
 pub const GITHUB_COPILOT_PROVIDER_ID: &str = "github-copilot";
 pub const XAI_PROVIDER_ID: &str = "xai";
 
-/// The subscription rows whose logins run on the panel (TS
-/// `loginProvider`'s oauth dispatch): every flow checks the
-/// cooperative cancel flag (#2770).
 pub const SUBSCRIPTION_PROVIDER_IDS: [&str; 4] = [
   ANTHROPIC_PROVIDER_ID,
   GITHUB_COPILOT_PROVIDER_ID,
   OPENAI_CODEX_PROVIDER_ID,
   XAI_PROVIDER_ID,
 ];
-/// The TS list geometry (`PREFERRED_VISIBLE_PROVIDERS`).
 const PREFERRED_VISIBLE_PROVIDERS: usize = 8;
 
-/// The panel's search placeholder (TS `MenuSearchInput("Search
-/// providers")`).
 const SEARCH_PLACEHOLDER: &str = "Search providers";
 
-/// The unavailable row's trailing annotation (the menu rule: a row
-/// without a login flow in this build states it BEFORE selection).
 const NOT_AVAILABLE_LABEL: &str = "not available";
 
-/// One key press while the selector owns the frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthSelectorAction {
-  /// Navigation or filter editing only.
   None,
-  /// Esc, ctrl+c: close the selector.
   Cancel,
-  /// Enter on a login row: run the provider's flow. `Some(key)` is the
-  /// panel-prompted key; the panel-driven flows carry `None`.
   Login {
     provider: ProviderRow,
     api_key: Option<String>,
   },
-  /// The prompted key was empty: the TS error row.
-  LoginError { message: String },
-  /// Enter on a logout row: remove the credential.
-  Logout { provider: ProviderRow },
+  LoginError {
+    message: String,
+  },
+  Logout {
+    provider: ProviderRow,
+  },
 }
 
 enum Mode {
   List,
-  /// The API-key prompt (TS `LoginDialogComponent.showPrompt`).
   Prompt {
     provider: ProviderRow,
     input: SearchInput,
   },
 }
 
-/// Which command the selector serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthSelectorKind {
-  /// `/login`: the provider catalog.
   Login,
-  /// `/logout`: the stored credentials.
   Logout,
 }
 
-/// The providers selector (`/login` and `/logout` panels).
 pub struct ProviderAuthSelector {
   kind: AuthSelectorKind,
   mode: Mode,
@@ -309,9 +211,6 @@ pub struct ProviderAuthSelector {
 }
 
 impl ProviderAuthSelector {
-  /// Build the selector over the hook's rows. Login rows default to the
-  /// Provider tab; the empty list still opens (TS renders the empty
-  /// message in the panel).
   #[must_use]
   pub fn new(kind: AuthSelectorKind, providers: Vec<ProviderRow>) -> Self {
     let mut selector = ProviderAuthSelector {
@@ -327,10 +226,6 @@ impl ProviderAuthSelector {
     selector
   }
 
-  /// Preselect a provider's row (the model-picker sign-in route mounts
-  /// the selector on the row the picked model needs; TS
-  /// `ensureModelProviderConfigured` runs the same provider's flow).
-  /// A provider without a row keeps the top selection.
   pub fn preselect_provider(&mut self, provider_id: &str) {
     if let Some(position) = self
       .filtered
@@ -341,8 +236,6 @@ impl ProviderAuthSelector {
     }
   }
 
-  /// The panel title (TS `OAuthSelectorOptions.title`; the API-key
-  /// prompt is TS `showApiKeyLoginDialog`'s `Login to {provider}`).
   fn title(&self) -> String {
     match &self.mode {
       Mode::Prompt { provider, .. } => format!("Login to {}", provider.name),
@@ -351,7 +244,6 @@ impl ProviderAuthSelector {
     }
   }
 
-  /// The panel subtitle (TS `MenuPanel` subtitle).
   fn subtitle(&self) -> String {
     if self.is_logout() && matches!(self.mode, Mode::List) {
       return "Choose a credential to remove.".to_string();
@@ -390,8 +282,6 @@ impl ProviderAuthSelector {
       .map(|index| self.providers[*index].clone())
   }
 
-  /// One bracketed paste (TS routes the raw data to the open input):
-  /// the API-key prompt takes it, the provider search filters with it.
   pub fn paste(&mut self, text: &str) {
     match &mut self.mode {
       Mode::Prompt { input, .. } => input.paste(text),
@@ -405,7 +295,6 @@ impl ProviderAuthSelector {
     }
   }
 
-  /// One key id (TS `handleInput`).
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> AuthSelectorAction {
     if key == "ctrl+c" {
       return AuthSelectorAction::Cancel;
@@ -475,7 +364,6 @@ impl ProviderAuthSelector {
         if matches("tui.select.confirm") {
           return self.confirm();
         }
-        // Everything else edits the search field.
         let previous = self.search.value().to_string();
         self.search.handle_key(key, kb);
         if self.search.value() != previous {
@@ -486,9 +374,6 @@ impl ProviderAuthSelector {
     }
   }
 
-  /// Enter on the selected row: a logout row removes its account, an
-  /// API-key row opens the key prompt, an available panel row hands its
-  /// flow over.
   fn confirm(&mut self) -> AuthSelectorAction {
     let Some(provider) = self.selected_row() else {
       return AuthSelectorAction::None;
@@ -512,10 +397,6 @@ impl ProviderAuthSelector {
     }
   }
 
-  /// `/login <provider>`: select the provider's row (its subscription
-  /// row before its API-key row) and start its login as Enter would (the
-  /// API-key prompt opens on the selector, a panel flow is handed over).
-  /// `None` when the selector has no such row.
   pub fn start_login(&mut self, provider_id: &str) -> Option<AuthSelectorAction> {
     let row_of = |auth_type: Option<AuthType>| {
       self.filtered.iter().position(|index| {
@@ -528,14 +409,10 @@ impl ProviderAuthSelector {
     Some(self.confirm())
   }
 
-  /// Whether the selector serves `/logout`.
   fn is_logout(&self) -> bool {
     self.kind == AuthSelectorKind::Logout
   }
 
-  /// The panel's rendered rows. The hint rows render the effective
-  /// bindings, so a user `keybindings.json` override moves the hint
-  /// with the handler.
   pub fn render(&mut self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let framed = self.is_logout() || !matches!(self.mode, Mode::List);
@@ -585,7 +462,6 @@ impl ProviderAuthSelector {
       SEARCH_PLACEHOLDER,
     );
     lines.append(&mut search);
-    // The list window, centered on the selection (TS `updateList`).
     let count = self.filtered.len();
     let visible = self.visible.min(count.max(1));
     let start = if count > visible {
@@ -640,7 +516,6 @@ impl ProviderAuthSelector {
       };
       lines.push(vec![theme.fg_span(ThemeColor::Muted, message.to_string())]);
     }
-    // The selected row's status detail (TS's inline detail row).
     if count > 0 {
       if let Some(provider) = self.selected_row() {
         if let Some(status) = provider.status {
@@ -699,8 +574,6 @@ mod tests {
     }
   }
 
-  /// The ported codex subscription row: available, driven through the
-  /// panel.
   fn codex() -> ProviderRow {
     ProviderRow {
       id: "openai-codex".to_string(),
@@ -743,15 +616,10 @@ mod tests {
     }
   }
 
-  /// Left and right over the filter: inert over an empty query (there
-  /// is nothing to move the caret across), and caret-moving edits with
-  /// text in it. The row set never changes on either press.
   #[test]
   fn left_and_right_always_edit_the_search() {
     let mut selector =
       ProviderAuthSelector::new(AuthSelectorKind::Login, vec![anthropic(), linear()]);
-    // An empty query: both presses keep it empty and keep every row
-    // in the one list.
     assert_eq!(selector.search.value(), "");
     selector.handle_key("right", &kb());
     selector.handle_key("left", &kb());
@@ -761,13 +629,11 @@ mod tests {
       2,
       "every row stays in the one list"
     );
-    // With text: the keys move the filter caret.
     selector.handle_key("l", &kb());
     selector.handle_key("right", &kb());
     assert_eq!(selector.search.value(), "l");
   }
 
-  /// A paste in the list filters the providers (the search takes it).
   #[test]
   fn a_paste_filters_the_provider_list() {
     let mut selector =
@@ -777,8 +643,6 @@ mod tests {
     assert_eq!(selector.filtered.len(), 1);
   }
 
-  /// A paste lands in the API-key prompt (the key reaches the auth
-  /// field, not the hidden composer behind).
   #[test]
   fn a_paste_types_into_the_api_key_prompt() {
     let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, vec![openai()]);
@@ -803,7 +667,6 @@ mod tests {
       selector.handle_key("enter", &kb()),
       AuthSelectorAction::None
     );
-    // The prompt is open: typing edits the key, enter submits it.
     selector.handle_key("k", &kb());
     selector.handle_key("e", &kb());
     selector.handle_key("y", &kb());
@@ -840,8 +703,6 @@ mod tests {
     );
   }
 
-  /// The menu rule: an unavailable row never starts a flow (no
-  /// after-selection error wall).
   #[test]
   fn enter_on_an_unavailable_row_is_inert() {
     let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, vec![anthropic()]);
@@ -856,9 +717,6 @@ mod tests {
     );
   }
 
-  /// The menu rule's render: an unavailable row is dimmed and carries
-  /// the "not available" annotation; a signed-in row keeps the TS row
-  /// shape with its configured status.
   #[test]
   fn the_panel_marks_unavailable_rows_before_selection() {
     let codex_signed_in = ProviderRow {
@@ -878,14 +736,11 @@ mod tests {
         .collect::<String>()
     };
     let text: Vec<String> = rows.iter().map(plain).collect();
-    // The signed-in row: the TS row shape with its configured status.
     assert!(text.iter().any(|row| {
       row.contains("ChatGPT Plus/Pro (Codex Subscription) - subscription")
         && row.contains("configured")
         && !row.contains("not available")
     }));
-    // The unavailable row: the dimmed primary (a themed span, not a
-    // raw one) plus the annotation.
     let unavailable_row = rows
       .iter()
       .find(|line| plain(line).contains("Anthropic - subscription"))
@@ -903,7 +758,6 @@ mod tests {
       name_span.style.fg.is_some(),
       "the unavailable primary is dimmed (themed), not raw"
     );
-    // The available row's primary stays raw (no dimming).
     let available_row = rows
       .iter()
       .find(|line| plain(line).contains("ChatGPT Plus/Pro (Codex Subscription) - subscription"))
@@ -926,7 +780,6 @@ mod tests {
       selector.handle_key(ch.to_string().as_str(), &kb());
     }
     assert!(selector.filtered.is_empty(), "no provider matches");
-    // Clear the query and filter on a real provider's id.
     for _ in 0.."linear".len() {
       selector.handle_key("backspace", &kb());
     }
@@ -1009,20 +862,12 @@ mod tests {
     assert!(text
       .iter()
       .any(|row| row.contains("Choose a credential to remove.")));
-    // Enter on a logout row removes the credential.
     assert_eq!(
       selector.handle_key("enter", &kb()),
       AuthSelectorAction::Logout { provider: openai() }
     );
   }
 
-  /// TS `showApiKeyLoginDialog`'s prompt frame (the operator addendum:
-  /// the /login API-key prompt aligns with the TS login dialog): the
-  /// borderMuted rule, the muted `Login to {provider}` title, the
-  /// `startContent` blank, the text-coloured `Enter API key:` section
-  /// title, the plain `> ` field, the blank between field and actions,
-  /// and the auth-actions row last -- no bottom rule, no "Sign In"
-  /// header, no combined prompt-and-value row.
   #[test]
   fn the_api_key_prompt_renders_the_ts_login_dialog_frame() {
     let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, vec![openai()]);
@@ -1083,8 +928,6 @@ mod tests {
       .any(|row| row.contains("No providers available")));
   }
 
-  /// `/login <provider>`: an API-key row opens its key prompt, a panel
-  /// row hands its flow over, a provider without a row is refused.
   #[test]
   fn start_login_runs_the_named_rows_enter() {
     let rows = vec![openai(), codex()];
@@ -1118,8 +961,6 @@ mod tests {
     }
   }
 
-  /// The listing: each provider's accounts by place, the session's
-  /// account marked, a limited account with its reset.
   #[test]
   fn the_accounts_listing_marks_the_session_and_limits() {
     let providers = vec![

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW shell_ffi_answers
-# The entry's decoder reads back the request Rust writes (LASh.sh.rt), and its reply encoder is the laws' spell_answer (LASh.sh.reply).
-
 import Base
 import ../../bend/ffi_shell.bend as FSh
 import ../../bend/wire.bend as Wr

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW strength_unmeasured_unshown
-#
-# PROOF: by the model's definition: a gauged check with no mark is unshown.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

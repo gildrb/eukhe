@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_legible_spec: the model's lookup is the
-# spec's (lg.at), so each pair meets alike (lg.meets); the model's pair list
-# is the spec's, folded alike (lg.go)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/palette.bend as TPalette

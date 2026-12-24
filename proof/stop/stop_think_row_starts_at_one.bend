@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_row_starts_at_one
-#
-# PROOF: by cases on the note: after any note but a length note the length notes in a row are 0, below a cap of 1 + lg, so the length stop gets note 1 at its level; a length note contradicts the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/run/recovery.bend as RnRecovery

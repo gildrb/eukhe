@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW bind_other_key_skipped
-# The first bind is of another key, so the lookup goes on to the rest.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as CvarEntry

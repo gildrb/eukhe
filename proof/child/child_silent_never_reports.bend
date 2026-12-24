@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_silent_never_reports
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child

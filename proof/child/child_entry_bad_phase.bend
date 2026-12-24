@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_phase
-#
-# PROOF: the request tag 2 reads back; the cut phase decodes to Bad
-# (bh.cut: the tags and fields spelled before the cut read back, a
-# watched clock's cut through LA.ct.clock, then a number that does not
-# read), so the abort answers the phase error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

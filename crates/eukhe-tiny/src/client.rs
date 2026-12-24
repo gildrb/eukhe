@@ -15,32 +15,25 @@ use crate::protocol::{
 };
 use crate::worker::launch_tag;
 
-/// Why a request to a local model failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TinyError {
-  /// A file of the model is missing (or has another size than its pin).
   #[error("the local model {model} is not installed (eukhe tiny-models download {model})")]
   NotInstalled { model: &'static str },
-  /// The worker could not be started.
   #[error("could not start the worker of {model}: {message} (log: {})", log.display())]
   Spawn {
     model: &'static str,
     message: String,
     log: PathBuf,
   },
-  /// The worker closed or failed mid-request.
   #[error("the worker of {model} exited mid-request (log: {})", log.display())]
   Crashed { model: &'static str, log: PathBuf },
-  /// The worker could not serve the request.
   #[error(transparent)]
   Worker(#[from] WorkerFailure),
-  /// The worker's socket failed.
   #[error("the socket of the worker of {model} failed: {message}")]
   Io {
     model: &'static str,
     message: String,
   },
-  /// The worker answered out of protocol.
   #[error("the worker of {model} answered out of protocol: {message}")]
   Protocol {
     model: &'static str,
@@ -57,9 +50,6 @@ impl TinyError {
   }
 }
 
-/// The client of the local models' workers: each request elects the
-/// model's worker (joins it, replaces a worker of another launch tag, or
-/// starts one) and sends it the request.
 #[derive(Debug, Clone)]
 pub struct TinyClient {
   home: TinyHome,
@@ -68,8 +58,6 @@ pub struct TinyClient {
 }
 
 impl TinyClient {
-  /// A client whose workers run `worker_exe tiny-worker ...` with
-  /// `options` (the eukhe binary).
   #[must_use]
   pub fn new(home: TinyHome, options: EngineOptions, worker_exe: PathBuf) -> TinyClient {
     TinyClient {
@@ -82,7 +70,6 @@ impl TinyClient {
     }
   }
 
-  /// The reply of the worker of `model` to `request`.
   async fn reply(
     &self,
     model: &'static CatalogModel,
@@ -93,11 +80,7 @@ impl TinyClient {
       .map(|(reply, _got)| reply)
   }
 
-  /// A greedy chat completion on a text model.
-  ///
   /// # Errors
-  ///
-  /// See [`TinyError`].
   #[tracing::instrument(skip_all, fields(model = model.id))]
   pub async fn chat(
     &self,
@@ -114,11 +97,7 @@ impl TinyClient {
     }
   }
 
-  /// Speech to text on a speech-to-text model.
-  ///
   /// # Errors
-  ///
-  /// See [`TinyError`].
   #[tracing::instrument(skip_all, fields(model = model.id))]
   pub async fn transcribe(
     &self,
@@ -135,11 +114,7 @@ impl TinyClient {
     }
   }
 
-  /// Text to speech on a text-to-speech model.
-  ///
   /// # Errors
-  ///
-  /// See [`TinyError`].
   #[tracing::instrument(skip_all, fields(model = model.id))]
   pub async fn speak(
     &self,
@@ -164,8 +139,6 @@ fn unexpected(model: &CatalogModel, expected: &str, reply: &Reply) -> TinyError 
   }
 }
 
-/// Starts workers as
-/// `<exe> tiny-worker <model> --backend onnx --agent-dir <dir> ...`.
 #[derive(Debug, Clone)]
 struct WorkerLauncher {
   exe: PathBuf,
@@ -173,8 +146,6 @@ struct WorkerLauncher {
 }
 
 impl WorkerLauncher {
-  /// The worker command of `model` under `home`: the worker takes its
-  /// agent dir from the command line, never from its environment.
   fn command(&self, home: &TinyHome, model: &'static CatalogModel) -> std::process::Command {
     let EngineOptions {
       device,
@@ -207,23 +178,13 @@ impl Launcher for WorkerLauncher {
     home: &TinyHome,
     model: &'static CatalogModel,
   ) -> Result<Launched, TinyError> {
-    // The worker outlives this process; dropping the child leaves it running.
     spawn_detached(self.command(home, model), home, model)
       .await
       .map(|(launched, _child)| launched)
   }
 }
 
-/// Runs `command` as a detached worker of `model`: in its own process
-/// group (a terminal's Ctrl-C does not reach it), stdin null, stderr
-/// appended to [`TinyHome::log`], and waits for its `ready` or `adopted`
-/// line on stdout (earlier lines are skipped: a test harness prints its own
-/// header first). Creates the run dir (0700) first.
-///
 /// # Errors
-///
-/// [`TinyError::Spawn`] when the run dir, the log or the process cannot be
-/// created, or when the process closes stdout before either line.
 #[tracing::instrument(level = "debug", skip_all, fields(model = model.id))]
 pub(crate) async fn spawn_detached(
   mut command: std::process::Command,

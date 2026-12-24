@@ -1,11 +1,3 @@
-# eukhe: lemmas of the entry proofs of area glob (bend/ffi_glob.bend):
-# a spelled request reads back (ge.req), the answer is the spelled spec
-# answer (ge.reply), an answer never opens with 'E' (ge.answer_ok), and
-# each decoder stage answers Got only for the spelling of what it read so
-# far, every count and length within the wire (ge.x.*: the stage carries
-# `pre`, the input spelled up to its field, and extends it with the
-# field's exactness law).
-
 import Base
 import ../../../bend/glob/parse.bend as GParse
 import ../../../bend/glob/items.bend as GItems
@@ -32,9 +24,6 @@ import ../../base/logic/bool.bend as LLogicBool
 import ../../base/bool.bend as LBool
 import ../../base/staging.bend as LStg
 import ../../base/wire_dec.bend as LE
-
-# Reading a spelled request
-# -------------------------
 
 def ge.req(q: FG.Req, +rest: String, h: {Glob.sp_fit_req(q) == True{} : Bool}) -> {FG.get_req(Glob.sp_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FG.Req>}:
   match q:
@@ -100,9 +89,6 @@ def ge.req(q: FG.Req, +rest: String, h: {Glob.sp_fit_req(q) == True{} : Bool}) -
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, r2), Wr.Got{es, rest}, Wire.wire_strs_round_trip(es, rest, fes)) : {FG.get_ignore.es(ps, cs, _) == goal : Wr.Dec<FG.Req>}
       {==}
 
-# The answer
-# ----------
-
 def ge.err(e: GParse.Err) -> {FG.put_err(e, "") == Glob.sp_w_err(e) : String}:
   match e:
     case GParse.EClass{}:
@@ -138,7 +124,6 @@ def ge.bools(+xs: List<&2, Bool>) -> {Wr.put_list(~Bool, ~Wr.put_bool, xs, "") =
   %Equal.sym(Nat & String, Wr.put_list.go(~Bool, ~Wr.put_bool, xs, ""), (List.length(&2, Bool, xs), Glob.sp_w_bools.items(xs)), ge.bools.go(xs)) : {Wr.put_list.fin(_) == Glob.sp_w_bools(xs) : String}
   {==}
 
-# the entry's answer to a request is the spelled spec answer
 def ge.reply(q: FG.Req) -> {FG.answer(q) == Glob.sp_w_reply(q) : String}:
   match q:
     case FG.QCheck{p}:
@@ -151,9 +136,6 @@ def ge.reply(q: FG.Req) -> {FG.answer(q) == Glob.sp_w_reply(q) : String}:
       ge.bools(GQuery.rules(ks, GItems.Opts{sep, fold}, ps, ss))
     case FG.QIgnore{+ps, +cs, +es}:
       ge.bools(GQuery.ignored(ps, cs, es))
-
-# Answers are values
-# ------------------
 
 def ge.check_ok(m: Maybe<&2, GParse.Err>) -> {LawsBase.wire_opens_err(FG.put_check(m)) == False{} : Bool}:
   match m:
@@ -175,9 +157,6 @@ def ge.answer_ok(q: FG.Req) -> {LawsBase.wire_opens_err(FG.answer(q)) == False{}
     case FG.QIgnore{ps, cs, es}:
       LE.dcw.fin_ok(Wr.put_list.go(~Bool, ~Wr.put_bool, GQuery.ignored(ps, cs, es), ""))
 
-# Exactness
-# ---------
-
 def ge.RP(s: String, d: Wr.Dec<FG.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -185,7 +164,6 @@ def ge.RP(s: String, d: Wr.Dec<FG.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a decoded list of Nats: its length and its items
 def ge.GoP(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -247,7 +225,6 @@ def ge.nf.start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of Nats fits the wire: its count and every item
 def ge.nats_fit(+s: String, +xs: List<&2, Nat>, +r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}:
   %ed : ge.NF(_)
   ge.nf.start(s, Wr.get_nat(s), {==})
@@ -260,7 +237,6 @@ def ge.x.check(-s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String},
     case Wr.Bad{}:
       Unit{}
 
-# the tag of the group query (rules False) or the rules query (rules True)
 def ge.tg(rules: Bool) -> Nat:
   match rules:
     case True{}:
@@ -268,7 +244,6 @@ def ge.tg(rules: Bool) -> Nat:
     case False{}:
       1n
 
-# the spelling of a group or rules query before its sizes x
 def ge.m(rules: Bool, sep: Bool, fold: Bool, ps: List<&2, String>, ss: List<&2, String>, x: String) -> String:
   Wr.put_nat(ge.tg(rules), Wr.put_bool(sep, Wr.put_bool(fold, LawsBase.wire_spell_strs(ps, LawsBase.wire_spell_strs(ss, x)))))
 
@@ -394,7 +369,6 @@ def ge.x.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def ge.x.top(-s: String, d: Wr.Dec<FG.Req>, rp: ge.RP(s, d), ok: {LawsBase.wire_opens_err(FG.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FG.Req, r => {s == Glob.sp_w_req(r, "") : String} & {Glob.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

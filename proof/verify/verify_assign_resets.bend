@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_assign_resets
-#
-# PROOF: by the premise the Assign is the admitted one (LA.va.assign_is); its
-# n open slots have length n and n open ones (LA.va.opens_length, LA.va.opens_count);
-# the rest computes.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

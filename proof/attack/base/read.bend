@@ -1,9 +1,3 @@
-# eukhe: lemmas of the entry proofs of area attack: the entry's decoder
-# reads every input as the laws' reader does (ar.outcome_tag to ar.req:
-# stage by stage; the outcomes by their item loop, ar.list_go; verify's
-# label and the gauges as the strength entry's, LSR.sr.vlabel,
-# LSR.sr.gauges; the slots as the verify entry's, LVR.vr.slots)
-
 import Base
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
@@ -15,9 +9,6 @@ import ../../../bend/wire.bend as Wr
 import ../../../spec/verified/attack_wire.bend as SAW
 import ../../verify/base/read.bend as LVR
 import ../../strength/base/read.bend as LSR
-
-# Outcomes and the judge's verdict
-# --------------------------------
 
 def ar.outcome_tag(d: Wr.Dec<Nat>) -> {FA.get_outcome.tag(d) == SAW.r_outcome.tag(d) : Wr.Dec<At.Outcome>}:
   match d:
@@ -37,7 +28,6 @@ def ar.outcome_tag(d: Wr.Dec<Nat>) -> {FA.get_outcome.tag(d) == SAW.r_outcome.ta
 def ar.outcome(s: String) -> {FA.get_outcome(s) == SAW.r_outcome(s) : Wr.Dec<At.Outcome>}:
   ar.outcome_tag(Wr.get_nat(s))
 
-# the item loops read the same outcomes
 def ar.list_go(n: Nat, cur: Wr.Dec<At.Outcome>) -> {Wr.get_list.go(~At.Outcome, ~FA.get_outcome, n, cur) == Wr.get_list.go(~At.Outcome, ~SAW.r_outcome, n, cur) : Wr.Dec<List<&2, At.Outcome>>}:
   match n:
     case 0n:
@@ -89,9 +79,6 @@ def ar.agrees(d: Wr.Dec<Nat>) -> {FA.get_agrees(d) == SAW.r_agrees(d) : Wr.Dec<M
           {==}
     case Wr.Bad{}:
       {==}
-
-# Requests
-# --------
 
 def ar.outcome_agrees(ran: Bool, passes: Bool, differs: Bool, d: Wr.Dec<Maybe<&2, Bool>>) -> {FA.get_req.outcome_agrees(ran, passes, differs, d) == SAW.r_req.outcome_agrees(ran, passes, differs, d) : Wr.Dec<FA.Req>}:
   match d:
@@ -190,7 +177,6 @@ def ar.exit(d: Wr.Dec<Nat>) -> {FA.get_req.exit(d) == SAW.r_req.exit(d) : Wr.Dec
     case Wr.Bad{}:
       {==}
 
-# the entry's decoder is the laws' reader
 def ar.req(d: Wr.Dec<Nat>) -> {FA.get_req(d) == SAW.r_req(d) : Wr.Dec<FA.Req>}:
   match d:
     case Wr.Got{t, +s}:

@@ -92,18 +92,14 @@ impl<M> ProviderRequestOptions<M> {
   }
 }
 
-/// The message of a request that has no API key for its provider.
 pub(crate) fn no_api_key_message(provider: impl std::fmt::Display) -> String {
   format!("No API key for provider: {provider}")
 }
 
-/// The failure of a request that has no API key for its provider.
 pub(crate) fn no_api_key_error(provider: impl std::fmt::Display) -> Thrown {
   ErrorObject::new(no_api_key_message(provider)).thrown()
 }
 
-/// TS `resolveCacheRetention`: defaults to short; `PI_CACHE_RETENTION=long`
-/// for backward compatibility.
 fn resolve_cache_retention(
   retention: Option<CacheRetention>,
   env: Option<&ProviderEnv>,
@@ -117,9 +113,6 @@ fn resolve_cache_retention(
   CacheRetention::Short
 }
 
-/// The assistant message of a request that has produced no content yet: the
-/// one shape every adapter starts a response from, with only the fields a
-/// particular outcome sets overridden.
 pub(crate) fn empty_message(
   api: Api,
   provider: eukhe_types::pi_ai::ProviderId,
@@ -149,7 +142,6 @@ pub(crate) fn empty_message(
   }
 }
 
-/// [`empty_message`] for `model`, still pending its first event.
 fn pending_message(model: &Model, api: Api) -> AssistantMessage {
   empty_message(
     api,
@@ -160,8 +152,6 @@ fn pending_message(model: &Model, api: Api) -> AssistantMessage {
   )
 }
 
-/// Adapters that also pass a final result to `end` can resolve a stream
-/// whose consumer already closed it without a result.
 #[derive(Clone, Copy)]
 enum StreamEnd {
   EventOnly,
@@ -189,8 +179,6 @@ impl RequestFailure {
 }
 
 impl AssistantMessageEventStream {
-  /// One terminal event, then wake any remaining waiters. Only a failed
-  /// request (not a cancellation) records a provider stream-failure diagnostic.
   fn settle(
     &self,
     model: &Model,
@@ -237,7 +225,6 @@ impl AssistantMessageEventStream {
   }
 }
 
-/// Provider-specific diagnostics distinguish a missing reason from a failure.
 enum Unfinished {
   Pending,
   Failed,
@@ -267,7 +254,6 @@ fn stop_error(output: &AssistantMessage) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// Cancellation wins even if a terminal event arrived concurrently.
 fn finish_checks(
   output: &AssistantMessage,
   aborted: bool,
@@ -282,46 +268,36 @@ fn finish_checks(
   })
 }
 
-/// Streams a chat request with full (API-specific) options: TS
-/// `ProviderStreams.stream`.
 pub type StreamFn = Arc<
   dyn Fn(&Model, &TranscriptContext, ProviderStreamOptions) -> AssistantMessageEventStream
     + Send
     + Sync,
 >;
 
-/// Streams a chat request with provider-neutral options: TS
-/// `ProviderStreams.streamSimple`.
 pub type StreamSimpleFn = Arc<
   dyn Fn(&Model, &TranscriptContext, SimpleStreamOptions) -> AssistantMessageEventStream
     + Send
     + Sync,
 >;
 
-/// Resumes a deferred response: TS `ProviderStreams.fetchDeferred`.
 pub type FetchDeferredFn = Arc<
   dyn Fn(&Model, &DeferredHandle, DeferredFetchOptions) -> AssistantMessageEventStream
     + Send
     + Sync,
 >;
 
-/// Best-effort deferred-response cancellation: TS
-/// `ProviderStreams.cancelDeferred`.
 pub type CancelDeferredFn = Arc<
   dyn Fn(&Model, &DeferredHandle, DeferredCancelOptions) -> BoxFuture<'static, Result<(), Thrown>>
     + Send
     + Sync,
 >;
 
-/// Generates images; never fails: TS `ProviderImages.generateImages`.
 pub type GenerateImagesFn = Arc<
   dyn Fn(&ImageModel, &ImagesContext, ImagesOptions) -> BoxFuture<'static, AssistantImages>
     + Send
     + Sync,
 >;
 
-/// Classifies structured state; never fails: TS
-/// `ProviderClassifier.classify`.
 pub type ClassifyFn = Arc<
   dyn Fn(
       &ClassifierModel,
@@ -332,16 +308,11 @@ pub type ClassifyFn = Arc<
     + Sync,
 >;
 
-/// The uniform stream contract of a chat API module: TS `ProviderStreams`.
-/// Values are cheap to clone and freely wrapped (see
-/// `providers::cloudflare_stream`).
 #[derive(Clone)]
 pub struct ProviderStreams {
   pub stream: StreamFn,
   pub stream_simple: StreamSimpleFn,
-  /// Present when the API can resume deferred responses.
   pub fetch_deferred: Option<FetchDeferredFn>,
-  /// Present when the API can cancel deferred responses.
   pub cancel_deferred: Option<CancelDeferredFn>,
 }
 
@@ -373,8 +344,6 @@ impl fmt::Debug for ProviderStreams {
   }
 }
 
-/// The uniform contract of an image-generation API module: TS
-/// `ProviderImages`.
 #[derive(Clone)]
 pub struct ProviderImages {
   pub generate_images: GenerateImagesFn,
@@ -388,8 +357,6 @@ impl fmt::Debug for ProviderImages {
   }
 }
 
-/// The uniform contract of a classifier API module: TS
-/// `ProviderClassifier`.
 #[derive(Clone)]
 pub struct ProviderClassifier {
   pub classify: ClassifyFn,

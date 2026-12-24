@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_unconfirmed_check_never_verified
-#
-# PROOF: there is a check (LL.vl.some_around) and not every check holds
-# (LL.vl.holds_around, by induction on the checks before), so the label
-# is failed or unverified (LL.vl.unheld), whatever confinement says.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

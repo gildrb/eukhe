@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_window_within: a fill takes only lines within the bytes left and at most k of them; a cut is within the bytes
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

@@ -27,19 +27,15 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::has_nonblank_header;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
 
-/// `OpenAI` Responses rejects `max_output_tokens` below 16.
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: u64 = 16;
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
-/// `OpenAI` API keys start with `sk-`; a different credential sent directly
-/// to `OpenAI` is a Sign in with `ChatGPT` access token.
 fn is_chatgpt_sign_in(model: &Model, api_key: Option<&str>) -> bool {
   model.provider.as_str() == "openai"
     && model.base_url == "https://api.openai.com/v1"
     && api_key.is_some_and(|key| !key.starts_with("sk-"))
 }
 
-/// TS `getClientApiKey`.
 pub(crate) fn get_client_api_key(
   provider: &str,
   api_key: Option<&str>,
@@ -60,7 +56,6 @@ pub(super) enum ResponsesTarget<'a> {
   Azure { deployment: &'a str },
 }
 
-/// TS `Required<OpenAIResponsesCompat>`.
 #[derive(Debug, Clone, Copy)]
 #[allow(clippy::struct_excessive_bools)] // Mirrors the TS compat record.
 pub(crate) struct ResolvedCompat {
@@ -110,8 +105,6 @@ pub(crate) fn get_compat(model: &Model) -> ResolvedCompat {
   }
 }
 
-/// Both retention encodings are mutually exclusive. Azure always uses
-/// short retention (a session key without either field).
 fn prompt_cache_field(
   compat: &ResolvedCompat,
   cache_retention: CacheRetention,
@@ -129,26 +122,16 @@ fn prompt_cache_field(
   }
 }
 
-/// TS `OpenAIResponsesOptions` (the API-specific keys of the stream options).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OpenAIResponsesOptions {
-  /// `reasoningEffort`.
   pub reasoning_effort: Option<ThinkingLevel>,
-  /// `disableReasoning`: the caller turned reasoning off. Only then does
-  /// a request without an effort send the model's disable effort
-  /// ([`insert_reasoning_off`]).
   pub disable_reasoning: bool,
-  /// `reasoningSummary` (`"auto" | "detailed" | "concise" | null`).
   pub reasoning_summary: Option<String>,
-  /// `serviceTier`: the raw `service_tier` value (`null` is sent as is).
   pub service_tier: Option<JsonValue>,
-  /// `toolChoice`: the raw `tool_choice` value.
   pub tool_choice: Option<JsonValue>,
 }
 
 impl OpenAIResponsesOptions {
-  /// Reads the camelCase keys from API-specific stream options. A
-  /// `reasoningEffort` that is not a thinking level is ignored.
   #[must_use]
   pub fn from_extra(extra: &JsonObject) -> Self {
     Self {
@@ -169,10 +152,6 @@ impl OpenAIResponsesOptions {
   }
 }
 
-/// The effective `serviceTier`: the API option, else the eukhe addition
-/// [`StreamOptions::service_tier`](crate::types::StreamOptions), unless the
-/// rulebook says the host rejects the field (`service_tier_field`: GitHub
-/// Copilot answers it with a 400).
 fn effective_service_tier(
   model: &Model,
   options: &ProviderStreamOptions,
@@ -208,8 +187,6 @@ impl RequestTools {
   }
 }
 
-/// One tool configuration for the input items and the top-level tools.
-/// Convert tools at their wire position, after replaying messages.
 pub(super) fn request_input(
   model: &Model,
   context: &TranscriptContext,
@@ -242,7 +219,6 @@ pub(super) fn request_input(
       supports_additional_tools: Some(compat.supports_additional_tools),
       supports_tool_search: Some(compat.supports_tool_search),
       tool_options: Some(tool_options),
-      // The separate-instructions backend's acceptance of prompt_cache_breakpoint is unverified.
       explicit_cache_breakpoints: include_system_prompt,
     },
   )?;
@@ -275,10 +251,8 @@ pub(super) fn build_params(
         stream_options.cache_retention,
         stream_options.request.env.as_ref(),
       ),
-      // Sign in with ChatGPT rejects these request fields.
       is_chatgpt_sign_in(model, stream_options.request.api_key.as_deref()),
     ),
-    // Azure always sends a session key when one was given, without a retention field.
     ResponsesTarget::Azure { deployment } => (deployment, CacheRetention::Short, false),
   };
   let openai = matches!(target, ResponsesTarget::OpenAI);
@@ -339,7 +313,6 @@ pub(super) fn build_params(
     }
   }
 
-  // Last so model and request sampling parameters override named request fields.
   let sampling_level = reasoning_effort.map_or(ModelThinkingLevel::Off, |(effort, _)| {
     ModelThinkingLevel::from(effort)
   });
@@ -350,13 +323,11 @@ pub(super) fn build_params(
   ) {
     params.extend(sampling_params);
   }
-  // eukhe addition: keep earlier turns' reasoning in the cached prefix.
   apply_reasoning_context(model, &mut params);
 
   Ok(JsonValue::Object(params))
 }
 
-/// `options.reasoningEffort ?? (options.reasoningSummary ? "medium" : undefined)`.
 fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<(ThinkingLevel, bool)> {
   api
     .reasoning_effort
@@ -370,9 +341,6 @@ fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<(ThinkingLevel, b
     })
 }
 
-/// The `reasoning` (and `include`) of a request with a reasoning effort.
-/// A host that rejects `reasoning.summary` (the rulebook's
-/// `reasoning_summary`) gets the effort alone.
 fn insert_reasoning(
   model: &Model,
   api: &OpenAIResponsesOptions,
@@ -402,12 +370,6 @@ fn insert_reasoning(
   params.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
 }
 
-/// The `reasoning.effort` of a request without a reasoning effort
-/// (thinking off), by the reasoning disable modes: the model's `off` wire
-/// value when it names an effort; `"none"` when the rulebook's
-/// `reasoning_off_none` marks the model (`none-effort`); else the
-/// wire value of the lowest level the model offers (`lowest-effort`,
-/// the Responses default). `None` when the map marks `off` unsupported.
 pub(crate) fn reasoning_off_effort(model: &Model) -> Option<&str> {
   let map = thinking_level_map(model);
   let off = match map.and_then(|map| map.get(&ModelThinkingLevel::Off)) {
@@ -432,11 +394,6 @@ pub(crate) fn reasoning_off_effort(model: &Model) -> Option<&str> {
   )
 }
 
-/// The `reasoning` of a request without a reasoning effort
-/// ([`reasoning_off_effort`]). A host without the explicit off (the
-/// rulebook's `reasoning_off_field`) gets no `reasoning` for `"none"`.
-/// `OpenRouter` (the rulebook's `thinking_format: openrouter`) turns
-/// reasoning off with `reasoning: {enabled: false}`.
 fn insert_reasoning_off(model: &Model, params: &mut JsonObject) {
   let Some(effort) = reasoning_off_effort(model) else {
     return;
@@ -452,9 +409,6 @@ fn insert_reasoning_off(model: &Model, params: &mut JsonObject) {
   params.insert("reasoning".to_owned(), json!({ "effort": effort }));
 }
 
-/// `OpenRouter`'s Anthropic models (the rulebook's
-/// `anthropic_cache_control_prefixes`) get a top-level `cache_control`
-/// while caching is on.
 fn insert_anthropic_cache_control(
   model: &Model,
   cache_retention: CacheRetention,
@@ -577,7 +531,6 @@ pub(super) async fn send_responses(
   super::finish_checks(output, request.aborted(), missing_stop)
 }
 
-/// TS `stream`: the `openai-responses` stream function.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -611,7 +564,6 @@ pub fn stream(
         format!("{} API error", model.provider)
       };
       let error_message = provider_error_display(&error, Some(&prefix));
-      // Sign in with ChatGPT shares the subscription's usage limit with other apps.
       let error_message = if error_message.contains("subscription_sharing_usage_limit_exceeded") {
         format!("{error_message}\nCheck your ChatGPT usage: {CHATGPT_USAGE_URL}")
       } else {
@@ -636,7 +588,6 @@ pub fn stream(
   stream
 }
 
-/// TS `streamSimple`.
 #[must_use]
 #[allow(clippy::needless_pass_by_value)] // Signature fixed by `StreamSimpleFn`.
 pub fn stream_simple(
@@ -649,7 +600,6 @@ pub fn stream_simple(
     options.stream.request.api_key.as_deref(),
     options.stream.request.headers.as_ref(),
   ) {
-    // TS throws synchronously; the stream contract encodes it.
     return lazy_stream(model, async move { Err(error) });
   }
   stream(model, context, simple_options(model, context, &options))
@@ -689,7 +639,6 @@ pub(super) fn simple_extra(model: &Model, options: &SimpleStreamOptions) -> Json
   extra
 }
 
-/// The `openai-responses` module: TS exports `stream` and `streamSimple`.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)

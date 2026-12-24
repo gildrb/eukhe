@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW job_kept_unheld_free
-# The check of a slot whose id is not held passes at once.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

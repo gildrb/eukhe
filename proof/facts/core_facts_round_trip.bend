@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW core_facts_round_trip
-#
-# PROOF: the grammar's spelling is the entry's writer (LA.fs.req), whose
-# request reads back whole (LA.pc.f_req).
-
 import Base
 import ../../bend/ffi_facts.bend as FFx
 import ../../bend/wire.bend as Wr

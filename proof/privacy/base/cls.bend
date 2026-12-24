@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: what the
-# reader's symbol of a char says about the char (a decimal digit, a hex
-# digit, exactly `:`, exactly `.`, or a char that does not go on with an
-# address)
-
 import Base
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
@@ -10,11 +5,9 @@ import ../../../spec/harness/privacy.bend as S
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ./chars.bend as LIp
 
-# what a symbol y of the char c says about c
 def pcl.C(c: Char, y: Ip.Sym) -> Type:
   Either<&1, &1, {y == Ip.Dig{c} : Ip.Sym} & {S.dec(c) == True{} : Bool}, Either<&1, &1, {y == Ip.Hx{c} : Ip.Sym} & {S.hex(c) == True{} : Bool}, Either<&1, &1, {y == Ip.Col{} : Ip.Sym} & {c == ':' : Char}, Either<&1, &1, {y == Ip.Dot{} : Ip.Sym} & {c == '.' : Char}, {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}>>>>
 
-# the tail of Sym.of after each test
 def pcl.r9(+x: U32) -> Ip.Sym:
   Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{})
 
@@ -42,7 +35,6 @@ def pcl.r2(+x: U32) -> Ip.Sym:
 def pcl.r1(+x: U32) -> Ip.Sym:
   Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Chr{x}}, pcl.r2(x))
 
-# a choice between two symbols that do not go on with an address
 def pcl.sw(b: Bool, -y: Ip.Sym, -m: Ip.Sym, +hy: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}, +hm: {S.k_stop6(LIp.pip.kind(m)) == True{} : Bool}) -> {S.k_stop6(LIp.pip.kind(Ip.Sym.when(b, y, m))) == True{} : Bool}:
   match b:
     case True{}:
@@ -114,7 +106,6 @@ def pcl.l0(b: Bool, +x: U32, +e: {Cx.in(x, 48, 57) == b : Bool}) -> pcl.C(Chr{x}
     case False{}:
       pcl.l1(Cx.in(x, 97, 102), x, {==})
 
-# every char's symbol says what the char is
 def pcl.of(c: Char) -> pcl.C(c, Ip.Sym.of(c)):
   match c:
     case Chr{+x}:

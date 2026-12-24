@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_mode
-#
-# PROOF: the request tag, settings, clock, elapsed ms and poll read
-# back; the mode tag does not read, so the verdict answers the mode error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

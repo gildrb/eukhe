@@ -55,7 +55,6 @@ fn input() -> InputSubmissionDraft {
   InputSubmissionDraft::new("go")
 }
 
-/// The task of the first tool slot of `pi.live`.
 async fn first_tool_task(
   harness: &crate::harness::Harness,
   root: &crate::harness::Conversation,
@@ -103,7 +102,6 @@ async fn sanitizes_running_output_but_keeps_explicit_result_content_as_the_tool_
       let sink = Arc::clone(&sink);
       async move {
         api.output(ToolOutputChunk::Text("a\u{7}b\r\n"), None)?;
-        // What the live observers get: the running output, sanitized.
         *lock(&sink) = Some(api.retained_output()?.text);
         Ok(ToolExecutionResult::default())
       }
@@ -146,7 +144,6 @@ async fn drops_control_keys_set_to_undefined_instead_of_faulting() {
     &setup.registry,
     tool("grow", |_, _, _| async {
       Ok(ToolExecutionResult {
-        // TS `terminate: undefined`: Rust has no undefined key, only the absent default.
         control: Some(ToolControl {
           add_tools: Some(vec!["extra".to_owned()]),
           ..ToolControl::default()
@@ -176,7 +173,6 @@ async fn drops_control_keys_set_to_undefined_instead_of_faulting() {
   });
   let ran = run_with(&setup, one_call("grow"), Some(prepare), None).await;
   assert_eq!(ran.status, SubmissionStatus::Done);
-  // addTools deletes the name from a stored `{ remove }` filter.
   let agent = ran
     .harness
     .snapshot(&AGENT_DOC, ran.root.id(), context())
@@ -220,8 +216,6 @@ async fn settles_details_promises_with_coalesced_progress_commits_and_the_termin
     tool("details", move |_, api, cx| {
       let sink = Arc::clone(&sink);
       async move {
-        // Three updates in one throttle window coalesce; the last is still pending when execute() returns.
-        // One observer awaits them in call order, like the promise reactions TS chains.
         let first = api.details(json(r#"{"n":1}"#), &cx);
         let second = api.details(json(r#"{"n":2}"#), &cx);
         let (first_done, first_settled) = tokio::sync::oneshot::channel::<()>();
@@ -285,7 +279,6 @@ async fn finishes_a_call_under_the_implementation_it_resolved_when_the_tool_is_r
     .unwrap();
   let submission = root.submit(input(), context()).await.unwrap();
   started.wait().await;
-  // The same extension name replaces the old one in place.
   add_tool(
     &setup.registry,
     tool("work", |_, _, _| async { Ok(text("v2")) }),
@@ -398,7 +391,6 @@ async fn rejects_invocation_bound_waits_and_stops_watches_when_the_tools_invocat
         Arc::clone(&closed_slot),
       );
       async move {
-        // The child's definition is not registered, so it stays pending.
         let options = InvocationTaskOptions {
           ownership: TaskOwnership::Conversation,
           background: None,
@@ -441,7 +433,6 @@ async fn rejects_details_still_waiting_when_the_call_is_aborted_during_after_too
       let slot = Arc::clone(&slot);
       async move {
         api.output(ToolOutputChunk::Text("first\n"), None)?;
-        // The output commit is in flight, so these details wait for the next throttle window.
         *lock(&slot) = Some(tokio::spawn(api.details(json(r#"{"step":1}"#), &cx)));
         Ok(ToolExecutionResult::default())
       }
@@ -484,8 +475,6 @@ async fn rejects_details_still_waiting_when_the_call_is_aborted_during_after_too
   harness.close(context()).await.unwrap();
 }
 
-/// The settle of an abort carries everything the call reported, also what
-/// no publication reached yet (`stream_settle_carries_all`).
 #[tokio::test]
 async fn answers_an_aborted_tool_with_all_its_reported_output_published_or_not() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -497,7 +486,6 @@ async fn answers_an_aborted_tool_with_all_its_reported_output_published_or_not()
       let reached = reached.clone();
       async move {
         api.output(ToolOutputChunk::Text("published\n"), None)?;
-        // The first output publishes at once; this one waits for the next throttle window.
         tokio::time::sleep(Duration::from_millis(20)).await;
         api.output(ToolOutputChunk::Text("buffered\n"), None)?;
         reached.resolve(());

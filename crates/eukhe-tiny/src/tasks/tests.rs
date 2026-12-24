@@ -143,8 +143,6 @@ fn the_translate_request_names_the_language() {
   assert_eq!(language_name("Klingon"), "Klingon");
 }
 
-/// A reply that repeats the input (what LFM2.5-230M did for `de hello`) is
-/// a failed translation, not the answer.
 #[test]
 fn an_unchanged_echo_is_a_failed_translation() {
   let german = || "German".to_owned();

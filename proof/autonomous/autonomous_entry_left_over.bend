@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW autonomous_entry_left_over
-#
-# PROOF: the entry's decoder is the laws' reader (au.req), which reads the
-# spelled request back with the rest untouched (au.req_rt); the rest is
-# not empty, so the entry answers the error form.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/autonomous.bend as Au

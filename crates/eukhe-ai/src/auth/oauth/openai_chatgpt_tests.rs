@@ -262,7 +262,6 @@ async fn refreshes_with_the_credentials_issued_client_id_and_stores_replacement_
     .await
     .expect("refresh");
 
-  // expires_in is 3600 seconds; the credential expires 3 minutes early so it is refreshed in time.
   assert!(credential.expires >= before + (3600.0 - 180.0) * 1000.0);
   assert!(credential.expires <= date_now() + (3600.0 - 180.0) * 1000.0);
 

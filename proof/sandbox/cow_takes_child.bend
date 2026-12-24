@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cow_takes_child
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

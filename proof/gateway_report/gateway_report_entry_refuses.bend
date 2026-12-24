@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_report_entry_refuses
-#
-# PROOF: the entry answers either a step, which opens with a Nat (never
-# 'E': wire_nat_not_err), or the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/gateway_report.bend as Gr

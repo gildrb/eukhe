@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW ai_api_complete
-#
-# PROOF: the walk over a reaches the part with the start flag True
-# (aita.walk, the place ends with `/` or is the start), and the part is a
-# version (aita.ver_ok, aita.go_here).
-
 import Base
 import ../../bend/ai_text.bend as T
 import ../../laws/ai_text.bend as AiText

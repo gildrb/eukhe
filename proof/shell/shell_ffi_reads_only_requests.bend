@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW shell_ffi_reads_only_requests
-#
-# PROOF: each decoder stage answers Got only for the spelling of what it
-# read so far, every number within the wire (shx.*: wire_nat_exact,
-# wire_list_exact with their fits); a flat part list that reads back is
-# the flat spelling of the lists it reads (shell_unflat_exact), and lists
-# that read as pieces are the spelling of those pieces (shx.pieces); a
-# value is answered only for a request read whole, nothing left (shx.top).
-
 import Base
 import ../../bend/ffi_shell.bend as FSh
 import ../../bend/tools.bend as Tl
@@ -21,20 +12,12 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_list_exact.bend as PWireListExact
 import ./shell_unflat_exact.bend as PShellUnflatExact
 
-# Requests read back are spelled
-# ------------------------------
-
-# what a request decoder answers is the spelling of a request that fits,
-# then its rest
 def shx.Q(s: String, d: Wr.Dec<FSh.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
       {s == Shell.spell_req(q, r) : String} & {Shell.req_fits(q) == True{} : Bool}
     case Wr.Bad{}:
       Unit
-
-# Parts of the verdict question read back are spelled
-# ---------------------------------------------------
 
 def shx.PieceOk(xs: List<&2, Nat>, m: Maybe<&2, Tl.Piece>) -> Type:
   match m:
@@ -159,7 +142,6 @@ def shx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
 def shx.T(s: String) -> Type:
   Sigma<&1, &1, FSh.Req, q => {s == Shell.spell_req(q, "") : String} & {Shell.req_fits(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def shx.top(-s: String, d: Wr.Dec<FSh.Req>, hq: shx.Q(s, d), ok: {LawsBase.wire_opens_err(FSh.run(d)) == False{} : Bool}) -> shx.T(s):
   match d:
     case Wr.Got{+q, rest}:

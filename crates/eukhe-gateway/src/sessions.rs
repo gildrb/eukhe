@@ -1,32 +1,18 @@
 pub(crate) use eukhe_client::saved_sessions::SavedSession;
 
-/// How many sessions `/sessions` shows.
 pub(crate) const LISTED_SESSIONS: usize = 9;
 
-/// The longest session title `/sessions` shows, in characters.
 const TITLE_CHARS: usize = 40;
 
-/// The name of the root session (`Route::Root`): the gateway finds it by
-/// this name after every restart, and names the session it creates so.
 pub(crate) const ROOT_SESSION_NAME: &str = "root";
 
-/// Which session the phone's messages go to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Route {
-  /// The newest root session when each message arrives (the session the
-  /// CLI used last).
   Follow,
-  /// One session, chosen with `/use N` or made with `/new`.
   Pinned(SessionRef),
-  /// The persistent root session named [`ROOT_SESSION_NAME`] (with
-  /// `gateway.rootHeartbeat` set): made when missing, kept alive by its
-  /// heartbeat.
   Root,
 }
 
-/// The route the phone's messages take at start and after `/latest`: the
-/// root session when `gateway.rootHeartbeat` is set, else the newest
-/// session.
 pub(crate) fn home_route(root_heartbeat: Option<&str>) -> Route {
   match root_heartbeat {
     Some(_) => Route::Root,
@@ -34,15 +20,12 @@ pub(crate) fn home_route(root_heartbeat: Option<&str>) -> Route {
   }
 }
 
-/// The root session among the saved root sessions (newest first): the
-/// newest one named [`ROOT_SESSION_NAME`].
 pub(crate) fn root_session(sessions: &[SavedSession]) -> Option<&SavedSession> {
   sessions
     .iter()
     .find(|saved| saved.name.as_deref() == Some(ROOT_SESSION_NAME))
 }
 
-/// One session's identity and storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionRef {
   pub(crate) id: String,
@@ -58,7 +41,6 @@ impl From<&SavedSession> for SessionRef {
   }
 }
 
-/// A title on one line, at most [`TITLE_CHARS`] characters.
 pub(crate) fn short_title(title: &str) -> String {
   let flat = title.split_whitespace().collect::<Vec<_>>().join(" ");
   if flat.chars().count() > TITLE_CHARS {
@@ -69,8 +51,6 @@ pub(crate) fn short_title(title: &str) -> String {
   }
 }
 
-/// One `/sessions` line: `N. <title> | <cwd basename> | <age>`, with a
-/// leading `*` on the bound session.
 pub(crate) fn session_line(
   number: usize,
   saved: &SavedSession,
@@ -106,8 +86,6 @@ pub(crate) fn session_line(
   format!("{marker}{number}. {title} | {dir} | {age}")
 }
 
-/// Epoch milliseconds of an RFC 3339 UTC timestamp
-/// (`YYYY-MM-DDTHH:MM:SS[.fff]Z`, the daemon's form); `None` otherwise.
 fn unix_ms(iso: &str) -> Option<u64> {
   let timestamp = iso.strip_suffix('Z')?;
   if timestamp.as_bytes().get(10) != Some(&b'T') {
@@ -142,16 +120,12 @@ fn unix_ms(iso: &str) -> Option<u64> {
 mod tests {
   use super::*;
 
-  /// `gateway.rootHeartbeat` routes the phone to the root session; unset,
-  /// to the newest session, as before the setting.
   #[test]
   fn the_root_heartbeat_routes_to_the_root_session() {
     assert_eq!(home_route(Some("every 30 minutes")), Route::Root);
     assert_eq!(home_route(None), Route::Follow);
   }
 
-  /// The root session is the newest one named `root`; a session whose
-  /// first message is `root` is not it.
   #[test]
   fn the_root_session_is_found_by_its_name() {
     let saved = |id: &str, name: Option<&str>, title: &str| SavedSession {

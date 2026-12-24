@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW start_accepted: the starts the history accepted
-# are the code's count of started runs (ST.st.k); the start one past it
-# is accepted, and its rows are the old ones and the abandoned pending run
-# (AE.ev.abandons)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW error_body_entry_refuses
-#
-# PROOF: every answer opens with a tag or a string length (never 'E':
-# wire_nat_not_err), or is the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../bend/ffi_error_body.bend as FEb

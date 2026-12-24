@@ -27,8 +27,6 @@ class LinuxImport(unittest.TestCase):
     tmp = tempfile.TemporaryDirectory(prefix="linux-import-")
     cls.addClassCleanup(tmp.cleanup)
     root = Path(tmp.name)
-    # A real ELF reporting a different version distinguishes the builder's
-    # mandatory livecheck from the importer's static checks.
     repo = SyntheticRepo(root / "repo", version="0.0.0")
     repo.version = VERSION
     repo.decoder = repo.decoder.rename(repo.decoder.with_name(DECODER))
@@ -162,7 +160,6 @@ class LinuxImport(unittest.TestCase):
     ):
       with self.subTest(sums=bad):
         self.reject({**self.bundle, "SHA256SUMS": bad}, "SHA256SUMS")
-    # The outer digest is recomputed, but the per-asset digests are stale.
     for name in (PACKAGE, DECODER):
       with self.subTest(name=name):
         self.reject({**self.bundle, name: self.bundle[name] + b"\0"}, "manifest.json")

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW semver_le_total
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver

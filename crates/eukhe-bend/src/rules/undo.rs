@@ -3,51 +3,34 @@ use eukhe_types::undo::DiffScope;
 use crate::wire::{Reader, Writer};
 use crate::{Entry, Error};
 
-/// What happens to the snapshots (`U.Ev`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-  /// A turn starts: its snapshot, numbered `turn`, is taken.
   TurnStart { turn: u64 },
-  /// `/undo`.
   Undo,
-  /// `/diff`.
   Diff(DiffScope),
 }
 
-/// The snapshots (`U.St`): the turns not undone, newest first, and the
-/// session's first turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshots {
   pub live: Vec<u64>,
   pub base: Option<u64>,
 }
 
-/// The answer to an [`Event`] (`U.Act`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-  /// The turn's snapshot is kept.
   Took,
-  /// Restore the snapshot of `turn`.
   Restore { turn: u64 },
-  /// Nothing to undo: nothing changes.
   Refused,
-  /// Compare the workspace with the snapshot of `turn`.
   Compare { turn: u64 },
-  /// No snapshot to compare with.
   NoSnapshot,
 }
 
-/// Whether `/undo` may touch a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-  /// In the snapshot's scope.
   Open,
-  /// Ignored, over the size cap, or a nested repository: never touched.
   Held,
 }
 
-/// One path (`U.Row`): its content in the snapshot and in the workspace (a
-/// blob number of the caller's, `None` when absent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
   pub before: Option<u64>,
@@ -55,22 +38,17 @@ pub struct Row {
   pub reach: Reach,
 }
 
-/// What `/undo` does to a row's path (`U.Fix`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fix {
   Keep,
-  /// Delete it: added since the snapshot.
   Remove,
-  /// Write the snapshot's content back.
   Write,
 }
 
-/// What `/diff` says of a row's path (`U.Seen`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
   Same,
   Differs,
-  /// Held: not compared.
   Skipped,
 }
 
@@ -87,12 +65,7 @@ fn event_code(event: Event) -> u64 {
   }
 }
 
-/// The snapshots after `event`, and its answer.
-///
 /// # Errors
-///
-/// [`Error::Wire`] when a turn number is past [`crate::wire::NAT_MAX`];
-/// else only from an inconsistent build.
 pub fn step(state: &Snapshots, event: Event) -> Result<(Snapshots, Act), Error> {
   let mut request = Writer::new();
   request.tag(0).count(state.live.len());
@@ -135,12 +108,7 @@ fn row_codes(tag: u32, rows: &[Row]) -> Result<Vec<u64>, Error> {
   })
 }
 
-/// What `/undo` does to each row, in order.
-///
 /// # Errors
-///
-/// [`Error::Wire`] when a blob number is past [`crate::wire::NAT_MAX`];
-/// else only from an inconsistent build.
 pub fn fixes(rows: &[Row]) -> Result<Vec<Fix>, Error> {
   Ok(
     row_codes(1, rows)?
@@ -154,12 +122,7 @@ pub fn fixes(rows: &[Row]) -> Result<Vec<Fix>, Error> {
   )
 }
 
-/// What `/diff` says of each row, in order.
-///
 /// # Errors
-///
-/// [`Error::Wire`] when a blob number is past [`crate::wire::NAT_MAX`];
-/// else only from an inconsistent build.
 pub fn seens(rows: &[Row]) -> Result<Vec<Seen>, Error> {
   Ok(
     row_codes(2, rows)?
@@ -177,8 +140,6 @@ pub fn seens(rows: &[Row]) -> Result<Vec<Seen>, Error> {
 mod tests {
   use super::*;
 
-  /// Turns 1 and 2, `/undo` (2 restored), turn 3: two more `/undo`
-  /// restore 3 then 1, a third is refused; `/diff all` compares with 1.
   #[test]
   fn the_core_keeps_the_snapshot_stack() {
     let events = [
@@ -214,7 +175,6 @@ mod tests {
     );
   }
 
-  /// Added, removed, changed, unchanged and held paths.
   #[test]
   fn the_core_decides_each_path() {
     let row = |before, now, reach| Row { before, now, reach };

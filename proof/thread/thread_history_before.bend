@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW thread_history_before
-#
-# PROOF: end is the log's (thb.log_chat). By induction on the view
-# (thb_k.view), the kept lines are the leading ones the count walks: each
-# counted line starts before end (the step counts it only then), and the
-# walk stops at the first that does not. Turns are no view line
-# (thb_k.turns), and an append of two such lists is one (thb_k.app).
-
 import Base
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
@@ -35,7 +27,6 @@ def thb_k.step(b: Bool, +lg: List<&2, Th.Msg>, +st: Nat, +c: Nat, +t: List<&2, T
     case False{}:
       {==}
 
-# every kept line starts before end
 def thb_k.view(+lg: List<&2, Th.Msg>, view: List<&2, Th.Span>, +e: Nat) -> {S.lines_before(e, Th.lines(lg, List.take(&2, Th.Span, view, Th.history_lines.go(Th.starts(view), e)))) == True{} : Bool}:
   match view:
     case Nil{}:

@@ -1,14 +1,5 @@
-# eukhe: natural-number lemmas for the proof of LAW confidence_exact
-# (sums, products, differences, order, division by a positive number)
-
 import Base
 import ../../../base/logic/logic.bend as Logic
-
-# Absurd cases
-# ------------
-
-# Sums
-# ----
 
 def ac.add_zero(a: Nat) -> {Nat.add(a, 0n) == a : Nat}:
   match a:
@@ -46,20 +37,17 @@ def ac.add_assoc(a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.
 def ac.add_assoc_r(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(Nat.add(a, b), c) : Nat}:
   Equal.sym(Nat, Nat.add(Nat.add(a, b), c), Nat.add(a, Nat.add(b, c)), ac.add_assoc(a, b, c))
 
-# a + (b + c) = b + (a + c)
 def ac.add_swap(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(b, Nat.add(a, c)) : Nat}:
   %ac.add_assoc(a, b, c) : {_ == Nat.add(b, Nat.add(a, c)) : Nat}
   %ac.add_comm(b, a) : {Nat.add(_, c) == Nat.add(b, Nat.add(a, c)) : Nat}
   ac.add_assoc(b, a, c)
 
-# (a + b) + (c + d) = (a + c) + (b + d)
 def ac.add_4(+a: Nat, +b: Nat, +c: Nat, +d: Nat) -> {Nat.add(Nat.add(a, b), Nat.add(c, d)) == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}:
   %ac.add_assoc_r(a, b, Nat.add(c, d)) : {_ == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}
   %ac.add_assoc_r(a, c, Nat.add(b, d)) : {Nat.add(a, Nat.add(b, Nat.add(c, d))) == _ : Nat}
   %ac.add_swap(c, b, d) : {Nat.add(a, _) == Nat.add(a, Nat.add(c, Nat.add(b, d))) : Nat}
   {==}
 
-# (a + b) + c = (a + c) + b
 def ac.add_rcomm(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(Nat.add(a, c), b) : Nat}:
   %ac.add_assoc_r(a, b, c) : {_ == Nat.add(Nat.add(a, c), b) : Nat}
   %ac.add_assoc_r(a, c, b) : {Nat.add(a, Nat.add(b, c)) == _ : Nat}
@@ -84,8 +72,6 @@ def ac.succ_inj(-a: Nat, -b: Nat, e: {1n+a == 1n+b : Nat}) -> {a == b : Nat}:
   %e : {a == ac.pred(_) : Nat}
   {==}
 
-
-# nothing is below 0
 def ac.lt0(-A: Type, b: Nat, h: {Nat.is_lt(b, 0n) == True{} : Bool}) -> A:
   match b:
     case 0n:
@@ -93,16 +79,12 @@ def ac.lt0(-A: Type, b: Nat, h: {Nat.is_lt(b, 0n) == True{} : Bool}) -> A:
     case 1n++p:
       Logic.absurd(A, h)
 
-# k + a = k + b gives a = b
 def ac.add_inj(k: Nat, -a: Nat, -b: Nat, e: {Nat.add(k, a) == Nat.add(k, b) : Nat}) -> {a == b : Nat}:
   match k:
     case 0n:
       e
     case 1n++p:
       ac.add_inj(p, a, b, ac.succ_inj(Nat.add(p, a), Nat.add(p, b), e))
-
-# Products
-# --------
 
 def ac.mul_zero(a: Nat) -> {Nat.mul(a, 0n) == 0n : Nat}:
   match a:
@@ -111,7 +93,6 @@ def ac.mul_zero(a: Nat) -> {Nat.mul(a, 0n) == 0n : Nat}:
     case 1n++p:
       ac.mul_zero(p)
 
-# (a + b) c = a c + b c
 def ac.mul_add(a: Nat, +b: Nat, +c: Nat) -> {Nat.mul(Nat.add(a, b), c) == Nat.add(Nat.mul(a, c), Nat.mul(b, c)) : Nat}:
   match a:
     case 0n:
@@ -120,7 +101,6 @@ def ac.mul_add(a: Nat, +b: Nat, +c: Nat) -> {Nat.mul(Nat.add(a, b), c) == Nat.ad
       %Equal.sym(Nat, Nat.mul(Nat.add(p, b), c), Nat.add(Nat.mul(p, c), Nat.mul(b, c)), ac.mul_add(p, b, c)) : {Nat.add(c, _) == Nat.add(Nat.add(c, Nat.mul(p, c)), Nat.mul(b, c)) : Nat}
       ac.add_assoc_r(c, Nat.mul(p, c), Nat.mul(b, c))
 
-# a (1 + b) = a + a b
 def ac.mul_succ_r(a: Nat, +b: Nat) -> {Nat.mul(a, 1n+b) == Nat.add(a, Nat.mul(a, b)) : Nat}:
   match a:
     case 0n:
@@ -148,15 +128,11 @@ def ac.mul_assoc(a: Nat, +b: Nat, +c: Nat) -> {Nat.mul(Nat.mul(a, b), c) == Nat.
       %ac.mul_assoc(p, b, c) : {Nat.add(Nat.mul(b, c), Nat.mul(Nat.mul(p, b), c)) == Nat.add(Nat.mul(b, c), _) : Nat}
       {==}
 
-# (a b) c = (a c) b
 def ac.mul_rcomm(+a: Nat, +b: Nat, +c: Nat) -> {Nat.mul(Nat.mul(a, b), c) == Nat.mul(Nat.mul(a, c), b) : Nat}:
   %Equal.sym(Nat, Nat.mul(Nat.mul(a, b), c), Nat.mul(a, Nat.mul(b, c)), ac.mul_assoc(a, b, c)) : {_ == Nat.mul(Nat.mul(a, c), b) : Nat}
   %Equal.sym(Nat, Nat.mul(Nat.mul(a, c), b), Nat.mul(a, Nat.mul(c, b)), ac.mul_assoc(a, c, b)) : {Nat.mul(a, Nat.mul(b, c)) == _ : Nat}
   %ac.mul_comm(b, c) : {Nat.mul(a, Nat.mul(b, c)) == Nat.mul(a, _) : Nat}
   {==}
-
-# Order
-# -----
 
 def ac.cmp_cancel(k: Nat, +a: Nat, +b: Nat) -> {Nat.cmp(Nat.add(k, a), Nat.add(k, b)) == Nat.cmp(a, b) : Cmp}:
   match k:
@@ -186,7 +162,6 @@ def ac.sub_self(a: Nat) -> {Nat.sub(a, a) == 0n : Nat}:
     case 1n++p:
       ac.sub_self(p)
 
-# (a + b) - a = b
 def ac.sub_add_l(a: Nat, +b: Nat) -> {Nat.sub(Nat.add(a, b), a) == b : Nat}:
   match a:
     case 0n:
@@ -194,7 +169,6 @@ def ac.sub_add_l(a: Nat, +b: Nat) -> {Nat.sub(Nat.add(a, b), a) == b : Nat}:
     case 1n++p:
       ac.sub_add_l(p, b)
 
-# a - b = 0 for a <= b
 def ac.sub_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.sub(a, b) == 0n : Nat}:
   match a b:
     case 0n b:
@@ -204,7 +178,6 @@ def ac.sub_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.sub
     case 1n++p 1n++q:
       ac.sub_le(p, q, h)
 
-# a + (b - a) = b for a <= b
 def ac.add_sub(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.add(a, Nat.sub(b, a)) == b : Nat}:
   match a b:
     case 0n b:
@@ -215,7 +188,6 @@ def ac.add_sub(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.ad
       %ac.add_sub(p, q, h) : {1n+Nat.add(p, Nat.sub(q, p)) == 1n+_ : Nat}
       {==}
 
-# p + q = r gives r - q = p
 def ac.sub_of_sum(+p: Nat, +q: Nat, -r: Nat, e: {Nat.add(p, q) == r : Nat}) -> {Nat.sub(r, q) == p : Nat}:
   %e : {Nat.sub(_, q) == p : Nat}
   %ac.add_comm(q, p) : {Nat.sub(_, q) == p : Nat}
@@ -273,7 +245,6 @@ def ac.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 1n++p 1n++q:
       ac.lt_le(p, q, h)
 
-# a < b <= c
 def ac.lt_le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n c:
@@ -289,7 +260,6 @@ def ac.lt_le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool
     case 1n++p 1n++q 1n++r:
       ac.lt_le_trans(p, q, r, h1, h2)
 
-# a <= b < c
 def ac.le_lt_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case a b 0n:
@@ -308,7 +278,6 @@ def ac.lt_zero_f(a: Nat) -> {Nat.is_lt(a, 0n) == False{} : Bool}:
     case 1n++p:
       {==}
 
-# the order as a Cmp
 def ac.cmp_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.cmp(a, b) == LT{} : Cmp}:
   match a b:
     case 0n 0n:
@@ -331,7 +300,6 @@ def ac.cmp_gt(a: Nat, b: Nat, h: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.cmp
     case 1n++p 1n++q:
       ac.cmp_gt(p, q, h)
 
-# not a < b gives b <= a
 def ac.le_of_not_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case a 0n:
@@ -341,7 +309,6 @@ def ac.le_of_not_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {
     case 1n++p 1n++q:
       ac.le_of_not_lt(p, q, h)
 
-# a <= b and b < a are not both
 def ac.le_not_lt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_lt(b, a) == False{} : Bool}:
   match a b:
     case 0n b:
@@ -351,7 +318,6 @@ def ac.le_not_lt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
     case 1n++p 1n++q:
       ac.le_not_lt(p, q, h)
 
-# a <= b <= a
 def ac.le_antisym(a: Nat, b: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_le(b, a) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
@@ -364,7 +330,6 @@ def ac.le_antisym(a: Nat, b: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {N
       %ac.le_antisym(p, q, h1, h2) : {1n+p == 1n+_ : Nat}
       {==}
 
-# k + a <= k + b is a <= b
 def ac.le_cancel(k: Nat, +a: Nat, +b: Nat) -> {Nat.is_le(Nat.add(k, a), Nat.add(k, b)) == Nat.is_le(a, b) : Bool}:
   match k:
     case 0n:
@@ -379,7 +344,6 @@ def ac.lt_cancel(k: Nat, +a: Nat, +b: Nat) -> {Nat.is_lt(Nat.add(k, a), Nat.add(
     case 1n++p:
       ac.lt_cancel(p, a, b)
 
-# 1 + b + x is not at most b
 def ac.not_le_succ(b: Nat, +x: Nat) -> {Nat.is_le(Nat.add(1n+b, x), b) == False{} : Bool}:
   match b:
     case 0n:
@@ -404,8 +368,6 @@ def ac.le_add_mono(a: Nat, b: Nat, +c: Nat, +d: Nat, h1: {Nat.is_le(a, b) == Tru
     case 1n++p 1n++q:
       ac.le_add_mono(p, q, c, d, h1, h2)
 
-
-# a <= b is a < 1 + b
 def ac.le_lt_succ(a: Nat, b: Nat) -> {Nat.is_le(a, b) == Nat.is_lt(a, 1n+b) : Bool}:
   match a b:
     case 0n b:
@@ -415,7 +377,6 @@ def ac.le_lt_succ(a: Nat, b: Nat) -> {Nat.is_le(a, b) == Nat.is_lt(a, 1n+b) : Bo
     case 1n++p 1n++q:
       ac.le_lt_succ(p, q)
 
-# a < b is 1 + a <= b
 def ac.lt_le_succ(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bool}:
   match a b:
     case a 0n:
@@ -425,7 +386,6 @@ def ac.lt_le_succ(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bo
     case 1n++p 1n++q:
       ac.lt_le_succ(p, q)
 
-# x <= 0 is x = 0
 def ac.le0_eq(x: Nat, h: {Nat.is_le(x, 0n) == True{} : Bool}) -> {x == 0n : Nat}:
   match x:
     case 0n:
@@ -441,9 +401,6 @@ def ac.sub_le_self(a: Nat, b: Nat) -> {Nat.is_le(Nat.sub(a, b), a) == True{} : B
       ac.le_refl(p)
     case 1n++p 1n++q:
       ac.le_trans(Nat.sub(p, q), p, 1n+p, ac.sub_le_self(p, q), ac.lt_le(p, 1n+p, ac.lt_succ(p)))
-
-# Bools
-# -----
 
 def ac.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -463,11 +420,6 @@ def ac.and_i(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bo
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
 
-# Division by 1 + bp
-# ------------------
-
-# a step of Nat.divmod.go keeps q (1 + bp) + r + (what is left) fixed,
-# with m + r = bp
 def ac.dm_go_eq(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat}) -> {Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(a, m, d, r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(a, m, d, r))) == Nat.add(a, Nat.add(Nat.mul(d, 1n+bp), r)) : Nat}:
   match a:
     case 0n:
@@ -506,16 +458,13 @@ def ac.dm_go_le(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) 
         case 1n++mp:
           ac.dm_go_le(ap, mp, d, 1n+r, bp, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, ac.add_succ(mp, r), h))
 
-# x = (x / n) n + x mod n, for n = 1 + bp
 def ac.div_eq(+x: Nat, +bp: Nat) -> {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == x : Nat}:
   %ac.add_zero(x) : {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == _ : Nat}
   ac.dm_go_eq(x, bp, 0n, 0n, bp, ac.add_zero(bp))
 
-# x mod n < n, for n = 1 + bp
 def ac.mod_le(+x: Nat, +bp: Nat) -> {Nat.is_le(Nat.mod(x, 1n+bp), bp) == True{} : Bool}:
   ac.dm_go_le(x, bp, 0n, 0n, bp, ac.add_zero(bp))
 
-# q (1 + b) + r with r <= b fixes q
 def ac.qr_unique(q1: Nat, q2: Nat, +r1: Nat, +r2: Nat, +b: Nat, e: {Nat.add(Nat.mul(q1, 1n+b), r1) == Nat.add(Nat.mul(q2, 1n+b), r2) : Nat}, h1: {Nat.is_le(r1, b) == True{} : Bool}, h2: {Nat.is_le(r2, b) == True{} : Bool}) -> {q1 == q2 : Nat}:
   match q1 q2:
     case 0n 0n:
@@ -534,7 +483,6 @@ def ac.qr_unique(q1: Nat, q2: Nat, +r1: Nat, +r2: Nat, +b: Nat, e: {Nat.add(Nat.
       %ac.qr_unique(p1, p2, r1, r2, b, e3, h1, h2) : {1n+p1 == 1n+_ : Nat}
       {==}
 
-# n = q (1 + b) + r with r <= b: n / (1 + b) = q
 def ac.div_unique(+n: Nat, +b: Nat, +q: Nat, +r: Nat, e: {Nat.add(Nat.mul(q, 1n+b), r) == n : Nat}, h: {Nat.is_le(r, b) == True{} : Bool}) -> {Nat.div(n, 1n+b) == q : Nat}:
   +e2 = Equal.trans(Nat, Nat.add(Nat.mul(Nat.div(n, 1n+b), 1n+b), Nat.mod(n, 1n+b)), n, Nat.add(Nat.mul(q, 1n+b), r), ac.div_eq(n, b), Equal.sym(Nat, Nat.add(Nat.mul(q, 1n+b), r), n, e))
   ac.qr_unique(Nat.div(n, 1n+b), q, Nat.mod(n, 1n+b), r, b, e2, ac.mod_le(n, b), h)
@@ -548,7 +496,6 @@ def ac.mul10_mono(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat
     case 1n++p 1n++q:
       ac.mul10_mono(p, q, h)
 
-# min
 def ac.min_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.min(a, b) == a : Nat}:
   match a b:
     case 0n b:
@@ -569,7 +516,6 @@ def ac.min_gt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.mi
       %ac.min_gt(p, q, h) : {1n+Nat.min(p, q) == 1n+_ : Nat}
       {==}
 
-# a < b: not b <= a
 def ac.lt_not_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(b, a) == False{} : Bool}:
   match a b:
     case a 0n:

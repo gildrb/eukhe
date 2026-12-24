@@ -12,12 +12,9 @@ use crate::cron::{JobSource, JobStatus};
 use crate::platform::lock_dir::LockDir;
 
 const T0: u64 = 1_700_000_000_000;
-/// The period of every job here ("every 10m").
 const EVERY: u64 = 600_000;
-/// The longest any race loop of a test runs.
 const RACE_BUDGET: Duration = Duration::from_secs(12);
 
-/// Two stores on one jobs file: two processes sharing it.
 fn two_stores(dir: &tempfile::TempDir) -> (AgentCronJobStore, AgentCronJobStore) {
   let path = dir.path().join("jobs.json");
   (
@@ -26,14 +23,6 @@ fn two_stores(dir: &tempfile::TempDir) -> (AgentCronJobStore, AgentCronJobStore)
   )
 }
 
-/// R1, a lost user edit reported as success: a CLI cancel read a job
-/// before a daemon claim pass wrote it (a newer `updated_at`), and its
-/// write lost the merge, while `cancel` still answered the job cancelled.
-/// Both processes take their times from one clock, each before it reads
-/// the file, so a cancel loses only to a pass that wrote between its read
-/// and its write.
-/// Invariant: every job whose `cancel` returned `Ok(Some(_))` is cancelled
-/// on file once the claim passes are over.
 #[test]
 fn a_cancel_is_never_undone_by_a_concurrent_claim_pass() {
   const JOBS: usize = 150;
@@ -47,8 +36,6 @@ fn a_cancel_is_never_undone_by_a_concurrent_claim_pass() {
         .id
     })
     .collect();
-  // One clock for both processes, a period per tick: every job is due
-  // again at each pass, whose writes get `updated_at` = its tick.
   let clock = AtomicU64::new(T0);
   let tick = || clock.fetch_add(EVERY, Ordering::SeqCst) + EVERY;
   let cancelling = AtomicBool::new(true);
@@ -95,13 +82,6 @@ fn a_cancel_is_never_undone_by_a_concurrent_claim_pass() {
   );
 }
 
-/// R2, a rebind lost with no clock dependency: `rebind_session_jobs`
-/// keeps a job's `updated_at`, so another process's user write (here a
-/// label edit of another job) that read the old binding before the rebind
-/// and wrote after it wins the merge with an equal `updated_at`.
-/// Invariant: once a rebind has returned and every user write that may
-/// have read the file before it has finished, the job has the binding the
-/// rebind wrote.
 #[test]
 fn a_rebind_is_never_undone_by_a_concurrent_user_write() {
   const ROUNDS: u64 = 60;
@@ -155,8 +135,6 @@ fn a_rebind_is_never_undone_by_a_concurrent_user_write() {
       if restorer.rebind_session_jobs(&binding, T0 + round).is_err() {
         continue;
       }
-      // A user write that read the file before the rebind landed
-      // has started by now: wait until it has written.
       let in_flight = started.load(Ordering::SeqCst);
       while finished.load(Ordering::SeqCst) < in_flight && Instant::now() < deadline {
         std::thread::yield_now();
@@ -181,16 +159,9 @@ fn a_rebind_is_never_undone_by_a_concurrent_user_write() {
   );
 }
 
-/// R3, a double run: a user write (a label-only RLM heartbeat edit, later
-/// than every claim) read the job still due at occurrence N before a claim
-/// pass claimed N, and its write won the merge, putting the next run back
-/// to N; the claim record survived (a user write replaces only jobs), and
-/// the next pass claimed N again.
-/// Invariant: no (job id, scheduled occurrence) is dispatched twice.
 #[test]
 fn a_claimed_occurrence_never_runs_twice() {
   const PASSES: u64 = 4_000;
-  /// The user's clock: later than every claim and finish.
   const USER_NOW: u64 = T0 + (PASSES + 2) * EVERY;
   let dir = tempfile::tempdir().unwrap();
   let (scheduler, user) = two_stores(&dir);
@@ -245,7 +216,6 @@ fn a_claimed_occurrence_never_runs_twice() {
         if *count > 1 {
           doubled.push((pass, key));
         }
-        // The run ends; the finish step is retried past a busy lock.
         let result = DispatchResultOptions {
           now: Some(at),
           outcome: DispatchOutcome::Ran,
@@ -268,23 +238,12 @@ fn a_claimed_occurrence_never_runs_twice() {
   );
 }
 
-/// Age a lock directory past every staleness threshold, as a holder
-/// suspended past it (or a clock jump) leaves it.
 fn age_lock(lock: &Path) {
   std::fs::File::open(lock)
     .and_then(|opened| opened.set_modified(UNIX_EPOCH + Duration::from_secs(1)))
     .expect("the held lock directory exists and can be aged");
 }
 
-/// R4, the lock taken from a live holder: process A holds the jobs file
-/// lock inside a pass (its state loaded) and is suspended past the 30 s
-/// staleness threshold; process B judges the lock stale, takes it, claims
-/// a due job and releases; A resumes and writes the state it loaded, so
-/// B's claim record is lost. A's release (no owner check) also removes the
-/// lock of a newer holder.
-/// Invariants: a rival pass either fails to get the lock or its claim
-/// records survive the holder's write; and a holder's release never
-/// removes a lock directory another holder created.
 #[test]
 fn a_live_lock_holder_is_never_robbed() {
   let dir = tempfile::tempdir().unwrap();
@@ -310,10 +269,8 @@ fn a_live_lock_holder_is_never_robbed() {
     holding_rx
       .recv_timeout(RACE_BUDGET)
       .expect("the holder takes the lock");
-    // The holder is suspended past the staleness threshold.
     age_lock(&lock);
     let rival_claims = rival.claim_due(T0 + EVERY, T0 + EVERY);
-    // A newer holder of the lock, if it can take it now.
     let successor = LockDir::acquire(&path, Duration::from_secs(30)).ok();
     let _ = go_tx.send(());
     let _ = held.join();

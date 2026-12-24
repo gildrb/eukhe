@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: logic/semver
-
 import Base
 import ../../../bend/semver.bend as Sv
 

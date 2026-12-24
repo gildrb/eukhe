@@ -4,7 +4,6 @@ use crate::api::builtin::mistral_conversations_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `mistralProvider()`.
 #[must_use]
 pub fn mistral_provider() -> Provider {
   build_provider(CreateProviderOptions {

@@ -8,14 +8,10 @@ use eukhe_core::auth::AuthStorageBackend;
 use eukhe_core::mcp::{parse_user_servers, EnvRef, McpServerConfig, McpServerDiagnostic};
 use eukhe_core::settings::SettingsManager;
 
-/// Built-in MCP integrations that reserve their server name
-/// (`BUILTIN_MCP_CATALOG` in packages/ai/src/mcp/catalog.ts).
 pub const BUILTIN_MCP_CATALOG: &[&str] = &["linear", "notion"];
 
 const NAME_PATTERN: fn(&str) -> bool = is_valid_server_name;
 
-/// The refusal for a URL that is not a plain http(s) authority: the
-/// scheme check and both embedded-credential checks share it.
 const HTTP_URL_REFUSAL: &str = "MCP URL must be an http(s) URL without embedded credentials.";
 
 fn is_valid_server_name(name: &str) -> bool {
@@ -37,10 +33,6 @@ fn is_valid_env_name(value: &str) -> bool {
     && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Drop the `mcp:<name>` credential from auth.json under the auth storage
-/// lock, mirroring `AuthStorage.removeVerified`: the TS product serializes the
-/// current document and writes it back inside `withLock`, so a concurrent TS
-/// credential refresh and a Rust credential drop never race on the file.
 fn drop_server_credentials(agent_dir: &Path, name: &str) -> Result<()> {
   if BUILTIN_MCP_CATALOG.contains(&name) {
     return Ok(());
@@ -65,15 +57,11 @@ fn drop_server_credentials(agent_dir: &Path, name: &str) -> Result<()> {
   Ok(())
 }
 
-/// Run an `mcp <add|list|get|remove>` command; the returned message is printed
-/// by the caller, and errors are printed as `Error: <message>` with exit 1.
 pub fn run_mcp_management_command(args: &[String]) -> Result<String> {
   let cwd = std::env::current_dir().context("resolving the current directory")?;
   run_mcp_command(args, &cwd, &get_agent_dir())
 }
 
-/// [`run_mcp_management_command`] over the settings of `cwd` and
-/// `agent_dir`.
 fn run_mcp_command(args: &[String], cwd: &Path, agent_dir: &Path) -> Result<String> {
   let action = args.first().map_or_default(String::as_str);
   match action {
@@ -153,13 +141,7 @@ fn run_mcp_command(args: &[String], cwd: &Path, agent_dir: &Path) -> Result<Stri
   }
 }
 
-/// The global `mcpServers` entries: each good one, and one diagnostic for
-/// each one that does not parse.
-///
 /// # Errors
-///
-/// The global settings.json cannot be read or parsed, or its `mcpServers`
-/// is not a JSON object.
 fn global_mcp_servers(
   settings: &SettingsManager,
   agent_dir: &Path,
@@ -183,8 +165,6 @@ fn global_mcp_servers(
   }
 }
 
-/// One line per server, by name: the type of each good entry, and the
-/// parse error of each entry that does not parse.
 fn format_mcp_server_list(
   servers: &HashMap<String, McpServerConfig>,
   diagnostics: &[McpServerDiagnostic],
@@ -368,7 +348,6 @@ fn validate_http_url(value: &str) -> Result<String> {
   if !matches!(scheme, "http" | "https") {
     bail!(HTTP_URL_REFUSAL);
   }
-  // The parser skips any extra slashes and backslashes after the scheme.
   let after_authority = rest
     .trim_start_matches(['/', '\\'])
     .split(['/', '?', '#'])
@@ -380,7 +359,6 @@ fn validate_http_url(value: &str) -> Result<String> {
     .rsplit_once('@')
     .is_some_and(|(user, _)| user.is_empty())
   {
-    // `user@host` and `:pw@host` both carry credentials.
     bail!(HTTP_URL_REFUSAL);
   }
   if host.is_empty() {
@@ -389,8 +367,6 @@ fn validate_http_url(value: &str) -> Result<String> {
   if after_authority.contains('@') {
     bail!(HTTP_URL_REFUSAL);
   }
-  // Normalize the way `url.toString()` does: lowercase scheme and host,
-  // default path to "/".
   let authority = after_authority;
   let host_lower = authority.to_ascii_lowercase();
   let path = &rest[rest.find(authority).unwrap_or(0) + authority.len()..];
@@ -404,8 +380,6 @@ fn validate_http_url(value: &str) -> Result<String> {
 
 fn split_scheme(value: &str) -> Option<(&str, &str)> {
   let (scheme, rest) = value.split_once(':')?;
-  // An empty scheme fails the first-character check, so it needs no
-  // check of its own.
   let valid = scheme
     .chars()
     .next()
@@ -424,8 +398,6 @@ mod tests {
     args.iter().map(ToString::to_string).collect()
   }
 
-  /// A temp agent dir holding `settings` as its settings.json, and a
-  /// project dir beside it.
   fn layout(settings: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().join("project");
@@ -436,7 +408,6 @@ mod tests {
     (root, cwd, agent_dir)
   }
 
-  /// `mcp add` builds the one `McpServerConfig` and writes its wire shape.
   #[test]
   fn add_args_build_the_settings_entry() {
     let args = strings(&["y", "--url", "https://example.com/mcp", "--oauth"]);
@@ -462,8 +433,6 @@ mod tests {
     );
   }
 
-  /// A settings.json that does not parse: `mcp add` fails and the file
-  /// keeps every byte; `mcp list` fails too.
   #[test]
   fn add_refuses_a_settings_file_that_does_not_parse() {
     let content = "{\"theme\": \"x\",}";
@@ -481,8 +450,6 @@ mod tests {
     );
   }
 
-  /// One bad entry beside a good one: `mcp list` shows both, the bad one
-  /// with its parse error.
   #[test]
   fn list_shows_good_servers_and_each_bad_entry() {
     let (_root, cwd, agent_dir) = layout(

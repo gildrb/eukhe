@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: bool
-
 import Base
 import ../../../bend/admission.bend as Ad
 import ./logic.bend as LALogic
@@ -45,7 +43,6 @@ def ad.grant_none(+l: Ad.Lim, +t: List<&2, Ad.Tk>, ed: {Ad.pick(l, t) == None{} 
   +p = Ad.pick(l, t)
   ad.and_t(Bool.not(Maybe.is_some(&2, Ad.Cls, p)), AT.calm(t), ad.not_none(p, ed), cm)
 
-# an interactive waiter: no background slot is held
 def ad.calm_hb0(-w: Nat, hb: Nat, c: {AT.calm.n(1n+w, hb) == True{} : Bool}) -> {hb == 0n : Nat}:
   match hb:
     case 0n:

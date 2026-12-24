@@ -1,11 +1,3 @@
-# eukhe: what each decoder answer of the worker entry says about its input
-# (ci_*): a Got answer comes from the spelling of the value, which fits the
-# wire. Each stage is a wire value its exactness law inverts
-# (wire_nat_exact, wire_str_exact, wire_bool_exact, wire_list_exact),
-# threading `pre`, the input spelled so far; a decoded value fits
-# (wire_*_decoded_fit(s)). Used by worker_ffi_reads_only_requests and
-# worker_ffi_malformed_unless_request.
-
 import Base
 import ../../../bend/worker.bend as Wk
 import ../../../bend/ffi_worker.bend as FWk
@@ -21,8 +13,6 @@ import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/wire_list_exact.bend as PWireListExact
 import ../../wire/wire_nats_spells.bend as PWireNatsSpells
 import ../base.bend as LAWorker
-
-# ---- primitives ----
 
 def ci_nat(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -68,9 +58,6 @@ def ci_bool_at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Bo
     case Wr.Bad{}:
       Unit{}
 
-# ---- lists of Nats ----
-
-# a decoded list of Nats: its length and its items fit
 def cx_go_p(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -127,7 +114,6 @@ def cx_nf_start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of Nats fits the wire: its count and every item
 def cx_nats_fit(+s: String, -xs: List<&2, Nat>, -r: String, ed: {FWk.get_nats(s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) -> {Worker.wk_nats_fit(xs) == True{} : Bool}:
   %ed : cx_nf(_)
   cx_nf_start(s, Wr.get_nat(s), {==})
@@ -147,8 +133,6 @@ def ci_nats_at(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {FWk.get_nats(s) == d :
         cx_nats_fit(s, xs, r, e))
     case Wr.Bad{}:
       Unit{}
-
-# ---- the pause state ----
 
 def ci_mode(s: String, d: Wr.Dec<Wk.Mode>) -> Type:
   match d:
@@ -264,11 +248,8 @@ def cs_mode(+s0: String, d: Wr.Dec<Wk.Mode>, cm: ci_mode(s0, d)) -> ci_st(s0, FW
     case Wr.Bad{}:
       Unit{}
 
-# every state the reader reads is spelled, and fits
 def ci_st_all(+s: String) -> ci_st(s, FWk.get_st(s)):
   cs_mode(s, FWk.get_mode(s), ci_mode_all(s))
-
-# ---- events ----
 
 def ci_ev(s: String, d: Wr.Dec<Wk.Ev>) -> Type:
   match d:
@@ -343,11 +324,8 @@ def ce_go(+s: String, d: Wr.Dec<Nat>, cn: ci_nat(s, d)) -> ci_ev(s, FWk.get_ev.g
     case Wr.Bad{}:
       Unit{}
 
-# every event the reader reads is spelled, and fits
 def ci_ev_all(+s: String) -> ci_ev(s, FWk.get_ev(s)):
   ce_go(s, Wr.get_nat(s), ci_nat_at(s, Wr.get_nat(s), {==}))
-
-# ---- messages ----
 
 def ci_umsg(s: String, d: Wr.Dec<Wk.UMsg>) -> Type:
   match d:
@@ -381,7 +359,6 @@ def ci_umsg_at(+s: String, -d: Wr.Dec<Wk.UMsg>, er: {FWk.get_umsg(s) == d : Wr.D
   %er : ci_umsg(s, _)
   ci_umsg_all(s)
 
-# what the message loop's answer says about its input s (m + 1 messages)
 def ci_ul(s: String, m: Nat, d: Wr.Dec<List<&2, Wk.UMsg>>) -> Type:
   match d:
     case Wr.Got{+ms, r}:
@@ -411,7 +388,6 @@ def cl_one(-s: String, +x: Wk.UMsg, -s3: String, ex: ci_umsg(s, Wr.Got{x, s3})) 
   (ea, eb) = ex
   (ea, ({==}, LAWorker.wb_and_tt(Worker.wk_umsg_fits(x), True{}, eb, {==})))
 
-# the message loop accepts only spelled messages that fit
 def cl_spec(m: Nat, cur: Wr.Dec<Wk.UMsg>, +s: String, er: {FWk.get_umsg(s) == cur : Wr.Dec<Wk.UMsg>}) ->
   ci_ul(s, m, Wr.get_list.go(~Wk.UMsg, ~FWk.get_umsg, m, cur)):
   match m cur:
@@ -470,11 +446,8 @@ def cl_top(+s: String, d: Wr.Dec<Nat>, cn: ci_nat(s, d)) -> ci_umsgs(s, Wr.get_l
     case Wr.Bad{}:
       Unit{}
 
-# every message list the reader reads is spelled, and fits
 def ci_umsgs_all(+s: String) -> ci_umsgs(s, FWk.get_umsgs(s)):
   cl_top(s, Wr.get_nat(s), ci_nat_at(s, Wr.get_nat(s), {==}))
-
-# ---- the note ----
 
 def ci_note(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
@@ -510,8 +483,6 @@ def cn_go(+s: String, d: Wr.Dec<Nat>, cn: ci_nat(s, d)) -> ci_note(s, FWk.get_no
 
 def ci_note_all(+s: String) -> ci_note(s, FWk.get_note(s)):
   cn_go(s, Wr.get_nat(s), ci_nat_at(s, Wr.get_nat(s), {==}))
-
-# ---- the request ----
 
 def ci_req(s: String, d: Wr.Dec<FWk.Req>) -> Type:
   match d:
@@ -593,6 +564,5 @@ def cr_go(+s: String, d: Wr.Dec<Nat>, cn: ci_nat(s, d)) -> ci_req(s, FWk.get_req
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and fits
 def ci_req_all(+s: String) -> ci_req(s, FWk.get_req(s)):
   cr_go(s, Wr.get_nat(s), ci_nat_at(s, Wr.get_nat(s), {==}))

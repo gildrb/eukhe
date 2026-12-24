@@ -29,13 +29,7 @@ pub(crate) fn label_of(label: strength::Label) -> AcceptanceLabel {
   }
 }
 
-/// The state of `conversation` now for `doc`: its newest effect, its
-/// newest user message and the fingerprint of the workspace the checks
-/// judge ([`StateParts::state`]).
-///
 /// # Errors
-///
-/// Read failures.
 pub(crate) async fn doc_state(
   conversation: &Conversation,
   doc: &AcceptanceDoc,
@@ -44,11 +38,7 @@ pub(crate) async fn doc_state(
   Ok(doc_parts(conversation, doc, cx).await?.state())
 }
 
-/// What the state of `conversation` now for `doc` is made of.
-///
 /// # Errors
-///
-/// Read failures.
 pub(crate) async fn doc_parts(
   conversation: &Conversation,
   doc: &AcceptanceDoc,
@@ -57,9 +47,6 @@ pub(crate) async fn doc_parts(
   state_parts(conversation, doc.workspace.as_deref(), cx).await
 }
 
-/// `doc` as every surface reads it on the state `now`: its label is the
-/// compiled core's (verify's, not certified while a check was not shown
-/// to catch broken code on `now` or a blind attack on `now` survived).
 pub(crate) fn served(doc: &AcceptanceDoc, now: u64) -> SessionResult<AcceptanceState> {
   let checked = verify::label(now, &doc.slots()).map_err(core_error)?;
   let label = attack::label(checked, now, &doc.gauges(), &doc.outcomes(now)).map_err(core_error)?;
@@ -76,13 +63,7 @@ pub(crate) fn served(doc: &AcceptanceDoc, now: u64) -> SessionResult<AcceptanceS
   })
 }
 
-/// The acceptance of `conversation_id`: its checks, each one's last
-/// verdict and evidence, and the label of the result on the conversation's
-/// state now (`unverified` with no checks).
-///
 /// # Errors
-///
-/// Read failures, or no such conversation.
 pub async fn acceptance_state(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -95,8 +76,6 @@ pub async fn acceptance_state(
   served(&doc, doc_state(&conversation, &doc, cx).await?)
 }
 
-/// The slots of `conversation_id`'s checks, for the exit rule; none when
-/// the conversation has no acceptance.
 pub(crate) async fn stored(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -105,13 +84,7 @@ pub(crate) async fn stored(
   read_doc(reader, &ACCEPTANCE_DOC, conversation_id, cx).await
 }
 
-/// The files the checks of `conversation_id` protect (spec I3: no agent
-/// writes one while its check is set), each under the workspace the checks
-/// judge (`cwd` when the document names none); none without checks.
-///
 /// # Errors
-///
-/// Read failures.
 pub(crate) async fn protected_files(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -132,16 +105,7 @@ pub(crate) async fn protected_files(
   )
 }
 
-/// The exit code of a headless run of `conversation_id` whose own code is
-/// `base`: the compiled core's (`attack::exit`): `base` when every
-/// acceptance check is confirmed on the final state and done is certified
-/// (also with no checks); 3 for a run of code 0 whose checks passed
-/// without being shown to catch broken code, or with a blind attack that
-/// survived; else nonzero.
-///
 /// # Errors
-///
-/// Read failures, or no such conversation.
 pub async fn acceptance_exit_code(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -156,14 +120,11 @@ pub async fn acceptance_exit_code(
   attack::exit(base, now, &doc.slots(), &doc.gauges(), &doc.outcomes(now)).map_err(core_error)
 }
 
-/// The missing required word of a check, and the refusal `set_acceptance`
-/// returns for it.
 pub(crate) struct MissingRequirement {
   pub(crate) missing: &'static str,
   pub(crate) refusal: &'static str,
 }
 
-/// Why a check is no check.
 pub(crate) fn missing_requirement(spec: &CheckSpec) -> Option<MissingRequirement> {
   let blank = |text: &str| text.trim().is_empty();
   match spec {
@@ -180,17 +141,7 @@ pub(crate) fn missing_requirement(spec: &CheckSpec) -> Option<MissingRequirement
   }
 }
 
-/// Set the checks of `conversation_id` as `who`: the compiled core admits
-/// only the task's owner. An admitted change starts a new revision: every
-/// check unjudged, no claim, no tries; the protected files of each command
-/// check are hashed as they are now under `cwd`. `max_returns` replaces
-/// the cap of returns in a row when given. Returns the new state.
-///
 /// # Errors
-///
-/// A check with no command or condition; the core refuses the change (not
-/// the owner, or more checks than a task may carry); read or commit
-/// failures.
 pub(crate) async fn assign(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -237,7 +188,6 @@ pub(crate) async fn assign(
           }));
         }
         doc.checks = checks;
-        // An attack was made on the checks it replaces.
         doc.attacks.clear();
         doc.adopt(&next, None)?;
         doc.max_returns = max_returns.unwrap_or(doc.max_returns);
@@ -254,15 +204,7 @@ pub(crate) async fn assign(
   served(&doc, doc_state(&conversation, &doc, cx).await?)
 }
 
-/// Set the acceptance checks of `conversation_id` as its owner (the user,
-/// an SDK client, the CLI): `specs` replace the current checks (none
-/// clears them), every verdict is discarded, and `max_returns` replaces
-/// the cap of returns in a row when given. Returns the new state.
-///
 /// # Errors
-///
-/// A check with no command or condition, more than 64 checks, read or
-/// commit failures, or no such conversation.
 pub async fn set_acceptance(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -283,15 +225,7 @@ pub async fn set_acceptance(
   .await
 }
 
-/// Start `conversation_id` with the checks of `seed`, as its owner (the
-/// CLI's `--accept-*` flags, a client's create config). A conversation
-/// that already carries exactly these checks keeps them and their
-/// verdicts (a resumed session); any other gets them as a new revision.
-/// Returns whether the checks were set.
-///
 /// # Errors
-///
-/// As [`set_acceptance`].
 pub async fn seed_acceptance(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -318,8 +252,6 @@ pub async fn seed_acceptance(
   Ok(true)
 }
 
-/// What the checks did with a final answer, for the autonomous run: none;
-/// the claim went back to the worker; the claim ended with its label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnswerChecks {
   Unchecked,
@@ -328,10 +260,6 @@ pub(crate) enum AnswerChecks {
 }
 
 impl AnswerChecks {
-  /// The checks as the compiled core's autonomous rule reads them
-  /// (`eukhe_bend::rules::autonomous`). Its labels are `verify`'s: checks
-  /// passed, not certified, is checks passed there; the rule reads only
-  /// that the claim ended, and the run's stop keeps the label itself.
   pub(crate) fn core(self) -> autonomous::Checks {
     match self {
       Self::Unchecked => autonomous::Checks::Unchecked,
@@ -348,15 +276,7 @@ impl AnswerChecks {
   }
 }
 
-/// What the checks of `conversation_id` did with the final answer of
-/// generation `task_id`: none; the claim went back to the worker; the
-/// claim ended with a label (now, or already on this state). The verifier
-/// runs before the autonomous run at a final answer (`super::extension`),
-/// so its record of this answer is there.
-///
 /// # Errors
-///
-/// Read failures.
 pub(crate) async fn checks_at(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -376,23 +296,11 @@ pub(crate) async fn checks_at(
     .is_some_and(|record| record.r#continue.is_some());
   Ok(match (returned, &doc.last_end) {
     (false, Some(end)) => AnswerChecks::Ended(end.label),
-    // A claim went back, or the answer was no claim the verifier
-    // judged: the run adds nothing of its own.
     (true, _) | (false, None) => AnswerChecks::Returned,
   })
 }
 
-/// The checks an autonomous run starts with, as its owner: the current
-/// checks plus the commands of `added` (the removed gates), else, when the
-/// run has no check at all, the intent check (the judge of whether the
-/// conversation's asks are met), so every final answer of the run is a
-/// claim the checks judge. `max_returns` replaces the cap of returns in a
-/// row when given. Checks already held are kept with their verdicts when
-/// nothing changes.
-///
 /// # Errors
-///
-/// As [`set_acceptance`].
 pub(crate) async fn autonomous_checks(
   harness: &Harness,
   conversation_id: ConversationId,

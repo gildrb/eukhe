@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW launcher_release_opens_gate
-#
-# The step puts `release` at worker i (LLa.la.at_here); `release` of that
-# worker computes.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

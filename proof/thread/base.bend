@@ -1,14 +1,8 @@
-# eukhe: lemmas shared by the proofs of area thread: the logic of Bool.and
-# and of a refuted premise, Nat.is_eq's reflexivity, and the model's log
-# as the spec's chat
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
 
-
-# the left side of a true and is true
 def thb.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
@@ -16,7 +10,6 @@ def thb.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == 
     case False{}:
       Logic.absurd({False{} == True{} : Bool}, h)
 
-# the right side of a true and is true
 def thb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
@@ -24,7 +17,6 @@ def thb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       Logic.absurd({b == True{} : Bool}, h)
 
-# two true sides make a true and
 def thb.and_i(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
@@ -32,16 +24,12 @@ def thb.and_i(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
     case False{}:
       Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
-# every Nat is equal to itself
 def thb.eq_refl(n: Nat) -> {Nat.is_eq(n, n) == True{} : Bool}:
   match n:
     case 0n:
       {==}
     case 1n+p:
       thb.eq_refl(p)
-
-# Chats
-# -----
 
 def thb.log_keep(b: Bool, m: Th.Msg, rest: List<&2, Th.Msg>) -> {Th.log.keep(b, m, rest) == List.append(&2, Th.Msg, S.only(b, m), rest) : List<&2, Th.Msg>}:
   match b:
@@ -50,9 +38,6 @@ def thb.log_keep(b: Bool, m: Th.Msg, rest: List<&2, Th.Msg>) -> {Th.log.keep(b, 
     case False{}:
       {==}
 
-# the model's log of a session is the spec's chat (S1), by induction on the
-# stream: a message the session wrote is kept in front of the rest's
-# chat, any other is skipped (thb.log_keep)
 def thb.log_chat(+s: Nat, evs: List<&2, Th.Msg>) -> {Th.log(s, evs) == S.chat(s, evs) : List<&2, Th.Msg>}:
   match evs:
     case Nil{}:

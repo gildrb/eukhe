@@ -49,8 +49,6 @@ impl MockSupervisor {
           );
         }
         "get_commands" => {
-          // No skill commands: the dropdown lists the builtin
-          // registry alone, the plain slash menu.
           write_json(
             &mut writer,
             &json!({
@@ -144,8 +142,6 @@ fn is_selected_menu_row(line: &str) -> bool {
 #[test]
 fn slash_menu_opens_with_the_top_border_rule() {
   let steps = vec![
-    // The command-catalog fetch lands in the background (the attach
-    // spawns it); give the fold a beat before typing.
     HeadlessStep::WaitMs(300),
     HeadlessStep::Type("/".to_string()),
     HeadlessStep::SettleIdle,

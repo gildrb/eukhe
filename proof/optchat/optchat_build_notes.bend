@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW optchat_build_notes
-# A build files the size in the map's levels (LQ.oq.lv: a set reads back
-# at its key, every other key keeps its value), drops n from the busy
-# calls (LCs.cs.del), keeps T, the view and shrink, and takes the
-# compaction view's sawtooth step under the new sizes (LAC.ch.saw).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/node.bend as ONode

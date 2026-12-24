@@ -1,4 +1,3 @@
-# Home Manager module: `programs.eukhe`.
 self:
 args@{
   config,
@@ -10,15 +9,10 @@ let
   cfg = config.programs.eukhe;
   json = pkgs.formats.json { };
   stateDir = "${config.home.homeDirectory}/.eukhe";
-  # The declared settings over the file eukhe also writes (merge_settings.py).
   mergeSettings = pkgs.writers.writePython3Bin "eukhe-merge-settings" { } (
     builtins.readFile ./merge_settings.py
   );
-  # The NixOS system when Home Manager runs as its module (a special
-  # argument there); `null` standalone.
   osConfig = args.osConfig or null;
-  # The always-on daemon's PATH: the agent's tools run with it (a session
-  # does not get the terminal's PATH).
   daemonPath = lib.concatStringsSep ":" [
     "${config.home.profileDirectory}/bin"
     "/run/wrappers/bin"
@@ -175,8 +169,6 @@ in
       ''
     );
 
-    # The daemon's socket: the abstract socket named by
-    # ~/.eukhe/run/daemon.sock (no file).
     systemd.user.services.eukhe-daemon =
       lib.mkIf (cfg.daemon.enable && pkgs.stdenv.hostPlatform.isLinux)
         {
@@ -189,9 +181,6 @@ in
           Install.WantedBy = [ "default.target" ];
         };
 
-    # The daemon's socket file lives in ~/.eukhe/run. launchd does not
-    # promise an agent a TMPDIR: the agent takes the per-user directory a
-    # terminal's TMPDIR names, for the programs the daemon runs.
     launchd.agents.eukhe-daemon = lib.mkIf (cfg.daemon.enable && pkgs.stdenv.hostPlatform.isDarwin) {
       enable = true;
       config = {
@@ -208,9 +197,6 @@ in
       };
     };
 
-    # The service waits for the link: `eukhe gateway` in a terminal links the
-    # phone and restarts it. KillMode=process keeps a daemon that the gateway
-    # started alive across gateway restarts.
     systemd.user.services.eukhe-gateway = lib.mkIf cfg.gateway.enable {
       Unit = {
         Description = "eukhe Signal gateway";

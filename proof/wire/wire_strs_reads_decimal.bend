@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_strs_reads_decimal
-#
-# PROOF of LAW wire_strs_reads_decimal: the decimal spelling is
-# wire_spell_strs (wire_strs_spells, wire_strs_decimal), which reads back
-# (wire_strs_round_trip).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase

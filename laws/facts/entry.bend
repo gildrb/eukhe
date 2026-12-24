@@ -1,7 +1,3 @@
-# eukhe: the laws of area facts, section entry: the entry of the compiled
-# core for the thinking budgets and the output cap (bend/ffi_facts.bend),
-# stated independently of that file and of the model's functions
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx
@@ -9,22 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../base.bend as LawsBase
 import ./model.bend as Facts
 
-# LAWS (facts, compiled core): Rust (crates/eukhe-ai `api/simple_options.rs`,
-# `api/google_shared/options.rs`; crates/eukhe-core `memory/summarizer.rs`)
-# sends one budget request and reads one reply. The law below pins the
-# reply to every input from:
-#   - a reader of the request grammar (the header of bend/ffi_facts.bend)
-#     built only from the wire primitives of bend/wire.bend;
-#   - the decisions as the laws of laws/facts/model.bend state them (the user's
-#     budget over the default, xhigh and max at high; the room under the
-#     ceiling; the fitted ceiling and budget; the Google budget; the aux
-#     cap; the output cap), written here with spec terms only;
-#   - a speller of the reply built from the wire primitives.
-
-# Reader
-# ------
-
-# a Maybe<Nat>: 0 none | 1, then the Nat
 def fr.mnat.some(r: Wr.Dec<Nat>) -> Wr.Dec<Maybe<&2, Nat>>:
   match r:
     case Wr.Got{n, s}:
@@ -48,7 +28,6 @@ def fr.mnat(r: Wr.Dec<Nat>) -> Wr.Dec<Maybe<&2, Nat>>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a request's level: 0 minimal .. 5 max
 def fr.elv.tag(t: Nat, s: String) -> Wr.Dec<Fx.ELv>:
   match t:
     case 0n:
@@ -73,7 +52,6 @@ def fr.elv(r: Wr.Dec<Nat>) -> Wr.Dec<Fx.ELv>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a budget level: 0 minimal .. 3 high
 def fr.lv.tag(t: Nat, s: String) -> Wr.Dec<Fx.Lv>:
   match t:
     case 0n:
@@ -94,7 +72,6 @@ def fr.lv(r: Wr.Dec<Nat>) -> Wr.Dec<Fx.Lv>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# the user's budgets: four Maybe<Nat>, minimal to high
 def fr.customs.hi(mi: Maybe<&2, Nat>, lo: Maybe<&2, Nat>, me: Maybe<&2, Nat>, r: Wr.Dec<Maybe<&2, Nat>>) -> Wr.Dec<Fx.Customs>:
   match r:
     case Wr.Got{hi, s}:
@@ -126,7 +103,6 @@ def fr.customs.mi(r: Wr.Dec<Maybe<&2, Nat>>) -> Wr.Dec<Fx.Customs>:
 def fr.customs(s: String) -> Wr.Dec<Fx.Customs>:
   fr.customs.mi(fr.mnat(Wr.get_nat(s)))
 
-# a budget table: four Nat, minimal to high
 def fr.budgets.hi(mi: Nat, lo: Nat, me: Nat, r: Wr.Dec<Nat>) -> Wr.Dec<Fx.Budgets>:
   match r:
     case Wr.Got{hi, s}:
@@ -158,7 +134,6 @@ def fr.budgets.mi(r: Wr.Dec<Nat>) -> Wr.Dec<Fx.Budgets>:
 def fr.budgets(s: String) -> Wr.Dec<Fx.Budgets>:
   fr.budgets.mi(Wr.get_nat(s))
 
-# a Maybe<Budgets>: 0 none | 1, then the table
 def fr.mbudgets.some(r: Wr.Dec<Fx.Budgets>) -> Wr.Dec<Maybe<&2, Fx.Budgets>>:
   match r:
     case Wr.Got{b, s}:
@@ -182,8 +157,6 @@ def fr.mbudgets(r: Wr.Dec<Nat>) -> Wr.Dec<Maybe<&2, Fx.Budgets>>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# the window facts: the window, the prompt, the safety, the floor (Nat),
-# then whether the model stops at the window (a Bool)
 def fr.win.st(w: Nat, p: Nat, sf: Nat, f: Nat, r: Wr.Dec<Bool>) -> Wr.Dec<Fx.Win>:
   match r:
     case Wr.Got{st, s}:
@@ -222,7 +195,6 @@ def fr.win.w(r: Wr.Dec<Nat>) -> Wr.Dec<Fx.Win>:
 def fr.win(s: String) -> Wr.Dec<Fx.Win>:
   fr.win.w(Wr.get_nat(s))
 
-# 0 a level: the level, the user's budgets, the defaults
 def fr.level.d(l: Fx.ELv, c: Fx.Customs, r: Wr.Dec<Fx.Budgets>) -> Wr.Dec<FFx.Req>:
   match r:
     case Wr.Got{d, s}:
@@ -244,7 +216,6 @@ def fr.level(r: Wr.Dec<Fx.ELv>) -> Wr.Dec<FFx.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# 1 a room: the budget, the ceiling, the answer's tokens
 def fr.room.a(b: Nat, m: Nat, r: Wr.Dec<Nat>) -> Wr.Dec<FFx.Req>:
   match r:
     case Wr.Got{a, s}:
@@ -266,8 +237,6 @@ def fr.room(r: Wr.Dec<Nat>) -> Wr.Dec<FFx.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# 2 an adjust: the caller's cap, the model's cap, the level, the user's
-# budgets, the defaults, the answer's tokens, the window facts
 def fr.adjust.w(base: Maybe<&2, Nat>, mm: Nat, l: Fx.ELv, c: Fx.Customs, d: Fx.Budgets, a: Nat, r: Wr.Dec<Fx.Win>) -> Wr.Dec<FFx.Req>:
   match r:
     case Wr.Got{w, s}:
@@ -317,7 +286,6 @@ def fr.adjust(r: Wr.Dec<Maybe<&2, Nat>>) -> Wr.Dec<FFx.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# 3 a Google budget: the rule, the user's budgets, the budget level
 def fr.google.l(rule: Maybe<&2, Fx.Budgets>, c: Fx.Customs, r: Wr.Dec<Fx.Lv>) -> Wr.Dec<FFx.Req>:
   match r:
     case Wr.Got{l, s}:
@@ -339,8 +307,6 @@ def fr.google(r: Wr.Dec<Maybe<&2, Fx.Budgets>>) -> Wr.Dec<FFx.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# 4 an aux cap: the user's budgets, the defaults, the answer's tokens, the
-# top
 def fr.aux.top(c: Fx.Customs, d: Fx.Budgets, a: Nat, r: Wr.Dec<Nat>) -> Wr.Dec<FFx.Req>:
   match r:
     case Wr.Got{top, s}:
@@ -369,8 +335,6 @@ def fr.aux(r: Wr.Dec<Fx.Customs>) -> Wr.Dec<FFx.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# 5 an output cap: the caller's cap, the catalog's max, needs, the window
-# facts
 def fr.cap.w(x: Maybe<&2, Nat>, mm: Nat, n: Bool, r: Wr.Dec<Fx.Win>) -> Wr.Dec<FFx.Req>:
   match r:
     case Wr.Got{w, s}:
@@ -423,15 +387,9 @@ def fr.req(r: Wr.Dec<Nat>) -> Wr.Dec<FFx.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# the request s starts with, and what follows it
 def fr.read(s: String) -> Wr.Dec<FFx.Req>:
   fr.req(Wr.get_nat(s))
 
-# Decisions
-# ---------
-
-# the budget level of a request's level: each keeps its own, xhigh and max
-# take high (facts_budget_levels)
 def fs.lv(l: Fx.ELv) -> Fx.Lv:
   match l:
     case Fx.EMinimal{}:
@@ -447,7 +405,6 @@ def fs.lv(l: Fx.ELv) -> Fx.Lv:
     case Fx.EMax{}:
       Fx.High{}
 
-# the budget a table d gives the level l
 def fs.at(d: Fx.Budgets, l: Fx.Lv) -> Nat:
   match d:
     case Fx.Budgets{mi, lo, me, hi}:
@@ -471,18 +428,12 @@ def fs.high(d: Fx.Budgets) -> Nat:
     case Fx.Budgets{mi, lo, me, hi}:
       hi
 
-# the budget of the level l: the user's, else the default
-# (stated by facts_ffi_exact itself; no model law restates it)
 def fs.budget(c: Fx.Customs, d: Fx.Budgets, +l: Fx.Lv) -> Nat:
   Maybe.default(&2, Nat, Facts.customs_spec(c, l), fs.at(d, l))
 
-# the budget b capped so that a tokens stay under the ceiling m
 def fs.room(+b: Nat, +m: Nat, +a: Nat) -> Nat:
   Nat.min(b, Nat.sub(m, a))
 
-# the cap x through the window: the room after the prompt and the safety
-# (at least the floor) on a real conflict, else x (facts_cap_keeps_the_want,
-# facts_cap_shrinks_on_conflict)
 def fs.shrink.at(over: Bool, +x: Nat, win: Fx.Win) -> Nat:
   match over:
     case True{}:
@@ -493,9 +444,6 @@ def fs.shrink.at(over: Bool, +x: Nat, win: Fx.Win) -> Nat:
 def fs.shrink(+x: Nat, +win: Fx.Win) -> Nat:
   fs.shrink.at(Facts.cap_conflict(x, win), x, win)
 
-# the thinking ceiling before the window: the caller's cap plus the
-# budget, at most the model's cap; else the model's cap
-# (facts_fit_ceiling_is_the_cap)
 def fs.ceiling(base: Maybe<&2, Nat>, +mm: Nat, +b: Nat) -> Nat:
   match base:
     case None{}:
@@ -506,14 +454,11 @@ def fs.ceiling(base: Maybe<&2, Nat>, +mm: Nat, +b: Nat) -> Nat:
 def fs.fit(base: Maybe<&2, Nat>, +mm: Nat, +b: Nat, +a: Nat, +win: Fx.Win) -> Fx.Fit:
   Facts.budgets.fit(fs.shrink(fs.ceiling(base, mm, b), win), b, a)
 
-# each level of a rule at least the one before it
 def fs.ordered(d: Fx.Budgets) -> Bool:
   match d:
     case Fx.Budgets{+mi, +lo, +me, +hi}:
       Bool.and(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi)))
 
-# a Google budget without a rule: the user's budget, else dynamic
-# (stated by facts_ffi_exact itself; no model law restates it)
 def fs.gb.free(m: Maybe<&2, Nat>) -> Fx.GB:
   match m:
     case Some{n}:
@@ -521,11 +466,6 @@ def fs.gb.free(m: Maybe<&2, Nat>) -> Fx.GB:
     case None{}:
       Fx.Dynamic{}
 
-# a Google budget with the rule b: refused when the rule is not ordered,
-# else the user's budget of the level, else the rule's, held inside the
-# rule's minimal..high (facts_google_unordered_refused,
-# facts_google_user_kept, facts_google_user_raised, facts_google_user_lowered,
-# facts_google_rule_default)
 def fs.gb.rule(ok: Bool, +b: Fx.Budgets, c: Fx.Customs, +l: Fx.Lv) -> Fx.GB:
   match ok:
     case True{}:
@@ -540,15 +480,9 @@ def fs.gb(rule: Maybe<&2, Fx.Budgets>, c: Fx.Customs, +l: Fx.Lv) -> Fx.GB:
     case Some{+b}:
       fs.gb.rule(fs.ordered(b), b, c, l)
 
-# an auxiliary call's output cap: the high budget plus the answer's tokens,
-# at most the top (facts_aux_keeps_answer_room, facts_aux_saturates_at_top)
 def fs.aux(c: Fx.Customs, d: Fx.Budgets, +a: Nat, +top: Nat) -> Nat:
   Nat.min(Nat.add(fs.budget(c, d, Fx.High{}), a), top)
 
-# the output cap: none when it is left out (no caller's cap, a host that
-# leaves the default cap out: facts_cap_omits_only_the_default), else the
-# wish through the window (facts_cap_keeps_the_want,
-# facts_cap_shrinks_on_conflict)
 def fs.cap.at(out: Bool, caller: Maybe<&2, Nat>, +mm: Nat, +win: Fx.Win) -> Maybe<&2, Nat>:
   match out:
     case True{}:
@@ -558,9 +492,6 @@ def fs.cap.at(out: Bool, caller: Maybe<&2, Nat>, +mm: Nat, +win: Fx.Win) -> Mayb
 
 def fs.cap(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win) -> Maybe<&2, Nat>:
   fs.cap.at(Facts.cap_left_out(caller, needs), caller, mm, win)
-
-# Speller
-# -------
 
 def fs.put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -583,7 +514,6 @@ def fs.put_fit(f: Fx.Fit, rest: String) -> String:
     case Fx.Fit{m, b}:
       Wr.put_nat(m, Wr.put_nat(b, rest))
 
-# the reply to a whole request
 def fs.reply(q: FFx.Req) -> String:
   match q:
     case FFx.Level{l, c, d}:
@@ -613,19 +543,9 @@ def fs.run(r: Wr.Dec<FFx.Req>) -> String:
     case Wr.Bad{}:
       Wr.err("budget request: malformed")
 
-# the reply to the input s
 def fs.spec(s: String) -> String:
   fs.run(fr.read(s))
 
-# LAW facts_ffi_exact (R1-R3 of laws/facts/budgets.bend): on every input the entry answers the decision (as the laws of laws/facts/model.bend state it) on the request the input starts with, spelled as the Rust reader reads it, when nothing follows the request; "budget request: input left over" when something does; "budget request: malformed" when the input starts with no request
-# EXCLUDES: a budget, a fit, a Google budget, an aux cap or an output cap
-#   other than the laws' on any request (the default over the user's
-#   budget, a ceiling past the model's cap, an unordered rule clamped, a
-#   default cap left out for a max at or past the window); a reply in
-#   another spelling; a value
-#   for an input that is no request (an unknown tag, a short field, a
-#   15-digit number) or for a request with input left over; another
-#   error text
 law facts_ffi_exact:
   for +s: String
   {FFx.ffi(s) == fs.spec(s) : String}

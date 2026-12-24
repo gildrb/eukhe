@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW quirk_order_free
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -26,7 +24,6 @@ def pq.lt_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool}, 
     case 1n+p 1n+q 1n+r:
       pq.lt_trans(p, q, r, ab, bc)
 
-# k below x and not below y: x is not below y
 def pq.lt_gap(+k: Nat, +x: Nat, +y: Nat, c: Bool, ec: {Nat.is_lt(x, y) == c : Bool}, kx: {Nat.is_lt(k, x) == True{} : Bool}, ky: {Nat.is_lt(k, y) == False{} : Bool}) -> {Nat.is_lt(x, y) == False{} : Bool}:
   match c:
     case True{}:
@@ -34,7 +31,6 @@ def pq.lt_gap(+k: Nat, +x: Nat, +y: Nat, c: Bool, ec: {Nat.is_lt(x, y) == c : Bo
     case False{}:
       ec
 
-# the best of a then b is the best of b then a, from None
 def pq.pair_swap(+a: If.Rule, +b: If.Rule, +q: If.Query, +d: Nat, c1: Bool, +e1: {Nat.is_lt(If.Rule.rank(b), If.Rule.rank(a)) == c1 : Bool}, c2: Bool, +e2: {Nat.is_lt(If.Rule.rank(a), If.Rule.rank(b)) == c2 : Bool}, nc: {If.clash(a, b) == False{} : Bool}, ha: {Bool.and(If.applies(q, a), Nat.is_eq(If.Rule.dir(a), d)) == True{} : Bool}, hb: {Bool.and(If.applies(q, b), Nat.is_eq(If.Rule.dir(b), d)) == True{} : Bool}) -> {If.better.at(c1, If.Best{If.Rule.rank(b), If.Rule.val(b)}, a) == If.better.at(c2, If.Best{If.Rule.rank(a), If.Rule.val(a)}, b) : Maybe<&2, If.Best>}:
   match c1 c2:
     case True{} True{}:
@@ -57,7 +53,6 @@ def pq.pair_swap(+a: If.Rule, +b: If.Rule, +q: If.Query, +d: Nat, c1: Bool, +e1:
       %ev : {Some{If.Best{RA, _}} == Some{If.Best{RA, VA}} : Maybe<&2, If.Best>}
       {==}
 
-# the same, from Some{Best{k, v}}
 def pq.some_swap(+k: Nat, +v: Nat, +a: If.Rule, +b: If.Rule, +q: If.Query, +d: Nat, ca: Bool, +ea: {Nat.is_lt(k, If.Rule.rank(a)) == ca : Bool}, cb: Bool, +eb: {Nat.is_lt(k, If.Rule.rank(b)) == cb : Bool}, nc: {If.clash(a, b) == False{} : Bool}, ha: {Bool.and(If.applies(q, a), Nat.is_eq(If.Rule.dir(a), d)) == True{} : Bool}, hb: {Bool.and(If.applies(q, b), Nat.is_eq(If.Rule.dir(b), d)) == True{} : Bool}) -> {If.better(If.better.at(cb, If.Best{k, v}, b), a) == If.better(If.better.at(ca, If.Best{k, v}, a), b) : Maybe<&2, If.Best>}:
   match ca cb:
     case True{} True{}:
@@ -85,7 +80,6 @@ def pq.some_swap(+k: Nat, +v: Nat, +a: If.Rule, +b: If.Rule, +q: If.Query, +d: N
       %Equal.sym(Bool, Nat.is_lt(k, RB), False{}, eb) : {If.better.at(False{}, If.Best{k, v}, a) == If.better.at(_, If.Best{k, v}, b) : Maybe<&2, If.Best>}
       {==}
 
-# two rules that apply and do not clash give one best in either order
 def pq.better_swap(s: Maybe<&2, If.Best>, +a: If.Rule, +b: If.Rule, +q: If.Query, +d: Nat, nc: {If.clash(a, b) == False{} : Bool}, ha: {Bool.and(If.applies(q, a), Nat.is_eq(If.Rule.dir(a), d)) == True{} : Bool}, hb: {Bool.and(If.applies(q, b), Nat.is_eq(If.Rule.dir(b), d)) == True{} : Bool}) -> {If.better(If.better(s, b), a) == If.better(If.better(s, a), b) : Maybe<&2, If.Best>}:
   match s:
     case None{}:

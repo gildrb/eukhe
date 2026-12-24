@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW theme_mode_background
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
 import ../../bend/theme/palette.bend as TPalette
 import ../../laws/theme.bend as Theme
-
-# Modes and names
-# ---------------
 
 def pt.light_bg(f: TFile.Th) -> {TPalette.light(f) == Co.light(TPalette.bg(f)) : Bool}:
   match f:

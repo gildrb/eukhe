@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW timeouts_ffi_answers
-# The 19 base values read back (the wire's round trip, LWire.pw6.nat); the
-# entry's reply is then the laws' (LTm.tmo.answer).
-
 import Base
 import ../../bend/ffi_timeouts.bend as FT
 import ../../bend/supervise.bend as Su

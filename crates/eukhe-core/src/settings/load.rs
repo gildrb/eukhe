@@ -7,18 +7,14 @@ use serde_json::{Map, Value};
 use super::cvar::{registry, value_text, CvarError, CvarType, Registry};
 use super::types::{document_value, Settings};
 
-/// One loaded settings document: what applies and what was dropped.
 #[derive(Debug, Clone)]
 pub(crate) struct Loaded {
   pub(crate) settings: Settings,
   pub(crate) rejected: Vec<CvarError>,
 }
 
-/// The text a diagnostic shows for a value the typed setting cannot hold
-/// when no cvar names the type.
 const SETTINGS_TYPE: &str = "the type of this setting";
 
-/// Load `document` (a migrated settings object) leaf by leaf.
 pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
   let registry = registry();
   let known = |key: &str| KNOWN_FIELDS.get(key).is_some();
@@ -61,8 +57,6 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     settings = parse(round.as_object().unwrap_or(&empty));
     round = document_value(&settings);
   }
-  // The leaves: each rejected value with its diagnostic, then each
-  // declared top-level key the load kept. Every good leaf applies.
   let mut good = Vec::new();
   for (key, value) in &kept {
     if known(key) {
@@ -101,22 +95,16 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
   Loaded { settings, rejected }
 }
 
-/// The top-level keys `Settings` declares: its default serializes every
-/// field (`None` as `null`) except the flattened `extra`.
 static KNOWN_FIELDS: LazyLock<Value> =
   LazyLock::new(|| serde_json::to_value(Settings::default()).unwrap_or_default());
 
-/// `Settings` from an object whose every field parses on its own.
 fn parse(object: &Map<String, Value>) -> Settings {
   match Settings::deserialize(object) {
     Ok(settings) => settings,
-    // Each field parsed alone (`typed_part`), so the whole parses; a
-    // failure here is a serde invariant break, not user input.
     Err(error) => panic!("settings fields that parse alone do not parse together: {error}"),
   }
 }
 
-/// The object holding one setting, with one key per path component.
 pub(super) fn single_setting<'a>(
   mut path: impl DoubleEndedIterator<Item = &'a str>,
   value: &Value,
@@ -128,8 +116,6 @@ pub(super) fn single_setting<'a>(
   Map::from_iter([(first.to_owned(), nested)])
 }
 
-/// `Settings` holds `value` at `path` on its own: the document
-/// `{path: value}` parses and serializes back with a value at `path`.
 fn holds(path: &[&str], value: &Value) -> bool {
   let document = single_setting(path.iter().copied(), value);
   serde_json::from_value::<Settings>(Value::Object(document))
@@ -138,10 +124,6 @@ fn holds(path: &[&str], value: &Value) -> bool {
     .is_some_and(|round| lookup(&round, path).is_some_and(|found| !found.is_null()))
 }
 
-/// The part of `value` at `path` that the typed setting holds:
-/// the whole value when it parses, else (for an object that is not a
-/// cvar's value) each child that parses alone, else nothing. Each dropped
-/// value is named.
 fn keep_typed<'a>(
   registry: &Registry,
   path: &mut Vec<&'a str>,
@@ -176,8 +158,6 @@ fn keep_typed<'a>(
     | Value::Number(_)
     | Value::String(_)
     | Value::Array(_) => {
-      // A Json cvar admits any value; the typed setting names the
-      // type then.
       let expected = decl
         .filter(|decl| !matches!(decl.ty, CvarType::Json))
         .map_or_else(|| SETTINGS_TYPE.to_string(), |decl| decl.ty.name());
@@ -191,10 +171,6 @@ fn keep_typed<'a>(
   }
 }
 
-/// Name every leaf of `value` (at top-level `key`) that the typed round
-/// trip `round` does not hold: a nested key the setting does not declare.
-/// A cvar's whole value is one leaf; a path the cvar check refused is
-/// named already.
 fn undeclared_leaves(
   registry: &Registry,
   key: &str,
@@ -226,7 +202,6 @@ fn undeclared_leaves(
   }
 }
 
-/// `error` names `id` or a key above it.
 fn names(error: &CvarError, id: &str) -> bool {
   match error {
     CvarError::Undeclared { id: named } | CvarError::BadValue { id: named, .. } => id
@@ -241,12 +216,10 @@ fn names(error: &CvarError, id: &str) -> bool {
   }
 }
 
-/// The value at `path` in `value`.
 fn lookup<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
   path.iter().try_fold(value, |node, key| node.get(key))
 }
 
-/// Remove the value at `path` from `value`.
 fn remove(value: &mut Value, path: &[&str]) {
   let Some((last, parents)) = path.split_last() else {
     return;
@@ -312,8 +285,6 @@ mod tests {
     assert_eq!(loaded.rejected, Vec::new());
   }
 
-  /// Regression (audit H3): one bad leaf dropped its whole object
-  /// (`compaction`) in silence. Now only the leaf goes, and it is named.
   #[test]
   fn a_bad_leaf_drops_only_itself_and_is_named() {
     let loaded = load(&json!({
@@ -336,8 +307,6 @@ mod tests {
     );
   }
 
-  /// Regression (audit H3): a value the typed setting holds but its cvar
-  /// does not admit was skipped in silence.
   #[test]
   fn a_value_its_cvar_refuses_is_named() {
     let loaded = load(&json!({ "chatDetail": "evrything" }));
@@ -354,7 +323,6 @@ mod tests {
     );
   }
 
-  /// A nested key no setting declares is named; the rest applies.
   #[test]
   fn an_undeclared_nested_key_is_named() {
     let loaded = load(&json!({ "compaction": { "enabled": true, "bogus": 1 } }));
@@ -370,10 +338,6 @@ mod tests {
     );
   }
 
-  /// Regression (audit H3): a map setting with one bad entry was kept
-  /// without it, so the provider of that entry had no limit. A cvar's
-  /// value is one leaf: the map is dropped whole and named, and the
-  /// admission limits read it as written (failing closed).
   #[test]
   fn a_map_setting_with_a_bad_entry_is_one_bad_leaf() {
     let loaded = load(&json!({ "providerMaxInFlight": { "a": 1, "b": "4" } }));
@@ -388,9 +352,6 @@ mod tests {
     );
   }
 
-  /// The keys that the hand list missed (`toolBlockingBudgetMs` and the
-  /// others) are known: a wrong-typed value is dropped, not kept in
-  /// `extra`.
   #[test]
   fn known_fields_come_from_the_settings_type() {
     let loaded = load(&json!({ "toolBlockingBudgetMs": "soon", "mcpCatalogSources": 3 }));

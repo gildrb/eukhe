@@ -1,6 +1,3 @@
-# eukhe: lemmas of the refine_plan entry proofs: a spelled request
-# reads back (rpe.*_rt, from the wire round trips)
-
 import Base
 import ../../../bend/refine_plan.bend as Rp
 import ../../../bend/ffi_refine_plan.bend as FRp

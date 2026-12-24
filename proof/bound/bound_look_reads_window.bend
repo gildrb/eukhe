@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_look_reads_window: a look places its window as the slice does, and counts the stream's bytes and lines less the window's, which are within them (the window within the stored text, the stored text within the output)
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

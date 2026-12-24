@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's own encoding (cvs.xreq), which
-# reads back with the rest untouched (LA.pvf.xreq_rt); the rest is not
-# empty, so the entry answers the left-over error.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

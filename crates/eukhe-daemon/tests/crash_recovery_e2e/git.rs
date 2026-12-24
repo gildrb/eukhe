@@ -1,18 +1,12 @@
 use super::*;
 
-/// The prompt tags the script answers with the `bash` call of one git
-/// command.
 pub(crate) const COMMIT_TAG: &str = "[git-commit]";
 pub(crate) const PUSH_TAG: &str = "[git-push]";
 
-/// The commit's message.
 const MESSAGE: &str = "x";
 
-/// The file beside the remote the remote's `post-receive` hook appends a
-/// line to, once per push it takes.
 const PUSHES: &str = "pushes";
 
-/// The script of the call a turn tagged here makes.
 pub(crate) fn script(prompt: &str) -> Option<String> {
   if prompt.contains(COMMIT_TAG) {
     Some(format!("git commit -m {MESSAGE}"))
@@ -23,8 +17,6 @@ pub(crate) fn script(prompt: &str) -> Option<String> {
   }
 }
 
-/// Run `git <args>` in `dir` (the test's throwaway repositories), outside
-/// any repository the test runs in; answers its output.
 fn git(dir: &Path, args: &[&str]) -> String {
   let output = Command::new("git")
     .args(args)
@@ -42,9 +34,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     .to_owned()
 }
 
-/// Make `repo` a repository on `main` with one commit, a staged file and
-/// the bare remote `origin` at `remote`, whose hook counts the pushes it
-/// takes. Each repository has its own identity and hooks.
 fn set_up(repo: &Path, remote: &Path) {
   let quiet = repo.join("no-hooks");
   std::fs::create_dir(&quiet).expect("the hooks dir");
@@ -92,19 +81,12 @@ fn set_up(repo: &Path, remote: &Path) {
   );
 }
 
-/// What the transcript says of the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Said {
-  /// Its change landed: adopted.
   Landed,
-  /// Treated as not run.
   Interrupted,
 }
 
-/// What a restart after a kill at `tool:<point>` left of the turn tagged
-/// `tag`: what the transcript says of the call, the ledger's entries
-/// (`(id, cause, names its run)`), the commits of `main` and the pushes
-/// the remote took.
 #[derive(Debug, PartialEq, Eq)]
 struct Cut {
   said: Said,
@@ -146,7 +128,6 @@ fn git_cut_at(point: &str, tag: &str) -> Cut {
 
   let mut client = reattach(&world, &session_id);
   wait_idle(&mut client, &session_id);
-  // The run went on to its answer: nothing waited on a person.
   assert_transcript(&world, std::slice::from_ref(&message));
   let results: Vec<String> = messages_of(&world.transcript(), "toolResult")
     .iter()
@@ -198,7 +179,6 @@ fn git_cut_at(point: &str, tag: &str) -> Cut {
   }
 }
 
-/// The ledger of a call treated as not run.
 fn not_run() -> Vec<(Value, Value, bool)> {
   vec![(json!("tool:call-t1"), json!("notRepeatSafe"), true)]
 }

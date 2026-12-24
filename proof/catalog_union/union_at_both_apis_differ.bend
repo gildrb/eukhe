@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW union_at_both_apis_differ
-#
-# PROOF: the union's entry at the bundled entry's place is that entry
-# merged with its twin, the first compiled entry with its key
-# (pcu.at_twin); with another api the merge keeps each optional field
-# as the bundle states it (pad.kept: the api test is False).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
 
-# a field with another api: the bundled one, stated or not
 def pad.fill_kept(t: Maybe<&2, Nat>, +c: Maybe<&2, Nat>) -> {CU.fill(t, c, False{}) == t : Maybe<&2, Nat>}:
   match t:
     case None{}:
@@ -19,7 +11,6 @@ def pad.fill_kept(t: Maybe<&2, Nat>, +c: Maybe<&2, Nat>) -> {CU.fill(t, c, False
     case Some{v}:
       {==}
 
-# the four fields filled under a False api test, each the bundled one
 def pad.kept(s: Bool, +k: Nat, +a: Nat, +d: Nat, +t: Maybe<&2, Nat>, +cm: Maybe<&2, Nat>, +ft: Maybe<&2, Nat>, +hd: Maybe<&2, Nat>, +ct: Maybe<&2, Nat>, +cc: Maybe<&2, Nat>, +cf: Maybe<&2, Nat>, +ch: Maybe<&2, Nat>, hs: {s == False{} : Bool}) -> {CU.Ent{k, a, d, CU.fill(t, ct, s), CU.fill(cm, cc, s), CU.fill(ft, cf, s), CU.fill(hd, ch, s)} == CU.Ent{k, a, d, t, cm, ft, hd} : CU.Ent}:
   match s:
     case True{}:

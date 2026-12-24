@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_open_malformed_unless_halves
-#
-# PROOF: the wire's list reader reads only a spelled list, then the rest
-# (wire_list_exact), that fits the wire (TH.th.nats_fit); when it reads
-# none the open answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/wire.bend as Wr

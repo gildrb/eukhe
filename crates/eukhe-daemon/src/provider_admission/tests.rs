@@ -71,8 +71,6 @@ fn descriptor(dir: &Path, token: &str) -> eukhe_types::daemon::DaemonWorkerDescr
   }
 }
 
-/// A supervisor serving `d.sock` with one registered worker per token and
-/// `settings` as its global settings.
 async fn harness(settings: &Value, tokens: &[&str]) -> Harness {
   let dir = TempDir::new().unwrap();
   let agent_dir = dir.path().join("agent");
@@ -122,8 +120,6 @@ impl Harness {
     self.supervisor.provider_admission.snapshot("p")
   }
 
-  /// Wait until the provider's interactive counters read
-  /// `active`/`waiting`.
   async fn settles_at(&self, active: u32, waiting: u32) {
     let expected = AdmissionSnapshot {
       active,
@@ -169,7 +165,6 @@ async fn workers_share_the_limit_and_a_released_slot_goes_to_the_waiter() {
   drop(held);
   let _granted = waiting.await.unwrap().expect("granted after the release");
   harness.settles_at(1, 0).await;
-  // Only the request that had to wait heard the queued frame.
   assert_eq!(notices.load(Ordering::SeqCst), 1);
 }
 
@@ -181,8 +176,6 @@ async fn a_dead_workers_slot_and_queue_place_are_reclaimed() {
       "workerToken": "a",
       "providerId": "p",
   });
-  // Worker `a` holds the slot over its link connection; its process
-  // dying closes that socket, exactly like dropping the connection.
   let link = SupervisorLink::new(harness.socket.clone());
   let (response, dying) = link
     .hold(command.clone(), Duration::from_secs(5), |_| {})
@@ -198,7 +191,6 @@ async fn a_dead_workers_slot_and_queue_place_are_reclaimed() {
   let held_by_b = waiting.await.unwrap().expect("the reclaimed slot");
   harness.settles_at(1, 0).await;
 
-  // A worker that dies while it waits leaves the queue.
   let waiting_link = SupervisorLink::new(harness.socket.clone());
   let dying_waiter = tokio::spawn(async move {
     waiting_link
@@ -382,8 +374,6 @@ async fn a_raised_limit_applies_without_a_restart() {
     json!({ "providerMaxInFlight": { "p": 10 } }).to_string(),
   )
   .unwrap();
-  // The next request reads the changed file: the raise admits the
-  // waiter and the newcomer.
   let _third = harness
     .worker("c")
     .acquire(request(&notices))
@@ -393,29 +383,24 @@ async fn a_raised_limit_applies_without_a_restart() {
   harness.settles_at(3, 0).await;
 }
 
-/// Fail instead of hanging when a step never comes.
 async fn within<F: std::future::Future>(future: F) -> F::Output {
   tokio::time::timeout(Duration::from_secs(30), future)
     .await
     .expect("the step comes")
 }
 
-/// A request of class `priority` to `p`; the receiver hears when it has
-/// to wait.
 fn watched(priority: AdmissionPriority) -> (AdmissionRequest, tokio::sync::oneshot::Receiver<()>) {
   let (queued, waited) = tokio::sync::oneshot::channel();
   let request = AdmissionRequest {
     provider_id: "p".to_owned(),
     priority,
     on_queued: QueuedNotice::new(move || {
-      // The test may have stopped listening.
       let _ = queued.send(());
     }),
   };
   (request, waited)
 }
 
-/// Interactive, then background counters.
 fn classes(
   active: u32,
   waiting: u32,
@@ -430,10 +415,6 @@ fn classes(
   }
 }
 
-/// The supervisor's own compactor takes background slots of the registry
-/// its workers share. At a limit of one, a worker's request takes the slot
-/// from it at once; the compactor's next request waits, and the slot goes
-/// to a worker's waiting request (the next round of a turn) before it.
 #[tokio::test]
 async fn a_workers_request_preempts_the_supervisors_compactor_at_a_limit_of_one() {
   let harness = harness(&json!({ "providerMaxInFlight": { "p": 1 } }), &["a", "b"]).await;
@@ -482,10 +463,6 @@ async fn a_workers_request_preempts_the_supervisors_compactor_at_a_limit_of_one(
   );
 }
 
-/// A worker that owns the chat runs its compactor's requests as background
-/// slots over its link: on a limited provider they wait while another
-/// worker's request runs (even with a slot to spare), and the next one
-/// preempts them through the link.
 #[tokio::test]
 async fn a_workers_background_slot_is_preempted_over_its_link() {
   let harness = harness(&json!({ "providerMaxInFlight": { "p": 2 } }), &["a", "b"]).await;

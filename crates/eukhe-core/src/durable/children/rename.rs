@@ -18,23 +18,18 @@ const OPERATION: &str = "rlm.rename";
 const NOT_OWN_FAMILY: &str =
   "rlm.rename can only rename the current session or one of its direct children";
 
-/// What the reservation commit found for a child selector.
 enum Reservation {
-  /// The row now carries the new name; `previous` restores it.
   Reserved {
     task_id: TaskId,
     session_id: String,
     previous: String,
   },
-  /// No live child has this id; `by_name` when one has it as its name.
-  Unresolved { by_name: bool },
+  Unresolved {
+    by_name: bool,
+  },
 }
 
-/// `rlm.rename { name, session_id? }`: answers `{ name }` with the applied
-/// name.
 pub(super) async fn rename(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
-  // Apply the spawn normalizer and broadcast guard. Missing or non-string
-  // names carry the same error.
   let Some(name) = normalize_requested_rlm_subagent_session_name(
     call.data.get("name").and_then(Value::as_str),
     OPERATION,
@@ -94,8 +89,6 @@ async fn rename_child(
         by_name: live.any(|row| row.session_name == target),
       });
     };
-    // A child being deleted is leaving the family; a spawning child has
-    // no session to rename yet (`rlm.spawn` has not returned its handle).
     if row.delete_requested() {
       return Err(SessionError::error(NOT_OWN_FAMILY));
     }
@@ -133,8 +126,6 @@ async fn rename_child(
         Reservation::Unresolved { by_name: true } => bail!(
             "rlm.rename session_id \"{selector}\" must be the full session id or a child handle, not a session name or id suffix"
         ),
-        // Not a child: the host renames itself when the selector is its own
-        // routing id, else refuses.
         Reservation::Unresolved { by_name: false } => {
             return rename_self(children, &name, Some(selector.to_owned())).await;
         }
@@ -150,8 +141,6 @@ async fn rename_child(
   let Err(error) = renamed else {
     return Ok(());
   };
-  // The child kept its old name: so does its registry row, unless another
-  // rename already replaced the reserved one.
   let restored = commit(&harness, conversation_id, move |tx| async move {
     tx_update_row(&tx, conversation_id, task_id, |row| {
       if row.session_name == name {

@@ -1,11 +1,8 @@
-# eukhe: lemmas the proofs of two or more areas share: logic/logic
-
 import Base
 import ../../../bend/fsmode.bend as Fs
 import ../../../bend/path_policy.bend as Pp
 import ../../../bend/retry.bend as R
 
-# Boolean motives and contradiction in either orientation.
 def BD(b: Bool, t: Type, f: Type) -> Type:
   match b:
     case True{}:

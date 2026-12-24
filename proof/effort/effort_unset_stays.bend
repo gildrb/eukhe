@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW effort_unset_stays
-# By induction on the actions: a switch or a step of an unset session
-# leaves it unset (a switch takes the new model), and a set is excluded.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef

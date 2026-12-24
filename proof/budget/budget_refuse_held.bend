@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW budget_refuse_held
-#
-# PROOF: admitted, the code's held is the spec's has (br.held_is): the id
-# held, the reservation is refused as held in the same phase.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW orphan_live_by_history: a live worker's state is
-# its folds' state (the run invariant), which agrees with the declared
-# state on every history (each declared field takes the machine's step on
-# one more event)
-
 import Base
 import ../../bend/orphan.bend as Or
 import ../../laws/orphan.bend as Orphan

@@ -1,40 +1,4 @@
-# cron: the model of the cron job store shared by processes. The Rust
-# code is `AgentCronJobStore` in
-# crates/eukhe-core/src/cron/store/; its decisions run as the compiled
-# core: the per-job ones as bend/cron_store.bend (entry
-# bend/ffi_cron.bend), tied to this model's steps by the `cron_*_refines`
-# laws, and the passes over the whole file (a claim pass, a recovery, a
-# finish step) as bend/cron_file.bend (entry bend/ffi_cron_file.bend),
-# tied to this model's `recs` by the `cron_file_*_refines` laws.
-#
-# One jobs file, shared by any number of processes. Each job record holds
-# its schedule, its status, its next run, its failures in a row, and the
-# claim on record (the occurrence it started and the process that runs
-# it). The file can also hold records this build cannot read (`Raw`, kept
-# as their bytes `t`), and it can be corrupt (`bad`): then the next update
-# moves it aside (`aside`) and starts from an empty file.
-#
-# Time counts in minutes. A one-shot `Once{d}` runs once, 1+d minutes
-# after it is made; `Every{k}` runs each 1+k minutes.
-#
-# Each job also carries ghost state that the Rust code does not store, so
-# that the laws can speak of it: `runs`, the processes that run the job
-# now (a process runs a claimed dispatch until it records the result, its
-# pass unwinds, or it dies); `starts`, the occurrences that started, the
-# newest first (a recovery that fires a one-shot again withdraws its
-# start: its next fire is the same fire, under the same request id);
-# `hist`, the results the job counted, the newest first.
-#
-# Events: a process makes a job, claims the due jobs, recovers claims,
-# finishes a run (good, failed, or skipped), unwinds its pass, dies; the
-# user cancels, resumes, pauses, stops, deletes or reschedules a job; time
-# passes; another writer adds records this build cannot read; the file
-# becomes corrupt. A dead process does nothing.
-
 import Base
-
-# The record
-# ----------
 
 type Sched is Data:
   Once{d: Nat}
@@ -46,19 +10,16 @@ type Status is Data:
   Finished{}
   Cancelled{}
 
-# the result of a run
 type Out is Data:
   Win{}
   Loss{}
   Skip{}
 
-# what a job counted: a good run, a failed run, a resume by the user
 type Mark is Data:
   MWin{}
   MLoss{}
   MReset{}
 
-# the claim on record: the occurrence it started, the process that owns it
 type Claim is Data:
   Claim{occ: Nat, owner: Nat}
 
@@ -69,9 +30,6 @@ type Rec is Data:
   Known{j: Job}
   Raw{t: Nat}
 
-# the file (corrupt with bytes t, or read), the records, the claim records
-# this build cannot read, the dead processes, the clock, the next job id,
-# and the corrupt files moved aside (the newest first)
 type S is Data:
   S{bad: Maybe<&2, Nat>, recs: List<&2, Rec>, rawd: List<&2, Nat>, dead: List<&2, Nat>, clock: Nat, ids: Nat, aside: List<&2, Nat>}
 
@@ -96,15 +54,9 @@ type Ev is Data:
 def S.empty() -> S:
   S{None{}, Nil{}, Nil{}, Nil{}, 0n, 0n, Nil{}}
 
-# The failure backoff
-# -------------------
-
-# failed runs in a row after which a job stops
 def CAP() -> Nat:
   8n
 
-# the pause in minutes after the k-th failure in a row: 2, 4, 8, 16, 32,
-# then 60
 def delay(k: Nat) -> Nat:
   match k:
     case 0n:
@@ -139,7 +91,6 @@ def later.pick(b: Bool, n: Nat, u: Nat) -> Nat:
     case False{}:
       n
 
-# the next run after a failure: the pause end u, or a later next run
 def later(nx: Maybe<&2, Nat>, +u: Nat) -> Nat:
   match nx:
     case None{}:
@@ -147,10 +98,6 @@ def later(nx: Maybe<&2, Nat>, +u: Nat) -> Nat:
     case Some{+n}:
       later.pick(Nat.is_lt(n, u), n, u)
 
-# Small parts
-# -----------
-
-# p is in xs
 def has(+p: Nat, xs: List<&2, Nat>) -> Bool:
   match xs:
     case Nil{}:
@@ -165,7 +112,6 @@ def drop.put(b: Bool, x: Nat, r: List<&2, Nat>) -> List<&2, Nat>:
     case False{}:
       x <> r
 
-# xs without p
 def drop(+p: Nat, xs: List<&2, Nat>) -> List<&2, Nat>:
   match xs:
     case Nil{}:
@@ -173,7 +119,6 @@ def drop(+p: Nat, xs: List<&2, Nat>) -> List<&2, Nat>:
     case +x <> t:
       drop.put(Nat.is_eq(x, p), x, drop(p, t))
 
-# the next run of a schedule after a run at c
 def adv(s: Sched, +c: Nat) -> Maybe<&2, Nat>:
   match s:
     case Once{d}:
@@ -181,7 +126,6 @@ def adv(s: Sched, +c: Nat) -> Maybe<&2, Nat>:
     case Every{k}:
       Some{Nat.add(c, 1n+k)}
 
-# the first run of a new job made at c
 def first(s: Sched, +c: Nat) -> Nat:
   match s:
     case Once{d}:
@@ -195,9 +139,6 @@ def is_once(s: Sched) -> Bool:
       True{}
     case Every{k}:
       False{}
-
-# A claim
-# -------
 
 def take.due(due: Bool, +p: Nat, +c: Nat, i: Nat, +s: Sched, +n: Nat, k: Nat, cl: Maybe<&2, Claim>, rs: List<&2, Nat>, ss: List<&2, Nat>, h: List<&2, Mark>) -> Job:
   match due:
@@ -217,8 +158,6 @@ def take.next(+p: Nat, +c: Nat, i: Nat, +s: Sched, nx: Maybe<&2, Nat>, k: Nat, c
     case Some{+n}:
       take.due(Nat.is_le(n, c), p, c, i, s, n, k, cl, rs, ss, h)
 
-# p claims a due active job with no claim; a due job with a claim only
-# rolls its next run
 def take(+p: Nat, +c: Nat, j: Job) -> Job:
   match j:
     case Job{i, +s, st, nx, k, cl, rs, ss, h}:
@@ -232,18 +171,9 @@ def take(+p: Nat, +c: Nat, j: Job) -> Job:
         case Cancelled{}:
           Job{i, s, Cancelled{}, nx, k, cl, rs, ss, h}
 
-# A recovery
-# ----------
-
-# p may clear the claim of o: its own claim with no run of it, or the
-# claim of a dead process
 def clears(+p: Nat, +o: Nat, rs: List<&2, Nat>, dead: List<&2, Nat>) -> Bool:
   Bool.or(Bool.and(Nat.is_eq(o, p), Bool.not(has(p, rs))), has(o, dead))
 
-# an active job whose claim is cleared: a one-shot is fired again under
-# its original request id (its counted results stay): it stays active, due
-# at the occurrence x started, its start withdrawn, so the next claim pass
-# claims and fires it once more; a repeating job keeps its next run
 def recover.end(once: Bool, i: Nat, s: Sched, nx: Maybe<&2, Nat>, k: Nat, x: Claim, rs: List<&2, Nat>, ss: List<&2, Nat>, h: List<&2, Mark>) -> Job:
   match once:
     case True{}:
@@ -268,7 +198,6 @@ def recover.go(b: Bool, i: Nat, +s: Sched, st: Status, nx: Maybe<&2, Nat>, k: Na
         case Cancelled{}:
           Job{i, s, Cancelled{}, nx, k, None{}, rs, ss, h}
 
-# the claim it clears ends its run: an active one-shot is fired again
 def recover(+p: Nat, +dead: List<&2, Nat>, j: Job) -> Job:
   match j:
     case Job{i, +s, st, nx, k, cl, +rs, ss, h}:
@@ -279,9 +208,6 @@ def recover(+p: Nat, +dead: List<&2, Nat>, j: Job) -> Job:
           match x:
             case Claim{+x_occ, +o}:
               recover.go(clears(p, o, rs, dead), i, s, st, nx, k, Claim{x_occ, o}, rs, ss, h)
-
-# The finish step
-# ---------------
 
 def count.streak(o: Out, k: Nat) -> Nat:
   match o:
@@ -301,7 +227,6 @@ def count.hist(o: Out, h: List<&2, Mark>) -> List<&2, Mark>:
     case Skip{}:
       h
 
-# a failed run: back off, or stop at the cap
 def finish.fail(under: Bool, +c: Nat, i: Nat, s: Sched, nx: Maybe<&2, Nat>, +k: Nat, rs: List<&2, Nat>, ss: List<&2, Nat>, h: List<&2, Mark>) -> Job:
   match under:
     case True{}:
@@ -309,7 +234,6 @@ def finish.fail(under: Bool, +c: Nat, i: Nat, s: Sched, nx: Maybe<&2, Nat>, +k: 
     case False{}:
       Job{i, s, Paused{}, None{}, k, None{}, rs, ss, h}
 
-# an active job counts the result; a one-shot is finished
 def finish.count(once: Bool, +c: Nat, +o: Out, i: Nat, +s: Sched, nx: Maybe<&2, Nat>, +k: Nat, rs: List<&2, Nat>, ss: List<&2, Nat>, h: List<&2, Mark>) -> Job:
   match once:
     case True{}:
@@ -338,7 +262,6 @@ def finish.own(own: Bool, x: Claim, +c: Nat, o: Out, i: Nat, +s: Sched, st: Stat
         case Cancelled{}:
           Job{i, s, Cancelled{}, nx, k, None{}, rs, ss, h}
 
-# the claim is p's own: release it and count the result
 def finish.claim(cl: Maybe<&2, Claim>, +p: Nat, +c: Nat, o: Out, i: Nat, +s: Sched, st: Status, nx: Maybe<&2, Nat>, k: Nat, rs: List<&2, Nat>, ss: List<&2, Nat>, h: List<&2, Mark>) -> Job:
   match cl:
     case None{}:
@@ -355,15 +278,10 @@ def finish.run(run: Bool, +p: Nat, +c: Nat, o: Out, i: Nat, +s: Sched, st: Statu
     case True{}:
       finish.claim(cl, p, c, o, i, s, st, nx, k, drop(p, rs), ss, h)
 
-# p records the result o of its run of the job: the claim is released, and
-# an active job counts the result
 def finish(+p: Nat, +c: Nat, +o: Out, j: Job) -> Job:
   match j:
     case Job{i, +s, st, nx, k, cl, +rs, ss, h}:
       finish.run(has(p, rs), p, c, o, i, s, st, nx, k, cl, rs, ss, h)
-
-# User actions
-# ------------
 
 def cancel(j: Job) -> Job:
   match j:
@@ -378,8 +296,6 @@ def cancel(j: Job) -> Job:
         case Finished{}:
           Job{i, s, Cancelled{}, None{}, k, cl, rs, ss, h}
 
-# a repeating job that is active or paused runs again on its schedule,
-# its failures in a row forgotten
 def resume(+c: Nat, j: Job) -> Job:
   match j:
     case Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -397,8 +313,6 @@ def resume(+c: Nat, j: Job) -> Job:
             case Cancelled{}:
               Job{i, Every{n}, Cancelled{}, nx, k, cl, rs, ss, h}
 
-# the user pauses a job: an active or paused job is paused, with no next
-# run
 def pause(j: Job) -> Job:
   match j:
     case Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -412,8 +326,6 @@ def pause(j: Job) -> Job:
         case Cancelled{}:
           Job{i, s, Cancelled{}, nx, k, cl, rs, ss, h}
 
-# the user stops a job: an active or paused job is cancelled, with no next
-# run; a finished job stays finished
 def stop(j: Job) -> Job:
   match j:
     case Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -427,16 +339,11 @@ def stop(j: Job) -> Job:
         case Cancelled{}:
           Job{i, s, Cancelled{}, nx, k, cl, rs, ss, h}
 
-# the user deletes a job: whatever its status, it is cancelled, with no
-# next run
 def delete(j: Job) -> Job:
   match j:
     case Job{i, s, st, nx, k, cl, rs, ss, h}:
       Job{i, s, Cancelled{}, None{}, k, cl, rs, ss, h}
 
-# the user gives an active or paused job the schedule Every{k}: an active
-# job runs next 1+k minutes after c, a paused one stays paused with no
-# next run; a finished or cancelled job stays as it is
 def edit(+c: Nat, +k: Nat, j: Job) -> Job:
   match j:
     case Job{i, s, st, nx, kk, cl, rs, ss, h}:
@@ -450,16 +357,10 @@ def edit(+c: Nat, +k: Nat, j: Job) -> Job:
         case Cancelled{}:
           Job{i, s, Cancelled{}, nx, kk, cl, rs, ss, h}
 
-# Runs of a process end
-# ---------------------
-
 def unrun(+p: Nat, j: Job) -> Job:
   match j:
     case Job{i, s, st, nx, k, cl, rs, ss, h}:
       Job{i, s, st, nx, k, cl, drop(p, rs), ss, h}
-
-# One step
-# --------
 
 def Job.id(j: Job) -> Nat:
   match j:
@@ -483,7 +384,6 @@ def job.pick(b: Bool, a: Job, j: Job) -> Job:
     case False{}:
       j
 
-# what event e does to one job, at clock c with the dead processes dead
 def job(+e: Ev, +c: Nat, +dead: List<&2, Nat>, +j: Job) -> Job:
   match e:
     case Take{p}:
@@ -519,7 +419,6 @@ def job(+e: Ev, +c: Nat, +dead: List<&2, Nat>, +j: Job) -> Job:
     case Corrupt{t}:
       j
 
-# e on every record; a record this build cannot read stays as it is
 def recs(+e: Ev, +c: Nat, +dead: List<&2, Nat>, rs: List<&2, Rec>) -> List<&2, Rec>:
   match rs:
     case Nil{}:
@@ -531,7 +430,6 @@ def recs(+e: Ev, +c: Nat, +dead: List<&2, Nat>, rs: List<&2, Rec>) -> List<&2, R
         case Raw{x}:
           Raw{x} <> recs(e, c, dead, t)
 
-# an update reads the file: a corrupt one is moved aside first
 def heal(bad: Maybe<&2, Nat>, aside: List<&2, Nat>) -> List<&2, Nat>:
   match bad:
     case None{}:
@@ -574,7 +472,6 @@ def Ev.by(e: Ev) -> Maybe<&2, Nat>:
     case Corrupt{t}:
       None{}
 
-# a dead process does nothing
 def step.alive(dead: Bool, a: S, s: S) -> S:
   match dead:
     case False{}:
@@ -582,7 +479,6 @@ def step.alive(dead: Bool, a: S, s: S) -> S:
     case True{}:
       s
 
-# another writer adds to a file it can read
 def step.raw(bad: Maybe<&2, Nat>, a: S, s: S) -> S:
   match bad:
     case None{}:
@@ -590,7 +486,6 @@ def step.raw(bad: Maybe<&2, Nat>, a: S, s: S) -> S:
     case Some{t}:
       s
 
-# the event of a process that is alive
 def step(s: S, +e: Ev) -> S:
   match s:
     case S{+bad, +rs, +rd, +dead, +c, +n, +aside}:
@@ -628,7 +523,6 @@ def step(s: S, +e: Ev) -> S:
         case Corrupt{t}:
           S{Some{t}, Nil{}, Nil{}, dead, c, n, aside}
 
-# the state after evs, from s
 def go(evs: List<&2, Ev>, s: S) -> S:
   match evs:
     case Nil{}:
@@ -638,9 +532,6 @@ def go(evs: List<&2, Ev>, s: S) -> S:
 
 def run(evs: List<&2, Ev>) -> S:
   go(evs, S.empty())
-
-# What the laws speak of
-# ----------------------
 
 def S.recs(s: S) -> List<&2, Rec>:
   match s:
@@ -667,8 +558,6 @@ def S.aside(s: S) -> List<&2, Nat>:
     case S{b, rs, rd, dead, c, n, a}:
       a
 
-# the number of failed runs the job counted in a row, the newest first: up
-# to its last good run or resume
 def trail(h: List<&2, Mark>) -> Nat:
   match h:
     case Nil{}:
@@ -682,7 +571,6 @@ def trail(h: List<&2, Mark>) -> Nat:
         case MLoss{}:
           1n+trail(t)
 
-# Ev.is_corrupt: the event that destroys the file (not a step of ours)
 def Ev.is_corrupt(e: Ev) -> Bool:
   match e:
     case Corrupt{t}:
@@ -718,8 +606,6 @@ def Ev.is_corrupt(e: Ev) -> Bool:
     case Edit{p, i, k}:
       False{}
 
-# Ev.is_user: a user action (only these may restart a stopped job, or
-# change its status from outside a run)
 def Ev.is_user(e: Ev) -> Bool:
   match e:
     case Cancel{p, i}:
@@ -762,7 +648,6 @@ def claim_of.pick(b: Bool, cl: Maybe<&2, Claim>, r: Maybe<&2, Claim>) -> Maybe<&
     case False{}:
       r
 
-# the claim on record of the first job with id i
 def claim_of(+i: Nat, rs: List<&2, Rec>) -> Maybe<&2, Claim>:
   match rs:
     case Nil{}:
@@ -781,7 +666,6 @@ def status_of.pick(b: Bool, st: Status, r: Maybe<&2, Status>) -> Maybe<&2, Statu
     case False{}:
       r
 
-# the status of the first job with id i
 def status_of(+i: Nat, rs: List<&2, Rec>) -> Maybe<&2, Status>:
   match rs:
     case Nil{}:
@@ -793,7 +677,6 @@ def status_of(+i: Nat, rs: List<&2, Rec>) -> Maybe<&2, Status>:
         case Known{+j}:
           status_of.pick(Nat.is_eq(Job.id(j), i), Job.status(j), status_of(i, t))
 
-# a job with id i is in rs
 def has_job(+i: Nat, rs: List<&2, Rec>) -> Bool:
   match rs:
     case Nil{}:
@@ -805,7 +688,6 @@ def has_job(+i: Nat, rs: List<&2, Rec>) -> Bool:
         case Known{j}:
           Bool.or(Nat.is_eq(Job.id(j), i), has_job(i, t))
 
-# the raw record t is in rs
 def has_raw(+t: Nat, rs: List<&2, Rec>) -> Bool:
   match rs:
     case Nil{}:
@@ -817,10 +699,6 @@ def has_raw(+t: Nat, rs: List<&2, Rec>) -> Bool:
         case Known{j}:
           has_raw(t, rest)
 
-# The laws' predicates
-# --------------------
-
-# the claim on record is o's
 def Owns(cl: Maybe<&2, Claim>, +o: Nat) -> Type:
   match cl:
     case None{}:
@@ -830,7 +708,6 @@ def Owns(cl: Maybe<&2, Claim>, +o: Nat) -> Type:
         case Claim{occ, w}:
           {w == o : Nat}
 
-# at most one process runs the job, and that run holds the claim on record
 def Held(rs: List<&2, Nat>, +cl: Maybe<&2, Claim>) -> Type:
   match rs:
     case Nil{}:
@@ -842,7 +719,6 @@ def Held(rs: List<&2, Nat>, +cl: Maybe<&2, Claim>) -> Type:
         case x <> u:
           Empty
 
-# the occurrences after x fall strictly
 def DescFrom(+x: Nat, t: List<&2, Nat>) -> Type:
   match t:
     case Nil{}:
@@ -850,8 +726,6 @@ def DescFrom(+x: Nat, t: List<&2, Nat>) -> Type:
     case +y <> u:
       ({Nat.is_lt(y, x) == True{} : Bool} & DescFrom(y, u))
 
-# the occurrences that started fall strictly, the newest first: none
-# started twice
 def Desc(ss: List<&2, Nat>) -> Type:
   match ss:
     case Nil{}:
@@ -859,7 +733,6 @@ def Desc(ss: List<&2, Nat>) -> Type:
     case +x <> t:
       DescFrom(x, t)
 
-# a one-shot started at most once
 def OnceOnce(s: Sched, ss: List<&2, Nat>) -> Type:
   match s:
     case Once{d}:
@@ -887,7 +760,6 @@ def FiresAll(rs: List<&2, Rec>) -> Type:
         case Raw{x}:
           FiresAll(t)
 
-# an active job has fewer failures in a row than the cap
 def Act(st: Status, +n: Nat) -> Type:
   match st:
     case Active{}:
@@ -915,7 +787,6 @@ def StopsAll(rs: List<&2, Rec>) -> Type:
         case Raw{x}:
           StopsAll(t)
 
-# a finished one-shot has no run
 def EndsOf(s: Sched, st: Status, rs: List<&2, Nat>) -> Type:
   match s:
     case Once{d}:
@@ -947,9 +818,6 @@ def EndsAll(rs: List<&2, Rec>) -> Type:
         case Raw{x}:
           EndsAll(t)
 
-# every record of s the step to s2 does not destroy is kept: a raw job
-# record t (byte for byte), a job i, a raw claim record t, the corrupt file
-# t (still in place or moved aside), a file moved aside t
 def Keeps(+t: Nat, +i: Nat, +s: S, +s2: S) -> Type:
   (({has_raw(t, S.recs(s)) == True{} : Bool} -> {has_raw(t, S.recs(s2)) == True{} : Bool}) &
   (({has_job(i, S.recs(s)) == True{} : Bool} -> {has_job(i, S.recs(s2)) == True{} : Bool}) &
@@ -957,6 +825,5 @@ def Keeps(+t: Nat, +i: Nat, +s: S, +s2: S) -> Type:
   (({S.bad(s) == Some{t} : Maybe<&2, Nat>} -> Or({S.bad(s2) == Some{t} : Maybe<&2, Nat>}, {has(t, S.aside(s2)) == True{} : Bool})) &
   ({has(t, S.aside(s)) == True{} : Bool} -> {has(t, S.aside(s2)) == True{} : Bool})))))
 
-# a paused job i stays paused (or is gone with a corrupt file)
 def StaysPaused(+i: Nat, +s: S, +s2: S) -> Type:
   {status_of(i, S.recs(s)) == Some{Paused{}} : Maybe<&2, Status>} -> Or({status_of(i, S.recs(s2)) == Some{Paused{}} : Maybe<&2, Status>}, {status_of(i, S.recs(s2)) == None{} : Maybe<&2, Status>})

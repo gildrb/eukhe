@@ -98,11 +98,6 @@ from rlm.factory import (
 from rlm.harness import HarnessState
 
 
-# ---------------------------------------------------------------------------
-# Spec fixtures
-# ---------------------------------------------------------------------------
-
-
 def state(state_id: str, **overrides: Any) -> dict[str, Any]:
   base: dict[str, Any] = {"id": state_id, "subagent": "worker"}
   base.update(overrides)
@@ -191,11 +186,6 @@ def valid_dag() -> dict[str, Any]:
       },
     ],
   }
-
-
-# ---------------------------------------------------------------------------
-# Dag-form validation (write-time dry run)
-# ---------------------------------------------------------------------------
 
 
 class ValidateFactorySpecTest(unittest.TestCase):
@@ -287,10 +277,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertEqual(len(errors), 1)
     self.assertIn("thinking must be a non-empty string", errors[0])
 
-    # Whitespace-only values are rejected at write time: runtime
-    # resolution strips them (_resolve_subagents /
-    # _validate_spawn_settings), so a whitespace-only field is a
-    # persistable factory that can never spawn.
     whitespace_prompt = {"nodes": [node("a", subagent={"prompt": "  \t "})]}
     errors = validate_factory_spec(whitespace_prompt)
     self.assertEqual(errors, ["node a inline subagent requires a non-empty prompt"])
@@ -303,8 +289,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
         key,
       )
 
-    # The dag form compiles to machine form first, so the name rules
-    # (length, cross-state uniqueness) apply to nodes too.
     dag_duplicate = {
       "nodes": [
         node("a", subagent={"prompt": "p", "name": "w"}),
@@ -366,7 +350,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
       errors = validate_factory_spec({"nodes": [node("a", budget_ms=bad)]})
       self.assertEqual(errors, ["node a budget_ms must be a positive integer"], bad)
 
-    # No run budget set: any positive node budget is fine.
     self.assertEqual(
       validate_factory_spec({"nodes": [node("a", budget_ms=999_999)]}), []
     )
@@ -415,7 +398,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
       )
 
   def test_run_max_children(self) -> None:
-    # The run-wide child budget: total admissions over the run's life.
     for good in (1, 40, 1_000_000, 1_000_001):
       self.assertEqual(
         validate_factory_spec({"run": {"max_children": good}, "nodes": [node("a")]}), []
@@ -469,10 +451,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     )
 
   def test_self_input_edge_is_rejected_like_a_self_dependency(self) -> None:
-    # Review finding: a node reading its own output would compile to a
-    # never-reachable self-loop state, so the self-dependency rule covers
-    # the EFFECTIVE edge set (depends_on union inputs[].from), not only
-    # depends_on.
     self_output = {
       "nodes": [
         node("a", outputs=[{"name": "o", "type": "text"}]),
@@ -485,7 +463,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertIsNone(machine)
     self.assertIn("node b cannot depend on itself", compile_errors)
 
-    # A cross-node input edge is of course fine.
     ok = {
       "nodes": [
         node("a", outputs=[{"name": "o", "type": "text"}]),
@@ -495,10 +472,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertEqual(validate_factory_spec(ok), [])
 
   def test_explicit_null_typed_fields_are_rejected_not_defaulted(self) -> None:
-    # Review finding: explicit JSON null on a typed field used to survive
-    # canonicalization as None and reach the executor without a usable
-    # limit. Presence-based checks reject null with the field's own
-    # message instead of treating it as an omitted default.
     self.assertEqual(
       validate_factory_spec({"run": {"max_parallel": None}, "nodes": [node("a")]}),
       ["run max_parallel must be a positive integer"],
@@ -577,7 +550,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     }
     self.assertEqual(validate_factory_spec(ok), [])
 
-    # A data edge implies ordering even without depends_on.
     no_declared_dep = {
       "nodes": [
         node("a", outputs=[{"name": "out", "type": "json"}]),
@@ -733,7 +705,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     errors = validate_factory_spec(uses_foreach)
     self.assertEqual(errors, ["resident node watcher cannot use foreach"])
 
-    # Empty outputs list on a resident node is fine: nothing is declared.
     empty_outputs = {"nodes": [node("watcher", lifecycle="resident", outputs=[])]}
     self.assertEqual(validate_factory_spec(empty_outputs), [])
 
@@ -815,8 +786,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertEqual(errors, ["node a foreach must be an object"])
 
   def test_cycles_are_legal_when_an_entry_state_exists(self) -> None:
-    # A cycle that does not cover the whole dag compiles to a machine with
-    # an entry state; cycles are legal in machine form, so this validates.
     cycle_with_entry = {
       "nodes": [
         node("a"),
@@ -898,11 +867,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
         "node c failure_policy must be one of ['fail_fast', 'continue', 'escalate'], got 'retry'",
       ],
     )
-
-
-# ---------------------------------------------------------------------------
-# Canonicalization
-# ---------------------------------------------------------------------------
 
 
 class CanonicalizeFactorySpecTest(unittest.TestCase):
@@ -1088,8 +1052,6 @@ class CanonicalizeFactorySpecTest(unittest.TestCase):
     persisted = json.loads(json.dumps(canonical))
     self.assertNotIn("max_entries", persisted["states"][0])
     self.assertEqual(canonicalize_factory_spec(persisted), canonical)
-    # Old canonical defaults are indistinguishable from user-authored
-    # bounds. An explicit one remains a real constraint, not a migration hint.
     persisted["states"][0]["max_entries"] = 1
     self.assertEqual(
       canonicalize_factory_spec(persisted)["states"][0]["max_entries"], 1
@@ -1145,17 +1107,10 @@ class CanonicalizeFactorySpecTest(unittest.TestCase):
     self.assertEqual(machine["transitions"][0]["when"]["output"], "o")
 
 
-# ---------------------------------------------------------------------------
-# Machine-form validation
-# ---------------------------------------------------------------------------
-
-
 class ValidateFactoryMachineTest(unittest.TestCase):
   """Every machine-form validator rule, valid and invalid."""
 
   def test_valid_machine_has_no_errors(self) -> None:
-    # Includes an entry state, a guard switch, a self-loop, re-entry
-    # bounds, and a reviewing<->fixing cycle: all legal in machine form.
     self.assertEqual(validate_factory_spec(valid_machine()), [])
     self.assertEqual(validate_factory_machine(valid_machine()), [])
 
@@ -1286,13 +1241,7 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       )
 
   def test_required_self_input_is_rejected_optional_stays_the_loop_form(self) -> None:
-    # A required self-input can never bind: the first entry waits for its
-    # own prior settle, which cannot exist yet -- the entry stays pending
-    # until the stall detector fails the run naming the state. Optional
-    # self-inputs are the designed loop form (first entry binds the null
-    # sentinel) and stay valid; the rule is the machine-form mirror of
-    # the dag compiler's "cannot depend on itself" rejection.
-    absent = object()  # sentinel: the optional key is omitted entirely
+    absent = object()
 
     def machine(optional: Any = absent) -> dict[str, Any]:
       loop_inputs: list[dict[str, Any]] = [
@@ -1346,8 +1295,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     )
     entry_without_inputs = {"states": [state("a", entry=True)], "transitions": []}
     self.assertEqual(validate_factory_machine(entry_without_inputs), [])
-    # Compiled dags only mark dep-free nodes as entry states, so the rule
-    # never fires on the dag path.
     dag = {
       "nodes": [
         node("a", outputs=[{"name": "o", "type": "text"}]),
@@ -1401,9 +1348,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     self.assertEqual(len(errors), 1)
     self.assertIn("model must be a non-empty string", errors[0])
 
-    # Whitespace-only inline fields are write-time invalid in machine
-    # form too (the shared state validation strips like the runtime
-    # resolvers do), so no persistable machine can be unspawnable.
     whitespace = {
       "states": [state("a", entry=True, subagent={"prompt": "  ", "model": " \t "})],
       "transitions": [],
@@ -1429,10 +1373,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     self.assertEqual(validate_factory_machine(inline_ok), [])
 
   def test_inline_subagent_name_length_and_uniqueness(self) -> None:
-    # The configured name labels spawned children, and the host caps
-    # subagent session names at 64 characters: reject an over-length
-    # name at write time (a persistable factory must be spawnable)
-    # instead of failing every spawn admission.
     too_long = {
       "states": [
         state(
@@ -1451,9 +1391,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       ],
     )
 
-    # Two states configured with one name would collide on the
-    # supervisor's unique sibling-name requirement at spawn time: reject
-    # the duplicate at write time, like duplicate state ids.
     duplicate = {
       "states": [
         {"id": "a", "entry": True, "subagent": {"prompt": "p", "name": "reviewer"}},
@@ -1465,8 +1402,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(duplicate),
       ["state b subagent name 'reviewer' is already configured by state 'a'"],
     )
-    # Distinct configured names are fine, and string references never
-    # carry a name.
     distinct = {
       "states": [
         {"id": "a", "entry": True, "subagent": {"prompt": "p", "name": "reviewer"}},
@@ -1477,10 +1412,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     }
     self.assertEqual(validate_factory_machine(distinct), [])
 
-    # A name another state's name can suffix onto (Macroscope review
-    # finding: foo's later instances spawn foo-i1, so a state configured
-    # foo-i1 collides at spawn time) is rejected at write time, in
-    # either order; the attempt chain form is caught too.
     shadowing = {
       "states": [
         {"id": "a", "entry": True, "subagent": {"prompt": "p", "name": "foo"}},
@@ -1495,9 +1426,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       "re-entry, foreach, and retries name children 'foo'-i<n> and 'foo'-a<n>",
       errors[0],
     )
-    # Reversed declaration order: the CURRENT state's name generates the
-    # suffixed labels, and the message must attribute them to it, not to
-    # the earlier state (Cursor review finding).
     reversed_shadowing = {
       "states": [
         {"id": "a", "entry": True, "subagent": {"prompt": "p", "name": "foo-i1"}},
@@ -1521,7 +1449,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
         "transitions": [{"from": "a", "to": "b"}],
       }
       self.assertEqual(len(validate_factory_machine(machine)), 1, shadowed_name)
-    # The never-generated -i0/-a1 do not shadow, and unrelated names pass.
     no_shadow = {
       "states": [
         {"id": "a", "entry": True, "subagent": {"prompt": "p", "name": "foo"}},
@@ -1538,8 +1465,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     self.assertEqual(validate_factory_machine(no_shadow), [])
 
   def test_wait_states_are_gated_until_the_communication_series(self) -> None:
-    # The rlm.watch.* host handlers do not exist on this stack, so wait
-    # blocks are rejected outright (machine form and dag form alike).
     machine = {
       "states": [
         {
@@ -1890,8 +1815,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     )
 
   def test_join_transitions_from_a_list(self) -> None:
-    # A ``from`` LIST is a join transition: it fires once every source
-    # state settled (the compiled dag fan-in shape).
     ok = {
       "states": [
         state("a", entry=True),
@@ -1934,7 +1857,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(non_string_entry),
       ["transitions[0] from entries must be non-empty state id strings"],
     )
-    # A guard needs exactly one from-state's latest settle output.
     guard_on_join = {
       "states": [
         state("a", entry=True),
@@ -1964,9 +1886,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(resident_source),
       ["transitions[0] cannot leave resident state 'watcher'"],
     )
-    # Regression (bot review): UNHASHABLE malformed entries (a dict, a
-    # list) used to raise a raw TypeError from the set() dedupe before
-    # the type check; validation must report an error instead.
     for bad_from in ([{}], [[1]], ["a", {}]):
       malformed = {
         "states": [state("a", entry=True), state("d")],
@@ -2012,12 +1931,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     self.assertEqual(validate_factory_spec(machine), [])
 
   def test_guard_values_must_be_finite(self) -> None:
-    # Regression (bot review): a non-finite float in a guard comparison
-    # value serializes as the non-JSON NaN/Infinity tokens and breaks
-    # every strict consumer of the activity reply frames (the host
-    # bridge's parser included) — validation rejects them at the
-    # machine's source, deeply (a contains needle list carries the
-    # same rule).
     def machine_with(when: Any) -> dict[str, Any]:
       return {
         "states": [
@@ -2048,12 +1961,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     )
 
   def test_guard_value_object_keys_must_be_strings(self) -> None:
-    # The same wire-cleanliness rule at the object's keys: a
-    # non-finite float key serializes as the non-JSON ``NaN`` token
-    # and breaks the strict consumers, and a non-string key is either
-    # coerced by the encoder (the wire object no longer matches the
-    # declared machine) or rejected by it — a guard declaring one
-    # never survives the reply frames.
     def machine_with(value: Any) -> dict[str, Any]:
       return {
         "states": [
@@ -2073,10 +1980,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       {float("nan"): 1},
       {1: "x"},
       {"ok": {("tuple",): 2}},
-      # Non-JSON container leaves reject at the source: a tuple
-      # serializes as something other than the declared shape (an
-      # array) if the encoder accepts it at all, and the floats it
-      # carries would ride past the finiteness traversal.
       (float("nan"),),
       ("plain", "tuple"),
       {"set", "of", "strings"},
@@ -2089,7 +1992,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
         ],
         repr(bad),
       )
-    # String keys with finite values stay valid.
     self.assertEqual(
       validate_factory_machine(
         machine_with(["ok", {"flag": True, "nested": {"count": 2}}])
@@ -2098,11 +2000,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     )
 
   def test_guard_value_cycles_reject_without_exhausting_the_stack(self) -> None:
-    # A self-referential container can never serialize (the encoder
-    # refuses circular references outright), so it is not a valid
-    # comparison value: the traversal must reject it at the cycle
-    # instead of chasing it to a RecursionError, and the write path
-    # must answer the validation error, not crash.
     def machine_with(value: Any) -> dict[str, Any]:
       return {
         "states": [
@@ -2134,21 +2031,10 @@ class ValidateFactoryMachineTest(unittest.TestCase):
         "transitions[0] when.value must be finite JSON data (JSON carries no NaN or Infinity, and only JSON shapes serialize: lists, objects, strings, numbers, booleans, null, and no container nests deeper than 256 levels)"
       ],
     )
-    # A shared-but-acyclic reference is NOT a cycle: the same object
-    # appearing twice (a diamond) stays a valid comparison value.
     shared = {"flag": True}
     self.assertEqual(validate_factory_machine(machine_with([shared, shared])), [])
 
   def test_guard_value_depth_rejects_without_exhausting_the_stack(self) -> None:
-    # Deep-but-ACYCLIC nesting is the cycle rule's other half: the
-    # traversal descends one level per recursion, so a value nested
-    # past the interpreter's stack would raise RecursionError on the
-    # write path instead of answering the validation error. Every
-    # downstream seam recurses per level the same way (the snapshot's
-    # deep copy, the wire conversion, the reply frames' encoder), so
-    # the nesting rejects at the bound with the same message — and a
-    # value under the bound (realistic guard values nest a handful of
-    # levels) stays valid.
     def machine_with(value: Any) -> dict[str, Any]:
       return {
         "states": [
@@ -2243,7 +2129,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(contains_needs_list),
       ["transitions[0] when.op 'contains' requires a non-empty list value"],
     )
-    # Review finding: an empty list is not a legal contains needle.
     contains_empty_list = machine_with(
       {"output": "verdict", "op": "contains", "value": []}
     )
@@ -2266,7 +2151,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(empty_path),
       ["transitions[0] when.path must be a non-empty dotted path"],
     )
-    # Valid guard shapes across every op.
     for when in (
       {"output": "verdict", "path": "approved", "op": "eq", "value": False},
       {"output": "verdict", "path": "approved", "op": "ne", "value": True},
@@ -2299,11 +2183,6 @@ class ValidateFactoryMachineTest(unittest.TestCase):
         "transitions[0] references unknown to-state 'ghost'",
       ],
     )
-
-
-# ---------------------------------------------------------------------------
-# Dag compilation: the dag sugar compiles to machine form
-# ---------------------------------------------------------------------------
 
 
 class CompileFactoryDagTest(unittest.TestCase):
@@ -2340,11 +2219,6 @@ class CompileFactoryDagTest(unittest.TestCase):
     self.assertEqual(validate_factory_machine(machine), [])
 
   def test_diamond_compiles_the_fan_in_to_one_join_transition(self) -> None:
-    # Review finding: a fan-in node's full effective dependency set
-    # compiles to ONE join transition that waits for every predecessor.
-    # Per-edge transitions would let d start after only b (or c) settled
-    # and then block the other transition at max_entries, so d could run
-    # with a missing input.
     dag = {
       "run": {"failure_policy": "continue", "max_parallel": 3, "budget_ms": 5000},
       "nodes": [
@@ -2412,8 +2286,6 @@ class CompileFactoryDagTest(unittest.TestCase):
     self.assertEqual(validate_factory_machine(machine), [])
 
   def test_wide_fan_in_stays_one_join_per_target(self) -> None:
-    # 300 predecessors, data edges plus depends_on: the target's compiled
-    # machine carries exactly ONE join transition listing them all.
     sources = [
       node(f"s{i}", outputs=[{"name": "o", "type": "text"}]) for i in range(300)
     ]
@@ -2433,8 +2305,6 @@ class CompileFactoryDagTest(unittest.TestCase):
     self.assertEqual(validate_factory_machine(machine), [])
 
   def test_control_only_dependency_waits_too(self) -> None:
-    # The join carries depends_on-only edges as well: a node with a
-    # control-only parent must still wait for that parent's settle.
     dag = {
       "nodes": [
         node("b", outputs=[{"name": "o", "type": "text"}]),
@@ -2448,8 +2318,6 @@ class CompileFactoryDagTest(unittest.TestCase):
     }
     machine, errors = compile_factory_dag(dag)
     self.assertEqual(errors, [])
-    # c contributes no data (d reads nothing from it), so the join waits
-    # for it as a pure control-only parent.
     self.assertEqual(machine["transitions"], [{"from": ["b", "c"], "to": "d"}])
 
   def test_data_edge_alone_creates_a_transition(self) -> None:
@@ -2525,7 +2393,6 @@ class CompileFactoryDagTest(unittest.TestCase):
     }
     self.assertEqual(canonicalize_factory_spec(dag), canonicalize_factory_spec(machine))
 
-    # The join form compiles identically too.
     diamond_dag = {
       "nodes": [
         node("a", outputs=[{"name": "o", "type": "text"}]),
@@ -2583,10 +2450,6 @@ class ValidateFactorySpecFormTest(unittest.TestCase):
     )
 
   def test_validation_reports_errors_and_never_raises(self) -> None:
-    # The write-time dry run touches arbitrary caller JSON: malformed
-    # shapes (unhashable entries, wrong types everywhere) must surface
-    # as error lists, never as raw exceptions (regression: the join
-    # set() dedupe used to raise TypeError on unhashable from entries).
     hostile = [
       "str",
       12,
@@ -2717,7 +2580,7 @@ class NonQuadraticValidationTest(unittest.TestCase):
 
   def test_many_outputs_validate_in_linear_time(self) -> None:
     outputs = [{"name": f"o{i}", "type": "text"} for i in range(8000)]
-    outputs.append({"name": "o1", "type": "json"})  # a duplicate at the end
+    outputs.append({"name": "o1", "type": "json"})
     dag = {"nodes": [node("a", outputs=outputs)]}
     started = time.monotonic()
     errors = validate_factory_spec(dag)
@@ -2732,9 +2595,7 @@ class NonQuadraticValidationTest(unittest.TestCase):
     inputs = [
       {"name": f"i{i}", "type": "text", "from": f"src.o{i}"} for i in range(3000)
     ]
-    inputs.append(
-      {"name": "i1", "type": "text", "from": "src.o1"}
-    )  # duplicate input name
+    inputs.append({"name": "i1", "type": "text", "from": "src.o1"})
     dag = {"nodes": [source, node("dst", inputs=inputs)]}
     started = time.monotonic()
     errors = validate_factory_spec(dag)
@@ -2743,8 +2604,6 @@ class NonQuadraticValidationTest(unittest.TestCase):
     self.assertLess(elapsed, 2.0)
 
   def test_many_duplicate_outputs_report_once(self) -> None:
-    # The duplicate report is deduplicated too: every repeat of one
-    # name produces exactly one error sentence.
     outputs = [{"name": "dup", "type": "text"} for _ in range(500)]
     dag = {"nodes": [node("a", outputs=outputs)]}
     self.assertEqual(
@@ -2759,16 +2618,11 @@ class ChildNameTest(unittest.TestCase):
     self.assertLessEqual(len(name), 64)
 
   def test_long_state_ids_disambiguate_with_a_digest(self) -> None:
-    # Review finding: truncating the state id to 20 characters made two
-    # states sharing a prefix collide on the supervisor's unique
-    # sibling-name requirement; the token now carries a digest of the
-    # full id.
     one = _child_name("0123456789abcdef", "collect-findings-pass-one", 0, 1)
     two = _child_name("0123456789abcdef", "collect-findings-pass-two", 0, 1)
     self.assertNotEqual(one, two)
     self.assertLessEqual(len(one), 64)
     self.assertLessEqual(len(two), 64)
-    # The instance index and the attempt disambiguate re-spawns.
     self.assertNotEqual(
       _child_name("r", "collect", 0, 1), _child_name("r", "collect", 1, 1)
     )
@@ -2809,24 +2663,16 @@ class SpawnLabelTest(unittest.TestCase):
     )
 
   def test_suffixed_labels_stay_within_the_host_cap(self) -> None:
-    # A configured name at the 64-character cap still fits its first
-    # instance; a suffixed admission that would pass the cap shrinks
-    # its base with a digest of the full name, like the generated
-    # labels do (Macroscope and Cursor review findings: the overflow
-    # would fail every later spawn admission).
     long_name = "x" * SUBAGENT_NAME_MAX_LENGTH
     self.assertEqual(_spawn_label(long_name, "r", "a", 0, 1), long_name)
     second = _spawn_label(long_name, "r", "a", 1, 1)
     self.assertLessEqual(len(second), SUBAGENT_NAME_MAX_LENGTH)
     self.assertTrue(second.endswith("-i1"))
     self.assertIn(hashlib.sha256(long_name.encode("utf-8")).hexdigest()[:16], second)
-    # Truncation alone could collide (two long names sharing the
-    # prefix): the digest keeps them distinct.
     sharing_prefix = "x" * (SUBAGENT_NAME_MAX_LENGTH - 1) + "y"
     other = _spawn_label(sharing_prefix, "r", "a", 1, 1)
     self.assertNotEqual(second, other)
     self.assertLessEqual(len(other), SUBAGENT_NAME_MAX_LENGTH)
-    # Retry suffixes and both suffixes together fit as well.
     for instance_index, attempt in ((0, 2), (9, 12), (1000000, 99)):
       self.assertLessEqual(
         len(_spawn_label(long_name, "r", "a", instance_index, attempt)),
@@ -2848,10 +2694,8 @@ class FactoryHelpTest(unittest.TestCase):
   def test_factory_help_returns_the_full_reference(self) -> None:
     doc = rlm_module.rlm.factory.help()
     self.assertIsInstance(doc, str)
-    # help() returns the embedded constant, never a filesystem read.
     self.assertEqual(doc, factory_module.FACTORY_HELP)
 
-    # The shipped section structure: store, author, dag sugar, run, safety.
     for heading in (
       "# Factory",
       "## Store the spec",
@@ -2862,11 +2706,7 @@ class FactoryHelpTest(unittest.TestCase):
     ):
       self.assertIn(heading, doc)
 
-    # Prose sections wrap at ~76 columns; flatten before matching phrases.
     flat = " ".join(doc.split())
-    # The opt-in contract in the opening: disabled by default, the
-    # /factory on|off|status pointer, the exact refusal, and help()
-    # readable while disabled.
     self.assertIn("The factory is opt-in: it ships disabled", flat)
     self.assertIn(
       "`/factory on` (`/factory off` disables it again, `/factory status` reports it;",
@@ -2883,25 +2723,20 @@ class FactoryHelpTest(unittest.TestCase):
     )
     self.assertIn(factory_module.FACTORY_DISABLED_MESSAGE, flat)
     self.assertIn("`help()` answers while disabled", flat)
-    # Guards: the op set evaluated over the from-state's latest settle.
     self.assertIn("`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains`", flat)
     self.assertIn("over the from-state's latest settle", flat)
-    # foreach: one child per item of the named json input, clamped at max.
     self.assertIn('**foreach**: `{"over": "<input>", "max": <positive integer>}`', flat)
     self.assertIn(
       "expands one entry into one child per item of the named `json` input", flat
     )
-    # max_parallel is the run's global budget, not a per-node limit.
     self.assertIn(
       "`run.max_parallel` (positive integer, default 8) is the run's global "
       "budget of simultaneously running instances",
       flat,
     )
     self.assertIn("not a per-node limit", flat)
-    # Stall detectors: dead configurations fail loudly, never wedge.
     self.assertIn("Dead configurations fail loudly, never wedge", flat)
     self.assertIn("nothing in flight and nothing pending", flat)
-    # The stop/resume contract.
     self.assertIn(
       "`stop(run_id)` cancels every running child of the run (idempotent)", flat
     )
@@ -2909,19 +2744,12 @@ class FactoryHelpTest(unittest.TestCase):
       "`resume(run_id)` continues a paused run or retries failed cleanup", flat
     )
 
-    # The run/status snippet, as the agent types it.
     self.assertIn('result = await rlm.factory.run("pr-manager")', doc)
     self.assertIn('status = await rlm.factory.status(result["run_id"])', doc)
 
-    # The worked examples retain their explicit user-authored output bounds.
     self.assertIn('findings": ["at most three one-line findings"]', doc)
     self.assertIn("capped at the eight most relevant", doc)
 
-    # The Discovery section ships the machine library as present (this
-    # branch merges it): the bundled location, the seed names, the CLI
-    # surface, and the run-from-library fallback — every phrase
-    # fact-checked against the machine-library code (parse/import
-    # gate/run fallback).
     self.assertIn(
       "The machine library: machines are `MACHINE.md` files (frontmatter plus "
       "one fenced `machine-spec` block), one directory per machine, resolved "
@@ -2950,7 +2778,6 @@ class FactoryHelpTest(unittest.TestCase):
       "The bundled seeds are `builder`, `pr-manager`, and `review-sweep`", flat
     )
 
-    # The configured inline subagent name contract.
     self.assertIn("The optional `name` labels the spawned children", flat)
     self.assertIn("the first instance is named exactly `name`", flat)
     self.assertIn("unique across the machine's states", flat)
@@ -2960,33 +2787,16 @@ class FactoryHelpTest(unittest.TestCase):
     )
 
   def test_help_advertises_only_calls_the_namespace_has(self) -> None:
-    # The guide and the namespace MUST agree exactly: every dotted
-    # `rlm.factory.<call>(...)` example the guide teaches must exist as
-    # an attribute on the namespace, or an agent following the returned
-    # reference hits an AttributeError (Macroscope review finding: the
-    # guide advertised watch()/graph() that the namespace did not carry;
-    # they arrive with the stacked live-view PR).
     doc = rlm_module.rlm.factory.help()
     _ = " ".join(doc.split())
     advertised = sorted(set(re.findall(r"rlm\.factory\.(\w+)\(", doc)))
     namespace = rlm_module.rlm.factory
     missing = [name for name in advertised if not hasattr(namespace, name)]
     self.assertEqual(missing, [])
-    # The core calls stay advertised (dotted examples) and the whole
-    # namespace surface stays implemented. This branch IS the stacked
-    # live-view PR: it ships the graph()/watch() implementations, so
-    # the guide teaches them as call examples and the namespace
-    # carries them (the same invariant the core pins on its own tree,
-    # which trims them because its namespace stops at resume()).
     for name in ("run", "status", "stop", "graph", "watch"):
       self.assertIn(name, advertised)
     for name in ("run", "status", "stop", "resume", "help", "graph", "watch"):
       self.assertTrue(hasattr(namespace, name), name)
-
-
-# ---------------------------------------------------------------------------
-# The opt-in settings seam: `factory.enabled` in the agent-dir settings file
-# ---------------------------------------------------------------------------
 
 
 class FactorySettingReadTest(unittest.TestCase):
@@ -3018,10 +2828,6 @@ class FactorySettingReadTest(unittest.TestCase):
     self.settings_path.write_text(json.dumps(document), encoding="utf-8")
 
   def test_round_trips_the_real_settings_document_shape(self) -> None:
-    # A settings file as the daemon writes it: flat camelCase keys and
-    # nested feature objects (terminal); the
-    # factory key is shaped exactly like the other feature toggles.
-    # /factory on writes enabled true over the same document...
     document = {
       "defaultProvider": "local-inference",
       "defaultModel": "internal/glm-5.3-fast",
@@ -3032,18 +2838,14 @@ class FactorySettingReadTest(unittest.TestCase):
     }
     self.write_settings(document)
     self.assertTrue(factory_module.factory_enabled())
-    # ...and /factory off writes enabled false, leaving the rest intact.
     document["factory"] = {"enabled": False}
     self.write_settings(document)
     self.assertFalse(factory_module.factory_enabled())
 
   def test_missing_or_wrong_typed_settings_read_as_disabled(self) -> None:
-    # No settings file at all: the shipped default is off.
     self.assertFalse(factory_module.factory_enabled())
-    # A settings document without the factory key is the same default.
     self.write_settings({})
     self.assertFalse(factory_module.factory_enabled())
-    # Wrong-typed values read as unset, like the lenient Rust loader.
     for document in (
       {"factory": None},
       {"factory": "enabled"},
@@ -3053,17 +2855,10 @@ class FactorySettingReadTest(unittest.TestCase):
     ):
       self.write_settings(document)
       self.assertFalse(factory_module.factory_enabled(), str(document))
-    # An enabled object with unknown sibling keys still reads enabled.
     self.write_settings({"factory": {"enabled": True, "extra": "ignored"}})
     self.assertTrue(factory_module.factory_enabled())
-    # A corrupt document fails closed: a clean refusal, never a crash.
     self.settings_path.write_text("{ not json", encoding="utf-8")
     self.assertFalse(factory_module.factory_enabled())
-
-
-# ---------------------------------------------------------------------------
-# Executor test infrastructure
-# ---------------------------------------------------------------------------
 
 
 def async_test(coroutine):
@@ -3178,9 +2973,6 @@ class FakeHost:
     self.gates: dict[tuple[str, int], asyncio.Event] = {}
     self.gate_entries: dict[tuple[str, int], asyncio.Event] = {}
     self._call_indices: dict[str, int] = {}
-    # The agent tree: the session's facts, the paths each node's
-    # children write outside their files, the collect polls a queued
-    # user message ends, and the ended ordinals per writing batch.
     self.tree_facts: dict[str, Any] = {
       "writeScope": [""],
       "path": "",
@@ -3266,8 +3058,6 @@ class FakeHost:
     if gate is not None:
       await gate.wait()
     if request_type == "rlm.run":
-      # Count this node's prior admission calls before recording the
-      # current one, so rate_limit_first<n> fails exactly the first n.
       name = payload["kwargs"]["name"]
       node_id = _node_of_name(name)
       attempted = len(
@@ -3307,7 +3097,7 @@ class FakeHost:
       for target in payload["targets"]:
         child = self.children.get(target)
         if child is None:
-          continue  # deleted children vanish from collect results
+          continue
         outcome = (
           self.child_outcomes.get(target)
           or self.outcomes.get(child["node"])
@@ -3409,11 +3199,6 @@ class DeadNoticeHost(FakeHost):
     return await super().__call__(request_type, payload)
 
 
-# ---------------------------------------------------------------------------
-# Executor tests
-# ---------------------------------------------------------------------------
-
-
 class _ExecutorTestCase(unittest.TestCase):
   """The scripted in-memory kernel every executor test runs against.
 
@@ -3443,8 +3228,6 @@ class _ExecutorTestCase(unittest.TestCase):
     self.addCleanup(
       lambda: setattr(factory_module, "_DEFAULT_EXECUTOR", previous_executor)
     )
-    # The fake is an async callable: patch it in directly (AsyncMock does
-    # not await async side effects), which preserves the patch seam.
     patcher = patch.object(rlm_module, "host_request", self.host)
     patcher.start()
     self.addCleanup(patcher.stop)
@@ -3474,8 +3257,6 @@ class _ExecutorTestCase(unittest.TestCase):
     """Flip the settings file to the disabled default."""
     self.write_settings({"factory": {"enabled": False}})
 
-  # -- helpers shared with the opt-in gate tests ----------------------------
-
   def store_factory(self, dag: dict[str, Any], spec_id: str = "sw") -> None:
     self.harness.create_factory("Factory", "Factory content", id=spec_id, dag=dag)
 
@@ -3503,8 +3284,6 @@ class FactoryOptInGateTest(_ExecutorTestCase):
   persists behind the refusal.
   """
 
-  # -- namespace gate --------------------------------------------------------
-
   @async_test
   async def test_run_proceeds_when_the_enabled_setting_is_written(self) -> None:
     self.store_factory({"nodes": [self.node("a")]}, spec_id="sw")
@@ -3516,8 +3295,6 @@ class FactoryOptInGateTest(_ExecutorTestCase):
   @async_test
   async def test_empty_settings_refuse_run_with_the_exact_message(self) -> None:
     self.store_factory({"nodes": [self.node("a")]}, spec_id="sw")
-    # An empty settings document: the factory key absent reads as the
-    # disabled default, and the refusal precedes any spec resolution.
     self.write_settings({})
     with self.assertRaises(ValueError) as raised:
       await self.start()
@@ -3526,7 +3303,6 @@ class FactoryOptInGateTest(_ExecutorTestCase):
     )
     self.assertEqual(str(raised.exception), factory_module.FACTORY_DISABLED_MESSAGE)
     self.assertEqual(self.host.calls, [])
-    # No settings file at all is the same disabled default.
     self.settings_path.unlink()
     with self.assertRaises(ValueError) as raised:
       await self.start()
@@ -3566,11 +3342,6 @@ class FactoryOptInGateTest(_ExecutorTestCase):
 
   @async_test
   async def test_the_activity_lane_refuses_while_disabled(self) -> None:
-    # The daemon stops advertising the lane while the factory is off;
-    # the kernel seam fails closed behind the advertisement: a stale
-    # client that still speaks the lane gets the one refusal on every
-    # action -- run included, which would otherwise bypass the
-    # namespace's gate.
     self.store_factory({"nodes": [self.node("a")]}, spec_id="sw")
     result = await self.start()
     run_id = result["run_id"]
@@ -3591,8 +3362,6 @@ class FactoryOptInGateTest(_ExecutorTestCase):
     self.assertEqual(doc, factory_module.FACTORY_HELP)
     self.assertIn("The factory is opt-in", doc)
 
-  # -- harness write gate ----------------------------------------------------
-
   def test_create_factory_refuses_while_disabled(self) -> None:
     self.disable_factory()
     with self.assertRaises(ValueError) as raised:
@@ -3601,15 +3370,12 @@ class FactoryOptInGateTest(_ExecutorTestCase):
       )
     self.assertEqual(str(raised.exception), factory_module.FACTORY_DISABLED_MESSAGE)
     self.assertEqual(self.harness.list("factory"), [])
-    # The refusal precedes spec validation: an invalid spec never gets
-    # the spec error while the factory is off, only the one message.
     with self.assertRaises(ValueError) as raised:
       self.harness.create_factory(
         "Broken", "Never stores.", id="bad", dag={"nodes": []}
       )
     self.assertEqual(str(raised.exception), factory_module.FACTORY_DISABLED_MESSAGE)
     self.assertEqual(self.harness.list("factory"), [])
-    # The generic create path refuses identically.
     with self.assertRaises(ValueError) as raised:
       self.harness.create(
         "factory",
@@ -3639,14 +3405,10 @@ class FactoryOptInGateTest(_ExecutorTestCase):
         arguments={"dag": {"nodes": [self.node("a")]}},
       )
     self.assertEqual(str(raised.exception), factory_module.FACTORY_DISABLED_MESSAGE)
-    # The stored entry is untouched behind the refusals.
     self.assertEqual(self.harness.get("factory", "sw").content, "Factory content")
     self.assertEqual(self.harness.list("factory"), [self.harness.get("factory", "sw")])
 
   def test_delete_stays_available_while_disabled(self) -> None:
-    # Deleting is cleanup, not authoring or execution: the gate list is
-    # run/status/stop/resume (and the later graph/watch) plus creates and
-    # updates, so an operator can still clear stale entries while off.
     self.store_factory({"nodes": [self.node("a")]}, spec_id="sw")
     self.disable_factory()
     self.assertTrue(self.harness.delete_factory("sw"))
@@ -3654,8 +3416,6 @@ class FactoryOptInGateTest(_ExecutorTestCase):
 
 
 class FactoryExecutorTest(_ExecutorTestCase):
-  # -- helpers -------------------------------------------------------------
-
   def corrupt_stored_spec(self, spec_id: str, spec: Any, *, key: str = "dag") -> None:
     """Bypass write-time validation the way a hand-edited or foreign
     store would: mutate the stored entry's spec in memory."""
@@ -3717,13 +3477,8 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
 
-  # -- dry run ---------------------------------------------------------------
-
   @async_test
   async def test_run_rejects_invalid_dag_and_starts_nothing(self) -> None:
-    # Write-time validation blocks create_factory, so corrupt the stored
-    # spec in memory (a hand-edited or foreign store) to prove run()
-    # re-validates on its own and starts nothing on any failure.
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]}, spec_id="empty")
     self.corrupt_stored_spec("empty", {"nodes": []})
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]}, spec_id="cyclic")
@@ -3792,11 +3547,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_inline_subagent_name_labels_the_spawned_child(self) -> None:
-    # Macroscope review finding: the inline subagent name was dropped by
-    # _resolve_subagents, so the child spawned with the generated label
-    # instead of the configured name agents message the child by. The
-    # name rides through run creation to the spawn call, and the spawned
-    # event's ledger entry carries the same label.
     self.store_factory(
       {
         "run": {"failure_policy": "continue"},
@@ -3822,10 +3572,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_inline_subagent_name_disambiguates_reentry_and_foreach(self) -> None:
-    # One state's settled children stay registered for the run's life,
-    # and the supervisor rejects duplicate sibling names, so re-entry
-    # (max_entries > 1) and foreach fan-out keep the configured prefix
-    # with the same -i<n> suffix the generated labels use.
     self.store_machine(
       {
         "run": {"failure_policy": "continue"},
@@ -3878,8 +3624,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     result = await self.start("fan")
     status = await self.settle(result)
     self.assertEqual(status["state"], "done")
-    # The first foreach instance keeps the configured name; the second
-    # disambiguates with the instance suffix.
     self.assertEqual(
       [
         p["kwargs"]["name"]
@@ -3893,9 +3637,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_a_writing_foreach_state_starts_one_batch_and_returns_conflicts(
     self,
   ) -> None:
-    # Writing scopes are reserved together, but max_parallel=1 launches
-    # the leaves one at a time. Out-of-scope writes remain visible in
-    # the captured answers, and every leaf settles its batch identity.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": 'Here.\n```json\n{"items": ["a", "b"]}\n```',
@@ -4185,8 +3926,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
-    # Seed only the accounting history; execute a small real tail past
-    # the former child default and transition ceiling without a slow run.
     run.spawn_count = 10_000
     run.transitions_fired = 10_000
     final = await self.settle(result)
@@ -4573,9 +4312,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_a_queued_user_message_paces_the_collect_loop(self) -> None:
-    # A queued user message ends every collect at once until the
-    # session's turn reads it: the lane sleeps one poll interval per
-    # such collect instead of spinning.
     self.host.outcomes["a"] = {"status": "running"}
     self.host.message_collects = {1, 2}
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
@@ -4611,8 +4347,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(self.host.notice_kinds(), ["finished"])
     self.assertEqual(status["usage"]["spawns"], 4)
     self.assertEqual(status["usage"]["settled"], 4)
-
-  # -- propagation and binding ------------------------------------------------
 
   @async_test
   async def test_propagation_binds_answer_into_prompt(self) -> None:
@@ -4725,8 +4459,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     status = await self.settle(result)
-    # b failed at binding (continue policy): never spawned, marked error;
-    # c still ran and finished, so the run completes but reports failed.
     self.assertEqual(self.host.spawn_calls("b"), [])
     b = self.node_status(status, "b")
     self.assertEqual(b["status"], "error")
@@ -4765,9 +4497,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_two_parent_fan_in_binds_both_answers(self) -> None:
-    # Both parents settle in one collect batch; the join must fire ONCE
-    # (not once per source settle) and bind both captured answers into a
-    # single prompt.
     self.host.outcomes["a"] = {"status": "done", "answer": "ANSWER-A"}
     self.host.outcomes["b"] = {"status": "done", "answer": "ANSWER-B"}
     self.store_factory(
@@ -4804,17 +4533,12 @@ class FactoryExecutorTest(_ExecutorTestCase):
       [call["prompt"] for call in self.host.spawn_calls("c")],
       ["Combine ANSWER-A and ANSWER-B."],
     )
-    # the join fired exactly once: one entry, one spawn, nothing blocked
     self.assertEqual(self.state_report(status, "c")["entries_used"], 1)
     self.assertEqual(len(self.host.spawn_calls("c")), 1)
     self.assertEqual(self.all_events_of(result, "transition_blocked"), [])
 
   @async_test
   async def test_fan_in_waits_for_every_parent_across_batches(self) -> None:
-    # Review finding (fan-in compiled as independent transitions): a
-    # control-only parent must hold the fan-in node back too. b settles
-    # first; d must not enter (nor spawn) until c settles, and it must
-    # never run with a missing input.
     self.host.child_outcomes["child-1"] = {"status": "done", "answer": "go"}
     self.host.child_outcomes["child-2"] = {"status": "done", "answer": "ANSWER-B"}
     self.host.child_outcomes["child-3"] = {"status": "running"}
@@ -4841,7 +4565,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
-    # b settled, c still running: d must never be entered or spawned.
     await self.wait_until(
       lambda: (
         any(entry.is_settle for entry in run.states["b"].entries)
@@ -4852,7 +4575,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(
       [e for e in self.all_events_of(result, "state_entry") if e.get("node") == "d"], []
     )
-    # c settles now; only then may d run.
     self.host.child_outcomes["child-3"] = {"status": "done", "answer": "ANSWER-C"}
     status = await self.settle(result)
     self.assertEqual(status["state"], "done")
@@ -5054,8 +4776,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(final["state"], "done")
     self.assertEqual(self.node_status(final, "plain")["answer_preview"], "answer-plain")
 
-  # -- foreach ----------------------------------------------------------------
-
   def store_fan_factory(self, *, policy: str) -> None:
     self.host.outcomes["src"] = {
       "status": "done",
@@ -5111,7 +4831,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(status["state"], "done")
     fan = self.node_status(status, "fan")
     self.assertEqual(fan["status"], "done")
-    # 5 items clamped to foreach.max 3; all instances settle -> node done.
     self.assertEqual(len(fan["instances"]), 3)
     self.assertEqual(
       sorted(call["prompt"] for call in self.host.spawn_calls("fan")),
@@ -5150,10 +4869,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_foreach_mixed_instances_escalate_pauses(self) -> None:
     self.store_fan_factory(policy="escalate")
     result = await self.start()
-    # src is child-1; the five fan instances are child-2..child-6.
-    # Instances 0-1 fail permanently; 2-4 succeed in the same collect
-    # batch. The node must reach error and the policy must apply even
-    # though the failures did not settle last.
     self.host.child_outcomes["child-2"] = {"status": "error", "error": "boom-1"}
     self.host.child_outcomes["child-3"] = {"status": "error", "error": "boom-2"}
     status = await self.settle(result)
@@ -5170,9 +4885,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_foreach_mixed_instances_fail_fast_cancels_siblings(self) -> None:
     self.store_fan_factory(policy="fail_fast")
     result = await self.start()
-    # instance 0 (child-2) fails first while its siblings are still in
-    # flight: fail_fast must cancel those siblings now, not after they
-    # settle.
     self.host.child_outcomes["child-2"] = {"status": "error", "error": "boom"}
     for child_id in ("child-3", "child-4", "child-5", "child-6"):
       self.host.child_outcomes[child_id] = {"status": "running"}
@@ -5196,8 +4908,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.host.child_outcomes["child-2"] = {"status": "error", "error": "boom-1"}
     self.host.child_outcomes["child-3"] = {"status": "error", "error": "boom-2"}
     status = await self.settle(result)
-    # the node fails on the first permanent instance failure, the rest
-    # still settle, and the run finishes with the node error recorded
     self.assertEqual(status["state"], "failed")
     self.assertEqual(self.host.notice_kinds(), ["failed"])
     fan = self.node_status(status, "fan")
@@ -5212,12 +4922,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_foreach_failure_never_admits_queued_siblings_and_waits_for_running_ones(
     self,
   ) -> None:
-    # Review findings (two): (1) a terminal entry's queued instances are
-    # never admitted (_next_pending_instance serves running entries
-    # only), and (2) quiescence counts the INSTANCE layer, so a failed
-    # foreach entry's still-running siblings are collected before the
-    # run ends -- finalizing earlier would orphan them under the
-    # supervisor with no collector.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": '{"items": ["a", "b", "c", "d", "e"]}',
@@ -5243,20 +4947,13 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
-    # src is child-1; max_parallel 2 admits fan instances child-2 and
-    # child-3 first (child-2 fails permanently, child-3 stays running),
-    # leaving three instances queued behind the cap.
     self.host.child_outcomes["child-2"] = {"status": "error", "error": "boom"}
     self.host.child_outcomes["child-3"] = {"status": "running"}
     await self.wait_until(
       lambda: any(entry.status == "error" for entry in run.states["fan"].entries)
     )
-    # The entry is terminal error with a running sibling: the run is NOT
-    # complete yet, and nothing new may be admitted.
     self.assertEqual(run.state, "running")
     self.assertEqual(len(self.host.spawn_calls("fan")), 2)
-    # The running sibling settles now; the run ends only after applying
-    # its result, and the queued instances were cancelled, never run.
     self.host.child_outcomes["child-3"] = {"status": "done", "answer": "ok"}
     status = await self.settle(result)
     self.assertEqual(status["state"], "failed")
@@ -5268,7 +4965,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     self.assertEqual(len(self.host.spawn_calls("fan")), 2)
     self.assertEqual(self.host.deleted_targets(), [])
-    # the never-admitted siblings carry their own cancelled ledger events
     cancelled = [
       e for e in self.all_events_of(result, "cancelled") if e.get("node") == "fan"
     ]
@@ -5281,13 +4977,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_foreach_sibling_failure_after_terminal_entry_settles_without_retry(
     self,
   ) -> None:
-    # Review finding (Cursor Bugbot): a foreach sibling failing with
-    # retries left AFTER its entry is already terminal was reset to
-    # pending -- _next_pending_instance serves running entries only, so
-    # the instance was never re-admitted, while _run_complete and the
-    # stall detector both counted it as in-flight: the control loop
-    # never finished the run. A terminal entry cannot re-admit a
-    # retry, so the sibling settles error instead.
     self.host.outcomes["src"] = {"status": "done", "answer": '{"items": ["a", "b"]}'}
     self.store_factory(
       {
@@ -5311,10 +5000,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
-    # src is child-1; fan instances are child-2 (i0) and child-3 (i1).
-    # i0 fails (attempt 1 <= retries 1 -> retry), is re-admitted as
-    # child-4, and fails again (attempt 2 > retries 1 -> the entry is
-    # terminal error while i1 is still running).
     self.host.child_outcomes["child-2"] = {"status": "error", "error": "boom-1"}
     self.host.child_outcomes["child-4"] = {"status": "error", "error": "boom-2"}
     self.host.child_outcomes["child-3"] = {"status": "running"}
@@ -5322,8 +5007,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       lambda: any(entry.status == "error" for entry in run.states["fan"].entries)
     )
     self.assertEqual(len(self.host.spawn_calls("fan")), 3)
-    # i1 fails now with retries remaining, but the entry is terminal:
-    # no retry is queued, the run finishes instead of hanging.
     self.host.child_outcomes["child-3"] = {"status": "error", "error": "boom-3"}
     status = await self.settle(result)
     self.assertEqual(status["state"], "failed")
@@ -5331,12 +5014,9 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(fan["status"], "error")
     self.assertEqual([i["status"] for i in fan["instances"]], ["error", "error"])
     self.assertEqual([i["attempt"] for i in fan["instances"]], [2, 1])
-    # only i0's failure was ever retried; i1 settled without a re-spawn
     self.assertEqual(len(self.host.spawn_calls("fan")), 3)
     retries = [e for e in self.all_events_of(result, "retry") if e.get("node") == "fan"]
     self.assertEqual([e["instance"] for e in retries], [0])
-
-  # -- failure policies ---------------------------------------------------------
 
   @async_test
   async def test_fail_fast_cancels_running_children(self) -> None:
@@ -5359,7 +5039,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(self.node_status(status, "a")["status"], "error")
     self.assertEqual(self.node_status(status, "b")["status"], "cancelled")
     self.assertEqual(self.node_status(status, "c")["status"], "cancelled")
-    # delete_subagent cascaded to both running children
     self.assertEqual(len(self.host.deleted_targets()), 2)
     self.assertEqual(self.host.notice_kinds(), ["failed"])
 
@@ -5378,7 +5057,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     status = await self.settle(result)
-    # a failed; b (depends_on a, no data edge) still ran and finished; c ran.
     self.assertEqual(self.node_status(status, "a")["status"], "error")
     self.assertEqual(self.node_status(status, "b")["status"], "done")
     self.assertEqual(self.node_status(status, "c")["status"], "done")
@@ -5388,9 +5066,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_default_policy_continues_and_never_pauses(self) -> None:
-    # The default failure policy hands nothing back to a person: a's
-    # failure leaves its entry errored, b still runs, and the run ends
-    # failed with one report to the caller.
     self.host.outcomes["a"] = {"status": "error", "error": "boom"}
     self.store_factory(
       {
@@ -5429,7 +5104,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(self.node_status(paused, "a")["status"], "error")
     self.assertEqual(self.node_status(paused, "b")["status"], "pending")
     self.assertEqual(self.host.spawn_calls("b"), [])
-    # the pause wakes the calling agent, which decides
     run_id = result["run_id"]
     self.assertEqual(
       [(notice["state"], notice["report"]) for notice in self.host.notices],
@@ -5445,14 +5119,12 @@ class FactoryExecutorTest(_ExecutorTestCase):
         )
       ],
     )
-    # resume() restarts the run: b is ready (a is terminal) and finishes.
     resumed = await rlm_module.rlm.factory.resume(result["run_id"])
     self.assertEqual(resumed["state"], "running")
     final = await self.settle(result)
-    self.assertEqual(final["state"], "failed")  # a errored, b done
+    self.assertEqual(final["state"], "failed")
     self.assertEqual(self.node_status(final, "b")["status"], "done")
     self.assertEqual(self.host.notice_kinds(), ["paused", "failed"])
-    # a second resume on the finished run must refuse
     with self.assertRaisesRegex(ValueError, "not paused"):
       await rlm_module.rlm.factory.resume(result["run_id"])
 
@@ -5474,22 +5146,16 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(paused["state"], "paused")
     sleep_mark = len(self.sleeps.sleeps)
     resumed = await rlm_module.rlm.factory.resume(result["run_id"])
-    # resume() must not sleep in the calling turn: the rate-limited
-    # admission defers to the control loop's backoff, exactly like run()
     self.assertEqual(resumed["started"], [])
     self.assertEqual(self.sleeps.sleeps[sleep_mark:], [])
     final = await self.settle(result)
-    self.assertEqual(final["state"], "failed")  # a errored, b done
+    self.assertEqual(final["state"], "failed")
     self.assertEqual(self.node_status(final, "b")["status"], "done")
-    # b needed 3 admissions total: one deferred at resume, then one
-    # rate-limited retry inside the loop's backoff, then the success.
     self.assertEqual(len(self.host.spawn_calls("b")), 3)
     self.assertEqual(self.sleeps.sleeps[sleep_mark:], [1.0])
 
   @async_test
   async def test_every_pause_reports_to_the_caller(self) -> None:
-    # A run that pauses, resumes, and pauses again needs the caller's
-    # decision each time: each pause is its own report.
     self.host.outcomes["a"] = {"status": "error", "error": "a boom"}
     self.host.outcomes["b"] = {"status": "error", "error": "b boom"}
     self.store_machine(
@@ -5522,8 +5188,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       [("paused", event["seq"]) for event in milestones],
     )
 
-  # -- retries --------------------------------------------------------------------
-
   @async_test
   async def test_retries_respawn_until_attempts_exhausted(self) -> None:
     self.host.outcomes["a"] = {"status": "error", "error": "boom"}
@@ -5535,18 +5199,13 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     status = await self.settle(result)
-    # retries=2 -> 3 admissions total, then the policy applies
     self.assertEqual(len(self.host.spawn_calls("a")), 3)
     self.assertEqual(self.node_status(status, "a")["attempts"], 3)
     self.assertEqual(self.node_status(status, "a")["status"], "error")
     self.assertEqual(status["state"], "failed")
 
-  # -- budgets ----------------------------------------------------------------------
-
   @async_test
   async def test_node_budget_marks_attempt_failed(self) -> None:
-    # The fake clock advances 2s per collect, so the node's 1000ms budget
-    # (admission to settlement) is exceeded when the child settles.
     self.clock.advance_per_collect = 2.0
     self.store_factory(
       {
@@ -5562,16 +5221,12 @@ class FactoryExecutorTest(_ExecutorTestCase):
     a = self.node_status(status, "a")
     self.assertEqual(a["status"], "error")
     self.assertIn("budget", a["error"])
-    # budget failures do not retry: exactly one admission for a
     self.assertEqual(len(self.host.spawn_calls("a")), 1)
-    # b (depends_on a, no data edge) still ran and finished
     self.assertEqual(self.node_status(status, "b")["status"], "done")
     self.assertEqual(status["state"], "failed")
 
   @async_test
   async def test_run_budget_stops_the_run_and_reports_done_and_left(self) -> None:
-    # Limits bound cost: reaching the run budget ends the run, it never
-    # waits paused for someone to resume it.
     self.clock.advance_per_collect = 2.0
     self.store_factory(
       {
@@ -5611,11 +5266,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_admission_phase_stops_at_the_run_budget_boundary(self) -> None:
-    # Review finding: the run budget must be enforced before EACH
-    # admission, including run()'s own admission phase -- a slow spawn
-    # must not fill max_parallel with instances launched after the
-    # budget expired.
-    self.host.advance_per_run = 2.0  # every admission costs two seconds
+    self.host.advance_per_run = 2.0
     self.store_factory(
       {
         "run": {"failure_policy": "continue", "budget_ms": 3000, "max_parallel": 8},
@@ -5627,9 +5278,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
     result = await self.start()
-    # Admissions at t=1000 and t=1002 pass the budget check; the third
-    # would launch at t=1004 (4000ms elapsed > 3000ms budget), so the
-    # run stops BEFORE admitting it and cancels the two in flight.
     self.assertEqual(result["started"], ["a", "b"])
     self.assertEqual(len(self.host.calls_of("rlm.run")), 2)
     status = await rlm_module.rlm.factory.status(result["run_id"])
@@ -5652,11 +5300,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_run_max_children_stops_at_admission(self) -> None:
-    # Macroscope finding: foreach.max bounds per-entry expansion,
-    # max_transitions bounds transitions, and max_parallel bounds
-    # concurrency — nothing bounded TOTAL admissions over the run's
-    # life. run.max_children is that budget: enforced before each
-    # admission (run()'s own phase included); reaching it ends the run.
     self.store_factory(
       {
         "run": {"failure_policy": "continue", "max_children": 2},
@@ -5668,7 +5311,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
     result = await self.start()
-    # run()'s admission phase admits a and b; c's spawn is refused.
     self.assertEqual(result["started"], ["a", "b"])
     self.assertEqual(len(self.host.calls_of("rlm.run")), 2)
     status = await rlm_module.rlm.factory.status(result["run_id"])
@@ -5698,11 +5340,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_foreach_children_count_against_the_run_max_children_budget(
     self,
   ) -> None:
-    # The finding's scenario, pinned: nothing bounded the total
-    # children of repeated foreach expansion (10,000 transitions x
-    # foreach.max 256 = 2.56M admissions with no run budget). foreach
-    # expansions count against run.max_children: the run stops
-    # mid-expansion and never spends the rest.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": '```json\n{"items": ["w", "x", "y", "z"]}\n```',
@@ -5728,8 +5365,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     final = await self.settle(result)
-    # src plus fan instance 0 hit the budget; the remaining fan
-    # instances are cancelled unspent, and the one in flight with them.
     fan = self.node_status(final, "fan")
     self.assertEqual(
       (
@@ -5747,8 +5382,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
         ["max_children_exceeded"],
       ),
     )
-
-  # -- stop and rate limits -------------------------------------------------------------
 
   @async_test
   async def test_stop_cancels_children_and_pending_nodes(self) -> None:
@@ -5773,7 +5406,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(status["state"], "stopped")
     self.assertEqual(self.node_status(status, "a")["status"], "cancelled")
     self.assertEqual(self.node_status(status, "b")["status"], "cancelled")
-    # repeated stop is idempotent: same result, no duplicate ledger event
     again = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(
       again, {"run_id": result["run_id"], "state": "stopped", "cancelled": []}
@@ -5784,13 +5416,10 @@ class FactoryExecutorTest(_ExecutorTestCase):
       if e["kind"] == "run_stopped"
     ]
     self.assertEqual(len(run_stopped_events), 1)
-    # the agent's own stop is no news to it: no report
     self.assertEqual(self.host.notice_kinds(), [])
 
   @async_test
   async def test_a_stop_from_the_view_reports_to_the_agent_once(self) -> None:
-    # The user stopping a run from the factory view ends work the agent
-    # started: the agent learns of it through the run's report.
     self.host.outcomes["a"] = {"status": "running"}
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
     result = await self.start()
@@ -5809,10 +5438,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_concurrent_stop_runs_one_cancellation_pass(self) -> None:
-    # Review finding: two concurrent stop() calls would both pass a bare
-    # "stopped" check, issue duplicate delete_subagent requests, and
-    # record a second run_stopped event. The transitional "stopping"
-    # state is guarded too.
     self.host.outcomes["a"] = {"status": "running"}
     self.host.outcomes["b"] = {"status": "running"}
     self.store_factory(
@@ -5830,8 +5455,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     await self.wait_until(
       lambda: self.executor._runs[result["run_id"]].state == "stopping"
     )
-    # stop #2 lands while stop #1 is suspended mid-cancellation: it must
-    # early-return without starting a second pass.
     stop_two = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(
       stop_two, {"run_id": result["run_id"], "state": "stopping", "cancelled": []}
@@ -5842,7 +5465,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(sorted(stopped["cancelled"]), ["a", "b"])
     status = await rlm_module.rlm.factory.status(result["run_id"])
     self.assertEqual(status["state"], "stopped")
-    # one cancellation pass: each child deleted exactly once, one event
     self.assertEqual(sorted(self.host.deleted_targets()), ["child-1", "child-2"])
     self.assertEqual(len(self.host.deleted_targets()), 2)
     run_stopped_events = [
@@ -5854,10 +5476,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_stop_window_admits_no_new_spawns_and_never_finalizes(self) -> None:
-    # max_parallel 2 with three ready nodes: c waits for a slot. The
-    # loop's first collect and stop()'s first delete are gated so the
-    # stop window opens mid-collect with free-able slots and a ready
-    # pending node: the loop must neither admit c nor finalize the run.
     self.store_factory(
       {
         "run": {"max_parallel": 2},
@@ -5871,42 +5489,37 @@ class FactoryExecutorTest(_ExecutorTestCase):
     collect_gate = self.host.gate("rlm.collect", 1)
     delete_gate = self.host.gate("rlm.delete_subagent", 1)
     result = await self.start()
-    self.assertEqual(result["started"], ["a", "b"])  # c waits for a slot
+    self.assertEqual(result["started"], ["a", "b"])
     run = self.executor._runs[result["run_id"]]
-    await yield_loop_turn()  # the loop reaches collect#1 and suspends
+    await yield_loop_turn()
     stop_task = asyncio.ensure_future(rlm_module.rlm.factory.stop(result["run_id"]))
     for _ in range(1000):
       if run.state == "stopping":
         break
       await yield_loop_turn()
     self.assertEqual(run.state, "stopping")
-    # release the collect: the loop settles a and b inside the stop window
     collect_gate.set()
-    await run.task  # the loop must exit on "stopping" without admitting c
+    await run.task
     delete_gate.set()
     stopped = await stop_task
     self.assertEqual(stopped["state"], "stopped")
     status = await rlm_module.rlm.factory.status(result["run_id"])
     self.assertEqual(status["state"], "stopped")
-    # never finalized: no finished notice, and c was never admitted
     self.assertEqual(self.host.notice_kinds(), [])
     self.assertEqual(len(self.host.calls_of("rlm.run")), 2)
 
   @async_test
   async def test_stop_during_in_flight_admission_deletes_the_child(self) -> None:
-    # run() admission is deferred by a 429, the control loop retries, and
-    # stop() lands while that retry is still in flight: the child the
-    # suspended spawn returns must be deleted and never registered running.
     self.host.rate_limit_first["a"] = 1
     spawn_gate = self.host.gate("rlm.run", 2)
     gate_entered = self.host.gate_entered("rlm.run", 2)
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
     result = await self.start()
     self.assertEqual(result["started"], [])
-    await gate_entered.wait()  # the loop is suspended mid-spawn
+    await gate_entered.wait()
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["cancelled"], ["a"])
-    spawn_gate.set()  # the admission returns a child into a stopped run
+    spawn_gate.set()
     run = self.executor._runs[result["run_id"]]
     await run.task
     status = await rlm_module.rlm.factory.status(result["run_id"])
@@ -5914,19 +5527,14 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(status["state"], "stopped")
     self.assertEqual(instance["status"], "cancelled")
     self.assertEqual(instance["child"], "child-1")
-    self.assertEqual(self.host.deleted_targets(), ["child-1"])  # retracted
-    self.assertEqual(status["usage"]["spawns"], 0)  # never registered
-    self.assertEqual(len(self.host.spawn_calls("a")), 2)  # no re-admission
-    # the retraction is recorded after run_stopped: a cancelled ledger
-    # entry for the retracted child, and no spawned event after it.
+    self.assertEqual(self.host.deleted_targets(), ["child-1"])
+    self.assertEqual(status["usage"]["spawns"], 0)
+    self.assertEqual(len(self.host.spawn_calls("a")), 2)
     kinds = [event["kind"] for event in status["events"]]
     self.assertEqual(kinds[kinds.index("run_stopped") :], ["run_stopped", "cancelled"])
 
   @async_test
   async def test_stop_during_admission_backoff_cancels_the_instance(self) -> None:
-    # stop() lands while the loop waits out a rate-limit backoff
-    # deadline: waking must not retry the spawn; the instance is
-    # cancelled instead.
     self.sleeps = GatedSleep()
     self.executor = FactoryExecutor(
       now=self.clock, sleep=self.sleeps, harness=self.harness
@@ -5936,10 +5544,10 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
     result = await self.start()
     self.assertEqual(result["started"], [])
-    await self.sleeps.entered.wait()  # the loop waits out the backoff slice
+    await self.sleeps.entered.wait()
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["cancelled"], ["a"])
-    self.sleeps.release.set()  # the backoff wakes into a stopped run
+    self.sleeps.release.set()
     run = self.executor._runs[result["run_id"]]
     await run.task
     status = await rlm_module.rlm.factory.status(result["run_id"])
@@ -5947,18 +5555,14 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(
       self.node_status(status, "a")["instances"][0]["status"], "cancelled"
     )
-    # the retry never happened: two admissions, both before the stop
     self.assertEqual(len(self.host.spawn_calls("a")), 2)
-    self.assertEqual(self.host.deleted_targets(), [])  # no child existed
+    self.assertEqual(self.host.deleted_targets(), [])
     self.assertEqual(status["usage"]["spawns"], 0)
 
   @async_test
   async def test_stop_cancels_an_in_flight_earlier_entry_of_a_reentered_state(
     self,
   ) -> None:
-    # x re-enters (max_entries 2): entry 1 settles while entry 0 is still
-    # running, so the state's latest entry reads done. stop() must still
-    # report and cancel the in-flight entry 0, not read the state as done.
     self.host.child_outcomes["child-3"] = {"status": "running"}
     self.host.child_outcomes["child-4"] = {"status": "done", "answer": "x-two"}
     self.store_machine(
@@ -5975,12 +5579,11 @@ class FactoryExecutorTest(_ExecutorTestCase):
     result = await self.start()
     self.assertEqual(result["started"], ["a", "b"])
     run = self.executor._runs[result["run_id"]]
-    # entry 1 settles while entry 0's child stays running forever
     await self.wait_until(
       lambda: any(entry.status == "done" for entry in run.states["x"].entries)
     )
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
-    self.assertEqual(stopped["cancelled"], ["x"])  # not []: entry 0 is in flight
+    self.assertEqual(stopped["cancelled"], ["x"])
     status = await rlm_module.rlm.factory.status(result["run_id"])
     self.assertEqual(status["state"], "stopped")
     node = self.node_status(status, "x")
@@ -5996,11 +5599,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_concurrent_stop_during_fail_fast_deletes_each_child_once(self) -> None:
-    # Regression (bot review): fail_fast's cancellation cascade runs while
-    # the run is still "running", so a concurrent stop() started its own
-    # pass mid-cascade and issued a duplicate delete_subagent for a child
-    # the first pass already owned. The pass CLAIMS each instance before
-    # its await, so every child is deleted exactly once.
     self.host.outcomes["a"] = {"status": "error", "error": "boom"}
     delete_gate = self.host.gate("rlm.delete_subagent", 1)
     delete_entered = self.host.gate_entered("rlm.delete_subagent", 1)
@@ -6015,23 +5613,14 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
     result = await self.start()
-    # a settles error -> fail_fast cancels b; the first delete is gated.
     await delete_entered.wait()
-    # stop() lands while the run is still "running" (fail_fast sets
-    # "failed" only after its cascade): its pass must skip b (claimed)
-    # and cancel c itself.
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["state"], "stopped")
     delete_gate.set()
     final = await self.settle(result)
     self.assertEqual(final["state"], "stopped")
-    # The gated delete resumes after the stop pass: the fail_fast
-    # cascade finishes inside the control-loop task, so the task-done
-    # barrier waits for BOTH deletions deterministically (an assert on
-    # the delete list alone could race the released call).
     run = self.executor._runs[result["run_id"]]
     await self.wait_until(lambda: run.task.done())
-    # every child deleted exactly once, in one pass each
     self.assertEqual(sorted(self.host.deleted_targets()), ["child-2", "child-3"])
     self.assertEqual(
       len([event for event in self.all_events_of(result, "cancel_failed")]), 0
@@ -6076,20 +5665,13 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_rate_limit_at_admission_defers_to_backoff(self) -> None:
-    # First two admissions for a fail with a 429: one at run() admission
-    # (deferred, no sleep in the calling turn), one inside the loop
-    # (records the backoff deadline), then the loop waits out the
-    # deadline in bounded slices and the retry succeeds.
     self.host.rate_limit_first["a"] = 2
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
     result = await self.start()
     self.assertEqual(result["started"], [])
-    # run() itself never slept: the deferral is nonblocking.
     self.assertEqual(self.sleeps.sleeps, [])
     status = await self.settle(result)
     self.assertEqual(status["state"], "done")
-    # three host admissions in total: one deferred at run(), then one
-    # rate-limited retry inside the loop's backoff, then success
     self.assertEqual(len(self.host.spawn_calls("a")), 3)
     self.assertEqual(self.node_status(status, "a")["attempts"], 3)
     self.assertEqual(self.sleeps.sleeps, [1.0])
@@ -6108,34 +5690,20 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     status = await self.settle(result)
-    # BACKOFF_MAX_ATTEMPTS consecutive rate-limited admissions fail the
-    # node through its failure_policy.
     self.assertEqual(BACKOFF_MAX_ATTEMPTS, 5)
     self.assertEqual(len(self.host.spawn_calls("b")), 5)
     b = self.node_status(status, "b")
     self.assertEqual(b["status"], "error")
     self.assertIn("spawn admission failed", b["error"])
     self.assertEqual(status["state"], "failed")
-    # The backoff waits out its deadlines in bounded slices (each capped
-    # at the collect poll timeout), never one blocking sleep per delay:
-    # the sole control lane stays free for collection while admission
-    # backs off.
     self.assertTrue(self.sleeps.sleeps)
     self.assertTrue(
       all(delay <= POLL_TIMEOUT_MS / 1000 for delay in self.sleeps.sleeps)
     )
-    self.assertEqual(sum(self.sleeps.sleeps), 1.0 + 2.0 + 4.0 + 8.0)  # 1,2,4,8s delays
-    # (Children keep being collected during a backoff when some are
-    # running -- test_backoff_keeps_collecting_running_children proves
-    # that property; here b backs off with nothing in flight.)
+    self.assertEqual(sum(self.sleeps.sleeps), 1.0 + 2.0 + 4.0 + 8.0)
 
   @async_test
   async def test_backoff_keeps_collecting_running_children(self) -> None:
-    # Review finding: a blocking backoff (one long sleep per retry)
-    # starves collection for the whole delay, so a sibling that
-    # completes during the backoff is observed late and can be
-    # misclassified against its own budget. The loop must keep polling
-    # children while admission waits out its deadline.
     self.host.outcomes["a"] = {"status": "running"}
     self.host.rate_limit_first["b"] = 3
     self.store_factory(
@@ -6149,19 +5717,14 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
-    self.assertEqual(result["started"], ["a"])  # b deferred at admission
-    # b's loop retry records the first backoff deadline.
+    self.assertEqual(result["started"], ["a"])
     await self.wait_until(lambda: any(e["kind"] == "spawn_backoff" for e in run.events))
     collects_at_backoff = self.host.collects
-    # a completes while b is still backed off (its 1s+2s+4s delays are
-    # waited out in slices, with collects between them).
     self.host.outcomes["a"] = {"status": "done", "answer": "late-but-collected"}
     status = await self.settle(result)
     self.assertEqual(status["state"], "done")
     self.assertEqual(self.node_status(status, "a")["status"], "done")
     self.assertEqual(self.node_status(status, "b")["status"], "done")
-    # a settled during the backoff window: collects continued past the
-    # deadline the loop was waiting out.
     self.assertGreater(self.host.collects, collects_at_backoff)
     settled = [
       e
@@ -6169,8 +5732,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       if e.get("node") == "a" and e.get("status") == "done"
     ]
     self.assertEqual(len(settled), 1)
-
-  # -- scale -----------------------------------------------------------------------------
 
   @async_test
   async def test_scale_chain_100_completes(self) -> None:
@@ -6210,31 +5771,22 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertTrue(all(entry["status"] == "done" for entry in status["nodes"]))
     self.assertLess(elapsed, 10.0)
 
-  # -- status, ledger, notices ----------------------------------------------------------
-
   @async_test
   async def test_status_marks_events_delivered_and_unknown_run_raises(self) -> None:
     self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
     await self.wait_until(lambda: run.state != "running")
-    # Before any status() read: answers are arrived, the milestone is shown.
     stages = {event["kind"]: event["stage"] for event in run.events}
     self.assertEqual(stages["answer_captured"], "arrived")
     self.assertEqual(stages["milestone"], "shown")
     status = await rlm_module.rlm.factory.status(result["run_id"])
-    # Reading the ledger marks the unseen events delivered; the milestone
-    # keeps "shown" because its notice already reached the parent, so the
-    # stage taxonomy stays observable through status().
     after = {event["kind"]: event["stage"] for event in run.events}
     self.assertEqual(after["milestone"], "shown")
     self.assertEqual(after["answer_captured"], "delivered")
-    self.assertEqual(status["events"][-1]["stage"], "shown")  # the milestone
-    # EVENT_WINDOW: a state-machine run's ledger grows fast (the
-    # pr-manager happy path is ~43 events before any retry).
+    self.assertEqual(status["events"][-1]["stage"], "shown")
     self.assertEqual(EVENT_WINDOW, 200)
     self.assertLessEqual(len(status["events"]), EVENT_WINDOW)
-    # exactly one notice for the one milestone
     self.assertEqual(self.host.notice_kinds(), ["finished"])
     for call in ("status", "stop", "resume"):
       with self.assertRaisesRegex(ValueError, "unknown factory run"):
@@ -6242,9 +5794,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_every_milestone_is_one_report_request(self) -> None:
-    # Each milestone that leaves the run out of running is one
-    # "factory.report" host request: the run, the milestone's ledger
-    # seq (the host's dedupe key), the run state, the kind, the report.
     self.host.outcomes["a"] = {"status": "error", "error": "boom"}
     self.store_factory(
       {
@@ -6285,8 +5834,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_dead_bridge_keeps_the_milestone_in_the_ledger(self) -> None:
-    # A dead bridge cannot be told: the milestone stays in the ledger
-    # (stage "recorded") and status() still surfaces it to the parent.
     failing = DeadNoticeHost(clock=self.clock)
     patcher = patch.object(rlm_module, "host_request", failing)
     patcher.start()
@@ -6303,9 +5850,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     run = self.executor._runs[result["run_id"]]
-    # a fails: escalate pauses the run while the bridge is dead, so the
-    # milestone lands in the ledger without ever being shown, and the
-    # failed report is recorded beside it.
     await self.wait_until(lambda: run.state == "paused")
     await self.wait_until(
       lambda: any(event["kind"] == "report_failed" for event in run.events)
@@ -6315,8 +5859,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       [("milestone", "recorded"), ("report_failed", "recorded")],
     )
     self.assertEqual(run.events[-1]["error"], "RuntimeError: bridge dead")
-    # status() still surfaces the milestone to the parent: the read marks
-    # the unread ("recorded") event delivered, like any other ledger read.
     paused = await self.settle(result)
     self.assertEqual(paused["state"], "paused")
     milestones = [event for event in paused["events"] if event["kind"] == "milestone"]
@@ -6324,18 +5866,13 @@ class FactoryExecutorTest(_ExecutorTestCase):
       [(event["milestone"], event["stage"], event["detail"]) for event in milestones],
       [("paused", "delivered", "state a failed: boom")],
     )
-    # the run is not wedged: resume still works end to end.
     await rlm_module.rlm.factory.resume(result["run_id"])
     final = await self.settle(result)
     self.assertEqual(final["state"], "failed")
     self.assertEqual(self.node_status(final, "b")["status"], "done")
 
-  # -- machine form: transitions, guards, re-entry, residents ---------------------
-
   @async_test
   async def test_machine_three_round_review_loop(self) -> None:
-    # review verdict approved=false twice, then true: the guarded switch
-    # alternates reviewing/fixing until approved, then quiesces as done.
     self.host.child_outcomes["child-1"] = {"status": "done", "answer": "DRAFT-1"}
     self.host.child_outcomes["child-2"] = {
       "status": "done",
@@ -6401,7 +5938,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(len(self.host.spawn_calls("reviewing")), 3)
     self.assertEqual(len(self.host.spawn_calls("fixing")), 2)
     self.assertEqual(status["usage"]["transitions_fired"], 5)
-    # the final approved verdict never fires the guarded transition
     fired = self.all_events_of(result, "transition_fired")
     self.assertEqual(len(fired), 5)
     self.assertEqual(self.all_events_of(result, "transition_blocked"), [])
@@ -6446,14 +5982,10 @@ class FactoryExecutorTest(_ExecutorTestCase):
     right = self.state_report(status, "right")
     self.assertEqual(left["status"], "done")
     self.assertEqual(left["entries_used"], 1)
-    # the exclusive guard never entered "right": quiescence ignores it
     self.assertEqual(right["entries_used"], 0)
     self.assertEqual(right["status"], "pending")
     self.assertEqual(self.host.spawn_calls("right"), [])
     self.assertEqual(status["usage"]["transitions_fired"], 1)
-    # The fired event and the last_fired edge carry the guard that
-    # fired: two guarded transitions may share one from+to pair, so
-    # the guard is the identity the diagram's fired marking reads.
     fired = self.all_events_of(result, "transition_fired")
     self.assertEqual(len(fired), 1)
     self.assertEqual(
@@ -6515,8 +6047,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     status = await self.settle(result)
-    # once settles once: sink is entered (one fire), the duplicate edge and
-    # the self-loop are blocked by max_entries, and the run quiesces done.
     self.assertEqual(status["state"], "done")
     once = self.state_report(status, "once")
     self.assertEqual(once["entries_used"], 1)
@@ -6613,8 +6143,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     final = await self.settle(result)
-    # a->b fired (cap 1); b's settle ends the run before b->c, with the
-    # limit's own milestone kind.
     self.assertEqual(
       (
         final["state"],
@@ -6628,8 +6156,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_machine_guards_compare_json_strictly(self) -> None:
-    # eq: a bool never equals a number (true != 1) and a number never
-    # equals a string; numbers compare numerically (1 == 1.0).
     self.host.outcomes["pick"] = {
       "status": "done",
       "answer": '```json\n{"pick": {"approved": true}}\n```',
@@ -6705,7 +6231,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(status["state"], "done")
     self.assertEqual(self.state_report(status, "floats")["status"], "done")
 
-    # ne is the strict complement: true != 1 fires.
     self.host.outcomes["flag"] = {
       "status": "done",
       "answer": '```json\n{"flag": {"on": true}}\n```',
@@ -6738,15 +6263,11 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(self.state_report(status, "notone")["status"], "done")
 
   def test_json_output_binds_from_the_fence_that_carries_the_port(self) -> None:
-    # several fences: the port rides whichever block carries it, so a
-    # verdict fence followed by a summary fence still binds the port
     two_fences = '```json\n{"o": 1}\n```\n\n```json\n{"summary": "s"}\n```'
     self.assertEqual(_parse_json_output(two_fences, "o"), (1, None))
     self.assertEqual(_parse_json_output(two_fences, "summary"), ("s", None))
-    # a port in several fences binds from the trailing block
     both = '```json\n{"o": "first"}\n```\n\n```json\n{"o": "last"}\n```'
     self.assertEqual(_parse_json_output(both, "o"), ("last", None))
-    # no fence carries the port: fall back to the whole answer, then fail
     self.assertEqual(_parse_json_output('{"o": 2}', "o"), (2, None))
     value, error = _parse_json_output(two_fences, "missing")
     self.assertIsNone(value)
@@ -6755,37 +6276,28 @@ class FactoryExecutorTest(_ExecutorTestCase):
   def test_guard_primitives_json_strict_and_defensive(self) -> None:
     outputs = {"verdict": {"approved": True, "count": 1.0, "tags": ["a"]}}
     when = lambda **kw: {"output": "verdict", **kw}  # noqa: E731
-    # bool vs number never equal, either way
     self.assertFalse(_guard_passes(when(path="approved", op="eq", value=1), outputs))
     self.assertFalse(_guard_passes(when(path="approved", op="eq", value=0), outputs))
     self.assertTrue(_guard_passes(when(path="approved", op="ne", value=1), outputs))
-    # numbers compare numerically
     self.assertTrue(_guard_passes(when(path="count", op="eq", value=1), outputs))
     self.assertTrue(_guard_passes(when(path="count", op="lte", value=1.5), outputs))
-    # contains works on lists; an empty needle is defensively False
     self.assertTrue(
       _guard_passes(when(path="tags", op="contains", value=["a"]), outputs)
     )
     self.assertFalse(_guard_passes(when(path="tags", op="contains", value=[]), outputs))
-    # a missing port fails every op except exists (explicitly false)
     self.assertFalse(_guard_passes(when(path="gone", op="ne", value=1), outputs))
     self.assertFalse(_guard_passes(when(path="gone", op="exists"), outputs))
     self.assertTrue(_guard_passes(when(path="approved", op="exists"), outputs))
-    # large JSON integers compare exactly: no lossy float conversion
-    # (9007199254740993 and 9007199254740992 are distinct under eq/ne)
     big = {"verdict": {"n": 9007199254740993}}
     self.assertTrue(_guard_passes(when(path="n", op="eq", value=9007199254740993), big))
     self.assertFalse(
       _guard_passes(when(path="n", op="eq", value=9007199254740992), big)
     )
     self.assertTrue(_guard_passes(when(path="n", op="ne", value=9007199254740992), big))
-    # numeric cross-type equality stays exact too
     self.assertTrue(_guard_passes(when(path="count", op="eq", value=1.0), outputs))
 
   @async_test
   async def test_machine_stall_fails_with_the_pending_entry_reason(self) -> None:
-    # An entry whose input source is never entered cannot bind: the loop
-    # must end the run failed naming the stuck state, not hang or misreport.
     self.store_machine(
       {
         "run": {"failure_policy": "continue"},
@@ -6819,9 +6331,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_machine_optional_input_binds_null_then_the_real_settle(self) -> None:
-    # The closed review/fix loop shape: reviewing's fix-report input is
-    # optional, so its first entry binds the null sentinel before the
-    # fixer ever runs; the re-entry re-binds the real fix report.
     self.host.child_outcomes["child-1"] = {"status": "done", "answer": "GO"}
     self.host.child_outcomes["child-2"] = {
       "status": "done",
@@ -6884,10 +6393,8 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(status["state"], "done")
     rev_prompts = [call["prompt"] for call in self.host.spawn_calls("rev")]
     self.assertEqual(len(rev_prompts), 2)
-    # round 1: the fixer never settled, so the optional input bound null
     self.assertIn("null", rev_prompts[0])
     self.assertNotIn("AUDIT-A1", rev_prompts[0])
-    # round 2: the re-entry re-bound the fixer's captured fix report
     self.assertIn("AUDIT-A1", rev_prompts[1])
     rev = self.state_report(status, "rev")
     self.assertEqual(rev["entries_used"], 2)
@@ -6898,12 +6405,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_optional_foreach_over_expands_empty_then_the_real_settle(
     self,
   ) -> None:
-    # Review finding (PR #3199): marking the foreach.over input
-    # optional used to hit "foreach entry did not resolve its over
-    # input" -- a hard failure where the required form only waits. The
-    # optional over input now expands to zero items when its source
-    # never settled (the same done-with-no-instances path as a settled
-    # empty list), and the re-entry binds the real list.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": '```json\n{"items": ["a", "b", "c"]}\n```',
@@ -6939,8 +6440,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     result = await self.start()
     status = await self.settle(result)
     self.assertEqual(status["state"], "done")
-    # round 1: src never settled, so the optional over input expanded to
-    # zero items -- the entry settled done with NO spawn and NO error.
     fan = self.state_report(status, "fan")
     self.assertEqual(fan["entries_used"], 2)
     self.assertEqual([entry["status"] for entry in fan["entries"]], ["done", "done"])
@@ -6953,9 +6452,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       ],
       ["foreach expanded to zero items; nothing to run"],
     )
-    # round 2: the re-entry bound the real list and ran one instance
-    # per item (the fan->src transition after it is blocked by
-    # src's max_entries).
     self.assertEqual(
       [call["prompt"] for call in self.host.spawn_calls("fan")],
       ["Process item a.", "Process item b.", "Process item c."],
@@ -6967,14 +6463,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_optional_input_over_an_errored_source_binds_the_null_sentinel(
     self,
   ) -> None:
-    # Review finding (PR #3199): an optional input bound the null
-    # sentinel only while its source had NO settle. Once the source
-    # settled with an error, _prepare_entry still failed the dependent
-    # entry ("... unavailable (latest settle status 'error')"), so one
-    # failed fixer iteration killed the review/fix loop that the
-    # optional input exists to enable. An errored settle is not a
-    # value: the optional input binds the sentinel exactly like the
-    # never-settled case and the dependent re-enters.
     self.host.child_outcomes["child-1"] = {"status": "done", "answer": "GO"}
     self.host.child_outcomes["child-2"] = {
       "status": "done",
@@ -7031,9 +6519,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     status = await self.settle(result)
-    # The fixer failed, so the continue-policy run still reports
-    # failed -- but the reviewer RE-ENTERED and completed instead of
-    # dying at input binding over the errored source.
     self.assertEqual(status["state"], "failed")
     rev = self.state_report(status, "rev")
     self.assertEqual(rev["entries_used"], 2)
@@ -7042,8 +6527,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     fixer = self.state_report(status, "fixer")
     self.assertEqual(fixer["entries_used"], 1)
     self.assertEqual(fixer["error"], "fixer exploded")
-    # Round 1 bound the sentinel (the fixer had not settled); round 2
-    # bound the sentinel AGAIN over the errored settle.
     rev_prompts = [call["prompt"] for call in self.host.spawn_calls("rev")]
     self.assertEqual(len(rev_prompts), 2)
     self.assertIn("- fix: null", rev_prompts[0])
@@ -7054,10 +6537,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_optional_foreach_over_an_errored_source_expands_empty(
     self,
   ) -> None:
-    # The errored-settle sentinel carries to the optional foreach.over
-    # input: an errored source expands to zero items, the same
-    # done-with-no-instances path as the never-settled optional over --
-    # the entry proceeds instead of failing at binding.
     self.host.outcomes["src"] = {"status": "error", "error": "src exploded"}
     self.store_machine(
       {
@@ -7090,9 +6569,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     result = await self.start()
     status = await self.settle(result)
     self.assertEqual(status["state"], "failed")
-    # Round 1: src never settled -> empty expansion. Round 2: src
-    # settled with an ERROR -> empty expansion again, never a spawn
-    # and never a binding failure on the fan entries.
     fan = self.state_report(status, "fan")
     self.assertEqual(fan["entries_used"], 2)
     self.assertEqual([entry["status"] for entry in fan["entries"]], ["done", "done"])
@@ -7115,11 +6591,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_required_input_over_an_errored_source_fails_the_dependent_entry(
     self,
   ) -> None:
-    # The boundary the authoring reference pins: "their required input
-    # over the failed source then fails the dependent entry". Only the
-    # optional form binds the sentinel; a required input over an
-    # errored source is a hard binding failure (binding failures never
-    # retry), so the dependent fails without ever spawning.
     self.host.outcomes["src"] = {"status": "error", "error": "src exploded"}
     self.store_machine(
       {
@@ -7161,9 +6632,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_optional_input_over_a_settled_source_with_no_captured_value_binds_the_null_sentinel(
     self,
   ) -> None:
-    # A missing full answer is not an empty text value. Display preview
-    # text cannot supply workflow data: the optional dependent binds the
-    # null sentinel, while the required dependent fails its entry.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": None,
@@ -7267,11 +6735,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_optional_input_over_a_failed_json_capture_binds_the_null_sentinel(
     self,
   ) -> None:
-    # Review finding (PR #3199), third no-value condition: the source
-    # settled done, declared a json port, but its answer never parsed
-    # for that port (a JSON capture failure recorded on the settle).
-    # The optional dependent proceeds on the null sentinel; only the
-    # required dependent over the same failed capture fails its entry.
     self.host.outcomes["src"] = {"status": "done", "answer": "no json here"}
     self.store_machine(
       {
@@ -7336,15 +6799,12 @@ class FactoryExecutorTest(_ExecutorTestCase):
     result = await self.start()
     self.assertEqual(result["started"], ["t", "watcher"])
     status = await self.settle(result)
-    # The task node settled; the run reports done while the resident stays
-    # alive under the supervisor (V1 wake source: its own prompt/tooling).
     self.assertEqual(status["state"], "done")
     self.assertEqual(self.node_status(status, "t")["status"], "done")
     resident = self.node_status(status, "watcher")
     self.assertEqual(resident["status"], "running")
     self.assertEqual(resident["lifecycle"], "resident")
     self.assertIn("finished", self.host.notice_kinds())
-    # stop() tears the resident child down.
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["cancelled"], ["watcher"])
     self.assertEqual(self.host.deleted_targets(), ["child-2"])
@@ -7354,14 +6814,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_resident_queued_instance_is_admitted_before_completion(self) -> None:
-    # Review finding: _run_complete reported quiescence while a resident
-    # running entry still had a PENDING instance (queued behind
-    # max_parallel), so the run finalized and the resident child was
-    # never admitted. A resident entry's pending instances block
-    # completion; its admitted running instances never do.
     self.host.outcomes["go"] = {"status": "running"}
-    # A resident child never settles: it stays alive under the parent
-    # session until stop() tears it down.
     self.host.outcomes["watcher"] = {"status": "running"}
     self.store_machine(
       {
@@ -7379,36 +6832,27 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
     result = await self.start()
-    self.assertEqual(result["started"], ["go"])  # the resident queues behind the cap
+    self.assertEqual(result["started"], ["go"])
     run = self.executor._runs[result["run_id"]]
     await self.wait_until(lambda: self.host.collects >= 2)
     watcher = run.states["watcher"]
     self.assertEqual(watcher.entries[-1].status, "running")
     self.assertEqual(watcher.entries[-1].instances[-1].status, "pending")
-    # The task settles; the resident instance must be admitted next, and
-    # only then may the run report completion.
     self.host.outcomes["go"] = {"status": "done", "answer": "go-done"}
     status = await self.settle(result)
     self.assertEqual(status["state"], "done")
     resident = self.node_status(status, "watcher")
-    self.assertEqual(resident["status"], "running")  # admitted, still alive
+    self.assertEqual(resident["status"], "running")
     self.assertEqual(status["usage"]["spawns"], 2)
     self.assertEqual(len(self.host.spawn_calls("watcher")), 1)
     self.assertIn("finished", self.host.notice_kinds())
-    # the resident child is torn down by stop()
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["cancelled"], ["watcher"])
     self.assertEqual(self.host.deleted_targets(), ["child-2"])
 
   @async_test
   async def test_resident_saturated_cap_fails_the_run_instead_of_wedging(self) -> None:
-    # Cursor review finding (PR #3199): with every max_parallel slot held
-    # by resident instances, queued work can never be admitted -- a
-    # resident never settles, so no slot ever frees, _run_complete stays
-    # false, and the residents keep children in flight so the no-in-flight
-    # stall detector never fires. The loop would poll forever; it now
-    # fails the run with a deterministic executor error instead.
-    self.host.outcomes["r1"] = {"status": "running"}  # residents never settle
+    self.host.outcomes["r1"] = {"status": "running"}
     self.host.outcomes["r2"] = {"status": "running"}
     self.store_machine(
       {
@@ -7421,10 +6865,8 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
     result = await self.start()
-    self.assertEqual(
-      result["started"], ["r1"]
-    )  # the second resident queues behind the cap
-    status = await self.settle(result)  # never leaves "running" without the fix
+    self.assertEqual(result["started"], ["r1"])
+    status = await self.settle(result)
     self.assertEqual(status["state"], "failed")
     errors = self.events_of(status, "executor_error")
     self.assertEqual(len(errors), 1)
@@ -7434,8 +6876,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
       "queued instances can never be admitted",
     )
     self.assertIn("failed", self.host.notice_kinds())
-    # The queued resident was never admitted; stop() still cancels its
-    # queued entry and tears the admitted child down.
     self.assertEqual(self.host.spawn_calls("r2"), [])
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["cancelled"], ["r1", "r2"])
@@ -7445,15 +6885,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_resident_in_flight_stall_fails_the_run_instead_of_wedging(
     self,
   ) -> None:
-    # Bugbot review finding (PR #3199): the dead-end stall check only ran
-    # with NOTHING in flight, but an admitted resident never settles, so a
-    # pending entry waiting on an input source that never settled kept the
-    # loop polling collect forever (in_flight true, _run_complete false,
-    # _resident_cap_starved false: it sees queued instances, not
-    # unprepared entries). Residents can never unblock a pending entry
-    # (no outputs, no outgoing transitions), so the stall detection must
-    # fire with only resident instances in flight too.
-    self.host.outcomes["watcher"] = {"status": "running"}  # residents never settle
+    self.host.outcomes["watcher"] = {"status": "running"}
     self.store_machine(
       {
         "run": {"failure_policy": "continue"},
@@ -7482,7 +6914,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
     result = await self.start()
     self.assertEqual(result["started"], ["watcher", "a"])
-    status = await self.settle(result)  # never leaves "running" without the fix
+    status = await self.settle(result)
     self.assertEqual(status["state"], "failed")
     self.assertEqual(self.state_report(status, "b")["status"], "pending")
     stall_events = self.events_of(status, "executor_error")
@@ -7490,28 +6922,16 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertIn("pending entry of state 'b'", stall_events[0]["error"])
     self.assertIn("never settled", stall_events[0]["error"])
     self.assertIn("failed", self.host.notice_kinds())
-    # stop() still tears the resident child down and cancels the stuck
-    # entries; the never-entered source state c reads cancelled too.
     stopped = await rlm_module.rlm.factory.stop(result["run_id"])
     self.assertEqual(stopped["cancelled"], ["watcher", "b", "c"])
     self.assertEqual(self.host.deleted_targets(), ["child-1"])
 
   @async_test
   async def test_resume_bumps_the_loop_generation_no_double_admission(self) -> None:
-    # Review finding (resume race): the pause-path control loop can still
-    # be winding down (an in-flight milestone await) when resume() lands.
-    # resume() bumps the loop generation FIRST, so the old loop exits at
-    # its next check instead of continuing as a SECOND concurrent loop.
-    # The admission below is gated mid-spawn so a stale loop that wrongly
-    # continued would re-admit the SAME pending instance (a duplicate
-    # child) while the new loop's admission is still in flight.
     self.host.outcomes["a"] = {"status": "error", "error": "boom"}
-    self.host.rate_limit_first["b"] = 1  # resume()'s admission defers once
+    self.host.rate_limit_first["b"] = 1
     progress_gate = self.host.gate("factory.report", 1)
     progress_entered = self.host.gate_entered("factory.report", 1)
-    # rlm.run call #1 is a's admission at run(); #2 is b's first admission
-    # at resume() (rate limited, deferred nonblockingly); the gate holds
-    # call #3 -- the NEW loop's retry admission -- mid-spawn.
     spawn_gate = self.host.gate("rlm.run", 3)
     self.store_factory(
       {
@@ -7523,23 +6943,16 @@ class FactoryExecutorTest(_ExecutorTestCase):
       }
     )
     result = await self.start()
-    # a fails: escalate pauses, and the pause-path loop suspends inside
-    # the gated milestone host request (still winding down).
     await progress_entered.wait()
     run = self.executor._runs[result["run_id"]]
     self.assertEqual(run.state, "paused")
     old_task = run.task
     self.assertIsNotNone(old_task)
     self.assertFalse(old_task.done())
-    # resume() bumps the generation, fires a->b, defers b's first
-    # admission (rate limited, nonblocking), and starts the new loop.
     resumed = await rlm_module.rlm.factory.resume(result["run_id"])
     self.assertEqual(resumed["state"], "running")
     self.assertEqual(resumed["started"], [])
     self.assertIsNot(run.task, old_task)
-    # Releasing the milestone lets the old loop continue: with the
-    # generation bump it must exit without admitting anything (the new
-    # loop owns b, suspended mid-admission at the spawn gate).
     progress_gate.set()
     await old_task
     self.assertTrue(old_task.done())
@@ -7547,9 +6960,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
     final = await self.settle(result)
     self.assertEqual(final["state"], "failed")
     self.assertEqual(self.node_status(final, "b")["status"], "done")
-    # b has exactly two admissions: the deferred one at resume() and
-    # the new loop's successful retry. A stale second loop would admit
-    # it once more while the gated spawn was in flight.
     self.assertEqual(len(self.host.spawn_calls("b")), 2)
     self.assertEqual(self.all_events_of(result, "executor_error"), [])
     self.assertEqual(
@@ -7561,10 +6971,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
 
   @async_test
   async def test_long_state_ids_spawn_distinct_sibling_names(self) -> None:
-    # Review finding: truncating the state id to 20 characters made two
-    # states sharing a prefix produce the same sibling name, and the
-    # second admission failed the supervisor's unique-name requirement.
-    # The digest token keeps every admission name unique.
     self.store_machine(
       {
         "run": {"max_parallel": 8},
@@ -7583,18 +6989,12 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertNotEqual(names[0], names[1])
     self.assertTrue(all(name.startswith("sw-collect-findings-") for name in names))
     self.assertTrue(all(len(name) <= 64 for name in names))
-    # both states ran to completion: neither admission failed
     self.assertEqual(
       self.node_status(status, "collect-findings-pass-one")["status"], "done"
     )
     self.assertEqual(
       self.node_status(status, "collect-findings-pass-two")["status"], "done"
     )
-
-
-# ---------------------------------------------------------------------------
-# Graph and watch (the fused machine view + the bounded wait)
-# ---------------------------------------------------------------------------
 
 
 class FactoryGraphWatchTest(_ExecutorTestCase):
@@ -7610,8 +7010,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       "Factory", "Factory content", id="sw", machine=valid_machine()
     )
 
-  # -- helpers -------------------------------------------------------------
-
   async def settle(
     self, run_result: dict[str, Any], *, max_polls: int = 50_000
   ) -> dict[str, Any]:
@@ -7623,21 +7021,17 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       await yield_loop_turn()
     self.fail(f"run {run_id} never left the running state")
 
-  # -- graph: structure fusion ---------------------------------------------
-
   @async_test
   async def test_graph_fuses_structure_and_live_state(self) -> None:
     result = await self.start()
     run_id = result["run_id"]
     self.clock.advance(12.0)
     graph = await rlm_module.rlm.factory.graph(run_id)
-    # identity + live run state
     self.assertEqual(graph["run_id"], run_id)
     self.assertEqual(graph["spec_id"], "sw")
     self.assertEqual(graph["state"], "running")
     self.assertEqual(graph["elapsed_ms"], 12_000)
     self.assertEqual(graph["budget"], {"limit_ms": 600_000, "consumed_ms": 12_000})
-    # the static structure: states, transitions, order, run block
     machine = graph["machine"]
     self.assertEqual(machine["order"], ["collect", "reviewing", "fixing"])
     collect = next(s for s in machine["states"] if s["id"] == "collect")
@@ -7646,13 +7040,11 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(machine["run"]["max_parallel"], 4)
     self.assertEqual(machine["run"]["failure_policy"], "continue")
     self.assertEqual(machine["run"]["budget_ms"], 600_000)
-    # Only explicitly configured lifetime limits appear in the graph.
     self.assertEqual(machine["run"]["max_transitions"], 40)
     self.assertNotIn("max_children", machine["run"])
     guarded = next(t for t in machine["transitions"] if t["to"] == "fixing")
     self.assertEqual(guarded["from"], "reviewing")
     self.assertEqual(guarded["when"]["output"], "verdict")
-    # the live overlay rides the status() node shape
     self.assertEqual(
       [n["id"] for n in graph["nodes"]], ["collect", "reviewing", "fixing"]
     )
@@ -7662,11 +7054,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_graph_machine_carries_the_declared_run_limits(self) -> None:
-    # Macroscope review finding: the machine block omitted the
-    # canonical `run.max_children` — the total-admission limit that
-    # governs execution — so a consumer could not reconstruct the
-    # validated configuration from the graph. The declared value
-    # rides beside max_parallel/max_transitions.
     self.store_machine(
       {
         "run": {"max_children": 2},
@@ -7685,14 +7072,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_graph_nodes_carry_per_stage_agent_counts(self) -> None:
-    # The factory page reads as a page of machine diagrams with
-    # PER-STAGE AGENT COUNTS (how many agents run at each stage and
-    # how many queue behind them), so the graph reply's node rows
-    # carry the stage occupancy at the seam: ``running`` (admitted
-    # children in flight) and ``queued`` (prepared instances
-    # waiting for a parallel slot). Both keys are single words, so
-    # the activity lane's camelCase conversion carries them
-    # unchanged, and ``status()`` shares the same node shape.
     self.host.outcomes["collect"] = {"status": "running"}
     result = await self.start()
     run_id = result["run_id"]
@@ -7708,15 +7087,12 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       0,
       "the state waits on its input; nothing is prepared",
     )
-    # The wire lane carries the same counts under the same keys.
     listed = await factory_module.default_factory_executor().activity(
       {"action": "graph"}
     )
     wire_nodes = {node["id"]: node for node in listed["runs"][0]["nodes"]}
     self.assertEqual(wire_nodes["collect"]["running"], 1, "the count rides the wire")
     self.assertEqual(wire_nodes["collect"]["queued"], 0)
-    # A saturated run leaves prepared instances queued: two entry
-    # states under a one-slot cap admit one and queue the other.
     self.harness.create_factory(
       "Saturated",
       "Two entry states under a one-slot cap.",
@@ -7741,7 +7117,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(
       nodes["b"]["queued"], 1, "b's prepared instance waits for the slot"
     )
-    # Stopping the run drains every stage: no agent stays at a node.
     await rlm_module.rlm.factory.stop(sat_id)
     graph = await rlm_module.rlm.factory.graph(sat_id)
     nodes = {node["id"]: node for node in graph["nodes"]}
@@ -7751,12 +7126,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_graph_transition_from_lists_are_snapshot_owned(self) -> None:
-    # Regression (bot review): ``graph()`` exposed each transition's
-    # ``from`` list by reference, so a consumer mutating the snapshot's
-    # join row corrupted the active run's machine — an appended source
-    # made the join wait for a state that never settles, so the
-    # transition never fired. The snapshot owns its ``from``, exactly
-    # like the already-copied ``when`` guard.
     self.harness.create_factory(
       "Join",
       "Join content",
@@ -7776,7 +7145,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     graph = await rlm_module.rlm.factory.graph(run_id)
     join = next(t for t in graph["machine"]["transitions"] if t["to"] == "c")
     self.assertEqual(join["from"], ["a", "b"])
-    # A consumer corrupting the snapshot never touches the run.
     join["from"].append("ghost")
     self.assertEqual(
       self.executor._runs[run_id].machine["transitions"][0]["from"], ["a", "b"]
@@ -7793,12 +7161,9 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     run_id = result["run_id"]
     status = await self.settle(result)
     graph = await rlm_module.rlm.factory.graph(run_id)
-    # the fused snapshot reports exactly the status() node reports
     self.assertEqual(graph["nodes"], status["nodes"])
     self.assertEqual(graph["usage"], status["usage"])
     self.assertEqual(graph["state"], status["state"])
-    # ...but graph is a pure read: status() marks recorded events
-    # delivered, and a graph call must not consume that marking.
     self.executor._runs[run_id].events[0]["stage"] = "recorded"
     graph_again = await rlm_module.rlm.factory.graph(run_id)
     self.assertEqual(graph_again["events"][0]["stage"], "recorded")
@@ -7814,8 +7179,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(
       [run["run_id"] for run in listing["runs"]], [first["run_id"], second["run_id"]]
     )
-    # the settled run has no active nodes; the fresh one has its entry
-    # state in flight
     self.assertEqual(listing["runs"][0]["active_nodes"], [])
     self.assertIn("collect", listing["runs"][1]["active_nodes"])
 
@@ -7823,15 +7186,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
   async def test_graph_keeps_a_failed_foreach_entrys_stage_active_while_siblings_run(
     self,
   ) -> None:
-    # Macroscope review finding: active_nodes keyed on the aggregate
-    # entry status, so a foreach entry that failed permanently
-    # (failure_policy continue) while sibling instances still run
-    # dropped the stage from the overlay -- the snapshot claimed no
-    # node was active while its own node report carried the in-flight
-    # sibling (the occupancy keys) and the run stayed live to collect
-    # it. Activity rides the INSTANCE layer too, exactly like the
-    # occupancy counts, so a stage with a terminal entry but live
-    # children stays active.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": '{"items": ["a", "b", "c", "d", "e"]}',
@@ -7859,9 +7213,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     )
     result = await self.start("fan")
     run = self.executor._runs[result["run_id"]]
-    # src is child-1; the two parallel slots admit fan's child-2 (fails
-    # permanently) and child-3 (stays running), leaving three queued
-    # behind the cap.
     self.host.child_outcomes["child-2"] = {"status": "error", "error": "boom"}
     self.host.child_outcomes["child-3"] = {"status": "running"}
     for _ in range(50_000):
@@ -7877,7 +7228,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(fan["queued"], 0)
     self.assertEqual(graph["state"], "running")
     self.assertEqual(graph["usage"]["running"], 1)
-    # the stage with only a terminal entry but live children is active
     self.assertIn("fan", graph["active_nodes"])
 
   @async_test
@@ -7890,11 +7240,9 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(graph["nodes"], [])
     self.assertEqual(graph["active_nodes"], [])
     self.assertEqual(graph["budget"], {"limit_ms": 600_000, "consumed_ms": 0})
-    # a dag spec compiles to machine form for the graph too
     self.harness.create_factory("Dag factory", "content", id="dag", dag=valid_dag())
     dag_graph = await rlm_module.rlm.factory.graph("dag")
     self.assertEqual(dag_graph["machine"]["order"], ["collect", "fan-out", "review"])
-    # unknown refs fail loudly; a corrupt spec names itself
     with self.assertRaisesRegex(ValueError, "unknown factory run or spec 'missing'"):
       await rlm_module.rlm.factory.graph("missing")
     self.harness.create_factory(
@@ -7932,19 +7280,14 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       for e in graph["last_fired"]
     }
     self.assertIn(("collect", "reviewing"), fired)
-    # the window bounds the report at LAST_FIRED_WINDOW edges
     self.assertLessEqual(len(graph["last_fired"]), factory_module.LAST_FIRED_WINDOW)
-
-  # -- watch: bounded change detection --------------------------------------
 
   @async_test
   async def test_watch_returns_the_snapshot_when_nothing_changes(self) -> None:
     result = await self.start()
     run_id = result["run_id"]
-    await self.settle(result)  # the run settles while no watcher waits
+    await self.settle(result)
     watched = await rlm_module.rlm.factory.watch(run_id, 0)
-    # the baseline is captured at watch entry, so an unchanged run
-    # reports changed=False and still returns the full snapshot
     self.assertFalse(watched["changed"])
     self.assertEqual(watched["run_id"], run_id)
     self.assertIn("machine", watched)
@@ -7955,14 +7298,10 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_watch_blocks_until_the_run_changes(self) -> None:
-    # A sleep that really waits (10ms slices, no clock advance): the
-    # watch's re-arm loop yields to the loop, so the stop lands mid-wait
-    # and the waiter resolves before the deadline could matter.
     self.executor._sleep_fn = turn_sleep
     result = await self.start_held_run()
     run_id = result["run_id"]
 
-    # a real change: stop the running child while the watch waits.
     async def stopper() -> None:
       for _ in range(5):
         await yield_loop_turn()
@@ -7978,8 +7317,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
   async def test_watch_times_out_without_a_change(self) -> None:
     result = await self.start_held_run()
     run_id = result["run_id"]
-    # The injected sleep advances the injected clock, so the bounded
-    # timeout expires on the test lane without a wall-clock wait.
     watched = await rlm_module.rlm.factory.watch(run_id, 0.05)
     self.assertFalse(watched["changed"])
     self.assertEqual(watched["run_id"], run_id)
@@ -8009,21 +7346,13 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       await rlm_module.rlm.factory.watch(result["run_id"], -1)
     with self.assertRaisesRegex(ValueError, "timeout must be a non-negative number"):
       await rlm_module.rlm.factory.watch(result["run_id"], "soon")
-    # NaN passes every comparison (the arithmetic checks never trip),
-    # so it must be rejected by identity: a NaN deadline would reach
-    # asyncio.sleep, which raises instead of returning the bounded
-    # snapshot.
     with self.assertRaisesRegex(ValueError, "timeout must be a non-negative number"):
       await rlm_module.rlm.factory.watch(result["run_id"], float("nan"))
-
-  # -- the host bridge's activity handler ------------------------------------
 
   @async_test
   async def test_activity_routes_every_action(self) -> None:
     result = await self.start()
     run_id = result["run_id"]
-    # graph (all runs) / graph (one run) / graph (spec) — the reply
-    # carries the wire's camelCase keys (_wire_payload's contract)
     listed = await factory_module.default_factory_executor().activity(
       {"action": "graph"}
     )
@@ -8036,14 +7365,11 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       {"action": "graph", "specId": "sw"}
     )
     self.assertEqual(spec_graph["specId"], "sw")
-    # status
     status = await factory_module.default_factory_executor().activity(
       {"action": "status", "runId": run_id}
     )
     self.assertEqual(status["runId"], run_id)
     await self.settle(result)
-    # a fresh run through the activity lane, then stop it and prove
-    # resume's paused-only contract from the same lane
     second = await factory_module.default_factory_executor().activity(
       {"action": "run", "specId": "sw"}
     )
@@ -8056,7 +7382,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
       await factory_module.default_factory_executor().activity(
         {"action": "resume", "runId": second["runId"]}
       )
-    # watch through the activity lane answers with `changed` + snapshot
     watched = await factory_module.default_factory_executor().activity(
       {"action": "watch", "runId": second["runId"], "timeoutMs": 5}
     )
@@ -8065,14 +7390,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_activity_reply_carries_the_wire_keys(self) -> None:
-    # Regression (live probe): the activity lane's replies once
-    # carried the conversation API's snake_case keys while the TUI
-    # parsed camelCase wire keys, so every run row dropped at the
-    # identity guard and the factory view stayed empty regardless of
-    # live runs. The factory_activity protocol is camelCase end to
-    # end (the request frame's runId/specId/timeoutMs): the reply's
-    # result payload converts every nested key to the wire spelling,
-    # while the in-kernel conversation API stays snake_case.
     result = await self.start()
     run_id = result["run_id"]
     self.clock.advance(3.0)
@@ -8104,7 +7421,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertNotIn("run_id", row, "no snake_case keys ride the wire")
     self.assertNotIn("elapsed_ms", row)
     self.assertNotIn("tool_uses", row["usage"])
-    # watch and status answers ride the same wire conversion.
     watched = await factory_module.default_factory_executor().activity(
       {"action": "watch", "runId": run_id, "timeoutMs": 0}
     )
@@ -8116,8 +7432,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     )
     self.assertEqual(status["runId"], run_id)
     self.assertNotIn("run_id", status)
-    # The conversation API keeps its snake_case keys: only the wire
-    # lane converts.
     graph = await rlm_module.rlm.factory.graph(run_id)
     self.assertEqual(graph["run_id"], run_id)
     self.assertEqual(graph["elapsed_ms"], 3_000)
@@ -8126,12 +7440,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_run_activity_caps_the_error_reply(self) -> None:
-    # The error lane's reply rides the same wire cap as the success
-    # lane: a validation error joining thousands of rows (a stored spec
-    # corrupted the way a hand-edited store would be) must never
-    # exceed the transport bound — the cap's fallback names the wire
-    # cap (the mutation check: an uncapped error frame would carry
-    # the multi-hundred-kilobyte reason raw).
     self.harness.create_factory(
       "Good", "content", id="big-spec", machine=valid_machine()
     )
@@ -8160,11 +7468,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_activity_reply_carries_guards_verbatim(self) -> None:
-    # Regression (bot review): the wire conversion re-keyed EVERY dict,
-    # including a guard's comparison value — `when: {"value":
-    # {"snake_key": 1}}` came back as `{"snakeKey": 1}`, displaying a
-    # condition that no longer matches the executor's declared one. A
-    # guard dict (``output`` + ``op``) rides the wire verbatim.
     self.harness.create_factory(
       "Guarded",
       "Guarded content",
@@ -8206,13 +7509,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_unscoped_graph_bounds_the_terminal_history(self) -> None:
-    # Regression (bot review): the all-runs reply once constructed a
-    # snapshot for EVERY run the registry retained — completed runs
-    # accumulate forever, so one polling reply built an unbounded
-    # payload before the wire cap could trim it. Every live run
-    # reports; the terminal history keeps the newest
-    # GRAPH_RUNS_WINDOW runs (by-ref snapshots stay available for
-    # all of them).
     self.harness.create_factory(
       "Solo",
       "Solo content",
@@ -8233,7 +7529,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(len(ids), factory_module.GRAPH_RUNS_WINDOW)
     newest = {run["run_id"] for run in started[-factory_module.GRAPH_RUNS_WINDOW :]}
     self.assertEqual(set(ids), newest, "the newest terminal runs report")
-    # A live run reports regardless of the terminal window's bound.
     self.host.outcomes["a"] = {"status": "running"}
     live = await self.start("solo")
     listed = await factory_module.default_factory_executor().activity(
@@ -8245,15 +7540,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
 
   @async_test
   async def test_a_done_run_with_children_in_flight_reports_live(self) -> None:
-    # Regression (bot review): liveness in the unscoped graph was
-    # state-shaped alone, so a ``done`` run whose resident child is
-    # still in flight (residents never block completion — the
-    # finished milestone tells the operator to ``rlm.factory.stop()``
-    # them) dropped out of the reply once it left the terminal-history
-    # window: the page lost the run and its stop control while the
-    # child kept running. A run with a child in flight is live: it
-    # reports regardless of the window, and the window holds only
-    # runs with no child in flight.
     self.harness.create_factory(
       "Resident",
       "One resident entry state.",
@@ -8279,8 +7565,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(
       nodes["watcher"]["running"], 1, "the resident child is still in flight"
     )
-    # GRAPH_RUNS_WINDOW newer drained runs push the done run outside
-    # the terminal-history window; the in-flight child keeps it live.
     self.harness.create_factory(
       "Solo",
       "Solo content",
@@ -8307,8 +7591,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(
       wire_nodes["watcher"]["running"], 1, "the in-flight count rides the wire"
     )
-    # Stopping drains the run: no child in flight, so the genuinely
-    # terminal run (older than the window's runs) leaves the reply.
     await rlm_module.rlm.factory.stop(resident_id)
     listed = await factory_module.default_factory_executor().activity(
       {"action": "graph"}
@@ -8340,11 +7622,6 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     entry.arguments = {"dag": spec}
 
 
-# ---------------------------------------------------------------------------
-# Out-of-band frame plumbing
-# ---------------------------------------------------------------------------
-
-
 class FactoryFrameCapTest(unittest.TestCase):
   """The reply frame's wire cap: event tails trim from the oldest end
   first (one reply's tail, or each run row's), the all-runs drop takes
@@ -8352,10 +7629,6 @@ class FactoryFrameCapTest(unittest.TestCase):
   fit fails loudly."""
 
   def test_a_non_finite_frame_fails_loudly(self) -> None:
-    # The belt: validation blocks non-finite guard values at the
-    # machine's source; a frame that ever carries one anyway fails
-    # loudly instead of emitting the non-JSON NaN/Infinity tokens
-    # (every strict consumer of the reply would choke on them).
     frame = {
       "event": "done",
       "id": "r",
@@ -8372,10 +7645,6 @@ class FactoryFrameCapTest(unittest.TestCase):
     self.assertEqual(clean["status"], "ok")
 
   def test_an_oversized_error_frame_fails_loudly(self) -> None:
-    # The error lane rides the same wire cap: a multi-megabyte reason
-    # (an unknown id carrying a huge value) never exceeds the
-    # transport bound; the cap's fallback names the wire cap, and a
-    # small reason passes through untouched.
     huge_reason = "unknown factory run '" + "x" * 300_000 + "'"
     frame = {"event": "done", "id": "r", "status": "error", "reason": huge_reason}
     factory_module._cap_factory_frame(frame)
@@ -8400,23 +7669,16 @@ class FactoryFrameCapTest(unittest.TestCase):
     self.assertEqual(frame["status"], "ok")
     self.assertLess(len(frame["result"]["events"]), 50)
     self.assertEqual(frame["result"]["events"][-1]["seq"], 49)
-    # a single run that cannot fit under the cap keeps exactly one
-    # event before failing loudly (never a silent graph truncation)
     single = {"events": [{"big": "y" * 300_000}]}
     frame = {"event": "done", "id": "r", "status": "ok", "result": dict(single)}
     factory_module._cap_factory_frame(frame)
     self.assertEqual(frame["status"], "error")
     self.assertIn("wire cap", frame["reason"])
-    # a single-run graph that cannot fit under the cap fails loudly
     huge = {"result": {"machine": {"states": [{"id": "x" * 200}] * 2000}}}
     frame = {"event": "done", "id": "r", "status": "ok", **huge}
     factory_module._cap_factory_frame(frame)
     self.assertEqual(frame["status"], "error")
     self.assertIn("wire cap", frame["reason"])
-    # the all-runs reply sheds its own ladder: every row's event tail
-    # floors from the oldest end BEFORE any whole row drops (the
-    # by-ref trim rule applied per row), so this frame keeps all 40
-    # rows with their newest event instead of losing the oldest runs
     run = {"run_id": "r1", "events": [{"big": "y" * 4000}] * 20, "machine": {}}
     frame = {
       "event": "done",
@@ -8432,13 +7694,6 @@ class FactoryFrameCapTest(unittest.TestCase):
     self.assertTrue(all(len(row["events"]) == 1 for row in rows))
 
   def test_the_cap_drops_terminal_rows_before_live_ones(self) -> None:
-    # The live-exactness contract under the wire cap: the oldest row
-    # is LIVE (a resident run with children in flight, started before
-    # the terminal history), and the bulk is structural (the machine
-    # payload, not the event tail), so the tail lever cannot save the
-    # frame — the drop must take terminal rows oldest-first and keep
-    # the live row, never the blind oldest-first drop that would
-    # strand the live run's dock count, panel, and off-guard read.
     live = {
       "runId": "r-live",
       "state": "running",
@@ -8469,10 +7724,6 @@ class FactoryFrameCapTest(unittest.TestCase):
     self.assertLess(len(rows), 31, "terminal rows dropped oldest-first to fit")
 
   def test_a_live_row_never_silently_drops(self) -> None:
-    # The endgame: only live rows remain and the frame still cannot
-    # fit — the cap fails loudly instead of silently dropping a live
-    # row (a trimmed success would undercount the dock and lie to the
-    # `/factory off` guard; the honest answer is the loud failure).
     live_big = {
       "runId": "r-big",
       "state": "running",
@@ -8501,17 +7752,6 @@ class FactoryFrameCapTest(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
-
-
-# ---------------------------------------------------------------------------
-# Machine library: MACHINE.md parse, render, gate, resolution, run.
-#
-# New-feature coverage (the machine library): the file format round-trips
-# (export -> import -> identical validated spec), the import gate refuses
-# invalid specs with the write-time validator's exact errors and never
-# persists, library resolution is repo-first/user-second, and
-# rlm.factory.run falls back to the library for machine names.
-# ---------------------------------------------------------------------------
 
 
 def machine_file_text(
@@ -8598,7 +7838,6 @@ class MachineFileParseTest(unittest.TestCase):
         frontmatter="---\nname: sweep\ndescription: A machine.\n---", body="x"
       )
     )
-    # Missing the spec fence is reported too, but the frontmatter still parsed:
     self.assertIsNone(machine)
     machine2, errors2 = self.parse(
       machine_file_text(
@@ -8633,10 +7872,6 @@ class MachineFileParseTest(unittest.TestCase):
     )
 
   def test_multiline_descriptions_are_rejected(self) -> None:
-    # The description is one listing row by contract, so a quoted
-    # frontmatter value that decodes an embedded line break is a format
-    # error with its own sentence — not a machine whose listing renders
-    # across several terminal lines.
     for description in ('"A machine that\\nsweeps."', '"A machine that\\rsweeps."'):
       machine, errors = self.parse(
         machine_file_text(
@@ -8847,7 +8082,6 @@ class MachineFileRoundTripTest(unittest.TestCase):
     first = self.out_dir / "first.MACHINE.md"
     export_factory_spec(spec, first, name="sweep", description="A machine that sweeps.")
     import_machine(first, target_dir=self.library)
-    # Export the imported library machine (verbatim copy) and re-import: bytes never move.
     second = self.out_dir / "second.MACHINE.md"
     export_machine("sweep", second, repo_dir=None, user_dir=self.library)
     self.assertEqual(
@@ -8885,10 +8119,6 @@ class ImportGateTest(unittest.TestCase):
     self.assertEqual(stored.read_text(encoding="utf-8"), text)
 
   def test_import_preserves_crlf_and_cr_files_byte_for_byte(self) -> None:
-    # The import persists the SUPPLIED file: a valid CRLF or CR machine
-    # keeps its exact bytes (a read_text/write_text round trip would
-    # silently rewrite every line ending), and the stored copy still
-    # parses.
     text = machine_file_text(spec_json=json.dumps(valid_dag()))
     self.sources.mkdir(parents=True, exist_ok=True)
     for line_ending in ("\r\n", "\r"):
@@ -8951,10 +8181,6 @@ class ImportGateTest(unittest.TestCase):
     self.assertFalse(self.library.exists())
 
   def test_import_rejects_multiline_descriptions_and_persists_nothing(self) -> None:
-    # A quoted description decoding an embedded newline renders the
-    # machine across several listing rows: the import gate refuses it
-    # with the format's own sentence, exactly like any other parse
-    # failure.
     path = self.write_source(
       machine_file_text(
         frontmatter=(
@@ -8980,8 +8206,6 @@ class ImportGateTest(unittest.TestCase):
     self.assertFalse(result["created"])
 
   def test_import_gate_is_the_write_time_validator(self) -> None:
-    # The exact sentences import_machine raises are the write-time
-    # validator's: bypassing the gate must fail the reject test above.
     invalid_spec = {"states": [{"id": "a", "entry": True, "subagent": 5}]}
     path = self.write_source(machine_file_text(spec_json=json.dumps(invalid_spec)))
     with self.assertRaises(ValueError) as ctx:
@@ -9025,8 +8249,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual(machine.description, "The repo machine.")
 
   def test_frontmatter_name_wins_over_the_directory_name(self) -> None:
-    # Mirrors the skill library: the declared name is the machine's
-    # name even when its directory is named differently.
     directory = self.user / "renamed-dir"
     directory.mkdir(parents=True)
     (directory / "MACHINE.md").write_text(
@@ -9040,11 +8262,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual([entry["name"] for entry in listed], ["sweep"])
 
   def test_the_declared_name_wins_over_the_directory_name(self) -> None:
-    # The fast path reads <dir>/<name>/MACHINE.md but only returns it
-    # when its DECLARED name matches: a directory named `misdir`
-    # holding `name: actual` is not the machine `misdir` — it resolves
-    # as `actual` (and a repo machine declared `sweep` is never
-    # shadowed by a `sweep/` directory that declares another name).
     directory = self.user / "misdir"
     directory.mkdir(parents=True)
     (directory / "MACHINE.md").write_text(
@@ -9058,8 +8275,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertIn("unknown machine 'misdir'", str(raised.exception))
 
   def test_a_directory_named_machine_shadowing_is_refused(self) -> None:
-    # repo/sweep/ declares `other`: asking for `sweep` must not return
-    # that file, and a user machine legitimately named `sweep` wins.
     misnamed = self.repo / "sweep"
     misnamed.mkdir(parents=True)
     (misnamed / "MACHINE.md").write_text(
@@ -9112,11 +8327,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual([entry["name"] for entry in listed], ["good"])
 
   def test_list_machines_excludes_spec_invalid_files_with_their_errors(self) -> None:
-    # The listing reports only machines resolve/run can use: a repo
-    # file whose spec fails the write-time validator never wins the
-    # name, a valid user machine shows instead, and the exact
-    # validator sentences ride the scan warnings (the CLI list
-    # surface) naming the broken file.
     invalid = self.store(
       self.repo, "sweep", "The broken repo machine.", spec={"states": []}
     )
@@ -9144,13 +8354,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertIn("frontmatter description is required", str(ctx.exception))
 
   def test_resolve_machine_reports_non_utf8_files_as_broken(self) -> None:
-    # A machine file that exists but does not decode is a broken library
-    # file, exactly like one that fails to parse: the decode error rides
-    # the broken frame with the SAME sentence the listing scan warns
-    # with (the shared verdict's wording, path-prefixed).
-    # (UnicodeDecodeError is a ValueError, so an unguarded read would
-    # instead surface through run_factory's name-rule arm as an
-    # invalid id.)
     corrupt = self.user / "broken" / "MACHINE.md"
     corrupt.parent.mkdir(parents=True, exist_ok=True)
     corrupt.write_bytes(b"\xff\xfe\xff not utf-8")
@@ -9161,15 +8364,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertIn(str(corrupt), str(ctx.exception))
 
   def test_resolve_machine_reports_spec_invalid_files_as_broken(self) -> None:
-    # A file that parses but carries a spec the write-time validator
-    # rejects is the exists-but-broken case at resolve time when it is
-    # the name's only carrier — the exact broken frame naming the file,
-    # never a usable machine the run rejects late, and never a missing
-    # frame. The scan path below skips one in a differently-named
-    # directory, so an unknown name keeps the missing frame instead of
-    # resolving a spec-invalid file, and a file at the name's directory
-    # that DECLARES another name never carried the requested one: the
-    # invalid file claims no name on either surface.
     invalid = self.store(
       self.repo, "sweep", "The broken repo machine.", spec={"states": []}
     )
@@ -9205,13 +8399,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertIn("unknown machine 'warp'", str(misnamed_ctx.exception))
 
   def test_list_and_resolve_agree_on_spec_invalid_files(self) -> None:
-    # Cursor's finding: the scan skips a spec-invalid repo machine so
-    # the listing surfaces a valid user machine of the same name, but
-    # resolve still raised broken on the repo file — `factory list`
-    # advertised a machine that run and export refused. Both surfaces
-    # now share _read_library_machine's verdict: an invalid file never
-    # claims its name, so the valid user machine serves exactly where
-    # the listing shows it, and export copies it verbatim.
     self.store(self.repo, "sweep", "The broken repo machine.", spec={"states": []})
     user_path = self.store(self.user, "sweep", "The user machine.")
     listed = list_machines(repo_dir=self.repo, user_dir=self.user)
@@ -9233,11 +8420,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
   def test_resolve_falls_through_parse_broken_files_to_valid_user_machines(
     self,
   ) -> None:
-    # The shared verdict covers every invalidity class: a repo file
-    # that fails to parse claims its name no more than a spec-invalid
-    # one, so the valid user machine serves on both surfaces (the
-    # listing always skipped it) instead of resolve raising broken on
-    # the repo file.
     broken = self.repo / "sweep" / "MACHINE.md"
     broken.parent.mkdir(parents=True)
     broken.write_text("no frontmatter", encoding="utf-8")
@@ -9249,9 +8431,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual(machine.description, "The user machine.")
 
   def test_one_non_utf8_file_never_poisons_the_listing_scan(self) -> None:
-    # The shared scan skips a non-decodable file like any other broken
-    # one (its warning rides the CLI list surface), so it can neither
-    # break the listing nor reframe an unrelated unknown name.
     self.store(self.repo, "builder", "Builds.")
     corrupt = self.user / "zz-corrupt" / "MACHINE.md"
     corrupt.parent.mkdir(parents=True, exist_ok=True)
@@ -9284,10 +8463,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual(path, self.repo / "sweep" / "MACHINE.md")
 
   def test_the_bundled_library_ships_inside_the_runtime_package(self) -> None:
-    # The repo level is the packaged library: the machines directory
-    # beside this module (site-packages/rlm/machines in an installed
-    # kernel, src/rlm/machines in a checkout), so an installed kernel
-    # resolves the seeds a checkout does. The env override still wins.
     packaged = Path(factory_module.__file__).resolve().parent / "machines"
     repo_dir = repo_machines_dir()
     self.assertEqual(repo_dir, packaged)
@@ -9296,9 +8471,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
       self.assertEqual(repo_machines_dir(), self.repo)
 
   def test_the_shipped_seed_machines_validate_clean(self) -> None:
-    # The repo-level library resolves as the packaged directory and the
-    # shipped examples parse, validate, and canonicalize: a broken seed
-    # fails here before it can ship.
     repo_dir = repo_machines_dir()
     names = {
       entry["name"]
@@ -9325,8 +8497,6 @@ class MachineLibraryResolutionTest(unittest.TestCase):
       self.assertEqual(machine_two.spec, machine.spec, name)
 
   def test_the_shipped_seed_machines_never_park(self) -> None:
-    # No seed waits on anyone: each runs the default failure policy and
-    # every state settles (no resident stays behind its run).
     names = ("review-sweep", "builder", "pr-manager")
     shapes = {}
     for name in names:
@@ -9437,9 +8607,6 @@ class MachineCliDispatchTest(unittest.TestCase):
     self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
 
   def test_export_dispatch_resolves_the_library_only(self) -> None:
-    # A fresh CLI process has no session state, so the dispatch resolves
-    # library machines only: a stored factory entry never intercepts
-    # the CLI's export, even when one exists.
     self.agent_home.mkdir(parents=True, exist_ok=True)
     (self.agent_home / "settings.json").write_text(
       json.dumps({"factory": {"enabled": True}}), encoding="utf-8"
@@ -9516,10 +8683,6 @@ class ExportMachineTest(unittest.TestCase):
     self.addCleanup(
       lambda: setattr(factory_module, "_DEFAULT_EXECUTOR", self.previous_executor)
     )
-    # The opt-in gate: create_factory (below) refuses while the
-    # `factory.enabled` setting is off, so the agent dir points at an
-    # isolated temp dir whose settings file writes the real document
-    # shape the daemon writes -- the core's enabled-fixture pattern.
     agent_temp = TemporaryDirectory()
     self.addCleanup(agent_temp.cleanup)
     self._isolate_agent_dir(agent_temp.name)
@@ -9555,8 +8718,6 @@ class ExportMachineTest(unittest.TestCase):
     self.assertEqual(out.read_text(encoding="utf-8"), text)
 
   def test_export_refuses_to_silently_overwrite_the_target(self) -> None:
-    # A fresh target only: an existing file refuses (overwrite=True is
-    # the explicit opt-in), so an export never clobbers a user file.
     text = machine_file_text(
       description="A machine that sweeps.", spec_json=json.dumps(valid_dag())
     )
@@ -9576,9 +8737,6 @@ class ExportMachineTest(unittest.TestCase):
     self.assertEqual(out.read_text(encoding="utf-8"), text)
 
   def test_export_refuses_a_symlinked_target_without_following_it(self) -> None:
-    # The no-overwrite path creates the file exclusively, so a symlink
-    # planted at the target refuses instead of being followed and its
-    # victim keeps its bytes.
     text = machine_file_text(
       description="A machine that sweeps.", spec_json=json.dumps(valid_dag())
     )
@@ -9596,9 +8754,6 @@ class ExportMachineTest(unittest.TestCase):
     self.assertTrue(link.is_symlink())
 
   def test_multiline_entry_content_exports_as_one_line(self) -> None:
-    # A stored entry's content is free prose; a machine description
-    # must be a single line, so the export collapses it instead of
-    # refusing a perfectly ordinary entry.
     self.harness.create_factory(
       "multiline",
       "First line of prose.\nSecond line of prose.\n\nThird paragraph.",
@@ -9629,9 +8784,6 @@ class ExportMachineTest(unittest.TestCase):
     self.assertIn("Overwrite.", out.read_text(encoding="utf-8"))
 
   def test_spec_export_multiline_description_is_one_sentence(self) -> None:
-    # The single-line rule lives in machine_description_errors alone:
-    # one defect, one sentence, whether the description arrives as a
-    # parsed frontmatter value or an export argument.
     with self.assertRaises(ValueError) as raised:
       export_factory_spec(
         valid_machine(),
@@ -9749,12 +8901,7 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
     patcher = patch.object(rlm_module, "host_request", self.host)
     patcher.start()
     self.addCleanup(patcher.stop)
-    # Isolate the library resolution from this machine's real home dir.
     agent_home = root / "agent-home"
-    # The library run routes through rlm.factory.run, so it inherits the
-    # opt-in gate: the isolated agent dir carries the same enabled
-    # settings document the core's executor tests write (the real file
-    # shape the daemon writes), or the disabled default refuses the run.
     agent_home.mkdir(parents=True, exist_ok=True)
     (agent_home / "settings.json").write_text(
       json.dumps({"factory": {"enabled": True}}), encoding="utf-8"
@@ -9846,10 +8993,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
 
   @async_test
   async def test_an_invalid_name_still_reports_the_unknown_spec_frame(self) -> None:
-    # A stored-entry id that is not a legal machine name (spaces,
-    # capitals) can never resolve from the library: the lookup must
-    # not surface the bare name-rule sentence, losing the unknown-spec
-    # frame.
     with self.assertRaises(ValueError) as raised:
       await rlm_module.rlm.factory.run("My Spec")
     message = str(raised.exception)
@@ -9862,8 +9005,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
   async def test_a_broken_library_file_names_its_errors_not_a_missing_name(
     self,
   ) -> None:
-    # A file that exists but fails to parse reports the exact parse
-    # errors; it never pretends the name is unknown.
     directory = self.library / "broken"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "MACHINE.md").write_text(
@@ -9880,11 +9021,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
   async def test_a_spec_invalid_library_file_is_broken_not_a_late_rejection(
     self,
   ) -> None:
-    # A file that parses but carries a spec the write-time validator
-    # rejects is the exists-but-broken case at resolve time: the run
-    # refuses with the exact validator sentences naming the file,
-    # never a late canonicalize error after resolution, and nothing
-    # spawns.
     path = self.store_machine_file("sweep", {"states": []})
     with self.assertRaises(ValueError) as raised:
       await rlm_module.rlm.factory.run("sweep")
@@ -9899,13 +9035,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
   async def test_an_invalid_repo_machine_never_shadows_a_valid_user_machine(
     self,
   ) -> None:
-    # Cursor's follow-up finding: the listing scan skips a spec-invalid
-    # repo machine so a valid user machine of the same name surfaces,
-    # but the run still raised exists-but-broken on the repo file —
-    # `factory list` advertised a machine the run refused. Run, resolve,
-    # and export share the listing's verdict, so the run serves the
-    # user machine the listing advertises; the invalid repo file never
-    # shadows it and never masquerades as usable.
     self.store_machine_file("sweep", {"states": []})
     agent_home = Path(os.environ["EUKHE_CODING_AGENT_DIR"])
     user_file = agent_home / "machines" / "sweep" / "MACHINE.md"
@@ -9932,10 +9061,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
 
   @async_test
   async def test_a_non_utf8_library_file_is_broken_not_an_invalid_name(self) -> None:
-    # A machine file that exists but does not decode is a broken library
-    # file: the run reports it in the exists-but-broken frame, never as
-    # an invalid machine name (the name-rule arm must not swallow the
-    # decode error).
     directory = self.library / "sweep"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "MACHINE.md").write_bytes(b"\xff\xfe\xff not utf-8")
@@ -9949,9 +9074,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
 
   @async_test
   async def test_one_corrupt_library_file_never_reframes_unknown_names(self) -> None:
-    # One non-decodable file skips in the listing scan like any broken
-    # file: an unrelated unknown name keeps the unknown-spec frame, never
-    # the name-rule arm the decode error would otherwise reach.
     corrupt = self.library / "zz-corrupt"
     corrupt.mkdir(parents=True, exist_ok=True)
     (corrupt / "MACHINE.md").write_bytes(b"\xff\xfe")
@@ -9965,11 +9087,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
 
   @async_test
   async def test_the_opt_in_gate_refuses_library_runs_while_disabled(self) -> None:
-    # The library run routes through rlm.factory.run, so it inherits the
-    # opt-in gate and the refusal precedes library resolution: while the
-    # setting is off, a stored library machine name is refused with the
-    # one disabled message -- never an unknown-spec error, never a run
-    # -- and nothing spawns.
     self.store_machine_file("sweep", {"nodes": [{"id": "a", "subagent": "worker"}]})
     agent_home = Path(os.environ["EUKHE_CODING_AGENT_DIR"])
     (agent_home / "settings.json").write_text(
@@ -9979,7 +9096,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
       await rlm_module.rlm.factory.run("sweep")
     self.assertEqual(str(raised.exception), factory_module.FACTORY_DISABLED_MESSAGE)
     self.assertEqual(self.host.calls, [])
-    # No settings file at all is the same disabled default.
     (agent_home / "settings.json").unlink()
     with self.assertRaises(ValueError) as raised:
       await rlm_module.rlm.factory.run("sweep")
@@ -10009,14 +9125,10 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
     result = await rlm_module.rlm.factory.run("pipeline")
     self.assertEqual(result["machine"], "pipeline")
     run = self.executor._runs[result["run_id"]]
-    # The run executes the compiled machine, and the run's stashed
-    # machine is exactly the canonicalized template.
     self.assertIn("states", run.machine)
     self.assertNotIn("nodes", run.machine)
     self.assertEqual(validate_factory_spec(run.machine), [])
     self.assertEqual(run.machine, canonicalize_factory_spec(run.machine))
-
-  # helpers ------------------------------------------------------------------
 
   async def settle(
     self, run_result: dict[str, Any], *, max_polls: int = 50_000
@@ -10029,10 +9141,6 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
       await yield_loop_turn()
     self.fail(f"run {run_id} never left the running state")
 
-
-# ---------------------------------------------------------------------------
-# The installed-runtime library: the wheel a kernel venv actually installs.
-# ---------------------------------------------------------------------------
 
 _INSTALLED_LIBRARY_RUNNER = r"""
 import asyncio
@@ -10146,9 +9254,6 @@ class StagedRuntimeLibraryTest(unittest.TestCase):
   the staged tree.
   """
 
-  # Names the release staging drops from the runtime tree (the assemble
-  # script's RUNTIME_EXCLUDED_NAMES): the kernel runs the staged layout,
-  # so the test stages the same way.
   STAGING_EXCLUDED = frozenset(
     {"test", "uv.lock", ".venv", "__pycache__", ".pytest_cache"}
   )
@@ -10205,7 +9310,6 @@ class StagedRuntimeLibraryTest(unittest.TestCase):
     self.assertEqual(payload["machine"], "review-sweep")
     machine_path = Path(payload["machine_path"])
     self.assertTrue(machine_path.is_file(), machine_path)
-    # The machine is the staged tree's, not this checkout's source.
     self.assertTrue(
       machine_path.is_relative_to(staged / "src" / "rlm" / "machines"), machine_path
     )

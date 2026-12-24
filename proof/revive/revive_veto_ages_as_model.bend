@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW revive_veto_ages_as_model
-# A stamp at `at`, a boot at at + a: the stamp is never past the skew
-# (at <= (at + a) + k) and its age is a ((at + a) - at), so the veto's
-# freshness is Rv.fresh(m, a).
-
 import Base
 import ../../bend/revive.bend as Rv
 import ../../laws/revive.bend as Revive
@@ -14,7 +9,6 @@ def rva.le0(x: Nat) -> {True{} == Nat.is_le(0n, x) : Bool}:
     case 1n+p:
       {==}
 
-# at is at most (at + a) + k
 def rva.le(at: Nat, +a: Nat, +k: Nat) -> {True{} == Nat.is_le(at, Nat.add(Nat.add(at, a), k)) : Bool}:
   match at:
     case 0n:
@@ -29,7 +23,6 @@ def rva.sub0(a: Nat) -> {a == Nat.sub(a, 0n) : Nat}:
     case 1n+p:
       {==}
 
-# (at + a) - at is a
 def rva.sub(at: Nat, +a: Nat) -> {a == Nat.sub(Nat.add(at, a), at) : Nat}:
   match at:
     case 0n:

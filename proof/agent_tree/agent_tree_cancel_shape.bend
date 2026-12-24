@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW agent_tree_cancel_shape
-#
-# PROOF: the cancel puts cancel_all(n) at p (E.at_edit.edit_at,
-# E.at_edit.node_at_put); cancel_all changes statuses only, so with the
-# statuses forgotten it is n (at_cs.gen, induction on n)
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S
 import ../../laws/agent_tree.bend as AgentTree
 import ./base/edit.bend as E
 
-# the code's cancel of one info, its status forgotten, is the info's
 def at_cs.info(+i: T.Info) -> {AgentTree.unstatus_info(T.cancel_info(i)) == AgentTree.unstatus_info(i) : T.Info}:
   match i:
     case T.Info{st, s, lim, sp, dl, p}:
@@ -24,7 +17,6 @@ def at_cs.info(+i: T.Info) -> {AgentTree.unstatus_info(T.cancel_info(i)) == Agen
         case T.Cancelled{}:
           {==}
 
-# cancel_all(n) with the statuses forgotten is n with the statuses forgotten
 def at_cs.gen(+n: T.Node) -> {AgentTree.unstatus(T.cancel_all(n)) == AgentTree.unstatus(n) : T.Node}:
   match n:
     case T.Leaf{i}:

@@ -3,11 +3,6 @@ use eukhe_types::daemon::WorkerLiveness;
 use super::{json, response_success, DaemonResponse, Ordering, Supervisor};
 
 impl Supervisor {
-  /// Answer the verdict for `selector` without routing to its worker.
-  /// No resident is `Gone`; a resident whose process lives is `Live`
-  /// (a stopping worker included, until its process is gone); a dead
-  /// process the supervisor is still relaunching is `Recovering`, and
-  /// one it stopped or gave up on is `Gone`.
   #[tracing::instrument(skip(self))]
   pub(super) async fn handle_get_worker_liveness(
     &self,
@@ -29,8 +24,6 @@ impl Supervisor {
             descriptor.process_start_id.clone(),
           )
         };
-        // The lease's owner rule: a provably dead or recycled pid
-        // is gone; an unobservable one counts as alive.
         let alive = crate::lease::is_process_alive(pid).unwrap_or(true)
           && start_id.as_deref().is_none_or(|expected| {
             crate::lease::get_process_start_id(pid).is_none_or(|current| current == expected)
@@ -96,10 +89,6 @@ mod tests {
     serde_json::from_value(response.data.expect("data")["liveness"].clone()).expect("typed verdict")
   }
 
-  /// The verdict follows the worker process: a live pid is `Live` however
-  /// its routes fare, a dead one is `Recovering` while the supervisor
-  /// still owns its relaunch and `Gone` once it stopped, and a session no
-  /// resident hosts is `Gone`.
   #[tokio::test]
   async fn the_verdict_follows_the_worker_process() {
     let dir = tempfile::TempDir::new().expect("temp dir");

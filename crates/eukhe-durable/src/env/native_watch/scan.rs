@@ -12,13 +12,9 @@ use crate::env::native::{mtime_ms, read_names};
 use crate::env::node_error::{fs_error, uv_code};
 use crate::env::{FileError, FileErrorCode};
 
-/// In polling mode, recently modified small files are also compared by
-/// content: a second write within the file system's timestamp granularity can
-/// keep size and modification time.
 const HASH_MAX_BYTES: u64 = 256 * 1024;
 const HASH_RECENT_MS: f64 = 5000.0;
 
-/// A watch target with its path resolved and its exclusions applied.
 #[derive(Debug)]
 pub(super) struct ResolvedTarget {
   pub(super) path: String,
@@ -28,14 +24,11 @@ pub(super) struct ResolvedTarget {
 }
 
 impl ResolvedTarget {
-  /// TS `excluded(target, name)`.
   pub(super) fn excluded(&self, name: &str) -> bool {
     (self.hidden && name.starts_with('.')) || self.names.contains(name)
   }
 }
 
-/// What a path is, not following a final symbolic link unless recorded by
-/// `stat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EntryKind {
   File,
@@ -44,29 +37,23 @@ pub(super) enum EntryKind {
   Other,
 }
 
-/// What a snapshot remembers of one path. Directories and ancestors are
-/// compared by identity only. Equality is TS `sameEntry`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Entry {
   pub(super) kind: EntryKind,
   pub(super) dev: u64,
   pub(super) ino: u64,
   pub(super) size: u64,
-  /// Node's `stats.mtimeMs`: `sec * 1e3 + nsec / 1e6` as a double.
   pub(super) mtime_ms: f64,
   pub(super) hash: Option<String>,
 }
 
 pub(super) type Snapshot = HashMap<String, Entry>;
 
-/// A scan: the snapshot, and targets that are symbolic links to files, whose
-/// files need their own watchers (in insertion order).
 pub(super) struct Scan {
   pub(super) snapshot: Snapshot,
   pub(super) linked_files: Vec<String>,
 }
 
-/// TS `isDenied`.
 fn is_denied(error: &io::Error) -> bool {
   matches!(uv_code(error), "EACCES" | "EPERM")
 }
@@ -84,7 +71,6 @@ fn kind_of(metadata: &Metadata) -> EntryKind {
   }
 }
 
-/// JS `Date.now()`: whole milliseconds since the epoch.
 #[expect(
   clippy::cast_precision_loss,
   reason = "Date.now() is a double; milliseconds since the epoch stay far below 2^53"
@@ -96,7 +82,6 @@ fn now_ms() -> f64 {
   }
 }
 
-/// TS `entryOf`.
 fn entry_of(metadata: &Metadata, hash: Option<String>) -> Entry {
   let kind = kind_of(metadata);
   let (size, mtime_ms) = if kind == EntryKind::Directory {
@@ -114,8 +99,6 @@ fn entry_of(metadata: &Metadata, hash: Option<String>) -> Entry {
   }
 }
 
-/// TS `#scan`, run on a blocking thread. `polling` is the watcher's live mode,
-/// read whenever a file is recorded.
 pub(super) fn scan(
   targets: &[ResolvedTarget],
   polling: &AtomicBool,
@@ -135,9 +118,7 @@ pub(super) fn scan(
       if scanner.snapshot.contains_key(&ancestor) {
         continue;
       }
-      // A missing or unreadable ancestor is not recorded (TS `.catch(() => undefined)`).
       if let Ok(metadata) = fs::symlink_metadata(&ancestor) {
-        // Identity only: an ancestor's own timestamps change with every unrelated sibling.
         let entry = Entry {
           size: 0,
           mtime_ms: 0.0,
@@ -174,14 +155,8 @@ struct Scanner<'a> {
   max_directories: usize,
   snapshot: Snapshot,
   linked_files: Vec<String>,
-  /// Directories are counted once, but traversed once per target:
-  /// overlapping targets differ in recursion and exclusions, and an entry
-  /// recorded for one target must still be descended into for another.
   counted: HashSet<String>,
   traversed: HashSet<(usize, String)>,
-  /// Kinds of listed entries, not following links: a target that links to a
-  /// directory is recorded by `stat`, but symbolic links below a recursive
-  /// target are not followed.
   listed: HashMap<String, EntryKind>,
 }
 
@@ -205,7 +180,6 @@ impl Scanner<'_> {
       && metadata.size() <= HASH_MAX_BYTES
       && now_ms() - mtime_ms(metadata) < HASH_RECENT_MS
     {
-      // An unreadable file is compared without its hash (TS `() => undefined`).
       hash = fs::read(path)
         .ok()
         .map(|content| format!("{:x}", Sha256::digest(content)));
@@ -215,8 +189,6 @@ impl Scanner<'_> {
       .insert(path.to_owned(), entry_of(metadata, hash));
   }
 
-  /// The names of `directory` for the `index`th target, or `None` when it
-  /// was already traversed for that target or is skipped.
   fn list(
     &mut self,
     index: usize,
@@ -229,8 +201,6 @@ impl Scanner<'_> {
     match read_names(directory) {
       Ok(names) => Ok(Some(names)),
       Err(error) => {
-        // The watched directory itself must be readable; below it, unreadable
-        // directories are skipped.
         if matches!(uv_code(&error), "ENOENT" | "ENOTDIR")
           || (directory != target.path && is_denied(&error))
         {
@@ -241,9 +211,6 @@ impl Scanner<'_> {
     }
   }
 
-  /// TS `scanDirectory(index, target, target.path)`: the same depth-first
-  /// order, with an explicit stack instead of recursion so deep trees cannot
-  /// exhaust the thread's stack.
   fn scan_directory(&mut self, index: usize, target: &ResolvedTarget) -> Result<(), FileError> {
     let mut stack: Vec<(String, std::vec::IntoIter<String>)> = Vec::new();
     if let Some(names) = self.list(index, target, &target.path)? {
@@ -261,13 +228,11 @@ impl Scanner<'_> {
       let kind = if let Some(kind) = self.listed.get(&path) {
         *kind
       } else {
-        // An entry gone before its metadata is read is skipped.
         let Ok(metadata) = fs::symlink_metadata(&path) else {
           continue;
         };
         let kind = kind_of(&metadata);
         self.listed.insert(path.clone(), kind);
-        // A target's own entry (following links) wins over its listing by another target.
         if !self.snapshot.contains_key(&path) {
           self.record(&path, &metadata);
         }
@@ -284,34 +249,29 @@ impl Scanner<'_> {
   }
 }
 
-/// Linux `statfs` magic numbers of file systems that accept watches but do not
-/// report changes made elsewhere.
 #[cfg(target_os = "linux")]
 const UNRELIABLE_FILE_SYSTEMS: [nix::sys::statfs::FsType; 12] = {
   use nix::sys::statfs::FsType;
   [
-    FsType(0x6969),      // NFS
-    FsType(0x517b),      // SMB
-    FsType(0xff53_4d42), // CIFS
-    FsType(0xfe53_4d42), // SMB2
-    FsType(0x6573_5546), // FUSE (sshfs, Android shared storage)
-    FsType(0x0102_1997), // 9P (WSL2 Windows drives)
-    FsType(0x0bd0_0bd0), // Lustre
-    FsType(0x4750_4653), // GPFS
-    FsType(0x00c3_6400), // Ceph
-    FsType(0x5346_414f), // OpenAFS
-    FsType(0x6b41_4653), // kAFS
-    FsType(0x5dca_2df5), // sdcardfs
+    FsType(0x6969),
+    FsType(0x517b),
+    FsType(0xff53_4d42),
+    FsType(0xfe53_4d42),
+    FsType(0x6573_5546),
+    FsType(0x0102_1997),
+    FsType(0x0bd0_0bd0),
+    FsType(0x4750_4653),
+    FsType(0x00c3_6400),
+    FsType(0x5346_414f),
+    FsType(0x6b41_4653),
+    FsType(0x5dca_2df5),
   ]
 };
 
-/// Whether any path, or its nearest existing ancestor, is on a file system
-/// that does not report remote changes. Run on a blocking thread.
 #[cfg(target_os = "linux")]
 pub(super) fn any_unreliable(paths: &[String]) -> bool {
   for path in paths {
     for candidate in std::iter::once(path.clone()).chain(ancestors_of(path)) {
-      // A path that cannot be examined defers to its parent (TS `.catch(() => undefined)`).
       let Ok(info) = nix::sys::statfs::statfs(candidate.as_str()) else {
         continue;
       };
@@ -324,8 +284,6 @@ pub(super) fn any_unreliable(paths: &[String]) -> bool {
   false
 }
 
-/// `statfs` magic numbers are Linux's; elsewhere every file system counts as
-/// reliable, as in TS.
 #[cfg(target_os = "macos")]
 pub(super) fn any_unreliable(_paths: &[String]) -> bool {
   false

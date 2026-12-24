@@ -2,7 +2,6 @@ use reqwest::header::HeaderMap;
 
 use eukhe_types::pi_ai::{IndexMap, ProviderHeaders};
 
-/// Auth is supplied by any accepted, nonblank header, even among case aliases.
 pub(crate) fn has_nonblank_header(headers: Option<&ProviderHeaders>, names: &[&str]) -> bool {
   headers.is_some_and(|headers| {
     headers.iter().any(|(key, value)| {
@@ -14,12 +13,10 @@ pub(crate) fn has_nonblank_header(headers: Option<&ProviderHeaders>, names: &[&s
   })
 }
 
-/// Fetch's isomorphic decode of a header value: each byte is one code point.
 fn isomorphic_decode(bytes: &[u8]) -> String {
   bytes.iter().copied().map(char::from).collect()
 }
 
-/// Join all values for `name`, decoding each byte as one code point.
 pub(super) fn joined_header(headers: &HeaderMap, name: &str) -> Option<String> {
   let mut values = headers.get_all(name).iter();
   let first = values.next()?;
@@ -31,9 +28,6 @@ pub(super) fn joined_header(headers: &HeaderMap, name: &str) -> Option<String> {
   Some(joined)
 }
 
-/// TS `headersToRecord(headers)`: the `Headers.entries()` view of a response's
-/// headers. Names are lowercase and sorted; repeated values join with `", "`,
-/// except `set-cookie`, whose entries stay separate (so the last one wins).
 #[must_use]
 pub fn headers_to_record(headers: &HeaderMap) -> IndexMap<String, String> {
   let mut names: Vec<&str> = headers
@@ -57,10 +51,6 @@ pub fn headers_to_record(headers: &HeaderMap) -> IndexMap<String, String> {
   record
 }
 
-/// TS `providerHeadersToRecord(...headerSources)`: merge header sources in
-/// order, case-insensitively; a later source overrides an earlier one (keeping
-/// its own spelling and moving to the end), and a `None` value removes the
-/// header. `None` when nothing remains.
 #[must_use]
 pub fn provider_headers_to_record(
   sources: &[Option<&ProviderHeaders>],

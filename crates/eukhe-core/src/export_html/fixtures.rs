@@ -15,7 +15,6 @@ const FIXTURES: &str = concat!(
   "/assets/export-html/fixtures.ts"
 );
 
-/// A usage block with `total` tokens, `input` of them read.
 fn usage(input: u64, total: u64) -> Value {
   json!({
       "input": input, "output": total - input, "cacheRead": 0, "cacheWrite": 0,
@@ -24,7 +23,6 @@ fn usage(input: u64, total: u64) -> Value {
   })
 }
 
-/// An assistant message with `content`, stopping for `stop_reason`.
 fn assistant(content: &Value, stop_reason: &str, timestamp: u64) -> Value {
   json!({
       "role": "assistant", "content": content, "api": "anthropic-messages",
@@ -33,7 +31,6 @@ fn assistant(content: &Value, stop_reason: &str, timestamp: u64) -> Value {
   })
 }
 
-/// A tool result for `id`.
 fn tool_result(
   id: &str,
   name: &str,
@@ -51,9 +48,6 @@ fn tool_result(
   message
 }
 
-/// The session's entries after its header: every `FileEntry` kind and
-/// every `AgentMessage` role, the tool calls each template card renders
-/// (with arguments a model got wrong too), and one branch.
 fn rows() -> Vec<Value> {
   let text = |text: &str| json!({ "type": "text", "text": text });
   let image = json!({ "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" });
@@ -225,10 +219,6 @@ fn rows() -> Vec<Value> {
   ]
 }
 
-/// The legacy session file: a header, then `rows()` chained by `parentId`
-/// (`e1`, `e2`, …), but for a branch from `e8`: the two rows before the last
-/// (an error and an aborted reply). The last row, the leaf, continues the
-/// main chain.
 fn write_session(path: &Path) {
   let header = json!({
       "type": "session", "version": CURRENT_SESSION_VERSION, "id": "fixture",
@@ -269,8 +259,6 @@ fn write_session(path: &Path) {
   std::fs::write(path, lines.join("\n") + "\n").expect("write the fixture session");
 }
 
-/// `data` with the durable entry ids (random) renamed `d1`, `d2`, … in
-/// entry order wherever they appear, and the export time fixed.
 fn stable(mut data: Value) -> Value {
   fn rename(value: &mut Value, ids: &HashMap<String, String>) {
     match value {
@@ -299,8 +287,6 @@ fn stable(mut data: Value) -> Value {
   data
 }
 
-/// The `tools` the daemon's live export writes (`name`, `description`,
-/// `parameters` of each current tool).
 fn live_tools() -> Vec<Value> {
   let tools: Vec<Tool> = serde_json::from_value(json!([
         {

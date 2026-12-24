@@ -21,12 +21,6 @@ use super::{
   ProviderWireEvent,
 };
 
-/// Pull the provider's next event, unless the run is aborted meanwhile.
-/// Racing the two is what lets an interrupt land while the model is
-/// thinking or between tool calls, instead of on the provider's next frame
-/// seconds later.
-///
-/// `None` is the abort; `Some(None)` is the provider's stream ending.
 async fn pulled<S>(
   events: &mut S,
   cancelled: Option<&tokio_util::sync::CancellationToken>,
@@ -45,7 +39,6 @@ where
   }
 }
 
-/// The wrapped request's driver.
 pub(super) async fn run_request(
   inner: Arc<Inner>,
   model: Model,
@@ -93,7 +86,6 @@ pub(super) async fn run_request(
   let mut primary_dispatch = Arc::clone(&original);
   let mut dispatch = original;
   let mut chain: Vec<Model> = Vec::new();
-  // The chain has one slot per provider; account changes keep that slot.
   let mut serving_at = 0;
   let mut tried: Vec<Tried> = Vec::new();
   let mut switches = 0u32;
@@ -101,8 +93,6 @@ pub(super) async fn run_request(
   let mut backup_failures: Vec<(String, String)> = Vec::new();
   let mut moved = Vec::new();
   let mut left_for = None;
-  // The waits for an account's reset the request may still take: the
-  // run's retries.
   let mut account_waits = retry_limit(&settings);
   let dead = provider_dead_login(&inner, &primary.provider)
     .filter(|dead| failover.enabled && (!images || dead.moved_to.input.contains(&Modality::Image)));
@@ -126,9 +116,6 @@ pub(super) async fn run_request(
       );
       return;
     }
-    // Each attempt opens with its own `start`, which drops the failed
-    // attempt's partial downstream (the event protocol). A provider
-    // whose login refresh just failed gets no send on the stale login.
     let response = match take_login_failure(&inner.logins, &serving.provider) {
       Some(error) => login_failed_stream(serving, &error),
       None => dispatch(serving, &context),
@@ -150,7 +137,6 @@ pub(super) async fn run_request(
           if let Some(message) = response.result().now_or_never() {
             break message;
           }
-          // The provider ended without a terminal event or result.
           out.end(None);
           return;
         }
@@ -180,13 +166,9 @@ pub(super) async fn run_request(
       }
     };
     if crate::admission::is_admission_capacity_failure(&message) {
-      // A legacy authority's capacity rejection is not an account or provider
-      // failure. Never spend another request or change the serving model for it.
       finish_error(&out, ErrorReason::Error, message);
       return;
     }
-    // The message, not the event envelope, determines the outcome.
-    // Only errors and pending terminals enter the failure walk.
     let done = match message.stop_reason {
       StopReason::Stop => Some(DoneReason::Stop),
       StopReason::Length => Some(DoneReason::Length),
@@ -199,7 +181,6 @@ pub(super) async fn run_request(
       StopReason::Error | StopReason::Pending => None,
     };
     if let Some(reason) = done {
-      // A switched request reports recovered only for a real answer.
       if switches > 0 {
         let _ = inner.events.send(ProviderWireEvent::AutoRetryEnd {
           success: true,
@@ -236,7 +217,6 @@ pub(super) async fn run_request(
     let reference = model_reference(serving);
     let on_primary = reference == primary_reference;
     if on_primary {
-      // This attempt owns the latest failure until a move actually happens.
       primary_failure = None;
     } else {
       let error = final_error_of(&message).to_owned();
@@ -286,8 +266,6 @@ pub(super) async fn run_request(
           finish_error(&out, ErrorReason::Aborted, message);
           return;
         }
-        // The account's credential resolves anew; the primary's
-        // own options carried the account before.
         dispatch = original_dispatch(&inner, serving, carried.clone(), simple);
         if on_primary {
           primary_dispatch = Arc::clone(&dispatch);
@@ -316,8 +294,6 @@ pub(super) async fn run_request(
       if let Some(Switch { to, delay_ms }) = next_switch(chain.len(), &tried, &failover) {
         let candidate = &chain[to];
         start_retry(candidate, delay_ms, final_error_of(&message).to_owned());
-        // A return to a provider the request left waits its backoff; an
-        // abort during the wait ends the request.
         if waited_out(&carried, delay_ms).await {
           message.stop_reason = StopReason::Aborted;
           finish_error(&out, ErrorReason::Aborted, message);
@@ -356,7 +332,6 @@ pub(super) async fn run_request(
           why,
           sticky,
         } => {
-          // A login found unusable stays so for the run.
           if why == Why::Login {
             mark_dead_login(
               &inner,
@@ -385,12 +360,8 @@ pub(super) async fn run_request(
         Move::Ends(text) => report = Some(text),
       }
     }
-    // Every backup follows a primary failure (including a dead login).
-    // Surface the primary's latest failure and name the backups tried.
     let mut message = primary_failure.unwrap_or(message);
     let backups = failover_note(&backup_failures);
-    // A request that left its own model and found no other to
-    // answer ends on the reason it left, reported with its fix.
     let report = report.or_else(|| {
       left_for
         .filter(|_| backups.is_some())
@@ -411,15 +382,10 @@ mod tests {
   use eukhe_types::pi_ai::AssistantMessageEvent;
   use std::time::Duration;
 
-  /// Regression: an interrupt must not wait for the provider to speak.
-  /// The request loop used to await the provider's next frame before it
-  /// looked at the run's abort, so Escape on a thinking model appeared
-  /// to do nothing for seconds.
   #[tokio::test]
   async fn an_abort_ends_a_silent_stream_at_once() {
     let controller = AbortController::new();
     let token = controller.signal().cancellation_token();
-    // `pending` never yields: the pull can only end through the abort.
     let mut events = futures::stream::pending::<AssistantMessageEvent>();
     tokio::spawn(async move {
       tokio::time::sleep(Duration::from_millis(50)).await;
@@ -431,8 +397,6 @@ mod tests {
     assert!(pulled.is_none(), "a silent stream must end on the abort");
   }
 
-  /// An abort signal that never fires leaves the pull to the stream, and
-  /// a stream that ends is not an abort.
   #[tokio::test]
   async fn a_live_signal_still_reports_the_streams_end() {
     let controller = AbortController::new();
@@ -441,7 +405,6 @@ mod tests {
     assert_eq!(pulled(&mut events, Some(&token)).await, Some(None));
   }
 
-  /// A request without an abort signal pulls the stream directly.
   #[tokio::test]
   async fn a_request_without_a_signal_just_pulls() {
     let mut events = futures::stream::iter(Vec::<AssistantMessageEvent>::new());

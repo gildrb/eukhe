@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rec_leak_notes_then_fails
-#
-# PROOF: as for a length stop (LRR.rr.leak_first, LRR.rr.leak_go, LRR.rr.leak_past), with the leak cap.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

@@ -17,14 +17,12 @@ use crate::utils::headers::has_nonblank_header;
 use crate::utils::js::{js_trim, json_stringify, utf16_len};
 use crate::utils::provider_env::get_provider_env_value;
 
-/// TS `identity_token: { source: "file", path }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct IdentityTokenSource {
   pub(crate) source: &'static str,
   pub(crate) path: String,
 }
 
-/// TS `authentication` of an `oidc_federation` config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FederationAuthentication {
   #[serde(rename = "type")]
@@ -35,7 +33,6 @@ pub(crate) struct FederationAuthentication {
   pub(crate) identity_token: IdentityTokenSource,
 }
 
-/// TS `AnthropicFederationConfig` (SDK `ClientOptions["config"]`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct AnthropicFederationConfig {
   pub(crate) organization_id: String,
@@ -44,16 +41,12 @@ pub(crate) struct AnthropicFederationConfig {
   pub(crate) authentication: FederationAuthentication,
 }
 
-/// The headers a request may carry auth in, next to an API key.
 const AUTH_HEADERS: [&str; 3] = ["authorization", "x-api-key", "cf-aig-authorization"];
 
-/// TS `hasRequestAuth`.
 pub(crate) fn has_request_auth(api_key: Option<&str>, headers: Option<&ProviderHeaders>) -> bool {
   api_key.is_some_and(|key| !key.is_empty()) || has_nonblank_header(headers, &AUTH_HEADERS)
 }
 
-/// TS `getAnthropicFederation`: only for the `anthropic` provider and only
-/// when no key or auth header was resolved.
 pub(crate) fn get_anthropic_federation(
   model: &Model,
   api_key: Option<&str>,
@@ -96,16 +89,13 @@ fn now_as_seconds() -> f64 {
   let elapsed = SystemTime::now()
     .duration_since(UNIX_EPOCH)
     .unwrap_or_default();
-  // TS `Math.floor(Date.now() / 1000)`.
   elapsed.as_secs_f64().floor()
 }
 
-/// SDK `WorkloadIdentityError` / `AnthropicError` (JS name `Error`).
 fn identity_error(message: String) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// SDK `requireSecureTokenEndpoint`.
 fn require_secure_token_endpoint(base_url: &str) -> Result<(), Thrown> {
   if base_url.is_empty() {
     return Ok(());
@@ -133,7 +123,6 @@ fn require_secure_token_endpoint(base_url: &str) -> Result<(), Thrown> {
     })
 }
 
-/// SDK `redactSensitive` on a string body.
 fn redact_text(body: &str) -> String {
   if let Ok(parsed) = serde_json::from_str::<JsonValue>(body) {
     return json_stringify(&redact_value(&parsed));
@@ -150,7 +139,6 @@ fn redact_text(body: &str) -> String {
   }
 }
 
-/// SDK `redactSensitive` on parsed data.
 fn redact_value(value: &JsonValue) -> JsonValue {
   match value {
     JsonValue::String(text) => JsonValue::String(redact_text(text)),
@@ -167,14 +155,12 @@ fn redact_value(value: &JsonValue) -> JsonValue {
   }
 }
 
-/// A token from the exchange (TS `{ token, expiresAt }`).
 #[derive(Debug, Clone)]
 struct AccessToken {
   token: String,
   expires_at: f64,
 }
 
-/// The `oidc_federation` provider settings (TS `oidcFederationProvider` config).
 #[derive(Debug, Clone)]
 struct ExchangeConfig {
   identity_token_file: String,
@@ -185,7 +171,6 @@ struct ExchangeConfig {
   base_url: String,
 }
 
-/// SDK `identityTokenFromFile`: reads the JWT on every call.
 async fn read_identity_token(path: &str) -> Result<String, Thrown> {
   let content = tokio::fs::read(path).await.map_err(|error| {
     identity_error(format!(
@@ -205,7 +190,6 @@ async fn read_identity_token(path: &str) -> Result<String, Thrown> {
 static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
   std::sync::LazyLock::new(reqwest::Client::new);
 
-/// SDK `oidcFederationProvider(config)()`: one jwt-bearer token exchange.
 #[allow(clippy::too_many_lines)] // One linear port of the SDK provider body.
 async fn exchange_token(
   config: &ExchangeConfig,
@@ -325,7 +309,6 @@ async fn exchange_token(
   })
 }
 
-/// SDK `parseTokenResponse` (reads at most 1 MiB).
 async fn parse_token_response(
   mut response: reqwest::Response,
   status: u16,
@@ -370,20 +353,15 @@ async fn parse_token_response(
   Ok(data)
 }
 
-/// SDK `TokenCache` state.
 #[derive(Debug, Default)]
 struct TokenCacheState {
   cached: Option<AccessToken>,
   next_force: bool,
   last_advisory_error: f64,
-  /// Bumped by every successful refresh, so callers that waited on the
-  /// refresh lock join the refresh that just finished.
   generation: u64,
   refreshing: bool,
 }
 
-/// The token cache of a federated client (SDK `TokenCache` over
-/// `oidcFederationProvider`): proactive refresh with deduplication.
 #[derive(Debug)]
 pub(crate) struct FederationAuth {
   config: ExchangeConfig,
@@ -411,7 +389,6 @@ impl FederationAuth {
     self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// SDK `TokenCache.getToken`.
   pub(crate) async fn get_token(
     self: &Arc<Self>,
     fetch: Option<&FetchFunction>,
@@ -436,14 +413,12 @@ impl FederationAuth {
     self.refresh(false, fetch).await
   }
 
-  /// SDK `TokenCache.invalidate`.
   pub(crate) fn invalidate(&self) {
     let mut state = self.lock();
     state.cached = None;
     state.next_force = true;
   }
 
-  /// SDK `TokenCache.refresh`: joins an in-flight refresh unless forced.
   async fn refresh(&self, force: bool, fetch: Option<&FetchFunction>) -> Result<String, Thrown> {
     let generation = self.lock().generation;
     let _guard = self.refresh_lock.lock().await;
@@ -471,7 +446,6 @@ impl FederationAuth {
     Ok(token.token)
   }
 
-  /// SDK `TokenCache.backgroundRefresh`: errors keep the stale token.
   fn background_refresh(self: &Arc<Self>, fetch: Option<FetchFunction>) {
     {
       let state = self.lock();
@@ -493,8 +467,6 @@ impl FederationAuth {
   }
 }
 
-/// TS module-level `federationClient`: one token cache for the current
-/// federation config and fetch, shared across requests.
 struct FederationClient {
   key: String,
   fetch: Option<FetchFunction>,
@@ -511,8 +483,6 @@ fn same_fetch(left: Option<&FetchFunction>, right: Option<&FetchFunction>) -> bo
   }
 }
 
-/// The shared federated auth for `base_url` + `config` + `fetch`, rebuilt
-/// when any of them changes.
 pub(crate) fn federation_auth(
   base_url: &str,
   config: &AnthropicFederationConfig,

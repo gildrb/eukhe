@@ -1,20 +1,11 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 
-/// The most rungs a ramp takes: the entry refuses a longer one (no ramp
-/// of more rungs has distinct colors: a channel spans at most 255).
 pub const RAMP_MAX: usize = 255;
 
-/// A color as its red, green and blue channels.
 pub type Rgb = [u8; 3];
 
-/// The `rungs` rungs of the effort ramp from `low` to `high`, lowest
-/// first (`TC.ramp`): rung `rungs` is `high`.
-///
 /// # Panics
-///
-/// When `rungs` is above [`RAMP_MAX`] (the entry refuses it): callers
-/// pass a model's effort ladder, a few levels of the level vocabulary.
 #[must_use]
 pub fn ramp(low: Rgb, high: Rgb, rungs: usize) -> Vec<Rgb> {
   let mut request = Writer::new();
@@ -28,17 +19,11 @@ pub fn ramp(low: Rgb, high: Rgb, rungs: usize) -> Vec<Rgb> {
   })
 }
 
-/// One channel of a reply: a Nat below 256 (read as a tag of 256 values,
-/// so a larger one is malformed at its offset).
 fn channel(reader: &mut Reader<'_>) -> Result<u8, WireError> {
   let value = reader.tag_of(256, "a channel (0 to 255)")?;
   Ok(u8::try_from(value).expect("tag_of(256) answers a value below 256"))
 }
 
-/// The usage band of `tokens` in a `window`-token context (`TC.band`): how
-/// many of the shares 1/2, 7/10 and 9/10 of the window the tokens reach; an
-/// unknown window (0) reaches none. Both counts saturate at the wire's
-/// largest Nat ([`NAT_MAX`], about 10^14 tokens).
 #[must_use]
 pub fn band(tokens: u64, window: u64) -> usize {
   let mut request = Writer::new();
@@ -51,9 +36,6 @@ pub fn band(tokens: u64, window: u64) -> usize {
   })
 }
 
-/// The token index (in the theme's token table) of every color slot of
-/// the terminal UI, in slot order (`TC.roles`): the ink slots, the surface
-/// slots, then the ramp ends, the lift ends and the canvas.
 #[must_use]
 pub fn roles() -> Vec<usize> {
   Entry::TuiColor.evaluate(Writer::new().tag(2), |reader| reader.list(Reader::count))
@@ -63,9 +45,6 @@ pub fn roles() -> Vec<usize> {
 mod tests {
   use super::{band, ramp, roles, NAT_MAX};
 
-  /// Each question reaches the compiled core: a ramp, a band at the
-  /// wire's largest window (no product past the runtime's Nat), the
-  /// roles.
   #[test]
   fn the_codec_carries_each_question_through_the_core() {
     assert_eq!(
@@ -74,7 +53,6 @@ mod tests {
     );
     assert_eq!(band(64_000, 128_000), 1);
     assert_eq!(band(NAT_MAX / 10 * 9, NAT_MAX), 2);
-    // t * 10 is past the runtime's 2^48 - 1: the entry never forms it.
     assert_eq!(band(28_147_497_671_066, 28_147_497_671_066), 3);
     assert_eq!(band(u64::MAX, u64::MAX), 3);
     assert_eq!(roles().len(), 58);

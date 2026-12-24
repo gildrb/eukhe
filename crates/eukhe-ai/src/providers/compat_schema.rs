@@ -21,7 +21,6 @@ fn literals(values: &[&str]) -> Vec<TSchema> {
   values.iter().map(|value| Type::literal(*value)).collect()
 }
 
-/// `sessionAffinityFormat(options)`.
 fn session_affinity_format(options: Options) -> TSchema {
   Type::union_with(
     literals(&["openai", "openai-nosession", "openrouter"]),
@@ -29,7 +28,6 @@ fn session_affinity_format(options: Options) -> TSchema {
   )
 }
 
-/// `thinkingTokenBudgetField(options)`.
 fn thinking_token_budget_field(options: Options) -> TSchema {
   Type::union_with(
     literals(&[
@@ -41,7 +39,6 @@ fn thinking_token_budget_field(options: Options) -> TSchema {
   )
 }
 
-/// `ChatTemplateKwargValueSchema`.
 #[must_use]
 pub fn chat_template_kwarg_value_schema() -> TSchema {
   Type::union([
@@ -63,7 +60,6 @@ pub fn chat_template_kwarg_value_schema() -> TSchema {
   ])
 }
 
-/// `percentileCutoffs(metric)`.
 fn percentile_cutoffs(metric: &str) -> TSchema {
   let cutoff = |percentile: &str| {
     Type::optional(Type::number_with(desc(&format!(
@@ -89,7 +85,6 @@ fn optional_price(text: &str) -> TSchema {
   ))
 }
 
-/// `OpenRouterRoutingSchema`.
 #[must_use]
 #[allow(clippy::too_many_lines)] // One TS schema literal, ported property by property.
 pub fn open_router_routing_schema() -> TSchema {
@@ -224,7 +219,6 @@ pub fn open_router_routing_schema() -> TSchema {
     )
 }
 
-/// `VercelGatewayRoutingSchema`.
 #[must_use]
 pub fn vercel_gateway_routing_schema() -> TSchema {
   Type::object_with(
@@ -248,7 +242,6 @@ pub fn vercel_gateway_routing_schema() -> TSchema {
     )
 }
 
-/// `AnthropicAllowedFallbackModelSchema`.
 #[must_use]
 pub fn anthropic_allowed_fallback_model_schema() -> TSchema {
   Type::object_with(
@@ -267,13 +260,10 @@ pub fn anthropic_allowed_fallback_model_schema() -> TSchema {
   )
 }
 
-/// `optionalCompatBoolean(options)`; the TS also writes it inline as
-/// `Type.Optional(Type.Boolean(options))`.
 fn optional_compat_boolean(options: Options) -> TSchema {
   Type::optional(Type::boolean_with(options))
 }
 
-/// `optionalSessionAffinityFormat(options)`.
 fn optional_session_affinity_format(options: Options) -> TSchema {
   Type::optional(session_affinity_format(options))
 }
@@ -498,7 +488,6 @@ fn openai_completions_compat_properties() -> Properties {
     ]
 }
 
-/// `OpenAICompletionsCompatSchema`.
 #[must_use]
 pub fn openai_completions_compat_schema() -> TSchema {
   Type::object_with(
@@ -582,7 +571,6 @@ fn openai_responses_compat_properties() -> Properties {
     ]
 }
 
-/// `OpenAIResponsesCompatSchema`.
 #[must_use]
 pub fn openai_responses_compat_schema() -> TSchema {
   Type::object_with(
@@ -597,7 +585,6 @@ fn anthropic_messages_compat_properties() -> Properties {
   properties
 }
 
-/// Request-shape settings (tools, caching, sampling, thinking format).
 fn anthropic_messages_request_properties() -> Properties {
   vec![
         (
@@ -667,8 +654,6 @@ fn anthropic_messages_request_properties() -> Properties {
     ]
 }
 
-/// Conversation-level controls (per-message effort, thinking binding, mid-conversation
-/// messages, fallbacks).
 fn anthropic_messages_conversation_properties() -> Properties {
   vec![
         (
@@ -720,7 +705,6 @@ fn anthropic_messages_conversation_properties() -> Properties {
     ]
 }
 
-/// `AnthropicMessagesCompatSchema`.
 #[must_use]
 pub fn anthropic_messages_compat_schema() -> TSchema {
   Type::object_with(
@@ -739,7 +723,6 @@ fn bedrock_compat_properties() -> Properties {
   )]
 }
 
-/// `BedrockCompatSchema`.
 #[must_use]
 pub fn bedrock_compat_schema() -> TSchema {
   Type::object_with(
@@ -758,7 +741,6 @@ fn mistral_conversations_compat_properties() -> Properties {
     )]
 }
 
-/// `ProviderCompatPropertyOverrides`.
 fn provider_compat_property_overrides() -> Properties {
   vec![
         (
@@ -808,16 +790,7 @@ fn provider_compat_property_overrides() -> Properties {
     ]
 }
 
-/// `mergeCompatProperties(propertyGroups, overrides)`.
-///
-/// Provider-level models.json compatibility is API-agnostic, so it needs one superset. Every
-/// duplicate property requires explicit generic metadata, while API-specific schemas retain their
-/// own defaults and descriptions.
-///
 /// # Panics
-///
-/// When a duplicate property has no override, or an override resolves no duplicate (the TS
-/// throws at module load).
 fn merge_compat_properties(property_groups: Vec<Properties>, overrides: Properties) -> Properties {
   let has_override = |name: &str| overrides.iter().any(|(key, _)| *key == name);
   let mut merged = IndexMap::new();
@@ -825,8 +798,6 @@ fn merge_compat_properties(property_groups: Vec<Properties>, overrides: Properti
 
   for properties in property_groups {
     for (name, schema) in properties {
-      // An insert over an existing key replaces its value in place, so
-      // the property keeps the slot the first group gave it.
       if merged.insert(name, schema).is_some() {
         duplicates.push(name);
         assert!(
@@ -844,16 +815,12 @@ fn merge_compat_properties(property_groups: Vec<Properties>, overrides: Properti
     );
   }
 
-  // `{ ...merged, ...overrides }`: every override names an existing key, so it keeps its slot.
   merged.extend(overrides);
   merged.into_iter().collect()
 }
 
-/// `ProviderCompatSchema`.
 #[must_use]
 pub fn provider_compat_schema() -> TSchema {
-  // `CompatSchemasByApi` order: openai-completions, openai-responses, anthropic-messages,
-  // bedrock-converse-stream, mistral-conversations.
   let properties = merge_compat_properties(
     vec![
       openai_completions_compat_properties(),
@@ -876,7 +843,6 @@ mod tests {
 
   use super::*;
 
-  /// `Compile(schema).Default({})`: each top-level property's `default`.
   fn default_of(schema: &TSchema, name: &str) -> Option<JsonValue> {
     schema.json()["properties"][name].get("default").cloned()
   }

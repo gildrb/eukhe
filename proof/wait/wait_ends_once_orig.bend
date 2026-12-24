@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wait_ends_once_orig
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_rounds_note_near_the_cap
-#
-# PROOF: the rounds left are l (LA.stb.sub_zero, LA.stb.sub_add), at most 10 by the premise.
-
 import Base
 import ../../bend/stop.bend as S
 import ./base.bend as LA

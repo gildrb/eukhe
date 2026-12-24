@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW socket_dir_progress
-
 import Base
 import ../../bend/fsmode.bend as Fs
 import ../../laws/fsmode.bend as Fsmode

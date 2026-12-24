@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_from_stop_request_id
-#
-# PROOF: both messages are R2 messages with the request id last (LA.sfm.rid).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

@@ -2,29 +2,18 @@ use serde_json::{Map, Value};
 
 use super::cvar::registry;
 
-/// Settings earlier releases (or the releases eukhe descends from) wrote
-/// that no longer have a meaning: the migration drops each, whatever its
-/// value. A top-level id drops the whole section.
 const RETIRED: &[&str] = &[
-  // Removed after 0.10.78: `shell.autoEffects` (every step runs unasked;
-  // a write to an own path is refused whatever any setting says).
   "shell",
-  // Removed in 0.10.42: the bounded usage wait (a quota failure parks
-  // instead: `retry.provider.waitForUsage.pauseUntilReset`).
   "retry.provider.waitForUsage.enabled",
   "retry.provider.waitForUsage.baseDelayMs",
   "retry.provider.waitForUsage.maxDelayMs",
   "retry.provider.waitForUsage.maxAttempts",
   "retry.provider.waitForUsage.maxWaitMs",
-  // Removed after 0.10.68: the autonomous run's own limits (its limits
-  // are the session's budget: `/budget`, the `--budget-*` flags).
   "autonomous",
-  // Removed by 0.10.13.
   "telemetry",
   "agentTraces",
   "bundledSkills",
   "terminal.fullscreenMouse",
-  // Never in eukhe: settings of the releases it descends from.
   "compaction.thresholdPercent",
   "emojiShortcodes",
   "harnessRefinements",
@@ -33,22 +22,16 @@ const RETIRED: &[&str] = &[
   "webSearchProvider",
 ];
 
-/// The ids of the retired settings.
 pub(crate) fn retired_ids() -> &'static [&'static str] {
   RETIRED
 }
 
-/// A migrated settings document.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Migrated {
-  /// The document in the current schema.
   pub(crate) document: Map<String, Value>,
-  /// The retired settings it held (their dotted ids, in [`RETIRED`]
-  /// order), dropped from `document`.
   pub(crate) retired: Vec<&'static str>,
 }
 
-/// `document` in the current schema.
 pub(crate) fn migrate(document: &Map<String, Value>) -> Migrated {
   let mut document = document.clone();
   legacy_shapes(&mut document);
@@ -61,22 +44,16 @@ pub(crate) fn migrate(document: &Map<String, Value>) -> Migrated {
   Migrated { document, retired }
 }
 
-/// The shapes of the first releases (queueMode, websockets, skills
-/// object, retry.maxDelayMs). A `markdown` that is not an object stays:
-/// the load names it.
 fn legacy_shapes(document: &mut Map<String, Value>) {
-  // queueMode -> steeringMode
   if let Some(queue_mode) = document.remove("queueMode") {
     document.entry("steeringMode").or_insert(queue_mode);
   }
-  // websockets bool -> transport
   if !document.contains_key("transport") {
     if let Some(Value::Bool(websockets)) = document.remove("websockets") {
       let transport = if websockets { "web-socket" } else { "sse" };
       document.insert("transport".into(), Value::String(transport.into()));
     }
   }
-  // skills object -> enableSkillCommands + customDirectories
   if let Some(skills) = document.remove("skills") {
     if let Value::Object(mut skills_obj) = skills {
       if let Some(flag) = skills_obj.remove("enableSkillCommands") {
@@ -89,11 +66,9 @@ fn legacy_shapes(document: &mut Map<String, Value>) {
         _ => {}
       }
     } else {
-      // Already a directory list: put it back untouched.
       document.insert("skills".into(), skills);
     }
   }
-  // retry.maxDelayMs -> retry.provider.maxRetryDelayMs
   if let Some(Value::Object(retry)) = document.get_mut("retry") {
     let max_delay = retry.remove("maxDelayMs");
     if let Some(Value::Number(delay)) = max_delay {
@@ -109,8 +84,6 @@ fn legacy_shapes(document: &mut Map<String, Value>) {
   }
 }
 
-/// A section with an `enabled` setting written as the flag alone
-/// (`"autoRefine": true`) is that flag: `{"enabled": true}`, in place.
 fn flag_sections(document: &mut Map<String, Value>) {
   for section in registry()
     .decls()
@@ -125,7 +98,6 @@ fn flag_sections(document: &mut Map<String, Value>) {
   }
 }
 
-/// The value at `path` of `document`.
 fn lookup_mut<'a>(document: &'a mut Map<String, Value>, path: &[&str]) -> Option<&'a mut Value> {
   let (last, parents) = path.split_last()?;
   let mut at = document;
@@ -135,8 +107,6 @@ fn lookup_mut<'a>(document: &'a mut Map<String, Value>, path: &[&str]) -> Option
   at.get_mut(*last)
 }
 
-/// Drop the value at the dotted `id` of `document`; `true` when one was
-/// there.
 fn remove(document: &mut Map<String, Value>, id: &str) -> bool {
   let path: Vec<&str> = id.split('.').collect();
   let Some((last, parents)) = path.split_last() else {
@@ -150,12 +120,6 @@ fn remove(document: &mut Map<String, Value>, id: &str) -> bool {
   parent.is_some_and(|parent| parent.shift_remove(*last).is_some())
 }
 
-/// The text to save for the settings file `text` holds, and the retired
-/// settings it drops: its migration, when the file is eukhe's own (`text`
-/// is exactly the text eukhe writes for its document) and the migration
-/// changes it. `None` for a file a person edited (any other text: the
-/// migration applies on each read), and for a file with nothing to
-/// migrate.
 pub(crate) fn rewrite(text: &str) -> Option<(String, Vec<&'static str>)> {
   let document = match serde_json::from_str::<Value>(text).ok()? {
     Value::Object(document) => document,
@@ -212,8 +176,6 @@ mod tests {
     );
   }
 
-  /// Regression: `"autoRefine": true` (a hand-written or older file)
-  /// was a settings error on every session; it is the `enabled` flag.
   #[test]
   fn a_section_written_as_its_flag_is_its_enabled_setting() {
     let migrated = migrate(&object(json!({
@@ -257,8 +219,6 @@ mod tests {
     );
   }
 
-  /// Regression: the reported settings error, end to end through the
-  /// load: a flag section applies its flag and names nothing.
   #[test]
   fn a_flag_section_loads_without_a_settings_error() {
     let storage = Arc::new(InMemorySettingsStorage::default());
@@ -292,9 +252,6 @@ mod tests {
     );
   }
 
-  /// A load saves the migration of eukhe's own file, and never writes a
-  /// file that is a link (a Home Manager or Nix store file): it applies
-  /// the migration in memory, with no settings error.
   #[cfg(unix)]
   #[test]
   fn a_load_saves_the_migration_of_its_own_file_and_never_writes_a_link() {

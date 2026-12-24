@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_phase
-#
-# PROOF: a phase tag past 2 reads back and is unknown, so the phase is Bad.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

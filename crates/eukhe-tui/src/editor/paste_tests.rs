@@ -11,7 +11,6 @@ fn paste_with_marker(e: &mut Editor, lines: usize) {
   e.handle_paste(&text);
 }
 
-/// Length of the first marker in the editor text (TS `markerLength`).
 fn marker_len(e: &Editor) -> usize {
   let text = e.get_text();
   let start = text.find("[paste #").expect("marker text");
@@ -163,7 +162,6 @@ fn typed_marker_like_text_is_not_atomic() {
 
 #[test]
 fn oversized_marker_never_exceeds_the_render_width() {
-  // (before, pasted lines, after, width) -- TS `overflowCases`.
   let cases: [(&str, usize, &str, usize); 3] = [
     ("", 47, "", 8),
     (&"b".repeat(35), 27, "bbbb", 54),
@@ -283,7 +281,7 @@ fn undo_restores_paste_snapshot_state() {
 #[test]
 fn only_well_formed_registered_markers_expand() {
   let mut e = ed();
-  paste_with_marker(&mut e, 20); // registers [paste #1]
+  paste_with_marker(&mut e, 20);
   let content = paste_content(&e, 1);
 
   e.set_text("[paste #1 junk] [paste #10] [paste #1] [paste #1 +5 lines] [paste #1 12 chars]");

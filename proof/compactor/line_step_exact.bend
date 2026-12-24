@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW line_step_exact
-# A text's Text.len is its bytes (lse.len); then line.step and the spec
-# take the same branch on every state and reply.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 
-# a text's length is its bytes
 def lse.len(t: List<&2, C.W>) -> {C.Text.len(t) == Compactor.bytes(t) : Nat}:
   match t:
     case Nil{}:
@@ -37,7 +32,6 @@ def lse.long(less: Bool, q: Nat, +m: Nat, +n: Nat, -t: List<&2, C.W>, +i: List<&
         case 1n+k:
           {==}
 
-# a reply of len bytes with q tries left after it
 def lse.says(fit: Bool, b: Maybe<&2, List<&2, C.W>>, +bl: Nat, q: Nat, +m: Nat, +n: Nat, +i: List<&2, C.W>, +ws: List<&2, C.W>, +len: Nat) -> {C.line.says(fit, C.shorter(len, b, bl), q, m, n, b, i, ws, len) == Compactor.step_spec.text(fit, Compactor.shorter_spec(b, bl, len), q, m, n, b, i, ws, len) : C.Next}:
   match fit:
     case True{}:
@@ -57,7 +51,6 @@ def lse.text(q: Nat, +m: Nat, +n: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +
   %Equal.sym(Nat, C.Text.len(ws), Compactor.bytes(ws), lse.len(ws)) : {C.line.says(Nat.is_le(_, n), C.shorter(_, b, bl), q, m, n, b, i, ws, _) == Compactor.step_spec.text(Nat.is_le(Compactor.bytes(ws), n), Compactor.shorter_spec(b, bl, Compactor.bytes(ws)), q, m, n, b, i, ws, Compactor.bytes(ws)) : C.Next}
   lse.says(Nat.is_le(Compactor.bytes(ws), n), b, bl, q, m, n, i, ws, Compactor.bytes(ws))
 
-# a line that ends with the best reply, else the input, cut
 def lse.end(-c: Nat, b: Maybe<&2, List<&2, C.W>>, -i: List<&2, C.W>) -> {C.Ends{c, C.end.of(b, i)} == C.Ends{c, Compactor.end_spec(b, i)} : C.Next}:
   match b:
     case None{}:

@@ -12,15 +12,11 @@ use crate::SignalConfig;
 use envelope::ReceiveParams;
 use rpc::{Notification, Rpc};
 
-/// Inbound messages waiting for the gateway.
 const INBOUND_QUEUE: usize = 64;
 
-/// The other side of a Signal conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Peer {
-  /// The account's own "Note to Self" conversation.
   NoteToSelf,
-  /// A contact, by the allow-list entry it matched (number or ACI).
   Contact(String),
 }
 
@@ -33,13 +29,9 @@ impl Peer {
   }
 }
 
-/// A message from an allowed peer.
 pub(crate) struct Inbound {
   pub(crate) peer: Peer,
-  /// The message timestamp: the id `read_receipt` takes.
   pub(crate) timestamp: u64,
-  /// The message text, plus one `[attachment ...]` line per attachment the
-  /// agent does not get.
   pub(crate) text: String,
   pub(crate) images: Vec<InboundImage>,
 }
@@ -55,7 +47,6 @@ pub(crate) enum Typing {
   Stopped,
 }
 
-/// A handle to the supervised `signal-cli` child. Cheap to clone.
 #[derive(Clone)]
 pub(crate) struct SignalCli {
   rpc: Rpc,
@@ -78,8 +69,6 @@ enum Recipient<'a> {
   Contact {
     recipient: [&'a str; 1],
   },
-  /// `notifySelf` sends a normal message instead of a sync message, so the
-  /// phone notifies.
   #[serde(rename_all = "camelCase")]
   NoteToSelf {
     note_to_self: bool,
@@ -101,7 +90,6 @@ struct TypingParams<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReceiptParams<'a> {
-  /// A single value: `sendReceipt` reads `recipient` as one string.
   recipient: &'a str,
   target_timestamp: [u64; 1],
   #[serde(rename = "type")]
@@ -120,17 +108,10 @@ struct AttachmentData {
 }
 
 impl SignalCli {
-  /// Spawns and supervises `signal-cli -a <account> jsonRpc`; inbound
-  /// messages from allowed peers arrive on the receiver. Restarts the child
-  /// with backoff if it exits; the receiver lives across restarts.
-  ///
   /// # Errors
-  /// The first `signal-cli` process fails to start.
   #[tracing::instrument(skip_all, fields(account = %config.account))]
   pub(crate) async fn spawn(config: &SignalConfig) -> Result<(SignalCli, mpsc::Receiver<Inbound>)> {
     let (inbound, receiver) = mpsc::channel(INBOUND_QUEUE);
-    // Unbounded: the stdout reader must never wait on the consumer, or
-    // the `getAttachment` answers the consumer waits for would stall.
     let (notify, notifications) = mpsc::unbounded_channel();
     let rpc = Rpc::start(config.cli_path.clone(), config.account.clone(), notify).await?;
     let cli = SignalCli {
@@ -146,10 +127,7 @@ impl SignalCli {
     Ok((cli, receiver))
   }
 
-  /// Sends one message; returns its timestamp.
-  ///
   /// # Errors
-  /// `signal-cli` is down, rejects the message, or does not answer in 30 s.
   #[tracing::instrument(skip(self, text))]
   pub(crate) async fn send(&self, peer: &Peer, text: &StyledText) -> Result<u64> {
     let to = match peer {
@@ -168,10 +146,7 @@ impl SignalCli {
     Ok(sent.timestamp)
   }
 
-  /// Starts or stops the typing indicator.
-  ///
   /// # Errors
-  /// `signal-cli` is down, fails, or does not answer in 30 s.
   #[tracing::instrument(skip(self))]
   pub(crate) async fn typing(&self, peer: &Peer, typing: Typing) -> Result<()> {
     let recipient = peer.address(&self.account);
@@ -187,13 +162,9 @@ impl SignalCli {
       .await
   }
 
-  /// Marks a received message read.
-  ///
   /// # Errors
-  /// `signal-cli` is down, fails, or does not answer in 30 s.
   #[tracing::instrument(skip(self))]
   pub(crate) async fn read_receipt(&self, peer: &Peer, timestamp: u64) -> Result<()> {
-    // Note to Self messages are the account's own: they take no receipt.
     let Peer::Contact(id) = peer else {
       return Ok(());
     };
@@ -211,8 +182,6 @@ impl SignalCli {
   }
 }
 
-/// Turns `receive` notifications into [`Inbound`] messages, in order, and
-/// fetches their images. Returns when either channel closes.
 #[tracing::instrument(skip_all)]
 async fn deliver(
   cli: SignalCli,

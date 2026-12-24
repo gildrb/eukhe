@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW grep_line_is_read_line
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
-
-# Rows of read and grep
-# ---------------------
 
 def pdl.pushN_ne(+b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.pushN(b, ps)) == False{} : Bool}:
   match ps:
@@ -16,7 +11,6 @@ def pdl.pushN_ne(+b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {List.is_empty(&2, L
     case q <> m:
       {==}
 
-# a body splits into one piece at least
 def pdl.split_ne(bs: List<&2, Dl.B>) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.splitN(bs)) == False{} : Bool}:
   match bs:
     case Nil{}:
@@ -67,8 +61,6 @@ def pdl.lines_pushR(c: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {Dl.pushN(Dl.R{}, 
         case q2 <> m2:
           {==}
 
-# splitting the normalized body is splitting the body and stripping each
-# `\r\n` terminator; p: a `\r` comes before bs
 def pdl.norm_lines(bs: List<&2, Dl.B>, p: Bool) -> {Dl.splitN(Dl.nm(bs, p)) == Dl.lines(Dl.splitN(Dl.lead(p, bs))) : List<&2, List<&2, Dl.B>>}:
   match bs:
     case Nil{}:
@@ -109,8 +101,6 @@ def pdl.norm_lines(bs: List<&2, Dl.B>, p: Bool) -> {Dl.splitN(Dl.nm(bs, p)) == D
               %pdl.norm_lines(rest, False{}) : {Nil{} <> Dl.splitN(Dl.nm(rest, False{})) == Nil{} <> _ : List<&2, List<&2, Dl.B>>}
               {==}
 
-# the rows of the text y <> t (proof side): every piece, but no row
-# after a final `\n`
 def pdl.rows(t: List<&2, Dl.B>, y: Dl.B) -> List<&2, List<&2, Dl.B>>:
   match t:
     case Nil{}:
@@ -169,7 +159,6 @@ def pdl.lr_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, Lis
         case q <> m:
           {==}
 
-# grep's rows of y <> t
 def pdl.grep_rows(t: List<&2, Dl.B>, +y: Dl.B) -> {pdl.rows(t, y) == Dl.lastrow(Dl.splitN(y <> t)) : List<&2, List<&2, Dl.B>>}:
   match t:
     case Nil{}:
@@ -225,7 +214,6 @@ def pdl.two_step(c: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {pdl.two(ps) == True{
         case p <> m:
           {==}
 
-# a body that ends with `\n` splits into two pieces at least
 def pdl.ends_two(more: List<&2, Dl.B>, c: Dl.B, h: {Dl.endsN.go(more, c) == True{} : Bool}) -> {pdl.two(Dl.splitN(c <> more)) == True{} : Bool}:
   match more:
     case Nil{}:
@@ -280,7 +268,6 @@ def pdl.fin_step(y: Dl.B, e: Bool, ps: List<&2, List<&2, Dl.B>>, h: {List.is_emp
             case q <> m:
               {==}
 
-# read's rows of y <> t
 def pdl.read_rows(t: List<&2, Dl.B>, +y: Dl.B) -> {pdl.rows(t, y) == Dl.fin(Dl.endsN(y <> t), Dl.splitN(y <> t)) : List<&2, List<&2, Dl.B>>}:
   match t:
     case Nil{}:
@@ -338,7 +325,6 @@ def pdl.nm_ne(bs: List<&2, Dl.B>, b: Dl.B, p: Bool) -> {List.is_empty(&2, Dl.B, 
             case False{}:
               pdl.nm_ne(more, c, True{})
 
-# the law grep_line_is_read_line
 def pdl.grep_is_read(+b: Dl.B, +bs: List<&2, Dl.B>) -> {Dl.grep_rows(b <> bs) == Dl.read_rows(b <> bs) : List<&2, List<&2, Dl.B>>}:
   %pdl.norm_lines(b <> bs, False{}) : {Dl.lastrow(_) == Dl.read_rows(b <> bs) : List<&2, List<&2, Dl.B>>}
   pdl.rows_same(Dl.norm(b <> bs), pdl.nm_ne(bs, b, False{}))

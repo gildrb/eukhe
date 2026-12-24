@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_open_reads_only_halves
-#
-# PROOF: a list the wire's list reader reads is exactly its spelling, then
-# the rest (wire_list_exact), and fits the wire (TH.th.nats_fit); the open
-# answers no error only for such a list read whole, nothing left (the
-# other branches answer the error form, which the premise excludes), and
-# then opens the empty core at those halves.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr
@@ -25,8 +17,6 @@ def oh.eq(+input: String, +hs: List<&2, Nat>, e: {input == Wr.put_list(~Nat, ~Wr
   %Equal.sym(Bool, Bool.and(LawsBase.wire_fits(List.length(&2, Nat, hs)), LawsBase.wire_nats_fit(hs)), True{}, f) : {(Wr.put_list(~Nat, ~Wr.put_nat, hs, ""), (_, (Ft.Live{Tr.core.start(hs)}, ""))) == (Wr.put_list(~Nat, ~Wr.put_nat, hs, ""), (True{}, (Ft.Live{Tr.core.start(hs)}, ""))) : String & (Bool & (Ft.St & String))}
   {==}
 
-# the end check: nothing left opens the core, anything left is the error
-# form
 def oh.end(+input: String, +hs: List<&2, Nat>, r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, input) == Wr.Got{hs, r} : Wr.Dec<List<&2, Nat>>}, ok: {LawsBase.wire_opens_err(Pair.snd(Ft.St, String, Ft.open.end(Wr.end(r), hs))) == False{} : Bool}) -> oh.G(input, Ft.open.end(Wr.end(r), hs)):
   match r:
     case SNil{}:

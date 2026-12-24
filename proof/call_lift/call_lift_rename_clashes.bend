@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_rename_clashes
-#
-# PROOF: has is "the names do not lack k" (cll.has_is), so the premises make both tests true, and the op appends the clashed receipt and moves nothing.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

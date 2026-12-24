@@ -83,57 +83,34 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct FakeState {
   spawns: Vec<RlmChildSpawnRequest>,
   prompts: Vec<RlmChildPromptRequest>,
-  /// Cancels and stops, in order (their keys tell them apart).
   cancels: Vec<RlmChildCancelRequest>,
   deletes: Vec<RlmChildDeleteRequest>,
   outcomes: HashMap<String, RlmChildRunState>,
-  /// When set, a prompt drops the previous outcome, so the new run waits.
   fresh_prompt: bool,
   usage: HashMap<String, Usage>,
   renames: Vec<RlmRenameRequest>,
-  /// The error the next renames answer with (the host refused).
   rename_error: Option<String>,
-  /// The hand-back and measure requests, in order.
   handbacks: Vec<RlmChildHandbackRequest>,
-  /// The children whose checks ran, in order.
   checks: Vec<RlmChildHandbackRequest>,
-  /// The children whose checkouts an abort closed, in order.
   closes: Vec<RlmChildHandbackRequest>,
-  /// Polls that fail before the next one is answered (a live child whose
-  /// routes are overloaded or slow).
   failing_waits: usize,
-  /// Polls answered so far.
   polls: usize,
-  /// The progress token each child reports.
   tokens: HashMap<String, u64>,
-  /// Whether every poll advances the tokens (the children progress).
   ticking: bool,
-  /// The hand-back every writer reports (`None`: no isolated copy).
   handback: Option<RlmChildHandback>,
-  /// The partial patch every writer that did not finish reports.
   patch: Option<Patch>,
-  /// The full final answer each child reports once it settles.
   answers: HashMap<String, String>,
-  /// Pauses and resumes of children's trees, in order.
   pauses: Vec<RlmChildPauseRequest>,
-  /// The children whose runs report paused.
   paused: HashSet<String>,
-  /// Typed session commands run on children, in order.
   commands: Vec<RlmChildCommandRequest>,
-  /// The verdict of each child's acceptance its settled runs report.
   verdicts: HashMap<String, RlmChildVerdict>,
-  /// The error every spawn answers with (the host cannot create the
-  /// child's session).
   spawn_error: Option<String>,
-  /// The account of its work list each child's settled runs report.
   items: HashMap<String, ItemAccount>,
 }
 
-/// A supervisor stand-in: children settle when the test says so.
 struct FakeHost {
   state: Mutex<FakeState>,
   changed: tokio::sync::watch::Sender<u64>,
-  /// While `false`, a writer's checks wait (a check queued for a slot).
   checks_open: tokio::sync::watch::Sender<bool>,
 }
 
@@ -203,8 +180,6 @@ impl RlmSubagentHost for FakeHost {
     if fake.fresh_prompt {
       fake.outcomes.remove(&request.session_id);
     }
-    // A prompt to a failed child starts its next run, as the daemon's
-    // admission does: the watch never reads the old failure again.
     if let Some(state @ RlmChildRunState::Failed { .. }) =
       fake.outcomes.get_mut(&request.session_id)
     {
@@ -348,10 +323,6 @@ impl RlmSubagentHost for FakeHost {
   }
 }
 
-/// Delegates to `inner`; while `refuse_terminal` is set, rejects any commit
-/// that ends an `eukhe.rlm.child` task (a crash between the report
-/// submission and the terminal commit). `close` keeps `inner` open so a
-/// second Harness can reopen the same records.
 struct GatedStorage {
   inner: Arc<MemoryStorage>,
   refuse_terminal: AtomicBool,
@@ -527,16 +498,12 @@ impl Storage for GatedStorage {
   }
 }
 
-/// Models and faux provider that outlive a reopen (the host process's).
 struct Setup {
   faux: FauxProviderHandle,
   models: Models,
   reports: Arc<Mutex<Vec<SessionError>>>,
-  /// The Harness clock; `None` is the wall clock.
   now: Option<Clock>,
-  /// The session settings (every default unless a test sets them).
   settings: Arc<EukheSettings>,
-  /// The session's budget gate (no budget unless a test sets one).
   budget: Arc<BudgetGate>,
 }
 
@@ -550,7 +517,6 @@ fn setup() -> Setup {
     reports: Arc::new(Mutex::new(Vec::new())),
     now: None,
     settings: default_settings(),
-    // An agent directory that does not exist: no ledger, no budget.
     budget: BudgetGate::open(
       std::path::Path::new("/nonexistent/eukhe-children-tests"),
       PARENT_SESSION_ID,
@@ -563,16 +529,11 @@ struct Opened {
   harness: Harness,
   root: Conversation,
   requests: HostRequestRegistry,
-  /// The host request the `request` tool sends next (its type and
-  /// payload), and every reply it got (`error: ...` for a refusal).
   staged: Arc<Mutex<Staged>>,
   held: Arc<HeldSpawn>,
-  /// The session's closing gate (the worker begins it before its close's
-  /// abort).
   closing: SessionClosing,
 }
 
-/// The host request a test stages for the `request` tool.
 #[derive(Default)]
 struct Staged {
   request: String,
@@ -580,7 +541,6 @@ struct Staged {
   replies: Vec<String>,
 }
 
-/// A tool whose call runs the host request the test staged.
 fn request_tool(requests: HostRequestRegistry, staged: Arc<Mutex<Staged>>) -> Arc<Extension> {
   let parameters: TSchema = Type::object(Vec::<(String, TSchema)>::new());
   let tool = define_tool(ToolRegistration::new(
@@ -622,7 +582,6 @@ fn request_tool(requests: HostRequestRegistry, staged: Arc<Mutex<Staged>>) -> Ar
   })
 }
 
-/// A tool whose call runs the kernel's `rlm.spawn` host request.
 fn spawn_tool(requests: HostRequestRegistry) -> Arc<Extension> {
   let parameters: TSchema = Type::object(Vec::<(String, TSchema)>::new());
   let tool = define_tool(ToolRegistration::new(
@@ -656,8 +615,6 @@ fn spawn_tool(requests: HostRequestRegistry) -> Arc<Extension> {
   })
 }
 
-/// Settings with no files behind them: every default, the blocking budget
-/// included.
 fn default_settings() -> Arc<EukheSettings> {
   let absent = std::path::Path::new("/nonexistent/eukhe-children-tests");
   Arc::new(EukheSettings::new(absent, absent))
@@ -755,7 +712,6 @@ fn call_spawn() -> FauxResponseStep {
   )))
 }
 
-/// Run one parent turn that spawns a child; returns its registry row.
 async fn spawn_child(opened: &Opened, setup: &Setup) -> ChildRow {
   setup
     .faux
@@ -810,7 +766,6 @@ async fn row_of(harness: &Harness, task_id: u64) -> Option<ChildRow> {
     .cloned()
 }
 
-/// User texts of the root conversation that start with `prefix`.
 async fn user_texts(root: &Conversation, prefix: &str) -> Vec<String> {
   let page = root
     .entries(ConversationEntryQuery::default(), 1000, None, cx())
@@ -879,8 +834,6 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   assert_eq!(spawn.depth, 1);
   eventually(|| async { host.prompt_keys() == [format!("rlm:{task_id}:prompt")] }).await;
 
-  // The child settles; the report lands, but its terminal commit fails,
-  // which fails the Session (any storage failure is final).
   storage.refuse_terminal.store(true, Ordering::SeqCst);
   setup.faux.append_responses(vec![answer("noted")]);
   lock(&host.state)
@@ -944,7 +897,6 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
     Some(&eukhe_chord::json::JsonValue::from("report"))
   );
 
-  // The reopened parent reruns the report phase: one report, then terminal.
   storage.refuse_terminal.store(false, Ordering::SeqCst);
   let second = open(
     Arc::clone(&storage) as Arc<dyn Storage>,
@@ -1027,8 +979,6 @@ async fn delete_aborts_the_child_task_and_reports_the_cancellation() {
       "a delete tears the child down itself"
     );
   }
-  // The abort hands the cancelled report to a new task, which delivers
-  // it once the root places it.
   let reporter = row_of(&opened.harness, task_id)
     .await
     .and_then(|row| row.reporter)
@@ -1080,10 +1030,6 @@ async fn delete_aborts_the_child_task_and_reports_the_cancellation() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A child that already messaged its parent settles passively: its
-/// durable reply mark (taken by the parent's delivery path, any of the
-/// child's ids) ends the task without the no-reply notice, so the parent
-/// never wakes for a turn that only restates the report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_that_replied_settles_without_a_notice() {
   let setup = setup();
@@ -1135,7 +1081,6 @@ async fn a_child_that_replied_settles_without_a_notice() {
     Vec::<String>::new()
   );
   assert!(lock(&setup.reports).is_empty());
-  // A settled child takes no mark.
   let marked = mark_child_replied(&opened.harness, ROOT_CONVERSATION_ID, vec![row.session_id])
     .await
     .unwrap();
@@ -1223,8 +1168,6 @@ async fn child_usage_attribution_rows_target_the_spawning_assistant_row() {
     total_tokens: input + output,
     ..Usage::default()
   };
-  // Two watch observations while the child runs: the second carries the
-  // child's grown cumulative total, so each attributes its delta.
   host.settle(
     &row.session_id,
     RlmChildRunState::Running,
@@ -1293,8 +1236,6 @@ async fn child_usage_attribution_rows_target_the_spawning_assistant_row() {
     .max_by_key(|aggregate| aggregate.input)
     .unwrap();
   assert_eq!(newest_aggregate, aggregate);
-  // The read-side fold applies the attribution: the newest
-  // aggregate replaces the target row's usage.
   apply_child_usage_attributions(&mut entries);
   assert_eq!(
     entries
@@ -1309,10 +1250,6 @@ async fn child_usage_attribution_rows_target_the_spawning_assistant_row() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Regression (stuck.md cause 3): a child whose run ended while a
-/// background job it started still runs is not done. The old watch
-/// settled any idle child as `no-reply` and ended its task, so the job's
-/// completion woke a child nobody watched any more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_child_with_a_pending_job_keeps_its_task_running() {
   let setup = setup();
@@ -1331,7 +1268,6 @@ async fn an_idle_child_with_a_pending_job_keeps_its_task_running() {
     RlmChildRunState::Idle { pending_jobs: 1 },
     Some(observed),
   );
-  // The poll that observed the idle child committed its usage.
   eventually(|| async {
     row_of(&opened.harness, row.task_id)
       .await
@@ -1346,7 +1282,6 @@ async fn an_idle_child_with_a_pending_job_keeps_its_task_running() {
     Vec::<String>::new()
   );
 
-  // The job's completion woke the child, which then answered.
   setup.faux.append_responses(vec![answer("thanks")]);
   host.settle(
     &row.session_id,
@@ -1369,9 +1304,6 @@ async fn an_idle_child_with_a_pending_job_keeps_its_task_running() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Regression (stuck.md causes 3 and 6): a child whose run ended on a
-/// provider error reports a typed failure carrying the provider's kind,
-/// never `no-reply`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_run_ended_by_a_provider_error_reports_a_typed_failure() {
   let setup = setup();
@@ -1410,7 +1342,6 @@ async fn a_child_run_ended_by_a_provider_error_reports_a_typed_failure() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A spawn's kwargs are checked first, then the session's child runtime.
 #[tokio::test]
 async fn a_spawn_checks_its_kwargs_then_the_child_runtime() {
   let setup = setup();
@@ -1515,8 +1446,6 @@ async fn cancel_child_aborts_the_run_and_lists_it_cancelled() {
   .await
   .unwrap()
   .unwrap();
-  // `duration_ms` is measured at read time (TS parity: now - start), so
-  // two reads a millisecond apart differ there only.
   found.entry.duration_ms = listed[0].entry.duration_ms;
   assert_eq!(found, listed[0]);
   opened.harness.close(cx()).await.unwrap();
@@ -1628,16 +1557,10 @@ async fn delete_inactive_child_refuses_a_running_child_and_deletes_a_settled_one
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// The last rename the host received.
 fn last_rename(host: &FakeHost) -> Option<RlmRenameRequest> {
   lock(&host.state).renames.last().cloned()
 }
 
-/// `rlm.rename` (TS #2529): a self rename (no `session_id`, or the durable
-/// session id) goes to the host as the session target; a direct child is
-/// selected by id only, renamed at the host as the child target, and its
-/// registry row (roster, selectors) follows. The prompt request carries the
-/// child id the host's spawn kickoff row names.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rename_renames_the_session_and_direct_children_by_id() {
   let setup = setup();
@@ -1649,7 +1572,6 @@ async fn rename_renames_the_session_and_direct_children_by_id() {
   assert_eq!(prompt.rlm_child_id, row.rlm_child_id);
   assert_eq!(prompt.prompt, PROMPT);
 
-  // Self: the name follows the spawn normalizer (trimmed).
   let renamed = handle(&opened, "rlm.rename", json!({ "name": "  lead " }))
     .await
     .unwrap();
@@ -1671,8 +1593,6 @@ async fn rename_renames_the_session_and_direct_children_by_id() {
   .unwrap();
   assert_eq!(last_rename(&host).unwrap().target, session_target);
 
-  // A direct child by every id selector: the host renames the child
-  // session, the registry row follows.
   for (selector, name) in [
     (row.rlm_child_id.clone(), "bench-runner"),
     (row.session_id.clone(), "bench-runner-2"),
@@ -1703,7 +1623,6 @@ async fn rename_renames_the_session_and_direct_children_by_id() {
     .unwrap();
   assert_eq!(listed["subagents"][0]["session_name"], "bench-runner-3");
 
-  // A child name never selects a rename target.
   let recorded = lock(&host.state).renames.len();
   let by_name = handle(
     &opened,
@@ -1717,8 +1636,6 @@ async fn rename_renames_the_session_and_direct_children_by_id() {
         "rlm.rename session_id \"bench-runner-3\" must be the full session id or a child handle, not a session name or id suffix"
     );
   assert_eq!(lock(&host.state).renames.len(), recorded);
-  // Neither a child nor the durable session id: the host decides whether
-  // the selector names this session.
   handle(
     &opened,
     "rlm.rename",
@@ -1733,8 +1650,6 @@ async fn rename_renames_the_session_and_direct_children_by_id() {
     }
   );
 
-  // Validation: the spawn normalizer, the broadcast guard, then the
-  // session id shape.
   for (data, expected) in [
     (json!({}), "rlm.rename name must be a string".to_owned()),
     (
@@ -1761,8 +1676,6 @@ async fn rename_renames_the_session_and_direct_children_by_id() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A child rename keeps sibling names unique (the spawn rule) and a host
-/// refusal leaves the child's registry name as it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rename_keeps_sibling_names_unique_and_restores_a_refused_rename() {
   let setup = setup();
@@ -1788,7 +1701,6 @@ async fn rename_keeps_sibling_names_unique_and_restores_a_refused_rename() {
         )
     );
   assert_eq!(lock(&host.state).renames.len(), 0);
-  // Renaming a child to its own name is no conflict.
   handle(
     &opened,
     "rlm.rename",
@@ -1812,8 +1724,6 @@ async fn rename_keeps_sibling_names_unique_and_restores_a_refused_rename() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Run one parent turn whose tool call sends the host request `request`
-/// with `data`; returns the tool's reply text.
 async fn request_turn(opened: &Opened, setup: &Setup, request: &str, data: Value) -> String {
   {
     let mut staged = lock(&opened.staged);
@@ -1852,8 +1762,6 @@ async fn request_turn(opened: &Opened, setup: &Setup, request: &str, data: Value
     .expect("the request tool ran")
 }
 
-/// Run one parent turn that asks a help leaf (`rlm.run`) with `prompt`
-/// and `kwargs`; returns the tool's reply text.
 async fn spawn_turn(opened: &Opened, setup: &Setup, prompt: &str, kwargs: Value) -> String {
   request_turn(
     opened,
@@ -1864,8 +1772,6 @@ async fn spawn_turn(opened: &Opened, setup: &Setup, prompt: &str, kwargs: Value)
   .await
 }
 
-/// Run one parent turn that splits its scope: `left` and `right` to the
-/// children named so; returns their registry rows, left then right.
 async fn split_children(
   opened: &Opened,
   setup: &Setup,

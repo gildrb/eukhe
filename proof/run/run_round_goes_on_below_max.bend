@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_round_goes_on_below_max
-#
-# PROOF: how a round ends is the rule over the rounds Rust counted (LA.rk.round_rule); count + 1 < rounds, so the round goes on or resets.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../laws/run/model.bend as Run

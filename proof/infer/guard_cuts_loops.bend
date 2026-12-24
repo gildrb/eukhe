@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW guard_cuts_loops
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer

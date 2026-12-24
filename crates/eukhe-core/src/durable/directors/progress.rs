@@ -1,18 +1,12 @@
 use eukhe_bend::wire::{Writer, NAT_MAX};
 use eukhe_bend::Entry;
 
-/// The last progress check of the same chain: its count of continuations
-/// in a row with no new work, and the session's work then (its
-/// [`crate::durable::children::WorkLedger::count`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Prior {
   pub(crate) stalls: u64,
   pub(crate) work: u64,
 }
 
-/// The last progress check a chain stored, as the check now sees it:
-/// whether it was of the same run (the run's first input), its count of
-/// stalls and the work then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Last {
   pub(crate) same_run: bool,
@@ -20,10 +14,6 @@ pub(crate) struct Last {
   pub(crate) work: u64,
 }
 
-/// The prior check the progress check compares with (`compared` in
-/// `bend/progress.bend`, the call of the compiled core's `work` entry;
-/// `laws/work.bend`): the last check, when it was of the same run; else
-/// none, and the check starts the count.
 pub(crate) fn compared(last: Option<Last>) -> Option<Prior> {
   let mut request = Writer::new();
   request.optional(last, |writer, last| {
@@ -42,21 +32,14 @@ pub(crate) fn compared(last: Option<Last>) -> Option<Prior> {
   })
 }
 
-/// The progress check's verdict at one continuation: the count of
-/// continuations in a row that did no new work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stall {
-  /// The chain goes on.
   Go { stalls: u64 },
-  /// The count reached twice the cap: the run ends, not done.
   Stop { stalls: u64 },
-  /// The count reached the cap: the run goes on, asked once to change
-  /// its approach.
   Steer { stalls: u64 },
 }
 
 impl Stall {
-  /// The count of continuations in a row with no new work.
   pub(crate) fn stalls(self) -> u64 {
     match self {
       Self::Go { stalls } | Self::Stop { stalls } | Self::Steer { stalls } => stalls,
@@ -64,14 +47,8 @@ impl Stall {
   }
 }
 
-/// The progress check (`check` in `bend/progress.bend`, run by the
-/// compiled Bend core; `laws/progress.bend`): the first check (no
-/// `prior`) starts the count; new work (the count grew) clears it; else it
-/// grows by one: at `cap` the run is steered, at twice `cap` it stops.
-/// The counts saturate at the wire's [`NAT_MAX`].
 pub(crate) fn stall_check(cap: u64, prior: Option<Prior>, work: u64) -> Stall {
   let mut request = Writer::new();
-  // The bound of the count of stalls: the wire's largest Nat.
   request.nat(NAT_MAX).nat(cap.min(NAT_MAX));
   request.optional(prior, |writer, prior| {
     writer
@@ -85,7 +62,6 @@ pub(crate) fn stall_check(cap: u64, prior: Option<Prior>, work: u64) -> Stall {
     Ok(match tag {
       0 => Stall::Go { stalls },
       1 => Stall::Stop { stalls },
-      // `tag_of` answers a tag below 3: this is 2.
       _ => Stall::Steer { stalls },
     })
   })

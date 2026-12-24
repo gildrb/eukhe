@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_ffi_errors
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
@@ -16,8 +14,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_ffi_errors: the entry answers the malformed error form, the left-over error form, or an answer, which never opens with 'E' (dp.answer_not_err).
 
 def dp.errs_end(r: String, +q: FDp.Req, e: {LawsBase.wire_opens_err(FDp.ffi.done(q, Wr.end(r))) == True{} : Bool}) -> {Bool.or(LawsBase.text_same(FDp.ffi.done(q, Wr.end(r)), Wr.err("doc_plan: malformed request")), LawsBase.text_same(FDp.ffi.done(q, Wr.end(r)), Wr.err("doc_plan: input left after the request"))) == True{} : Bool}:
   match r:

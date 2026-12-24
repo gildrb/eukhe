@@ -109,7 +109,6 @@ fn get_replayed_reasoning(model: &Model, assistant: &AssistantMessage) -> Option
   input.into_iter().find(|item| item["type"] == "reasoning")
 }
 
-/// TS `toMatchObject` on the listed keys.
 fn assert_match_object(actual: Option<JsonValue>, expected: &JsonValue) {
   let actual = actual.expect("reasoning item");
   for (key, value) in expected.as_object().expect("object") {

@@ -23,9 +23,6 @@ mod saved_catalog;
 mod search_selection;
 mod selection_churn;
 
-/// One idle row under test plus a holder row that keeps the selection,
-/// with the given title and one model id. The cost/age
-/// stay fixed so the expected rows are exact.
 fn mode_with_row(title: &str, model: &str) -> (AgentsViewMode, usize) {
   let mut mode = AgentsViewMode::new(AgentsViewOptions {
     socket_path: PathBuf::from("/tmp/agents-view-test.sock"),
@@ -89,9 +86,6 @@ fn parent_summary(id: &str) -> serde_json::Value {
   })
 }
 
-/// One saved-catalog row (TS `serializeSavedSessionInfo`'s shape): the
-/// path identity, the durable id, and the display fields the filters
-/// read.
 fn saved_catalog_row(path: &str, id: &str, name: &str) -> serde_json::Value {
   serde_json::json!({
       "path": path,
@@ -122,7 +116,6 @@ fn child_summary(id: &str, parent: &str, name: &str) -> serde_json::Value {
   })
 }
 
-/// A mode over a live parent/child roster, no scope, fresh selection.
 fn mode_with_parent_and_child() -> AgentsViewMode {
   let mut mode = AgentsViewMode::new(AgentsViewOptions {
     socket_path: PathBuf::from("/tmp/agents-view-test.sock"),
@@ -161,8 +154,6 @@ fn expand_parent(mode: &mut AgentsViewMode) {
   mode.toggle_subagent_list(parent);
 }
 
-/// A fresh-open view anchored on the given session (the agents-back
-/// handoff state: no carried selection, the session just left).
 fn mode_with_anchor(anchor: Option<&str>, roster: Vec<serde_json::Value>) -> AgentsViewMode {
   let mut mode = AgentsViewMode::new(AgentsViewOptions {
     socket_path: PathBuf::from("/tmp/agents-view-test.sock"),
@@ -189,9 +180,6 @@ fn mode_with_anchor(anchor: Option<&str>, roster: Vec<serde_json::Value>) -> Age
   mode
 }
 
-/// A scoped view over the given roster (the family's shared fixture: the
-/// scope shape the subagents summary line's open action carries; the
-/// anchor names the session the agents-back handoff waits on).
 fn scoped_mode(anchor: Option<&str>, roster: Vec<serde_json::Value>) -> AgentsViewMode {
   let mut mode = AgentsViewMode::new(AgentsViewOptions {
     socket_path: PathBuf::from("/tmp/agents-view-test.sock"),
@@ -222,10 +210,6 @@ fn scoped_mode(anchor: Option<&str>, roster: Vec<serde_json::Value>) -> AgentsVi
   mode
 }
 
-/// A mode over a settled parent/child roster (the child behind the
-/// parent's ONE summary line) whose user bindings replace keys (TS
-/// `keybindings.json` parity, the #184 binding-test pattern: an
-/// override fires, the default goes inert).
 fn mode_with_user_bindings(bindings: &[(&str, &str)]) -> AgentsViewMode {
   let mut cfg = crate::keybindings::KeybindingsConfig::new();
   for (id, key) in bindings {

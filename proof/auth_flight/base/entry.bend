@@ -1,9 +1,3 @@
-# eukhe: lemmas the proofs of the auth_flight entry share
-# The entry (bend/ffi_auth_flight.bend) reads back every event spelled as
-# the laws spell it (ae.get), reads nothing else (ae.spelled), spells
-# every reply as the laws' speller does (ae.out), and its desk
-# (F.desk.step) is the proofs' restated desk (D.af_desk, ae.desk).
-
 import Base
 import ../../../bend/auth_flight.bend as F
 import ../../../bend/ffi_auth_flight.bend as FA
@@ -18,9 +12,6 @@ import ../../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 import ../../base/wire.bend as LWire
 import ./desk.bend as D
 
-# Maybe
-# -----
-
 def ae.MD(-A: Data, m: Maybe<&2, A>, n: Type, s: Type) -> Type:
   match m:
     case None{}:
@@ -28,15 +19,10 @@ def ae.MD(-A: Data, m: Maybe<&2, A>, n: Type, s: Type) -> Type:
     case Some{x}:
       s
 
-# a None that is a Some proves anything
 def ae.none_some(-A: Data, -G: Type, -x: A, e: {None{} == Some{x} : Maybe<&2, A>}) -> G:
   %e : ae.MD(A, _, Unit, G)
   Unit{}
 
-# The reader
-# ----------
-
-# what a found is on the wire reads back as that found, the rest untouched
 def ae.what_back(+k: Nat, fd: F.Fd, +r: String) -> {FA.get_ev.what(k, AuthFlightEntry.af_what(fd), r) == Wr.Got{F.Found{k, fd}, r} : Wr.Dec<F.DEv>}:
   match fd:
     case F.LoadFresh{}:
@@ -56,7 +42,6 @@ def ae.what_back(+k: Nat, fd: F.Fd, +r: String) -> {FA.get_ev.what(k, AuthFlight
     case F.Stored{}:
       {==}
 
-# what a found is on the wire fits it
 def ae.what_fits(fd: F.Fd) -> {LawsBase.wire_fits(AuthFlightEntry.af_what(fd)) == True{} : Bool}:
   match fd:
     case F.LoadFresh{}:
@@ -76,7 +61,6 @@ def ae.what_fits(fd: F.Fd) -> {LawsBase.wire_fits(AuthFlightEntry.af_what(fd)) =
     case F.Stored{}:
       {==}
 
-# every event Rust writes (within the wire) reads back, the rest untouched
 def ae.get(e: F.DEv, +r: String, +fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {FA.get_ev(Wr.get_nat(AuthFlightEntry.af_spell_ev(e, r))) == Wr.Got{e, r} : Wr.Dec<F.DEv>}:
   match e:
     case F.Comes{+p}:
@@ -97,8 +81,6 @@ def ae.get(e: F.DEv, +r: String, +fits: {AuthFlightEntry.af_ev_fits(e) == True{}
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(p, r)), Wr.Got{p, r}, Wire.wire_str_round_trip(p, r, fits)) : {FA.get_ev.joiners(_) == Wr.Got{F.Joiners{p}, r} : Wr.Dec<F.DEv>}
       {==}
 
-# What the decoder read was spelled: the input is the event read, spelled
-# as the laws spell it, then the rest read after it, and the event fits
 def ae.Spelled(s: String, r: Wr.Dec<F.DEv>) -> Type:
   match r:
     case Wr.Got{e, t}:
@@ -106,18 +88,15 @@ def ae.Spelled(s: String, r: Wr.Dec<F.DEv>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# s is a tag, a Nat, a Nat, then rest: chained
 def ae.chain(-s: String, -s1: String, -s2: String, +t: Nat, +k: Nat, +w: Nat, +s3: String, h: {s == Wr.put_nat(t, s1) : String}, h2: {s1 == Wr.put_nat(k, s2) : String}, h3: {s2 == Wr.put_nat(w, s3) : String}) -> {s == Wr.put_nat(t, Wr.put_nat(k, Wr.put_nat(w, s3))) : String}:
   %h3 : {s == Wr.put_nat(t, Wr.put_nat(k, _)) : String}
   %h2 : {s == Wr.put_nat(t, _) : String}
   h
 
-# s is a tag, a Nat, then rest: chained
 def ae.chain2(-s: String, -s1: String, +t: Nat, +k: Nat, +s2: String, h: {s == Wr.put_nat(t, s1) : String}, h2: {s1 == Wr.put_nat(k, s2) : String}) -> {s == Wr.put_nat(t, Wr.put_nat(k, s2)) : String}:
   %h2 : {s == Wr.put_nat(t, _) : String}
   h
 
-# s is a tag, a string, then rest: chained
 def ae.chain_str(-s: String, -s1: String, +t: Nat, +p: String, +s2: String, h: {s == Wr.put_nat(t, s1) : String}, h2: {s1 == Wr.put_str(p, s2) : String}) -> {s == Wr.put_nat(t, Wr.put_str(p, s2)) : String}:
   %h2 : {s == Wr.put_nat(t, _) : String}
   h
@@ -198,12 +177,8 @@ def ae.sp_top(+s: String, r: Wr.Dec<Nat>, +e: {Wr.get_nat(s) == r : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads from s was spelled
 def ae.spelled(+s: String) -> ae.Spelled(s, FA.get_ev(Wr.get_nat(s))):
   ae.sp_top(s, Wr.get_nat(s), {==})
-
-# The reply
-# ---------
 
 def ae.act(a: F.Act, rest: String) -> {FA.put_act(a, rest) == AuthFlightEntry.af_spell_act(a, rest) : String}:
   match a:
@@ -246,9 +221,6 @@ def ae.out(o: F.DOut) -> {FA.put_out(o) == AuthFlightEntry.af_spell_out(o) : Str
           {==}
     case F.Off{}:
       {==}
-
-# The desk
-# --------
 
 def ae.find_at(hit: Bool, x: F.Cl, r: Maybe<&2, F.Cl>) -> {F.find.at(hit, x, r) == AuthFlightEntry.af_find.pick(hit, x, r) : Maybe<&2, F.Cl>}:
   match hit:
@@ -437,7 +409,6 @@ def ae.fd_stage(fd: F.Fd) -> {F.Fd.tag(fd) == AuthFlightEntry.af_fd_stage(fd) : 
     case F.Stored{}:
       {==}
 
-# the desk's test of a found is the laws' af_takes
 def ae.takes(+a: F.At, +fd: F.Fd) -> {Nat.is_eq(F.At.tag(a), F.Fd.tag(fd)) == AuthFlightEntry.af_takes(a, fd) : Bool}:
   %ae.stage(a) : {Nat.is_eq(F.At.tag(a), F.Fd.tag(fd)) == Nat.is_eq(_, AuthFlightEntry.af_fd_stage(fd)) : Bool}
   %ae.fd_stage(fd) : {Nat.is_eq(F.At.tag(a), F.Fd.tag(fd)) == Nat.is_eq(F.At.tag(a), _) : Bool}
@@ -528,7 +499,6 @@ def ae.d_joiners(fl: Bool, +p: String, +cs: List<&2, F.Cl>) -> {F.joiners(fl, p,
     case False{}:
       {==}
 
-# the desk is the proofs' restated desk, function by function
 def ae.desk(d: F.Desk, e: F.DEv) -> {F.desk.step(d, e) == D.af_desk(d, e) : F.DRes}:
   match d:
     case F.Desk{+cs, +m}:
@@ -546,38 +516,26 @@ def ae.desk(d: F.Desk, e: F.DEv) -> {F.desk.step(d, e) == D.af_desk(d, e) : F.DR
           %ae.d_joiners(F.inflight(p, cs), p, cs) : {F.DRes{F.Desk{cs, m}, F.Joined{F.joiners(F.inflight(p, cs), p, cs)}} == F.DRes{F.Desk{cs, m}, F.Joined{_}} : F.DRes}
           {==}
 
-# The stepper
-# -----------
-
 def ae.put(r: F.DRes) -> {FA.step.put(r) == AuthFlightEntry.af_step_of(r) : FA.St & String}:
   match r:
     case F.DRes{+d, o}:
       %ae.out(o) : {(FA.Open{d}, FA.put_out(o)) == (FA.Open{d}, _) : FA.St & String}
       {==}
 
-# a spelled event that fits, then rest: the entry ends its read there
 def ae.step_spelled(+d: F.Desk, +e: F.DEv, +r: String, +fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, r)) == FA.step.fin(Wr.end(r), d, e) : FA.St & String}:
   %Equal.sym(Wr.Dec<F.DEv>, FA.get_ev(Wr.get_nat(AuthFlightEntry.af_spell_ev(e, r))), Wr.Got{e, r}, ae.get(e, r, fits)) : {FA.step.go(d, _) == FA.step.fin(Wr.end(r), d, e) : FA.St & String}
   {==}
 
-# a spelled event that fits steps the desk, its reply spelled
 def ae.answers_code(+d: F.Desk, +e: F.DEv, +fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")) == AuthFlightEntry.af_step_of(F.desk.step(d, e)) : FA.St & String}:
   Equal.trans(FA.St & String, FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")), FA.step.fin(Wr.end(""), d, e), AuthFlightEntry.af_step_of(F.desk.step(d, e)), ae.step_spelled(d, e, "", fits), ae.put(F.desk.step(d, e)))
 
-# a spelled event that fits steps the desk as the proofs' restated desk
 def ae.answers(+d: F.Desk, +e: F.DEv, +fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")) == AuthFlightEntry.af_step_of(D.af_desk(d, e)) : FA.St & String}:
   %ae.desk(d, e) : {FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")) == AuthFlightEntry.af_step_of(_) : FA.St & String}
   ae.answers_code(d, e, fits)
 
-# Absurd premises
-# ---------------
-
-# a spelled event that fits steps the desk as the laws' desk, turned
-# around (to rewrite the entry's step into the laws' desk)
 def ae.answers_r(+d: F.Desk, +e: F.DEv, fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {AuthFlightEntry.af_step_of(D.af_desk(d, e)) == FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")) : FA.St & String}:
   Equal.sym(FA.St & String, FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")), AuthFlightEntry.af_step_of(D.af_desk(d, e)), ae.answers(d, e, fits))
 
-# a premise on the first live caller numbered k, turned around
 def ae.at_r(+k: Nat, +cs: List<&2, F.Cl>, +x: F.Cl, at: {AuthFlightEntry.af_find(k, cs) == Some{x} : Maybe<&2, F.Cl>}) -> {Some{x} == AuthFlightEntry.af_find(k, cs) : Maybe<&2, F.Cl>}:
   Equal.sym(Maybe<&2, F.Cl>, AuthFlightEntry.af_find(k, cs), Some{x}, at)
 
@@ -745,7 +703,6 @@ def ae.d_unwind_orig(r: Maybe<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, +m: Nat) 
           %ae.leads(a) : {F.unwind.at(F.leads(a), k, p, cs, m) == AuthFlightEntry.af_unwind_lead(_, k, p, cs, m) : F.DRes}
           ae.unwind_at_orig(F.leads(a), k, p, cs, m)
 
-# the entry's desk is the laws' desk
 def ae.desk_orig(d: F.Desk, e: F.DEv) -> {F.desk.step(d, e) == AuthFlightEntry.af_desk(d, e) : F.DRes}:
   match d:
     case F.Desk{+cs, +m}:
@@ -832,7 +789,6 @@ def ae.tag(t: Nat, s: String) -> {AuthFlightEntry.af_read_ev.tag(t, s) == FA.get
     case 4n+p:
       {==}
 
-# the entry reads every event as the laws' reader does
 def ae.ev(r: Wr.Dec<Nat>) -> {AuthFlightEntry.af_read_ev.go(r) == FA.get_ev(r) : Wr.Dec<F.DEv>}:
   match r:
     case Wr.Got{t, s}:
@@ -859,12 +815,10 @@ def ae.step_got(r: Wr.Dec<F.DEv>, +d: F.Desk, -e: F.DEv, got: {AuthFlightEntry.a
     case Wr.Bad{}:
       ae.none_some(F.DEv, {FA.step.go(d, Wr.Bad{}) == AuthFlightEntry.af_step_of(AuthFlightEntry.af_desk(d, e)) : FA.St & String}, e, got)
 
-# a whole event steps the desk as the laws' desk
 def ae.step_reads(+d: F.Desk, +s: String, -e: F.DEv, got: {AuthFlightEntry.af_read_ev(s) == Some{e} : Maybe<&2, F.DEv>}) -> {FA.step(FA.Open{d}, s) == AuthFlightEntry.af_step_of(AuthFlightEntry.af_desk(d, e)) : FA.St & String}:
   %ae.ev(Wr.get_nat(s)) : {FA.step.go(d, _) == AuthFlightEntry.af_step_of(AuthFlightEntry.af_desk(d, e)) : FA.St & String}
   ae.step_got(AuthFlightEntry.af_read_ev.go(Wr.get_nat(s)), d, e, got)
 
-# every event Rust writes reads back
 def ae.read_what(+k: Nat, fd: F.Fd) -> {AuthFlightEntry.af_read_ev.whole(AuthFlightEntry.af_read_ev.what(k, AuthFlightEntry.af_what(fd), "")) == Some{F.Found{k, fd}} : Maybe<&2, F.DEv>}:
   match fd:
     case F.LoadFresh{}:
@@ -904,6 +858,5 @@ def ae.read_ev_spell(e: F.DEv, +fits: {AuthFlightEntry.af_ev_fits(e) == True{} :
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(p, "")), Wr.Got{p, ""}, Wire.wire_str_round_trip(p, "", fits)) : {AuthFlightEntry.af_read_ev.whole(AuthFlightEntry.af_read_ev.joiners(_)) == Some{F.Joiners{p}} : Maybe<&2, F.DEv>}
       {==}
 
-# a spelled event that fits steps the desk as the laws' desk
 def ae.answers_orig(+d: F.Desk, +e: F.DEv, fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev_orig(e)) == AuthFlightEntry.af_step_of(AuthFlightEntry.af_desk(d, e)) : FA.St & String}:
   ae.step_reads(d, AuthFlightEntry.af_spell_ev_orig(e), e, ae.read_ev_spell(e, fits))

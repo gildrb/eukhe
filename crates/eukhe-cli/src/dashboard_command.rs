@@ -1,20 +1,16 @@
 use anyhow::Context;
 
-/// Whether `dashboard` opens the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Browser {
   Open,
   Skip,
 }
 
-/// The parsed `dashboard` arguments.
 struct Args<'a> {
   daemon_socket: Option<&'a str>,
   port: eukhe_dashboard::Port,
   browser: Browser,
-  /// Host names besides loopback the dashboard answers to, lowercase.
   allowed_hosts: Vec<String>,
-  /// Whether the stored pairing token is replaced first.
   rotation: eukhe_dashboard::Rotation,
 }
 
@@ -25,10 +21,8 @@ fn usage() -> String {
     )
 }
 
-/// Why the `dashboard` arguments do not parse; printed before the usage.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum DashboardUsageError {
-  /// A flag that takes a value came last.
   #[error(transparent)]
   MissingValue(#[from] crate::public_command::ArgumentError),
   #[error("--port takes a port number (1-65535), not {0}")]
@@ -68,8 +62,6 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, DashboardUsageError> {
       }
       "--allow-host" => {
         let value = rest.next().ok_or_else(|| missing("--allow-host"))?;
-        // A bare host name: no scheme, port, path, or brackets
-        // (the port does not matter; the Origin check pins it).
         let valid = !value.is_empty()
           && value
             .chars()
@@ -88,7 +80,6 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, DashboardUsageError> {
   Ok(parsed)
 }
 
-/// Run the `dashboard` command; returns the process exit code.
 pub fn run_dashboard_command(args: &[String]) -> i32 {
   let args = match parse_args(args) {
     Ok(args) => args,
@@ -116,8 +107,6 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
         let listener = eukhe_dashboard::bind(args.port).await?;
         let fragment = format!("#token={}", token.secret_hex());
         let url = format!("http://{}/{fragment}", listener.local_addr()?);
-        // stdout carries the one value a script captures: the URL. The
-        // guidance around it is context and goes to stderr.
         println!("{url}");
         eprintln!("Serving on loopback only. Press Ctrl+C to stop.");
         eprintln!(
@@ -127,8 +116,6 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
             eprintln!("Also answering to {host} (through your forwarder): https://{host}/{fragment}");
         }
         if args.browser == Browser::Open {
-            // The browser gets a private page that redirects to the URL:
-            // the token stays out of the opener's process arguments.
             let opener = config.token_path.with_file_name("dashboard-open.html");
             eukhe_dashboard::opener_page(&opener, &url)?;
             eukhe_core::platform::browser::open_in_browser(&opener.display().to_string());
@@ -138,13 +125,9 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
             signal = tokio::signal::ctrl_c() => signal.context("wait for Ctrl+C"),
         }
     });
-  // Ctrl+C is a clean exit for a foreground server.
   crate::public_command::finish(served)
 }
 
-/// The dashboard configuration: the session dir the CLI uses, the daemon
-/// socket, the home folder for new sessions (the gateway's default), and
-/// the hosts `--allow-host` names.
 fn dashboard_config(
   daemon_socket: Option<&str>,
   allowed_hosts: Vec<String>,

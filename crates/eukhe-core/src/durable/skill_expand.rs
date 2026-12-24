@@ -17,7 +17,6 @@ use super::deps::HostDeps;
 use crate::resources::LoadedResources;
 use crate::skills::{skill_block, Skill};
 
-/// Registered even when the session has no skills.
 pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   define_extension(Extension {
     hooks: vec![hook_registration(
@@ -62,7 +61,6 @@ fn expand_request(
       }
     }
   }
-  // Keep tool calls and their results together and the cached prefix intact.
   if let Some(text) = notice {
     request.messages.push(Arc::new(Message::User(UserMessage {
       content: UserContent::Text(text),
@@ -89,7 +87,6 @@ fn hook_registration(
         let cwd = Arc::clone(&cwd);
         async move {
           tokio::task::spawn_blocking(move || {
-            // The notice is advisory. Writes still require a successful claim.
             let notice = claims.notice(&cwd).unwrap_or_else(|error| {
               tracing::warn!(%error, "could not read peer claims");
               None
@@ -168,9 +165,6 @@ mod tests {
     text.clone()
   }
 
-  /// A mid-text `/skill:` token expands: the block leads and the
-  /// surrounding words follow as the request, the block the
-  /// `expand_skill_command` shape.
   #[test]
   fn a_mid_text_token_expands_on_the_request() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -188,7 +182,6 @@ mod tests {
     assert!(text.ends_with("please use to plan"), "{text}");
   }
 
-  /// Several tokens in one message expand, in order.
   #[test]
   fn several_tokens_expand_in_order() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -209,7 +202,6 @@ mod tests {
     assert!(text.ends_with("a b c"), "{text}");
   }
 
-  /// An unknown name stays literal: the hook keeps the request.
   #[test]
   fn an_unknown_name_stays_literal() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -218,7 +210,6 @@ mod tests {
     assert_eq!(expand_request(request, &skills, /*notice*/ None), None);
   }
 
-  /// The bare command line expands into the block alone.
   #[test]
   fn a_bare_line_expands_into_the_block_alone() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -305,8 +296,6 @@ mod tests {
     );
   }
 
-  /// On the session's Harness: the stored entry keeps the typed text
-  /// and the model-facing request carries the expansion.
   #[tokio::test]
   async fn storage_keeps_the_typed_text_the_request_expands() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -383,7 +383,6 @@ fn a_non_escape_key_re_arms_the_double_escape_gesture() {
   )));
   steps.push(esc());
   steps.push(esc());
-  // The dismissal press: the fresh chain's selector closes the same way.
   steps.push(esc());
   steps.push(HeadlessStep::WaitMs(200));
   let frames = run_plan(steps);

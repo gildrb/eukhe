@@ -11,8 +11,6 @@ use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode
 use headless::options;
 use serde_json::{json, Value};
 
-/// One mock daemon: serves one client connection, answering the attach
-/// with a mid-turn snapshot and then staying silent until the turn ends.
 struct MockSupervisor {
   listener: UnixListener,
 }
@@ -24,8 +22,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one client connection until it goes quiet (bounded, so the
-  /// plan teardown join always finishes).
   fn serve(self) {
     self
       .listener
@@ -45,8 +41,6 @@ impl MockSupervisor {
         Err(_) => return,
       }
     };
-    // macOS accept(2) hands the connection the listener's O_NONBLOCK
-    // (Linux does not); the serve below reads blocking.
     stream
       .set_nonblocking(false)
       .expect("blocking mock connection");
@@ -106,8 +100,6 @@ impl MockSupervisor {
   }
 }
 
-/// The attach result: a streaming mid-turn snapshot whose prompt landed
-/// just now, so the loader's elapsed counter starts at 0s.
 fn attach_data(id: &str) -> Value {
   let now_ms = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
@@ -127,13 +119,10 @@ fn attach_data(id: &str) -> Value {
   )
 }
 
-/// How long the mock's turn stays silent before `turn_end`.
 const QUIET_TURN_MS: u64 = 3500;
 
 #[test]
 fn a_quiet_turn_keeps_the_loader_animating() {
-  // The ambient TMUX variable adds a startup notice to the
-  // transcript; scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -143,8 +132,6 @@ fn a_quiet_turn_keeps_the_loader_animating() {
     .enable_all()
     .build()
     .expect("tokio runtime");
-  // No input during the window: the loader's own phase boundary is
-  // the only thing that can wake the loop.
   let plan = HeadlessPlan {
     steps: vec![HeadlessStep::WaitMs(3000)],
     width: 100,

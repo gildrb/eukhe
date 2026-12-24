@@ -1,12 +1,3 @@
-# eukhe: lemmas of the entry proofs of area budget (bend/ffi_budget.bend):
-# a spelled request that fits reads back (be.req_rt: each decoder reads its
-# spelling field by field with wire_nat_round_trip, a list by the generic
-# list laws wire_list_spells_items and wire_list_reads_items, with
-# put_nat == wire_dec by LAWireDec.wdec.nat), the answer is the model's decision spelled
-# (be.reply: each encoder is the spec's spelling), no answer opens with 'E'
-# (be.answer_ok), and an answer that opens with 'E' is the one error form
-# (be.refuse)
-
 import Base
 import ../../../bend/budget.bend as B
 import ../../../bend/ffi_budget.bend as FBg
@@ -20,9 +11,6 @@ import ../../wire/base/dec.bend as LAWireDec
 import ../../wire/wire_list_reads_items.bend as PWireListReadsItems
 import ../../wire/wire_list_spells_items.bend as PWireListSpellsItems
 
-# Bool
-# ----
-
 def be.If(b: Bool, G: Type) -> Type:
   match b:
     case True{}:
@@ -30,7 +18,6 @@ def be.If(b: Bool, G: Type) -> Type:
     case False{}:
       Unit
 
-# False is not True
 def be.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
   %e : be.If(_, G)
   Unit{}
@@ -49,16 +36,9 @@ def be.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       be.absurd({b == True{} : Bool}, e)
 
-# Round trip: the fields
-# ----------------------
-# Each lemma is stated as the rewrite it is used for: the answer Got{x,
-# rest} on the left, the decoder on the spelling on the right.
-
-# a spelled Nat that fits reads back
 def be.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
-# a spelled amount that fits reads back
 def be.amt(x: B.Amt, +rest: String, h: {Budget.sp_fit_amt(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FBg.get_amt(Budget.sp_w_amt(x, rest)) : Wr.Dec<B.Amt>}:
   match x:
     case B.Amt{+c, +k, +n, +r}:
@@ -76,7 +56,6 @@ def be.amt(x: B.Amt, +rest: String, h: {Budget.sp_fit_amt(x) == True{} : Bool}) 
       %be.nat(r, rest, fr) : {v == FBg.get_amt.r(c, k, n, _) : Wr.Dec<B.Amt>}
       {==}
 
-# a spelled ask that fits reads back
 def be.ask(x: B.Ask, +rest: String, h: {Budget.sp_fit_ask(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FBg.get_ask(Budget.sp_w_ask(x, rest)) : Wr.Dec<B.Ask>}:
   match x:
     case B.Ask{+a, +m}:
@@ -88,13 +67,11 @@ def be.ask(x: B.Ask, +rest: String, h: {Budget.sp_fit_ask(x) == True{} : Bool}) 
       %be.nat(m, rest, fm) : {v == FBg.get_ask.ms(a, _) : Wr.Dec<B.Ask>}
       {==}
 
-# a spelled hold that fits reads back
 def be.hold(+i: Nat, +x: B.Amt, +rest: String, fi: {LawsBase.wire_fits(i) == True{} : Bool}, fx: {Budget.sp_fit_amt(x) == True{} : Bool}) -> {Wr.Got{B.Hold{i, x}, rest} == FBg.get_hold(Budget.sp_w_hold(B.Hold{i, x}, rest)) : Wr.Dec<B.Hold>}:
   %be.nat(i, Budget.sp_w_amt(x, rest), fi) : {Wr.Got{B.Hold{i, x}, rest} == FBg.get_hold.id(_) : Wr.Dec<B.Hold>}
   %be.amt(x, rest, fx) : {Wr.Got{B.Hold{i, x}, rest} == FBg.get_hold.amt(i, _) : Wr.Dec<B.Hold>}
   {==}
 
-# a spelled phase reads back
 def be.phase(p: B.Phase, rest: String) -> {Wr.Got{p, rest} == FBg.get_phase(Wr.put_nat(Budget.sp_phase_tag(p), rest)) : Wr.Dec<B.Phase>}:
   match p:
     case B.Working{}:
@@ -104,10 +81,6 @@ def be.phase(p: B.Phase, rest: String) -> {Wr.Got{p, rest} == FBg.get_phase(Wr.p
     case B.Exhausted{}:
       {==}
 
-# Round trip: the lists
-# ---------------------
-
-# the spec's item loop reads the spelled asks back
 def be.ask_items(xs: List<&2, B.Ask>, +rest: String, h: {Budget.sp_fit_asks(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == LawsBase.wire_items(~B.Ask, ~FBg.get_ask, List.length(&2, B.Ask, xs), LawsBase.wire_put_items(~B.Ask, ~Budget.sp_w_ask, xs, rest)) : Wr.Dec<List<&2, B.Ask>>}:
   match xs:
     case Nil{}:
@@ -122,7 +95,6 @@ def be.ask_items(xs: List<&2, B.Ask>, +rest: String, h: {Budget.sp_fit_asks(xs) 
       %be.ask_items(t, rest, ft) : {Wr.Got{x <> t, rest} == LawsBase.wire_items.cons(B.Ask, x, _) : Wr.Dec<List<&2, B.Ask>>}
       {==}
 
-# a spelled list of asks that fits reads back
 def be.asks(+xs: List<&2, B.Ask>, +rest: String, fc: {LawsBase.wire_fits(List.length(&2, B.Ask, xs)) == True{} : Bool}, fx: {Budget.sp_fit_asks(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~B.Ask, ~FBg.get_ask, Wr.put_list(~B.Ask, ~Budget.sp_w_ask, xs, rest)) : Wr.Dec<List<&2, B.Ask>>}:
   +n = List.length(&2, B.Ask, xs)
   +s1 = LawsBase.wire_put_items(~B.Ask, ~Budget.sp_w_ask, xs, rest)
@@ -132,7 +104,6 @@ def be.asks(+xs: List<&2, B.Ask>, +rest: String, fc: {LawsBase.wire_fits(List.le
   %be.nat(n, s1, fc) : {Wr.Got{xs, rest} == LawsBase.wire_read_list.count(~B.Ask, ~FBg.get_ask, _) : Wr.Dec<List<&2, B.Ask>>}
   be.ask_items(xs, rest, fx)
 
-# the spec's item loop reads the spelled holds back
 def be.hold_items(hs: List<&2, B.Hold>, +rest: String, h: {Budget.sp_fit_holds(hs) == True{} : Bool}) -> {Wr.Got{hs, rest} == LawsBase.wire_items(~B.Hold, ~FBg.get_hold, List.length(&2, B.Hold, hs), LawsBase.wire_put_items(~B.Hold, ~Budget.sp_w_hold, hs, rest)) : Wr.Dec<List<&2, B.Hold>>}:
   match hs:
     case Nil{}:
@@ -151,7 +122,6 @@ def be.hold_items(hs: List<&2, B.Hold>, +rest: String, h: {Budget.sp_fit_holds(h
           %be.hold_items(t, rest, ft) : {Wr.Got{B.Hold{i, x} <> t, rest} == LawsBase.wire_items.cons(B.Hold, B.Hold{i, x}, _) : Wr.Dec<List<&2, B.Hold>>}
           {==}
 
-# a spelled list of holds that fits reads back
 def be.holds(+hs: List<&2, B.Hold>, +rest: String, fc: {LawsBase.wire_fits(List.length(&2, B.Hold, hs)) == True{} : Bool}, fh: {Budget.sp_fit_holds(hs) == True{} : Bool}) -> {Wr.Got{hs, rest} == Wr.get_list(~B.Hold, ~FBg.get_hold, Wr.put_list(~B.Hold, ~Budget.sp_w_hold, hs, rest)) : Wr.Dec<List<&2, B.Hold>>}:
   +n = List.length(&2, B.Hold, hs)
   +s1 = LawsBase.wire_put_items(~B.Hold, ~Budget.sp_w_hold, hs, rest)
@@ -161,10 +131,6 @@ def be.holds(+hs: List<&2, B.Hold>, +rest: String, fc: {LawsBase.wire_fits(List.
   %be.nat(n, s1, fc) : {Wr.Got{hs, rest} == LawsBase.wire_read_list.count(~B.Hold, ~FBg.get_hold, _) : Wr.Dec<List<&2, B.Hold>>}
   be.hold_items(hs, rest, fh)
 
-# Round trip: the account and the request
-# ---------------------------------------
-
-# a spelled account that fits reads back
 def be.acct(a: B.Acct, +rest: String, h: {Budget.sp_fit_acct(a) == True{} : Bool}) -> {Wr.Got{a, rest} == FBg.get_acct(Budget.sp_w_acct(a, rest)) : Wr.Dec<B.Acct>}:
   match a:
     case B.Acct{+f, +s, +l, +o, +hs, +u}:
@@ -200,7 +166,6 @@ def be.acct(a: B.Acct, +rest: String, h: {Budget.sp_fit_acct(a) == True{} : Bool
       %be.nat(u, rest, fu) : {v == FBg.get_acct.until(f, s, l, o, hs, _) : Wr.Dec<B.Acct>}
       {==}
 
-# the spelled tag of a use reads back
 def be.use_nat(u: B.Use, rest: String) -> {Wr.Got{Budget.sp_use_tag(u), rest} == Wr.get_nat(Wr.put_nat(Budget.sp_use_tag(u), rest)) : Wr.Dec<Nat>}:
   match u:
     case B.Work{}:
@@ -210,7 +175,6 @@ def be.use_nat(u: B.Use, rest: String) -> {Wr.Got{Budget.sp_use_tag(u), rest} ==
     case B.Side{}:
       {==}
 
-# the tag of a use is read as that use
 def be.use_of(u: B.Use, rest: String) -> {FBg.get_reserve.phase(u, FBg.get_phase(rest)) == FBg.get_reserve.use(Budget.sp_use_tag(u), rest) : Wr.Dec<FBg.Req>}:
   match u:
     case B.Work{}:
@@ -220,7 +184,6 @@ def be.use_of(u: B.Use, rest: String) -> {FBg.get_reserve.phase(u, FBg.get_phase
     case B.Side{}:
       {==}
 
-# a spelled request that fits reads back, the rest untouched
 def be.req_rt(q: FBg.Req, +rest: String, h: {Budget.sp_fit_req(q) == True{} : Bool}) -> {FBg.get_req(Budget.sp_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FBg.Req>}:
   match q:
     case FBg.QReserve{+u, +p, +id, +now, +base, +keep, +step, +want, +less, +a}:
@@ -321,11 +284,6 @@ def be.req_rt(q: FBg.Req, +rest: String, h: {Budget.sp_fit_req(q) == True{} : Bo
       %be.acct(a, rest, fa) : {FBg.get_fund.acct(n, _) == v : Wr.Dec<FBg.Req>}
       {==}
 
-# Replies: the encoders are the spec's spellings
-# ----------------------------------------------
-# Each lemma takes the two rests and their equation, so the lemmas nest
-# as the encoders do.
-
 def be.w_amt(x: B.Amt, -r1: String, -r2: String, e: {r1 == r2 : String}) -> {FBg.put_amt(x, r1) == Budget.sp_w_amt(x, r2) : String}:
   match x:
     case B.Amt{c, k, n, r}:
@@ -350,7 +308,6 @@ def be.w_phase(p: B.Phase, -r1: String, -r2: String, e: {r1 == r2 : String}) -> 
     case B.Exhausted{}:
       Equal.cong(String, String, z => Wr.put_nat(2n, z), r1, r2, e)
 
-# the items of a list of holds, by either writer
 def be.w_hold_items(hs: List<&2, B.Hold>, -r1: String, -r2: String, e: {r1 == r2 : String}) -> {LawsBase.wire_put_items(~B.Hold, ~FBg.put_hold, hs, r1) == LawsBase.wire_put_items(~B.Hold, ~Budget.sp_w_hold, hs, r2) : String}:
   match hs:
     case Nil{}:
@@ -358,7 +315,6 @@ def be.w_hold_items(hs: List<&2, B.Hold>, -r1: String, -r2: String, e: {r1 == r2
     case Con{hd, t}:
       be.w_hold(hd, LawsBase.wire_put_items(~B.Hold, ~FBg.put_hold, t, r1), LawsBase.wire_put_items(~B.Hold, ~Budget.sp_w_hold, t, r2), be.w_hold_items(t, r1, r2, e))
 
-# a list of holds, by either writer: the count, then the items
 def be.w_holds(+hs: List<&2, B.Hold>, +r1: String, +r2: String, e: {r1 == r2 : String}) -> {Wr.put_list(~B.Hold, ~FBg.put_hold, hs, r1) == Wr.put_list(~B.Hold, ~Budget.sp_w_hold, hs, r2) : String}:
   -n = List.length(&2, B.Hold, hs)
   -i1 = LawsBase.wire_put_items(~B.Hold, ~FBg.put_hold, hs, r1)
@@ -429,7 +385,6 @@ def be.w_close(c: B.Close) -> {FBg.put_close(c) == Budget.sp_w_close(c) : String
     case B.Busy{}:
       {==}
 
-# the entry's answer is the model's decision, spelled
 def be.reply(q: FBg.Req) -> {FBg.answer(q) == Budget.sp_w_reply(q) : String}:
   match q:
     case FBg.QReserve{+u, +p, +id, +now, +base, +keep, +step, +want, less, a}:
@@ -443,15 +398,11 @@ def be.reply(q: FBg.Req) -> {FBg.answer(q) == Budget.sp_w_reply(q) : String}:
     case FBg.QFund{+n, a}:
       be.w_acct(B.fund(n, a), "", "", {==})
 
-# No answer opens with 'E'
-# ------------------------
-
 def be.amt_ok(x: B.Amt, rest: String) -> {LawsBase.wire_opens_err(FBg.put_amt(x, rest)) == False{} : Bool}:
   match x:
     case B.Amt{c, k, n, r}:
       Wire.wire_nat_not_err(c, Wr.put_nat(k, Wr.put_nat(n, Wr.put_nat(r, rest))))
 
-# an account opens with an amount, which opens with a Nat
 def be.acct_ok(a: B.Acct, rest: String) -> {LawsBase.wire_opens_err(FBg.put_acct(a, rest)) == False{} : Bool}:
   match a:
     case B.Acct{f, s, l, o, hs, u}:
@@ -478,7 +429,6 @@ def be.close_ok(c: B.Close) -> {LawsBase.wire_opens_err(FBg.put_close(c)) == Fal
     case B.Busy{}:
       {==}
 
-# no answer opens with 'E'
 def be.answer_ok(q: FBg.Req) -> {LawsBase.wire_opens_err(FBg.answer(q)) == False{} : Bool}:
   match q:
     case FBg.QReserve{u, p, id, now, base, keep, step, want, less, a}:
@@ -492,7 +442,6 @@ def be.answer_ok(q: FBg.Req) -> {LawsBase.wire_opens_err(FBg.answer(q)) == False
     case FBg.QFund{n, a}:
       be.acct_ok(B.fund(n, a), "")
 
-# an answer that opens with 'E' is the one error form
 def be.refuse(x: Wr.Dec<FBg.Req>, bad: {LawsBase.wire_opens_err(FBg.ffi.got(x)) == True{} : Bool}) -> {FBg.ffi.got(x) == Wr.err("budget: malformed request") : String}:
   match x:
     case Wr.Got{+q, rest}:

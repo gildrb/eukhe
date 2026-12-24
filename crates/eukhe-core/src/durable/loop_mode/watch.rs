@@ -8,7 +8,6 @@ use super::super::document_updates::{watch, DocumentUpdates, Snapshot};
 use super::docs::LOOP_DOC_KIND;
 use super::loop_status;
 
-/// Changes to one conversation's loop status.
 pub type LoopUpdates = DocumentUpdates<LoopStatus>;
 
 impl Snapshot for LoopStatus {
@@ -19,7 +18,6 @@ impl Snapshot for LoopStatus {
   }
 }
 
-/// Watch the loop of `conversation_id`: the current status first, then every change. Cancelling `cx` ends the stream.
 /// # Errors
 pub fn watch_loop_updates(
   harness: &Harness,

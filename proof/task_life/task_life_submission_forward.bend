@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW task_life_submission_forward
-#
-# PROOF: case on the submission and the change: every outcome computes to
-# True (a settled submission stays; a move goes up a rank).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

@@ -49,8 +49,6 @@ fn pin_state_env(command: &mut Command, root: &Path) {
   command
     .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
     .env("TMPDIR", &tmp_dir)
-    // A supervisor killed at teardown must not leak its session workers
-    // into later test binaries.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "15000",
@@ -210,8 +208,6 @@ fn spawn_foreign_daemon(root: &Path, socket: &Path) -> Child {
   let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
   let ready = lines.any(|line| line == FOREIGN_READY);
   assert!(ready, "the foreign daemon never listened");
-  // Keep draining: libtest's own later lines (its slow-test notice) must
-  // not hit a closed pipe and end the stand-in early.
   std::thread::spawn(move || lines.for_each(drop));
   child
 }
@@ -699,7 +695,6 @@ async fn a_0_10_78_daemon_with_a_turn_in_flight_is_replaced_once_the_turn_ends()
     "nothing is asked to stop while the turn runs"
   );
 
-  // The turn ends: the supervisor lists the session idle and agrees.
   *sessions.lock().expect("sessions") = vec![session_row("fix tests", false)];
   refuses.store(false, Ordering::SeqCst);
   let mut rest = Vec::new();
@@ -880,7 +875,6 @@ fn a_foreign_protocol_daemon_is_stopped_and_replaced() {
 fn a_daemon_of_this_build_is_current_and_kept_by_the_next_client_start() {
   let fixture = tempfile::tempdir().expect("fixture");
   let root = fixture.path();
-  // Inside the root's agent dir: the invocation's state root owns it.
   let socket = root.join("agent").join("d.sock");
   let _daemon = DetachedDaemon {
     socket: socket.clone(),
@@ -994,7 +988,6 @@ fn run_discovery(root: &Path, socket: &Path, args: &[&str]) -> (Value, Option<i3
 fn shutdown_force_stops_a_renamed_daemon_found_by_its_socket() {
   let fixture = tempfile::tempdir().expect("fixture");
   let root = fixture.path();
-  // Inside the root's agent dir: the invocation's state root owns it.
   let socket = root.join("agent").join("d.sock");
   std::fs::create_dir_all(root.join("agent")).expect("agent dir");
   let mut foreign = ForeignDaemon(spawn_foreign_daemon(root, &socket));

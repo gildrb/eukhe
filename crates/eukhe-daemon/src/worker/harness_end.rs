@@ -1,11 +1,3 @@
-//! The worker's end when its durable Harness fails. A failed Harness (a
-//! Storage error closes its Session) runs nothing more, so the worker
-//! cannot serve the session any longer: it records the typed failure in
-//! the recovery journal, closes the session, and exits non-zero. The
-//! supervisor's restart path then revives the session from Storage, where
-//! its run and its queued inputs survive (ADR 0004: lifecycle derives from
-//! durable state, so the reopened Harness resumes what it holds).
-
 use std::sync::{Arc, Weak};
 
 use anyhow::Context;
@@ -15,14 +7,10 @@ use eukhe_durable::session::SessionEnd;
 use super::{lock_core, HostedSession, Worker};
 use crate::journal::WorkerFailure;
 
-/// Bounded retries for the failure evidence before the session is closed.
 const FAILURE_RECORD_ATTEMPTS: usize = 3;
 
-/// The worker's exit status after its Harness failed (`EX_TEMPFAIL`: the
-/// session is retried by its revival).
 pub(crate) const HARNESS_FAILED_EXIT_CODE: i32 = 75;
 
-/// A failed Harness and the session identity that produced it.
 #[derive(Clone)]
 pub(super) struct HarnessFailureHandoff {
   failure: WorkerFailure,
@@ -30,9 +18,6 @@ pub(super) struct HarnessFailureHandoff {
 }
 
 impl Worker {
-  /// Watch `hosted`'s Harness end: a failure of the session this worker
-  /// still hosts arms [`Worker::retire_failed_harness`]. A session the
-  /// worker closed (shutdown, kill) or replaced ended on purpose.
   pub(crate) fn watch_harness_end(&self, hosted: &Arc<HostedSession>) {
     let ended = hosted.harness().closed();
     let slot = self.session.clone();
@@ -61,12 +46,7 @@ impl Worker {
     });
   }
 
-  /// Retire the failed Harness only after the failure evidence is durable.
-  ///
   /// # Errors
-  ///
-  /// The recovery journal could not persist the typed failure; the
-  /// session and listener stay open so the caller refuses the exit.
   pub(crate) async fn try_retire_failed_harness(&self) -> anyhow::Result<WorkerFailure> {
     let mut failed = self.harness_failure.subscribe();
     loop {
@@ -101,7 +81,6 @@ impl Worker {
           }
         }
       }
-      // A stale handoff must not retire a replacement; wait for a newer one.
       if failed.changed().await.is_err() {
         std::future::pending::<()>().await;
       }

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW shape_entry_premises_witness
-#
-# PROOF: both sides compute.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/ffi_shape.bend as FS

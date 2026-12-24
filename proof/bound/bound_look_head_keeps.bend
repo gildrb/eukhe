@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_look_head_keeps: a head's cut is 0, so it stores the whole text
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

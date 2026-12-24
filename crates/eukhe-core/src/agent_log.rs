@@ -4,10 +4,8 @@ use serde_json::{json, Map, Value};
 
 use crate::session::manager::format_iso;
 
-/// TS `AGENT_LOG_MAX_BYTES` (`logging.ts`): the log rotates at 20 MiB.
 const AGENT_LOG_MAX_BYTES: u64 = 20 * 1024 * 1024;
 
-/// An entry's severity (TS `Logger.info`/`Logger.warn`/`Logger.error`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentLogLevel {
   Info,
@@ -25,7 +23,6 @@ impl AgentLogLevel {
   }
 }
 
-/// One component's handle on the shared log (TS `getLogger(component)`).
 #[derive(Debug, Clone)]
 pub struct AgentLog {
   path: PathBuf,
@@ -34,7 +31,6 @@ pub struct AgentLog {
 }
 
 impl AgentLog {
-  /// The log at `<agentDir>/logs/agent.jsonl` with the TS rotation cap.
   #[must_use]
   pub fn new(agent_dir: &Path, component: &'static str) -> Self {
     Self {
@@ -44,7 +40,6 @@ impl AgentLog {
     }
   }
 
-  /// The log at an explicit path (tests).
   #[cfg(test)]
   pub(crate) fn at(path: impl Into<PathBuf>, component: &'static str) -> Self {
     Self {
@@ -54,9 +49,6 @@ impl AgentLog {
     }
   }
 
-  /// Append one entry: caller fields first, then the reserved keys and
-  /// the sink's `pid` context, so an entry is never misclassified. `ts`
-  /// is the ISO-8601 UTC timestamp (TS `new Date().toISOString()`).
   pub fn log(&self, level: AgentLogLevel, msg: &str, fields: Map<String, Value>) {
     let now = std::time::SystemTime::now()
       .duration_since(std::time::UNIX_EPOCH)
@@ -70,15 +62,10 @@ impl AgentLog {
     self.append_rotating_log(&format!("{}\n", Value::Object(entry)));
   }
 
-  /// TS `appendRotatingLog`: create the directory, rotate to `.old` past
-  /// the cap, append the line. A failure is traced, never raised: a
-  /// read-only or missing log dir must not break the logged operation.
   fn append_rotating_log(&self, line: &str) {
     use std::io::Write;
     let append = || -> std::io::Result<()> {
       std::fs::create_dir_all(self.path.parent().unwrap_or_else(|| Path::new(".")))?;
-      // TS keeps appending when the rotate fails (the rename is the
-      // only fallible half of its try/catch).
       if let Err(error) = self.rotate_if_needed() {
         tracing::debug!(path = %self.path.display(), %error, "agent log rotation failed");
       }
@@ -103,7 +90,6 @@ impl AgentLog {
     if size <= self.max_bytes {
       return Ok(());
     }
-    // The rename replaces any prior `.old`.
     std::fs::rename(&self.path, self.path.with_extension("jsonl.old"))
   }
 }

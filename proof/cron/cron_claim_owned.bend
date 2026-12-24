@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_claim_owned
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron
@@ -8,9 +6,6 @@ import ./base/logic.bend as LALogic
 
 def cron_step.pc.eq_of(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   LALogic.cron.pc.eq_of(a, b, h)
-
-# Claims belong to their owners
-# -----------------------------
 
 def pc.MCD(m: Maybe<&2, Cr.Claim>, A: Type) -> Type:
   match m:
@@ -32,7 +27,6 @@ def pc.owner_of(m: Maybe<&2, Cr.Claim>) -> Nat:
         case Cr.Claim{q, w}:
           w
 
-# what a step may do to the claim of o on a job
 def pc.CK(+e: Cr.Ev, +dead: List<&2, Nat>, j2: Cr.Job, +x: Nat, +o: Nat) -> Type:
   Or({Cr.Job.claim(j2) == Some{Cr.Claim{x, o}} : Maybe<&2, Cr.Claim>}, Or({Cr.Ev.by(e) == Some{o} : Maybe<&2, Nat>}, {Cr.has(o, dead) == True{} : Bool}))
 
@@ -71,7 +65,6 @@ def pc.why2(a: Bool, -b: Bool, -d: Bool, +o: Nat, +p: Nat, -dead: List<&2, Nat>,
     case False{}:
       Inr{Equal.trans(Bool, Cr.has(o, dead), d, True{}, ed, h)}
 
-# a claim a recovery clears is its own, or a dead process's
 def pc.clears_why(+p: Nat, +o: Nat, +rs: List<&2, Nat>, +dead: List<&2, Nat>, h: {Cr.clears(p, o, rs, dead) == True{} : Bool}) -> Or({o == p : Nat}, {Cr.has(o, dead) == True{} : Bool}):
   pc.why2(Nat.is_eq(o, p), Cr.has(p, rs), Cr.has(o, dead), o, p, dead, {==}, {==}, h)
 
@@ -272,7 +265,6 @@ def pc.claim_job(+e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +j: Cr.Job, +x: Nat, 
     case Cr.Corrupt{t}:
       Inl{hc}
 
-# the claim of o on job i after e on the records
 def pc.CR(+e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +rs: List<&2, Cr.Rec>, +i: Nat, +x: Nat, +o: Nat) -> Type:
   Or({Cr.claim_of(i, Cr.recs(e, c, dead, rs)) == Some{Cr.Claim{x, o}} : Maybe<&2, Cr.Claim>}, Or({Cr.Ev.by(e) == Some{o} : Maybe<&2, Nat>}, {Cr.has(o, dead) == True{} : Bool}))
 
@@ -313,8 +305,6 @@ def pc.claim_append(rs: List<&2, Cr.Rec>, +ys: List<&2, Cr.Rec>, +i: Nat, +y: Cr
         case Cr.Known{+j}:
           pc.claim_pick_app(Nat.is_eq(Cr.Job.id(j), i), j, rest, ys, i, Some{y}, h, q => pc.claim_append(rest, ys, i, y, q))
 
-# the claim step law: a step of p removes a claim of o only when o is p or
-# dead
 def pc.CO(+s: Cr.S, +s2: Cr.S, +e: Cr.Ev, +i: Nat, +x: Nat, +o: Nat) -> Type:
   Or({Cr.claim_of(i, Cr.S.recs(s2)) == Some{Cr.Claim{x, o}} : Maybe<&2, Cr.Claim>}, Or({Cr.Ev.by(e) == Some{o} : Maybe<&2, Nat>}, {Cr.has(o, Cr.S.dead(s)) == True{} : Bool}))
 

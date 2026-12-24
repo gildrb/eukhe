@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW grep_accounts_every_file
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
@@ -11,9 +9,6 @@ def ps.add_sr(a: Nat, +b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}:
     case 1n+p:
       %ps.add_sr(p, b) : {1n+Nat.add(p, 1n+b) == 1n+_ : Nat}
       {==}
-
-# Grep: every entry in one class
-# ------------------------------
 
 def ps.sum_mid(pre: List<&2, Nat>, +x: Nat, +post: List<&2, Nat>) -> {Sr.sum(List.append(&2, Nat, pre, (1n+x) <> post)) == 1n+Sr.sum(List.append(&2, Nat, pre, x <> post)) : Nat}:
   match pre:
@@ -33,7 +28,6 @@ def ps.total_part(pa: Bool, c: Sr.Count) -> {Sr.Count.total(Sr.Count.part(pa, c)
     case False{}:
       {==}
 
-# one more entry in a class is one more in all
 def ps.total_add(c: Sr.Count, x: Sr.Class) -> {Sr.Count.total(Sr.Count.add(c, x)) == 1n+Sr.Count.total(c) : Nat}:
   match c:
     case Sr.Count{+a, +b, +d, +e, +f, +g, +h, +i, +j, q}:
@@ -78,12 +72,9 @@ def ps.len_run(es: List<&2, Sr.Ent>, +p: Nat, +s: Nat, +k: Nat, +rem: Nat, +n: N
       %ps.len_run(rest, p, s, k, Sr.left(e, p, rem), Sr.seen(e, rem, n)) : {1n+List.length(&2, Sr.Out, Sr.run(rest, p, s, k, Sr.left(e, p, rem), Sr.seen(e, rem, n))) == 1n+_ : Nat}
       {==}
 
-# the law grep_accounts_every_file
 def ps.accounts_every_file(+es: List<&2, Sr.Ent>, +p: Nat, +s: Nat, +k: Nat, +rem: Nat, +n: Nat) -> {Sr.Count.total(Sr.account(Sr.run(es, p, s, k, rem, n))) == List.length(&2, Sr.Ent, es) : Nat}:
   +os = Sr.run(es, p, s, k, rem, n)
   Equal.trans(Nat, Sr.Count.total(Sr.account(os)), List.length(&2, Sr.Out, os), List.length(&2, Sr.Ent, es), ps.total_account(os), ps.len_run(es, p, s, k, rem, n))
-
-# (F6) What grep searched
 
 def DocSearch.grep_accounts_every_file(es, p, s, k, rem, n):
   ps.accounts_every_file(es, p, s, k, rem, n)

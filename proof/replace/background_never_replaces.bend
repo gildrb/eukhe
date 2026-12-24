@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW background_never_replaces
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
-
-# (D1) background_never_replaces
-# ------------------------------
 
 def pr.bg(r: Rp.Rel, -c: Rp.Build, -d: Rp.Build) -> {Rp.after.put(Rp.verdict.put(r, Rp.Background{}), c, d) == d : Rp.Build}:
   match r:

@@ -34,31 +34,18 @@ use crate::compaction::durable::{
 use crate::worker::durable_host::bridge::resubmit_queued;
 use crate::worker::durable_host::meta::read_session_meta;
 
-/// The shared handler state: the live session plus the command lanes.
 pub struct RpcState {
   pub session: Arc<RpcSession>,
   pub writer: LineWriter,
-  /// The model-selection commands' serialization lane (TS runs every
-  /// command on one loop: `set_model`/`cycle_model` and the thinking
-  /// switches serialize read-then-apply instead of racing).
   pub model_ops: tokio::sync::Mutex<()>,
-  /// The context-rebuilding commands' serialization lane (`compact`,
-  /// `refine`, and the prompt-admitted session commands).
   pub session_ops: tokio::sync::Mutex<()>,
 }
 
-/// A settings manager over the live session's project (TS builds every
-/// session's `SettingsManager` over the session's own cwd): the settings
-/// writes follow it, so after a `switch_session`/`fork` adopts another
-/// project the persisted defaults land there, not under the CLI startup
-/// directory. The session's settings source re-reads the files when they
-/// change, so a write here is the live change too.
 pub(crate) fn settings_for(session: &EukheSession) -> SettingsManager {
   let deps = session.deps();
   SettingsManager::create(&deps.cwd, &deps.agent_dir)
 }
 
-/// Dispatch one command to its handler and echo its id on either outcome.
 pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand) -> Value {
   let protocol::RpcCommand {
     id,
@@ -104,10 +91,6 @@ pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand
   }
 }
 
-/// `new_session` (TS `runtimeHost.newSession`): a fresh session over the
-/// ACTIVE session's project. A `parentSession` is accepted for protocol
-/// compatibility but has no durable record to land in (durable storage
-/// carries no session header with a parent link).
 async fn new_session(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
   let lease = state.session.replacement_lease().await;
   let cwd = state.session.session().await.deps().cwd.clone();
@@ -120,7 +103,6 @@ async fn new_session(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandEr
   Ok(ResponseData::session_changed())
 }
 
-/// `get_state` (TS `RpcSessionState`) over the main conversation.
 async fn get_state(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
   let handle = state.session.handle().await;
   let session = &handle.session;
@@ -183,9 +165,6 @@ async fn get_state(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandErro
   Ok(ResponseData::Present(Value::Object(object)))
 }
 
-/// The TS `SessionActionSnapshot` over the conversation's inbox: one
-/// preview per queued input, the total, and the running turn as the
-/// active action. Queued passive writes are not session actions.
 fn session_actions_snapshot(items: &[InboxItem], streaming: bool) -> Value {
   let mut steering = Vec::new();
   let mut follow_ups = Vec::new();
@@ -207,39 +186,24 @@ fn session_actions_snapshot(items: &[InboxItem], streaming: bool) -> Value {
   snapshot
 }
 
-/// `compact`: interrupt the running turn, run a manual durable compaction
-/// and answer with the TS `CompactionResult`; a skip answers the TS
-/// `CompactionSkippedError` message with the compaction frames around it
-/// (a compaction that ran publishes its own frames through the event
-/// pump). The interrupted turn gets its queued inputs back and resumes
-/// when the compaction compacted or was a no-op. A loop whose turn the
-/// interrupt cuts is held across the compaction and takes its work up
-/// again whatever the compaction did (the worker's `compact` alike).
 async fn compact(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, RpcCommandError> {
   let instructions = payload
     .get("customInstructions")
     .and_then(Value::as_str)
     .map(str::to_string);
-  // The handle guard stays held through the compaction: a concurrent
-  // whole-session replacement cannot close the session mid-compaction.
   let handle = state.session.handle().await;
   let session = &handle.session;
   let main = session.main();
   let cx = rpc_context();
   let _ops = state.session_ops.lock().await;
-  // TS `session.compact` aborts the running turn before the snapshot:
-  // the compaction summarizes a settled transcript.
   let (interrupted, held) = if matches!(is_busy(session.harness(), main.id(), &cx).await, Ok(false))
   {
     (None, false)
   } else {
-    // The interrupt is the compaction's, not the user's: a loop
-    // with a turn in flight is held, not paused.
     let held = hold_loop_for_compaction(session.harness(), &main, &cx).await?;
     match interrupt_turn(session.harness(), &main, &cx).await {
       Ok(queued) => (Some(queued), held),
       Err(error) => {
-        // No compaction follows: the held loop is released here.
         resume_loop(session, &main, &cx).await;
         return Err(error.into());
       }
@@ -254,8 +218,6 @@ async fn compact(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData,
   )
   .await;
   resume_loop(session, &main, &cx).await;
-  // The queued inputs drive the resume; without them the auto-continue
-  // prompt does, unless the held loop's turn resumes it.
   let resume = interrupted.is_some() && resumes_interrupted_turn(&outcome);
   let mut queued = interrupted.unwrap_or_default();
   if held {
@@ -295,17 +257,12 @@ async fn compact(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData,
   }
 }
 
-/// After a manual compaction settled (or could not start): a loop held
-/// for it takes its work up again. A failure is reported, not the
-/// command's: the compaction's answer stands.
 async fn resume_loop(session: &EukheSession, main: &Conversation, cx: &Context) {
   if let Err(error) = resume_loop_after_compaction(session.deps(), main, cx).await {
     eprintln!("eukhe-daemon: resuming the loop after the compaction failed: {error}");
   }
 }
 
-/// `refine` (TS `session.refine`): run the refinement on the main
-/// conversation and answer with the `RefinementResult`.
 async fn refine(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, RpcCommandError> {
   let request = RefineRequest {
     global: payload
@@ -330,8 +287,6 @@ async fn refine(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, 
   ResponseData::serialized(result)
 }
 
-/// `set_auto_compaction` and `set_auto_retry` toggle the session's own
-/// `compaction.enabled` and `retry.enabled`, which their policies read.
 async fn set_enabled(
   state: &Arc<RpcState>,
   payload: &Value,
@@ -345,8 +300,6 @@ async fn set_enabled(
   set_session_cvar(state, decl, if enabled { "true" } else { "false" }).await
 }
 
-/// Set `decl` to `value` in the session's own cvar layer (committed with
-/// its main conversation; never a settings.json write).
 #[tracing::instrument(skip(state))]
 pub(crate) async fn set_session_cvar(
   state: &Arc<RpcState>,
@@ -376,7 +329,6 @@ mod tests {
   use eukhe_types::pi_ai::UserContent;
   use futures::FutureExt;
 
-  /// The RPC state over one fixture session, and the frames it writes.
   async fn rpc_state(
     fixture: &Fixture,
   ) -> (Arc<RpcState>, tokio::sync::mpsc::UnboundedReceiver<Value>) {
@@ -406,7 +358,6 @@ mod tests {
     (state, frames)
   }
 
-  /// The `loop` field of `get_state`.
   async fn state_loop(state: &Arc<RpcState>) -> Value {
     match get_state(state).await.expect("get_state") {
       ResponseData::Present(data) => data["loop"].clone(),
@@ -414,7 +365,6 @@ mod tests {
     }
   }
 
-  /// The next `loop_update` frame the connection writes.
   async fn next_loop_update(frames: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Value {
     loop {
       let frame = frames.recv().await.expect("the writer stays open");
@@ -424,11 +374,6 @@ mod tests {
     }
   }
 
-  /// `get_state` carries the loop (off on a fresh session), and the
-  /// connection publishes a `loop_update` only when the loop changed:
-  /// the watch's first value (the off loop the connection started
-  /// with) publishes nothing, so the first frame is the armed loop,
-  /// and the stop is the second.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn get_state_and_loop_update_carry_the_loop() {
     let fixture = Fixture::new();
@@ -462,8 +407,6 @@ mod tests {
 
   const DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
-  /// A model request that never answers: `reached` turns true once it
-  /// is asked, and only a cancel ends it.
   fn stuck() -> (FauxResponseStep, tokio::sync::watch::Receiver<bool>) {
     let (reached, reached_rx) = tokio::sync::watch::channel(false);
     let step = FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
@@ -480,9 +423,6 @@ mod tests {
     (step, reached_rx)
   }
 
-  /// A `compact` that cuts a loop's turn holds the loop across the
-  /// compaction: the loop is not paused, and the cut turn is sent again
-  /// as the same iteration. The user's `abort` of that turn pauses it.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn compact_sends_a_cut_loop_turn_again_and_abort_pauses_the_loop() {
     let fixture = Fixture::new();
@@ -499,8 +439,6 @@ mod tests {
       .wait_for(|reached| *reached)
       .await
       .expect("the loop's turn runs");
-    // Nothing before the cut turn to summarize: the compaction skips,
-    // and the held loop takes its turn up again all the same.
     let compacted = compact(&state, &json!({})).await;
     assert!(
       matches!(
@@ -511,7 +449,6 @@ mod tests {
       ),
       "{compacted:?}"
     );
-    // A paused loop never sends it: bound the wait.
     tokio::time::timeout(DEADLINE, resent_reached.wait_for(|reached| *reached))
       .await
       .expect("the held loop never sent the cut turn again")
@@ -543,7 +480,6 @@ mod tests {
     state.session.dispose().await;
   }
 
-  /// The answer `handle_command` writes for `command` with `payload`.
   async fn answer(state: &Arc<RpcState>, command: &str, payload: Value) -> Value {
     handle_command(
       state,
@@ -556,10 +492,6 @@ mod tests {
     .await
   }
 
-  /// Headless RPC serves `undo_turn` and `get_turn_diff`: while a run is
-  /// going the undo is refused (the daemon wire's and the SDK's refusal)
-  /// and the diff answers; once the run ends the undo restores the
-  /// turn's start, and the next one has nothing left.
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn undo_turn_is_refused_during_the_run_and_get_turn_diff_answers() {
     let fixture = Fixture::new();

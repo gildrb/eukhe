@@ -1,14 +1,9 @@
-# eukhe: the proof of LAW failover_base_saturation_exact
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ./base.bend as LA
-
-# Saturated base
-# --------------
 
 def rx.flip_le(+a: Nat, +b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
@@ -19,7 +14,6 @@ def rx.flip_le(+a: Nat, +b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat
     case 1n+p 1n+q:
       rx.flip_le(p, q, e)
 
-# a base at or past m doubles to m, capped at m
 def rx.sat_m(+r: Nat, +x: Nat, +m: Nat, h: {Nat.is_le(m, x) == True{} : Bool}) -> {Nat.min(Retry.rs.twice(r, x), m) == m : Nat}:
   LA.rx.min_r(Retry.rs.twice(r, x), m, LA.rx.le_trans(m, x, Retry.rs.twice(r, x), h, LA.rx.twice_ge(r, x)))
 

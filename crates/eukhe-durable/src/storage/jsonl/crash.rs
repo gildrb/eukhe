@@ -18,24 +18,15 @@ use crate::env::{
 use crate::testing::rng::Rng;
 use crate::types::{Storage, StorageWrite, ROOT_CONVERSATION_ID};
 
-/// What the power loss of [`CrashFs`] knows of the files.
 #[derive(Default)]
 struct Disk {
-  /// The steps that still succeed.
   left: usize,
-  /// The power is off: every step fails.
   off: bool,
-  /// The flushed length of each file the storage wrote or truncated.
   flushed: HashMap<PathBuf, u64>,
-  /// The entries created and not flushed into their directory yet.
   fresh: Vec<PathBuf>,
-  /// The bytes of each append to `main.jsonl`, in order.
   markers: Vec<Vec<u8>>,
 }
 
-/// A native file system that loses power after `left` steps (see the
-/// module docs). Only the calls of an fsync commit log are modelled: a
-/// write, a rename or a remove panics.
 struct CrashFs {
   inner: NativeExecutionEnv,
   disk: Mutex<Disk>,
@@ -67,7 +58,6 @@ impl CrashFs {
     self.disk.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Take one step, or fail when the power is off (or goes off now).
   fn step(&self, path: &str) -> Result<(), FileError> {
     let mut disk = self.disk();
     if disk.off || disk.left == 0 {
@@ -78,15 +68,11 @@ impl CrashFs {
     Ok(())
   }
 
-  /// The bytes of `path` not flushed: its size beyond its flushed length.
   fn unflushed(&self, path: &Path) -> u64 {
     let flushed = self.disk().flushed.get(path).copied();
     size_of(path).saturating_sub(flushed.unwrap_or_else(|| size_of(path)))
   }
 
-  /// Apply the power loss: keep the flushed bytes of each file and the
-  /// first `keep` bytes after them; with `drop`, remove each entry not
-  /// flushed into its directory.
   fn power_loss(&self, keep: u64, drop: bool) {
     let disk = self.disk();
     for (path, flushed) in &disk.flushed {
@@ -214,7 +200,6 @@ impl FileSystem for CrashFs {
   ) -> BoxFuture<'a, Result<(), FileError>> {
     async move {
       self.inner.truncate_file(path, size, cx).await?;
-      // An open cuts a torn tail; the model takes the cut as durable.
       let file = PathBuf::from(path);
       let size = size_of(&file);
       self
@@ -360,7 +345,6 @@ fn write(value: serde_json::Value) -> StorageWrite {
   from_json(&JsonValue::from(value)).expect("a valid write")
 }
 
-/// The sequences a plain open of `dir` reads.
 async fn read_back(dir: &str) -> Vec<u64> {
   let fs = Arc::new(NativeExecutionEnv::new(NativeExecutionEnvOptions {
     cwd: dir.to_owned(),
@@ -386,17 +370,12 @@ async fn read_back(dir: &str) -> Vec<u64> {
   seqs
 }
 
-/// How many bytes not flushed a crash keeps.
 #[derive(Clone, Copy)]
 enum Keep {
-  /// A number drawn from the generator: 0, 1, all but one, all, or any.
   Drawn,
-  /// Exactly this many.
   Bytes(u64),
 }
 
-/// One epoch of a scenario: the commits it tries, the steps before the
-/// crash, the bytes the crash keeps, whether it drops the entries.
 struct Epoch {
   commits: usize,
   steps: usize,
@@ -404,8 +383,6 @@ struct Epoch {
   drop: bool,
 }
 
-/// Run `epochs` on a fresh storage and check what each crash leaves (see
-/// the module docs).
 async fn run(name: &str, epochs: &[Epoch], rng: &mut Rng) {
   let root = tempfile::tempdir().expect("temp dir");
   let sessions = root.path().join("sessions");
@@ -440,7 +417,6 @@ async fn run(name: &str, epochs: &[Epoch], rng: &mut Rng) {
               "value": { "id": entry, "conversationId": ROOT_CONVERSATION_ID.get(), "kind": kind },
           })
         };
-        // The power loss fails every later step: the epoch ends.
         let Ok(seq) = storage.commit(&[write(value)], cx()).await else {
           break;
         };
@@ -488,9 +464,6 @@ async fn run(name: &str, epochs: &[Epoch], rng: &mut Rng) {
   }
 }
 
-/// The steps of an epoch with `commits` commits that runs to its end:
-/// the parent flush, then three steps for the first commit (append,
-/// flush, directory flush) and two for each other one.
 fn steps_of(commits: usize) -> usize {
   match commits {
     0 => 1,
@@ -522,7 +495,6 @@ async fn a_crash_at_any_step_keeps_the_acknowledged_commits_and_only_commits() {
       }
     }
   }
-  // Random histories of up to four epochs.
   for at in 0..120 {
     let epochs: Vec<Epoch> = (0..rng.range(1, 4))
       .map(|_| {

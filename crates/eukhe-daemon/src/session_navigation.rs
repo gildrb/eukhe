@@ -13,27 +13,17 @@ use crate::worker::{
   lock_core, CreateBudget, CreateParams, HostedSession, SessionCore, SessionSlot, Worker,
 };
 
-/// A prepared replacement (TS `SessionManager.open` +
-/// `assertSessionCwdExists`): the create parameters the replacement opens
-/// with, and the cwd override its main conversation takes.
 pub(crate) struct PreparedReplacement {
   params: CreateParams,
-  /// The `cwdOverride` that differs from the stored cwd: the reopened
-  /// main conversation's agent moves there.
   agent_cwd: Option<String>,
 }
 
-/// The navigation surface: the prepare phases of the three commands. The
-/// open, retire, and install phases are the worker's
-/// (`run_session_replacement`).
 pub(crate) struct SessionNavigation {
   session: SessionSlot,
   core: Arc<Mutex<SessionCore>>,
 }
 
-/// The live identity a replacement keeps.
 struct LiveIdentity {
-  /// The live session's id: the source a fork draws its budget from.
   session_id: String,
   cwd: String,
   storage_dir: Option<PathBuf>,
@@ -44,7 +34,6 @@ struct LiveIdentity {
   parent_session_path: Option<String>,
   child_script: Option<String>,
   prompt: eukhe_core::durable::PromptConfig,
-  /// The family a subagent inherited at spawn.
   cvar_family: Vec<eukhe_core::settings::cvar::AgentLayer>,
 }
 
@@ -73,11 +62,6 @@ impl SessionNavigation {
     })
   }
 
-  /// `new_session`'s prepare phase (TS `newSession`): a fresh session in
-  /// the live session's sessions directory (in memory for a `noSession`
-  /// session), in the live cwd, keeping the live RLM identity. The TS
-  /// `parentSession` lineage pointer has no durable home (sessions carry
-  /// no header) and is not recorded.
   fn prepare_new_session(&self, agent_dir: &Path) -> Result<PreparedReplacement, CommandFailure> {
     let live = self.live()?;
     let session_dir = sessions_dir_of(live.storage_dir.as_deref(), agent_dir)?;
@@ -88,9 +72,6 @@ impl SessionNavigation {
     })
   }
 
-  /// `switch_session`'s prepare phase (TS `SessionManager.open` +
-  /// `assertSessionCwdExists`): the target must exist and its cwd (the
-  /// override, else the stored one) must be a directory.
   async fn prepare_switch_session(
     &self,
     payload: &Value,
@@ -115,11 +96,6 @@ impl SessionNavigation {
       .await
   }
 
-  /// `fork`'s prepare phase for a persisted session (TS
-  /// `AgentSessionRuntime.fork` onto the branched session file): the
-  /// fork already written at `forked` replaces the live session, in the
-  /// live cwd, keeping the live RLM identity and drawing from the live
-  /// session's budget (a shared member of its account).
   pub(crate) fn prepare_fork(
     &self,
     forked: PathBuf,
@@ -136,11 +112,6 @@ impl SessionNavigation {
     })
   }
 
-  /// `import_jsonl`'s prepare phase (TS `importFromJsonl`): copy the input
-  /// file into the sessions directory as `<stem>.jsonl` (the legacy file
-  /// the open imports into `<stem>/`) and check its stored cwd. A missing
-  /// input answers the TS import error; an input whose session storage
-  /// already exists from another file is refused rather than shadowed.
   async fn prepare_import_jsonl(
     &self,
     payload: &Value,
@@ -190,8 +161,6 @@ impl SessionNavigation {
       .await
   }
 
-  /// The shared tail of `switch_session` / `import_jsonl`: resolve the
-  /// replacement cwd and check it exists.
   async fn prepare_existing(
     &self,
     live: LiveIdentity,
@@ -241,12 +210,7 @@ impl SessionNavigation {
   }
 }
 
-/// The sessions directory a replacement lives in: the live storage's
-/// parent, else the agent's sessions directory.
-///
 /// # Errors
-///
-/// The agent's sessions directory does not resolve.
 fn sessions_dir_of(storage_dir: Option<&Path>, agent_dir: &Path) -> anyhow::Result<PathBuf> {
   match storage_dir.and_then(Path::parent) {
     Some(dir) => Ok(dir.to_path_buf()),
@@ -254,18 +218,7 @@ fn sessions_dir_of(storage_dir: Option<&Path>, agent_dir: &Path) -> anyhow::Resu
   }
 }
 
-/// Copy the import `source` to `destination` atomically: a hidden temp
-/// file in the destination's directory, fsynced, then published by a hard
-/// link, which (unlike a rename) refuses an existing destination - no
-/// reader sees a partial copy and nothing is overwritten. A destination
-/// already holding the source's bytes is the copy an earlier attempt
-/// published (an import refused at its cwd check, retried with an
-/// override) and stays as it is.
-///
 /// # Errors
-///
-/// The destination exists with other content, or the copy, sync, link, or
-/// temp removal fails.
 fn publish_import_copy(source: &Path, destination: &Path) -> anyhow::Result<()> {
   use anyhow::Context as _;
   let name = destination
@@ -306,11 +259,6 @@ fn publish_import_copy(source: &Path, destination: &Path) -> anyhow::Result<()> 
   published.and(removed)
 }
 
-/// The create parameters of a replacement: the target, in `cwd` (else the
-/// live cwd), keeping the live RLM identity and prompt inputs; no explicit
-/// model, thinking level, name, scoped-model patterns, autonomous flags or
-/// budget (the session's own state wins: a child's replacement draws from
-/// its parent's budget as the child did).
 fn replacement_params(
   live: LiveIdentity,
   session_path: Option<PathBuf>,
@@ -331,13 +279,10 @@ fn replacement_params(
     rlm_depth: Some(live.rlm_depth),
     rlm_max_depth: None,
     rlm_child_id: live.rlm_child_id,
-    // A replacement session (`/new`, `/resume`, a fork) is the user's
-    // own, never main's worker.
     worker: false,
     parent_active_session_id: live.parent_active_session_id,
     parent_session_id: live.parent_session_id,
     parent_session_path: live.parent_session_path,
-    // A replacement session is the user's own, outside every tree.
     tree: None,
     child_script: live.child_script,
     model_patterns: None,
@@ -346,13 +291,10 @@ fn replacement_params(
     autonomous: None,
     cvar_family: Some(live.cvar_family),
     budget: CreateBudget::Keep,
-    // A replacement (`/new`, `/resume`, a fork) resumes what its
-    // storage holds.
     stored_work: eukhe_core::durable::StoredWork::Resume,
   }
 }
 
-/// Whether `params` reopens the storage `live` holds.
 fn reopens_live(params: &CreateParams, live: &HostedSession) -> bool {
   let (Some(path), Some(dir)) = (params.session_path.as_deref(), live.storage_dir()) else {
     return false;
@@ -362,8 +304,6 @@ fn reopens_live(params: &CreateParams, live: &HostedSession) -> bool {
 }
 
 impl Worker {
-  /// The shared replacement flow: open the prepared target, retire the
-  /// live session, and install the replacement (see the module docs).
   async fn run_session_replacement(
     &self,
     prepare: impl Future<Output = Result<PreparedReplacement, CommandFailure>>,
@@ -374,15 +314,11 @@ impl Worker {
       .params
       .fill_stored_lineage(&eukhe_chord::context::BACKGROUND_CONTEXT)
       .await;
-    // One replacement at a time: open, retire, and install are one
-    // serialized critical section.
     let _replacement_gate = self.replacement_gate.lock().await;
     self.replace_session_locked(prepared).await?;
     Ok(json!({ "cancelled": false }))
   }
 
-  /// The replacement flow's open, retire, and install phases; the caller
-  /// holds the replacement gate.
   pub(crate) async fn replace_session_locked(
     &self,
     prepared: PreparedReplacement,
@@ -391,9 +327,6 @@ impl Worker {
     let mut live = self.session.get();
     let mut to_retire = live.as_deref();
     if let Some(reopening) = to_retire.filter(|live| reopens_live(&prepared.params, live)) {
-      // One owner per storage: the live session closes before it
-      // reopens as its own replacement. Drop the local strong owner too,
-      // before `open_hosted` claims the same chat's memory.
       self.retire_session(reopening, &cx).await?;
       self.close_hosted_session().await;
       live = None;
@@ -425,8 +358,6 @@ impl Worker {
       }
       return Err(error);
     }
-    // The successor's withdrawn inputs come from its own durable
-    // store: `install_hosted` seeds the caches from it.
     self.install_hosted(hosted, &prepared.params, &cx).await?;
     self.reseed_service_tier_for_replacement();
     self.bind_scheduled_jobs().await?;
@@ -438,8 +369,6 @@ impl Worker {
       .record_recovery(busy, "replace")
       .map_err(|error| CommandFailure::plain(format!("record replacement recovery: {error:#}")))?;
     self.push_roster_delta();
-    // The pane reporter re-reports for the successor session (same
-    // pane, new session).
     self
       .herdr
       .lock()
@@ -448,11 +377,6 @@ impl Worker {
     Ok(())
   }
 
-  /// Retire the live session before its replacement (TS
-  /// `teardownForReplacement`): the branch summary stops, the RLM
-  /// children close with the `replaced` reason, and every run and
-  /// background task of the main conversation is aborted (its queued
-  /// inputs are disposed, like the TS queue).
   async fn retire_session(&self, live: &HostedSession, cx: &Context) -> Result<(), CommandFailure> {
     self.tree_navigation.abort();
     self
@@ -476,7 +400,6 @@ impl Worker {
     Ok(())
   }
 
-  /// `new_session`.
   pub(crate) async fn handle_new_session(&self) -> Result<Value, CommandFailure> {
     self
       .run_session_replacement(async {
@@ -485,7 +408,6 @@ impl Worker {
       .await
   }
 
-  /// `switch_session`.
   pub(crate) async fn handle_switch_session(
     &self,
     payload: &Value,
@@ -499,7 +421,6 @@ impl Worker {
       .await
   }
 
-  /// `import_jsonl`.
   pub(crate) async fn handle_import_jsonl(&self, payload: &Value) -> Result<Value, CommandFailure> {
     self
       .run_session_replacement(self.navigation.prepare_import_jsonl(

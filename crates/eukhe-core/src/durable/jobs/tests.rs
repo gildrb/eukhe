@@ -157,7 +157,6 @@ async fn a_capped_job_keeps_the_cap_counts_the_rest_and_reports_one_end() {
       end: JobEnd::Exited(3),
     }
   );
-  // The writer gets exactly one end.
   let mut ends = Vec::new();
   while let Ok(ended) = queue.try_recv() {
     ends.push(ended);
@@ -171,7 +170,6 @@ async fn a_capped_job_keeps_the_cap_counts_the_rest_and_reports_one_end() {
       end: JobEnd::Exited(3),
     }]
   );
-  // An ended job takes no kill.
   job.kill();
   assert_eq!(kills.load(Ordering::SeqCst), 0);
 }
@@ -216,7 +214,6 @@ async fn a_rewind_kills_the_running_jobs_that_started_after_its_target() {
       .collect()
   };
   assert_eq!(stopped(Some(EntryId::from_number(7))), vec!["bash-orphan"]);
-  // The kill is the owner's signal; the owner reports the end.
   assert_eq!(kills.load(Ordering::SeqCst), 1);
   let every = vec!["bash-first", "bash-before", "bash-orphan"];
   assert_eq!(stopped(Some(EntryId::from_number(9))), every);
@@ -268,8 +265,6 @@ async fn a_job_starts_only_once_its_start_record_is_durable() {
     .record_start(id("bash-1"), JobKind::UserBash, "sleep 1".to_owned())
     .await
     .expect("the start records");
-  // The launch: what the store holds of the job when its owner may run
-  // it.
   let node = harness
     .snapshot(&JOB_DOC, "bash-1", cx)
     .await
@@ -317,7 +312,6 @@ async fn a_stale_job_is_reported_interrupted_once() {
   settle_stale(&harness, &root, &closing, &cut, Mode::Resume)
     .await
     .expect("the first open settles it");
-  // The retire did not commit: the next open finds the node again.
   commit_start(&harness, &cut, JobKind::Shell, "make test")
     .await
     .expect("the node again");
@@ -395,7 +389,6 @@ async fn a_stale_job_whose_exit_is_recorded_is_reported_ran_once() {
   settle_stale(&harness, &root, &closing, &done, Mode::Resume)
     .await
     .expect("the first open settles it");
-  // The retire did not commit: the next open finds the node again.
   commit_exits(&harness, std::slice::from_ref(&exited))
     .await
     .expect("the node again");
@@ -460,7 +453,6 @@ async fn the_wait_settles_before_the_deadline_and_detaches_at_it() {
   assert_eq!(waited, Wait::Settled(JobEnd::Exited(0)));
   settled.await.expect("the exit task");
 
-  // A job that exits 40 ms from now, past the budget.
   let late = start(&table, "bash-late", Truncation::default(), &Arc::default()).await;
   let exit = {
     let late = late.clone();
@@ -473,8 +465,6 @@ async fn the_wait_settles_before_the_deadline_and_detaches_at_it() {
   let waited = wait_until(started + budget, late.ended()).await;
   assert_eq!((waited, started.elapsed()), (Wait::Detached, budget));
   exit.await.expect("the exit task");
-  // A passed deadline detaches even when the end is ready: within one
-  // poll the host sends the timer's tick before the end.
   assert_eq!(
     wait_until(started + budget, late.ended()).await,
     Wait::Detached
@@ -749,8 +739,6 @@ async fn a_failed_batch_commits_its_ends_one_at_a_time_and_notes_the_one_that_fa
     .await
     .expect("a read")
     .is_some();
-  // Each entry: its kind, and whether its model message names the job
-  // whose end failed.
   let notices: Vec<(String, bool)> = root
     .entries(ConversationEntryQuery::default(), 100, None, cx)
     .await

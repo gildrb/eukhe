@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW agent_tree_init_admits
-#
-# PROOF: the root is a running leaf with nothing spent, so the spend is
-# decided on lim_fits(a, lim less 0) (at_init.fits_spend); case on lim:
-# Unlimited fits everything, a Value m less 0 is m
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S
 import ../../laws/agent_tree.bend as AgentTree
 
-# a spend decision is admitted exactly when its fit is true
 def at_init.fits_spend(x: Bool, t: T.Node, a: Nat) -> {AgentTree.admitted(T.spend_fits(x, t, a)) == x : Bool}:
   match x:
     case True{}:

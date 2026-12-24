@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_exit_code_at_most_one
-#
-# PROOF: the code of every cause is 0 or 1 (hx.small).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../laws/headless_exit.bend as HeadlessExit

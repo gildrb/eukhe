@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shell_script_runs_all
-#
-# PROOF: by induction on the script: a step that writes no own path runs
-# and the rest runs as before; a step that writes one contradicts the
-# premise.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

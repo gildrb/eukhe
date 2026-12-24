@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_task
-#
-# PROOF: `/auto` reads the words; a first word that is none of the
-# keywords answers the task, the args as given.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

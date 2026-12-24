@@ -41,8 +41,6 @@ use process::Daemon;
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir)
-      // The supervisor's debug stream lands next to the agent dir so a
-      // failing wait can print the routing story.
       .stderr(Stdio::from(
         std::fs::File::create(agent_dir.join("supervisor.stderr")).expect("stderr file"),
       ))
@@ -57,12 +55,10 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Minimal JSONL supervisor client (list).
 #[path = "support/command_client.rs"]
 mod command_client;
 type Client = command_client::Client<60, 120, 5>;
 
-/// The supervisor roster's session summaries (the `list` wire surface).
 fn roster_summaries(client: &mut Client, id: &str) -> Vec<Value> {
   client.send_command(id, &json!({ "type": "list" }));
   let list = client.read_response(id);
@@ -73,7 +69,6 @@ fn roster_summaries(client: &mut Client, id: &str) -> Vec<Value> {
     .expect("sessions array")
 }
 
-/// Poll a sync probe (JSONL supervisor client) until it yields a value.
 fn wait_until<T>(budget: Duration, context: &str, mut probe: impl FnMut() -> Option<T>) -> T {
   let deadline = Instant::now() + budget;
   loop {
@@ -88,7 +83,6 @@ fn wait_until<T>(budget: Duration, context: &str, mut probe: impl FnMut() -> Opt
   }
 }
 
-/// The child's scripted engine: one immediate response per child session.
 fn write_script(dir: &Path, answer: &str) -> PathBuf {
   let script = dir.join("script.json");
   std::fs::write(
@@ -99,8 +93,6 @@ fn write_script(dir: &Path, answer: &str) -> PathBuf {
   script
 }
 
-/// Children registry bound to the running supervisor, with a parent identity
-/// rooted at `agent_dir`.
 fn children(socket: &Path, agent_dir: &Path, script: &Path) -> SupervisorChildSessions {
   let sessions = SupervisorChildSessions::new(
     Arc::new(SupervisorLink::new(socket.to_path_buf())),
@@ -110,7 +102,6 @@ fn children(socket: &Path, agent_dir: &Path, script: &Path) -> SupervisorChildSe
   sessions.set_identity(ParentIdentity {
     rlm_depth: 0,
     rlm_max_depth: 2,
-    // Off-catalog on purpose: scripted children do not resolve models.
     model: Some("scripted/faux-1".to_string()),
     cwd: Some(agent_dir.to_string_lossy().to_string()),
     session_id: Some("parent-session-uuid".to_string()),
@@ -151,9 +142,6 @@ fn spawn_request(index: usize, name: &str, prompt: &str) -> RlmChildSpawnRequest
   }
 }
 
-/// The child's persisted session: the per-child artifacts dir holds
-/// exactly one durable storage directory (`<session-id>/`, holding the
-/// store's `main.jsonl`).
 fn child_session_storage(agent_dir: &Path, child_id: &str) -> PathBuf {
   let dir = agent_dir
     .join("session-artifacts")
@@ -172,9 +160,6 @@ fn child_session_storage(agent_dir: &Path, child_id: &str) -> PathBuf {
   )
 }
 
-/// One resident child's transcript (`get_messages`) as JSON text, `None`
-/// while no resident roster row carries `name` or its worker cannot answer
-/// yet (mid-replacement).
 fn child_transcript(client: &mut Client, name: &str) -> Option<String> {
   let active_session_id = roster_summaries(client, "tl")
     .into_iter()
@@ -189,8 +174,6 @@ fn child_transcript(client: &mut Client, name: &str) -> Option<String> {
   (messages["success"] == true).then(|| messages["data"]["messages"].to_string())
 }
 
-/// One child's worker pid, from its supervisor descriptor (the live process
-/// behind the roster row).
 fn worker_pid(agent_dir: &Path, socket: &Path, worker_id: &str) -> u32 {
   let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
   let path = descriptor_dir.join(format!("{worker_id}.json"));
@@ -203,10 +186,6 @@ fn worker_pid(agent_dir: &Path, socket: &Path, worker_id: &str) -> u32 {
     .expect("worker descriptor pid") as u32
 }
 
-/// Concurrent spawns + a mid-window worker replacement: every child's task
-/// prompt lands exactly once and no admitted child is torn down.
-// Multi-thread runtime: the host's link calls must progress while the test
-// thread blocks in its synchronous JSONL/file polls.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -219,7 +198,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
   let script = write_script(dir.path(), "replacement kid answer");
   let children = children(&socket, &agent_dir, &script);
 
-  // Four concurrent spawns, each with a unique prompt marker.
   let (a, b, c, d) = tokio::join!(
     children.spawn(spawn_request(
       0,
@@ -251,7 +229,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
     assert_eq!(handle.session_name, *name);
   }
 
-  // The supervisor roster carries all four resident children.
   for name in names {
     wait_until(
       Duration::from_mins(2),
@@ -354,8 +331,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
     );
   }
 
-  // The replaced child is alive again - the same worker id, relaunched,
-  // not archived - and every child settles with its answer.
   {
     let row = wait_until(
       Duration::from_secs(150),
@@ -395,7 +370,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
         Ok(RlmChildRunState::Failed { failure, error }) => {
           panic!("{child_id} failed ({failure}): {error}")
         }
-        // Running, or unreachable mid-replacement: poll again.
         Ok(RlmChildRunState::Running | RlmChildRunState::Idle { .. }) | Err(_) => {
           assert!(Instant::now() < deadline, "{child_id} never settled");
           tokio::time::sleep(Duration::from_millis(100)).await;

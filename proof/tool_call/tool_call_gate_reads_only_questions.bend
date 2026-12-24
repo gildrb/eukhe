@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tool_call_gate_reads_only_questions
-# What the entry's gate decoder reads is the spelling of a question, then
-# its rest (tgq.go: every tag by wire_nat_exact, every Bool by
-# wire_bool_exact, a replay policy and a tool as their spellings, an
-# unknown tag reads nothing); the answer is the error form unless nothing
-# is left, and then the input is the question's spelling.
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc
@@ -16,7 +9,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./base.bend as LA
 
-# a question as the Harness writes it, then rest
 def tgq.sp(q: Tc.Gate, rest: String) -> String:
   match q:
     case Tc.Enter{f, t}:
@@ -34,9 +26,6 @@ def tgq.sp_nil(q: Tc.Gate) -> {tgq.sp(q, "") == ToolCall.tc_spell_gate(q) : Stri
       {==}
     case Tc.Stop{f, x, i}:
       {==}
-
-# A replay policy
-# ---------------
 
 def tgq.RP(s: String, d: Wr.Dec<Tc.Replay>) -> Type:
   match d:
@@ -63,9 +52,6 @@ def tgq.rp_go(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>}
 
 def tgq.rp(+s: String) -> tgq.RP(s, FTc.get_replay(s)):
   tgq.rp_go(s, Wr.get_nat(s), {==})
-
-# The tool as resolved now
-# ------------------------
 
 def tgq.NW(s: String, d: Wr.Dec<Tc.Now>) -> Type:
   match d:
@@ -99,9 +85,6 @@ def tgq.nw_go(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>}
 
 def tgq.nw(+s: String) -> tgq.NW(s, FTc.get_now(s)):
   tgq.nw_go(s, Wr.get_nat(s), {==})
-
-# The question
-# ------------
 
 def tgq.Q(i: String, d: Wr.Dec<Tc.Gate>) -> Type:
   match d:
@@ -174,9 +157,6 @@ def tgq.go(+i: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(i) == r : Wr.Dec<Nat>}) -
       tgq.found(i, n, s1, Wire.wire_nat_exact(i, n, s1, er), Wr.get_bool(s1), {==})
     case Wr.Bad{}:
       Unit{}
-
-# The answer
-# ----------
 
 def tgq.G(i: String) -> Type:
   Sigma<&1, &1, Tc.Gate, q => {i == ToolCall.tc_spell_gate(q) : String}>

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW replace_after_lower: other build ids and a lower
-# daemon make the relation Older, whose verdict on an interactive start is
-# Replace: the client's build
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

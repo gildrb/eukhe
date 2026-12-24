@@ -3,9 +3,6 @@ use std::process::{Command, Stdio};
 use super::super::workspace::git;
 use super::*;
 
-/// A task that ends in a commit, its working tree clean, passes its
-/// intent check: the judge reads the commits made since the checks were
-/// set and their diff, with the working tree.
 #[tokio::test]
 async fn a_task_that_ends_in_a_commit_passes_its_intent_check() {
   let setup = setup();
@@ -32,8 +29,6 @@ async fn a_task_that_ends_in_a_commit_passes_its_intent_check() {
   setup
     .accept(&harness, &root, vec![CheckSpec::intent()], Some(1))
     .await;
-  // The worker's work, committed on a new branch before its final
-  // answer: the working tree is clean.
   git_in(&["checkout", "-q", "-b", "sqlite"]);
   std::fs::write(cwd.join("todo.py"), "import sqlite3\n").expect("write");
   git_in(&[

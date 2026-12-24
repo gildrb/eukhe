@@ -1,43 +1,30 @@
 use eukhe_bend::wire::{read_bool, Writer};
 use eukhe_bend::Entry;
 
-/// The work a worker holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
-  /// No run, compaction, queued input, background job or unsettled
-  /// child: a stop interrupts nothing.
   Idle,
-  /// Work that a stop would interrupt.
   Ongoing,
 }
 
-/// A worker's answer to a quiesce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QuiesceAnswer {
-  /// The worker was idle and its gate is now closed.
   Quiesced,
-  /// The worker holds work; its gate stays as it was.
   Busy,
 }
 
-/// The gate of one worker: closed while a replacement decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct WorkGate {
   closed: bool,
 }
 
 impl WorkGate {
-  /// Whether a new run may start now (the core's answer: only at an
-  /// open gate).
   pub(crate) fn admits(self) -> bool {
     let mut request = Writer::new();
     request.tag(0).bool(self.closed);
     Entry::Launcher.evaluate(&mut request, read_bool)
   }
 
-  /// Quiesce with the worker's `work`, read under the same lock as this
-  /// call: an idle worker closes its gate, a busy one keeps it as it is
-  /// (the core's answer).
   pub(crate) fn quiesce(&mut self, work: Work) -> QuiesceAnswer {
     let mut request = Writer::new();
     request.tag(1).bool(work == Work::Ongoing).bool(self.closed);
@@ -54,14 +41,11 @@ impl WorkGate {
     answer
   }
 
-  /// The replacement did not commit: new work may start again.
   pub(crate) fn release(&mut self) {
     self.closed = false;
   }
 }
 
-/// Whether an idle shutdown commits (the core's answer: only when every
-/// worker quiesced).
 pub(crate) fn idle_shutdown_commits(answers: &[QuiesceAnswer]) -> bool {
   let mut request = Writer::new();
   request.tag(2).list(answers, |writer, answer| {
@@ -70,9 +54,6 @@ pub(crate) fn idle_shutdown_commits(answers: &[QuiesceAnswer]) -> bool {
   Entry::Launcher.evaluate(&mut request, read_bool)
 }
 
-/// The core's adoption verdict for a worker that reports a build (`None`:
-/// none): `Some(true)` the supervisor's build, `Some(false)` another.
-/// `true`: the worker is adopted.
 pub(crate) fn adopts(worker_build: Option<bool>) -> bool {
   let mut request = Writer::new();
   request.tag(3);
@@ -82,24 +63,12 @@ pub(crate) fn adopts(worker_build: Option<bool>) -> bool {
   })
 }
 
-/// How a worker whose supervisor is lost exits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OrphanExit {
-  /// No work: close the session (nothing to abort) and record the
-  /// session idle.
   Close,
-  /// Work in flight: record the session busy and exit the way a crash
-  /// does, without an abort or a close, so a later supervisor resumes
-  /// the work from its storage.
   Handover,
 }
 
-/// The orphan decision of the compiled Bend core (`bend/ffi_orphan.bend`,
-/// the model `bend/orphan.bend`): whether a worker whose supervisor has
-/// been unreachable for `absent_ms` exits now with the window `window_ms`
-/// (`None`: a window past the wire's range, which never expires), and how
-/// it exits with `work`. Both numbers are at most
-/// [`eukhe_bend::wire::NAT_MAX`]: the caller saturates them.
 pub(crate) fn orphan_decision(
   window_ms: Option<u64>,
   absent_ms: u64,
@@ -122,9 +91,6 @@ pub(crate) fn orphan_decision(
   })
 }
 
-/// The orphan exit for a worker that holds `work`: [`OrphanExit::Close`]
-/// without work, [`OrphanExit::Handover`] with work (the law
-/// `orphan_exit_by_work`).
 pub(crate) fn orphan_exit(work: Work) -> OrphanExit {
   orphan_decision(None, 0, work).1
 }
@@ -133,10 +99,6 @@ pub(crate) fn orphan_exit(work: Work) -> OrphanExit {
 mod tests {
   use super::*;
 
-  /// The gate's, the commit's and the adoption's decisions come from the
-  /// compiled core: an idle worker's quiesce closes its gate and a run
-  /// start then waits; a busy answer refuses the commit; only the
-  /// supervisor's build is adopted.
   #[test]
   fn the_replacement_decisions_come_from_the_compiled_core() {
     let mut gate = WorkGate::default();

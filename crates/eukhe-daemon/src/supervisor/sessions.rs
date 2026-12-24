@@ -7,7 +7,6 @@ use super::{
 };
 use crate::session_scan::list_sessions_with;
 
-/// Dropping the request also stops work already running on the blocking pool.
 struct SavedScanCancellation(Arc<std::sync::atomic::AtomicBool>);
 
 impl Drop for SavedScanCancellation {
@@ -16,12 +15,6 @@ impl Drop for SavedScanCancellation {
   }
 }
 
-/// One spawn-name reservation held across a fresh-launch create (TS
-/// `createRlmSubagentRuntime`'s `pendingSessionNames` hold, #2396): the
-/// reservation is the only cross-create serializer for a same-name
-/// admission (the per-file single-flight below cannot see a different
-/// session file), and the guard releases the key when the create ends,
-/// whatever its outcome.
 struct CreateNameReservation {
   supervisor: Arc<Supervisor>,
   key: String,
@@ -60,11 +53,6 @@ async fn run_scan<T: Send + 'static>(scan: impl FnOnce() -> T + Send + 'static) 
 }
 
 impl Supervisor {
-  /// Record one session binding (the stale-id rebind table). A supersede
-  /// (a new worker taking over a session file another id was bound to)
-  /// notifies the clients still attached to the superseded id through the
-  /// `session_binding` event, so they re-attach to the session's current
-  /// id and keep receiving its events.
   pub(super) fn record_session_binding(
     &self,
     active_session_id: &str,
@@ -93,17 +81,6 @@ impl Supervisor {
     }
   }
 
-  /// Retarget one connection at a session's current resident after its
-  /// selector was superseded (the stale-active-id rebind seam shared by
-  /// the generic route and the admission route). The connection keeps
-  /// exactly its prior attached-ness under the current id, and a
-  /// previously-attached client is told where it now points through a
-  /// `session_binding` frame routed to the id it now holds - the
-  /// supersede-time notice raced the attach roster, so this one cannot
-  /// be dropped. A Detach never reaches the rebind: the seam answers it
-  /// supervisor-side (the stale worker is gone, and the replacement's
-  /// attach must not be dropped). Returns the current id the routed
-  /// frame must carry.
   pub(crate) async fn rebind_connection(
     &self,
     selector: &str,
@@ -138,12 +115,6 @@ impl Supervisor {
     current
   }
 
-  /// The current resident a superseded selector rebinds to (the
-  /// stale-id rebind seam): the binding table maps the selector to its
-  /// session's durable identity, the registry's live roster holds the
-  /// resident that identity currently belongs to. `None` keeps the
-  /// unknown-selector failure - only a binding whose session has a live
-  /// resident rebinds.
   pub(crate) async fn binding_target(&self, selector: &str) -> Option<Arc<ResidentWorker>> {
     let binding = self.session_bindings.binding_for(selector)?;
     let binding_session_id = binding.session_id.as_deref()?.to_string();
@@ -169,7 +140,6 @@ impl Supervisor {
     }
   }
 
-  /// Stream `session_list_item`/`session_list_progress` before the authoritative rows.
   pub(super) async fn handle_saved_session_list(
     self: &Arc<Self>,
     cwd: Option<&str>,
@@ -179,7 +149,6 @@ impl Supervisor {
     command_id: &str,
     stream: &tokio::sync::mpsc::Sender<(Vec<Outbound>, bool)>,
   ) -> Result<Vec<Value>> {
-    // Session-addressed form: use the live worker's cwd and session dir.
     let resident_dir;
     let current = scope.as_str() == Some("current");
     let scoped_cwd = |cwd: &str| current.then_some(cwd).map(str::to_owned);
@@ -198,7 +167,6 @@ impl Supervisor {
         .map(str::to_owned);
       (scoped_cwd(cwd), resident_dir.as_deref())
     } else {
-      // Preserve the wire error for a cwd-addressed request without a cwd.
       let cwd = cwd.ok_or_else(|| {
         anyhow!("The \"paths[0]\" property must be of type string, got undefined")
       })?;
@@ -207,13 +175,6 @@ impl Supervisor {
     let dir = self.list_directory(session_dir)?;
     let cancellation = SavedScanCancellation(Arc::default());
     let scan_cancelled = Arc::clone(&cancellation.0);
-    // The catalog streams WHILE the scan runs (TS
-    // `listSessionsFromDir`'s per-file `onSession`/`onProgress`: the
-    // client's rows appear through the scan instead of after it). The
-    // frames ride the SAME per-connection channel the final response
-    // later travels, so the stream stays strictly ordered ahead of its
-    // own response; the fold runs on the blocking pool, so a grown
-    // store never head-of-lines a runtime worker (the #2723 class).
     let stream_rows = stream.clone();
     let scan_command_id = command_id.to_string();
     let scan_active_session_id = active_session_id.map(str::to_owned);
@@ -249,11 +210,6 @@ impl Supervisor {
       (infos, file_total, cwd)
     })
     .await?;
-    // The saved catalog scan never visits session-artifacts, where RLM
-    // children persist: merge the passive ledger walk so a passivated
-    // descendant stays catalog-visible (TS
-    // `withPassiveRlmDescendantInfos`; a broken ledger degrades to the
-    // saved rows alone, it never fails the catalog).
     if stream.is_closed() {
       return Err(anyhow!("the saved-session consumer disconnected"));
     }
@@ -288,8 +244,6 @@ impl Supervisor {
         })
         .collect();
       roots.extend(resident_roots);
-      // Reuse one storage-reader runtime across the family rather than
-      // creating and joining a helper thread for every durable child.
       let runtime = std::cell::OnceCell::new();
       let passive = crate::rlm_roster::walk_passive_rlm_children_with(
         &merge_ledger,
@@ -331,7 +285,6 @@ impl Supervisor {
             .filter(|info| cwd.as_deref().is_none_or(|cwd| info.cwd == cwd)),
         ),
         Err(error) => {
-          // A broken ledger still degrades to the saved rows.
           merge_supervisor.log_line(&format!(
             "Could not merge passive RLM descendants: {error:#}"
           ));
@@ -340,8 +293,6 @@ impl Supervisor {
       Ok(infos)
     })
     .await??;
-    // The passive ledger children stream too: items only; the saved
-    // phase above owns progress. No filesystem work remains in this loop.
     for info in &infos[saved_count..] {
       let item = session_list_item(command_id, saved_session_row(info), active_session_id);
       stream
@@ -349,12 +300,6 @@ impl Supervisor {
         .await
         .map_err(|_| anyhow!("the saved-session consumer disconnected"))?;
     }
-    // Every row - scanned or passive-merged - carries its tombstoned
-    // descendants' spend (TS `withPassiveRlmDescendantInfos`'s
-    // deleted-usage half): one bucket read per list, attached by
-    // canonical parent path so the agents-view recursive rollup bills
-    // deleted subagents to the parent that spent them. A broken ledger
-    // degrades to bare rows, exactly like the passive merge above.
     let usage_stream = stream.clone();
     let usage_cancelled = Arc::clone(&cancellation.0);
     let supervisor = Arc::clone(self);
@@ -385,13 +330,6 @@ impl Supervisor {
       Ok(infos)
     })
     .await??;
-    // The scan's completion marker: the per-file progress counts
-    // DIRECTORY entries, while the rows only stream for valid files,
-    // so the last per-row progress can land short of the total when
-    // an invalid file yields no row (TS's onProgress counts every
-    // file, valid or not, so its stream always reaches its total).
-    // One final frame names the scan's end exactly; a consumer
-    // waiting for `loaded == total` observes completion.
     if file_total > 0 {
       let completion = session_list_progress(command_id, file_total, file_total, active_session_id);
       let _ = stream.send((vec![Outbound::Line(completion)], false)).await;
@@ -481,8 +419,6 @@ impl Supervisor {
     .inspect_err(|error| self.log_line(&error.to_string()))
   }
 
-  /// One resident's live summary (`get_state`), with the recovering-row
-  /// fallback for an unreachable worker.
   async fn worker_summary(self: &Arc<Self>, resident: &Arc<ResidentWorker>) -> Value {
     let response = self
       .route_command_typed(
@@ -522,17 +458,6 @@ impl Supervisor {
     {
       return Ok(summary);
     }
-    // TS `createRlmSubagentRuntime` (#2396): the sibling name is held
-    // under a daemon-wide reservation for the whole fresh-launch
-    // admission and re-asserted at this boundary, so a same-name
-    // sibling that lands mid-admission fails closed before the durable
-    // ledger edge is appended. TS reserves names only on the subagent
-    // admission path (a named open of a live session reuses it above,
-    // and a root create keeps the plain live check), so only a
-    // `kind: "subagent"` create reserves.
-    // The binding owns the reservation guard: it releases the key
-    // only when `handle_create` returns (the RAII drop), holding the
-    // name across the whole launch and durable admission.
     let name_scope = match command {
       DaemonCommand::Create {
         name: Some(name),
@@ -558,13 +483,9 @@ impl Supervisor {
       .record_rlm_child_admission(command, &create_summary)
       .await
     {
-      // Never leave an admitted-but-unrecorded child running: the
-      // ledger is the only topology store.
       let _ = self.stop_worker(&resident).await;
       return Err(error);
     }
-    // The admission settled: the single-flight may release (a
-    // concurrent open's classification now finds a durable resident).
     drop(opening_guard);
     let summary = match self
       .route_command_typed(
@@ -622,15 +543,6 @@ impl Supervisor {
     Ok(())
   }
 
-  /// Reserve a subagent spawn's name for the whole fresh-launch admission
-  /// (TS #2396 `createRlmSubagentRuntime`): the reservation spans the
-  /// availability re-assert, the worker launch, and the durable ledger
-  /// admission, and the guard releases the key when the create ends,
-  /// whatever its outcome. Creates that do not reserve - a root create,
-  /// or an open that reuses a live worker above - answer `None` and keep
-  /// the plain live check (TS reserves names only on the subagent
-  /// admission path); a racing same-name admission of the same parent
-  /// scope fails the create with the TS unavailability error.
   fn reserve_subagent_create_name(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -672,8 +584,6 @@ impl Supervisor {
   }
 }
 
-/// The name scope of a named create: subagent creates share their parent's
-/// scope at their depth, while root creates share the depth-0 root scope.
 fn create_name_scope(name: &str, runtime_metadata: Option<&Value>) -> NameScope {
   let metadata = runtime_metadata
     .filter(|metadata| metadata.get("kind").and_then(Value::as_str) == Some("subagent"));
@@ -707,7 +617,6 @@ fn create_name_scope(name: &str, runtime_metadata: Option<&Value>) -> NameScope 
   }
 }
 
-/// One resident's roster identity for the `list --all` merge.
 struct ResidentRoot {
   session_file: PathBuf,
   summary: Value,
@@ -735,8 +644,6 @@ pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) ->
       "firstMessage": info.first_message,
       "rlmDepth": info.rlm_depth,
   });
-  // TS `summaryForInactiveSession` publishes the header binding: the
-  // parent path only when one is recorded (TS's `undefined` is omitted).
   insert_optional(
     &mut row,
     "parentSessionPath",
@@ -758,8 +665,6 @@ pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) ->
   row
 }
 
-/// Insert `value` under `key` when present; absent optional fields stay
-/// omitted from the summary object.
 fn insert_optional(object: &mut Value, key: &str, value: Option<Value>) {
   if let Some(value) = value {
     object[key] = value;
@@ -782,8 +687,6 @@ fn offline_summary(worker_id: &str) -> Value {
   })
 }
 
-/// A streamed saved-session row frame, decorated with the addressed session
-/// when the request names one.
 fn session_list_item(command_id: &str, session: Value, active_session_id: Option<&str>) -> Value {
   let mut item = json!({
       "id": command_id,
@@ -799,8 +702,6 @@ fn session_list_item(command_id: &str, session: Value, active_session_id: Option
   item
 }
 
-/// A saved-session scan progress frame, decorated with the addressed session
-/// when the request names one.
 fn session_list_progress(
   command_id: &str,
   loaded: usize,
@@ -822,7 +723,6 @@ fn session_list_progress(
   progress
 }
 
-/// Saved-session row (port of `serializeSavedSessionInfo`).
 pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Value {
   let mut row = json!({
       "path": info.path.to_string_lossy(),
@@ -833,8 +733,6 @@ pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Val
       "modified": info.modified,
       "messageCount": info.message_count,
       "firstMessage": info.first_message,
-      // The scan's capped transcript corpus (TS `allMessagesText`): the
-      // agents-view full-transcript search field.
       "allMessagesText": info.all_messages_text,
       "state": info.state.as_ref().map(|state| json!({ "status": state })),
   });
@@ -868,8 +766,6 @@ pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Val
       .as_ref()
       .map(|deleted| json!(deleted)),
   );
-  // The persisted thinking level rides the catalog row too: the TUI merges
-  // it into live summaries that lack one (the same enrichment as `model`).
   insert_optional(
     &mut row,
     "thinkingLevel",

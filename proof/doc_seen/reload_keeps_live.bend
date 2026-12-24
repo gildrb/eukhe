@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW reload_keeps_live
-#
-# PROOF: a version equals itself (induction), so the record is kept.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

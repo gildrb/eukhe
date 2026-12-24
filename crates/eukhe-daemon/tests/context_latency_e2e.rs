@@ -26,25 +26,10 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// The generous-but-bounded response ceiling: `/context` is in-memory
-/// data (the artifact walk is a background refresh), so a healthy
-/// round trip is milliseconds — 750ms is the regression ceiling, an
-/// order of magnitude under the operator's 10s client timeout, and
-/// calibrated so the seeded tree's INLINE walk (the pre-cache code,
-/// ~1.5s/61MB on the gate VM) cannot squeeze under it.
 const CONTEXT_RESPONSE_CEILING: Duration = Duration::from_millis(750);
 
-/// How long the test waits for the background refresh to fill the cache
-/// with the seeded persisted children (the warm fires at create/attach;
-/// the walk is a bounded disk read of the seeded tree).
 const CACHE_FILL_DEADLINE: Duration = Duration::from_secs(30);
 
-/// The seeded tree: enough child session bytes (~300MB) that an inline
-/// walk blows the ceiling by a wide margin (the pre-cache code parsed
-/// every child file per request; observed 0.8-1.7s at 160MB on the gate
-/// VM across runs — the seed keeps the pristine-run RED well clear of
-/// VM variance), while the seeded write stays a bounded test-setup
-/// cost.
 const SEEDED_CHILDREN: usize = 60;
 const SEEDED_MESSAGES_PER_CHILD: usize = 800;
 const SEEDED_ASSISTANT_CONTENT_KB: usize = 12;
@@ -108,8 +93,6 @@ impl Client {
     serde_json::from_str(line.trim()).expect("a valid daemon line")
   }
 
-  /// One command round trip with its elapsed wall time. Non-response
-  /// frames (events, progress) flow on the same stream and are skipped.
   fn read_response(&mut self, id: &str) -> (Duration, serde_json::Value) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -123,8 +106,6 @@ impl Client {
   }
 }
 
-/// One scripted turn: prompt then drain the turn's stream events until the
-/// turn-done boundary (the same contract `session_tree_e2e` uses).
 fn scripted_turn(client: &mut Client, session_id: &str, text: &str, id: &str) {
   client.send_command(
     id,
@@ -138,9 +119,6 @@ fn scripted_turn(client: &mut Client, session_id: &str, text: &str, id: &str) {
   );
 }
 
-/// Seed one persisted child session file: a version-3 session header plus
-/// a parent-chained message run with usage records, sized in the
-/// megabytes so an inline walk pays a real parse cost per child.
 fn seed_child_session(dir: &std::path::Path, child_id: &str) {
   std::fs::create_dir_all(dir).expect("child dir");
   let file = dir.join(format!("{child_id}.jsonl"));
@@ -225,12 +203,9 @@ fn get_context_tree_answers_from_memory_on_a_grown_store() {
     .expect("durable session id")
     .to_string();
 
-  // Real entries in the worker's own store.
   scripted_turn(&mut client, &active_session_id, "first question", "p1");
   scripted_turn(&mut client, &active_session_id, "second question", "p2");
 
-  // The grown artifact tree: the durable id's `sub-*` children, each a
-  // multi-megabyte session file (the walk's per-child parse cost).
   let artifacts_root = agent_dir
     .join("session-artifacts")
     .join(&durable_session_id);
@@ -250,8 +225,6 @@ fn get_context_tree_answers_from_memory_on_a_grown_store() {
     })
     .sum();
 
-  // The attach warms the cache (the background walk fires here), like
-  // the operator's chat surface attaching at open.
   client.send_command(
     "a1",
     &serde_json::json!({
@@ -291,8 +264,6 @@ fn get_context_tree_answers_from_memory_on_a_grown_store() {
              seeded tree: {seeded_bytes} bytes",
     );
     if children.len() >= SEEDED_CHILDREN {
-      // The persisted rows carry the seeded files' real usage (the
-      // background walk parsed them, not the request path).
       let with_usage = children
         .iter()
         .filter(|node| node["totalUsage"]["input"].as_u64().unwrap_or(0) > 0)
@@ -313,13 +284,6 @@ fn get_context_tree_answers_from_memory_on_a_grown_store() {
   );
 }
 
-/// The daemon's allocator never puts its threads into THP direct
-/// compaction. Without the `no_thp` build, mimalloc marks its 1 GiB arenas
-/// `MADV_HUGEPAGE`, and on a host with THP defrag "madvise" each first touch
-/// of a 2 MiB arena region compacts memory in the faulting thread
-/// (measured: 197 failed compaction stalls per run of the test above, and
-/// 1.1-1.9 s reads when a tokio worker thread faulted in one). With the
-/// fix no mapping of the daemon carries the `hg` (`MADV_HUGEPAGE`) flag.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_daemon_never_advises_huge_pages() {
@@ -330,8 +294,6 @@ fn the_daemon_never_advises_huge_pages() {
   let daemon = spawn_daemon(&socket, &agent_dir);
   let smaps =
     std::fs::read_to_string(format!("/proc/{}/smaps", daemon.child.id())).expect("daemon smaps");
-  // A mapping's header line ("start-end perms offset dev inode path")
-  // precedes its "Field: value" lines, VmFlags last.
   let mut mapping = "";
   let mut advised = Vec::new();
   for line in smaps.lines() {

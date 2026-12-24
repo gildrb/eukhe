@@ -1,6 +1,5 @@
 use std::sync::LazyLock;
 
-/// Node `os.platform()` for the supported platforms.
 fn node_platform() -> &'static str {
   match std::env::consts::OS {
     "macos" => "darwin",
@@ -8,7 +7,6 @@ fn node_platform() -> &'static str {
   }
 }
 
-/// Node `os.arch()` for the supported platforms.
 fn node_arch() -> &'static str {
   match std::env::consts::ARCH {
     "x86_64" => "x64",
@@ -17,7 +15,6 @@ fn node_arch() -> &'static str {
   }
 }
 
-/// Node `os.release()`: the kernel release (`uname -r`).
 fn node_release() -> String {
   rustix::system::uname()
     .release()
@@ -25,7 +22,6 @@ fn node_release() -> String {
     .into_owned()
 }
 
-/// The user agent, computed once per process.
 static USER_AGENT: LazyLock<String> = LazyLock::new(|| {
   format!(
     "pi ({} {}; {})",
@@ -35,7 +31,6 @@ static USER_AGENT: LazyLock<String> = LazyLock::new(|| {
   )
 });
 
-/// TS `getPiUserAgent()` in a Node runtime.
 #[must_use]
 pub fn get_pi_user_agent() -> &'static str {
   &USER_AGENT

@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW running_then_goes
-#
-# PROOF of LAW running_then_goes: every event that is not a pause keeps a
-# running tree running (rtg_step), so it runs after the events with no
-# pause (rtg_after, by induction on them); a gate of a running state goes
-# (rtg_gate).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker
 import ./base.bend as LAWorker
 
-# the events that are not a pause
 def rtg_calm(e: Wk.Ev) -> Bool:
   match e:
     case Wk.Pause{}:
@@ -45,7 +37,6 @@ def rtg_step(m: Wk.Mode, -p: Maybe<&2, Nat>, -k: List<&2, Nat>, -n: Nat, e: Wk.E
     case Wk.Run{} Wk.End{}:
       {==}
 
-# a running tree stays running over events with no pause
 def rtg_after(h: List<&2, Wk.Ev>, s: Wk.St, q: {Worker.wk_no_pause(h) == True{} : Bool}, hm: {Worker.wk_paused(s) == False{} : Bool}) ->
   {Worker.wk_paused(Worker.wk_after(h, s)) == False{} : Bool}:
   match h s:
@@ -64,7 +55,6 @@ def rtg_after(h: List<&2, Wk.Ev>, s: Wk.St, q: {Worker.wk_no_pause(h) == True{} 
     case Con{Wk.End{}, r} Wk.St{+m, +p, +k, +n}:
       rtg_after(r, Worker.wk_state(Wk.step(Wk.St{m, p, k, n}, Wk.End{})), q, rtg_step(m, p, k, n, Wk.End{}, hm, {==}))
 
-# a gate of a running state goes
 def rtg_gate(x: Wk.St, -kind: Nat, -id: Nat, hm: {Worker.wk_paused(x) == False{} : Bool}) ->
   {Worker.wk_verdict(Wk.step(x, Wk.Gate{kind, id})) == Wk.Go{} : Wk.Verdict}:
   match x:

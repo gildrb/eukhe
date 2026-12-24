@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW line_stops_when_not_shorter
-# Over the replies the line asked again on, line.go takes one call each
-# and goes on from the last of them (LA.lp.go), which it holds as its best
-# reply: past the node, its length its bytes (LA.lp.lk). A reply not
-# shorter than it is past the node too, so it neither fits nor asks
-# again: the line ends with the best reply cut.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

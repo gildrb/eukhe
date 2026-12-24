@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW optchat_open_spelled_or_refused
-#
-# Every input the entry's open reads whole is exactly the laws' spelling
-# of the open it read, and that open fits the wire: each decoder stage,
-# given what its sub-decoder read, turns the input into the spelling of
-# that part (the wire's exactness laws: Nats, Bools, and the lists of
-# built nodes and view lines item by item), and the decoded Nats fit
-# (the wire's decoded-fits law). Any other input opens the refused state
-# and answers the malformed error.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_optchat.bend as FOc
@@ -22,17 +12,11 @@ import ../base/bool.bend as LBool
 import ./base/ffi_optchat.bend as LAF
 import ./optchat_entry_spelled_or_refused.bend as PX
 
-# The spelling, with what follows it
-# ----------------------------------
-
 def os.gots(+bs: List<&2, FOc.Got>, r: String) -> String:
   Wr.put_nat(List.length(&2, FOc.Got, bs), Optchat.oc_spell_gots.items(bs, r))
 
 def os.lines(+vs: List<&2, FOc.Line>, r: String) -> String:
   Wr.put_nat(List.length(&2, FOc.Line, vs), Optchat.oc_spell_lines.items(vs, r))
-
-# What each decoder's answer says about its input
-# -----------------------------------------------
 
 def os.OP(d: Wr.Dec<FOc.Open>, s: String) -> Type:
   match d:
@@ -45,7 +29,6 @@ def os.OP(d: Wr.Dec<FOc.Open>, s: String) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a list of built nodes read (m + 1 of them), then r
 def os.PG(s: String, m: Nat, d: Wr.Dec<List<&2, FOc.Got>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -74,13 +57,9 @@ def os.LS(s: String, d: Wr.Dec<List<&2, FOc.Line>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# Logic
-# -----
-
 def os.str_cong(-s: String, -a: String, -b: String, -f: String -> String, e1: {s == f(a) : String}, e2: {a == b : String}) -> {s == f(b) : String}:
   Equal.trans(String, s, f(a), f(b), e1, Equal.cong(String, String, f, a, b, e2))
 
-# a, b, c true: a and b and c and the rest
 def os.and4(+a: Bool, +b: Bool, +c: Bool, -d: Bool, +f: {Bool.and(a, Bool.and(b, c)) == True{} : Bool}, fd: {d == True{} : Bool}) -> {Bool.and(a, Bool.and(b, Bool.and(c, d))) == True{} : Bool}:
   +fa = LAF.oe.and_l(a, Bool.and(b, c), f)
   +fbc = LAF.oe.and_r(a, Bool.and(b, c), f)
@@ -88,9 +67,6 @@ def os.and4(+a: Bool, +b: Bool, +c: Bool, -d: Bool, +f: {Bool.and(a, Bool.and(b,
 
 def os.and3(+a: Bool, +b: Bool, -c: Bool, +f: {Bool.and(a, b) == True{} : Bool}, fc: {c == True{} : Bool}) -> {Bool.and(a, Bool.and(b, c)) == True{} : Bool}:
   LBool.cb_and_intro(a, Bool.and(b, c), LAF.oe.and_l(a, b, f), LBool.cb_and_intro(b, c, LAF.oe.and_r(a, b, f), fc))
-
-# The built nodes
-# ---------------
 
 def os.gstep(-s: String, +l: Nat, +k: Nat, +z: Nat, +s3: String, -m: Nat, es: {s == Optchat.oc_spell_lk(l, k, Wr.put_nat(z, s3)) : String}, f: {Bool.and(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), LawsBase.wire_fits(z))) == True{} : Bool},
   d: Wr.Dec<List<&2, FOc.Got>>, ih: os.PG(s3, m, d)) -> os.PG(s, 1n+m, Wr.get_list.cons(FOc.Got, FOc.Got{l, k, z}, d)):
@@ -102,7 +78,6 @@ def os.gstep(-s: String, +l: Nat, +k: Nat, +z: Nat, +s3: String, -m: Nat, es: {s
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled built nodes that fit
 def os.gloop(m: Nat, cur: Wr.Dec<FOc.Got>, +s: String, gp: PX.ox.GP(cur, s)) -> os.PG(s, m, Wr.get_list.go(~FOc.Got, ~FOc.get_got, m, cur)):
   match m cur:
     case 0n Wr.Got{x, +s3}:
@@ -143,12 +118,8 @@ def os.gtop(+s: String, r: Wr.Dec<Nat>, hr: {Wr.get_nat(s) == r : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a list of built nodes decoded is spelled, and what it holds fits
 def os.glist(+s: String) -> os.GS(s, Wr.get_list(~FOc.Got, ~FOc.get_got, s)):
   os.gtop(s, Wr.get_nat(s), {==})
-
-# The view lines
-# --------------
 
 def os.lstep(-s: String, +l: Nat, +k: Nat, +s3: String, -m: Nat, es: {s == Optchat.oc_spell_lk(l, k, s3) : String}, f: {Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(k)) == True{} : Bool},
   d: Wr.Dec<List<&2, FOc.Line>>, ih: os.PL(s3, m, d)) -> os.PL(s, 1n+m, Wr.get_list.cons(FOc.Line, FOc.Line{l, k}, d)):
@@ -200,21 +171,12 @@ def os.ltop(+s: String, r: Wr.Dec<Nat>, hr: {Wr.get_nat(s) == r : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a list of view lines decoded is spelled, and what it holds fits
 def os.llist(+s: String) -> os.LS(s, Wr.get_list(~FOc.Line, ~FOc.get_line, s)):
   os.ltop(s, Wr.get_nat(s), {==})
 
-# The open, stage by stage
-# ------------------------
-# Each stage reads one field of the open from what is left (s_k); its
-# claim is about the whole input, spelled from the fields read so far and
-# then s_k.
-
-# the sizes ph, ceil, floor, cceil, cfloor, jobs, then x
 def os.pre(a: Nat, b: Nat, c: Nat, d: Nat, e: Nat, f: Nat, x: String) -> String:
   Wr.put_nat(a, Wr.put_nat(b, Wr.put_nat(c, Wr.put_nat(d, Wr.put_nat(e, Wr.put_nat(f, x))))))
 
-# every number and item of an open fits
 def os.fits(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +e: Nat, +f: Nat, +t: Nat, +bs: List<&2, FOc.Got>, +vs: List<&2, FOc.Line>, -sh: Bool, -m: Bool, fa: {LawsBase.wire_fits(a) == True{} : Bool}, fb: {LawsBase.wire_fits(b) == True{} : Bool}, fc: {LawsBase.wire_fits(c) == True{} : Bool}, fd: {LawsBase.wire_fits(d) == True{} : Bool}, fe: {LawsBase.wire_fits(e) == True{} : Bool}, ff: {LawsBase.wire_fits(f) == True{} : Bool}, ft: {LawsBase.wire_fits(t) == True{} : Bool}, flb: {LawsBase.wire_fits(List.length(&2, FOc.Got, bs)) == True{} : Bool}, flv: {LawsBase.wire_fits(List.length(&2, FOc.Line, vs)) == True{} : Bool}, fg: {Optchat.oc_gots_fit(bs) == True{} : Bool}, fv: {Optchat.oc_lines_fit(vs) == True{} : Bool}) -> {Optchat.oc_open_fits(FOc.Open{OState.Cfg{a, b, c, d, e, f}, t, bs, vs, sh, m}) == True{} : Bool}:
   +lb = List.length(&2, FOc.Got, bs)
   +lv = List.length(&2, FOc.Line, vs)
@@ -334,16 +296,11 @@ def os.c0(+i: String, r: Wr.Dec<Nat>, hr: {Wr.get_nat(i) == r : Wr.Dec<Nat>}) ->
     case Wr.Bad{}:
       Unit{}
 
-# The law
-# -------
-
-# an input the entry's open does not read whole opens the refused state
 def os.refuse(+i: String, -d: Wr.Dec<FOc.Open>, hd: {FOc.get_open(i) == d : Wr.Dec<FOc.Open>}, k: {FOc.open.go(d) == (FOc.Refused{}, Wr.err("optchat: malformed open")) : FOc.St & String})
   -> {FOc.open(i) == (FOc.Refused{}, Wr.err("optchat: malformed open")) : FOc.St & String}:
   %Equal.sym(Wr.Dec<FOc.Open>, FOc.get_open(i), d, hd) : {FOc.open.go(_) == (FOc.Refused{}, Wr.err("optchat: malformed open")) : FOc.St & String}
   k
 
-# an open the entry reads whole is the spelling of what it read
 def os.whole(+i: String, +o: FOc.Open, hd: {FOc.get_open(i) == Wr.Got{o, ""} : Wr.Dec<FOc.Open>}) -> {Optchat.oc_spell_open(o) == i : String} & {Optchat.oc_open_fits(o) == True{} : Bool}:
   %hd : os.OP(_, i)
   os.c0(i, Wr.get_nat(i), {==})

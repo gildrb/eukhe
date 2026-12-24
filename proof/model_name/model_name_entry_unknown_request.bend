@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW model_name_entry_unknown_request
-#
-# PROOF: the request tag 2 + n reads as itself when it fits and as Bad when
-# too long (ws_nat_read); both ways the request is Bad.
-
 import Base
 import ../../bend/ffi_model_name.bend as FM
 import ../../bend/wire.bend as Wr

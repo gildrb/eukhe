@@ -1,17 +1,9 @@
-# eukhe: lemmas of the cron_beats proofs: a per-job decision on the i-th
-# record (CB.on) is the spec's decide_spec. Each decision of the code is
-# its spec (proof/cron_store/base.bend); each answer, applied, writes what
-# it names; the i-th record takes it and the others stay.
-
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_beats.bend as CB
 import ../../laws/cron_store.bend as CronStore
 import ../../laws/cron_beats.bend as CronBeats
 import ../cron_store/base.bend as LCs
-
-# Answers
-# -------
 
 def de.next(n: CS.Next, +r: Nat) -> {CB.next_at(n, r) == CronBeats.next_run_spec(n, r) : Maybe<&2, Nat>}:
   match n:
@@ -95,9 +87,6 @@ def de.edited(x: CS.Edit, f: CS.Fact) -> {CB.edited(x, f) == CronBeats.written_s
         case CS.Fact{st, p, nx, k}:
           {==}
 
-# Decisions
-# ---------
-
 def de.apply(op: CB.Op, +f: CS.Fact) -> {CB.apply(op, f) == CronBeats.written_spec(CronBeats.sets_spec(op, f), f) : CS.Fact}:
   match op:
     case CB.OTake{+c, +d, +n, +r}:
@@ -121,9 +110,6 @@ def de.apply(op: CB.Op, +f: CS.Fact) -> {CB.apply(op, f) == CronBeats.written_sp
     case CB.OEdit{+at}:
       %LCs.cx.edit(f, at) : {CB.edited(CS.edit(f, at), f) == CronBeats.written_spec(CronBeats.edit_sets_spec(_), f) : CS.Fact}
       de.edited(CS.edit(f, at), f)
-
-# The i-th record
-# --------------
 
 def de.on(i: Nat, +op: CB.Op, rs: List<&2, CB.Row>) -> {CB.on(i, op, rs) == CronBeats.decide_spec(rs, i, op) : List<&2, CB.Row>}:
   match i:

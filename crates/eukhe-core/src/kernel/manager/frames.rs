@@ -8,37 +8,19 @@ use serde_json::Value;
 use crate::kernel::protocol::{parse_event, Event, ProtocolLineError};
 use crate::kernel::shared::host_request_type;
 
-/// The largest protocol line. The largest legit frame is an attachment
-/// display event, base64 capped at `MAX_ATTACHMENT_DATA_CHARS`, and the
-/// runtime caps `display` and `host_request` payloads at 16 MiB
-/// (`repl.py` `_PAYLOAD_CAP`): a longer line is refused or dropped, never
-/// buffered.
 pub(crate) const MAX_PROTOCOL_LINE_BYTES: usize = 32 * 1024 * 1024;
-/// How much of an oversized line the gate reads for its header: the
-/// runtime writes `event` and `id` first (`repl.py` `_send`).
 pub(crate) const FRAME_HEAD_BYTES: usize = 4096;
-/// Runtime-minted host-request ids never repeat; the bound only guards a
-/// misbehaving runtime from growing the seen-id set forever.
 pub(crate) const MAX_HANDLED_HOST_REQUEST_IDS: usize = 1024;
 
-/// One frame of the kernel's stream, as the splitter cuts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RawFrame<'a> {
-  /// A whole line within the limit, without its newline.
   Line(&'a [u8]),
-  /// A line over the limit, seen when it passed the limit: its first
-  /// bytes (at most [`FRAME_HEAD_BYTES`]). The splitter drops the rest
-  /// of it, up to its newline.
   Oversize(&'a [u8]),
 }
 
-/// Cuts the kernel's byte stream into newline-terminated frames, holding
-/// at most `max` bytes of one frame. A blank line is not a frame.
 pub(crate) struct FrameSplitter {
   max: usize,
-  /// The newline-free tail of earlier reads.
   tail: Vec<u8>,
-  /// The rest of an oversized line is being dropped.
   skipping: bool,
 }
 
@@ -51,8 +33,6 @@ impl FrameSplitter {
     }
   }
 
-  /// Cut `bytes` (the next read) into frames, in order; `on_frame` may
-  /// stop the cut. Each byte is scanned once.
   pub(crate) fn feed(
     &mut self,
     mut bytes: &[u8],
@@ -105,8 +85,6 @@ impl FrameSplitter {
     ControlFlow::Continue(())
   }
 
-  /// The first [`FRAME_HEAD_BYTES`] of the tail followed by `more`; the
-  /// tail empties.
   fn take_head(&mut self, more: &[u8]) -> Vec<u8> {
     let mut head = std::mem::take(&mut self.tail);
     head.truncate(FRAME_HEAD_BYTES);
@@ -116,12 +94,10 @@ impl FrameSplitter {
   }
 }
 
-/// Whether `line` holds only whitespace.
 fn blank(line: &[u8]) -> bool {
   line.iter().all(u8::is_ascii_whitespace)
 }
 
-/// Why the host refused a host request: the error its one reply carries.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Refusal {
   #[error("host request frame exceeds the {max}-byte protocol line limit")]
@@ -135,11 +111,6 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-  /// The `data` of the one reply to the refused frame. A duplicate id
-  /// gets the status `duplicate`, not `error`: the reply goes out under
-  /// the id of a request that may still be in flight, and the runtime
-  /// (`repl.py` `_resolve_host_reply`) drops it, so it never settles that
-  /// request's waiter in place of its real reply.
   pub(crate) fn reply(&self) -> Value {
     let status = match self {
       Self::DuplicateId { .. } => "duplicate",
@@ -149,7 +120,6 @@ impl Refusal {
   }
 }
 
-/// A frame the host cannot answer: the stream is unrecoverable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ProtocolFault {
   #[error("oversized protocol line: exceeds {max} bytes ({kind} frame)")]
@@ -160,23 +130,14 @@ pub(crate) enum ProtocolFault {
   Malformed(#[from] ProtocolLineError),
 }
 
-/// The gate's decision on one frame.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Admission {
-  /// The frame runs: a host request reaches its handler, another event
-  /// its routing.
   Serve(Event),
-  /// One error reply to `id`; nothing runs.
   Refuse { id: String, refusal: Refusal },
-  /// An oversized event that answers nothing (stdout, stderr, display):
-  /// nothing runs and nothing waits for it.
   Drop(ProtocolFault),
-  /// The stream is unrecoverable.
   Fail(ProtocolFault),
 }
 
-/// The accept/serve decision for one kernel's stream: the limit and the
-/// ids of the host requests seen so far.
 pub(crate) struct Gate {
   max: usize,
   seen: HashSet<Arc<str>>,
@@ -192,7 +153,6 @@ impl Gate {
     }
   }
 
-  /// Duplicates never refresh their place in the eviction queue.
   fn fresh(&mut self, id: &str) -> Id {
     if self.seen.contains(id) {
       return Id::Seen;
@@ -208,10 +168,6 @@ impl Gate {
     Id::Fresh
   }
 
-  /// Decide on `frame`; `serves` says whether the host serves a host
-  /// request type. A host request's verdict is the compiled core's
-  /// (`eukhe_bend::rules::frames::admit`, bend/sandbox.bend `admit`):
-  /// this reads its facts (its id fresh or seen, its length, its type).
   pub(crate) fn admit(&mut self, frame: RawFrame<'_>, serves: &impl Fn(&str) -> bool) -> Admission {
     match frame {
       RawFrame::Line(bytes) => {
@@ -241,7 +197,6 @@ impl Gate {
         match (kind, id) {
           (Some("host_request"), Some(id)) => {
             let fresh = self.fresh(id);
-            // The type of an oversized frame is not read.
             match frames::admit(self.max, fresh, Length::PastLimit, Typed::Unnamed) {
               Verdict::Serve => {
                 unreachable!("the compiled core never serves a frame past the limit")
@@ -264,8 +219,6 @@ impl Gate {
     }
   }
 
-  /// The one error reply of a refused host request `id` of type `kind`
-  /// (the callers serve a [`Verdict::Serve`] and never refuse it).
   fn refuse(&self, verdict: Verdict, id: String, kind: Option<&str>) -> Admission {
     let refusal = match (verdict, kind) {
       (Verdict::Duplicate, _) => Refusal::DuplicateId { id: id.clone() },
@@ -279,11 +232,7 @@ impl Gate {
   }
 }
 
-/// The `event` and `id` of a frame from its first bytes: the runtime
-/// writes `{"event":"<kind>","id":"<id>",...` (compact separators, keys in
-/// insertion order). An id with an escape is not read.
 fn frame_header(head: &[u8]) -> (Option<&str>, Option<&str>) {
-  // A head cut inside a multi-byte character reads up to the cut.
   let text = match std::str::from_utf8(head) {
     Ok(text) => text,
     Err(error) => std::str::from_utf8(&head[..error.valid_up_to()]).unwrap_or_default(),
@@ -306,8 +255,6 @@ fn frame_header(head: &[u8]) -> (Option<&str>, Option<&str>) {
 mod tests {
   use super::*;
 
-  /// Every frame `bytes` makes when fed in `chunk`-byte reads, owned,
-  /// with whether it was over the limit.
   fn frames(max: usize, bytes: &[u8], chunk: usize) -> Vec<(Vec<u8>, bool)> {
     let mut splitter = FrameSplitter::new(max);
     let mut out = Vec::new();
@@ -334,8 +281,6 @@ mod tests {
     ];
     for chunk in [1, 3, 64] {
       let got = frames(10, stream, chunk);
-      // An oversized line is seen when it passes the limit: how much
-      // of it was read then depends on the read size.
       let normalized: Vec<_> = got
         .into_iter()
         .map(|(head, oversize)| {
@@ -415,10 +360,6 @@ mod tests {
     );
   }
 
-  /// A frame that repeats the id of a request still in flight never
-  /// reaches a handler, and its one reply is `duplicate`, not `error`:
-  /// the runtime drops it, so it cannot settle the first request in
-  /// place of that request's real reply.
   #[test]
   fn a_repeated_id_of_a_request_in_flight_gets_a_duplicate_reply_and_no_handler() {
     let pad = "x".repeat(200);

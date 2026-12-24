@@ -101,7 +101,6 @@ fn the_resume_key_tells_occurrences_and_options_apart() {
   assert_eq!(first, resume_key("p", &json!({"label": "x"}), 0));
 }
 
-/// An unrestricted budget at the session's tree path.
 fn room() -> Room {
   Room {
     path: String::new(),
@@ -145,16 +144,12 @@ fn split(scope: [bool; 4], left: Box<Node>, right: Box<Node>) -> Node {
   }
 }
 
-/// A patch over four units writing `units`.
 fn wrote(units: &[usize]) -> Vec<Option<u64>> {
   (0..4)
     .map(|unit| units.contains(&unit).then_some(1))
     .collect()
 }
 
-/// Four writing agents become a depth-2 balanced tree: the root and two
-/// integrators over the four leaves in call order; once all four end,
-/// the root's integrated patch holds every scope.
 #[test]
 fn a_batch_of_four_builds_a_balanced_tree_and_integrates_every_scope() {
   let batch = plan(
@@ -200,8 +195,6 @@ fn a_batch_of_four_builds_a_balanced_tree_and_integrates_every_scope() {
   );
 }
 
-/// An agent that writes outside its scope gets those paths back as
-/// conflicts, and the batch's integration leaves them out.
 #[test]
 fn a_write_outside_the_scope_returns_as_a_conflict() {
   let state = json!({
@@ -241,9 +234,6 @@ fn a_write_outside_the_scope_returns_as_a_conflict() {
   );
 }
 
-/// An agent without a scope is a read-only help leaf: its spawn names no
-/// node of a writing tree, so the session's tree gives it no write scope.
-/// A scope that names no file is refused.
 #[test]
 fn an_agent_without_a_scope_is_a_read_only_help_leaf() {
   let options = agent_options(&json!({ "label": "look" })).expect("options");
@@ -279,10 +269,6 @@ fn an_agent_without_a_scope_is_a_read_only_help_leaf() {
   );
 }
 
-/// A writing leaf spawns as a node of its batch's crown: role, path,
-/// units and its scope over them; its tree path runs from the root
-/// through its session's node; its budget is its half of the batch's
-/// limit, in the session's budget dimension.
 #[test]
 fn a_writing_leaf_spawns_with_its_place_in_the_batch() {
   let facts = tree::facts(&json!({
@@ -350,9 +336,6 @@ fn a_writing_leaf_spawns_with_its_place_in_the_batch() {
   );
 }
 
-/// The refusals of a writing group: shared files, a path outside the
-/// session's scope or one a running batch holds, a path that leaves the
-/// workspace.
 #[test]
 fn a_batch_is_refused_with_the_rules_text() {
   let running = plan(
@@ -416,8 +399,6 @@ fn a_batch_is_refused_with_the_rules_text() {
   );
 }
 
-/// A scope path may name a file by its absolute path under the workspace
-/// root; a path outside it is still refused.
 #[test]
 fn an_absolute_scope_path_inside_the_workspace_is_taken_relative() {
   let root = std::path::Path::new("/work/project");
@@ -446,7 +427,6 @@ fn an_absolute_scope_path_inside_the_workspace_is_taken_relative() {
   );
 }
 
-/// Tree shape follows requested leaves even beneath a deep session.
 #[test]
 fn a_deep_session_batches_by_concurrency_not_tree_depth() {
   let deep = Room {
@@ -475,8 +455,6 @@ fn root_facts() -> Facts {
   }
 }
 
-/// Writing agents `ordinals` of prompt `w<ordinal>`, each writing the
-/// directory `d<ordinal>`.
 fn group(ordinals: std::ops::RangeInclusive<u32>) -> Vec<(AgentRow, Vec<String>)> {
   ordinals
     .map(|ordinal| {
@@ -499,7 +477,6 @@ fn site<'a>(key: u32, facts: &'a Facts, batches: &'a Batches) -> GroupSite<'a> {
   }
 }
 
-/// The ordinals of `start`'s batch, and its deferred ordinals.
 fn started(start: &GroupStart) -> (Vec<u32>, Vec<u32>) {
   match start {
     GroupStart::Wave { batch, deferred } => (
@@ -513,8 +490,6 @@ fn started(start: &GroupStart) -> (Vec<u32>, Vec<u32>) {
   }
 }
 
-/// Oversized groups retain all queued rows while actual concurrency bounds
-/// each wave. Reader or writer settlement can release budget for later work.
 #[test]
 fn a_writing_group_past_the_batch_width_starts_in_waves() {
   let record = run(10, None);
@@ -585,8 +560,6 @@ fn a_writing_group_past_the_batch_width_starts_in_waves() {
   );
 }
 
-/// The whole group's scope is checked before any wave starts, including
-/// invalid scopes in later waves.
 #[test]
 fn a_group_is_refused_whole_before_its_first_wave() {
   let none = Batches::default();
@@ -622,9 +595,6 @@ fn a_group_is_refused_whole_before_its_first_wave() {
   );
 }
 
-/// A rerun with `resume` reuses the writing agents of the earlier run
-/// that finished, without counting them; its batch holds only the agents
-/// the failed run lost.
 #[test]
 fn a_resumed_group_reuses_the_writers_that_finished() {
   let mut earlier = run(10, None);
@@ -671,8 +641,6 @@ fn a_resumed_group_reuses_the_writers_that_finished() {
   );
 }
 
-/// A run's report names why each `null` came back and how to resume the
-/// agents that finished, before the script's output.
 #[test]
 fn the_report_lists_the_problems_and_the_resume() {
   let mut record = run(10, None);
@@ -689,7 +657,6 @@ fn the_report_lists_the_problems_and_the_resume() {
     );
 }
 
-/// One writing agent alone is the batch's root: no integrator.
 #[test]
 fn a_single_writing_agent_is_the_batch_root() {
   let batch = plan(room(), &[String::new()], &[], &writers(&["a"]), None).expect("plan");

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_message_needs_pattern
-#
-# PROOF: the code's message test is its strict form (LA.ovb.message), whose overflow arm and Cerebras arm the premises make false, so the test is false whatever its other conjuncts (onp.pick).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

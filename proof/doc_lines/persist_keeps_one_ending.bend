@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW persist_keeps_one_ending
-#
-# PROOF: piece by piece. A piece that owns no ending writes the carry e
-# after it, one that owns e writes e and carries e on, one that owns the
-# other ending contradicts the premise; so every separator is e, and the
-# bytes with one more e are every text followed by e (pko.chain:
-# associativity of append, the bytes of e).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
@@ -20,7 +12,6 @@ def pko.eb(e: Dl.End) -> {Dl.ebytes(e) == DocLines.lines.EndBytes(e) : List<&2, 
     case Dl.CrLf{}:
       {==}
 
-# a piece t followed by the separator e, then the rest
 def pko.chain(+t: List<&2, Dl.B>, +e: Dl.End, +q: Dl.Piece, +more: List<&2, Dl.Piece>, ih: {List.append(&2, Dl.B, Dl.emit(more, e, q), DocLines.lines.EndBytes(e)) == DocLines.lines.Each(DocLines.lines.Texts(q <> more), DocLines.lines.EndBytes(e)) : List<&2, Dl.B>}) -> {List.append(&2, Dl.B, List.append(&2, Dl.B, t, List.append(&2, Dl.B, Dl.ebytes(e), Dl.emit(more, e, q))), DocLines.lines.EndBytes(e)) == List.append(&2, Dl.B, t, List.append(&2, Dl.B, DocLines.lines.EndBytes(e), DocLines.lines.Each(DocLines.lines.Texts(q <> more), DocLines.lines.EndBytes(e)))) : List<&2, Dl.B>}:
   +W = Dl.emit(more, e, q)
   +EB = DocLines.lines.EndBytes(e)

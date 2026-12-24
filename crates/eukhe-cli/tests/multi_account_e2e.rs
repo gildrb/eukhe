@@ -13,9 +13,6 @@ use eukhe::eukhe_command;
 const FIRST_KEY: &str = "sk-first-aaaaaa";
 const SECOND_KEY: &str = "sk-second-bbbbbb";
 
-/// A local OpenAI-style chat server: a request with [`FIRST_KEY`] gets a
-/// usage limit for an hour, any other an answer. It records the key of
-/// each completion request.
 struct MockProvider {
   port: u16,
   keys: Arc<Mutex<Vec<String>>>,
@@ -65,7 +62,6 @@ fn serve(mut stream: TcpStream, keys: &Arc<Mutex<Vec<String>>>) -> std::io::Resu
       break;
     }
   }
-  // Only the completion calls (POST) are the run's.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -122,10 +118,6 @@ fn serve(mut stream: TcpStream, keys: &Arc<Mutex<Vec<String>>>) -> std::io::Resu
   )
 }
 
-/// An agent dir whose `models.json` serves `mock/mock-1` at `port` and
-/// whose `auth.json` holds two accounts of `mock`: the first account's key,
-/// then the second's. A custom provider needs its own `apiKey`; the stored
-/// accounts come before it.
 fn agent_dir(root: &Path, port: u16) -> std::path::PathBuf {
   let agent = root.join("agent");
   std::fs::create_dir_all(&agent).expect("agent dir");

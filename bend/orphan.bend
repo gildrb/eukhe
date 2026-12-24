@@ -1,16 +1,3 @@
-# orphan: the model of a worker whose supervisor is lost . It runs compiled as the Rust rule: `work_gate::orphan_decision`
-# (crates/eukhe-daemon/src) calls `exit_due.at` and `orphan_exit` through
-# bend/ffi_orphan.bend. The event machine below (`step`, `run`) is the
-# law `orphan_never_aborts_resumable`'s history.
-#
-# Any events, in any order: a run starts or ends, an input is queued or
-# drained, a compaction starts or ends, the supervisor stays unreachable
-# for g more ms, the supervisor answers again. After each event the
-# worker checks the exit: with no work it exits after the window, with
-# work after two windows. Its exit closes the session when it holds no
-# work, and hands the work over (records it busy, aborts nothing) when it
-# holds work.
-
 import Base
 
 type Ev is Data:
@@ -31,13 +18,9 @@ type Exit is Data:
   Shut{}
   Handover{}
 
-# what an exit did: how, the work at the exit, the busy flag it recorded,
-# whether it aborted a run
 type Out is Data:
   Out{exit: Exit, work: Work, busy: Bool, aborted: Bool}
 
-# a live worker: a run, the queued inputs, a compaction, the ms the
-# supervisor has been unreachable
 type W is Data:
   W{run: Bool, queued: Nat, compacting: Bool, absent: Nat}
 
@@ -62,15 +45,11 @@ def queued_any(n: Nat) -> Bool:
     case 1n+p:
       True{}
 
-# the work of a worker: a run, a compaction, or a queued input
 def W.work(w: W) -> Work:
   match w:
     case W{r, q, c, a}:
       work.put(Bool.or(r, Bool.or(c, queued_any(q))))
 
-# whether the worker exits after `absent` ms with the window: without
-# work once the window passed, with work once two windows passed
-# (`window <= absent - window`: no sum that could pass the Nat range)
 def exit_due(+window: Nat, +absent: Nat, work: Work) -> Bool:
   match work:
     case Idle{}:
@@ -78,9 +57,6 @@ def exit_due(+window: Nat, +absent: Nat, work: Work) -> Bool:
     case Ongoing{}:
       Nat.is_le(window, Nat.sub(absent, window))
 
-# the decision the Rust makes: `None` is a window past the wire's Nat
-# range (10^14 - 1 ms, about 3170 years; Rust saturates the env window
-# there), which never expires; the absence saturates at the same cap
 def exit_due.at(window: Maybe<&2, Nat>, +absent: Nat, work: Work) -> Bool:
   match window:
     case None{}:
@@ -88,8 +64,6 @@ def exit_due.at(window: Maybe<&2, Nat>, +absent: Nat, work: Work) -> Bool:
     case Some{w}:
       exit_due(w, absent, work)
 
-# how a worker with this work exits: it shuts the session, or it hands
-# the work over
 def orphan_exit(work: Work) -> Exit:
   match work:
     case Idle{}:
@@ -104,8 +78,6 @@ def work.is_ongoing(work: Work) -> Bool:
     case Ongoing{}:
       True{}
 
-# what an exit with this work does: a handover records the session busy
-# and aborts nothing; a shut records it idle and aborts what runs
 def exit.done(e: Exit, +work: Work) -> Out:
   match e:
     case Shut{}:
@@ -120,7 +92,6 @@ def check.put(due: Bool, +w: W) -> St:
     case False{}:
       Live{w}
 
-# the exit check after an event
 def check(+window: Nat, +w: W) -> St:
   match w:
     case W{r, q, c, +a}:
@@ -171,8 +142,6 @@ def go(+window: Nat, evs: List<&2, Ev>, s: St) -> St:
 def run(+window: Nat, evs: List<&2, Ev>) -> St:
   go(window, evs, Live{W.empty()})
 
-# an exit aborted nothing, and recorded the session busy exactly when it
-# held work
 def Sound(s: St) -> Type:
   match s:
     case Live{w}:

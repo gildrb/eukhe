@@ -12,12 +12,9 @@ use eukhe_types::effects::{run_notice_text, UnknownEffect};
 use eukhe_types::loop_mode::LoopStatus;
 use eukhe_types::session::{AgentMessage, CompactionSummaryMessage};
 
-/// One session event decoded for the transcript.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TurnUpdate {
-  /// `agent_start`: a run began (its first `turn_start` follows).
   RunStarted,
-  /// `turn_start`: the run's next model request began.
   TurnStarted,
   SessionInfoChanged {
     name: Option<String>,
@@ -25,30 +22,22 @@ pub enum TurnUpdate {
   ServiceTierChanged {
     tier: ServiceTier,
   },
-  /// `message_start` with a user message.
   UserMessage(String),
-  /// `message_start`/`message_update`/`message_end` with an assistant
-  /// message; `streaming` distinguishes in-flight from final.
   AssistantMessage {
     message: Box<AssistantMessage>,
     streaming: bool,
     stream_event: Option<StreamUpdate>,
-    /// The worker's count of the streamed output so far, on the
-    /// `message_update` frames it counted at.
     output_tokens: Option<u64>,
   },
-  /// `tool_execution_start`: a tool call began executing.
   ToolExecutionStart {
     tool_call_id: String,
     tool_name: String,
     args: serde_json::Value,
   },
-  /// `tool_execution_update`: a partial tool result.
   ToolExecutionUpdate {
     tool_call_id: String,
     partial: ToolOutput,
   },
-  /// `tool_execution_end`: the final tool result.
   ToolExecutionEnd {
     tool_call_id: String,
     result: ToolOutput,
@@ -57,15 +46,8 @@ pub enum TurnUpdate {
   TurnEnded {
     outcome: TurnOutcome,
   },
-  /// A `custom`-role message the transcript renders.
   CustomRow(ChatEntry),
-  /// The `provider_retry_outcome` row: the ONE line a provider failure
-  /// episode leaves, replacing the failed attempts' rows above it.
   RetryOutcomeRow(ChatEntry),
-  /// `auto_retry_start`: a provider failure is being retried after
-  /// `delay_ms` (TS retry loader countdown). A `Backup` reason is a
-  /// provider-failover switch: the failed turn re-routes to
-  /// `backup_model` ("provider/model-id") immediately.
   AutoRetryStart {
     attempt: u32,
     max_attempts: Option<u32>,
@@ -73,84 +55,41 @@ pub enum TurnUpdate {
     error_message: String,
     reason: RetryStartReason,
   },
-  /// `auto_retry_end`: the retry loop settled; `final_error` is set when
-  /// the retries were exhausted; `restored_model` is the primary model
-  /// restored after a failover switch succeeded.
   AutoRetryEnd {
     success: bool,
     attempt: u32,
     final_error: Option<String>,
     restored_model: Option<String>,
   },
-  /// `agent_end`: the prompt queue drained.
   Idle,
-  /// `compaction_start`: a compaction run began (TS compaction loader).
   CompactionStart {
     reason: CompactionReason,
-    /// `/compact <instructions>` focus guidance.
     custom_instructions: Option<String>,
   },
-  /// `compaction_summary_delta`: one streamed chunk of the summary the
-  /// compaction model is generating. The chunks accumulate onto the live
-  /// loader's state; the settling `compaction_end` clears the streamed
-  /// block when its durable summary row lands.
   CompactionSummaryDelta {
     delta: String,
   },
-  /// `compaction_end`: the compaction settled. Success carries the result
-  /// (summary + token counts); skip/failure carries the error message and
-  /// its severity (TS shows those for `manual` runs).
   CompactionEnd {
     reason: CompactionReason,
     result: Option<CompactionResult>,
-    /// `/compact <instructions>` focus guidance (the event payload).
     custom_instructions: Option<String>,
-    /// `true` when the run was cancelled.
     aborted: bool,
     error_message: Option<String>,
     error_severity: Option<ErrorSeverity>,
   },
-  /// `prompt_progress`: the model request's server got this far through
-  /// the prompt (llama.cpp); the status line's prefill segment shows it.
   PromptProgress(eukhe_types::pi_ai::PromptProgress),
-  /// `memory_update`: the chat memory's compactor summarized lines or
-  /// merged the view. Moves the status line's `mem` gauge only; never
-  /// a transcript row.
   MemoryUpdate(MemoryUpdate),
-  /// `unknown_effects_update`: the session's ledger of effects whose
-  /// outcome a restart could not tell changed (the whole ledger, oldest
-  /// first; the session view owns the notices and `/effects`).
   UnknownEffectsUpdate(Vec<UnknownEffect>),
-  /// `run_report`: a root run ended with irreversible effects that ran,
-  /// or steps a crash left unknown: the end-of-run message's text (the
-  /// session view writes it as one notice).
   RunReport(String),
-  /// `loop_update`: the session's `/loop` changed (the session view
-  /// owns the status line label).
   LoopUpdate(LoopStatus),
-  /// `budget_update`: the session's budget changed (a reservation, a
-  /// settlement, added budget, a phase change); `None` is no budget.
-  /// Moves the status line's budget segment only.
   BudgetUpdate(Option<Box<eukhe_types::budget::BudgetReport>>),
-  /// `plan_usage`: with limits off, a plan window passed the reserve
-  /// line; the notice row (the run continues).
   PlanUsage(String),
-  /// `check_update`: a child's hand-back check runs (the status line's
-  /// check segment) or ended (its notice row).
   CheckUpdate {
     check: eukhe_types::daemon::agent_tree::CheckProgress,
     text: String,
   },
-  /// `acceptance_update`: the acceptance of the session's task changed
-  /// (its checks, a verdict, a claim, the label); the status line's
-  /// verification segment shows it.
   AcceptanceUpdate(AcceptanceState),
-  /// `session_action_update`: the queue projection changed (a message
-  /// parked behind the run, was delivered, or was cleared).
   QueueUpdated(crate::queued::QueuedMessages),
-  /// `bash_start` (the user-bash slot, TS `!command`): a command run
-  /// outside the model loop; `transient` marks a side-conversation run
-  /// that renders only in the owning client's pane.
   BashStart {
     command: String,
     exclude_from_context: bool,
@@ -159,50 +98,34 @@ pub enum TurnUpdate {
   BashOutput {
     chunk: String,
   },
-  /// `bash_end` (the user-bash slot): the settled run.
   BashEnd {
     exit_code: Option<i64>,
     cancelled: bool,
-    /// The run's output, bounded once by the daemon.
     output: String,
     omitted: Option<eukhe_types::output::OmittedOutput>,
     artifact: Option<String>,
     error_message: Option<String>,
     run: BashRun,
   },
-  /// An event that changes nothing the transcript shows.
   StatusUpdate,
 }
 
-/// How one `turn_end` settled its model request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOutcome {
-  /// The answer called tools: the run's next request follows.
   Continues,
-  /// The answer put text or tool calls on screen.
   Answered,
-  /// The answer settled with nothing to show (no text, no tool call:
-  /// thinking only, or nothing at all).
   Empty,
-  /// The request failed: the error text.
   Failed(String),
-  /// The user aborted the request.
   Aborted,
-  /// The `turn_end` carried neither an answer nor an error.
   Unreported,
 }
 
-/// Why one `auto_retry_start` fired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryStartReason {
-  /// Ordinary quick retry on the current provider.
   Quick,
-  Backup {
-    backup_model: String,
-  },
+  Backup { backup_model: String },
 }
 
-/// Decode one session event.
 #[must_use]
 pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
   match event {
@@ -213,15 +136,10 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
       outcome: turn_outcome(answer.as_ref(), error),
     },
     SessionEvent::PromptProgress { progress } => TurnUpdate::PromptProgress(progress),
-    // A user or custom row renders from its message_start twin.
     SessionEvent::MessageStart {
       message: AgentMessage::User(user),
       ..
-    } => user_display_text(&user.content)
-      // Nothing to show: the transcript does not grow a blank row.
-      .map_or(TurnUpdate::StatusUpdate, TurnUpdate::UserMessage),
-    // Custom rows arrive as a message_start + message_end pair
-    // carrying the same payload; only the start adds the row.
+    } => user_display_text(&user.content).map_or(TurnUpdate::StatusUpdate, TurnUpdate::UserMessage),
     SessionEvent::MessageStart {
       message: AgentMessage::Custom(custom),
       ..
@@ -384,7 +302,6 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
       run,
     },
     SessionEvent::AcceptanceUpdate { acceptance } => TurnUpdate::AcceptanceUpdate(acceptance),
-    // `/effects` reads the ledger when asked: an update shows nothing.
     SessionEvent::RanEffectsUpdate { .. }
     | SessionEvent::RefineComplete { .. }
     | SessionEvent::RefineFailed { .. }
@@ -392,8 +309,6 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
   }
 }
 
-// Tool results arrive as tool_execution events; bash runs and
-// summaries as their own events or a transcript rebuild.
 fn assistant_update(
   message: AgentMessage,
   streaming: bool,
@@ -447,10 +362,6 @@ fn saturating_u32(value: u64) -> u32 {
   u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// The queue strip's state from one queue projection. `starting` carries
-/// the picked-up prompt whose turn is still preparing (TS #2063
-/// `sessionActions.active` with `kind: "turn"` / `phase: "preparing"`), so
-/// the strip keeps it visible until the turn begins.
 #[must_use]
 pub fn queued_messages(actions: &SessionActionSnapshot) -> crate::queued::QueuedMessages {
   let starting = actions
@@ -465,12 +376,6 @@ pub fn queued_messages(actions: &SessionActionSnapshot) -> crate::queued::Queued
   }
 }
 
-/// The loader note from a `tool_execution_update` partial result, if the
-/// tool owns one. The python-kernel bootstrap reports its startup stages as
-/// partial results with `details.status = "starting"` (TS
-/// `reportStartupProgress`), so the loader row mirrors the stage text.
-/// `None` leaves any current note untouched: streamed cell output reports
-/// `ok`, which is not a note change.
 #[must_use]
 pub fn working_message_from_update(partial: &ToolOutput) -> Option<String> {
   let status = partial
@@ -489,33 +394,21 @@ pub fn working_message_from_update(partial: &ToolOutput) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// The user-message display text (TS `conversation-components`' user
-/// branch): the text blocks joined, or the `[image]` placeholder when the
-/// message carries content but no text (an image-only prompt), or `None`
-/// for a message with nothing to show.
 #[must_use]
 pub fn user_display_text(content: &UserContent) -> Option<String> {
   let text = content_text(content);
   if !text.is_empty() {
     return Some(text);
   }
-  // A nonempty string would already have been returned above.
   matches!(content, UserContent::Blocks(blocks) if !blocks.is_empty())
     .then(|| "[image]".to_string())
 }
 
-/// Concatenated text of a message's content: the string, or every block's
-/// text (tagged text blocks and the engine's untagged `{"text": ...}`
-/// form). Adjacent fragments concatenate without separators, like the TS
-/// message rendering.
 #[must_use]
 pub fn content_text(content: &UserContent) -> String {
   content.loose_text()
 }
 
-/// Fold one message into chat entries. Assistant messages expand into a
-/// message component (ordered text/thinking blocks) plus one card per tool
-/// call, in content order.
 #[must_use]
 pub fn message_value_to_entries(message: &AgentMessage) -> Vec<ChatEntry> {
   match message {
@@ -531,8 +424,6 @@ pub fn message_value_to_entries(message: &AgentMessage) -> Vec<ChatEntry> {
       custom.details.as_ref(),
     ),
     AgentMessage::CompactionSummary(summary) => vec![compaction_summary_entry(summary)],
-    // Tool results fold onto their cards (`transcript_to_entries`); bash
-    // runs and branch summaries have no transcript row here.
     AgentMessage::ToolResult(_)
     | AgentMessage::BashExecution(_)
     | AgentMessage::BranchSummary(_) => Vec::new(),

@@ -11,7 +11,6 @@ use crate::harness::types::TaskInspectionState;
 use crate::harness::TaskAbortResult;
 use crate::types::{JoinPolicy, TaskOutcome, TaskOutcomeStatus, TaskStatus};
 
-/// TS status strings of a task state.
 fn status_name(status: TaskStatus) -> &'static str {
   match status {
     TaskStatus::Pending => "pending",
@@ -22,8 +21,6 @@ fn status_name(status: TaskStatus) -> &'static str {
   }
 }
 
-/// Script `name` to spawn `child` and wait on it; its abort handler records
-/// the child's status first. The child's ID goes to the slot `name`.
 fn chain(script: &Script, name: &'static str, child: &'static str) {
   script.script(
     name,

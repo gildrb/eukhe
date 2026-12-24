@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW orphan_run_spec
-
 import Base
 import ../../bend/orphan.bend as Or
 import ../../laws/orphan.bend as Orphan

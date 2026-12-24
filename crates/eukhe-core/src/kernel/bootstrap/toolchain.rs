@@ -14,24 +14,14 @@ use sha2::{Digest, Sha256};
 use super::dir_lock::acquire_bootstrap_lock;
 use super::setup::{setup_steps, Have, SetupStep};
 
-/// The pin file, embedded: a packaged binary carries its own pins.
 const PIN_JSON: &str = include_str!("../../../../../rlm/kernel-toolchain.json");
 
-/// `EUKHE_KERNEL_DIR`: where the toolchain lives instead of
-/// `~/.eukhe/kernel` (a test's or a packager's prepared directory). It
-/// moves the directory only: the pins are the same.
 const KERNEL_DIR_ENV: &str = "EUKHE_KERNEL_DIR";
-/// Written into the env once `uv venv` returned: an env without it is
-/// made again.
 const ENV_READY: &str = ".eukhe-env-ready";
-/// uv settings of the user's environment that reach Eukhe's uv; every
-/// other `UV_*` variable is removed so it cannot change what is fetched.
 const UV_ENV_KEPT: [&str; 3] = ["UV_CACHE_DIR", "UV_NATIVE_TLS", "UV_HTTP_TIMEOUT"];
-/// The end of the name of a uv file being written.
 const STAGED_SUFFIX: &str = ".part";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// How often a caller waiting for another setup shows that setup's stage.
 const STAGE_POLL: Duration = Duration::from_millis(250);
 
 #[derive(serde::Deserialize)]
@@ -43,17 +33,13 @@ struct Pin {
 #[derive(serde::Deserialize)]
 struct UvPin {
   version: String,
-  /// The archive url, with `{version}` and `{target}`.
   url: String,
-  /// The archive's sha256 by target triple.
   sha256: BTreeMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
 struct PythonPin {
   version: String,
-  /// uv's python-downloads list: one entry per platform, each with its
-  /// url and sha256.
   downloads: serde_json::Value,
 }
 
@@ -66,20 +52,16 @@ fn pin() -> &'static Pin {
   &PIN
 }
 
-/// The `major.minor.micro` of the one `CPython` every kernel runs on.
 #[must_use]
 pub fn pinned_python_version() -> &'static str {
   &pin().python.version
 }
 
-/// The version of the uv release Eukhe fetches for itself.
 #[must_use]
 pub fn pinned_uv_version() -> &'static str {
   &pin().uv.version
 }
 
-/// The uv release build for this machine: Linux takes the static musl
-/// build, which runs on every Linux (glibc, musl, `NixOS`).
 fn uv_target() -> Option<&'static str> {
   match (std::env::consts::OS, std::env::consts::ARCH) {
     ("macos", "aarch64") => Some("aarch64-apple-darwin"),
@@ -108,26 +90,19 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
   }
 }
 
-/// The value of `key` when it is set and non-empty: an unset variable and
-/// an empty one are the same absence.
 fn env_nonempty(key: &str) -> Option<String> {
   std::env::var(key).ok().filter(|value| !value.is_empty())
 }
 
-/// The managed env of earlier versions (`~/.eukhe/kernel-venv`), when it
-/// is still on disk: nothing uses it any more.
 #[must_use]
 pub fn unused_kernel_venv() -> Option<PathBuf> {
   let dir = agent_home().join("kernel-venv");
   dir.is_dir().then_some(dir)
 }
 
-/// Eukhe's kernel directory.
 pub(crate) struct KernelDir(PathBuf);
 
 impl KernelDir {
-  /// `EUKHE_KERNEL_DIR`, else `~/.eukhe/kernel`, else (a home that
-  /// cannot be written) `$XDG_DATA_HOME/eukhe/kernel`.
   pub(crate) fn resolve() -> anyhow::Result<Self> {
     if let Some(dir) = env_nonempty(KERNEL_DIR_ENV) {
       let dir = expand_home(&dir);
@@ -166,8 +141,6 @@ impl KernelDir {
     self.0.join("python")
   }
 
-  /// The pinned interpreter uv installed, if it is there: uv names the
-  /// install `cpython-<version>-<platform>` and publishes it whole.
   fn python(&self) -> Option<PathBuf> {
     let prefix = format!("cpython-{}-", pin().python.version);
     std::fs::read_dir(self.python_home())
@@ -178,9 +151,6 @@ impl KernelDir {
       .find(|python| python.is_file())
   }
 
-  /// The kernel env of the package lock `lock`: a lock change (a new
-  /// Eukhe) starts a new, empty env, so an env only ever holds packages
-  /// of one lock.
   fn env(&self, lock: &Path) -> anyhow::Result<PathBuf> {
     let mut key = Sha256::new();
     key.update(pin().python.version.as_bytes());
@@ -193,8 +163,6 @@ impl KernelDir {
     Ok(self.0.join("envs").join(&key[..16]))
   }
 
-  /// Where the packages of the project lock `project_lock` go: one
-  /// directory per project, beside the env.
   pub(crate) fn project_packages(&self, project_lock: &Path) -> PathBuf {
     let key = format!(
       "{:x}",
@@ -227,32 +195,24 @@ fn env_python(env: &Path) -> PathBuf {
   env.join("bin").join("python")
 }
 
-/// The toolchain on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Toolchain {
-  /// Eukhe's uv.
   pub(crate) uv: PathBuf,
-  /// The kernel env's interpreter: the pinned `CPython`.
   pub(crate) python: PathBuf,
 }
 
-/// The toolchain when all of it is on disk for the package lock `lock`,
-/// without setting anything up and without network.
 pub(crate) fn ready(lock: &Path) -> anyhow::Result<Option<Toolchain>> {
   let dir = KernelDir::resolve()?;
   let env = dir.env(lock)?;
   Ok(dir.ready(&env))
 }
 
-/// The stage of the setup this process runs, for the callers that wait
-/// for it (a session's first cell behind the fetch its open started).
 static STAGE: Mutex<String> = Mutex::new(String::new());
 
 fn set_stage(message: &str) {
   message.clone_into(&mut crate::kernel::shared::lock(&STAGE));
 }
 
-/// Clears the stage when the setup ends, on every path.
 struct StageEnd;
 
 impl Drop for StageEnd {
@@ -261,20 +221,7 @@ impl Drop for StageEnd {
   }
 }
 
-/// The toolchain for the package lock `lock`, set up when any of it is
-/// absent: the pinned uv and the pinned interpreter are fetched (each
-/// checked against its pinned sha256 before use), the env is made from
-/// local files. `report` gets each stage; `reached` is called when a
-/// download Eukhe makes itself (the uv archive) has its first answer, a
-/// redirect or a success: the machine is online. One setup runs at a time
-/// across processes; a caller that waits for another's reports that one's
-/// stages.
-///
 /// # Errors
-///
-/// Returns an error when the kernel directory cannot be made, when a fetch
-/// fails (no network, `EUKHE_OFFLINE`, a sha256 that does not match), or
-/// when uv fails.
 pub(crate) async fn ensure(
   lock: &Path,
   report: &(dyn Fn(&str) + Send + Sync),
@@ -373,14 +320,10 @@ async fn wait_for_setup_lock(
   }
 }
 
-/// Called when a download is first answered by a server ([`ensure`]).
 pub(crate) type Reached = Arc<dyn Fn() + Send + Sync>;
 
-/// The most redirects a download follows (reqwest's default).
 const MAX_REDIRECTS: usize = 10;
 
-/// The body at `url`; `reached` is called at each redirect and once the
-/// server answered with a success status, before the body is read.
 async fn download(url: &str, reached: &Reached) -> anyhow::Result<Vec<u8>> {
   let on_redirect = Arc::clone(reached);
   let client = reqwest::Client::builder()
@@ -410,8 +353,6 @@ async fn download(url: &str, reached: &Reached) -> anyhow::Result<Vec<u8>> {
   Ok(body.to_vec())
 }
 
-/// Download the pinned uv release archive, check it against its pinned
-/// sha256, then unpack its `uv` into the kernel directory.
 async fn fetch_uv(dir: &KernelDir, reached: &Reached) -> anyhow::Result<()> {
   let uv = &pin().uv;
   let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
@@ -435,9 +376,6 @@ async fn fetch_uv(dir: &KernelDir, reached: &Reached) -> anyhow::Result<()> {
     .context("unpacking uv")?
 }
 
-/// Write the archive's `uv` file to `dest`, published whole (written
-/// beside it, then renamed). The caller holds the setup lock, so a staged
-/// file already there is a dead attempt's: it is removed.
 fn unpack_uv(archive: &[u8], dest: &Path) -> anyhow::Result<()> {
   let parent = dest.parent().unwrap_or_else(|| Path::new("/"));
   std::fs::create_dir_all(parent)?;
@@ -465,9 +403,6 @@ fn unpack_uv(archive: &[u8], dest: &Path) -> anyhow::Result<()> {
   bail!("the uv archive holds no `uv` file")
 }
 
-/// `uv python install` of the pinned version from the pinned download
-/// list: uv checks the archive against the list's sha256 before it
-/// installs, and installs nothing outside the kernel directory.
 async fn fetch_python(dir: &KernelDir) -> anyhow::Result<()> {
   let python = &pin().python;
   let downloads = dir.0.join("python-downloads.json");
@@ -498,7 +433,6 @@ async fn fetch_python(dir: &KernelDir) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// `uv venv --offline` on the pinned interpreter: local files only.
 async fn make_env(dir: &KernelDir, env: &Path) -> anyhow::Result<()> {
   let python = dir
     .python()
@@ -521,13 +455,7 @@ async fn make_env(dir: &KernelDir, env: &Path) -> anyhow::Result<()> {
     .with_context(|| format!("marking {} ready", env.display()))
 }
 
-/// Run Eukhe's uv with the user's `UV_*` settings removed (but
-/// [`UV_ENV_KEPT`]) and no active venv.
-///
 /// # Errors
-///
-/// Returns an error naming the command and the end of uv's stderr when uv
-/// does not start or exits unsuccessfully.
 pub(crate) async fn run_uv(uv: &Path, args: &[OsString]) -> anyhow::Result<()> {
   let mut command = tokio::process::Command::new(uv);
   command
@@ -569,10 +497,6 @@ pub(crate) async fn run_uv(uv: &Path, args: &[OsString]) -> anyhow::Result<()> {
 mod tests {
   use super::*;
 
-  /// The pin file names one uv release with a sha256 for every build
-  /// Eukhe fetches, and one `CPython` with a download (url and sha256)
-  /// for every platform: macOS and Linux, both architectures, the same
-  /// version.
   #[test]
   fn the_pin_file_pins_every_platform_to_one_version() {
     let pin = pin();
@@ -634,8 +558,6 @@ mod tests {
     );
   }
 
-  /// A uv archive unpacks to its `uv` file, executable; an archive
-  /// without one is refused.
   #[test]
   fn the_uv_archive_unpacks_to_an_executable() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -671,9 +593,6 @@ mod tests {
     Ok(())
   }
 
-  /// A download is reached at its first answer, the redirect: a server
-  /// that redirects and then never answers the redirected request still
-  /// tells the open the machine is online.
   #[tokio::test]
   async fn a_download_is_reached_at_its_redirect() -> anyhow::Result<()> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -694,7 +613,6 @@ mod tests {
             .await
             .expect("the redirect is sent");
         }
-        // The redirected request gets no answer.
         held.push(stream);
       }
     });

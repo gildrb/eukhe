@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_record_writes_one
-#
-# PROOF: LA.va.record_all: the revision equals itself and put at an index
-# below the length writes that one slot (induction on the index and the
-# slots), read back at every index j (induction on j with them).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

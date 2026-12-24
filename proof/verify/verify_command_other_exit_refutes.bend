@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_command_other_exit_refutes
-#
-# PROOF: rewrite the comparison of the codes with the premise; the exit
-# refutes.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../laws/verify.bend as Verify

@@ -1,15 +1,9 @@
-# eukhe: the proof of LAW admission_ended_stays_ended
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission
 import ./base/admission/ended.bend as LAAdmissionEnded
 import ./base/logic.bend as LALogic
 
-# Every ticket ends exactly once
-# ------------------------------
-
-# a preemption ends no ticket and revives none
 def ad.end_pre1(t: Ad.Tk) -> {Admission.adm_ended(Some{Ad.Tk.preempt(t)}) == Admission.adm_ended(Some{t}) : Bool}:
   match t:
     case Ad.Tk{Ad.Ia{}, s}:
@@ -54,7 +48,6 @@ def ad.end_app(t: List<&2, Ad.Tk>, -x: Ad.Tk, k: Nat, e: {Admission.adm_ended(Ad
         case 1n+p:
           ad.end_app(r, x, p, e)
 
-# a ticket op on another ticket leaves an ended one ended
 def ad.end_put(t: List<&2, Ad.Tk>, k: Nat, j: Nat, -x: Ad.Sts, e: {Admission.adm_ended(Ad.get(t, k)) == True{} : Bool}, ne: {Admission.adm_ended(Ad.get(t, j)) == False{} : Bool}) -> {Admission.adm_ended(Ad.get(Ad.put(t, j, x), k)) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -70,7 +63,6 @@ def ad.end_put(t: List<&2, Ad.Tk>, k: Nat, j: Nat, -x: Ad.Sts, e: {Admission.adm
         case 1n+p 1n+q:
           ad.end_put(r, p, q, x, e, ne)
 
-# ticket j, which is not ended, ends and the waiters are granted
 def ad.ne_at(-ts: List<&2, Ad.Tk>, -j: Nat, -mb: Maybe<&2, Ad.Tk>, ej: {Ad.get(ts, j) == mb : Maybe<&2, Ad.Tk>}, f: {Admission.adm_ended(mb) == False{} : Bool}) -> {Admission.adm_ended(Ad.get(ts, j)) == False{} : Bool}:
   %Equal.sym(Maybe<&2, Ad.Tk>, Ad.get(ts, j), mb, ej) : {Admission.adm_ended(_) == False{} : Bool}
   f

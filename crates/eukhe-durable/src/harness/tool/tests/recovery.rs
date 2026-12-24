@@ -35,14 +35,12 @@ use crate::session::SessionResult;
 use crate::storage::test_support::{jsonl, store_path};
 use crate::types::{EntryRecord, SubmissionStatus, TaskId, TaskOutcome, TaskQuery, TaskState};
 
-/// TS `open(path, setup, env?)`: open the chat and resume scheduling.
 async fn open(path: &Path, setup: &ChatSetup, env: Option<EnvFactory>) -> OpenChat {
   let opened = open_chat(jsonl(path).await, setup, env).await.unwrap();
   opened.harness.resume().unwrap();
   opened
 }
 
-/// TS `tool(name, execute, extra)` without extras.
 fn tool<F, Fut>(name: &str, execute: F) -> ToolRegistration
 where
   F: Fn(Arc<dyn ToolExecutionApi>, eukhe_chord::context::Context) -> Fut + Send + Sync + 'static,
@@ -162,9 +160,6 @@ fn json(value: &serde_json::Value) -> JsonValue {
   JsonValue::from(value.clone())
 }
 
-/// TS `blockingTool`: writes output, then blocks until its invocation is
-/// cancelled the first time it runs. `started` resolves once the output is
-/// durable.
 struct Blocking {
   registration: ToolRegistration,
   started: Deferred,
@@ -200,9 +195,6 @@ fn blocking_tool(name: &str) -> Blocking {
   }
 }
 
-/// A crash loses a running call's live progress: the
-/// interrupted answer carries what is durable, its start, and no partial
-/// output or details.
 #[tokio::test]
 async fn answers_an_unsafe_tool_interrupted_after_intent_with_what_is_durable_only() {
   let (_directory, path) = store_path();
@@ -387,7 +379,6 @@ async fn reruns_a_safe_tool_with_the_environment_of_the_conversations_cwd_at_rer
         assert!(!result.unwrap().is_error);
       }
       Change::Deselect => {
-        // A tool that no longer resolves is treated as unsafe: interrupted, not rerun.
         assert_eq!(seen, [Some("/one".to_owned())]);
         assert!(text(result).contains("was interrupted"));
       }
@@ -422,7 +413,6 @@ async fn reruns_before_tool_when_interrupted_before_intent_and_executes_once() {
     ToolHooks {
       before_tool: Some(Arc::new(move |_, api, cx| {
         let asked = count.fetch_add(1, Ordering::SeqCst) + 1;
-        // A durable first-writer-wins decision survives the rerun.
         let memo = api.memo_or("test:decision", &format!("attempt {asked}"), cx);
         let (gate, decided, cx) = (gate.clone(), Arc::clone(&decided), cx.clone());
         async move {
@@ -530,10 +520,6 @@ async fn reruns_the_generation_tools_phase_interrupted_before_its_commit() {
   opened.harness.close(context()).await.unwrap();
 }
 
-/// Speculation, then effect (`uncommitted_drop_inert` in
-/// `laws/tool_call.bend`): a crash between the end of the stream and the
-/// commit of its assistant entry leaves no tool task, so no intent and no
-/// run; the reopened run asks again, and the dropped call never runs.
 #[tokio::test]
 async fn a_crash_between_the_stream_end_and_its_commit_runs_nothing() {
   let (_directory, path) = store_path();
@@ -556,8 +542,6 @@ async fn a_crash_between_the_stream_end_and_its_commit_runs_nothing() {
         let response = count.fetch_add(1, Ordering::SeqCst) + 1;
         let (gate, cx) = (gate.clone(), cx.clone());
         async move {
-          // The first reply streamed whole; its entry is not
-          // committed until this hook returns.
           if response == 1 {
             gate.resolve(());
             return Err(aborted(&cx.abort_signal().expect("a call signal")).await);
@@ -679,7 +663,6 @@ async fn answers_an_aborted_tool_with_its_partial_output_and_continues_the_run()
 async fn lets_context_derivation_answer_a_faulted_tool_and_continues_the_run() {
   let (_directory, path) = store_path();
   let setup = chat_setup(RegisterFauxProviderOptions::default());
-  // A result that is not strict JSON makes the result commit throw, so the scheduler faults the task.
   let bad = tool("bad", |_, _| async {
     Ok(ToolExecutionResult {
       output: Some(Vec::new()),
@@ -771,8 +754,6 @@ fn info(message: &str) -> ToolDiagnostic {
   }
 }
 
-/// The interrupted attempt's progress died with its process; the rerun's
-/// own reaches the observers, and storage holds neither.
 #[tokio::test]
 async fn a_safe_rerun_publishes_only_its_own_progress() {
   let (_directory, path) = store_path();

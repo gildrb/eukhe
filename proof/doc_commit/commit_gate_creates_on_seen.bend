@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_gate_creates_on_seen
-#
-# PROOF: it computes.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

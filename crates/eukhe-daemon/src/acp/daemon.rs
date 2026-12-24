@@ -32,37 +32,24 @@ use sessions::{Connection, DaemonSession, StartKind};
 
 use stop::{cancel_order, handle_session_close, run_cancel_stop, teardown, wait_for_session_close};
 
-/// Response timeout for session-scoped commands.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// One inbound supervisor frame, classified by the reader.
 enum LinkFrame {
   Event(Value),
   Response(DaemonResponse),
-  /// The daemon-global heartbeat-catalog broadcast the supervisor
-  /// re-broadcasts to every client (`heartbeats_changed`).
   HeartbeatsChanged,
-  /// The daemon asks the editor before an irreversible effect runs
-  /// (`editor_permission`, unsequenced).
   EditorPermission(Value),
 }
 
-/// A client connection to the supervisor socket: JSONL command envelopes
-/// out, responses matched by id, session events forwarded raw.
 pub(crate) struct DaemonLink {
   writer: mpsc::UnboundedSender<String>,
   pending: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<DaemonResponse>>>>,
-  /// Set once the frame channel ends (the socket closed and every
-  /// frame the reader read is delivered): every new request fails
-  /// fast instead of waiting for a response no one will send.
   closed: Arc<std::sync::atomic::AtomicBool>,
   frames: Mutex<mpsc::UnboundedReceiver<LinkFrame>>,
   protocol_version: u64,
   next_request_id: std::sync::atomic::AtomicU64,
 }
 
-/// Ordinary commands treat a refusal as an error and absent data as null.
-/// Prompts and extensions inspect the daemon's typed refusal themselves.
 fn command_data(response: DaemonResponse) -> Result<Value, DaemonCommandError> {
   if response.success {
     Ok(response.data.unwrap_or(Value::Null))
@@ -74,7 +61,6 @@ fn command_data(response: DaemonResponse) -> Result<Value, DaemonCommandError> {
 }
 
 impl DaemonLink {
-  /// Connect and complete the `daemon_hello` handshake.
   async fn connect(socket_path: &Path) -> Result<Self, DaemonLinkError> {
     let stream = tokio::time::timeout(
       std::time::Duration::from_secs(3),
@@ -172,8 +158,6 @@ impl DaemonLink {
     })
   }
 
-  /// Send one command envelope and wait for the matching response
-  /// under the session-scoped response timeout.
   pub(crate) async fn request(
     &self,
     command: DaemonCommand,
@@ -189,10 +173,6 @@ impl DaemonLink {
     self.request_data(command).await.map(drop)
   }
 
-  /// Send one command envelope with no fixed cap: the response or the
-  /// link close ends the wait (turn-long commands — declared
-  /// divergence, TS caps them at 24 h; the link-close signal is the
-  /// liveness bound here, not a timer).
   async fn request_until_close(
     &self,
     command: DaemonCommand,
@@ -200,8 +180,6 @@ impl DaemonLink {
     self.exchange(command, None).await
   }
 
-  /// One exchange: register the response slot, send the envelope, and
-  /// wait for the answer.
   async fn exchange(
     &self,
     command: DaemonCommand,
@@ -240,65 +218,39 @@ impl DaemonLink {
   }
 }
 
-/// Everything the daemon-attached mode needs from the composition.
 #[derive(Clone)]
 pub struct DaemonAcpOptions {
   pub socket_path: PathBuf,
   pub product_version: String,
-  /// The process cwd: a new session runs in it.
   pub cwd: PathBuf,
-  /// The create config of every session (the CLI session flags); each
-  /// create sets its `cwd`.
   pub create_config: Value,
-  /// Where a `session/new` session lives.
   pub storage: SessionStorage,
-  /// The saved session the first `session/new` opens (`--resume`,
-  /// `--continue`, `--fork`); later ones start new.
   pub first_session: Option<SavedSessionTarget>,
 }
 
-/// Where a `session/new` session lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStorage {
-  /// Saved in the session dir, resident in the daemon.
   Saved,
-  /// In memory, ended with the connection (`--no-session`).
   Memory,
 }
 
-/// The hosted daemon session: the ACP identity, the daemon routing id,
-/// the update producer, and the stop state.
 pub(crate) struct HostedSession {
-  /// The session's durable id.
   pub(crate) acp_session_id: String,
   pub(crate) daemon_active_session_id: String,
   session_file: Option<String>,
   lifecycle: DaemonSessionLifecycle,
   cwd: PathBuf,
   pub(crate) producer: Arc<UpdateProducer>,
-  /// The picker state (TS `AcpSessionEntry`'s configOptions/models) and
-  /// the serialized config queue (`configTask`).
   pub(crate) config: Arc<HostedConfig>,
   cancelling: bool,
   stop_failure: Option<Arc<DaemonCommandError>>,
   input_pause_key: Option<String>,
   input_pause_id: Option<String>,
   cancel_task: Option<tokio::sync::watch::Receiver<bool>>,
-  /// The running prompt turn; one at a time. A cancelled turn keeps
-  /// the slot until its cancel stop finishes.
   turn: Option<ActiveTurn>,
-  /// The newest assistant stop reason observed on the event stream,
-  /// cleared when a prompt turn is admitted so a turn never reads a
-  /// previous turn's stop reason (read after the settlement for the
-  /// stop-reason response).
   assistant_stop_reason: Option<eukhe_types::ai::StopReason>,
-  /// The text of the newest assistant message, cleared like the stop
-  /// reason: the turn's answer in its run report.
   turn_answer: Option<String>,
-  /// The event mapping state lives and dies with the session, like TS.
   mapping: WireMappingState,
-  /// The editor answered `session/request_permission` as an unknown
-  /// method: it is not asked again in this session.
   pub(crate) editor_unsupported: bool,
 }
 
@@ -330,12 +282,10 @@ impl HostedSession {
     }
   }
 
-  /// Whether `acp_session_id` names this session.
   fn is(&self, acp_session_id: &str) -> bool {
     self.acp_session_id == acp_session_id
   }
 
-  /// The daemon session this hosts.
   fn daemon_session(&self) -> DaemonSession {
     DaemonSession {
       active_session_id: self.daemon_active_session_id.clone(),
@@ -348,39 +298,27 @@ impl HostedSession {
 }
 
 struct ActiveTurn {
-  /// TS `admissionId`; the stop sequence cancels the admission by it.
   admission_id: String,
-  /// TS the per-turn `AbortController`.
   cancelled: bool,
 }
 
 impl ActiveTurn {
-  /// Whether `admission_id` names this turn.
   fn belongs_to(&self, admission_id: &str) -> bool {
     self.admission_id == admission_id
   }
 }
 
-/// The ACP transport state: one hosted session at most.
 #[derive(Default)]
 pub(crate) struct DaemonAcpState {
   pub(crate) session: Option<HostedSession>,
   pub(crate) session_new_in_flight: bool,
   pub(crate) session_close_done: Option<tokio::sync::watch::Receiver<bool>>,
-  /// The CLI's selection, until the first `session/new` opens it.
   first_session: Option<SavedSessionTarget>,
-  /// The client's terminal login capability (`initialize`).
   terminal_login: TerminalLogin,
-  /// Fires when a cancel or a close takes the running prompt's turn: a
-  /// prompt holding for the session's background work answers at once
-  /// instead of after that work ends.
   pub(crate) turn_lost: Arc<tokio::sync::Notify>,
 }
 
 impl DaemonAcpState {
-  /// The hosted session `acp_session_id` names. The connection hosts one
-  /// session at a time, so the id either names it or nothing is hosted
-  /// for that id.
   pub(crate) fn hosted(&self, acp_session_id: &str) -> Option<&HostedSession> {
     self
       .session
@@ -388,7 +326,6 @@ impl DaemonAcpState {
       .filter(|hosted| hosted.is(acp_session_id))
   }
 
-  /// [`Self::hosted`], mutably.
   pub(crate) fn hosted_mut(&mut self, acp_session_id: &str) -> Option<&mut HostedSession> {
     self
       .session
@@ -396,28 +333,13 @@ impl DaemonAcpState {
       .filter(|hosted| hosted.is(acp_session_id))
   }
 
-  /// Take the hosted session `acp_session_id` names, leaving the
-  /// connection without one.
   pub(crate) fn take_hosted(&mut self, acp_session_id: &str) -> Option<HostedSession> {
     self.session.take_if(|hosted| hosted.is(acp_session_id))
   }
 }
 
-/// Serve the daemon-attached ACP mode until stdin closes. The caller
-/// guarantees the socket answers (the composition spawns a supervisor
-/// when none is listening).
-///
 /// # Errors
-///
-/// Returns an error, before any ACP frame is written, when the daemon
-/// socket connect, the startup create, or its attach fails; a daemon that
-/// drops mid-session fails the hosted session's requests instead, exactly
-/// like the TS daemon connection.
-///
 /// # Panics
-///
-/// The frame-consumer task panics when the link's pending-response map
-/// lock is poisoned (a holder panicked while holding it).
 pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::Result<i32> {
   let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
   let writer = tokio::spawn(async move {
@@ -447,8 +369,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
     let link = Arc::clone(&link);
     let state = Arc::clone(&state);
     let editor_requests = Arc::clone(&editor_requests);
-    // Weak: the consumer lives as long as the daemon link, and must
-    // not keep the stdout writer open past EOF.
     let sink = tx.downgrade();
     tokio::spawn(async move {
       let mut frames = link.frames.lock().await;
@@ -543,8 +463,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
     match frame_order_prefix(incoming, &state).await {
       FrameOrder::Ignore => {}
       FrameOrder::Request { id, method, params } => {
-        // A session start settles before the next frame is read, so
-        // EOF's teardown always sees the session it installs.
         if let Some(kind) = StartKind::of_method(&method) {
           sessions::handle_session_start(kind, id, params, &link, &state, &connection, tx.clone())
             .await;
@@ -570,8 +488,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
           handle_session_prompt(id, params, admission_id, &link, &state, options_tx).await;
         });
       }
-      // A refused prompt or close answers from the prefix; the
-      // running turn is untouched.
       FrameOrder::Refused { id, refusal } => {
         let _ = tx.send(refusal_response(&id, &refusal));
       }
@@ -609,16 +525,11 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
         });
       }
     }
-    // Reap finished prompt handlers.
     while handlers.try_join_next().is_some() {}
   }
 
-  // The editor left: its open questions end unanswered (the daemon runs
-  // them once this client detaches).
   editor_requests.close();
   handlers.shutdown().await;
-  // A close frame is reserved synchronously but its stop runs detached.
-  // Let it finish before EOF teardown takes the hosted session away.
   wait_for_session_close(&state).await;
   teardown(&link, &state, &connection).await;
   drop(tx);
@@ -626,8 +537,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
   Ok(0)
 }
 
-/// One daemon session event: published as ACP updates on the hosted
-/// session it belongs to; its answer and stop reason recorded for the turn.
 async fn on_session_event(
   frame: &Value,
   link: &Arc<DaemonLink>,
@@ -674,7 +583,6 @@ async fn on_session_event(
   });
 }
 
-/// The answer to a prompt or close refused before it reached the daemon.
 fn refusal_response(id: &Value, refusal: &AcpRefusal) -> Value {
   match refusal {
     AcpRefusal::UnknownSession { session_id } => jsonrpc::session_not_found(id, session_id),
@@ -723,7 +631,6 @@ struct CancelStop {
   done: tokio::sync::watch::Sender<bool>,
 }
 
-/// The `sessionId` a request carries; absent or non-string is empty.
 fn request_session_id(params: &Value) -> &str {
   params
     .get("sessionId")
@@ -731,7 +638,6 @@ fn request_session_id(params: &Value) -> &str {
     .unwrap_or_default()
 }
 
-/// Prompt admission and cancel marking, in the client's frame order.
 async fn frame_order_prefix(incoming: Incoming, state: &Arc<Mutex<DaemonAcpState>>) -> FrameOrder {
   match incoming {
     Incoming::Request { id, method, params } if method == "session/prompt" => {
@@ -775,9 +681,6 @@ async fn frame_order_prefix(incoming: Incoming, state: &Arc<Mutex<DaemonAcpState
   }
 }
 
-/// Reserve the turn slot for one prompt. `Err` is the refusal message,
-/// checked in TS order: unknown session, closing, cancelling, stop
-/// failure, turn running.
 async fn admit_prompt(
   params: &Value,
   state: &Arc<Mutex<DaemonAcpState>>,
@@ -809,8 +712,6 @@ async fn admit_prompt(
     return Err(AcpRefusal::TurnRunning);
   }
   let admission_id = format!("prompt-admission:{}", uuid::Uuid::new_v4());
-  // The stop reason is per-turn: a turn that runs no model call (a
-  // slash command) must not inherit the previous turn's stop reason.
   hosted.assistant_stop_reason = None;
   hosted.turn_answer = None;
   hosted.turn = Some(ActiveTurn {
@@ -820,7 +721,6 @@ async fn admit_prompt(
   Ok(admission_id)
 }
 
-/// One request not handled by the frame-order prefix.
 async fn handle_request(
   id: Value,
   method: String,
@@ -856,7 +756,6 @@ async fn handle_request(
   }
 }
 
-/// One `_eukhe/` request on the hosted session.
 async fn handle_extension(
   id: Value,
   method: &str,
@@ -910,8 +809,6 @@ async fn handle_initialize(
   let _ = tx.send(jsonrpc::response(id, &result));
 }
 
-/// The `initialize` schema check the TS SDK performs: the protocol version
-/// must be a number. The error body mirrors the observed TS response.
 fn validate_initialize(id: &Value, params: &Value) -> std::result::Result<(), Value> {
   let field_error = |received: &str| {
     jsonrpc::error_response(
@@ -936,8 +833,6 @@ fn validate_initialize(id: &Value, params: &Value) -> std::result::Result<(), Va
   }
 }
 
-/// One admitted prompt: its turn on the hosted session, then the turn's
-/// run report, then its response.
 async fn handle_session_prompt(
   id: Value,
   params: Value,
@@ -958,7 +853,6 @@ async fn handle_session_prompt(
   };
   let reply = match (types::AdmittedPrompt::parse(&params.prompt), hosted) {
     (Err(error), _) => jsonrpc::invalid_params(&id, &error.to_string()),
-    // Admission checked the session id: a miss is a close since.
     (Ok(_), None) => stop_response(&id, types::AcpStopReason::Cancelled),
     (Ok(admitted), Some((producer, daemon_session_id))) => {
       let turn_id = producer.begin_prompt().await;
@@ -994,16 +888,12 @@ async fn handle_session_prompt(
   let _ = tx.send(reply);
 }
 
-/// The turn a prompt runs: its session's producer and daemon id, its id.
 struct PromptTurn {
   producer: Arc<UpdateProducer>,
   daemon_session_id: String,
   turn_id: u64,
 }
 
-/// Release this prompt's turn slot, after its stop sequence if it was
-/// cancelled. A slot holding another prompt's turn (close + new while
-/// this prompt ran) is left alone.
 async fn release_turn_slot(state: &Arc<Mutex<DaemonAcpState>>, admission_id: &str) {
   let mut cancel_task = {
     let mut guard = state.lock().await;
@@ -1026,8 +916,6 @@ async fn release_turn_slot(state: &Arc<Mutex<DaemonAcpState>>, admission_id: &st
   }
 }
 
-/// Whether this prompt lost its turn: cancelled, or its session was closed
-/// (close, or close + new, takes the slot - like TS close aborting the turn).
 fn turn_cancelled(state: &DaemonAcpState, admission_id: &str) -> bool {
   !state
     .session
@@ -1043,23 +931,17 @@ fn stop_response(id: &Value, stop_reason: types::AcpStopReason) -> Value {
   )
 }
 
-/// Finish the prompt and answer `Cancelled`.
 async fn cancelled_reply(id: &Value, producer: &Arc<UpdateProducer>, turn_id: u64) -> Value {
   producer.finish_prompt(turn_id).await;
   stop_response(id, types::AcpStopReason::Cancelled)
 }
 
-/// Why a prompt turn stopped before its stop-reason reply.
 enum TurnFailure {
-  /// The turn, or its session, was cancelled.
   Cancelled,
-  /// The turn's run failed before its completion.
   RunFailed(String),
-  /// A lifecycle reconciliation read failed.
   LifecycleFailed(String),
 }
 
-/// Run one admitted prompt turn and return its reply frame.
 async fn prompt_turn(
   id: Value,
   admitted: types::AdmittedPrompt,
@@ -1080,7 +962,6 @@ async fn prompt_turn(
   }
 }
 
-/// The turn's work: its reply, or the failure its caller answers.
 async fn prompt_turn_reply(
   id: &Value,
   admitted: types::AdmittedPrompt,
@@ -1092,7 +973,6 @@ async fn prompt_turn_reply(
 ) -> Result<Value, TurnFailure> {
   let producer = &turn.producer;
   let hosted_daemon_session_id = turn.daemon_session_id.clone();
-  // TS `abort.signal.aborted` before `promptAndWait`.
   if turn_cancelled(&*state.lock().await, admission_id) {
     return Err(TurnFailure::Cancelled);
   }
@@ -1130,10 +1010,7 @@ async fn prompt_turn_reply(
   if turn_cancelled(&*state.lock().await, admission_id) {
     return Err(TurnFailure::Cancelled);
   }
-  // TS settle catch: one error boundary, no terminal-quiescence update.
   if !response.success {
-    // A run that failed at the length cap (its replies kept hitting the
-    // output limit) ended on the output limit: an honest `max_tokens`.
     let truncated = state
       .lock()
       .await
@@ -1167,8 +1044,6 @@ async fn prompt_turn_reply(
     fetch_autonomous_status(link, &hosted_daemon_session_id, CompletionWait::Run)
       .await
       .ok();
-  // TS `abort.signal.aborted` after `waitForHeadlessCompletion`: queued
-  // continuations (autonomous, post-compaction) run inside that wait.
   if turn_cancelled(&*state.lock().await, admission_id) {
     return Err(TurnFailure::Cancelled);
   }
@@ -1182,10 +1057,7 @@ async fn prompt_turn_reply(
     .as_ref()
     .filter(|status| status.enabled)
     .map(meta::autonomous_meta);
-  // The context in use after the turn's answer, ahead of its boundary.
   sessions::publish_usage(link, &hosted_daemon_session_id, producer).await;
-  // The boundary, completion, and terminal quiescence frames match the
-  // TS captures.
   let boundary = types::AcpSessionUpdate::SessionInfoUpdate {
     meta: meta::eukhe_meta(&EukheSessionMeta {
       terminal_quiescence_expected: Some(true),
@@ -1243,8 +1115,6 @@ async fn prompt_turn_reply(
     if terminal_quiescence.outstanding_subagents != 0 {
       continue;
     }
-    // TS `sealTerminal`: the terminal frame is the last update stamped
-    // with this turn; later events resume turn 0.
     producer.finish_prompt(turn_id).await;
     let terminal = types::AcpSessionUpdate::SessionInfoUpdate {
       meta: meta::eukhe_meta(&EukheSessionMeta {
@@ -1284,9 +1154,6 @@ async fn prompt_turn_reply(
   Ok(stop_response(id, stop_reason))
 }
 
-/// Read the roster, then the session summary (`waitingOn`). A failed
-/// read errors the prompt before the boundary: never publish an unknown
-/// count or report quiescence on an unreadable summary.
 async fn completion_snapshot(
   link: &DaemonLink,
   session: &str,
@@ -1304,8 +1171,6 @@ async fn completion_snapshot(
   Ok(quiescence_meta(&children, waiting_on))
 }
 
-/// The error boundary a failed turn publishes (TS
-/// `terminalQuiescenceExpected: false`).
 async fn publish_error_boundary(producer: &Arc<UpdateProducer>, turn_id: u64) {
   let boundary = types::AcpSessionUpdate::SessionInfoUpdate {
     meta: meta::eukhe_meta(&EukheSessionMeta {
@@ -1323,7 +1188,6 @@ async fn publish_error_boundary(producer: &Arc<UpdateProducer>, turn_id: u64) {
     .await;
 }
 
-/// Publish the error boundary, finish the prompt, and answer with `error`.
 async fn failed_turn(
   id: &Value,
   producer: &Arc<UpdateProducer>,
@@ -1335,7 +1199,6 @@ async fn failed_turn(
   super::internal_error(id, &error.to_string())
 }
 
-/// Finish the prompt and answer with a lifecycle reconciliation failure.
 async fn lifecycle_failure(
   id: &Value,
   producer: &Arc<UpdateProducer>,
@@ -1346,28 +1209,13 @@ async fn lifecycle_failure(
   super::internal_error(id, &format!("ACP lifecycle reconciliation failed: {error}"))
 }
 
-/// What the headless-completion wait holds for.
 #[derive(Clone, Copy)]
 enum CompletionWait {
-  /// The run's own settle.
   Run,
-  /// The quiescence barrier: past the run's idle, every child run,
-  /// workflow run and running job until each settled and the turn its
-  /// end woke settled too (the work that would wake the session again).
   Quiescence,
 }
 
-/// Fetch the session's autonomous-run status (`wait_for_headless_completion`
-/// on the daemon wire; TS `waitForHeadlessCompletion`), once `wait` settled.
-/// The quiescence barrier is the event the settlement loop waits on. A
-/// failure is the caller's policy (TS throws for both callers): the
-/// completion observation degrades, the settlement loop errors the prompt.
-///
 /// # Errors
-///
-/// Returns an error when the daemon connection fails or closes mid-request,
-/// when the response reports a failure, or when the status payload does not
-/// deserialize.
 async fn fetch_autonomous_status(
   link: &Arc<DaemonLink>,
   active_session_id: &str,
@@ -1391,14 +1239,7 @@ async fn fetch_autonomous_status(
   serde_json::from_value(command_data(response)?).map_err(DaemonCommandError::Decode)
 }
 
-/// The live child roster (`get_rlm_children` on the daemon wire; TS
-/// `getRlmChildSnapshots` throws).
-///
 /// # Errors
-///
-/// Returns an error when the daemon connection fails or closes mid-request,
-/// when the response reports a failure, or when the answer carries no
-/// children array.
 async fn fetch_rlm_children(
   link: &DaemonLink,
   active_session_id: &str,
@@ -1416,7 +1257,6 @@ async fn fetch_rlm_children(
     .ok_or(DaemonCommandError::NoChildrenArray)
 }
 
-/// TS `outstandingSubagentCount`: the roster's live statuses, verbatim.
 fn outstanding_subagents(children: &[Value]) -> u64 {
   children
     .iter()
@@ -1429,17 +1269,12 @@ fn outstanding_subagents(children: &[Value]) -> u64 {
     .count() as u64
 }
 
-/// TS `quiescenceMeta`: the outstanding-subagent count plus the run's
-/// remaining continuation slots, observed together at one completion
-/// point, with the work still running there (`None` when nothing runs).
 fn quiescence_meta(
   children: &[Value],
   waiting_on: Option<eukhe_types::daemon::WaitingOn>,
 ) -> meta::EukheQuiescenceMeta {
   meta::EukheQuiescenceMeta {
     outstanding_subagents: outstanding_subagents(children),
-    // The run has no continuation cap: at a settled completion its
-    // continuations are over.
     remaining_autonomous_continuations: 0,
     waiting_on,
   }
@@ -1509,8 +1344,6 @@ mod tests {
     state.lock().await.session_close_done = None;
     assert!(eof.await.unwrap());
 
-    // A close can settle before EOF checks the state. No stale watch
-    // should be awaited, and the hosted session is still available.
     let (done, mut done_rx) = tokio::sync::watch::channel(false);
     let settled = Arc::new(Mutex::new(self::state(Some(hosted_session()))));
     done.send(true).unwrap();

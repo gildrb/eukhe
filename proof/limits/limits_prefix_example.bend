@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_prefix_example
-#
-# PROOF: each message computes.
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L

@@ -20,7 +20,6 @@ use super::errors::{
 };
 use super::{responses_stream_options, CodexOptions};
 
-/// A stream of parsed provider events.
 pub(crate) type EventSource = BoxStream<'static, Result<JsonValue, Thrown>>;
 
 const CODEX_RESPONSE_STATUSES: [&str; 6] = [
@@ -32,7 +31,6 @@ const CODEX_RESPONSE_STATUSES: [&str; 6] = [
   "in_progress",
 ];
 
-/// TS `extractCodexEventError`.
 fn extract_codex_event_error(event: &JsonValue) -> Thrown {
   let nested = event.get("error");
   let string_field = |name: &str| {
@@ -50,8 +48,6 @@ fn extract_codex_event_error(event: &JsonValue) -> Thrown {
   codex_api_error(format!("Codex error: {detail}"), code.map(str::to_owned))
 }
 
-/// Both transports feed the same Responses processor. `start` is once per
-/// request, while the first accepted event belongs to one WebSocket attempt.
 pub(super) struct CodexStream<'a> {
   pub model: &'a Model,
   pub options: &'a CodexOptions,
@@ -70,8 +66,6 @@ impl CodexStream<'_> {
     }
   }
 
-  /// TS `mapCodexEvents`. Observe the raw frame before filtering it;
-  /// provider errors don't start a WebSocket response.
   pub(super) async fn process(
     &mut self,
     mut source: EventSource,
@@ -90,7 +84,6 @@ impl CodexStream<'_> {
     while let Some(event) = source.next().await {
       let mut event = event?;
       if let Some(callback) = &self.options.stream.on_provider_stream_event {
-        // Keep callback failures out of the WebSocket retry and SSE fallback path.
         callback(&event, self.model)
           .await
           .map_err(|error| provider_stream_event_callback_error(&error))?;
@@ -152,8 +145,6 @@ impl CodexStream<'_> {
         event_type,
         Some(EventType::Done | EventType::Completed | EventType::Incomplete)
       ) {
-        // Unknown statuses are absent on this backend. Record end_turn
-        // even if the terminal frame fails finalization.
         if let Some(JsonValue::Object(response)) = event.get_mut("response") {
           if let Some(end_turn) = response.get("end_turn").and_then(JsonValue::as_bool) {
             processor.output.end_turn = Some(end_turn);
@@ -175,8 +166,6 @@ impl CodexStream<'_> {
   }
 }
 
-/// TS `parseSSE`: `data:` frames of the response body as JSON values.
-/// Dropping the stream cancels the body.
 pub(crate) fn parse_sse(
   body: impl Stream<Item = Result<Bytes, Thrown>> + Unpin + Send + 'static,
   signal: Option<AbortSignal>,
@@ -210,7 +199,6 @@ pub(crate) fn parse_sse(
 }
 
 fn sse_boundary(buffer: &str, searched: usize) -> Option<std::ops::Range<usize>> {
-  // Only the last LF could begin a delimiter across chunks.
   let search = searched.saturating_sub(1);
   let start = search
     + buffer.as_bytes()[search..]

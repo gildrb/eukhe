@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_current_is_identity
-#
-# PROOF: the lookup finds the family (cll.fam_found: the rows before it are named otherwise), whose current rev is the call's own rev r; String.eq(r, r) holds (clm.str_refl), so the lift answers current.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_note_ffi_errors
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
@@ -13,8 +11,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/wire.bend as LWire
 import ../../laws/retry_note.bend as RetryNote
 import ./base.bend as LARetryNote
-
-# PROOF of LAW retry_note_ffi_errors: the entry answers the malformed error form, the left-over error form, or a spelled text, which never opens with 'E' (rn.str_not_err).
 
 def rn.errs(d: Wr.Dec<FRn.Req>, e: {LawsBase.wire_opens_err(FRn.ffi.got(d)) == True{} : Bool}) -> {Bool.or(LawsBase.text_same(FRn.ffi.got(d), Wr.err("retry_note: malformed request")), LawsBase.text_same(FRn.ffi.got(d), Wr.err("retry_note: input left after the request"))) == True{} : Bool}:
   match d:

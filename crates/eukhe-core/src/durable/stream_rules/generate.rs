@@ -259,7 +259,6 @@ fn reply_text(reply: &AssistantMessage) -> Result<String> {
   }
 }
 
-/// The conversation prefix and its outputs stay fixed across all attempts.
 #[tracing::instrument(skip_all)]
 pub(crate) async fn generate(
   deps: &HostDeps,

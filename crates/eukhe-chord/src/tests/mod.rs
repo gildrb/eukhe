@@ -28,8 +28,6 @@ thread_local! {
     static UNCAUGHT: RefCell<Option<Vec<ChordError>>> = const { RefCell::new(None) };
 }
 
-/// Capture uncaught errors reported on this thread (the TS tests spy on
-/// `queueMicrotask`). Returns whether the error was captured.
 pub(crate) fn capture_uncaught(error: &ChordError) -> bool {
   UNCAUGHT.with(|captured| match captured.borrow_mut().as_mut() {
     Some(errors) => {
@@ -40,27 +38,22 @@ pub(crate) fn capture_uncaught(error: &ChordError) -> bool {
   })
 }
 
-/// Start capturing uncaught errors reported on this thread.
 pub(crate) fn start_capturing_uncaught() {
   UNCAUGHT.with(|captured| *captured.borrow_mut() = Some(Vec::new()));
 }
 
-/// Stop capturing and return the captured errors.
 pub(crate) fn take_uncaught() -> Vec<ChordError> {
   UNCAUGHT.with(|captured| captured.borrow_mut().take().unwrap_or_default())
 }
 
-/// A JSON literal.
 pub(crate) fn json(value: serde_json::Value) -> JsonValue {
   JsonValue::from(value)
 }
 
-/// Operations as their JSON tuples.
 pub(crate) fn ops_json(ops: &[Op]) -> JsonValue {
   ops.iter().map(Op::to_json).collect()
 }
 
-/// A shared list that callbacks append to.
 pub(crate) struct Recorder<T>(Arc<Mutex<Vec<T>>>);
 
 impl<T> Clone for Recorder<T> {
@@ -99,7 +92,6 @@ impl<T: Clone> Recorder<T> {
 
 type Settlement = Result<(), ChordError>;
 
-/// A TS `deferred()`: a promise settled from the outside.
 #[derive(Clone)]
 pub(crate) struct Gate {
   sender: Arc<Mutex<Option<oneshot::Sender<Settlement>>>>,
@@ -134,7 +126,6 @@ impl Gate {
     self.settle(Err(error));
   }
 
-  /// The promise.
   pub(crate) fn wait(&self) -> impl Future<Output = Result<(), ChordError>> + Send + 'static {
     let receiver = self.receiver.clone();
     async move {
@@ -146,7 +137,6 @@ impl Gate {
   }
 }
 
-/// TS `vi.waitFor`: yield to spawned tasks until `condition` holds.
 pub(crate) async fn wait_for(condition: impl Fn() -> bool) {
   for _ in 0..10_000 {
     if condition() {

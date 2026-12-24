@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_pick_custom: the search passes the
-# registered files (none offers the name) and the builtins (none has it),
-# then finds the first custom file that offers it (LA.pk.found)
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName

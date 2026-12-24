@@ -90,14 +90,12 @@ fn assistant_text(stdout: &str) -> String {
 fn package_provided_skill_appears_in_created_session_skill_list() {
   let script = serde_json::json!({ "responses": [{"systemPrompt": true}] });
 
-  // No package configured: the skill stays absent.
   let bare = sandbox(&serde_json::json!({}));
   let (stdout, stderr, code) = run(&bare, &script);
   assert_eq!(code, 0, "stderr: {stderr}");
   let text = assistant_text(&stdout);
   assert!(!text.contains("e-greeting"), "no skill without the package");
 
-  // The configured package contributes its skill to the session.
   let configured = sandbox(&serde_json::json!({"packages": ["../work/fixture-pkg"]}));
   let (stdout, stderr, code) = run(&configured, &script);
   assert_eq!(code, 0, "stderr: {stderr}");
@@ -107,7 +105,6 @@ fn package_provided_skill_appears_in_created_session_skill_list() {
     "system prompt lists the package skill:\n{text}"
   );
 
-  // An explicit empty skills filter disables the package's skills.
   let filtered = sandbox(&serde_json::json!({"packages": [{
       "source": "../work/fixture-pkg",
       "skills": [],

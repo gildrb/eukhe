@@ -47,7 +47,6 @@ fn ok_chunk() -> JsonValue {
   })
 }
 
-/// `expect(actual).toMatchObject(expected)` for JSON objects.
 fn assert_matches_object(actual: &JsonValue, expected: &JsonValue) {
   match (actual, expected) {
     (JsonValue::Object(actual_object), JsonValue::Object(expected_object)) => {
@@ -100,9 +99,6 @@ async fn falls_back_to_adc_when_options_api_key_is_the_gcp_vertex_credentials_ma
   assert!(call.get("apiKey").is_none());
 }
 
-/// TS sets `process.env.GOOGLE_CLOUD_API_KEY = "<authenticated>"`; the
-/// adapter never reads that variable, so the provider env carries it here
-/// (the process environment is shared by parallel tests).
 #[tokio::test]
 async fn falls_back_to_adc_when_google_cloud_api_key_is_a_placeholder_marker() {
   let mut options = adc_options();

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_full
-#
-# PROOF: the table holds, for each suffix of the items, the spec's answer (GB.gb.rows, by induction on the text then the items); its head is the answer.
-
 import Base
 import ../../bend/ffi_glob.bend as FG
 import ../../bend/wire.bend as Wr

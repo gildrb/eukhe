@@ -3,23 +3,18 @@ use eukhe_bend::{decide, Entry};
 
 use crate::text::LineEnding;
 
-/// `n` lines in a row whose origin ends with `end` (`None`: a new line,
-/// or a line with no ending) (model `Run`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EndRun {
   pub(crate) end: Option<LineEnding>,
   pub(crate) n: usize,
 }
 
-/// `n` separators in a row (model `Seps`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SepRun {
   pub(crate) end: LineEnding,
   pub(crate) n: usize,
 }
 
-/// The separators of the runs, with `carry` before the first line (model
-/// `plan`, through `bend/ffi_doc_lines.bend`).
 pub(crate) fn plan(runs: &[EndRun], carry: LineEnding) -> Vec<SepRun> {
   decide(
     Entry::DocLines,
@@ -35,7 +30,6 @@ pub(crate) fn plan(runs: &[EndRun], carry: LineEnding) -> Vec<SepRun> {
   )
 }
 
-/// The reply of `bend/ffi_doc_lines.bend`.
 fn seps(reader: &mut Reader<'_>) -> Result<Vec<SepRun>, WireError> {
   (0..reader.count()?)
     .map(|_| {
@@ -47,7 +41,6 @@ fn seps(reader: &mut Reader<'_>) -> Result<Vec<SepRun>, WireError> {
     .collect()
 }
 
-/// The values as runs of equal neighbours.
 pub(crate) fn runs(ends: impl Iterator<Item = Option<LineEnding>>) -> Vec<EndRun> {
   let mut runs = Vec::<EndRun>::new();
   for end in ends {

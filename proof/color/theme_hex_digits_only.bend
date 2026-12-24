@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW theme_hex_digits_only: the first of the six chars
-# that reads as no digit leaves its channel, and so the color, unread
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/text.bend as Color
@@ -12,7 +9,6 @@ def thd.If(m: Maybe<&2, Co.Rgb>, G: Type) -> Type:
     case Some{x}:
       G
 
-# no color is not a color
 def thd.none_some(-G: Type, -c: Co.Rgb, e: {None{} == Some{c} : Maybe<&2, Co.Rgb>}) -> G:
   %e : thd.If(_, G)
   Unit{}

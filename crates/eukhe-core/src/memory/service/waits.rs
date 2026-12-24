@@ -6,7 +6,6 @@ use super::{ImportItem, Memory, Request, IMPORT_ITEM_DEADLINE, REPLY_DEADLINE};
 use crate::memory::compactor::tests::Scripted;
 use crate::memory::{AppendKey, Kind};
 
-/// One request of each kind.
 fn every_request() -> Vec<Request> {
   vec![
     Request::Append {
@@ -54,11 +53,6 @@ fn every_request() -> Vec<Request> {
   ]
 }
 
-/// Every request to an owner in another process has a reply deadline of
-/// at least [`REPLY_DEADLINE`] (H6.1), a settled view on top of its settle
-/// deadline, an import on top of [`IMPORT_ITEM_DEADLINE`] per item (a
-/// large batch to an owner on a slow disk is no stuck owner). The match
-/// has no catch-all, so a new request must take a side here.
 #[test]
 fn every_request_to_a_remote_owner_has_a_reply_deadline() {
   for request in every_request() {
@@ -84,9 +78,6 @@ fn every_request_to_a_remote_owner_has_a_reply_deadline() {
   }
 }
 
-/// An owner that is alive (its socket takes connections) but never
-/// answers: the request fails at its deadline with an error the turn
-/// shows, instead of waiting forever.
 #[tokio::test(start_paused = true)]
 async fn a_stuck_owner_fails_the_request_at_its_reply_deadline() {
   let dir = tempfile::tempdir().unwrap();

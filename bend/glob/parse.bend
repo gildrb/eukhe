@@ -1,88 +1,39 @@
-# glob/parse: globset's pattern parser (step 1 of bend/glob/): a pattern
-# read char by char into globset's tokens, with globset's parser state
-# (a stack of alternate branches) and its errors. An alternate group
-# `{a,b}` is expanded at once: a branch holds the alternatives its groups
-# spell out (each a token list), so no token nests. A group branch whose
-# regex would be empty is dropped, as globset drops it (`{,a}` matches
-# only `a`); a group with no branch left matches the empty text.
-#
-# bend/glob/ is the glob patterns eukhe matches paths and model names
-# with (Rust: the `globset` crate 0.4.20 as eukhe used it: `GlobBuilder`
-# with `backslash_escape` on, `empty_alternates` and
-# `allow_unclosed_class` off, `literal_separator` and `case_insensitive`
-# per caller). It runs as the compiled core (bend/ffi_glob.bend);
-# laws/glob.bend states its laws. Pure: no IO, no @unsafe.
-
 import Base
 
-# Patterns
-# --------
-
-# a range of chars in a class
 type Rg is Data:
   Rg{lo: Char, hi: Char}
 
-# globset's tokens (Alternates expanded away)
 type Tok is Data:
-  # the char itself
   TLit{c: Char}
-  # `?`
   TAny{}
-  # `*`
   TZom{}
-  # `**/` at the start: `(?:/?|.*/)`
   TRPre{}
-  # `/**` at the end: `/.*`
   TRSuf{}
-  # `/**/`: `(?:/|/.*/)`
   TRZom{}
-  # `[..]`, `[!..]`
   TCls{neg: Bool, rs: List<&2, Rg>}
 
-# globset's parse errors
 type Err is Data:
-  # UnclosedClass
   EClass{}
-  # InvalidRange(lo, hi)
   ERange{lo: Char, hi: Char}
-  # UnopenedAlternates
   EUnopened{}
-  # UnclosedAlternates
   EUnclosed{}
-  # DanglingEscape
   EEscape{}
 
-# a parsed pattern: its alternatives, and whether it is the lone token
-# `**` (globset's regex `.*`)
 type Glob is Data:
   Glob{alts: List<&2, List<&2, Tok>>, solo: Bool}
 
-# Parser state
-# ------------
-
-# a branch being read: its alternatives (each token list holds its last
-# token first), whether it holds a token, whether its regex is empty so
-# far, whether its one token is a recursive prefix
 type Br is Data:
   Br{alts: List<&2, List<&2, Tok>>, has: Bool, empty: Bool, solo: Bool}
 
-# an open group: the branch it sits in, its finished branches (last first)
 type Open is Data:
   Open{parent: Br, sibs: List<&2, Br>}
 
-# what the next char continues
 type Mode is Data:
   MNorm{}
-  # after `\`
   MEsc{}
-  # after one `*`; p: the char before it
   MStar1{p: Maybe<&2, Char>}
-  # after `**`; p: the char before them
   MStar2{p: Maybe<&2, Char>}
-  # after `[`
   MClsStart{}
-  # inside a class: negated, its ranges (last first), at its first char,
-  # after a `-` that opens a range
   MCls{neg: Bool, rs: List<&2, Rg>, first: Bool, inr: Bool}
 
 type St is Data:
@@ -120,7 +71,6 @@ def cons_all(+t: Tok, xs: List<&2, List<&2, Tok>>) -> List<&2, List<&2, Tok>>:
     case a <> r:
       (t <> a) <> cons_all(t, r)
 
-# the token pushed onto the branch
 def push(b: Br, +t: Tok) -> Br:
   match b:
     case Br{alts, has, empty, solo}:
@@ -129,8 +79,6 @@ def push(b: Br, +t: Tok) -> Br:
 def push2(b: Br, +t: Tok) -> Br:
   push(push(b, t), t)
 
-# `**` after a separator: the last token goes; a recursive prefix or
-# suffix stays, any other becomes a suffix (sfx) or a `/**/`
 def swap_tok(t: Tok, sfx: Bool) -> Tok:
   match t:
     case TRPre{}:
@@ -191,7 +139,6 @@ def swap_last(b: Br, +sfx: Bool) -> Br:
     case Br{alts, has, empty, solo}:
       Br{swap_alts(alts, sfx), has, empty, solo}
 
-# the alternatives of the group's branches whose regex is not empty
 def gather(bs: List<&2, Br>) -> List<&2, List<&2, Tok>>:
   match bs:
     case Nil{}:
@@ -205,7 +152,6 @@ def gather(bs: List<&2, Br>) -> List<&2, List<&2, Tok>>:
             case False{}:
               List.append(&2, List<&2, Tok>, alts, gather(r))
 
-# the group's alternatives g after the alternative p (last token first)
 def after_all(+p: List<&2, Tok>, g: List<&2, List<&2, Tok>>) -> List<&2, List<&2, Tok>>:
   match g:
     case Nil{}:
@@ -227,7 +173,6 @@ def close.with(b: Br, g: List<&2, List<&2, Tok>>) -> Br:
     case Br{alts, has, empty, solo} x <> r:
       Br{cross(alts, x <> r), True{}, False{}, False{}}
 
-# `}`: the group of branches bs (last first) closes into the parent
 def close(parent: Br, bs: List<&2, Br>) -> Br:
   close.with(parent, gather(List.reverse(&2, Br, bs)))
 
@@ -258,13 +203,11 @@ def st_fail(st: St, e: Err) -> St:
     case St{cur, outer, prev, mode, bad}:
       St{cur, outer, prev, MNorm{}, Some{e}}
 
-# `{`
 def st_open(st: St) -> St:
   match st:
     case St{cur, outer, prev, mode, bad}:
       St{br0(), Open{cur, Nil{}} <> outer, prev, MNorm{}, bad}
 
-# `}`
 def st_close(st: St) -> St:
   match st:
     case St{cur, outer, prev, mode, bad}:
@@ -276,7 +219,6 @@ def st_close(st: St) -> St:
             case Open{parent, sibs}:
               St{close(parent, cur <> sibs), r, prev, MNorm{}, bad}
 
-# `,`: a literal outside a group, a new branch inside one
 def st_comma(st: St) -> St:
   match st:
     case St{cur, outer, prev, mode, bad}:
@@ -288,7 +230,6 @@ def st_comma(st: St) -> St:
             case Open{parent, sibs}:
               St{br0(), Open{parent, cur <> sibs} <> r, prev, MNorm{}, bad}
 
-# what a char outside any class, escape or star does
 type K is Data:
   KStar{}
   KAny{}
@@ -348,7 +289,6 @@ def kind.a(+x: U32, b: Bool) -> K:
     case False{}:
       kind.b(x, U32.is_eq(x, 63))
 
-# `*` `?` `[` `{` `}` `,` `\` or another char
 def kind(+x: U32) -> K:
   kind.a(x, U32.is_eq(x, 42))
 
@@ -376,12 +316,9 @@ def norm.k(st: St, c: Char, k: K) -> St:
     case KLit{}:
       st_push(st, TLit{c})
 
-# a char outside any class, escape or star
 def norm(st: St, +c: Char) -> St:
   norm.k(st, c, kind(code(c)))
 
-# `**` read; nx: the char after it (None at the end). The state after the
-# decision, and whether the decision took nx (a separator)
 type Took is Data:
   Took{st: St, used: Bool}
 
@@ -400,9 +337,6 @@ def star2.sfx_char(cur: Br, outer: List<&2, Open>, prev: Maybe<&2, Char>, bad: M
       +o = outer
       star2.sfx_other(cur, o, prev, bad, Bool.and(Bool.or(is_c(c, 44), is_c(c, 125)), Bool.not(List.is_empty(&2, Open, o))))
 
-# `**` after a separator (or a group's `{` or `,`): a suffix at the end or
-# before a group's `,` or `}`; a `/**/` before a separator (taken); else
-# two stars
 def star2.suffix(st: St, nx: Maybe<&2, Char>) -> Took:
   match st:
     case St{cur, outer, prev, mode, bad}:
@@ -419,8 +353,6 @@ def star2.lead_char(cur: Br, outer: List<&2, Open>, prev: Maybe<&2, Char>, bad: 
     case False{}:
       Took{St{push2(cur, TZom{}), outer, prev, MNorm{}, bad}, False{}}
 
-# `**` first in its branch: a recursive prefix at the end or before a
-# separator (taken); else two stars
 def star2.lead(st: St, nx: Maybe<&2, Char>) -> Took:
   match st:
     case St{cur, outer, prev, mode, bad}:
@@ -439,8 +371,6 @@ def star2.mid.k(two: Bool, st: St, nx: Maybe<&2, Char>) -> Took:
     case False{}:
       star2.suffix(st, nx)
 
-# `**` after a token: two stars unless after a separator, or after a
-# group's `{` or `,`
 def star2.mid(st: St, +p: Maybe<&2, Char>, nx: Maybe<&2, Char>) -> Took:
   match st:
     case St{cur, +outer, prev, mode, bad}:
@@ -471,7 +401,6 @@ def star2.end(t: Took) -> St:
     case Took{st, used}:
       st
 
-# a class: its next char
 def cls.ext.k(lo: Char, hi: Char, t: List<&2, Rg>, +c: Char, below: Bool) -> Maybe<&2, Err> & List<&2, Rg>:
   match below:
     case True{}:
@@ -538,8 +467,6 @@ def cls.k(close: Bool, first: Bool, st: St, +neg: Bool, rs: List<&2, Rg>, inr: B
     case False{}:
       cls.dash(is_c(c, 45), first, inr, st, neg, rs, c)
 
-# inside a class: `]` closes it (a char when first), `-` makes a range
-# of the last char and the next (a char when first or last)
 def cls(st: St, +neg: Bool, rs: List<&2, Rg>, first: Bool, inr: Bool, +c: Char) -> St:
   cls.k(is_c(c, 93), first, st, neg, rs, inr, c)
 
@@ -550,7 +477,6 @@ def cls_start.k(st: St, +c: Char, bang: Bool) -> St:
     case False{}:
       cls(st, False{}, Nil{}, True{}, False{}, c)
 
-# after `[`: `!` or `^` negates the class
 def cls_start(st: St, +c: Char) -> St:
   cls_start.k(st, c, Bool.or(is_c(c, 33), is_c(c, 94)))
 
@@ -561,7 +487,6 @@ def star1.k(st: St, +p: Maybe<&2, Char>, +c: Char, two: Bool) -> St:
     case False{}:
       norm(st_push(st, TZom{}), c)
 
-# one char of the pattern, by the mode it continues
 def step.mode(st: St, m: Mode, +c: Char) -> St:
   match m:
     case MNorm{}:
@@ -598,7 +523,6 @@ def go(s: String, st: St) -> St:
     case SCon{c, t}:
       go(t, step(st, c))
 
-# the pattern's end: what the open mode leaves
 def fin.mode(st: St, m: Mode) -> St:
   match m:
     case MNorm{}:
@@ -651,6 +575,5 @@ def fin(st: St) -> Result<&2, &2, Err, Glob>:
         case None{}:
           fin.done(fin.mode(St{cur, outer, prev, MNorm{}, None{}}, mode))
 
-# the pattern's tokens, or globset's error
 def parse(s: String) -> Result<&2, &2, Err, Glob>:
   fin(go(s, St{br0(), Nil{}, None{}, MNorm{}, None{}}))

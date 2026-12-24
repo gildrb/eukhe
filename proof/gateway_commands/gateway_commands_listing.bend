@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_listing
-#
-# PROOF: the text routes to the code's answer to an unknown name (gcb.unknown); the code's starting commands are the laws' (gcb.starting), l and ls by pre, joined as the laws' listing (gcb.listing).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

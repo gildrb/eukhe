@@ -10,13 +10,7 @@ pub(super) enum PreparedEvent {
   HostRequest(super::host_requests::PreparedHostRequestTask),
 }
 
-// ---------------------------------------------------------------------------
-// Event dispatch
-// ---------------------------------------------------------------------------
-
 impl Inner {
-  /// Only registration runs early. The owned future remains unpolled until
-  /// this action reaches its original place in the protocol stream.
   pub(super) fn prepare_event(
     self: &Arc<Self>,
     event: Event,
@@ -96,7 +90,6 @@ impl Inner {
           .await;
       }
       Event::Result { id, text } => {
-        // A long value arrives in several frames, in order.
         if let Some(execution) = self.execution_for(Some(&id)) {
           lock(&execution.buffers)
             .result
@@ -119,7 +112,6 @@ impl Inner {
           });
           buffers.status = ExecuteStatus::Error;
         } else if id.is_none() {
-          // A protocol-level error without a cell id is runtime noise.
           self.append_diagnostic(&format!("protocol error: {evalue}"));
         }
       }
@@ -133,8 +125,6 @@ impl Inner {
             let mut buffers = lock(&execution.buffers);
             if !super::reply_succeeded(&fields) && buffers.status == ExecuteStatus::Ok {
               buffers.status = ExecuteStatus::Error;
-              // State requests report failures as a done reason
-              // without an error event.
               buffers.error =
                 fields
                   .get("reason")
@@ -150,7 +140,6 @@ impl Inner {
           self.finish_active_execution(&execution);
           return;
         }
-        // A done outside the active execution settles its waiter.
         let waiter = lock(&self.guarded).pending_done_waiters.remove(&id);
         if let Some(tx) = waiter {
           let _ = tx.send(());
@@ -159,8 +148,6 @@ impl Inner {
     }
   }
 
-  /// stdout/stderr events: attributed to the active execution when the id
-  /// matches, otherwise buffered as background output.
   async fn route_stream(&self, id: Option<&str>, stream: StreamName, text: String) {
     self
       .stream_bytes
@@ -179,9 +166,7 @@ impl Inner {
     }
   }
 
-  /// display events: attachments, sent agent messages, late or live.
   async fn dispatch_display(&self, id: Option<&str>, data: &Value) {
-    // A settled cell keeps receiving late agent messages via its handler.
     let Some(execution) = self.execution_for(id) else {
       self.dispatch_late_sent_agent_message(id, data);
       return;
@@ -250,7 +235,6 @@ impl Guarded {
 }
 
 impl ActiveExecution {
-  /// One stdout/stderr chunk of this request, into its sink.
   async fn emit(&self, stream: StreamName, text: String) {
     match &self.opts.output {
       OutputSink::Retain => {
@@ -276,9 +260,6 @@ mod tests {
   use crate::platform::process::Signal;
   use serde_json::json;
 
-  /// The real stream callback may start a spill, but creating/writing its
-  /// artifact must not pin the protocol consumer. Result publication has
-  /// its own ordered flush barrier, outside the output mutex.
   #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
   async fn a_paused_artifact_does_not_block_host_or_done_dispatch_and_flushes_before_publication() {
     use std::sync::{mpsc, Mutex};
@@ -459,7 +440,6 @@ mod tests {
       projection.as_mut().now_or_never().is_none(),
       "must await flush"
     );
-    // The barrier does not hold cell_output's mutex while storage is paused.
     assert_eq!(output.bytes(), expected.len() as u64);
     flush_tx.send(()).expect("release flush");
     let (text, diagnostic) = tokio::time::timeout(limit, projection)
@@ -504,9 +484,6 @@ mod tests {
     );
   }
 
-  /// H5: output a kernel's detached cell prints (stream text owned by no
-  /// active cell, or by the cell) moves the job progress token; a kernel
-  /// that prints nothing leaves it still.
   #[tokio::test]
   async fn stream_output_moves_the_job_progress() {
     let manager = ReplKernelManager::new(KernelManagerOptions::default());
@@ -531,8 +508,6 @@ mod tests {
     assert_ne!(manager.job_output_progress().await, after);
   }
 
-  /// The bash part of the job progress sums the running handles' output
-  /// bytes only: a finished row the list drops must not read as output.
   #[test]
   fn running_output_bytes_counts_running_handles() {
     let list = json!({"activities": [
@@ -545,8 +520,6 @@ mod tests {
     assert_eq!(super::super::running_output_bytes(&json!({})), 0);
   }
 
-  /// Deliver one bash-activity display event into the manager (the
-  /// kernel's activity track).
   async fn deliver_activity(manager: &ReplKernelManager, activity: serde_json::Value) {
     let mut data = serde_json::Map::new();
     data.insert(BASH_ACTIVITY_DISPLAY_MIME.to_string(), activity);
@@ -559,8 +532,6 @@ mod tests {
       .await;
   }
 
-  /// One settlement counter wired as the manager's
-  /// `on_background_work_settled` callback.
   fn settlement_counter() -> (Arc<AtomicUsize>, BackgroundWorkSettledCallback) {
     let fired = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&fired);
@@ -602,7 +573,6 @@ mod tests {
       })
       .await;
     assert!(manager.has_background_work());
-    // The matching release settles the track exactly once.
     deliver_activity(
       &manager,
       json!({ "id": "a".repeat(32), "pid": 42, "active": false }),
@@ -610,7 +580,6 @@ mod tests {
     .await;
     assert!(!manager.has_background_work());
     assert_eq!(fired.load(Ordering::SeqCst), 1);
-    // An already-empty track never re-fires, teardown included.
     deliver_activity(
       &manager,
       json!({ "id": "a".repeat(32), "pid": 42, "active": false }),
@@ -620,8 +589,6 @@ mod tests {
     assert_eq!(fired.load(Ordering::SeqCst), 1);
   }
 
-  /// A quiescence wait holds while a background job runs and resolves
-  /// on its settlement, without polling the count.
   #[tokio::test]
   async fn background_jobs_settled_waits_for_the_last_job() {
     let manager = ReplKernelManager::new(KernelManagerOptions::default());
@@ -672,12 +639,9 @@ mod tests {
       .await;
     }
     assert!(manager.has_background_work());
-    // Teardown kills the handles with the kernel, so owed continuations
-    // waiting on them must hear the settlement once before it is lost.
     manager.inner.cleanup_resources(Signal::Term);
     assert!(!manager.has_background_work());
     assert_eq!(fired.load(Ordering::SeqCst), 1);
-    // A second teardown over the already-empty track fires nothing.
     manager.inner.cleanup_resources(Signal::Kill);
     assert_eq!(fired.load(Ordering::SeqCst), 1);
   }

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW dash_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (dash_entry_reads), so the entry answers the code's choice; each choice
-# is R1's and R2's (dash_token_spec, dash_stored_spec), the start choice is
-# the model's, and each reply encoder is the spec's spelling (da.*: case
-# by case).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

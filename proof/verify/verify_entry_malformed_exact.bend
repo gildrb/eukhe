@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_entry_malformed_exact
-#
-# PROOF: the entry reads every input as the laws' reader does (vr.req);
-# where that reader finds no whole request, the entry answers its error
-# form (vr.got_none: a request read whole contradicts the premise).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV

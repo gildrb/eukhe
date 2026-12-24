@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_task_asks_iff_unread
-#
-# PROOF: project the ask result from the shared case analysis.
-
 import Base
 import ../../bend/headless_task.bend as Ht
 import ../../spec/durable/headless_task.bend as SpT

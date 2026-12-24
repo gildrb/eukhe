@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cron_file_entry_answers
-# Each request the laws spell reads back list by list and field by field
-# (proof/cron_file/base/wire.bend), and the entry's answer to it is the
-# laws' reply (each pass being its spec: proof/cron_file/base/pass.bend and
-# cron_file_finish_exact; the
-# entry's writers write the laws' spelling).
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_file.bend as CF

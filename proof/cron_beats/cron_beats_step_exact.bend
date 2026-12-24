@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cron_beats_step_exact
-# A new job's facts are make_spec's; the user's stop the code applies is
-# halt_spec's stop, on the `/heartbeat` records of the session alone; a
-# decision is the spec's (LCb.de.on); a rebind counts the kept record
-# down where the spec counts the index up (bs.keep_at: the kept record is
-# at index k + i; bs.past: past it no record is kept).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -13,9 +6,6 @@ import ../../bend/cron_beats.bend as CB
 import ../../laws/cron_store.bend as CronStore
 import ../../laws/cron_beats.bend as CronBeats
 import ./base.bend as LCb
-
-# Numbers
-# -------
 
 def bs.eq_refl(k: Nat) -> {Nat.is_eq(k, k) == True{} : Bool}:
   match k:
@@ -63,7 +53,6 @@ def bs.lt_add(q: Nat, +i: Nat) -> {Nat.is_lt(i, 1n+Nat.add(q, i)) == True{} : Bo
     case 1n++p:
       bs.lt_succ(i, 1n+Nat.add(p, i), bs.lt_add(p, i))
 
-# a < b: a is not b, nor b a
 def bs.ne_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -111,10 +100,6 @@ def bs.and_comm(a: Bool, b: Bool) -> {Bool.and(a, b) == Bool.and(b, a) : Bool}:
     case False{} False{}:
       {==}
 
-# One record
-# ----------
-
-# the code's stop is the spec's
 def bs.stopped(f: CS.Fact) -> {CB.stopped(f) == CronBeats.stopped_spec(f) : CS.Fact}:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -151,10 +136,6 @@ def bs.beat_rows(+s: Nat, rs: List<&2, CB.Row>) -> {CB.stop_beats(s, rs) == Cron
       %bs.beat_rows(s, t) : {CB.stop_row(s, r) <> CB.stop_beats(s, t) == CB.stop_row(s, r) <> _ : List<&2, CB.Row>}
       {==}
 
-# A rebind
-# --------
-
-# a record the rebind keeps (the moved one keeps its facts)
 def bs.kept_go(m: Bool, +s: Nat, +file: Nat, s2: Nat, fl: Nat, hb: Bool, f: CS.Fact) -> {CB.relabel.go(m, s, file, s2, fl, hb, f) == CronBeats.moved_row_spec(m, True{}, s, file, s2, fl, hb, f) : CB.Row}:
   match m:
     case True{}:
@@ -172,7 +153,6 @@ def bs.kept_row(+s: Nat, +file: Nat, +i: Nat, r: CB.Row) -> {CB.relabel_row(s, f
       %Equal.sym(Bool, Nat.is_eq(i, i), True{}, bs.eq_refl(i)) : {CB.relabel.go(Bool.or(Nat.is_eq(s2, s), Nat.is_eq(fl, file)), s, file, s2, fl, hb, f) == CronBeats.moved_row_spec(Bool.or(Nat.is_eq(s2, s), Nat.is_eq(fl, file)), _, s, file, s2, fl, hb, f) : CB.Row}
       bs.kept_go(Bool.or(Nat.is_eq(s2, s), Nat.is_eq(fl, file)), s, file, s2, fl, hb, f)
 
-# a heartbeat moved to session s and not kept stops; any other record moved stays
 def bs.stop_hb(hb: Bool, +f: CS.Fact) -> {CB.stop_if(hb, f) == CronBeats.stop_when_spec(Bool.and(hb, True{}), f) : CS.Fact}:
   match hb:
     case True{}:
@@ -203,7 +183,6 @@ def bs.stop_row(+s: Nat, +file: Nat, -keep: Nat, -i: Nat, r: CB.Row, ne: {Nat.is
       %Equal.sym(Bool, Nat.is_eq(i, keep), False{}, ne) : {CB.stop_row(s, CB.relabel.go(Bool.or(Nat.is_eq(s2, s), Nat.is_eq(fl, file)), s, file, s2, fl, hb, f)) == CronBeats.moved_row_spec(Bool.or(Nat.is_eq(s2, s), Nat.is_eq(fl, file)), _, s, file, s2, fl, hb, f) : CB.Row}
       bs.stop_go(Nat.is_eq(s2, s), Nat.is_eq(fl, file), s, file, s2, fl, hb, f, {==})
 
-# past the kept record, every moved heartbeat stops
 def bs.past(rs: List<&2, CB.Row>, +s: Nat, +file: Nat, +keep: Nat, +j: Nat, +lt: {Nat.is_lt(keep, j) == True{} : Bool}) -> {CB.stop_beats(s, CB.relabel(s, file, rs)) == CronBeats.rebound_spec(rs, s, file, keep, j) : List<&2, CB.Row>}:
   match rs:
     case Nil{}:
@@ -213,7 +192,6 @@ def bs.past(rs: List<&2, CB.Row>, +s: Nat, +file: Nat, +keep: Nat, +j: Nat, +lt:
       %bs.past(t, s, file, keep, 1n+j, bs.lt_succ(keep, j, lt)) : {CB.stop_row(s, CB.relabel_row(s, file, r)) <> CB.stop_beats(s, CB.relabel(s, file, t)) == CB.stop_row(s, CB.relabel_row(s, file, r)) <> _ : List<&2, CB.Row>}
       {==}
 
-# the code counts the kept record down: it is the one at index k + i
 def bs.keep_at(rs: List<&2, CB.Row>, k: Nat, +s: Nat, +file: Nat, +i: Nat) -> {CB.stop_but(s, k, CB.relabel(s, file, rs)) == CronBeats.rebound_spec(rs, s, file, Nat.add(k, i), i) : List<&2, CB.Row>}:
   match rs:
     case Nil{}:
@@ -233,8 +211,6 @@ def bs.keep_at(rs: List<&2, CB.Row>, k: Nat, +s: Nat, +file: Nat, +i: Nat) -> {C
           %bs.add_succ(q, i) : {CB.stop_row(s, CB.relabel_row(s, file, r)) <> CB.stop_but(s, q, CB.relabel(s, file, t)) == CB.stop_row(s, CB.relabel_row(s, file, r)) <> CronBeats.rebound_spec(t, s, file, _, 1n+i) : List<&2, CB.Row>}
           %bs.keep_at(t, q, s, file, 1n+i) : {CB.stop_row(s, CB.relabel_row(s, file, r)) <> CB.stop_but(s, q, CB.relabel(s, file, t)) == CB.stop_row(s, CB.relabel_row(s, file, r)) <> _ : List<&2, CB.Row>}
           {==}
-
-# CronBeats
 
 def CronBeats.cron_beats_step_exact(a, rs):
   match a:

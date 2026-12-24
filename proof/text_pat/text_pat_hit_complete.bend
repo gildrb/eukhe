@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW text_pat_hit_complete
-#
-# PROOF: the found alternative passes the code's prefix test or search
-# (LA.tpb.fc, from their completeness), and the code tries every alternative
-# before it in turn (LA.tpb.hc, by induction on those before it).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../laws/base.bend as LawsBase

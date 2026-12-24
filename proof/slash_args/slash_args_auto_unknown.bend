@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_unknown
-#
-# PROOF: after an on word (not `status`: LA.sab.ne_on) the first option
-# word's step comes first (LAA.saa.opts); its flag and name are R7's
-# (LAA.saa.flag), which the flag table does not hold (LA.sab.index_none).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

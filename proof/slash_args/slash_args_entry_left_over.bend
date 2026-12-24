@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW slash_args_entry_left_over
-#
-# PROOF: the text reads back with the rest untouched (wire_str_round_trip); the rest is not empty, so the entry answers the error form.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa

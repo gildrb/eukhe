@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW replace_replaced_counts_changes: the first start
-# finds no daemon and counts none; from a running daemon b on (rrc.go),
-# by induction on the starts, each start counts 1 exactly when the daemon
-# after it has another build id than b (replace_replaces_new_daemon),
-# which is the change of id from b to the next daemon of the trace
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

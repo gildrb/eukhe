@@ -16,12 +16,9 @@ use super::session_core::SessionCore;
 use super::summary::{last_assistant, queued_inputs};
 use super::{lock_core, CommandResult, Worker};
 
-/// The diagnostic a terminal provider stream failure records; its
-/// `details.kind` is the [`StreamFailureKind`].
 const PROVIDER_STREAM_FAILURE: &str = "provider_stream_failure";
 
 impl Worker {
-  /// `get_run_outcome`: the main conversation's [`RlmChildOutcome`].
   pub(crate) async fn handle_get_run_outcome(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;
@@ -68,9 +65,6 @@ impl Worker {
   }
 }
 
-/// The session's own work ([`eukhe_core::durable::children::WorkLedger`]):
-/// the ledger reads the entries of the shown conversation it did not read
-/// yet and the latest accepted progress note.
 fn work_progress(core: &mut SessionCore) -> u64 {
   if let Some(view) = &core.view {
     core
@@ -83,9 +77,6 @@ fn work_progress(core: &mut SessionCore) -> u64 {
   core.work_ledger.count()
 }
 
-/// The text blocks of `message` joined by blank lines, capped at
-/// [`RLM_CHILD_ANSWER_MAX_BYTES`] on a char boundary; `None` when it has
-/// no text.
 fn full_answer(message: &AssistantMessage) -> Option<String> {
   let text = message.content.content_text("\n\n").into_owned();
   if text.trim().is_empty() {
@@ -101,8 +92,6 @@ fn full_answer(message: &AssistantMessage) -> Option<String> {
   Some(text[..end].to_owned())
 }
 
-/// The run outcome of a session `busy` or not, owning `pending_jobs`
-/// background jobs, whose last assistant entry is `last`.
 fn run_outcome(busy: bool, pending_jobs: u32, last: Option<&AssistantMessage>) -> RlmChildRunState {
   if busy {
     return RlmChildRunState::Running;
@@ -186,9 +175,6 @@ mod tests {
     serde_json::from_value(message).expect("an assistant message")
   }
 
-  /// Regression (stuck.md cause 3): a child that ended its turn while a
-  /// background job it started still runs is idle with that job, not
-  /// answered.
   #[test]
   fn an_answer_with_a_pending_job_is_idle() {
     let last = assistant("stop", json!({}));
@@ -205,9 +191,6 @@ mod tests {
     assert_eq!(run_outcome(true, 1, Some(&last)), RlmChildRunState::Running);
   }
 
-  /// Regression (stuck.md causes 3 and 6): a run that ended on a
-  /// provider error is a failure with the provider's classified kind,
-  /// even while a background job remains.
   #[test]
   fn a_provider_error_is_a_typed_failure() {
     let mut details = JsonObject::new();
@@ -231,7 +214,6 @@ mod tests {
         error: "401 OAuth access token has expired".to_owned(),
       }
     );
-    // An error without a classified diagnostic still fails, as unknown.
     let unclassified = assistant(
       "error",
       json!({ "errorMessage": "No API key for provider: anthropic" }),
@@ -259,8 +241,6 @@ mod tests {
     );
   }
 
-  /// The core showing a conversation with `entries`, as a new snapshot
-  /// installs it (the ledger reads a replaced view again).
   fn show(core: &mut SessionCore, entries: &[serde_json::Value]) {
     let snapshot = serde_json::from_value(json!({
         "entries": entries, "tools": [], "nestedTools": [], "compactions": [], "inbox": [],
@@ -284,8 +264,6 @@ mod tests {
     });
   }
 
-  /// One round: the call `read {"path": path}` with id `id`, its result
-  /// `text`, and some words around the call.
   fn round(entries: &mut Vec<serde_json::Value>, id: &str, path: &str, text: &str) {
     let mut call = serde_json::to_value(assistant("toolUse", json!({}))).expect("json");
     call["content"] = json!([
@@ -303,11 +281,6 @@ mod tests {
     }
   }
 
-  /// Regression (audit H7): the progress token was the session's event
-  /// sequence, so a child that loops (the same call with the same result,
-  /// new words and thinking each time, streamed events) moved it at every
-  /// poll and was never stalled. The token is the session's work now:
-  /// a repeat keeps it, a new result or a new progress note moves it.
   #[test]
   fn a_looping_child_keeps_its_progress_token() {
     let mut core = SessionCore::test_core("/tmp".to_owned());

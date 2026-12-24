@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW layout_apart
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
@@ -13,7 +11,6 @@ def screen.ps.le_add_l(y: Nat, +a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} :
     case 1n+p:
       screen.ps.le_add_l(p, a, b, h)
 
-# children placed from row y keep apart from any row z at or above y
 def ps.apart_go(hs: List<&2, Nat>, +y: Nat, +rows: Nat, +z: Nat, hz: {Nat.is_le(z, y) == True{} : Bool}) -> {Sc.apart(Sc.vstack(hs, y, rows), z) == True{} : Bool}:
   match hs:
     case Nil{}:

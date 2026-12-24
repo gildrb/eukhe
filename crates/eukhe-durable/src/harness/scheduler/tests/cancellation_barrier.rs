@@ -35,8 +35,6 @@ fn aborted_state() -> NextTaskState<JsonValue, JsonValue> {
   }
 }
 
-/// TS `Dormant` (or a copy named `name`): runs until aborted; its abort
-/// handler ends it `aborted`.
 fn dormant(name: &'static str) -> NullTask {
   define_task(
     TaskDefinition::<JsonValue, JsonValue, JsonValue, ()>::new(
@@ -74,7 +72,6 @@ fn in_conversation(conversation_id: ConversationId) -> TaskOptions {
   }
 }
 
-/// `session.commit((tx) => tx.createTask(task, null, options))`.
 async fn create(session: &Session, task: &NullTask, options: TaskOptions) -> TaskId {
   let definition = task.as_definition_ref();
   session
@@ -86,7 +83,6 @@ async fn create(session: &Session, task: &NullTask, options: TaskOptions) -> Tas
     .unwrap()
 }
 
-/// An ownerless conversation created through a Session over `storage`.
 async fn ownerless(session: &Session) -> ConversationId {
   session
     .commit(
@@ -106,7 +102,6 @@ async fn ownerless(session: &Session) -> ConversationId {
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one TS case, ported whole")]
 async fn does_not_start_its_next_phase_while_the_cascade_that_marks_it_has_not_committed() {
-  // TS `HoldMarks`: holds every commit that abort-marks `target`, while set, until released.
   let target: Arc<Mutex<Option<TaskId>>> = Arc::default();
   let held = deferred::<()>();
   let release = deferred::<()>();
@@ -227,7 +222,6 @@ async fn does_not_start_its_next_phase_while_the_cascade_that_marks_it_has_not_c
   entered.wait().await;
   let aborting = tokio::spawn(harness.abort_task(parent, context()));
   held.wait().await;
-  // The parent's request is durable, the cascade's mark of the child is not: its phase must not advance.
   advance.resolve(());
   for _ in 0..5 {
     flush().await;
@@ -257,7 +251,6 @@ async fn lets_a_fail_fast_request_in_the_same_pass_override_a_restart_mark() {
   let parent = create(&session, &dormant, in_conversation(conversation)).await;
   let failed = create(&session, &dormant, owned_by(parent)).await;
   let child = create(&session, &dormant, owned_by(parent)).await;
-  // A restart-abandoned owner that waits failFast on a failed child and a live one.
   let mut owner = storage.task(parent, context()).await.unwrap().unwrap();
   let mut failed_record = storage.task(failed, context()).await.unwrap().unwrap();
   owner.abort_requested = true;
@@ -288,7 +281,6 @@ async fn lets_a_fail_fast_request_in_the_same_pass_override_a_restart_mark() {
     )
     .await
     .unwrap();
-  // The child's definition is missing: a restart mark would keep it waiting, a request orphans it.
   let harness = open_tasks(storage, &[], OpenTasksOptions::default())
     .await
     .harness;
@@ -334,7 +326,6 @@ async fn upgrades_restart_marks_down_the_tree_when_an_abort_is_requested_above_t
   )
   .await;
   let leaf = create(&session, &missing, owned_by(middle)).await;
-  // Only Dormant is registered: the leaf waits for its definition under the restart cascade.
   let harness = open_tasks(storage, &[dormant.erase()], OpenTasksOptions::default())
     .await
     .harness;
@@ -374,7 +365,6 @@ async fn upgrades_restart_marks_down_the_tree_when_an_abort_is_requested_above_t
       .status(),
     TaskStatus::Terminal
   );
-  // A request on the top task reaches the leaf two levels down, which is then orphaned.
   harness.abort_task(top, context()).await.unwrap();
   for (id, status) in [
     (leaf, TaskOutcomeStatus::Orphaned),

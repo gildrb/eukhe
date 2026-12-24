@@ -108,7 +108,6 @@ async fn status_pause_resume_and_clear_match_ts_shapes() {
   let resumed = worker.dispatch("agent_messages_resume", &json!({})).await;
   assert_eq!(resumed.data.as_ref().unwrap()["paused"], json!(false));
 
-  // Only agent messages go: nothing left to clear, the client prompt stays.
   let cleared = worker.dispatch("agent_messages_clear", &json!({})).await;
   assert!(cleared.success);
   assert_eq!(

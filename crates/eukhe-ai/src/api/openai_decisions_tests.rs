@@ -72,7 +72,6 @@ fn state_text() -> String {
   json_stringify(&context_json()["state"])
 }
 
-/// Response shape from the API reference and live `gpt-6-luna` requests.
 fn wire_answers() -> Vec<JsonValue> {
   vec![
     json!({
@@ -147,7 +146,6 @@ fn message(result: &ClassifierResult) -> &str {
 #[tokio::test]
 async fn maps_questions_to_decisions_types_and_answers_back_by_name() {
   let (fetch, requests) = mock_fetch(|_| {
-    // Answers out of question order: they are matched by name.
     let mut answers = wire_answers();
     answers.reverse();
     json_response(
@@ -173,7 +171,6 @@ async fn maps_questions_to_decisions_types_and_answers_back_by_name() {
                 "type": "choice",
                 "name": "category",
                 "instructions": "Classify the message",
-                // Empty descriptions are omitted.
                 "choices": [{ "value": "success", "description": "Successful" }, { "value": "failure" }],
             },
             {
@@ -370,7 +367,6 @@ async fn does_not_retry_gateway_timeouts_and_explains_them_instead_of_returning_
       "<!DOCTYPE html><html>Gateway time-out</html>".to_owned(),
     )
   });
-  // Default retries: the same input would time out again.
   let result = classify(&model(), &context(), options(fetch)).await;
 
   assert_eq!(recorded(&requests).len(), 1);
@@ -430,8 +426,6 @@ async fn rejects_models_for_other_classifier_apis_and_missing_api_keys() {
   assert!(message(&no_key).contains("No API key for provider: openai"));
 }
 
-/// Custom-fetch half of the `classifier-models` case "routes `OpenAI` GPT-6
-/// Luna through the Decisions API with images".
 #[tokio::test]
 async fn routes_openai_gpt_6_luna_through_the_decisions_api_with_images() {
   let models = builtin_models(CreateModelsOptions::default());

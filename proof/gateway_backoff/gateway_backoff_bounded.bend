@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_bounded
-#
-# PROOF: the first wait is 250; a later one is the doubled wait only when
-# that is at most 10000 (gbb.cap), else 10000.
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../bend/ffi_gateway_backoff.bend as FGb

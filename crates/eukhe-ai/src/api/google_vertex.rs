@@ -21,13 +21,11 @@ use crate::utils::provider_env::get_provider_env_value;
 const API_VERSION: &str = "v1";
 const GCP_VERTEX_CREDENTIALS_MARKER: &str = "gcp-vertex-credentials";
 
-/// The module's stream contract.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)
 }
 
-/// TS `stream`.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -48,7 +46,6 @@ fn stream_with(
 ) -> AssistantMessageEventStream {
   run_google_stream(&VERTEX, model, context, options, |model, options| {
     let headers = options.stream.request.headers.as_ref();
-    // A Vertex API key when provided, else ADC with project and location.
     match resolve_api_key(options) {
       Some(api_key) => create_client_with_api_key(model, api_key, headers),
       None => create_client(
@@ -62,9 +59,6 @@ fn stream_with(
   })
 }
 
-/// TS `streamSimple`. A synchronous throw (an unsupported thinking-level
-/// mapping) ends the returned stream with an error event, as the lazy API
-/// wrapper reports it.
 #[must_use]
 pub fn stream_simple(
   model: &Model,
@@ -77,7 +71,6 @@ pub fn stream_simple(
   }
 }
 
-/// TS `createClient(model, project, location, headers, env)` (ADC).
 fn create_client(
   model: &Model,
   project: String,
@@ -96,7 +89,6 @@ fn create_client(
   })
 }
 
-/// TS `createClientWithApiKey(model, apiKey, headers)` (Vertex express mode).
 fn create_client_with_api_key(
   model: &Model,
   api_key: String,
@@ -125,15 +117,11 @@ fn build_http_options(
   (!http_options.is_empty()).then_some(http_options)
 }
 
-/// A model base URL usable as-is: generated `{location}` templates are not.
 fn resolve_custom_base_url(base_url: &str) -> Option<String> {
   let trimmed = base_url.trim();
   (!trimmed.is_empty() && !trimmed.contains("{location}")).then(|| trimmed.to_owned())
 }
 
-/// Whether the base URL names an API version: a part of its path (or of
-/// the text, when it is no URL) between slashes is `v<digits>`, optionally
-/// `beta<digits>` after (the compiled core's [`ai_text::api_version`]).
 fn base_url_includes_api_version(base_url: &str) -> bool {
   match url::Url::parse(base_url) {
     Ok(url) => ai_text::api_version(url.path()),
@@ -147,8 +135,6 @@ fn build_google_auth_options(env: Option<&ProviderEnv>) -> Option<GoogleAuthOpti
     .map(|key_filename| GoogleAuthOptions { key_filename })
 }
 
-/// The explicit API key, unless it is empty, the ADC marker, or a
-/// `<placeholder>`.
 fn resolve_api_key(options: &GoogleRequestOptions) -> Option<String> {
   let api_key = options.stream.request.api_key.as_deref()?.trim();
   if api_key.is_empty()
@@ -160,7 +146,6 @@ fn resolve_api_key(options: &GoogleRequestOptions) -> Option<String> {
   Some(api_key.to_owned())
 }
 
-/// `/^<[^>]+>$/`.
 fn is_placeholder_api_key(api_key: &str) -> bool {
   api_key
     .strip_prefix('<')

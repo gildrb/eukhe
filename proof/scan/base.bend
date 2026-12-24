@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proofs of area scan
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc
@@ -148,7 +146,6 @@ def sc_ex(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}, ok
     case Wr.Bad{}:
       LLogicLogic.absurd_true(Sigma<&1, &1, FSc.Req, q => {x == Scan.spell_req(q, "") : String}>, ok)
 
-# Decode each field with an arbitrary suffix, then compose the stages.
 def sc_order(f: Sc.Order, rest: String) -> {Wr.Got{f, rest} == FSc.get_order(Wr.get_nat(Scan.spell_order(f, rest))) : Wr.Dec<Sc.Order>}:
   match f:
     case Sc.Asc{}:

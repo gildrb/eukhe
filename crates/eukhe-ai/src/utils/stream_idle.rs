@@ -9,17 +9,8 @@ use super::sleep::timer_duration;
 use super::stream_failure::{stream_stalled_failure, ProviderError};
 use crate::types::{OnProviderStreamEvent, ProviderRequestOptions};
 
-/// Default of `ProviderRequestOptions::stream_idle_timeout_ms`: five
-/// minutes, longer than the silent reasoning of providers that send
-/// nothing while they think.
 pub const DEFAULT_STREAM_IDLE_TIMEOUT_MS: f64 = 300_000.0;
 
-/// The stream's deadline as the compiled core keeps it (a stepper of
-/// `bend/ffi_retry_idle.bend`). Clones share it: `Models` puts one in the
-/// request's options (`ProviderRequestOptions::stream_clock`) for the row
-/// that runs it. It holds no rule: each event of the stream's life goes to
-/// the stepper, with its time since the deadline was armed, in the order
-/// it comes.
 #[derive(Clone, Debug)]
 pub struct StreamClock {
   deadline: Arc<Mutex<Deadline>>,
@@ -48,8 +39,6 @@ impl StreamClock {
     deadline.idle.life(now);
   }
 
-  /// Stop the clock until the hold drops; it then runs again from that
-  /// moment.
   #[must_use = "the clock runs again when the hold drops"]
   pub fn hold(&self) -> ClockHold {
     self.deadline().idle.hold();
@@ -58,7 +47,6 @@ impl StreamClock {
     }
   }
 
-  /// The deadline's timer fired: what the core says it does now.
   fn fire(&self) -> Option<Wake> {
     let mut deadline = self.deadline();
     let now = deadline.now_us();
@@ -66,7 +54,6 @@ impl StreamClock {
   }
 }
 
-/// A [`StreamClock::hold`].
 #[derive(Debug)]
 pub struct ClockHold {
   clock: StreamClock,
@@ -80,8 +67,6 @@ impl Drop for ClockHold {
   }
 }
 
-/// The deadline of one stream: its clock, the timer's first decision, and
-/// the abort of its request.
 #[derive(Debug)]
 pub(crate) struct StreamIdle {
   timeout_ms: f64,
@@ -91,13 +76,6 @@ pub(crate) struct StreamIdle {
 }
 
 impl StreamIdle {
-  /// Arm the deadline `request.stream_idle_timeout_ms` selects, from now;
-  /// `None` when the compiled core arms none (`R.idle.arm`: `0`, a
-  /// negative value and NaN disable it). The request's signal becomes one
-  /// that also aborts on a stall, its `stream_clock` this stream's clock,
-  /// and `observer` (the stream's provider-event observer, when the
-  /// options have one) is wrapped so every event the codec parses counts
-  /// as life, including events without content.
   #[tracing::instrument(level = "trace", skip_all)]
   pub(crate) fn arm<M>(
     request: &mut ProviderRequestOptions<M>,
@@ -138,15 +116,10 @@ impl StreamIdle {
     })
   }
 
-  /// Record a stream event.
   pub(crate) fn touch(&self) {
     self.clock.touch();
   }
 
-  /// Run `work` unless the stream stays silent past the deadline first
-  /// (`None`; `work` is dropped). The timer sleeps as the compiled core
-  /// answered (first at the arming, then at each fire); a stall, or no
-  /// answer (the deadline had stalled), ends the wait.
   pub(crate) async fn within<T>(&self, work: impl Future<Output = T>) -> Option<T> {
     tokio::pin!(work);
     let mut wake = Some(self.first);
@@ -164,7 +137,6 @@ impl StreamIdle {
     }
   }
 
-  /// Abort the stalled request and return its failure.
   #[tracing::instrument(level = "debug", skip_all, fields(timeout_ms = self.timeout_ms))]
   pub(crate) fn stall(&self) -> ProviderError {
     let failure = stream_stalled_failure(self.timeout_ms);

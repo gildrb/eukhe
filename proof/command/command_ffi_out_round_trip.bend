@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_out_round_trip
-#
-# PROOF of LAW command_ffi_out_round_trip: a key reply is its line (a
-# string that fits, wire_str_round_trip) and two Bools
-# (wire_bool_round_trip); each reads back, leaving rest.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

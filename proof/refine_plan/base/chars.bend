@@ -1,10 +1,5 @@
-# eukhe: lemmas of the refine_plan proofs about chars: Char.is_eq and
-# U32.is_eq are equality, and an ASCII uppercase letter lowercases to a
-# char other than `_`
-
 import Base
 import ../../base/logic/logic.bend as Logic
-
 
 def absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
   Logic.absurd_true(A, Equal.sym(Bool, False{}, True{}, e))
@@ -47,11 +42,9 @@ def word_eq(+n: Nat, +a: Word(n), +b: Word(n)) -> {Word.cmp(n, a, b) == EQ{} : C
         case WCon{+ab, +at} WCon{+bb, +bt}:
           e => cmp_eq_fin(p, at, bt, Word.cmp(p, at, bt), ab, bb, {==}, word_eq(p, at, bt), e)
 
-# 2, the high 27 bits of 65, 90 and 95
 def up.two() -> Word(27n):
   WCon{False{}, WCon{True{}, Word.zero(25n)}}
 
-# is_upper of a char whose high 27 bits compare t with 2
 def up.U(+b0: Bool, +b1: Bool, +b2: Bool, +b3: Bool, +b4: Bool, +t: Cmp) -> Bool:
   Bool.and(Cmp.is_ge(Word.cmp.fin(b0, True{}, Word.cmp.fin(b1, False{}, Word.cmp.fin(b2, False{}, Word.cmp.fin(b3, False{}, Word.cmp.fin(b4, False{}, t)))))), Cmp.is_le(Word.cmp.fin(b0, False{}, Word.cmp.fin(b1, True{}, Word.cmp.fin(b2, False{}, Word.cmp.fin(b3, True{}, Word.cmp.fin(b4, True{}, t)))))))
 
@@ -201,7 +194,6 @@ def up.fin(+b0: Bool, +b1: Bool, +b2: Bool, +b3: Bool, +b4: Bool, +y: Word(27n),
     case EQ{}:
       up.imp(b0, b1, b2, b3, b4, y, word_eq(27n, y, up.two())(et))(h0)
 
-# an ASCII uppercase letter lowercases to a char other than `_`
 def up.lower(+c: Char, +h: {Char.is_upper(c) == True{} : Bool}) -> up.G(c):
   match c:
     case Chr{x}:

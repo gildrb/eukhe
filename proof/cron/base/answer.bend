@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area cron share: the model's pause in
-# minutes is the spec's table, the entry's reply writers write what the
-# laws' spellers write, and the entry's answer to every request is the
-# laws' reply (each decision being its spec: proof/cron_store/base.bend).
-
 import Base
 import ../../../bend/cron.bend as Cr
 import ../../../bend/cron_store.bend as CS
@@ -12,9 +7,6 @@ import ../../../laws/cron.bend as Cron
 import ../../../laws/cron_store.bend as CronStore
 import ../../cron_store/base.bend as LCs
 import ../../cron_store/cron_open_exact.bend as PX9
-
-# Decisions
-# ---------
 
 def creq.delay(k: Nat) -> {Cr.delay(k) == CronStore.pause_min_spec(k) : Nat}:
   match k:
@@ -32,9 +24,6 @@ def creq.delay(k: Nat) -> {Cr.delay(k) == CronStore.pause_min_spec(k) : Nat}:
       {==}
     case 6n+r:
       {==}
-
-# Writers
-# -------
 
 def crw.status(st: Cr.Status, rest: String) -> {FC.put_status(st, rest) == Cron.spell_status(st, rest) : String}:
   match st:
@@ -85,7 +74,6 @@ def crw.back(b: CS.Back, +rest: String) -> {FC.put_back(b, rest) == Cron.spell_b
     case CS.Refire{}:
       {==}
 
-# a status, a next run and a count, as both write them
 def crw.snk(+st: Cr.Status, +n: CS.Next, +k: Nat, +rest: String) -> {FC.put_status(st, FC.put_next(n, Wr.put_nat(k, rest))) == Cron.spell_status(st, Cron.spell_next(n, Wr.put_nat(k, rest))) : String}:
   %crw.next(n, Wr.put_nat(k, rest)) : {FC.put_status(st, FC.put_next(n, Wr.put_nat(k, rest))) == Cron.spell_status(st, _) : String}
   crw.status(st, FC.put_next(n, Wr.put_nat(k, rest)))
@@ -134,10 +122,6 @@ def crw.made(x: CS.Made, +rest: String) -> {FC.put_made(x, rest) == Cron.spell_m
     case CS.Made{+st, +n, +k}:
       crw.status(st, Wr.put_nat(n, Wr.put_nat(k, rest)))
 
-# Answers
-# -------
-
-# the entry's answer to every request is the laws' reply to it
 def cran.answer(a: CS.Ask) -> {FC.answer(a) == Cron.spell_answer(a) : String}:
   match a:
     case CS.AskTake{+f, +c, +d, +n}:

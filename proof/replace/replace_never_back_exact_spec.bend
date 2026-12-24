@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW replace_never_back_exact_spec
-#
-# PROOF of LAW replace_never_back_exact_spec: the model keeps the builds seen,
-# the spec their ranks (rnb.ranks); a build's rank is the same both ways
-# (rnb.rank) and the model's order is rank_below (rk.lt_spec), so
-# not_below is rp_not_below (rnb.not_below) and never_back.go is
-# rp_never_back_spec.go for any builds seen (rnb.go).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
@@ -16,7 +8,6 @@ def rnb.rank(b: Rp.Build) -> {Rp.Build.rank(b) == Replace.rp_rank_of(b) : List<&
     case Rp.Build{r, i}:
       {==}
 
-# the ranks of builds
 def rnb.ranks(bs: List<&2, Rp.Build>) -> List<&2, List<&2, Nat>>:
   match bs:
     case Nil{}:

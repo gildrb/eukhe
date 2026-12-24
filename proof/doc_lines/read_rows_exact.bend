@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW read_rows_exact: an empty text computes; read's
-# rows of any other text are grep's (LAW grep_line_is_read_line), which
-# are the spec's (LAW grep_rows_exact)
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

@@ -18,20 +18,13 @@ use eukhe_durable::harness::COMPACTION_TASK;
 
 pub(crate) use super::HostDeps;
 
-/// The extension name.
 pub const COMPACTION_EXTENSION: &str = "eukhe.compaction";
 
-/// What the `eukhe.compaction` extension shares between its hook and its
-/// observer: the session's [`HostDeps`] and the compact-trigger auto-refine
-/// state.
 pub(crate) struct CompactionRuntime {
   pub(crate) deps: Arc<HostDeps>,
   pub(crate) autorefine: autorefine::AutoRefineState,
 }
 
-/// The `eukhe.compaction` extension of a session: the `before_compact`
-/// hook over the built-in compaction task and the post-commit observer
-/// started at open.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let runtime = Arc::new(CompactionRuntime {

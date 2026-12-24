@@ -1,35 +1,8 @@
-# compactor: the decisions that make a compactor call end (H1) and the
-# wait for a settled view end (H2), against any model reply.
-#
-# - A line (H1): at most `tries` calls; an empty or thinking-only reply is
-#   a try that ends the call; a follow-up not shorter than the best reply
-#   ends it too; the first reply that fits wins, else the shortest reply
-#   cut to `node` bytes at a character boundary, else the input cut so.
-#   A provider error fails the call.
-# - The settle (H2): every view line not built yet is a pending line with
-#   the failures it has left before the cap builds it from its input. Each
-#   outcome that counts (a saved line, a failed call) of a pending line's
-#   call lowers the measure (the failures left plus one, summed); a disk
-#   error and a stop change nothing. So the view settles after a bounded
-#   number of counted outcomes. A waiting turn stops no call it needs, and
-#   the queue starts one whenever a job slot is free and a needed line
-#   has no call (H2.1).
-#
-# Text is a list of characters by their UTF-8 width: lengths are bytes,
-# and a cut never splits a character. laws/compactor.bend states the
-# requirements (H1, H2, H2.1: R1 to R16) and their laws; proof/compactor/
-# proves them. `line.open`, `line.step` and `Pend.after` run as the
-# compiled core (entry bend/ffi_compactor.bend).
-
 import Base
 import ./optchat/bits.bend as OBits
 import ./optchat/node.bend as ONode
 import ./optchat/info.bend as OInfo
 
-# Text
-# ----
-
-# one character, by its UTF-8 width in bytes
 type W is Data:
   W1{}
   W2{}
@@ -47,7 +20,6 @@ def W.size(c: W) -> Nat:
     case W4{}:
       4n
 
-# bytes
 def Text.len(t: List<&2, W>) -> Nat:
   match t:
     case Nil{}:
@@ -55,7 +27,6 @@ def Text.len(t: List<&2, W>) -> Nat:
     case c <> rest:
       Nat.add(W.size(c), Text.len(rest))
 
-# the longest start of t within room bytes: never inside a character
 def cut(t: List<&2, W>, room: Nat) -> List<&2, W>:
   match t:
     case Nil{}:
@@ -73,16 +44,10 @@ def cut(t: List<&2, W>, room: Nat) -> List<&2, W>:
         case _ _:
           Nil{}
 
-# A line (H1)
-# -----------
-
-# A reply: a provider error (or no reply by the call's deadline), or its
-# text, thinking dropped and trimmed ([] when empty or thinking only).
 type Reply is Data:
   Erred{}
   Says{text: List<&2, W>}
 
-# how many calls a line made, and the line (None: the call failed)
 type Line is Data:
   Line{calls: Nat, line: Maybe<&2, List<&2, W>>}
 
@@ -101,8 +66,6 @@ def Line.more(o: Line) -> Line:
     case Line{c, l}:
       Line{1n+c, l}
 
-# a reply of len bytes is shorter than the best reply so far, of bl bytes
-# (any reply is, before the first)
 def shorter(+len: Nat, best: Maybe<&2, List<&2, W>>, bl: Nat) -> Bool:
   match best:
     case None{}:
@@ -110,7 +73,6 @@ def shorter(+len: Nat, best: Maybe<&2, List<&2, W>>, bl: Nat) -> Bool:
     case Some{b}:
       Nat.is_lt(len, bl)
 
-# the line when no reply fits: the best reply cut, else the input cut
 def line.end(+node: Nat, best: Maybe<&2, List<&2, W>>, input: List<&2, W>) -> List<&2, W>:
   match best:
     case None{}:
@@ -127,9 +89,6 @@ def line.next(fit: Bool, less: Bool, ws: List<&2, W>, +node: Nat, best: Maybe<&2
     case False{} True{}:
       Line.more(rec)
 
-# one call per try, while tries are left: rs are the model's replies in
-# order, best the shortest reply so far (each follow-up is shorter) and bl
-# its length
 def line.go(tries: Nat, +node: Nat, +best: Maybe<&2, List<&2, W>>, +bl: Nat, rs: List<&2, Reply>, +input: List<&2, W>) -> Line:
   match tries:
     case 0n:
@@ -150,24 +109,12 @@ def line.go(tries: Nat, +node: Nat, +best: Maybe<&2, List<&2, W>>, +bl: Nat, rs:
                   +len = Text.len(w <> t)
                   line.next(Nat.is_le(len, node), shorter(len, best, bl), w <> t, node, best, input, line.go(p, node, Some{w <> t}, len, rest, input))
 
-# the line of a node: input, at most tries calls, node bytes
 def line(tries: Nat, +node: Nat, +input: List<&2, W>, rs: List<&2, Reply>) -> Line:
   line.go(tries, node, None{}, 0n, rs, input)
 
-# The line, one reply at a time
-# ------------------------------
-# The shipped decision: the compactor asks the model, and before it asks
-# again it hands the reply to line.step, which ends the line or asks for
-# the next reply. Driven over the replies, the steps are `line` itself
-# (law line_steps), so every law of `line` holds for them.
-
-# a line being written: tries left, calls made, its size, the shortest
-# reply so far and its length, the input
 type Lst is Data:
   Lst{left: Nat, made: Nat, node: Nat, best: Maybe<&2, List<&2, W>>, bl: Nat, input: List<&2, W>}
 
-# how a line ends: the reply just read, whole, or cut to the node (the last
-# try); the best reply before it cut so; the input cut so; a failed call
 type Fin is Data:
   Whole{text: List<&2, W>}
   CutReply{text: List<&2, W>}
@@ -175,7 +122,6 @@ type Fin is Data:
   CutInput{text: List<&2, W>}
   Errored{}
 
-# after a reply: the line ends after so many calls, or the next call goes
 type Next is Data:
   Ends{calls: Nat, end: Fin}
   Asks{st: Lst}
@@ -192,7 +138,6 @@ def end.of(best: Maybe<&2, List<&2, W>>, input: List<&2, W>) -> Fin:
     case Some{b}:
       CutBest{b}
 
-# the line an end stands for
 def Fin.line(+node: Nat, e: Fin) -> Maybe<&2, List<&2, W>>:
   match e:
     case Whole{ws}:
@@ -206,7 +151,6 @@ def Fin.line(+node: Nat, e: Fin) -> Maybe<&2, List<&2, W>>:
     case Errored{}:
       None{}
 
-# with tries left, the next call goes; with none, the line ends
 def line.again(left: Nat, st: Lst) -> Next:
   match left st:
     case 0n Lst{l, made, node, best, bl, input}:
@@ -227,7 +171,6 @@ def line.says(fit: Bool, less: Bool, +p: Nat, +made: Nat, +node: Nat, best: Mayb
         case 1n+q:
           Asks{Lst{1n+q, 1n+made, node, Some{ws}, len, input}}
 
-# one reply of a line with tries left
 def line.step(st: Lst, r: Reply) -> Next:
   match st:
     case Lst{left, made, +node, best, +bl, input}:
@@ -247,11 +190,9 @@ def line.step(st: Lst, r: Reply) -> Next:
                   +b = best
                   line.says(Nat.is_le(len, node), shorter(len, b, bl), p, made, node, b, input, w <> t, len)
 
-# a line starts: with no tries, it is the input cut
 def line.open(+tries: Nat, node: Nat, input: List<&2, W>) -> Next:
   line.again(tries, Lst{tries, 0n, node, None{}, 0n, input})
 
-# the steps over the replies, in order (a missing reply fails the call)
 def line.drive(rs: List<&2, Reply>, n: Next, +node: Nat) -> Line:
   match rs n:
     case _ Ends{c, e}:
@@ -261,28 +202,16 @@ def line.drive(rs: List<&2, Reply>, n: Next, +node: Nat) -> Line:
     case r <> rest Asks{st}:
       line.drive(rest, line.step(st, r), node)
 
-# The settle (H2)
-# ---------------
-
-# A view line: built, or pending with n failures left before the failure
-# cap builds it from its input.
 type Pend is Data:
   Made{}
   Owed{n: Nat}
 
-# how a call of a pending line ends: its line is saved; the call failed
-# (a provider error, or past its deadline; at the cap the input cut is
-# saved then); the disk failed (the line's input could not be read, its
-# line or the input cut not saved); a waiting turn stopped it (H2.1)
 type Outcome is Data:
   Built{}
   Failed{}
   Disk{}
   Stopped{}
 
-# a saved line builds the line, and so does the failure with no failures
-# left (the cap); any other failure counts down; the disk and a stop
-# change nothing
 def Owed.after(o: Outcome, n: Nat) -> Pend:
   match o:
     case Built{}:
@@ -305,7 +234,6 @@ def Pend.after(p: Pend, o: Outcome) -> Pend:
     case Owed{n}:
       Owed.after(o, n)
 
-# the outcome counts: a line is saved, or the call failed
 def Outcome.lands(o: Outcome) -> Bool:
   match o:
     case Built{}:
@@ -317,7 +245,6 @@ def Outcome.lands(o: Outcome) -> Bool:
     case Stopped{}:
       False{}
 
-# the measure: per pending line, its failures left plus one
 def Pend.weight(p: Pend) -> Nat:
   match p:
     case Made{}:
@@ -349,7 +276,6 @@ def settled(ps: List<&2, Pend>) -> Bool:
 def Pend.pending(p: Pend) -> Bool:
   Bool.not(Pend.done(p))
 
-# line k is pending
 def pending_at(ps: List<&2, Pend>, k: Nat) -> Bool:
   match ps k:
     case Nil{} _:
@@ -359,8 +285,6 @@ def pending_at(ps: List<&2, Pend>, k: Nat) -> Bool:
     case p <> rest 1n+j:
       pending_at(rest, j)
 
-# a call of view line k ends with o; a call of no pending line (a built
-# line, a merge outside the view, a stale call) changes no line
 def hit(ps: List<&2, Pend>, k: Nat, o: Outcome) -> List<&2, Pend>:
   match ps k:
     case Nil{} _:
@@ -370,11 +294,9 @@ def hit(ps: List<&2, Pend>, k: Nat, o: Outcome) -> List<&2, Pend>:
     case p <> rest 1n+j:
       p <> hit(rest, j, o)
 
-# a call of view line k ended with o
 type End is Data:
   End{k: Nat, o: Outcome}
 
-# the calls' outcomes, in the order they end
 def run(es: List<&2, End>, ps: List<&2, Pend>) -> List<&2, Pend>:
   match es:
     case Nil{}:
@@ -382,7 +304,6 @@ def run(es: List<&2, End>, ps: List<&2, Pend>) -> List<&2, Pend>:
     case End{k, o} <> rest:
       run(rest, hit(ps, k, o))
 
-# how many of them counted (a saved line, a failed call) for a pending line
 def hits(es: List<&2, End>, +ps: List<&2, Pend>) -> Nat:
   match es:
     case Nil{}:
@@ -390,7 +311,6 @@ def hits(es: List<&2, End>, +ps: List<&2, Pend>) -> Nat:
     case End{+k, +o} <> rest:
       Nat.add(OBits.bit(Bool.and(pending_at(ps, k), Outcome.lands(o)), 0n), hits(rest, hit(ps, k, o)))
 
-# a line after the outcomes of its calls, in order
 def Pend.run(os: List<&2, Outcome>, p: Pend) -> Pend:
   match os:
     case Nil{}:
@@ -398,7 +318,6 @@ def Pend.run(os: List<&2, Outcome>, p: Pend) -> Pend:
     case o <> rest:
       Pend.run(rest, Pend.after(p, o))
 
-# the view's lines when a turn starts to wait, cap = 1+p failures each
 def settle.line(built: Bool, +p: Nat) -> Pend:
   match built:
     case True{}:
@@ -413,7 +332,6 @@ def settle.start(+p: Nat, +info: OInfo.Info, v: List<&2, ONode.Node>) -> List<&2
     case h <> rest:
       settle.line(OInfo.Info.built(info, h), p) <> settle.start(p, info, rest)
 
-# the view's lines not built
 def unbuilt(+info: OInfo.Info, v: List<&2, ONode.Node>) -> Nat:
   match v:
     case Nil{}:
@@ -421,10 +339,6 @@ def unbuilt(+info: OInfo.Info, v: List<&2, ONode.Node>) -> Nat:
     case h <> rest:
       Nat.add(OBits.bit(Bool.not(OInfo.Info.built(info, h)), 0n), unbuilt(info, rest))
 
-# Need first (H2.1)
-# -----------------
-
-# every node of ns is a line of v that is not built
 def needed(+info: OInfo.Info, +v: List<&2, ONode.Node>, ns: List<&2, ONode.Node>) -> Bool:
   match ns:
     case Nil{}:
@@ -432,8 +346,6 @@ def needed(+info: OInfo.Info, +v: List<&2, ONode.Node>, ns: List<&2, ONode.Node>
     case +n <> rest:
       Bool.and(Bool.and(ONode.Nodes.has(v, n), Bool.not(OInfo.Info.built(info, n))), needed(info, v, rest))
 
-# every node of bs that is a line of v not built is in ws: a stop that
-# leaves ws running spared every call the view needs
 def kept(+info: OInfo.Info, +v: List<&2, ONode.Node>, bs: List<&2, ONode.Node>, +ws: List<&2, ONode.Node>) -> Bool:
   match bs:
     case Nil{}:
@@ -441,8 +353,6 @@ def kept(+info: OInfo.Info, +v: List<&2, ONode.Node>, bs: List<&2, ONode.Node>, 
     case +b <> rest:
       Bool.and(OBits.Bool.implies(Bool.and(ONode.Nodes.has(v, b), Bool.not(OInfo.Info.built(info, b))), ONode.Nodes.has(ws, b)), kept(info, v, rest, ws))
 
-# some line of v is neither built nor busy: a line the turn needs that no
-# call builds
 def idle(+info: OInfo.Info, v: List<&2, ONode.Node>, +busy: List<&2, ONode.Node>) -> Bool:
   match v:
     case Nil{}:

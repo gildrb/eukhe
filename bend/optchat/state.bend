@@ -1,14 +1,6 @@
-# optchat: the chat's configuration, state and events (Cfg, St, Ev)
-
 import Base
 import ./node.bend as ONode
 import ./info.bend as OInfo
-
-# The chat
-# --------
-# The sizes: ph bytes for a line not summarized yet; the view's sawtooth
-# from ceil down to floor (gist §3.2); the compaction view's from cceil
-# down to cfloor (gist §4); jobs calls at once (gist §4).
 
 type Cfg is Data:
   Cfg{ph: Nat, ceil: Nat, floor: Nat, cceil: Nat, cfloor: Nat, jobs: Nat}
@@ -43,9 +35,6 @@ def Cfg.jobs(c: Cfg) -> Nat:
     case Cfg{ph, ce, fl, cc, cf, j}:
       j
 
-# T (in binary), the built nodes, the view, whether a batch is still
-# shrinking it, the compaction view, the ready merges (by level, then
-# index) and the nodes being built
 type St is Data:
   St{t: List<&2, Bool>, info: OInfo.Info, view: List<&2, ONode.Node>, shrink: Bool, cview: List<&2, ONode.Node>, ready: List<&2, ONode.Node>, busy: List<&2, ONode.Node>}
 
@@ -87,8 +76,6 @@ def St.busy(s: St) -> List<&2, ONode.Node>:
     case St{t, info, view, shrink, cview, ready, busy}:
       busy
 
-# What happens to the chat: a message is logged; a node is built (s
-# bytes); a node's call starts; a call fails (its node may start again).
 type Ev is Data:
   Msg{}
   Build{n: ONode.Node, size: Nat}

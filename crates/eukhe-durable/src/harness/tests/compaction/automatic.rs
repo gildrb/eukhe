@@ -47,7 +47,6 @@ fn threshold_input() -> JsonValue {
   JsonValue::parse(r#"{"reason":"threshold"}"#).unwrap()
 }
 
-/// Settled status, reason, and detail of an input.
 async fn settled_input(
   handle: &crate::harness::SubmissionHandle,
 ) -> (SubmissionStatus, Option<String>, Option<JsonValue>) {
@@ -66,8 +65,6 @@ fn model_error(detail: Option<&str>) -> (SubmissionStatus, Option<String>, Optio
     detail.map(JsonValue::from),
   )
 }
-
-// ─── Background threshold ─────────────────────────────────────────────────
 
 #[tokio::test]
 async fn starts_above_the_background_threshold_without_blocking_the_run_idle_waits_and_esc_ignore_it(
@@ -95,7 +92,6 @@ async fn starts_above_the_background_threshold_without_blocking_the_run_idle_wai
     live(&chat).await.compactions,
     Some(vec![status(task.id, false)])
   );
-  // Background work: neither conversation idle nor Esc waits for or stops it.
   chat.root.wait_for_idle(context()).await.unwrap();
   chat
     .root
@@ -123,9 +119,6 @@ async fn starts_above_the_background_threshold_without_blocking_the_run_idle_wai
   chat.harness.close(context()).await.unwrap();
 }
 
-/// Early compaction with a margin in percent of the window: 50 % of the
-/// 2000-token window puts the background threshold at 1500 - 1000 = 500,
-/// which the history crosses, so the turn starts a background compaction.
 #[tokio::test]
 async fn starts_above_a_window_percent_background_threshold() {
   let chat = open(OpenOptions {
@@ -195,9 +188,6 @@ async fn does_not_start_when_the_background_margin_is_0() {
   .await;
 }
 
-/// The keep window is capped below the size where compaction starts, so a
-/// context over it lacks a cut only when it has no history before its last
-/// candidate: a first input over the background threshold.
 #[tokio::test]
 async fn does_not_start_when_there_is_no_cut() {
   let chat = open(OpenOptions {
@@ -282,8 +272,6 @@ async fn stops_through_abort_task_and_conversation_abort_with_background() {
   }
 }
 
-// ─── Blocking threshold ───────────────────────────────────────────────────
-
 fn sections_of(message: &eukhe_types::pi_ai::Message) -> Vec<(String, Option<String>)> {
   match message {
     eukhe_types::pi_ai::Message::System(system) => system
@@ -305,8 +293,6 @@ async fn waits_for_its_compaction_which_appends_the_summary_before_the_request()
   .await;
   history(&chat).await;
   chat.set_policy(BLOCKING);
-  // A new section: preparation has a system entry to append, but must not
-  // append it before the wait.
   add_section(
     &chat.setup.registry,
     "extra",
@@ -345,7 +331,6 @@ async fn waits_for_its_compaction_which_appends_the_summary_before_the_request()
     live(&chat).await.compactions,
     Some(vec![status(child.id, true)])
   );
-  // Nothing was appended before the wait.
   assert_eq!(kinds(&chat.root).await.last().unwrap(), "pi.user");
   gate.resolve(());
   assert_eq!(
@@ -377,11 +362,6 @@ async fn waits_for_its_compaction_which_appends_the_summary_before_the_request()
   chat.harness.close(context()).await.unwrap();
 }
 
-/// The system prompt and tools lead a request after a compaction as before
-/// it: the new baseline goes ahead of the summary and the kept turns, so the
-/// request's cached prefix (prompt and tools) stays the same and only the
-/// summary and what follows it are new. Behind the kept answer, the baseline
-/// would ride mid-conversation and every compaction would write it again.
 #[tokio::test]
 async fn a_compaction_keeps_the_system_prompt_and_tools_leading_the_request() {
   let chat = open(OpenOptions {
@@ -411,7 +391,6 @@ async fn a_compaction_keeps_the_system_prompt_and_tools_leading_the_request() {
   turn(&chat, &text("u4", 150), "a4").await;
   let after = chat.faux.last_agent_messages();
   assert_eq!(chat.faux.summary_requests().len(), 1);
-  // The compaction kept an answer: the baseline came after it.
   assert!(after
     .iter()
     .any(|message| matches!(message, Message::Assistant(_))));
@@ -429,15 +408,6 @@ async fn a_compaction_keeps_the_system_prompt_and_tools_leading_the_request() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A compaction runs after the turn that crossed the threshold, at the
-/// next run's first request, never between the requests of a run (omp
-/// compacts once a turn ends too). The run's first request (about 670
-/// tokens) is past the blocking threshold (600) after a turn under it, and
-/// its tool result takes the second request to about 890, within the
-/// window (1000): the run goes on without a summary (it used to block
-/// before its first request, and a turn that crossed mid-run would block
-/// its second one and write the turn's own context to the cache again);
-/// the next run compacts first.
 #[tokio::test]
 async fn compacts_at_the_next_run_never_between_the_requests_of_a_run() {
   let chat = open(OpenOptions {
@@ -568,7 +538,6 @@ async fn fails_the_run_with_model_error_when_its_blocking_compaction_is_aborted_
   chat.harness.close(context()).await.unwrap();
 }
 
-/// Start an event stream recording every event.
 pub(super) async fn record_events(
   chat: &Chat,
 ) -> (
@@ -666,7 +635,6 @@ async fn wins_over_a_background_compaction_still_in_flight_which_then_settles_st
   reached.wait().await;
   let background = compaction_tasks(&chat).await.remove(0);
   chat.faux.summary(summary("BLOCKING"));
-  // Past the 2000-token window: the request blocks for its compaction.
   turn(&chat, &text("u5", 1400), "a5").await;
   let messages = chat
     .root
@@ -687,10 +655,6 @@ async fn wins_over_a_background_compaction_still_in_flight_which_then_settles_st
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A background compaction that finishes during a run queues its summary
-/// for the next boundary. A retry prepares again before that boundary, with
-/// the context still over the threshold: it must not start a second
-/// compaction of the history the queued summary replaces.
 #[tokio::test]
 async fn starts_no_background_compaction_while_a_summary_is_queued() {
   let chat = open(OpenOptions {
@@ -703,14 +667,11 @@ async fn starts_no_background_compaction_while_a_summary_is_queued() {
   chat.set_retry(1, 1.0);
   chat.faux.summary(summary("FIRST"));
   chat.faux.summary(summary("SECOND"));
-  // The first request holds the run until the summary is queued, then
-  // fails retryably.
   let gate = deferred();
   let reached = deferred();
   chat
     .faux
     .agent(gated(&gate, failure("overloaded"), Some(&reached)));
-  // The retry's request reads the compactions its preparation started.
   let started: Arc<Mutex<Option<Option<usize>>>> = Arc::default();
   let (harness, id, seen) = (chat.harness.clone(), chat.id(), Arc::clone(&started));
   chat.faux.agent(step(move |_| {
@@ -729,7 +690,6 @@ async fn starts_no_background_compaction_while_a_summary_is_queued() {
   reached.wait().await;
   let first = compaction_tasks(&chat).await.remove(0);
   let outcome = result(&chat, task_id(&first)).await;
-  // Queued, not placed: the run is still in its first request.
   let queued = submission(&chat, submission_id(&outcome))
     .await
     .status(context())
@@ -755,8 +715,6 @@ async fn starts_no_background_compaction_while_a_summary_is_queued() {
   assert!(first_user_text(&messages).contains("FIRST"));
   chat.harness.close(context()).await.unwrap();
 }
-
-// ─── Overflow ─────────────────────────────────────────────────────────────
 
 const ENABLED: CompactionPolicy = CompactionPolicy {
   enabled: true,
@@ -909,8 +867,6 @@ async fn fails_with_the_overflow_text_when_compaction_fails() {
   fails_with_the_overflow_text(|chat| chat.faux.summary(failure("bad request")), 1).await;
 }
 
-// Classification finds no cut, so no compaction starts and the ordinary
-// failure carries the text.
 #[tokio::test]
 async fn fails_with_the_overflow_text_when_compaction_cannot_cut() {
   fails_with_the_overflow_text(

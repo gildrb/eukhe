@@ -19,7 +19,6 @@ const NOTE_DOC: SessionDoc<JsonValue> = match SessionDoc::define(DocDefinition {
   Err(_) => panic!("valid definition"),
 };
 
-/// A Session with a controllable clock, starting at 0.
 struct Retained {
   storage: Arc<ControlledStorage>,
   session: Session,
@@ -65,7 +64,6 @@ impl Retained {
       .unwrap();
   }
 
-  /// A commit that writes nothing; its end evicts what expired.
   async fn empty_commit(&self) {
     self
       .session
@@ -74,7 +72,6 @@ impl Retained {
       .unwrap();
   }
 
-  /// Wait for every job queued on the line so far, eviction jobs included.
   async fn settle_line(&self) {
     self.session.read_on_line(async { Ok(()) }).await.unwrap();
   }
@@ -121,8 +118,6 @@ async fn evicts_an_unobserved_document_after_its_retention_and_reloads_it_on_nex
   assert_eq!(test.storage.document_read_count(), reads + 1);
   assert_eq!(test.sizes(), sizes(1, 1, 0));
 
-  // A read renews the last use: the document stays until a full retention
-  // passed after it, and reads from the cache meanwhile.
   test.set_now(1_500.0);
   assert_eq!(test.read().await, json(r#"{"count":1}"#));
   test.set_now(2_499.0);
@@ -133,7 +128,6 @@ async fn evicts_an_unobserved_document_after_its_retention_and_reloads_it_on_nex
   test.empty_commit().await;
   assert_eq!(test.sizes(), sizes(0, 0, 0));
 
-  // A write after the reload continues from the stored value.
   test.write(2).await;
   assert_eq!(test.read().await, json(r#"{"count":2}"#));
   test.session.close(context()).await.unwrap();
@@ -164,13 +158,11 @@ async fn keeps_a_document_a_watch_or_document_state_observes() {
   assert_eq!(test.read().await, json(r#"{"count":1}"#));
   assert_eq!(test.storage.document_read_count(), reads);
 
-  // One observer left still pins the incarnation.
   state.dispose().unwrap();
   test.set_now(10_000.0);
   test.empty_commit().await;
   assert_eq!(test.sizes(), sizes(1, 0, 1));
 
-  // Once the last detaches, the document is idle from then on.
   watch.cancel();
   assert_eq!(test.sizes(), sizes(1, 1, 0));
   test.set_now(10_999.0);

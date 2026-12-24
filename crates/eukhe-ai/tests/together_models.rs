@@ -8,10 +8,8 @@ use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_types::pi_ai::Model;
 use serde_json::json;
 
-/// Serializes process-env mutation within this binary.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Restores `TOGETHER_API_KEY` on drop (the TS `afterEach`).
 struct RestoreEnv(Option<String>);
 
 impl Drop for RestoreEnv {

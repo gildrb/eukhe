@@ -11,7 +11,6 @@ use crate::utils::diagnostics::ErrorObject;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::transcript::normalize_context;
 
-/// A chat model from its TS object-literal fields.
 pub(crate) fn model(fields: &JsonValue) -> Model {
   let mut object = json!({
       "name": fields["id"],
@@ -27,18 +26,15 @@ pub(crate) fn model(fields: &JsonValue) -> Model {
   serde_json::from_value(object).expect("model")
 }
 
-/// A built-in catalog model (TS `getModel(provider, id)`).
 pub(crate) fn builtin_model(provider: &str, id: &str) -> Model {
   crate::providers::all::get_builtin_model(provider, id).expect("builtin model")
 }
 
-/// `normalizeContext(context)` of a TS context literal.
 pub(crate) fn context(value: &JsonValue) -> TranscriptContext {
   let context: Context = serde_json::from_value(value.clone()).expect("context");
   normalize_context(context)
 }
 
-/// An assistant message literal with zero usage.
 pub(crate) fn assistant(api: &str, provider: &str, model: &str, content: &JsonValue) -> JsonValue {
   json!({
       "role": "assistant",
@@ -55,13 +51,10 @@ pub(crate) fn assistant(api: &str, provider: &str, model: &str, content: &JsonVa
   })
 }
 
-/// A single user "hello" message context.
 pub(crate) fn hello_context() -> TranscriptContext {
   context(&json!({ "messages": [{ "role": "user", "content": "hello", "timestamp": 0 }] }))
 }
 
-/// An `onPayload` hook that stores the payload and throws
-/// `payload captured` (the thinking-level-map capture helpers).
 pub(crate) fn capturing_on_payload() -> (OnPayload<Model>, Arc<Mutex<Option<JsonValue>>>) {
   let captured = Arc::new(Mutex::new(None));
   let sink = Arc::clone(&captured);
@@ -72,9 +65,6 @@ pub(crate) fn capturing_on_payload() -> (OnPayload<Model>, Arc<Mutex<Option<Json
   (hook, captured)
 }
 
-/// Run a `streamSimple` with a capturing `onPayload` and return the payload.
-/// Holds the SDK mock's test lock: the request constructs a real client,
-/// which a concurrently installed mock would otherwise record.
 pub(crate) async fn capture_simple_payload(
   stream_simple: fn(&Model, &TranscriptContext, SimpleStreamOptions) -> AssistantMessageEventStream,
   model: &Model,
@@ -109,11 +99,9 @@ pub(crate) async fn capture_simple_payload(
   payload.expect("payload was not captured")
 }
 
-/// One HTTP request received by [`serve_once`].
 #[derive(Debug, Clone)]
 pub(crate) struct CapturedRequest {
   pub(crate) request_line: String,
-  /// Lowercase header names in arrival order.
   pub(crate) headers: Vec<(String, String)>,
   pub(crate) body: String,
 }
@@ -128,8 +116,6 @@ impl CapturedRequest {
   }
 }
 
-/// Serve one HTTP/1.1 response on a local port; returns the base URL and
-/// the captured request.
 pub(crate) async fn serve_once(
   status_line: &'static str,
   content_type: &'static str,

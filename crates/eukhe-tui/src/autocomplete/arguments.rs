@@ -6,9 +6,6 @@ use super::{
 };
 use crate::command_paths::Resolution;
 
-/// The text of `line` after its first `n` words (words split by spaces,
-/// as the command paths read them); none when the line ends in its
-/// `n`-th word.
 fn after_words(line: &str, n: usize) -> Option<&str> {
   (0..n).try_fold(line, |rest, _| {
     let rest = rest.trim_start_matches(' ');
@@ -28,9 +25,6 @@ fn row_item(value: &str, description: &str, hint: Option<&str>) -> CompletionIte
 }
 
 impl CombinedAutocompleteProvider {
-  /// The path a command line names (its names with one space between)
-  /// and its argument text; none for a line still in its last name
-  /// (one word: no call into the command rules).
   fn argument_text<'a>(&self, line: &'a str) -> Option<(Vec<String>, &'a str)> {
     if !line.trim_start_matches(' ').contains(' ') {
       return None;
@@ -58,11 +52,6 @@ impl CombinedAutocompleteProvider {
     }
   }
 
-  /// The argument place a command line (`line`: the text after the `/`,
-  /// the cursor at its end) is at, from one resolve: its rows (maybe
-  /// none) and what the place expects (`<dollars>` after
-  /// `/budget set cost=`; a path without an argument text shows its
-  /// usage until its text starts). None without rows or hint.
   #[must_use]
   pub fn argument_place(&self, line: &str) -> Option<Suggestions> {
     let (path, text) = self.argument_text(line)?;
@@ -99,20 +88,10 @@ impl CombinedAutocompleteProvider {
     (!place.items.is_empty() || place.hint.is_some()).then_some(place)
   }
 
-  /// The menu of a line whose resolved path is `path` and argument text
-  /// `text` lists no children: the menu walks the words before the last
-  /// and lists the children of the path it lands on, and a walk past
-  /// the path never returns to it, so a text holding a whole word past
-  /// the path, or a path without children, answers none.
   fn menu_lists_none(&self, path: &[String], text: &str) -> bool {
     text.trim_start_matches(' ').contains(' ') || self.table.children(path).next().is_none()
   }
 
-  /// The rows past a slash command's name (`before`: the chars before
-  /// the cursor): the children of the path the line names, else the
-  /// argument place of a command alone on the prompt with the cursor at
-  /// its end. A key in an argument text asks the command rules once
-  /// (the resolve), skipping a menu that lists none.
   pub(super) fn command_rows(
     &self,
     lines: &[String],
@@ -134,9 +113,6 @@ impl CombinedAutocompleteProvider {
       .or_else(|| argument.and_then(|(path, text)| self.place_of(&path, text)))
   }
 
-  /// A row of the argument menu applied: the token at the cursor
-  /// becomes the row's value, a space follows unless the value takes
-  /// its own (`cost=`). None for an item that is no row of the line.
   pub(super) fn apply_argument(
     &self,
     lines: &[String],
@@ -160,7 +136,6 @@ impl CombinedAutocompleteProvider {
     })
   }
 
-  /// Replace the live values of one source (the open effects' ids).
   pub fn set_live_values(&mut self, source: LiveValues, items: Vec<CompletionItem>) {
     self.live.insert(source, items);
   }

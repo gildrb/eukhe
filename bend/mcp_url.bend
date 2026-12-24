@@ -1,27 +1,4 @@
-# mcp_url: whether a URL host is a literal loopback, private, link-local or
-# unspecified address, or a `localhost` name (Rust: eukhe-bend
-# rules/mcp_url.rs, asked by the MCP catalog validator of eukhe-core for
-# every HTTPS endpoint). A structural check only: no DNS.
-#
-# - The host is read without its leading `[`s and trailing `]`s, its ASCII
-#   letters lowercased.
-# - `localhost` and every name ending `.localhost` are refused.
-# - Four dot-separated parts that each read as a Rust u32 (an optional `+`,
-#   then decimal digits, at most 4294967295) are an IPv4 address: refused
-#   when a part is past 255, else when it is in 0/8, 10/8, 127/8,
-#   169.254/16, 172.16/12 or 192.168/16. The first part that is no u32 or
-#   is past 255 decides: no u32 makes the host no IPv4 address.
-# - Else a host with `:` is an IPv6 address of eight 16-bit hex words
-#   (split at its first `::`, which stands for the missing zero words; an
-#   empty word is 0): refused when malformed, unspecified, loopback,
-#   IPv4-mapped (::ffff:a.b.c.d) to a refused IPv4 range, in fe80::/10 or
-#   in fc00::/7.
-# Pure: no IO, no @unsafe.
-
 import Base
-
-# Text
-# ----
 
 def drop_open.at(b: Bool, c: Char, t: String, r: String) -> String:
   match b:
@@ -30,7 +7,6 @@ def drop_open.at(b: Bool, c: Char, t: String, r: String) -> String:
     case False{}:
       SCon{c, t}
 
-# s without its leading `[`s
 def drop_open(s: String) -> String:
   match s:
     case SNil{}:
@@ -49,7 +25,6 @@ def drop_close.at(b: Bool, c: Char, r: String) -> String:
     case False{}:
       SCon{c, r}
 
-# s without its trailing `]`s
 def drop_close(s: String) -> String:
   match s:
     case SNil{}:
@@ -57,7 +32,6 @@ def drop_close(s: String) -> String:
     case SCon{+c, t}:
       drop_close.at(Char.is_eq(c, ']'), c, drop_close(t))
 
-# the host as the checks read it
 def bare(h: String) -> String:
   String.to_lower(drop_close(drop_open(h)))
 
@@ -68,7 +42,6 @@ def drop_zeros.at(b: Bool, c: Char, t: String, r: String) -> String:
     case False{}:
       SCon{c, t}
 
-# s without its leading `0`s
 def drop_zeros(s: String) -> String:
   match s:
     case SNil{}:
@@ -83,7 +56,6 @@ def unsigned.at(b: Bool, c: Char, t: String) -> String:
     case False{}:
       SCon{c, t}
 
-# the digits of a Rust unsigned number: s without its one leading `+`
 def unsigned(s: String) -> String:
   match s:
     case SNil{}:
@@ -91,10 +63,6 @@ def unsigned(s: String) -> String:
     case SCon{+c, t}:
       unsigned.at(Char.is_eq(c, '+'), c, t)
 
-# Decimal parts
-# -------------
-
-# A dot-separated part: an octet, a u32 past 255, or no u32
 type Part is Data:
   POct{v: U32}
   PBig{}
@@ -107,7 +75,6 @@ def all_dec(s: String) -> Bool:
     case SCon{c, t}:
       Bool.and(Char.is_digit(c), all_dec(t))
 
-# the value of decimal digits, folded onto v
 def dec(s: String, v: U32) -> U32:
   match s:
     case SNil{}:
@@ -144,7 +111,6 @@ def part.short(b: Bool, +g: String) -> Part:
     case False{}:
       part.long(Nat.is_le(String.length(g), 9n), g)
 
-# the part of significant digits g (no leading zero)
 def part.sig(+g: String) -> Part:
   part.short(Nat.is_le(String.length(g), 3n), g)
 
@@ -159,10 +125,6 @@ def part(s: String) -> Part:
   +d = unsigned(s)
   part.digits(Bool.and(Bool.not(String.is_empty(d)), all_dec(d)), d)
 
-# IPv4
-# ----
-
-# A host read as IPv4: not four u32 parts, refused, or its four octets
 type V4 is Data:
   V4No{}
   V4Bad{}
@@ -195,7 +157,6 @@ def quad.b(a: U32, q: Part, r: Part, s: Part) -> V4:
     case PNone{}:
       V4No{}
 
-# four parts, read in order: the first that is no octet decides
 def quad(p: Part, q: Part, r: Part, s: Part) -> V4:
   match p:
     case POct{a}:
@@ -231,12 +192,8 @@ def v4.parts(ps: List<&2, String>) -> V4:
 def v4(b: String) -> V4:
   v4.parts(String.split(b, '.'))
 
-# the first two octets of a refused IPv4 range
 def private_ab(+a: U32, +b: U32) -> Bool:
   Bool.or(Bool.or(U32.is_eq(a, 127), Bool.or(U32.is_eq(a, 10), U32.is_eq(a, 0))), Bool.or(Bool.and(U32.is_eq(a, 172), Bool.and(U32.is_ge(b, 16), U32.is_le(b, 31))), Bool.or(Bool.and(U32.is_eq(a, 192), U32.is_eq(b, 168)), Bool.and(U32.is_eq(a, 169), U32.is_eq(b, 254)))))
-
-# IPv6
-# ----
 
 def is_hex(c: Char) -> Bool:
   match c:
@@ -262,7 +219,6 @@ def hex_digit(c: Char) -> U32:
     case Chr{+x}:
       hex_digit.at(U32.is_le(x, 57), x)
 
-# the value of hex digits, folded onto v
 def hex(s: String, v: U32) -> U32:
   match s:
     case SNil{}:
@@ -285,7 +241,6 @@ def word.digits(b: Bool, d: String) -> Maybe<&2, U32>:
     case False{}:
       None{}
 
-# a 16-bit word: an empty part is 0, else a Rust u16 in radix 16
 def word(s: String) -> Maybe<&2, U32>:
   match s:
     case SNil{}:
@@ -305,7 +260,6 @@ def words.cons(m: Maybe<&2, U32>, r: Maybe<&2, List<&2, U32>>) -> Maybe<&2, List
         case Some{ws}:
           Some{w <> ws}
 
-# the words of the parts, or None when one is malformed
 def words(ps: List<&2, String>) -> Maybe<&2, List<&2, U32>>:
   match ps:
     case Nil{}:
@@ -327,8 +281,6 @@ def any_empty(ps: List<&2, String>) -> Bool:
     case p <> t:
       Bool.or(String.is_empty(p), any_empty(t))
 
-# The address split at its first `::`: no `::`, or the text before it and
-# after it
 type Halves is Data:
   One{all: String}
   Two{head: String, tail: String}
@@ -354,7 +306,6 @@ def halves(s: String) -> Halves:
     case SCon{+c, +t}:
       halves.at(Bool.and(Char.is_eq(c, ':'), String.starts_with(t, ":")), c, t, halves(t))
 
-# the parts of a side of `::`: none when it is empty
 def side(s: String) -> List<&2, String>:
   match s:
     case SNil{}:
@@ -401,17 +352,14 @@ def expand.of(h: Halves) -> Maybe<&2, List<&2, U32>>:
     case Two{a, b}:
       expand.two(side(a), side(b))
 
-# the eight words of an IPv6 address, or None when malformed
 def expand(s: String) -> Maybe<&2, List<&2, U32>>:
   expand.of(halves(s))
 
-# the refused IPv6 ranges, over eight words
 def v6.check(+w0: U32, +w1: U32, +w2: U32, +w3: U32, +w4: U32, +w5: U32, +w6: U32, +w7: U32) -> Bool:
   +z5 = Bool.and(U32.is_eq(w0, 0), Bool.and(U32.is_eq(w1, 0), Bool.and(U32.is_eq(w2, 0), Bool.and(U32.is_eq(w3, 0), U32.is_eq(w4, 0)))))
   +z7 = Bool.and(z5, Bool.and(U32.is_eq(w5, 0), U32.is_eq(w6, 0)))
   Bool.or(Bool.and(z7, Bool.or(U32.is_eq(w7, 0), U32.is_eq(w7, 1))), Bool.or(Bool.and(z5, Bool.and(U32.is_eq(w5, 65535), private_ab(U32.shrn(w6, 8n), U32.and(w6, 255)))), Bool.or(Bool.and(U32.is_ge(w0, 65152), U32.is_le(w0, 65215)), Bool.and(U32.is_ge(w0, 64512), U32.is_le(w0, 65023)))))
 
-# eight words checked; any other count (never expanded) is refused
 def v6.words(ws: List<&2, U32>) -> Bool:
   match ws:
     case Nil{}:
@@ -465,9 +413,6 @@ def v6(b: Bool, s: String) -> Bool:
     case False{}:
       False{}
 
-# The check
-# ---------
-
 def after_v4(v: V4, +s: String) -> Bool:
   match v:
     case V4No{}:
@@ -484,7 +429,6 @@ def refused.at(named: Bool, +s: String) -> Bool:
     case False{}:
       after_v4(v4(s), s)
 
-# whether the host h is refused
 def refused(h: String) -> Bool:
   +s = bare(h)
   refused.at(Bool.or(String.eq(s, "localhost"), String.ends_with(s, ".localhost")), s)

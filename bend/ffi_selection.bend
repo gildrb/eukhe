@@ -1,35 +1,6 @@
-# ffi_selection: the stepper of the compiled Bend core for the fullscreen
-# chat's text selection (crates/eukhe-tui/src/selection.rs): its state is
-# the selection of bend/selection.bend, kept in the Bend heap; each step
-# is one input (`M.step`), and the reply is what Rust shows, copies and
-# scrolls. The codec is the wire format of bend/wire.bend:
-#
-#   open     (nothing)                      reply: Out (nothing selected)
-#   step     Ev                             reply: Out
-#   Ev       0, Cell, time, Gs (press) | 1, Cell, lo, hi (drag)
-#            | 2, count, Row... (release) | 3 (key) | 4 (Esc) | 5 (wheel)
-#            | 6 (content changed)
-#   Cell     row, col
-#   Row      Wrap, Gs
-#   Wrap     0 single | 1 head | 2 continuation
-#   Gs       count, glyph...                (0 a blank, w >= 1 w cells wide)
-#   Out      Sel, Copy, Pan, eat: Bool
-#   Sel      0 (none) | 1, Cell, Cell       (start, end; both in)
-#   Copy     0 (none) | 1, count, Piece...
-#   Piece    row, from, to, nl: Bool        (glyphs from..to-1 of release row
-#                                            `row`, after a newline when nl)
-#   Pan      0 none | 1 up | 2 down
-#
-# A malformed input, or one with input left over, answers the wire's
-# error form and keeps the state; an open with input opens the refused
-# state, which answers every step with the error form.
-
 import Base
 import ./wire.bend as W
 import ./selection.bend as M
-
-# Decoders
-# --------
 
 def get_cell.col(row: Nat, r: W.Dec<Nat>) -> W.Dec<M.Cell>:
   match r:
@@ -183,9 +154,6 @@ def get_ev.go(r: W.Dec<Nat>) -> W.Dec<M.Ev>:
 def get_ev(s: String) -> W.Dec<M.Ev>:
   get_ev.go(W.get_nat(s))
 
-# Encoders
-# --------
-
 def put_cell(c: M.Cell, rest: String) -> String:
   match c:
     case M.Cell{row, col}:
@@ -226,10 +194,6 @@ def put_out(o: M.Out, rest: String) -> String:
     case M.Out{s, c, p, e}:
       put_sel(s, put_copy(c, put_pan(p, W.put_bool(e, rest))))
 
-# The stepper
-# -----------
-
-# the selection of the chat surface, or a refused open
 type St is Data:
   Live{s: M.St}
   Refused{}
@@ -241,7 +205,6 @@ def open.go(done: Bool) -> St & String:
     case False{}:
       (Refused{}, W.err("selection: open takes no input"))
 
-# open: nothing selected
 def open(input: String) -> St & String:
   open.go(W.end(input))
 
@@ -264,8 +227,6 @@ def step.ev(s: M.St, r: W.Dec<M.Ev>) -> St & String:
     case W.Bad{}:
       (Live{s}, W.err("selection: malformed event"))
 
-# step: one input of the selection; the reply is what to show, copy and
-# scroll
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{s}:

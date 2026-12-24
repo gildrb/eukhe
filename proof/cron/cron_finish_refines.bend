@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW cron_finish_refines
-# p runs the job and holds its claim: the model's finish step releases the
-# claim and, for an active job, counts the result (the premises take the
-# model through `finish.run` and `finish.claim`). Then a case split on the
-# status, the result and the schedule: a skip rolls an interval, added in
-# units by the spec and scaled whole by the model (LSc.crsc.dist); a failure
-# under the cap backs off to the later of the next run and the pause's
-# end, which the spec computes on scaled times (crf.later: the order of
-# scaled times is the order of the times, LSc.crsc.lt_mul) with the pause in
-# minutes the model's (LAn.creq.delay).
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
@@ -31,7 +20,6 @@ def crf.pick(b: Bool, +n: Nat, +w: Nat, +u: Nat) -> {Nat.mul(Cr.later.pick(b, n,
     case False{}:
       {==}
 
-# the later of two times, scaled, is the later of the two scaled times
 def crf.later(nx: Maybe<&2, Nat>, +w: Nat, +v: Nat) -> {Nat.mul(Cr.later(nx, w), 1n+v) == CronStore.later_spec(Cron.scale_opt(nx, 1n+v), Nat.mul(w, 1n+v)) : Nat}:
   match nx:
     case None{}:
@@ -50,8 +38,6 @@ def crf.fail(b: Bool, +v: Nat, +c: Nat, +i: Nat, +n: Nat, +nx: Maybe<&2, Nat>, +
     case False{}:
       {==}
 
-# after the claim is released: a case split on the status, the result and
-# the schedule
 def crf.own(st: Cr.Status, o: Cr.Out, s: Cr.Sched, +v: Nat, +p: Nat, +c: Nat, +x: Nat, +i: Nat, +nx: Maybe<&2, Nat>, +k: Nat, +cl: Maybe<&2, Cr.Claim>, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>) -> {Cron.fin_view(CronStore.finish_spec(1n+v, CS.Fact{st, Cron.plan_of(s, 1n+v), Cron.scale_opt(nx, 1n+v), k}, Cron.ran_of(o), Cron.failed_of(o), Nat.mul(c, 1n+v)), Cr.Job{i, s, st, nx, k, cl, rs, ss, h}, 1n+v) == Cron.view(Cr.finish.own(True{}, Cr.Claim{x, p}, c, o, i, s, st, nx, k, Cr.drop(p, rs), ss, h), 1n+v) : Cron.View()}:
   match st:
     case Cr.Active{}:

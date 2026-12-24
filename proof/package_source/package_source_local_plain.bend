@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW package_source_local_plain
-#
-# PROOF: trimmed, the value is c then the rest (LA.psb.trim_pre: c is not
-# White_Space); c is none of the prefixes' first letters, so the value
-# starts with no prefix.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga

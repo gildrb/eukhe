@@ -1,51 +1,6 @@
-# ffi_doc_search: the entry of the compiled Bend core for grep
-# (crates/eukhe-docs/src/grep/mod.rs), over
-# the rules of bend/doc_search.bend. Every request and every reply is one
-# list of Nats of the wire (bend/wire.bend: its count, then its items); a
-# Bool is 0 (false) or 1 (true), a Maybe<Nat> is 0 (none) or 1 + its
-# value.
-#
-# The calls (`ffi`):
-#   page    [0, t, s, k, multi]      grep: the page of t matching files
-#     reply [next, past, i ...]      the files on the page (walk order)
-#   limit   [1, l, c ...]            the match limit l over the page's
-#                                    files with c matches each
-#     reply [cut, kept ...]          what each file keeps
-#   scope   [2, roots, dirs, skip, lim]  grep's scope: the path's roots,
-#                                    how many are directories, the skip
-#                                    and the match limit asked (Maybe)
-#     reply [multi, p, s, k]         several files; matches a file keeps;
-#                                    the page (S, K)
-#
-# The stepper of grep's walk (`open`, `step`), one file at a time:
-#   open    [p, s, k, rem, t, maxb]  P matches a file at most, the page
-#                                    (S, K), REM matches in all, t files,
-#                                    MAXB bytes searched of a file
-#     reply empty
-#   ask     [0, (start, stop) ...]   the next file, its line ranges (stop:
-#                                    0 open, 1 + its end line)
-#     reply [0, t] | [1, fetch]      stop: the t files left are not
-#                                    searched | search it, fetch matches
-#   opened  [1, h, big]              the file holds h matches (in the part
-#                                    searched; big: over MAXB)
-#   skipped [2, why]                 0 binary, 1 unreadable, 2 excluded,
-#                                    3 symlink, 4 walk error
-#     reply [class, cut, partial, kept]   class: 0 no match, 1 shown (its
-#                                    bytes are kept for the page), 2 paged
-#                                    out, 3 not searched, 4 + why skipped
-#
-# A malformed input (one that is not the list of a request, has input
-# left over, or a list of another shape) answers the wire's error form; a
-# step keeps the walk then, and a malformed open opens the refused state,
-# which answers every step with the error form. laws/doc_search.bend pins
-# the entry.
-
 import Base
 import ./wire.bend as W
 import ./doc_search.bend as M
-
-# Values as Nats
-# --------------
 
 def bitn(b: Bool) -> Nat:
   match b:
@@ -87,9 +42,6 @@ def cls.n(c: M.Class) -> Nat:
     case M.Skipped{w}:
       Nat.add(4n, why.n(w))
 
-# Nats as values
-# --------------
-
 def bit(n: Nat) -> Maybe<&2, Bool>:
   match n:
     case 0n:
@@ -130,7 +82,6 @@ def ranges.cons(a: M.Range, r: Maybe<&2, List<&2, M.Range>>) -> Maybe<&2, List<&
     case Some{t}:
       Some{a <> t}
 
-# the ranges of start, stop pairs
 def ranges(xs: List<&2, Nat>) -> Maybe<&2, List<&2, M.Range>>:
   match xs:
     case Nil{}:
@@ -141,9 +92,6 @@ def ranges(xs: List<&2, Nat>) -> Maybe<&2, List<&2, M.Range>>:
           None{}
         case z <> u:
           ranges.cons(M.Range{a, stop(z)}, ranges(u))
-
-# The calls
-# ---------
 
 type Req is Data:
   PageQ{t: Nat, s: Nat, k: Nat, multi: Bool}
@@ -210,7 +158,6 @@ def req.c(xs: List<&2, Nat>) -> Maybe<&2, Req>:
                     case x <> f:
                       None{}
 
-# the request a list spells
 def req(xs: List<&2, Nat>) -> Maybe<&2, Req>:
   match xs:
     case Nil{}:
@@ -226,7 +173,6 @@ def req(xs: List<&2, Nat>) -> Maybe<&2, Req>:
         case 3n+x:
           None{}
 
-# the page of t matching files, worked out from t (no list of t files)
 def answer.page(+t: Nat, +s: Nat, +k: Nat, +multi: Bool) -> List<&2, Nat>:
   maybn(M.grep.next.n(multi, t, s, k)) <> bitn(M.grep.past.n(multi, t, s)) <> M.page.n(t, s, k)
 
@@ -235,7 +181,6 @@ def answer.scope(sc: M.Scope) -> List<&2, Nat>:
     case M.Scope{m, p, s, k}:
       [bitn(m), p, s, k]
 
-# the answer of a call, as its list
 def answer(q: Req) -> List<&2, Nat>:
   match q:
     case PageQ{t, s, k, m}:
@@ -266,22 +211,13 @@ def ffi.got(r: W.Dec<List<&2, Nat>>) -> String:
     case W.Bad{}:
       W.err("doc_search: malformed request")
 
-# ffi: one call (a page, the match limit, a glob)
 def ffi(input: String) -> String:
   ffi.got(W.get_list(~Nat, ~W.get_nat, input))
 
-# The walk of grep
-# ----------------
-
-# a walk: P matches a file at most, the page (S, K), REM matches left, N
-# matching files so far, T files not met yet, MAXB bytes searched of a
-# file; or a refused open
 type St is Data:
   Walk{p: Nat, s: Nat, k: Nat, rem: Nat, n: Nat, t: Nat, maxb: Nat}
   Shut{}
 
-# an event of the walk: the next file is asked for, with its line ranges;
-# or what the file met held
 type Ev is Data:
   Ask{rs: List<&2, M.Range>}
   Met{f: M.Form}
@@ -333,7 +269,6 @@ def ev.s(xs: List<&2, Nat>) -> Maybe<&2, Ev>:
         case x <> b:
           None{}
 
-# the event a list spells
 def ev(xs: List<&2, Nat>) -> Maybe<&2, Ev>:
   match xs:
     case Nil{}:
@@ -401,15 +336,12 @@ def open.got(r: W.Dec<List<&2, Nat>>) -> St & String:
     case W.Bad{}:
       (Shut{}, W.err("doc_search: malformed open"))
 
-# open: a walk with the limits of the input, no matching file met yet
 def open(input: String) -> St & String:
   open.got(W.get_list(~Nat, ~W.get_nat, input))
 
 def reply(xs: List<&2, Nat>) -> String:
   W.put_list(~Nat, ~W.put_nat, xs, "")
 
-# the next file: none when no match is left to keep (the t files left are
-# not searched), else the matches to fetch from it
 def step.ask(+p: Nat, +s: Nat, +k: Nat, rem: Nat, +n: Nat, +t: Nat, +maxb: Nat, rs: List<&2, M.Range>) -> St & String:
   match rem:
     case 0n:
@@ -422,7 +354,6 @@ def step.met.nats(o: M.Out, +kept: Nat) -> List<&2, Nat>:
     case M.Out{i, c, cut, pa}:
       [cls.n(c), bitn(cut), bitn(pa), kept]
 
-# what a file held: its class, cut, searched in part, matches kept
 def step.met(+p: Nat, +s: Nat, +k: Nat, +rem: Nat, +n: Nat, t: Nat, +maxb: Nat, f: M.Form) -> St & String:
   +e = {M.Ent{0n, f} : M.Ent}
   +o = M.out(e, p, s, k, rem, n)
@@ -457,6 +388,5 @@ def step.got(st: St, r: W.Dec<List<&2, Nat>>) -> St & String:
     case W.Bad{}:
       step.ev(st, None{})
 
-# step: one event of the walk; the reply is the decision on it
 def step(st: St, input: String) -> St & String:
   step.got(st, W.get_list(~Nat, ~W.get_nat, input))

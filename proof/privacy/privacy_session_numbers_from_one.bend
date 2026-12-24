@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW privacy_session_numbers_from_one
-#
-# PROOF: the session's map is the spec's map of its history as one text
-# (psn.sess), with no value held twice (pmp.dk), so the code scrubs the
-# next text as the spec (pst.scrub); induction on the text: each value of
-# a class that maps back takes its place in its class, which is its number
-# in the history so far (psn.head over psn.tk), and the map after it is the
-# map of the history with it (psn.bsnoc): psn.num
-# (proof/privacy/base/session.bend).
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../spec/harness/privacy_map.bend as Sm

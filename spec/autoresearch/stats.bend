@@ -1,22 +1,7 @@
-# autoresearch (spec): the confidence of a segment, by arithmetic on
-# numbers (upstream `computeConfidence`, `sortedMedian`): how
-# far the best is from the baseline in units of the median absolute
-# deviation (MAD) of the segment's metrics,
-#
-#   confidence = |best - baseline| / MAD,  MAD = median |v - median(vs)|
-#
-# in tenths, rounded down, at most cap() = 999999999; none with fewer
-# than 3 metrics, no baseline or best, best worth the baseline, or a MAD
-# of 0. Every metric is an exact integer at the metrics' largest scale
-# (./decimal.bend); medians are kept doubled (2·median is an integer) so
-# nothing is rounded: tenths = floor(40·|best - baseline| / (4·MAD)). A
-# spec: the shipped code never calls it.
-
 import Base
 import ../../bend/autoresearch/dec.bend as D
 import ./decimal.bend as Dec
 
-# a signed integer: negative, magnitude
 type Z is Data:
   Z{neg: Bool, mag: Nat}
 
@@ -25,7 +10,6 @@ def scale(d: D.Dec) -> Nat:
     case D.Dec{neg, ds, sc}:
       sc
 
-# the largest scale of vs
 def top(vs: List<&2, D.Dec>) -> Nat:
   match vs:
     case Nil{}:
@@ -33,14 +17,12 @@ def top(vs: List<&2, D.Dec>) -> Nat:
     case v <> t:
       Nat.max(scale(v), top(t))
 
-# the value of d as an integer at scale sc (sc at least d's scale)
 def z(d: D.Dec, +sc: Nat) -> Z:
   match d:
     case D.Dec{neg, ds, s}:
       +m = Dec.num(ds)
       Z{Bool.and(neg, Nat.is_ne(m, 0n)), Dec.shift(Nat.sub(sc, s), m)}
 
-# a <= b
 def z_le(a: Z, b: Z) -> Bool:
   match a b:
     case Z{False{}, x} Z{False{}, y}:
@@ -59,7 +41,6 @@ def z_dist.of(apart: Bool, +x: Nat, +y: Nat) -> Nat:
     case False{}:
       Nat.add(Nat.sub(x, y), Nat.sub(y, x))
 
-# |a - b|
 def z_dist(a: Z, b: Z) -> Nat:
   match a b:
     case Z{na, +x} Z{nb, +y}:
@@ -76,7 +57,6 @@ def z_add.of(na: Bool, nb: Bool, +x: Nat, +y: Nat) -> Z:
     case True{} False{}:
       Z{Nat.is_lt(y, x), Nat.add(Nat.sub(x, y), Nat.sub(y, x))}
 
-# a + b
 def z_add(a: Z, b: Z) -> Z:
   match a b:
     case Z{na, +x} Z{nb, +y}:
@@ -89,7 +69,6 @@ def zins.at(le: Bool, +x: Z, +y: Z, t: List<&2, Z>, r: List<&2, Z>) -> List<&2, 
     case False{}:
       y <> r
 
-# x into the ascending zs
 def zins(+x: Z, zs: List<&2, Z>) -> List<&2, Z>:
   match zs:
     case Nil{}:
@@ -111,7 +90,6 @@ def nins.at(le: Bool, +x: Nat, +y: Nat, t: List<&2, Nat>, r: List<&2, Nat>) -> L
     case False{}:
       y <> r
 
-# x into the ascending ns
 def nins(+x: Nat, ns: List<&2, Nat>) -> List<&2, Nat>:
   match ns:
     case Nil{}:
@@ -155,8 +133,6 @@ def zmed2.at(odd: Bool, +zs: List<&2, Z>, +h: Nat) -> Z:
     case False{}:
       z_add(zat(zs, Nat.sub(h, 1n)), zat(zs, h))
 
-# twice the median of the ascending zs (n of them): the middle one twice,
-# or the two middle ones added
 def zmed2(+zs: List<&2, Z>, +n: Nat) -> Z:
   zmed2.at(Nat.is_eq(Nat.mod(n, 2n), 1n), zs, Nat.div(n, 2n))
 
@@ -177,7 +153,6 @@ def zs_of(vs: List<&2, D.Dec>, +sc: Nat) -> List<&2, Z>:
     case v <> t:
       z(v, sc) <> zs_of(t, sc)
 
-# 2·|v - median| for each v: |2v - 2·median|
 def devs2(zs: List<&2, Z>, +m2: Z) -> List<&2, Nat>:
   match zs:
     case Nil{}:
@@ -188,7 +163,6 @@ def devs2(zs: List<&2, Z>, +m2: Z) -> List<&2, Nat>:
 def cap() -> Nat:
   999999999n
 
-# n with its last k decimal digits dropped: n / 10^k
 def shed(k: Nat, n: Nat) -> Nat:
   match k:
     case 0n:
@@ -203,9 +177,6 @@ def capped.at(small: Bool, +x: Nat) -> Nat:
     case False{}:
       cap()
 
-# x, at most cap(): x when it has at most 9 decimal digits (x / 10^9 is
-# 0, so x <= cap()), else cap() (min(x, cap()) by digit count, so the
-# checker never builds 10^9)
 def capped(+x: Nat) -> Nat:
   capped.at(Nat.is_eq(shed(9n, x), 0n), x)
 
@@ -216,7 +187,6 @@ def len(vs: List<&2, D.Dec>) -> Nat:
     case v <> t:
       1n+len(t)
 
-# 4·MAD of the metrics vs, at scale sc
 def mad4(+vs: List<&2, D.Dec>, +sc: Nat) -> Nat:
   +zs = zsort(zs_of(vs, sc))
   nmed2(nsort(devs2(zs, zmed2(zs, len(vs)))), len(vs))
@@ -256,7 +226,5 @@ def confidence.count(enough: Bool, +vs: List<&2, D.Dec>, base: Maybe<&2, D.Dec>,
     case True{}:
       confidence.pair(vs, base, best)
 
-# the confidence, in tenths, of the metrics vs (the segment's logged runs
-# that are not flagged), given the baseline and the best
 def confidence(+vs: List<&2, D.Dec>, base: Maybe<&2, D.Dec>, best: Maybe<&2, D.Dec>) -> Maybe<&2, Nat>:
   confidence.count(Nat.is_le(3n, len(vs)), vs, base, best)

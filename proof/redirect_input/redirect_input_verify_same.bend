@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW redirect_input_verify_same
-#
-# PROOF: the login's state equals itself (clm.str_refl), so the check keeps
-# the paste.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

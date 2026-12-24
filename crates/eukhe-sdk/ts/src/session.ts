@@ -5,30 +5,20 @@ import { TurnInProgress, UnknownModel, Unsupported } from "./errors.ts";
 import { eventsOfUpdate, type EukheEvent } from "./events.ts";
 import * as ext from "./extensions.ts";
 
-/** Options of {@link Eukhe.session}. */
 export type SessionOptions = {
-  /** `provider/model-id`; the agent's default otherwise. */
   model?: string;
-  /** MCP servers the session may call, in ACP form. */
   mcpServers?: McpServer[];
 };
 
-/** What a running turn receives, in arrival order. */
 type TurnItem =
   | { $: "Event"; event: EukheEvent }
-  /** The prompt request answered: the turn is over. */
   | { $: "Ended"; stopReason: StopReason }
-  /** The prompt request failed: the turn is over. */
   | { $: "Failed"; error: unknown }
-  /** The agent sent something malformed while the turn runs: the turn is cancelled and the error thrown. */
   | { $: "Broken"; error: unknown };
 
-/** One eukhe conversation: prompt it, cancel its turn, and read its eukhe extensions. */
 export class Session {
-  /** The ACP session id. */
   readonly id: string;
   readonly #agent: AgentProcess;
-  /** The running turn's mailbox; the agent's listener and `prompt` share it. */
   readonly #turn: { mailbox: Mailbox | null };
 
   private constructor(id: string, agent: AgentProcess) {
@@ -41,7 +31,6 @@ export class Session {
     });
   }
 
-  /** `session/new` on `agent` in `cwd`, then the model choice when one is given. */
   static async open(agent: AgentProcess, cwd: string, options: SessionOptions): Promise<Session> {
     const created = await agent.request("session/new", { cwd, mcpServers: options.mcpServers ?? [] });
     const session = new Session(created.sessionId, agent);
@@ -49,10 +38,6 @@ export class Session {
     return session;
   }
 
-  /**
-   * Send `text` and stream the turn's events; the last one is `TurnEnd`.
-   * Leaving the loop early cancels the turn.
-   */
   async *prompt(text: string): AsyncGenerator<EukheEvent, void, undefined> {
     if (this.#turn.mailbox !== null) throw new TurnInProgress();
     const mailbox = new Mailbox();
@@ -92,44 +77,36 @@ export class Session {
     }
   }
 
-  /** Stop the running turn; its stream ends with `TurnEnd` `cancelled`. */
   async cancel(): Promise<void> {
     await this.#agent.cancel(this.id);
   }
 
-  /** The session's budget (`_eukhe/budget/*`); `null` until one is set or a run starts. */
   readonly budget = {
     get: (): Promise<ext.Budget> => this.#extension("budget", "_eukhe/budget/get", {}, ext.Budget),
-    /** `"run"` limits the running (or next) run; `"standing"` every later run too. */
     set: (limits: ext.BudgetLimits, scope: "run" | "standing" = "run"): Promise<ext.Budget> =>
       this.#extension("budget", "_eukhe/budget/set", { limits, standing: scope === "standing" }, ext.Budget),
     add: (amounts: ext.BudgetAmounts): Promise<ext.Budget> =>
       this.#extension("budget", "_eukhe/budget/add", { amounts }, ext.Budget),
   };
 
-  /** The checks a turn must pass before eukhe calls it done (`_eukhe/acceptance/*`). */
   readonly acceptance = {
     get: (): Promise<ext.Acceptance> => this.#extension("acceptance", "_eukhe/acceptance/get", {}, ext.Acceptance),
     set: (checks: readonly ext.CheckSpec[], options: ext.AcceptanceOptions = {}): Promise<ext.Acceptance> =>
       this.#extension("acceptance", "_eukhe/acceptance/set", { checks, ...options }, ext.Acceptance),
   };
 
-  /** Undo the last turn's file changes (`_eukhe/undo`). */
   undo(): Promise<ext.Undo> {
     return this.#extension("undo", "_eukhe/undo", {}, ext.Undo);
   }
 
-  /** The file changes of the last turn, or of the whole session (`_eukhe/diff`). */
   diff(scope: "turn" | "all" = "turn"): Promise<ext.Diff> {
     return this.#extension("diff", "_eukhe/diff", { scope }, ext.Diff);
   }
 
-  /** Every irreversible effect that ran in this session (`_eukhe/effects`). */
   effects(): Promise<ext.Effects> {
     return this.#extension("effects", "_eukhe/effects", {}, ext.Effects);
   }
 
-  /** End the session and its agent process. */
   async close(): Promise<void> {
     await this.#agent.close();
   }
@@ -156,7 +133,6 @@ export class Session {
   }
 }
 
-/** eukhe's model values are JSON `[provider, id]` pairs; people name them `provider/id`. */
 function modelLabel(value: string): string {
   const pair = ext.ModelPair.safeParse(parseJson(value));
   return pair.success ? `${pair.data[0]}/${pair.data[1]}` : value;
@@ -187,7 +163,6 @@ function itemsOfInbound(inbound: Inbound, sessionId: string): readonly TurnItem[
   }
 }
 
-/** Wait until a turn's prompt request settles, dropping its remaining events. */
 async function settled(mailbox: Mailbox): Promise<void> {
   for (;;) {
     const item = await mailbox.take();
@@ -206,7 +181,6 @@ async function settled(mailbox: Mailbox): Promise<void> {
   }
 }
 
-/** A turn's items in arrival order, taken by its one consumer. */
 class Mailbox {
   readonly #items: TurnItem[] = [];
   readonly #waiters: ((item: TurnItem) => void)[] = [];

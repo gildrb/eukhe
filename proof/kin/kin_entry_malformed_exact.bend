@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW kin_entry_malformed_exact
-#
-# PROOF: every answer opens with a Nat, never 'E' (ke.answer_ok); so an answer that opens with 'E' is the one error form.
-
 import Base
 import ../../bend/kin.bend as K
 import ../../bend/ffi_kin.bend as FK
@@ -10,7 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/kin.bend as Kin
 import ./base/entry.bend as LE
 import ../base/staging.bend as LStg
-
 
 def kf.refuse(x: Wr.Dec<FK.Req>, bad: {LawsBase.wire_opens_err(FK.ffi.got(x)) == True{} : Bool}) -> {FK.ffi.got(x) == Wr.err("kin: malformed request") : String}:
   match x:

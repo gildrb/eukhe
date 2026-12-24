@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW proto_frame_ids
-#
-# PROOF: by induction on the first list: each frame's id goes in front of
-# the ids of the rest joined (pfi.go); one frame's ids are its id, by
-# evaluation.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

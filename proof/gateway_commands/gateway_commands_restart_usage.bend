@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_restart_usage
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); with a word after it the code's table refuses the arguments and answers the usage line.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_spawns_within_budget
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow

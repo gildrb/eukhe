@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW theme_ffi_answers
-# The request reads back whole (LTTrip.tt.req: the wire's round trips);
-# a load's parse and a shipped table are written as the laws spell them
-# (LTWrite), and one load of the model is the laws' load, spelled alike
-# (LTLoad.tv.resolve).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/color.bend as Co

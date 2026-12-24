@@ -2,26 +2,13 @@ use std::cell::RefCell;
 
 use crate::Line;
 
-/// OSC 8 open: starts a hyperlink region for `url`.
-/// Byte-identical to the TS `hyperlink()` helper (`terminal-image.ts`).
 #[must_use]
 pub fn osc8_open(url: &str) -> String {
   format!("\x1b]8;;{url}\x1b\\")
 }
 
-/// OSC 8 close: ends the active hyperlink region.
 pub const OSC8_CLOSE: &str = "\x1b]8;;\x1b\\";
 
-/// TS `markdown.ts` `case "link"` href resolution: a WHATWG `new URL()`
-/// pass. The deployed interactive renderer always sets `options.baseUrl`
-/// (`assistant-message.ts` derives it from the session cwd), so every
-/// non-fragment target that parses is emitted through
-/// `new URL(target, baseUrl).href`: absolute urls canonicalize (a bare
-/// host gains its `/`, the scheme and host lower-case). `WhatWG` parsing
-/// with no base only succeeds for absolute urls, so relative targets pass
-/// through raw here - the one documented gap: resolving them against the
-/// session cwd needs cwd plumbing the markdown pipeline does not carry,
-/// and no battery covers a relative link target.
 #[must_use]
 pub fn resolve_link_href(target: &str) -> String {
   if target.starts_with('#') {
@@ -33,18 +20,6 @@ pub fn resolve_link_href(target: &str) -> String {
   }
 }
 
-/// The parse-bypass paths above return the target raw, exactly like the
-/// TS renderer (its `!target.startsWith('#')` short-circuit and the
-/// `canParse` fallthrough both hand the raw string to `hyperlink()`).
-/// A raw C0/DEL byte in that string would ride the OSC 8 `href` field as
-/// a second terminal escape (e.g. an OSC 52 clipboard write), so those
-/// paths percent-encode the bytes first - the same bytes WHATWG URL
-/// parsing percent-encodes on every parseable target in both products.
-/// The TS renderer shares the hole (its fragment and unparseable targets
-/// reach `hyperlink()` unsanitized); this is deliberate hardening past
-/// parity on an input class no battery covers. The markdown URL bracket
-/// applies the same hardening to the destination it renders as visible
-/// text.
 pub(crate) fn sanitize_control_bytes(target: String) -> String {
   if !target
     .as_bytes()
@@ -61,16 +36,9 @@ pub(crate) fn sanitize_control_bytes(target: String) -> String {
       out.push(byte);
     }
   }
-  // Only ASCII control bytes were replaced; the remaining bytes are the
-  // original valid UTF-8 sequence.
   String::from_utf8(out).expect("utf-8 survives ASCII percent-encoding")
 }
 
-/// The env-based hyperlink-capability gate (TS `detectCapabilities`):
-/// hyperlinks are enabled only in terminals positively known to implement
-/// OSC 8, forced off under tmux/screen (which swallow the sequences by
-/// default), and off in unknown terminals (a swallowed OSC 8 hides the URL
-/// from the rendered output).
 #[must_use]
 pub fn hyperlinks_enabled() -> bool {
   if let Some(overridden) = OVERRIDE.with(|c| *c.borrow()) {
@@ -104,18 +72,13 @@ pub fn hyperlinks_enabled() -> bool {
 }
 
 thread_local! {
-    /// Test seam mirroring TS `setCapabilities`: force the capability
-    /// decision regardless of the environment. `None` restores detection.
     static OVERRIDE: RefCell<Option<bool>> = const { RefCell::new(None) };
 }
 
-/// Set (or clear) the test override for the capability gate.
 pub fn set_hyperlinks_override(enabled: Option<bool>) {
   OVERRIDE.with(|c| *c.borrow_mut() = enabled);
 }
 
-/// One link region of composed rows: row, visible column range, and
-/// destination URL (the renderers' tests read where a link landed).
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRange {
@@ -125,12 +88,6 @@ pub struct LinkRange {
   pub url: String,
 }
 
-/// Scan a composed frame for OSC 8 sequences embedded in span content and
-/// convert them into row/column ranges (the paint-time truth). The
-/// sequences are zero-width, so visible columns are unaffected. A link left
-/// open at a row end (its label wrapped mid-link) extends to the end of the
-/// row and resumes at column 0 of the next row, matching the TS renderer's
-/// stream where the region stays open across the wrap.
 #[cfg(test)]
 #[must_use]
 pub fn frame_link_ranges(frame: &[Line]) -> Vec<LinkRange> {
@@ -204,8 +161,6 @@ fn is_osc8_close(seq: &str) -> bool {
   seq == OSC8_CLOSE || seq == "\x1b]8;;\x07"
 }
 
-/// Remove OSC 8 sequences from a rendered line's span contents (the
-/// plain-text frame dumps must not see the zero-width bytes).
 pub fn strip_osc8(line: &mut Line) {
   for span in line.iter_mut() {
     if span.content.contains("\x1b]8;;") {
@@ -214,14 +169,7 @@ pub fn strip_osc8(line: &mut Line) {
   }
 }
 
-/// Remove OSC 8 open/close sequences from a string, preserving every other
-/// escape sequence (OSC 133 zone markers ride in the same contents).
-///
 /// # Panics
-///
-/// Cannot panic for any valid `str`: the `expect` guards the scanner
-/// invariant that the loop only ever advances by whole escape sequences
-/// and chars, so a char always starts at the visited index.
 #[must_use]
 pub fn strip_osc8_content(text: &str) -> String {
   let mut out = String::with_capacity(text.len());
@@ -269,7 +217,6 @@ mod tests {
     assert_eq!(resolve_link_href("#a\x1b]52;c\x07b"), "#a%1B]52;c%07b");
     assert_eq!(resolve_link_href("not a url\x1b]8;;x"), "not a url%1B]8;;x");
     assert_eq!(resolve_link_href("#s\x7f"), "#s%7F");
-    // Printable fragments stay untouched, byte-identical to TS.
     assert_eq!(resolve_link_href("#section"), "#section");
   }
 

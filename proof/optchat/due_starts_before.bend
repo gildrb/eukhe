@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW due_starts_before
-# Under the mark the queue reads the view's leading lines and the ready
-# merges that start before it (dsb.lines, dsb.nodes); the queue starts
-# only some of the lines it reads (dsb.view) and of the merges
-# (dsb.ready), in their order, and appends the two (dsb.append).
-
 import Base
 import ../../bend/optchat/info.bend as OInfo
 import ../../bend/optchat/node.bend as ONode
@@ -28,7 +22,6 @@ def dsb.lines.keep(go: Bool, +due: Nat, +h: ONode.Node, l: List<&2, ONode.Node>,
     case True{}:
       dsb.and(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, l), eg, ih)
 
-# the leading lines before the mark start before it
 def dsb.lines(v: List<&2, ONode.Node>, +due: Nat) -> {S.starts_before(due, OQueue.lines.before(due, v)) == True{} : Bool}:
   match v:
     case Nil{}:
@@ -43,7 +36,6 @@ def dsb.nodes.keep(go: Bool, +due: Nat, +h: ONode.Node, l: List<&2, ONode.Node>,
     case True{}:
       dsb.and(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, l), eg, ih)
 
-# so do the merges before the mark
 def dsb.nodes(rs: List<&2, ONode.Node>, +due: Nat) -> {S.starts_before(due, OQueue.nodes.before(due, rs)) == True{} : Bool}:
   match rs:
     case Nil{}:
@@ -62,7 +54,6 @@ def dsb.emit(stop: Bool, built: Bool, free: Bool, +due: Nat, +h: ONode.Node, rec
     case False{} False{} False{}:
       ih
 
-# the lines the queue starts are lines it reads
 def dsb.view(v: List<&2, ONode.Node>, +info: OInfo.Info, +busy: List<&2, ONode.Node>, +jobs: Nat, +unb: Nat, room: Nat, +due: Nat, ev: {S.starts_before(due, v) == True{} : Bool}) -> {S.starts_before(due, OQueue.cand.view(v, info, busy, jobs, unb, room)) == True{} : Bool}:
   match v room:
     case Nil{} r:
@@ -82,7 +73,6 @@ def dsb.keep(k: Bool, +due: Nat, +h: ONode.Node, l: List<&2, ONode.Node>, eh: {N
     case True{}:
       dsb.and(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, l), eh, ih)
 
-# the merges the queue starts are merges it reads
 def dsb.ready(rs: List<&2, ONode.Node>, +busy: List<&2, ONode.Node>, room: Nat, +due: Nat, er: {S.starts_before(due, rs) == True{} : Bool}) -> {S.starts_before(due, OQueue.cand.ready(rs, busy, room)) == True{} : Bool}:
   match rs room:
     case Nil{} r:

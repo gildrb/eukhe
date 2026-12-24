@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW replace_daemons_snoc: by induction on the starts,
-# from any running daemon d (rds.go): the trace of no start and one more is
-# the daemon after it on d; a start before them puts its daemon first and
-# hands it on as the running one, which is the last daemon so far
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

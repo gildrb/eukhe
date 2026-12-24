@@ -12,34 +12,24 @@ use serde::Deserialize;
 use crate::runtime::{inference, read_json, LazyModel, Runtime};
 use g2p::Lexicon;
 
-/// Kokoro's output rate.
 const SAMPLE_RATE: u32 = 24_000;
-/// The phoneme ids of one inference (the model's context is 512 with the
-/// two pads).
 const MAX_TOKENS: usize = 510;
-/// The length of one style vector; a voice file holds one per token count.
 const STYLE_SIZE: usize = 256;
-/// The voice an empty request voice means.
 const DEFAULT_VOICE: &str = "af_heart";
-/// The padding id at both ends of the ids (`$`).
 const PAD: i64 = 0;
 
-/// The loaded Kokoro model. Each voice loads on its first request.
 pub(crate) struct Kokoro {
   session: Session,
-  /// Phoneme → id, without the pad.
   vocabulary: HashMap<char, i64>,
   lexicon: Lexicon,
   voices: Voices,
 }
 
-/// The style tables of the voices requested so far.
 struct Voices {
   dir: PathBuf,
   loaded: HashMap<String, Vec<f32>>,
 }
 
-/// The part of `tokenizer.json` Kokoro needs.
 #[derive(Deserialize)]
 struct TokenizerFile {
   model: TokenizerModel,
@@ -140,8 +130,6 @@ impl Engine for LazyModel<Kokoro> {
 }
 
 impl Voices {
-  /// The `[510, 256]` style table of `voice` (`voices/<voice>.bin`, f32
-  /// little-endian).
   fn get(&mut self, voice: &str) -> Result<&[f32], WorkerFailure> {
     if !self.loaded.contains_key(voice) {
       let path = self.dir.join(format!("{voice}.bin"));
@@ -198,9 +186,6 @@ impl Voices {
   }
 }
 
-/// The sentences' ids grouped into chunks of at most [`MAX_TOKENS`],
-/// sentences joined by `space`; a longer sentence splits at its last space
-/// that fits, else at the limit.
 fn chunks(sentences: Vec<Vec<i64>>, space: i64) -> Vec<Vec<i64>> {
   let mut chunks = Vec::new();
   let mut current: Vec<i64> = Vec::new();

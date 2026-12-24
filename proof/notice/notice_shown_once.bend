@@ -1,14 +1,8 @@
-# eukhe: the proof of LAW notice_shown_once
-
 import Base
 import ../../bend/notice.bend as No
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
 
-# notice_shown_once
-# -----------------
-
-# a notice in one of its two states showed at most once
 def pn.amo(s: Bool, c: Nat, h: {LA.pn.ok(No.N{s, c}) == True{} : Bool}) -> {Nat.is_le(c, 1n) == True{} : Bool}:
   match s c:
     case True{} 0n:

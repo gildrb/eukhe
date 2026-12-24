@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_key_never_err
-#
-# PROOF: the entry answers each spelled request with its key
-# (LE.oe.key_answers); a key is the scope spelled before the id spelled,
-# and a string's spelling opens with its length, which never opens with
-# 'E' (DW.dcw.sfin_ok).
-
 import Base
 import ../../bend/once.bend as O
 import ../../bend/ffi_once.bend as FO

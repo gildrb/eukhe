@@ -44,7 +44,6 @@ fn serve(listener: &UnixListener) {
       stream_rest(&mut writer);
       continue;
     }
-    // create, get_commands, get_session_stats, detach: one success covers all.
     write_json(
       &mut writer,
       &json!({
@@ -139,7 +138,6 @@ fn attach_data(id: &str) -> Value {
 
 #[test]
 fn an_attach_mid_reply_continues_the_partial_reply_in_place() {
-  // Scrub the ambient TMUX variable: its startup notice must not reach the frames.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");

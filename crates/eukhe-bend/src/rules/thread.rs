@@ -1,10 +1,6 @@
 use crate::wire::{saturate, Writer};
 use crate::Entry;
 
-/// How many leading view lines a request keeps: `through` is the messages
-/// the session's chat holds, `verbatim` the ones its transcript still holds
-/// before the run, `starts` the first message of each view line, oldest
-/// first.
 #[must_use]
 pub fn history_lines(through: u64, verbatim: u64, starts: &[u64]) -> usize {
   let mut request = Writer::new();
@@ -22,10 +18,6 @@ pub fn history_lines(through: u64, verbatim: u64, starts: &[u64]) -> usize {
 mod tests {
   use super::*;
 
-  /// The count comes from the compiled core: 10 messages, 3 verbatim (end
-  /// 7) keep the lines at 0, 4 and 6 (6 straddles end), not 7; a window
-  /// past the chat keeps nothing; no window keeps every line; only
-  /// leading lines count.
   #[test]
   fn the_core_keeps_the_history_before_the_transcript() {
     assert_eq!(

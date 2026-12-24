@@ -11,10 +11,8 @@ use crate::utils::abort::abort_wait;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::js_truthy;
 
-/// Parsed SSE JSON payloads; errors are the SDK's thrown errors.
 pub(crate) type SseEventStream = BoxStream<'static, Result<JsonValue, Thrown>>;
 
-/// `SyntaxError` for an unparseable SSE payload.
 fn malformed_json_error() -> Thrown {
   ErrorObject::named(
     "SyntaxError",
@@ -23,14 +21,11 @@ fn malformed_json_error() -> Thrown {
   .thrown()
 }
 
-/// Turns one SSE record into the SDK's yielded item or thrown error.
-/// `Ok(None)` is the `[DONE]` sentinel.
 fn handle_event(sse: &ServerSentEvent, headers: &HeaderMap) -> Result<Option<JsonValue>, Thrown> {
   if sse.data == "[DONE]" {
     return Ok(None);
   }
   let data: JsonValue = serde_json::from_str(&sse.data).map_err(|_| malformed_json_error())?;
-  // Both error payloads become the SDK's `APIError`.
   let error_thrown =
     |error: JsonValue| api_error(None, Some(error), None, Some(headers.clone())).thrown();
   match sse.event.as_deref() {
@@ -41,7 +36,6 @@ fn handle_event(sse: &ServerSentEvent, headers: &HeaderMap) -> Result<Option<Jso
       Ok(Some(JsonValue::Object(item)))
     }
     Some("error") => {
-      // `data?.error ?? data`
       let error = data
         .get("error")
         .filter(|inner| !inner.is_null())
@@ -87,7 +81,6 @@ impl SseState {
         None => break self.decoder.take()?.finish()?,
       }
     };
-    // Abort suppresses even buffered records, including the EOF flush.
     if signal.is_some_and(AbortSignal::aborted) {
       return None;
     }
@@ -95,7 +88,6 @@ impl SseState {
   }
 }
 
-/// Decode a streamed body into the SDK's SSE item stream.
 pub(crate) fn sse_json_stream(
   bytes: BoxStream<'static, Result<Bytes, reqwest::Error>>,
   headers: HeaderMap,
@@ -109,7 +101,6 @@ pub(crate) fn sse_json_stream(
   };
   futures::stream::unfold(state, |mut state| async move {
     let item = state.next_item().await?;
-    // Yield errors once, keeping the body alive until the stream is polled or dropped.
     if item.is_err() {
       state.decoder = None;
     }

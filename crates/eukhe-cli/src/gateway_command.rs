@@ -3,15 +3,12 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 
-/// Where `eukhe gateway` runs: a terminal may answer setup questions; a
-/// service may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Caller {
   Terminal,
   Service,
 }
 
-/// Run the `gateway` command; returns the process exit code.
 pub fn run_gateway_command(args: &[String]) -> i32 {
   let app = crate::config::APP_NAME;
   let mut daemon_socket: Option<&str> = None;
@@ -65,8 +62,6 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
   ) else {
     return 1;
   };
-  // `/restart`, and the launch's update check behind it (on its own
-  // thread); after the log starts, so its warnings reach it.
   let restarter = crate::update_command::launch_restarter(
     eukhe_core::settings::SettingsManager::create(
       &config.new_session_cwd,
@@ -76,7 +71,6 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
   );
   let restart = eukhe_gateway::RestartSupport::Available(restarter);
   let exit = runtime.block_on(eukhe_gateway::run(config, launcher, settings, restart));
-  // The runtime's blocking threads end before this process is replaced.
   drop(runtime);
   match exit {
     Ok(eukhe_gateway::GatewayExit::Stopped) => 0,
@@ -92,9 +86,6 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
   }
 }
 
-/// Start `exe gateway <args>` in place of this process (same pid, so a
-/// service manager keeps supervising it). Returns only when the start
-/// failed.
 fn start_again(exe: &std::path::Path, args: &[String]) -> std::io::Error {
   use std::os::unix::process::CommandExt as _;
   std::process::Command::new(exe)
@@ -103,8 +94,6 @@ fn start_again(exe: &std::path::Path, args: &[String]) -> std::io::Error {
     .exec()
 }
 
-/// The gateway configuration from the global settings, the session-dir
-/// overrides, and the daemon socket.
 fn gateway_config(
   daemon_socket: Option<&str>,
   caller: Caller,
@@ -151,8 +140,6 @@ fn gateway_config(
   })
 }
 
-/// The only account `signal-cli` has. With none, a terminal links the phone
-/// first; a service stops with the step to take.
 fn linked_account(
   cli_path: &std::path::Path,
   caller: Caller,

@@ -4,8 +4,6 @@ use tempfile::TempDir;
 use super::notices::NoticeKind;
 use super::BudgetGate;
 
-/// B8: a budget is due before the agent's first request after it was set,
-/// once; adding to it makes it due again, with what is left then.
 #[test]
 fn the_budget_is_due_before_the_first_request_after_it_was_set() {
   let dir = TempDir::new().unwrap();
@@ -42,8 +40,6 @@ fn the_budget_is_due_before_the_first_request_after_it_was_set() {
     );
 }
 
-/// A session without a budget, and a budget without limits, are due
-/// nothing: limits off tell the agent nothing.
 #[test]
 fn nothing_is_due_without_limits() {
   let dir = TempDir::new().unwrap();

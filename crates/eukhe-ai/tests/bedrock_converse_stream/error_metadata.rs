@@ -40,7 +40,6 @@ fn validation_reply(status: u16, error_type: &str, request_id: &str) -> Reply {
   )
 }
 
-/// Fails after `messageStart`, with `tail` as the next body bytes.
 fn failing_stream(tail: Vec<u8>) -> Reply {
   let mut body = event_frame(&json!({ "messageStart": { "role": "assistant" } }));
   body.extend(tail);

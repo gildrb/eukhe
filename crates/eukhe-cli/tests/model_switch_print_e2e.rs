@@ -8,7 +8,6 @@ mod provider_mock;
 use eukhe::{eukhe_command, scrub_provider_keys};
 use provider_mock::{answer, replay, switched_session_replays, ProviderMock, Replay};
 
-/// One `eukhe` run under `home`; its stdout.
 fn run(home: &Path, args: &[&str]) -> String {
   let mut command = eukhe_command();
   scrub_provider_keys(&mut command);

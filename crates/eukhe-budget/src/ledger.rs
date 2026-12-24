@@ -26,47 +26,26 @@ use step::{clip_offers, resume, sharing, side_keep, step, time_left};
 
 pub use runs::floor;
 
-/// The shortest time a model request's offers are clipped to: a request
-/// with less time left is refused, not sent to time out.
 pub const REQUEST_MIN_MS: u64 = 30_000;
 
-/// The shortest time a tool call's offers are clipped to.
 pub const TOOL_MIN_MS: u64 = 10_000;
 
-/// The shortest time a final answer's offers are clipped to, below the
-/// least time a final answer's reserve keeps: after a work turn stopped at
-/// its granted time, the final answer runs for what is left of the
-/// reserve's time once the stop is settled and the answer asked; one with
-/// less time left is refused.
 pub const FINAL_MIN_MS: u64 = 10_000;
 
-/// Why nothing was taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-  /// No offer fits; the smallest lacks this dimension first (time: it
-  /// would run past the deadline).
   Short(BudgetDimension),
-  /// The agent's phase does not admit the request: work after the
-  /// wrap-up, anything once exhausted.
   Stopped,
 }
 
-/// A granted reservation: settle it with [`Ledger::settle`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reservation {
   pub id: u64,
-  /// Which offer was granted, from 0 (the wanted one).
   pub index: usize,
-  /// The granted offer in the dimensions the budget limits; `time_ms`:
-  /// how long it may run (0 without a time limit).
   pub amount: BudgetAmounts,
-  /// Two steps of the agent's `step` (this one and one more), started
-  /// now, with the reserves, would not fit what was free before the
-  /// grant: the budget runs low. It never depends on the offer granted.
   pub low: bool,
 }
 
-/// The answer to [`Ledger::reserve`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reserved {
   Granted {
@@ -79,64 +58,46 @@ pub enum Reserved {
   },
 }
 
-/// The answer to [`Ledger::carve`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CarveOutcome {
-  /// The child's ledger holds the allotment.
-  Carved { report: BudgetReport },
-  /// Nothing moved.
+  Carved {
+    report: BudgetReport,
+  },
   Refused {
     refusal: Refusal,
     report: BudgetReport,
   },
 }
 
-/// The answer to [`Ledger::reclaim`].
 // One answer per reclaim, read at once and never stored: boxing the report
 // would only add an allocation to every reclaim.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReclaimOutcome {
-  /// The child's account came back: what it had free returned, its spend
-  /// is this account's.
   Reclaimed {
     returned: BudgetAmounts,
     spent: BudgetAmounts,
     report: BudgetReport,
   },
-  /// Nothing is lent to that child (it was reclaimed before, or never
-  /// carved).
   NotLent,
-  /// The child has a request in flight; ask again when it settled, or
-  /// force (a child that has ended).
   Busy,
 }
 
-/// What an audit of a ledger found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Audit {
-  /// How many records the file holds.
   pub records: u64,
-  /// The sum of every settled spend: settlements, recoveries, releases,
-  /// and the spends of reclaimed children.
   pub settled: BudgetAmounts,
-  /// What the ledger reports as spent.
   pub spent: BudgetAmounts,
-  /// The first record whose state or answer the compiled core does not
-  /// reproduce from the record before it.
   pub first_mismatch: Option<u64>,
 }
 
 impl Audit {
-  /// The file replays to its states and the settled spends add up to
-  /// the reported total.
   #[must_use]
   pub fn exact(&self) -> bool {
     self.first_mismatch.is_none() && self.settled == self.spent
   }
 }
 
-/// Why a ledger operation failed. Every failure refuses the spend.
 #[derive(Debug, thiserror::Error)]
 pub enum LedgerError {
   #[error("budget ledger {path}: {source}")]
@@ -151,19 +112,14 @@ pub enum LedgerError {
     line: u64,
     reason: String,
   },
-  /// The session has no budget.
   #[error("session {0} has no budget")]
   NoBudget(String),
-  /// The session already has a budget (add to it instead).
   #[error("session {0} already has a budget")]
   AlreadyOpen(String),
-  /// A carved budget grows only through its parent.
   #[error("session {0} has its budget from a parent: add budget to the parent")]
   NotRoot(String),
-  /// The agent draws from no budget of this account.
   #[error("session {0} is no agent of this budget")]
   NotMember(String),
-  /// A child needs an allotment in every dimension its parent limits.
   #[error("the child's budget names no {} allotment, which its parent limits", .0.label())]
   NeedsAllotment(BudgetDimension),
   #[error("a budget holds at most {BUDGET_AMOUNT_MAX} per dimension")]
@@ -174,8 +130,6 @@ pub enum LedgerError {
   Core(#[from] eukhe_bend::Error),
 }
 
-/// Both a normal recovery and the release of a non-member write a
-/// recovery record only if this agent holds something.
 fn recover_op(state: &State, agent: &str) -> Option<Op> {
   state
     .account
@@ -187,8 +141,6 @@ fn recover_op(state: &State, agent: &str) -> Option<Op> {
     })
 }
 
-/// A dry run and a durable reservation ask the same question. The label,
-/// key and low-budget step do not decide whether an offer fits.
 struct ReservationAsk<'a> {
   agent: &'a str,
   use_: Use,
@@ -243,15 +195,11 @@ fn standing(state: &State) -> Standing<'_> {
   }
 }
 
-/// The owner of the account a session draws from, and the account's file.
 struct Owner {
   session_id: String,
   path: PathBuf,
 }
 
-/// The ledger as one session sees it: a handle on the files. It holds no
-/// state: every operation resolves the session's account and reads it
-/// under its lock, so the processes of a session tree share one truth.
 #[derive(Debug, Clone)]
 pub struct Ledger {
   dir: PathBuf,
@@ -259,7 +207,6 @@ pub struct Ledger {
   clock: fn() -> u64,
 }
 
-/// The system clock, in Unix milliseconds.
 fn now_ms() -> u64 {
   SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -305,10 +252,6 @@ fn carve_op(
   ))
 }
 
-/// The refusal a caller sees for `outcome`: a short offer names its
-/// dimension, and an answer that grants nothing (or a grant a caller
-/// asks about) is stopped. A reservation's id is the account's next: it
-/// is never held, so an answer with no grant refuses.
 fn refusal_of(outcome: Outcome) -> Refusal {
   if let Outcome::Refused {
     refusal: RefusalRecord::Short(dimension),
@@ -359,9 +302,6 @@ fn receive_op(
 }
 
 impl Ledger {
-  /// The ledger as `session_id` sees it under `dir` (`<agent
-  /// dir>/budgets`): its own account, or the account its link names.
-  /// Nothing is read until an operation.
   #[must_use]
   pub fn of(dir: &Path, session_id: &str) -> Ledger {
     Ledger {
@@ -371,13 +311,11 @@ impl Ledger {
     }
   }
 
-  /// The same ledger, reading the time (Unix ms) from `clock`.
   #[must_use]
   pub fn with_clock(self, clock: fn() -> u64) -> Ledger {
     Ledger { clock, ..self }
   }
 
-  /// The same view for another session, on the same clock.
   fn sibling(&self, session_id: &str) -> Ledger {
     Ledger {
       dir: self.dir.clone(),
@@ -386,7 +324,6 @@ impl Ledger {
     }
   }
 
-  /// The session's own account file (it may have none).
   #[must_use]
   pub fn path(&self) -> PathBuf {
     self.account_path(&self.session_id)
@@ -400,27 +337,21 @@ impl Ledger {
     self.dir.join(format!("{}.link", self.session_id))
   }
 
-  /// The session the ledger is seen by.
   #[must_use]
   pub fn session_id(&self) -> &str {
     &self.session_id
   }
 
-  /// Whether the session has a budget, its own or a shared one: at most
-  /// two `stat`s, no lock.
   #[must_use]
   pub fn exists(&self) -> bool {
     self.path().is_file() || self.link_path().is_file()
   }
 
-  /// Whether the session owns an account: one `stat`, no lock.
   #[must_use]
   pub fn is_owner(&self) -> bool {
     self.path().is_file()
   }
 
-  /// The owner of the session's account and its file: itself, or the
-  /// session its link names. `None`: it has neither.
   fn owner(&self) -> Result<Option<Owner>, LedgerError> {
     let own = self.path();
     if own.is_file() {
@@ -450,8 +381,6 @@ impl Ledger {
     }
   }
 
-  /// Missing file, link to a missing file and no complete record all
-  /// mean no budget. File and parse errors still refuse the operation.
   fn existing(&self) -> Result<Option<(Owner, Locked)>, LedgerError> {
     let Some(owner) = self.owner()? else {
       return Ok(None);
@@ -474,8 +403,6 @@ impl Ledger {
       .ok_or_else(|| LedgerError::NoBudget(self.session_id.clone()))
   }
 
-  /// A change whose answer is the report alone. Decide, append if
-  /// needed, then report under one lock at one time.
   fn update(
     &self,
     agent: &str,
@@ -488,14 +415,7 @@ impl Ledger {
     Ok(locked.report(&owner.session_id, agent, now))
   }
 
-  /// Sets a root session's budget: the limits, and a deadline
-  /// `limits.time_ms` from now.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::AlreadyOpen`] when the session has a budget (its own
-  /// or a shared one), [`LedgerError::TooLarge`], and the file's or the
-  /// core's failures.
   pub fn open_root(&self, limits: BudgetLimits) -> Result<BudgetReport, LedgerError> {
     if self.link_path().is_file() {
       return Err(LedgerError::AlreadyOpen(self.session_id.clone()));
@@ -518,18 +438,7 @@ impl Ledger {
     Ok(locked.report(&self.session_id, &self.session_id, now))
   }
 
-  /// Makes this session (a child without a budget of its own) draw from
-  /// the account of `parent_session_id`, below it. Joining again
-  /// changes nothing. A session whose own account was handed back to
-  /// its parent (or never got a record) sets that file aside
-  /// (`<session>.jsonl.<ms>.returned`) and joins.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`] when the parent has no budget,
-  /// [`LedgerError::AlreadyOpen`] when this session has a live budget of
-  /// its own, [`LedgerError::NotMember`] when the parent draws from no
-  /// account any more, and the file's or the core's failures.
   pub fn join(&self, parent_session_id: &str) -> Result<BudgetReport, LedgerError> {
     let owner = self
       .sibling(parent_session_id)
@@ -557,14 +466,11 @@ impl Ledger {
     let locked = Locked::open(&owner.path, OpenMode::Existing)?
       .filter(|locked| locked.state().is_some())
       .ok_or_else(|| LedgerError::NoBudget(parent_session_id.to_owned()))?;
-    // An existing member needs no Join. Otherwise step_join checks
-    // the parent before the record or link can be written.
     let op = (!locked.current.members.contains_key(&self.session_id)).then(|| Op::Join {
       agent: self.session_id.clone(),
       parent: parent_session_id.to_owned(),
     });
     let locked = locked.apply_all(op, now)?;
-    // The Join is on disk: the link follows, renamed into place whole.
     let link = self.link_path();
     let io = |source| LedgerError::Io {
       path: link.clone(),
@@ -580,11 +486,7 @@ impl Ledger {
     Ok(locked.report(&owner.session_id, &self.session_id, now))
   }
 
-  /// The budget as `agent` sees it; `None` when the session has none.
-  ///
   /// # Errors
-  ///
-  /// The file's failures.
   pub fn report(&self, agent: &str) -> Result<Option<BudgetReport>, LedgerError> {
     Ok(
       self
@@ -593,12 +495,7 @@ impl Ledger {
     )
   }
 
-  /// The agents drawing from the session's account, the owner among
-  /// them. Empty when the session has no budget.
-  ///
   /// # Errors
-  ///
-  /// The file's failures.
   pub fn members(&self) -> Result<BTreeMap<String, Member>, LedgerError> {
     Ok(
       self
@@ -607,13 +504,7 @@ impl Ledger {
     )
   }
 
-  /// The children `agent` gave a budget of their own from the session's
-  /// account and that were not reclaimed yet. Empty when the session has
-  /// no budget.
-  ///
   /// # Errors
-  ///
-  /// The file's failures.
   pub fn lent_children(&self, agent: &str) -> Result<Vec<String>, LedgerError> {
     Ok(self.existing()?.map_or_else(Vec::new, |(_, locked)| {
       locked
@@ -626,14 +517,7 @@ impl Ledger {
     }))
   }
 
-  /// The open reservations of `agent`: what it holds now, each with the
-  /// key of the model request it is for. A crashed process's holds read
-  /// before [`Self::recover`] settles them say what each request left
-  /// counted. Empty when the session has no budget.
-  ///
   /// # Errors
-  ///
-  /// The file's failures.
   pub fn holds(&self, agent: &str) -> Result<Vec<HoldRecord>, LedgerError> {
     Ok(self.existing()?.map_or_else(Vec::new, |(_, locked)| {
       locked
@@ -646,23 +530,7 @@ impl Ledger {
     }))
   }
 
-  /// Reserves for `agent` the first of `offers` (the wanted amount, then
-  /// smaller ones) that fits and ends before the deadline, leaving the
-  /// final-answer reserves of the agents above it; work and a side
-  /// request also leave `keep` (the agent's own, recorded as its
-  /// reserve). With a time limit, each offer's `time_ms` is first
-  /// clipped to what is left for the agent, never below `min_ms` (an
-  /// offer asking less keeps its own). A side request that does not fit
-  /// changes nothing of the agent. The grant is low when two steps of
-  /// `step` (the agent's largest recent step as actually spent; zero
-  /// before its first) would not fit. The answer is on disk when this
-  /// returns: spend only after a grant.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`], [`LedgerError::NotMember`],
-  /// [`LedgerError::NoOffer`], and the file's or the core's failures:
-  /// each means do not spend.
   #[allow(clippy::too_many_arguments)] // The facts of one reservation, each its own: the core's `reserve` takes them all.
   pub fn reserve(
     &self,
@@ -677,13 +545,7 @@ impl Ledger {
     self.reserve_keyed(agent, use_, label, None, keep, step, offers, min_ms)
   }
 
-  /// [`Self::reserve`] for the model request whose idempotency key is
-  /// `key`: the hold keeps the key, so a crashed process's holds say
-  /// what each request left counted ([`Self::holds`]).
-  ///
   /// # Errors
-  ///
-  /// As [`Self::reserve`].
   #[allow(clippy::too_many_arguments)] // As `reserve`, and the request's key.
   pub fn reserve_keyed(
     &self,
@@ -726,15 +588,7 @@ impl Ledger {
     })
   }
 
-  /// Whether [`Self::reserve`] for `agent` of `offers` for `use_`,
-  /// leaving `keep`, would be granted now. The core answers it on the
-  /// account as it is; nothing is held or written, the agent's phase
-  /// does not move.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`], [`LedgerError::NotMember`],
-  /// [`LedgerError::NoOffer`], and the file's or the core's failures.
   pub fn admits(
     &self,
     agent: &str,
@@ -757,38 +611,17 @@ impl Ledger {
     Ok(matches!(outcome, Outcome::Granted { .. }))
   }
 
-  /// Settles the reservation `id` at what was actually spent: the rest
-  /// of the hold is free again. A reservation settles once: settling it
-  /// again, or an id that is not held, changes nothing. The report is
-  /// this session's.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`] and the file's or the core's failures.
   pub fn settle(&self, id: u64, actual: BudgetAmounts) -> Result<BudgetReport, LedgerError> {
     self.update(&self.session_id, |_, _| Some(Op::Settle { id, actual }))
   }
 
-  /// Settles every open reservation of `agent` at its held amount: what
-  /// a crashed process left in flight has an unknown cost, bounded by
-  /// its reservation. Another agent's reservations are untouched. Call
-  /// it when the agent's process starts, before it spends.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`] and the file's or the core's failures.
   pub fn recover(&self, agent: &str) -> Result<BudgetReport, LedgerError> {
     self.update(agent, |state, _| recover_op(state, agent))
   }
 
-  /// A child that shared the account ended: its open reservations are
-  /// settled at their held amount, it is no member any more and its link
-  /// is removed (joining again makes it one). The owner's reservations
-  /// are only settled.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`] and the file's or the core's failures.
   pub fn release(&self, agent: &str) -> Result<(), LedgerError> {
     let (_, locked) = self.lock()?;
     let now = (self.clock)();
@@ -801,7 +634,6 @@ impl Ledger {
       let op = Op::Release {
         agent: agent.to_owned(),
       };
-      // The link goes while the account is still locked.
       let (_locked, _) = locked.apply(op, now)?;
       remove_link(&self.dir, agent)
     } else {
@@ -810,16 +642,7 @@ impl Ledger {
     }
   }
 
-  /// Adds budget to the session's account (a root's, or one it shares):
-  /// an overrun is repaid first, `amounts.time_ms` extends the deadline
-  /// (or sets one from now), a dimension without a limit gets one, and
-  /// every agent of the account is admitted work again.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NotRoot`] for a carved budget,
-  /// [`LedgerError::TooLarge`], [`LedgerError::NoBudget`], and the file's
-  /// or the core's failures.
   pub fn fund(&self, amounts: BudgetAmounts) -> Result<BudgetReport, LedgerError> {
     let (owner, locked) = self.lock()?;
     if matches!(standing(&locked.current), Standing::Carved(_)) {
@@ -837,14 +660,7 @@ impl Ledger {
     Ok(locked.report(&owner.session_id, &self.session_id, now))
   }
 
-  /// Limits every dimension that had no limit and that `limits` names
-  /// (time: a deadline `time_ms` from now); a dimension that has a limit
-  /// keeps it (add budget to raise it).
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`], [`LedgerError::TooLarge`], and the
-  /// file's or the core's failures.
   pub fn limit(&self, limits: BudgetLimits) -> Result<BudgetReport, LedgerError> {
     self.update(&self.session_id, |state, now_ms| {
       step::new_limits(&state.limits, &limits)
@@ -854,20 +670,7 @@ impl Ledger {
     })
   }
 
-  /// `agent` gives the child `child_session_id` a budget of its own out
-  /// of the account: `limits` in every spent dimension the account
-  /// limits (the amounts leave what is free, which keeps the reserves of
-  /// `agent` and the agents above it), any limit of its own in a
-  /// dimension the account leaves unlimited, and `limits.time_ms` from
-  /// now (absent: what is left for `agent`). A child that drew from the
-  /// account is released first; a child that has a ledger already (it
-  /// was reclaimed and works again, or is lent more) is funded.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NeedsAllotment`] when `limits` leaves out a spent
-  /// dimension the account limits, [`LedgerError::NotMember`],
-  /// [`LedgerError::NoBudget`], and the file's or the core's failures.
   pub fn carve(
     &self,
     agent: &str,
@@ -910,10 +713,6 @@ impl Ledger {
     })
   }
 
-  /// Writes a carved allotment (`limits`, the child's deadline `until`)
-  /// into this (the child's) ledger: opens it, or funds it when it holds
-  /// a budget it was not handed back. A carve it already holds (the same
-  /// parent and number) changes nothing.
   fn receive(
     &self,
     limits: BudgetLimits,
@@ -926,15 +725,7 @@ impl Ledger {
     locked.apply_all(op, now).map(drop)
   }
 
-  /// Makes sure this (a child's) ledger holds what its parent's account
-  /// lent it: a crash between the parent's carve and the child's record
-  /// left it unopened. Call it when the child's process starts. `None`:
-  /// the parent has no budget or its account lent this child nothing
-  /// (then the child may [`Ledger::join`] it).
-  ///
   /// # Errors
-  ///
-  /// The file's or the core's failures.
   pub fn ensure_child(&self, parent_session_id: &str) -> Result<Option<BudgetReport>, LedgerError> {
     let Some((owner, parent_locked)) = self.sibling(parent_session_id).existing()? else {
       return Ok(None);
@@ -942,7 +733,6 @@ impl Ledger {
     let Some(lent) = parent_locked.current.children.get(&self.session_id) else {
       return Ok(None);
     };
-    // The parent's lock is held: no carve or reclaim runs meanwhile.
     if !self.path().is_file() {
       self.receive(
         lent.limits,
@@ -957,16 +747,7 @@ impl Ledger {
     self.report(&self.session_id)
   }
 
-  /// Takes back what the child `child_session_id` was lent from the
-  /// session's account: what it has free returns and its spend is added
-  /// to the account's. A child with a request in flight is `Busy` unless
-  /// `force` (the child has ended: what its agents left in flight is
-  /// charged in full); its own live children are reclaimed first.
-  /// Reclaiming again changes nothing.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`] and the file's or the core's failures.
   pub fn reclaim(
     &self,
     child_session_id: &str,
@@ -1003,12 +784,6 @@ impl Ledger {
     })
   }
 
-  /// Hands this (the child's) account back to the account of
-  /// `parent_owner`: the account as it is returned, and the ledger left
-  /// empty. `None`: a request is in flight and `force` is off. A ledger
-  /// that was never opened hands back the untouched allotment; one that
-  /// already handed back (the parent crashed before its record) hands
-  /// back the same account.
   fn hand_back(
     &self,
     parent_owner: &str,
@@ -1030,7 +805,6 @@ impl Ledger {
       }
     }
     let grandchildren: Vec<String> = state.children.keys().cloned().collect();
-    // The child's own live children first, each forced as this one is.
     drop(locked);
     for grandchild in &grandchildren {
       if matches!(self.reclaim(grandchild, force)?, ReclaimOutcome::Busy) {
@@ -1039,7 +813,6 @@ impl Ledger {
     }
     let (_, locked) = self.lock()?;
     let now = (self.clock)();
-    // Every agent with a hold, once each, in order.
     if !force && !locked.current.account.holds.is_empty() {
       return Ok(None);
     }
@@ -1060,15 +833,7 @@ impl Ledger {
     Ok(matches!(outcome, Outcome::Done).then_some(account))
   }
 
-  /// Replays the session's whole account file through the compiled core:
-  /// every record's state and answer must be what the core gives from
-  /// the record before it, and the settled spends must add up to the
-  /// reported total (B9).
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NoBudget`], [`LedgerError::Corrupt`] for a line that
-  /// does not read, and the file's failures.
   pub fn audit(&self) -> Result<Audit, LedgerError> {
     let (owner, locked) = self.lock()?;
     let text = std::fs::read_to_string(&owner.path).map_err(|source| LedgerError::Io {

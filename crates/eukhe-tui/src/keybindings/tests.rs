@@ -41,12 +41,8 @@ fn shared_default_keys_run_every_action() {
 fn user_rebind_supersedes_scope_default() {
   let kb = KeybindingsManager::with_user_bindings(&cfg(&[("app.tools.expand", &["ctrl+e"])]));
   assert!(kb.matches("ctrl+e", "app.tools.expand"));
-  // ctrl+e is also editor cursorLineEnd default in the same scope:
-  // claimed => removed there.
   assert!(!kb.matches("ctrl+e", "tui.editor.cursorLineEnd"));
   assert!(kb.matches("end", "tui.editor.cursorLineEnd"));
-  // The rebound action leaves its default key; the key's other
-  // actions keep it.
   assert!(!kb.matches("ctrl+o", "app.tools.expand"));
   assert!(kb.matches("ctrl+o", "app.agents.program"));
 }
@@ -80,7 +76,6 @@ fn evicts_defaults_claimed_as_added_user_binding() {
     kb.get_keys("tui.editor.cursorUp"),
     vec!["up".to_string(), "ctrl+b".to_string()]
   );
-  // cursorLeft loses its ctrl+b default (same editor scope, added claim).
   assert_eq!(
     kb.get_keys("tui.editor.cursorLeft"),
     vec!["left".to_string()]
@@ -111,7 +106,6 @@ fn empty_user_array_disables_binding() {
   let kb = KeybindingsManager::with_user_bindings(&cfg(&[("app.tools.expand", &[])]));
   assert_eq!(kb.get_keys("app.tools.expand").len(), 0);
   assert!(!kb.matches("ctrl+o", "app.tools.expand"));
-  // The other actions of ctrl+o keep it.
   assert!(kb.matches("ctrl+o", "app.agents.program"));
 }
 
@@ -144,16 +138,11 @@ fn rebinding_redo_replaces_its_default_chord() {
 fn matching_is_case_and_order_insensitive() {
   let kb = KeybindingsManager::with_user_bindings(&cfg(&[("app.tools.expand", &["Ctrl+O"])]));
   assert!(kb.matches("ctrl+o", "app.tools.expand"));
-  // A ctrl+shift binding matches the event id with shift first.
   assert!(kb.matches("shift+ctrl+z", "tui.editor.redo"));
-  // "esc" and "escape" name the same key (TS matchesKey).
   assert!(kb.matches("esc", "tui.select.cancel"));
   assert!(kb.matches("escape", "tui.select.cancel"));
-  // An empty or trailing-modifier id never matches.
   assert!(!kb.matches("", "app.tools.expand"));
   assert!(!kb.matches("ctrl+", "app.tools.expand"));
-  // A binds.cfg key is normalized the same way before binding; the
-  // hint keeps its spelling.
   let (_dir, kb) = with_binds_cfg("bind Shift+Ctrl+Q \"action app.clear\"\n");
   assert!(kb.matches("ctrl+shift+q", "app.clear"));
   assert_eq!(
@@ -286,8 +275,6 @@ fn unreadable_binds_cfg_and_failed_import_are_warnings() {
     )]
   );
 
-  // A dangling symlink: absent to the read, present to the import's
-  // create-new write, which fails.
   let dir = tempfile::tempdir().unwrap();
   let binds = dir.path().join("binds.cfg");
   std::os::unix::fs::symlink(dir.path().join("gone"), &binds).unwrap();
@@ -476,8 +463,6 @@ fn formats_key_text() {
 
 #[test]
 fn formats_alt_label_per_platform() {
-  // TS formatKeyPart: darwin renders `alt` as `Option` (the macOS
-  // keyboard row), every other platform keeps `Alt`.
   assert_eq!(
     format_key_text_on("alt+b", LabelPlatform::Macos),
     "Option+B"
@@ -487,8 +472,6 @@ fn formats_alt_label_per_platform() {
     format_key_text_on("shift+alt+left", LabelPlatform::Macos),
     "Shift+Option+left"
   );
-  // Multiple bindings split by `/` keep their platform label per part,
-  // and control is never relabeled as Cmd.
   assert_eq!(
     format_key_text_on("alt+o/ctrl+o", LabelPlatform::Macos),
     "Option+O/Ctrl+O"

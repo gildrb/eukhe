@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW skill_ffi_answers
-# The request's strings read back (LSk.sl.text_rt and the wire's string
-# round trip); the replies are the laws' spelling of the check
-# (LSk.sl.checked) and of the description.
-
 import Base
 import ../../bend/ffi_skill_load.bend as FSk
 import ../../bend/skill_load.bend as Sk

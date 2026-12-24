@@ -9,22 +9,14 @@ use super::ffi::sky::{FrontRequest, Psn, Spi, CPS_NO_WINDOWS};
 use crate::control::Sent;
 use crate::error::{Error, Interruption, Intervention, Refusal, Unverified};
 
-/// How long after the action an app coming forward is still its doing:
-/// Finder's Cmd-O brings `TextEdit` forward 100-220 ms after the key.
 const SETTLE: Duration = Duration::from_millis(500);
-/// How often the guard reads the front app.
 const SAMPLE: Duration = Duration::from_millis(5);
-/// The mouse presses (`CGEventType`) by which a user picks an app.
 const POINTER_PRESSES: [u32; 3] = [1, 3, 25];
-/// Command and Control, which start the shortcuts that switch apps.
 const SWITCH_FLAGS: u64 = 0x0010_0000 | 0x0004_0000;
 
-/// Whether the user came to the target while the guard watched: later
-/// input then stops, even once they left again.
 pub(super) struct Visit<'a>(Option<&'a AtomicBool>);
 
 impl Visit<'_> {
-  /// For input into the app already in front, which no guard watches.
   pub(super) const NONE: Visit<'static> = Visit(None);
 
   fn happened(&self) -> bool {
@@ -34,7 +26,6 @@ impl Visit<'_> {
   }
 }
 
-/// The user's pointer presses the HID system has counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Presses([u32; 3]);
 
@@ -44,15 +35,10 @@ impl Presses {
   }
 }
 
-/// What the guard makes of the front app it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Decision {
-  /// The user's app is still in front.
   Keep,
-  /// Another app came forward by the user's choice: stop sending apps
-  /// back; `visited` when it is the target.
   Disarm { visited: bool },
-  /// Another app came forward by the input: send it back.
   Restore,
 }
 
@@ -62,7 +48,6 @@ enum Armed {
   Disarmed,
 }
 
-/// Whether the user chose an app since the guard began.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
   Chose,
@@ -88,15 +73,12 @@ fn decide(
   }
 }
 
-/// What the guard's sampler saw by the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
   Kept,
-  /// `WindowServer` refused to put the user's app back.
   RestoreRejected,
 }
 
-/// Runs `action`, background input to process `pid`, under the guard.
 pub(super) fn watch<T>(
   spi: &Spi,
   pid: i32,
@@ -153,8 +135,6 @@ struct Lease<'s> {
   key: Option<u32>,
   target: i32,
   baseline: Presses,
-  /// When the guard began, in uptime nanoseconds: a hand-back after the
-  /// user's own press or click since is refused by `WindowServer`.
   since: u64,
 }
 
@@ -163,8 +143,6 @@ impl Lease<'_> {
     let mut armed = Armed::Armed;
     let mut outcome = Outcome::Kept;
     loop {
-      // One last read after the stop, so an app that came forward in
-      // the settle's last moments is still sent back.
       let last = stopped.load(Ordering::Acquire);
       if let Some(front) = self.spi.front_process() {
         match decide(front, self.previous, self.target, self.choice(), armed) {
@@ -201,8 +179,6 @@ impl Lease<'_> {
     {
       FrontRequest::Done => {
         if let Some(key) = self.key {
-          // A key window not restored only leaves the user's app
-          // in front with another of its windows key.
           self.spi.make_key(self.previous, key);
         }
         Outcome::Kept
@@ -219,8 +195,6 @@ impl Lease<'_> {
   }
 }
 
-/// Before each later press of background input: refuses once the user
-/// came to the target app (`visit`), or it is in front now.
 pub(super) fn still_behind(
   spi: &Spi,
   pid: i32,
@@ -242,7 +216,6 @@ pub(super) fn still_behind(
   })
 }
 
-/// Waits until `ready` holds, reading it every `poll`, at most `timeout`.
 pub(super) fn wait_for(timeout: Duration, poll: Duration, mut ready: impl FnMut() -> bool) -> bool {
   let deadline = Instant::now() + timeout;
   loop {
@@ -291,7 +264,6 @@ mod tests {
       decide(third, user, 42, Choice::Chose, Armed::Armed),
       Decision::Disarm { visited: false }
     );
-    // Once disarmed it never fights the user again.
     assert_eq!(
       decide(target, user, 42, Choice::Untouched, Armed::Disarmed),
       Decision::Disarm { visited: true }

@@ -9,35 +9,13 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, Ke
 struct Reader {
   handle: std::thread::JoinHandle<()>,
   stop: Arc<AtomicBool>,
-  /// The event source's wake handle: `None` only when the source failed
-  /// to initialize (no controlling tty) -- the reader keeps a bounded
-  /// poll then, because nothing can break its park.
   waker: Option<crossterm::event::Waker>,
 }
 
-/// The reader of the previous TUI surface in this process, if any.
 static PREVIOUS_READER: Mutex<Option<Reader>> = Mutex::new(None);
 
-/// The bounded-poll cadence for the windows where the reader must share
-/// crossterm's process-global event-reader lock with another bounded
-/// poller: the kitty probe looks for its reply every 1ms through its
-/// 250ms answer window and closes it with one look that waits for the
-/// lock without a time limit (the crossterm fork's patch), so the reader
-/// keeps a bounded poll while the query is in flight -- an indefinite
-/// park would hold the lock, starve the probe's looks and stall its
-/// closing look until the next keystroke. Also the fallback
-/// cadence when no wake handle exists (a source that failed to open the
-/// tty).
 const POLL_TIMEOUT_MS: u64 = 10;
 
-/// Stop the running reader and join it (the external-editor handoff):
-/// unlike a surface switch, the reader must be GONE before the child
-/// editor runs -- it keeps polling the tty and would steal the editor's
-/// keystrokes and terminal query replies. The stop goes through
-/// [`request_reader_stop`]: the #3126 reader parks edge-driven (its
-/// waker breaks an indefinite park), so the flag's release store plus
-/// the wake is the one stop sequence -- the flag alone would never wake
-/// a parked poll -- and the entry is then taken and joined.
 pub(crate) fn stop_reader() {
   request_reader_stop();
   let reader = PREVIOUS_READER
@@ -49,14 +27,6 @@ pub(crate) fn stop_reader() {
   }
 }
 
-/// Flag the previous surface's reader for stop and break its park: the
-/// flagged reader observes the flag at its loop top, so the wake is what
-/// turns a parked (indefinite) poll into a prompt exit. The teardown
-/// paths call this BEFORE any drain that polls crossterm directly (the
-/// drain must own the reader lock), and the next surface's reader spawn
-/// joins the already-exited thread, so a surface switch never waits on a
-/// poll tick and a dying reader cannot steal a keypress aimed at the new
-/// surface.
 pub(crate) fn request_reader_stop() {
   let guard = PREVIOUS_READER
     .lock()
@@ -75,31 +45,12 @@ impl Reader {
   }
 }
 
-/// One input unit for the paste-aware reader: a parsed terminal event or a
-/// coalesced marker-less keystroke burst (the TS raw multiline-paste
-/// heuristic; the payload keeps the burst's Enter keys as `\n`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReaderInput {
   Event(Event),
   BurstPaste(String),
 }
 
-/// Start the terminal input reader: whole terminal writes that look like
-/// multi-line pastes (a marker-less burst with text on both sides of a
-/// newline) are delivered as one [`ReaderInput::BurstPaste`]; everything
-/// else arrives event by event. `on_input` returning `false` stops the
-/// reader (the caller stops it when its channel dies). The reader from the
-/// previous surface is stopped and joined first so it cannot steal events
-/// from the new one.
-///
-/// The shared reader body: one reader per process, joined across surfaces.
-/// Each chunk -- one terminal write -- is repaired and classified before
-/// any of it reaches the surface: the macOS-Terminal meta repair
-/// ([`merge_legacy_meta_escapes`]) rewrites the wrapped double-ESC
-/// shapes first (the [`SequenceGuard`] would otherwise hold their `Esc`
-/// head), the guard reassembles partial sequences into key events, and
-/// [`forward`] passes the TS dispatch filters
-/// ([`filter_enhanced_key_events`]) when it delivers.
 pub(crate) fn spawn_paste_aware_reader<F>(mut on_input: F)
 where
   F: FnMut(ReaderInput) -> bool + Send + 'static,
@@ -159,15 +110,7 @@ where
   });
 }
 
-/// Deliver one drained round to the surface: a whole-write burst that
-/// reconstructs to marker-less multi-line text coalesces into one
-/// [`ReaderInput::BurstPaste`] (the TS raw-paste heuristic); everything
-/// else passes the TS dispatch filters ([`filter_enhanced_key_events`])
-/// and forwards event by event. Returns `false` when the surface stopped
-/// the reader.
 fn forward(events: Vec<Event>, on_input: &mut dyn FnMut(ReaderInput) -> bool) -> bool {
-  // Each event contributes at most one character: text, newline, text
-  // needs at least three. A non-text event disqualifies the whole write.
   if events.len() >= 3 {
     let text: Option<String> = events.iter().map(printable_text).collect();
     if let Some(text) = text.filter(|text| is_raw_multiline_paste(text)) {
@@ -179,27 +122,6 @@ fn forward(events: Vec<Event>, on_input: &mut dyn FnMut(ReaderInput) -> bool) ->
     .all(|event| on_input(ReaderInput::Event(event)))
 }
 
-/// The TS enhanced-key dispatch filters, applied to one terminal write:
-///
-/// - Key releases are dropped before any surface sees them (TS tui.ts:
-///   `isKeyRelease(data) && !focusedComponent.wantsKeyRelease` -- no TS
-///   surface opts in, and this port ships none either).
-/// - The kitty-printable dedup (TS `StdinBuffer`
-///   `pendingKittyPrintableCodepoint`, stdin-buffer.ts:307): a
-///   duplicate-reporting kitty terminal sends BOTH the bare CSI-u form
-///   and the raw character for one keypress (Italian-style layouts, TS
-///   #3780). The patched crossterm stamps the bare `CSI <cp> u` form
-///   with `KeyEventState::BARE_CSI_U` (both encodings otherwise parse to
-///   the same `Char` press), so -- like TS, which sets the pending only
-///   from an actual CSI-u form -- only a raw press right after a bare
-///   CSI-u press of the same character is dropped. Two raw presses of
-///   one character are always two keypresses: a fast typist, or a
-///   terminal writing typed text in one burst without bracketed paste,
-///   delivers `aa` / `--` / `00` in one write. The provenance stamp is
-///   stripped before delivery, so surfaces see the plain event.
-///
-/// The pending state is chunk-local (a keypress report never spans
-/// terminal writes).
 fn filter_enhanced_key_events(mut events: Vec<Event>) -> Vec<Event> {
   let mut pending = None;
   events.retain_mut(|event| {
@@ -209,7 +131,6 @@ fn filter_enhanced_key_events(mut events: Vec<Event>) -> Vec<Event> {
     }
     let bare_csi_u = take_bare_csi_u(event);
     let plain_press = plain_press_char(event);
-    // The raw-text duplicate of the bare CSI-u form (one keypress).
     let duplicate = !bare_csi_u && plain_press.is_some_and(|c| pending == Some(c));
     pending = plain_press.filter(|_| bare_csi_u);
     !duplicate
@@ -217,8 +138,6 @@ fn filter_enhanced_key_events(mut events: Vec<Event>) -> Vec<Event> {
   events
 }
 
-/// Strip the patched crossterm's `BARE_CSI_U` provenance stamp from a key
-/// event, reporting whether it was present.
 fn take_bare_csi_u(event: &mut Event) -> bool {
   let Event::Key(key) = event else {
     return false;
@@ -228,24 +147,6 @@ fn take_bare_csi_u(event: &mut Event) -> bool {
   bare
 }
 
-/// macOS-Terminal legacy-meta repair (TS `matchesKey`'s double-ESC branch,
-/// keys.ts:788): with "use option as meta key" the terminal wraps the whole
-/// sequence in an extra ESC -- Option+Up arrives as `ESC ESC [ A`. crossterm
-/// folds that byte stream into `Esc` + literal `[` + a SHIFT-ed letter (its
-/// ESC branch consumes the second ESC and re-parses the rest byte by byte),
-/// so the option identity is lost: the escape fires the interrupt ladder and
-/// `[A` types into the editor. TS matches the wrapped form byte-wise (strip
-/// "alt" from the key id, match the rest), so Option+Up browses the queue.
-///
-/// This pass rebuilds the wrapped identity from one terminal write's events:
-/// an `Esc` press followed by `Char('[')`/`Char('O')` and a body that
-/// reassembles into a known legacy CSI/SS3 sequence decodes back to the
-/// inner key with ALT added. The shape cannot come from typed input (a
-/// keypress never spans writes; ESC `[` letter as one write is exactly the
-/// wrapped encoding), so the repair never steals a real escape press.
-/// Inactive while the kitty protocol is active: those terminals report
-/// option-modified keys natively and never send the double-ESC form. A tail
-/// that does not decode stays untouched.
 fn merge_legacy_meta_escapes(events: Vec<Event>) -> Vec<Event> {
   if crate::enhanced_keys::kitty_active() {
     return events;
@@ -258,21 +159,12 @@ fn merge_legacy_meta_escapes(events: Vec<Event>) -> Vec<Event> {
       out.push(Event::Key(key));
       events.nth(consumed - 1);
     } else {
-      // Not a wrapped sequence: keep the escape (and re-scan the rest).
       out.push(event);
     }
   }
   out
 }
 
-/// The repair's head: a bare `Esc` press (the meta wrapper ESC; the inner
-/// sequence's own bytes follow as folded `Char` events).
-///
-/// Decode the wrapped body -- the sequence's remaining bytes, which crossterm
-/// folded into plain (symbols, digits) and SHIFT-synthesized (uppercase
-/// letters) `Char` presses. Returns the consumed event count and the inner
-/// key WITHOUT the meta ALT (the caller adds it); `None` when the tail is
-/// not a known legacy sequence.
 fn decode_meta_escape(head: &Event, rest: &[Event]) -> Option<(usize, KeyEvent)> {
   let Event::Key(key) = head else {
     return None;
@@ -295,8 +187,6 @@ fn decode_meta_escape(head: &Event, rest: &[Event]) -> Option<(usize, KeyEvent)>
       break;
     }
     body[index] = *c;
-    // SS3 closes on its one designator; CSI closes on a letter, `~`,
-    // or the rxvt `$`/`^` modifier-designator final byte.
     if index > 0
       && (body[0] == 'O'
         || (body[0] == '[' && (matches!(c, '~' | '$' | '^') || c.is_ascii_alphabetic())))
@@ -308,9 +198,6 @@ fn decode_meta_escape(head: &Event, rest: &[Event]) -> Option<(usize, KeyEvent)>
   None
 }
 
-/// The inner legacy sequence (`ESC` + the body): the same forms crossterm
-/// parses natively without the wrapper, so the decoded identity matches the
-/// unwrapped byte stream (TS strips the meta ESC and matches the rest).
 fn decode_legacy_meta_sequence(body: &[char]) -> Option<KeyEvent> {
   let (code, modifiers) = match body {
     ['O', 'P'] => (KeyCode::F(1), KeyModifiers::NONE),
@@ -327,8 +214,6 @@ fn decode_legacy_meta_sequence(body: &[char]) -> Option<KeyEvent> {
       (cursor_key(arrow.to_ascii_uppercase())?, modifiers)
     }
     ['O' | '[', final_char] => (cursor_key(*final_char)?, KeyModifiers::NONE),
-    // rxvt-style ctrl-modified tilde finals (TS keys.ts
-    // LEGACY_CTRL_SEQUENCES, the `$`/`^` complement rows).
     ['[', number, ending @ ('~' | '$' | '^')] => {
       let code = match number {
         '7' => KeyCode::Home,
@@ -374,11 +259,6 @@ fn numbered_key(number: char) -> Option<KeyCode> {
   })
 }
 
-/// `ESC [ 1;<m><final>` and `ESC [ <n>;<m>~` (the xterm modifier parameter,
-/// m-1 a bitfield: 1 shift, 2 alt, 4 ctrl). The alt bit is the meta wrapper
-/// itself, so only modifier values without it decode (1 plain, 2 shift,
-/// 5 ctrl, 6 shift+ctrl) -- with alt in the parameter TS's strip-and-match
-/// never finds a key either. Kept to the finals the product binds.
 fn decode_csi_with_modifier(rest: &[char]) -> Option<(KeyCode, KeyModifiers)> {
   let (final_char, params) = rest.split_last()?;
   let params: String = params.iter().collect();
@@ -401,8 +281,6 @@ fn decode_csi_with_modifier(rest: &[char]) -> Option<(KeyCode, KeyModifiers)> {
   Some((code, modifiers))
 }
 
-/// A key release event (kitty event type 3; TS tui.ts drops them at
-/// dispatch unless the focused component opts in).
 fn is_key_release(event: &Event) -> bool {
   matches!(
       event,
@@ -410,11 +288,6 @@ fn is_key_release(event: &Event) -> bool {
   )
 }
 
-/// The event shape the kitty CSI-u plain-printable form and its raw-text
-/// duplicate both parse to: an unmodified character press (the TS
-/// `parseUnmodifiedKittyPrintableCodepoint` regex admits only
-/// modifier-free, event-type-free sequences, so lock states -- which ride
-/// the modifier mask -- never join the dedup).
 fn plain_press_char(event: &Event) -> Option<char> {
   let Event::Key(key) = event else {
     return None;
@@ -428,14 +301,6 @@ fn plain_press_char(event: &Event) -> Option<char> {
   }
 }
 
-/// The plain-text contribution of one event for a marker-less burst: the
-/// bytes a paste carries, reconstructed for the editor's paste filter.
-/// Enter is `\r` and Ctrl+letters are their control bytes, so the payload
-/// byte-matches the terminal stream and `normalize_text` folds CRLF/CR the
-/// same way the TS editor does. Anything else -- mouse reports, resize,
-/// escape sequences, alt/shift-modified keys, key releases -- marks the
-/// burst as not a raw paste (TS `isRawMultilinePaste` bails on any escape
-/// byte).
 fn printable_text(event: &Event) -> Option<char> {
   let Event::Key(key) = event else {
     return None;
@@ -465,9 +330,6 @@ pub(crate) fn control_letter(c: char) -> Option<char> {
     .then(|| char::from(c.to_ascii_uppercase() as u8 - b'@'))
 }
 
-/// TS `isRawMultilinePaste`: the chunk must carry text on both sides of a
-/// newline run -- a leading or trailing Enter alone is ordinary key input,
-/// not evidence of a multi-line paste.
 fn is_raw_multiline_paste(text: &str) -> bool {
   text.trim_matches(['\n', '\r']).contains(['\n', '\r'])
 }
@@ -484,17 +346,13 @@ mod tests {
   #[test]
   fn printable_text_reconstructs_the_pasted_bytes() {
     use KeyModifiers as M;
-    // Plain characters (typed and pasted).
     assert_eq!(printable_text(&key(KeyCode::Char('a'), M::NONE)), Some('a'));
     assert_eq!(
       printable_text(&key(KeyCode::Char('A'), M::SHIFT)),
       Some('A')
     );
-    // Enter is CR and Tab is TAB: the editor's paste filter folds them.
     assert_eq!(printable_text(&key(KeyCode::Enter, M::NONE)), Some('\r'));
     assert_eq!(printable_text(&key(KeyCode::Tab, M::NONE)), Some('\t'));
-    // Ctrl+letters are the control bytes of the stream (LF is Ctrl+J);
-    // handle_paste drops the non-newline ones, TS parity.
     assert_eq!(
       printable_text(&key(KeyCode::Char('j'), M::CONTROL)),
       Some('\n')
@@ -508,13 +366,11 @@ mod tests {
   #[test]
   fn printable_text_rejects_non_paste_keys() {
     use KeyModifiers as M;
-    // Modified and special keys never join a paste burst.
     assert_eq!(printable_text(&key(KeyCode::Enter, M::SHIFT)), None);
     assert_eq!(printable_text(&key(KeyCode::Char('a'), M::ALT)), None);
     assert_eq!(printable_text(&key(KeyCode::Char('a'), M::SHIFT)), None);
     assert_eq!(printable_text(&key(KeyCode::Left, M::CONTROL)), None);
     assert_eq!(printable_text(&key(KeyCode::Esc, M::NONE)), None);
-    // Mouse and resize events break the burst (TS bails on any ESC).
     assert_eq!(printable_text(&Event::Resize(80, 24)), None);
   }
 
@@ -526,8 +382,6 @@ mod tests {
     Event::Key(KeyEvent::new_with_kind(code, modifiers, kind))
   }
 
-  /// Key releases never reach a surface (TS tui.ts: the focused
-  /// component must opt in with wantsKeyRelease; no surface does).
   #[test]
   fn key_releases_are_dropped_in_both_kitty_modes() {
     let release = key_with_kind(
@@ -555,8 +409,6 @@ mod tests {
     assert_eq!(ids, vec!["a", "b"]);
   }
 
-  /// A plain press in the bare kitty `CSI <cp> u` form, as the patched
-  /// crossterm parses it (stamped with its `BARE_CSI_U` provenance).
   fn bare_csi_u(c: char) -> Event {
     Event::Key(KeyEvent::new_with_kind_and_state(
       KeyCode::Char(c),
@@ -566,37 +418,24 @@ mod tests {
     ))
   }
 
-  /// The kitty-printable dedup (TS #3780): a duplicate-reporting kitty
-  /// terminal sends `CSI 97u` followed by the raw character for ONE
-  /// keypress; the pair collapses to one plain press (the provenance
-  /// stamp stripped). TS's pending semantics hold: after a drop the
-  /// pending clears, so `CSI 97u a a` renders as two.
   #[test]
   fn kitty_printable_duplicates_collapse_within_a_chunk() {
-    // `CSI 64u` + `@` (the TS regression case): one press.
     assert_eq!(
       filter_enhanced_key_events(vec![bare_csi_u('@'), press('@')]),
       vec![press('@')]
     );
-    // `CSI 97u a a`: pending clears after the drop.
     assert_eq!(
       filter_enhanced_key_events(vec![bare_csi_u('a'), press('a'), press('a')]),
       vec![press('a'), press('a')]
     );
-    // Two bare reports are two keypresses (a report-all-keys
-    // terminal), and the second re-arms the pending.
     assert_eq!(
       filter_enhanced_key_events(vec![bare_csi_u('a'), bare_csi_u('a'), press('a')]),
       vec![press('a'), press('a')]
     );
-    // A non-matching char after the CSI-u form is kept (TS: the
-    // pending only matches the same codepoint).
     assert_eq!(
       filter_enhanced_key_events(vec![bare_csi_u('a'), press('b')]),
       vec![press('a'), press('b')]
     );
-    // A modified press never joins the dedup (TS: the regex admits
-    // only modifier-free sequences -- `CSI 97;5u` is ctrl+a).
     let ctrl_a = key_with_kind(
       KeyCode::Char('a'),
       KeyModifiers::CONTROL,
@@ -611,8 +450,6 @@ mod tests {
       filter_enhanced_key_events(vec![bare_csi_u('a'), repeat.clone(), press('a')]),
       vec![press('a'), repeat, press('a')]
     );
-    // A release between the pair breaks it (releases are dropped,
-    // the pending never spans them).
     let release = key_with_kind(
       KeyCode::Char('a'),
       KeyModifiers::NONE,
@@ -622,8 +459,6 @@ mod tests {
       filter_enhanced_key_events(vec![bare_csi_u('a'), release, press('a')]),
       vec![press('a'), press('a')]
     );
-    // Lock states ride the modifier mask in CSI-u (`CSI 97;65u`):
-    // not the bare form, so TS never dedups them.
     let caps_lock = Event::Key(KeyEvent::new_with_kind_and_state(
       KeyCode::Char('a'),
       KeyModifiers::NONE,
@@ -636,12 +471,6 @@ mod tests {
     );
   }
 
-  /// Regression: a terminal that writes typed text to the pty as one
-  /// burst without bracketed paste (`herdr pane send-text`, a fast
-  /// typist over a slow link) delivers repeated characters as raw
-  /// presses in one chunk. With the kitty protocol active the dedup
-  /// used to treat every identical raw pair as a CSI-u twin, so
-  /// `--size` arrived as `-size`, `300` as `30`, `essay` as `esay`.
   #[test]
   fn raw_repeated_characters_in_one_kitty_burst_all_arrive() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -678,7 +507,6 @@ mod tests {
     );
   }
 
-  /// `forward` against a capturing sink (the paste-aware surface).
   fn collect_forwarded(outputs: Vec<Event>) -> Vec<ReaderInput> {
     let mut inputs = Vec::new();
     let ok = forward(outputs, &mut |input| {
@@ -694,18 +522,14 @@ mod tests {
     assert!(is_raw_multiline_paste("alpha\nbeta\ngamma"));
     assert!(is_raw_multiline_paste("alpha\n\n\nbeta"));
     assert!(is_raw_multiline_paste("a\nb\n"));
-    // CR from the terminal and CRLF chunks fold the same way.
     assert!(is_raw_multiline_paste("alpha\rbeta"));
     assert!(is_raw_multiline_paste("alpha\r\nbeta"));
-    // A lone Enter -- even several -- is ordinary key input.
     assert!(!is_raw_multiline_paste("\n"));
     assert!(!is_raw_multiline_paste("alpha\n"));
     assert!(!is_raw_multiline_paste("\nalpha"));
     assert!(!is_raw_multiline_paste("alpha"));
     assert!(!is_raw_multiline_paste(""));
   }
-
-  // --- legacy meta-escape repair (TS matchesKey's double-ESC branch) ---
 
   fn shift_press(c: char) -> Event {
     Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT))
@@ -723,11 +547,6 @@ mod tests {
       .collect()
   }
 
-  /// macOS Terminal with "use option as meta key": Option+Up arrives as
-  /// `ESC ESC [ A` - crossterm folds it into Esc + `[` + SHIFT-ed `A` in
-  /// one write, and the repair rebuilds the Alt+Up identity (the TS
-  /// strip-alt match), so the queue browse opens instead of the escape
-  /// firing the interrupt ladder.
   #[test]
   fn wrapped_meta_escape_rebuilds_alt_arrows() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -749,10 +568,6 @@ mod tests {
     assert_eq!(ids_of(&merged), vec!["alt+down".to_string()]);
   }
 
-  /// The xterm modifier parameter inside the wrapper: 1 plain, 2 shift,
-  /// 5 ctrl, 6 shift+ctrl decode (TS's strip-alt match accepts exactly
-  /// these); 3/4/7/8 carry the alt bit IN the parameter, which TS's
-  /// stripped key id can never match, so the chunk stays untouched.
   #[test]
   fn wrapped_modifier_parameters_decode_like_ts() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -784,17 +599,11 @@ mod tests {
       ids_of(&wrapped(&['[', '1', ';', '6', 'A']))[0],
       "shift+ctrl+alt+up"
     );
-    // Alt-bit parameter values: TS matches nothing either - the escape
-    // and the folded characters survive as-is.
     let untouched = wrapped(&['[', '1', ';', '3', 'A']);
     assert_eq!(untouched.len(), 6);
     assert!(matches!(untouched[0], Event::Key(ref k) if k.code == KeyCode::Esc));
   }
 
-  /// rxvt-family rows inside the wrapper: shift+arrows (`\x1b[a`),
-  /// ctrl+arrows over SS3 (`\x1bOa`), the `$`/`^` tilde complements, and
-  /// the home/end alternates - the TS `LEGACY_SHIFT/CTRL/KEY` rows its
-  /// strip-and-match still reaches through the wrapper.
   #[test]
   fn wrapped_rxvt_modifier_rows_decode() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -821,10 +630,6 @@ mod tests {
     assert_eq!(ids_of(&wrapped(&['[', '7', '~']))[0], "alt+home");
   }
 
-  /// A real escape press is never stolen: a bare Esc, an Esc followed by
-  /// typed text, and an incomplete tail all pass through unchanged (the
-  /// wrapped shape - ESC `[` letter as ONE write - never comes from
-  /// typing).
   #[test]
   fn typed_escapes_survive_the_repair() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -840,8 +645,6 @@ mod tests {
     assert!(matches!(incomplete[0], Event::Key(ref k) if k.code == KeyCode::Esc));
   }
 
-  /// A malformed wrapped tail with a multi-byte character before its last
-  /// char is rejected, not a panic: the chunk passes through untouched.
   #[test]
   fn malformed_non_ascii_wrapped_tail_stays_untouched() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -858,8 +661,6 @@ mod tests {
     assert_eq!(merge_legacy_meta_escapes(chunk.clone()), chunk);
   }
 
-  /// Inactive under the kitty protocol: those terminals report
-  /// option-modified keys natively and never send the double-ESC form.
   #[test]
   fn kitty_mode_disables_the_meta_repair() {
     let _guard = crate::enhanced_keys::TEST_STATE_LOCK
@@ -875,13 +676,6 @@ mod tests {
     crate::enhanced_keys::set_kitty_active_for_tests(false);
   }
 
-  // --- the merged seam: the meta repair runs before the sequence guard ---
-
-  /// The wrapped Option+Up chunk is repaired BEFORE the guard sees it:
-  /// the guard would otherwise hold the wrapper's `Esc` head, reassemble
-  /// the inner `ESC [ A`, and synthesize plain Up -- the option identity
-  /// TS's double-ESC branch (keys.ts:788) rebuilds would be lost, and
-  /// the queue browse would move the cursor instead.
   #[test]
   fn the_wrapped_meta_form_passes_the_guard_with_alt_kept() {
     let _state = crate::enhanced_keys::TEST_STATE_LOCK
@@ -905,18 +699,12 @@ mod tests {
     };
     assert_eq!(key.code, KeyCode::Up);
     assert_eq!(key.modifiers, KeyModifiers::ALT);
-    // The repaired Alt+Up is not a bare Esc press, so nothing is held.
     assert_eq!(
       guard.flush_expired(now + crate::sequence_guard::HOLD).len(),
       0
     );
   }
 
-  /// The repair never steals the guard's held sequence: a real partial
-  /// read ends its write on the lone `Esc` (no decodable body beside
-  /// it), so the repair passes it through and the next write's
-  /// continuation reassembles through the guard exactly as before --
-  /// a split `ESC [ A` is the Up key, never `[A` typed.
   #[test]
   fn a_split_sequence_survives_the_repair_for_the_guard() {
     let _state = crate::enhanced_keys::TEST_STATE_LOCK
@@ -931,14 +719,11 @@ mod tests {
         .flat_map(|event| guard.feed(event, now))
         .collect()
     };
-    // Write one ends right after the ESC byte: crossterm commits the
-    // lone `Esc`, the repair leaves it, the guard holds it.
     let held = feed_write(
       &mut guard,
       vec![Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))],
     );
     assert_eq!(held.len(), 0);
-    // The next write carries the rest of the sequence as folded chars.
     let outputs = feed_write(&mut guard, vec![press('['), shift_press('A')]);
     assert_eq!(outputs.len(), 1, "{outputs:?}");
     let Event::Key(key) = &outputs[0] else {
@@ -952,10 +737,6 @@ mod tests {
     );
   }
 
-  /// A >2 KB plain keystroke paste (no markers) delivers every character
-  /// in order whatever the chunk boundaries the tty reads cut: one
-  /// chunk, the 1024-byte read size and its neighbours, and the 4096
-  /// pty write size.
   #[test]
   fn a_long_typed_burst_delivers_every_character_at_any_split() {
     let _state = crate::enhanced_keys::TEST_STATE_LOCK
@@ -967,7 +748,6 @@ mod tests {
       "Ab9-_".repeat(900),
       "s".repeat(43)
     );
-    // crossterm's legacy parse: one press per char, SHIFT on capitals.
     let events: Vec<Event> = text
       .chars()
       .map(|c| {

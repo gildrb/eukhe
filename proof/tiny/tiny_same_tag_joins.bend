@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tiny_same_tag_joins
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny

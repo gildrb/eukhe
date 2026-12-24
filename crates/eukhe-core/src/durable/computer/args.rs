@@ -3,7 +3,6 @@ use serde::Deserialize;
 
 use crate::settings::types::Consequence;
 
-/// A call's arguments that do not parse.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ArgError {
   #[error("invalid arguments: {0}")]
@@ -12,8 +11,6 @@ pub(super) enum ArgError {
   IdWithFilter,
 }
 
-/// `window`: an id from `computer_windows`, or a filter that must match
-/// exactly one window.
 #[derive(Debug, Deserialize)]
 struct WindowArg {
   #[serde(default)]
@@ -70,23 +67,19 @@ struct ObserveArgs {
   find: Option<FindQuery>,
 }
 
-/// Whether an observation takes a screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shot {
   Take,
   Skip,
 }
 
-/// What an observation reads of the window's elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum View {
   Tree(TreeOptions),
-  /// Only the matching elements, instead of the tree.
   Find(FindQuery),
   Nothing,
 }
 
-/// One `computer_observe` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Observe {
   pub(super) window: WindowSelector,
@@ -94,8 +87,6 @@ pub(super) struct Observe {
   pub(super) view: View,
 }
 
-/// The tree an observation reads by default: every interesting element,
-/// down to `max_depth`.
 pub(super) fn tree(max_depth: Option<u32>) -> TreeOptions {
   TreeOptions {
     max_depth,
@@ -125,7 +116,6 @@ impl Observe {
   }
 }
 
-/// One step of an act, with the consequential action it names, if any.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub(super) struct ActStep {
   #[serde(default)]
@@ -142,14 +132,12 @@ struct ActArgs {
   observe_after: bool,
 }
 
-/// Whether an act observes its window after its steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum After {
   Observe,
   Skip,
 }
 
-/// One `computer_act` call.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Act {
   pub(super) window: WindowSelector,
@@ -189,7 +177,6 @@ mod tests {
       .unwrap_or_else(|error| panic!("{reference}: {error:?}"))
   }
 
-  /// `window` names an id or a filter; both at once is refused.
   #[test]
   fn a_window_is_an_id_or_a_filter() {
     let parse = |window: serde_json::Value| {
@@ -212,8 +199,6 @@ mod tests {
     ));
   }
 
-  /// An observation takes a screenshot and the tree unless told not to;
-  /// `find` replaces the tree.
   #[test]
   fn an_observation_defaults_to_screenshot_and_tree() {
     let parse =
@@ -239,8 +224,6 @@ mod tests {
     );
   }
 
-  /// Each step decodes as the desktop's step beside the consequential
-  /// action it names; the intent `i` the harness adds is ignored.
   #[test]
   fn act_steps_carry_their_consequence() {
     let act = Act::parse(json!({

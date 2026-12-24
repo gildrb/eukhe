@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area effort share
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
@@ -13,31 +11,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ./core_effort_ffi_exact.bend as PFE
-
-# ---- effort ----
-
-# proof_effort: the S10 laws of the reasoning-depth
-# model in bend/effort.bend.
-#
-# The offered levels are a filter of the ladder: a level that the filter
-# drops (a null entry, a missing xhigh or max) is never in the result, a
-# level in the result passes the filter, and a filter keeps the strict
-# ascent of the ladder. A clamp keeps a level of the list and else finds
-# one in the list, or the head of the list: so it lands in a non-empty
-# list, and a second clamp keeps it. A cycle step enters at an offered
-# level of a list of two or more; in an ascending list, the scan meets
-# that level exactly once, so forward gives the level after it (the head
-# after the last) and backward the level before it (the last before the
-# head). Every offered level splits the list as pre ++ [l] ++ post, and
-# these four steps undo each other. The session stores only fitted
-# levels, and a fitted level fits to itself: what the session stores is
-# what it sends and shows.
-#
-# A recursive proof takes the test of the head as a parameter (Bend
-# matches only parameters); `pe.kat` computes the filter's test.
-
-# Logic
-# -----
 
 def pe.void(-A: Type, e: Empty) -> A:
   match e:
@@ -67,7 +40,6 @@ def pe.or_r(x: Bool, +a: Bool, h: {a == True{} : Bool}) -> {Bool.or(x, a) == Tru
     case False{}:
       h
 
-# or(c, d) holds and c fails: d holds
 def pe.or_l_false(c: Bool, +d: Bool, ec: {c == False{} : Bool}, h: {Bool.or(c, d) == True{} : Bool}) -> {d == True{} : Bool}:
   match c:
     case True{}:
@@ -89,9 +61,6 @@ def pe.or_false_r(c: Bool, +d: Bool, h: {Bool.or(c, d) == False{} : Bool}) -> {d
     case False{}:
       h
 
-# Numbers and levels
-# ------------------
-
 def pe.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:
     case 0n:
@@ -110,7 +79,6 @@ def pe.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pe.eq_true(p, q, h))
 
-# a number below another is not it
 def pe.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -122,7 +90,6 @@ def pe.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_e
     case 1n+p 1n+q:
       pe.lt_ne(p, q, h)
 
-# the level at a ladder index
 def pe.of(n: Nat) -> Ef.Lv:
   match n:
     case 0n:
@@ -175,9 +142,6 @@ def pe.lv_true(+a: Ef.Lv, +b: Ef.Lv, h: {Ef.Lv.eq(a, b) == True{} : Bool}) -> {a
   %pe.eq_true(Ef.Lv.idx(a), Ef.Lv.idx(b), h) : {a == pe.of(_) : Ef.Lv}
   Equal.sym(Ef.Lv, pe.of(Ef.Lv.idx(a)), a, pe.of_idx(a))
 
-# Lists of levels
-# ---------------
-
 def pe.has_mid(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +s: List<&2, Ef.Lv>) -> {Ef.has(List.append(&2, Ef.Lv, pre, a <> s), a) == True{} : Bool}:
   match pre:
     case Nil{}:
@@ -193,7 +157,6 @@ def pe.has_app(pre: List<&2, Ef.Lv>, +s: List<&2, Ef.Lv>, +b: Ef.Lv, h: {Ef.has(
     case +x <> +r:
       pe.or_r(Ef.Lv.eq(x, b), Ef.has(List.append(&2, Ef.Lv, r, s), b), pe.has_app(r, s, b, h))
 
-# a level of ys is above index k when every level of ys is
 def pe.above_in(+k: Nat, ys: List<&2, Ef.Lv>, +b: Ef.Lv, c: Bool, ec: {Ef.at(ys, b) == c : Bool}, +ha: {Ef.above(k, ys) == True{} : Bool}, hb: {Ef.has(ys, b) == True{} : Bool}) -> {Nat.is_lt(k, Ef.Lv.idx(b)) == True{} : Bool}:
   match ys:
     case Nil{}:
@@ -206,7 +169,6 @@ def pe.above_in(+k: Nat, ys: List<&2, Ef.Lv>, +b: Ef.Lv, c: Bool, ec: {Ef.at(ys,
         case False{}:
           pe.above_in(k, r, b, Ef.at(r, b), {==}, pe.and_r(Nat.is_lt(k, Ef.Lv.idx(y)), Ef.above(k, r), ha), pe.or_l_false(Ef.Lv.eq(y, b), Ef.has(r, b), ec, hb))
 
-# in an ascending pre ++ s, no level of s is in pre
 def pe.asc_notin(pre: List<&2, Ef.Lv>, +s: List<&2, Ef.Lv>, +b: Ef.Lv, +h: {Ef.asc(List.append(&2, Ef.Lv, pre, s)) == True{} : Bool}, +hb: {Ef.has(s, b) == True{} : Bool}) -> {Ef.has(pre, b) == False{} : Bool}:
   match pre:
     case Nil{}:
@@ -217,7 +179,6 @@ def pe.asc_notin(pre: List<&2, Ef.Lv>, +s: List<&2, Ef.Lv>, +b: Ef.Lv, +h: {Ef.a
       %Equal.sym(Bool, Ef.Lv.eq(x, b), False{}, pe.lt_ne(Ef.Lv.idx(x), Ef.Lv.idx(b), lt)) : {Bool.or(_, Ef.has(r, b)) == False{} : Bool}
       pe.asc_notin(r, s, b, pe.and_r(Ef.above(Ef.Lv.idx(x), rs), Ef.asc(rs), h), hb)
 
-# a suffix of an ascending list ascends
 def pe.asc_suf(pre: List<&2, Ef.Lv>, +s: List<&2, Ef.Lv>, h: {Ef.asc(List.append(&2, Ef.Lv, pre, s)) == True{} : Bool}) -> {Ef.asc(s) == True{} : Bool}:
   match pre:
     case Nil{}:
@@ -237,10 +198,6 @@ def pe.last_snoc(xs: List<&2, Ef.Lv>, +l: Ef.Lv, d: Ef.Lv) -> {Ef.last(List.appe
     case x <> r:
       pe.last_snoc(r, l, x)
 
-# The offered levels
-# ------------------
-
-# the filter's test of the head of xs
 def pe.kat(+map: Ef.LvMap, xs: List<&2, Ef.Lv>) -> Bool:
   match xs:
     case Nil{}:
@@ -248,7 +205,6 @@ def pe.kat(+map: Ef.LvMap, xs: List<&2, Ef.Lv>) -> Bool:
     case x <> rest:
       Ef.keep(map, x)
 
-# a level the filter drops is not in its result
 def pe.offer_out(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, eb: {pe.kat(map, xs) == b : Bool}, c: Bool, ec: {Ef.at(xs, l) == c : Bool}, +nk: {Ef.keep(map, l) == False{} : Bool}) -> {Ef.has(Ef.offer(map, xs), l) == False{} : Bool}:
   match xs:
     case Nil{}:
@@ -297,7 +253,6 @@ def pe.offer_asc(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, b: Bool, eb: {pe.kat(map, 
           %Equal.sym(Bool, Ef.keep(map, x), False{}, eb) : {Ef.asc(Ef.cons_if(_, x, Ef.offer(map, r))) == True{} : Bool}
           pe.offer_asc(map, r, pe.kat(map, r), {==}, pe.and_r(Ef.above(Ef.Lv.idx(x), r), Ef.asc(r), h))
 
-# a level of xs that passes the filter is in its result
 def pe.offer_keep(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, eb: {pe.kat(map, xs) == b : Bool}, c: Bool, +ec: {Ef.at(xs, l) == c : Bool}, +k: {Ef.keep(map, l) == True{} : Bool}, in: {Ef.has(xs, l) == True{} : Bool}) -> {Ef.has(Ef.offer(map, xs), l) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -323,7 +278,6 @@ def pe.offer_keep(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, eb: {
               %Equal.sym(Bool, Ef.keep(map, x), False{}, eb) : {Ef.has(Ef.cons_if(_, x, Ef.offer(map, r)), l) == True{} : Bool}
               pe.offer_keep(map, r, l, pe.kat(map, r), {==}, Ef.at(r, l), {==}, k, pe.or_l_false(Ef.Lv.eq(x, l), Ef.has(r, l), ec, in))
 
-# every level is on the ladder
 def pe.on_ladder(l: Ef.Lv) -> {Ef.has(Ef.ladder(), l) == True{} : Bool}:
   match l:
     case Ef.Off{}:
@@ -340,9 +294,6 @@ def pe.on_ladder(l: Ef.Lv) -> {Ef.has(Ef.ladder(), l) == True{} : Bool}:
       {==}
     case Ef.Max{}:
       {==}
-
-# The clamp
-# ---------
 
 def pe.first_in(lad: List<&2, Ef.Lv>, ne: {Ef.empty(lad) == False{} : Bool}) -> {Ef.has(lad, Ef.first(lad, Ef.Off{})) == True{} : Bool}:
   match lad:
@@ -399,9 +350,6 @@ def pe.clamp_idem(lad: List<&2, Ef.Lv>, +l: Ef.Lv) -> {Ef.clamp.in(lad, Ef.clamp
     case +h <> +t:
       pe.clamp_keep(h <> t, Ef.clamp.in(h <> t, l), pe.clamp_in(h <> t, l, {==}))
 
-# The cycle
-# ---------
-
 def pe.two_app(+x: Ef.Lv, r: List<&2, Ef.Lv>, +a: Ef.Lv, +s: List<&2, Ef.Lv>) -> {Ef.two(x <> List.append(&2, Ef.Lv, r, a <> s)) == True{} : Bool}:
   match r:
     case Nil{}:
@@ -416,13 +364,11 @@ def pe.two_mid(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv
     case x <> r:
       pe.two_app(x, r, a, b <> post)
 
-# a step of a list of two or more from a level of the list starts there
 def pe.enter(+lad: List<&2, Ef.Lv>, +c: Ef.Lv, +d: Ef.Dir, tw: {Ef.two(lad) == True{} : Bool}, in: {Ef.has(lad, c) == True{} : Bool}) -> {Ef.cycle.in(lad, c, d) == Ef.move(d, lad, c) : Maybe<&2, Ef.Lv>}:
   %Equal.sym(Bool, Ef.two(lad), True{}, tw) : {Ef.cycle.at(_, lad, c, d) == Ef.move(d, lad, c) : Maybe<&2, Ef.Lv>}
   %Equal.sym(Ef.Lv, Ef.clamp.in(lad, c), c, pe.clamp_keep(lad, c, in)) : {Ef.move(d, lad, _) == Ef.move(d, lad, c) : Maybe<&2, Ef.Lv>}
   {==}
 
-# forward from a, which pre lacks, gives the level after it
 def pe.fwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +post: List<&2, Ef.Lv>, +top: Ef.Lv, hit: Bool, eh: {Ef.at(List.append(&2, Ef.Lv, pre, a <> post), a) == hit : Bool}, out: {Ef.has(pre, a) == False{} : Bool}) -> {Ef.fwd.go(List.append(&2, Ef.Lv, pre, a <> post), a, top, hit) == Some{Ef.first(post, top)} : Maybe<&2, Ef.Lv>}:
   match pre:
     case Nil{}:
@@ -439,7 +385,6 @@ def pe.fwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +post: List<&2, Ef.Lv>, +top: Ef.
         case False{}:
           pe.fwd_go(r, a, post, top, Ef.at(List.append(&2, Ef.Lv, r, a <> post), a), {==}, pe.or_false_r(Ef.Lv.eq(x, a), Ef.has(r, a), out))
 
-# backward from b, which pre lacks, right after a, gives a
 def pe.bwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>, prev: Ef.Lv, hit: Bool, eh: {Ef.at(List.append(&2, Ef.Lv, pre, a <> b <> post), b) == hit : Bool}, out: {Ef.has(pre, b) == False{} : Bool}, +ne: {Ef.Lv.eq(a, b) == False{} : Bool}) -> {Ef.bwd.go(List.append(&2, Ef.Lv, pre, a <> b <> post), b, prev, hit) == Some{a} : Maybe<&2, Ef.Lv>}:
   match pre:
     case Nil{}:
@@ -457,13 +402,11 @@ def pe.bwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>
         case False{}:
           pe.bwd_go(r, a, b, post, x, Ef.at(List.append(&2, Ef.Lv, r, a <> b <> post), b), {==}, pe.or_false_r(Ef.Lv.eq(x, b), Ef.has(r, b), out), ne)
 
-# in an ascending pre ++ [a, b] ++ post, forward from a gives b
 def pe.next(+pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>, h: {Ef.asc(List.append(&2, Ef.Lv, pre, a <> b <> post)) == True{} : Bool}) -> {Ef.cycle.in(List.append(&2, Ef.Lv, pre, a <> b <> post), a, Ef.Forward{}) == Some{b} : Maybe<&2, Ef.Lv>}:
   +lad = List.append(&2, Ef.Lv, pre, a <> b <> post)
   +out = pe.asc_notin(pre, a <> b <> post, a, h, pe.has_mid(Nil{}, a, b <> post))
   Equal.trans(Maybe<&2, Ef.Lv>, Ef.cycle.in(lad, a, Ef.Forward{}), Ef.move(Ef.Forward{}, lad, a), Some{b}, pe.enter(lad, a, Ef.Forward{}, pe.two_mid(pre, a, b, post), pe.has_mid(pre, a, b <> post)), pe.fwd_go(pre, a, b <> post, Ef.first(lad, Ef.Off{}), Ef.at(lad, a), {==}, out))
 
-# in an ascending pre ++ [a, b] ++ post, backward from b gives a
 def pe.prev(+pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>, +h: {Ef.asc(List.append(&2, Ef.Lv, pre, a <> b <> post)) == True{} : Bool}) -> {Ef.cycle.in(List.append(&2, Ef.Lv, pre, a <> b <> post), b, Ef.Backward{}) == Some{a} : Maybe<&2, Ef.Lv>}:
   +lad = List.append(&2, Ef.Lv, pre, a <> b <> post)
   +hb = pe.or_r(Ef.Lv.eq(a, b), Ef.has(b <> post, b), pe.has_mid(Nil{}, b, post))
@@ -473,7 +416,6 @@ def pe.prev(+pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>,
   +ne = pe.lt_ne(Ef.Lv.idx(a), Ef.Lv.idx(b), pe.and_l(Nat.is_lt(Ef.Lv.idx(a), Ef.Lv.idx(b)), Ef.above(Ef.Lv.idx(a), post), ab))
   Equal.trans(Maybe<&2, Ef.Lv>, Ef.cycle.in(lad, b, Ef.Backward{}), Ef.move(Ef.Backward{}, lad, b), Some{a}, pe.enter(lad, b, Ef.Backward{}, pe.two_mid(pre, a, b, post), pe.has_app(pre, a <> b <> post, b, hb)), pe.bwd_go(pre, a, b, post, Ef.last(lad, Ef.Off{}), Ef.at(lad, b), {==}, out, ne))
 
-# in an ascending (h0 <> pre) ++ [z], forward from z gives h0
 def pe.wrap(+h0: Ef.Lv, +pre: List<&2, Ef.Lv>, +z: Ef.Lv, h: {Ef.asc(List.append(&2, Ef.Lv, h0 <> pre, [z])) == True{} : Bool}) -> {Ef.cycle.in(List.append(&2, Ef.Lv, h0 <> pre, [z]), z, Ef.Forward{}) == Some{h0} : Maybe<&2, Ef.Lv>}:
   +lad = List.append(&2, Ef.Lv, h0 <> pre, [z])
   +out = pe.asc_notin(h0 <> pre, [z], z, h, pe.has_mid(Nil{}, z, Nil{}))
@@ -483,17 +425,12 @@ def pe.head_go(+h0: Ef.Lv, +rest: List<&2, Ef.Lv>) -> {Ef.bwd.go(h0 <> rest, h0,
   %pe.lv_refl(h0) : {Ef.bwd.go(h0 <> rest, h0, Ef.last(rest, h0), _) == Some{Ef.last(rest, h0)} : Maybe<&2, Ef.Lv>}
   {==}
 
-# in (h0 <> pre) ++ [z], backward from h0 gives z
 def pe.wrap_back(+h0: Ef.Lv, +pre: List<&2, Ef.Lv>, +z: Ef.Lv) -> {Ef.cycle.in(List.append(&2, Ef.Lv, h0 <> pre, [z]), h0, Ef.Backward{}) == Some{z} : Maybe<&2, Ef.Lv>}:
   +lad = List.append(&2, Ef.Lv, h0 <> pre, [z])
   +rest = List.append(&2, Ef.Lv, pre, [z])
   +go = Equal.trans(Maybe<&2, Ef.Lv>, Ef.move(Ef.Backward{}, lad, h0), Some{Ef.last(rest, h0)}, Some{z}, pe.head_go(h0, rest), Equal.cong(Ef.Lv, Maybe<&2, Ef.Lv>, v => Some{v}, Ef.last(rest, h0), z, pe.last_snoc(pre, z, h0)))
   Equal.trans(Maybe<&2, Ef.Lv>, Ef.cycle.in(lad, h0, Ef.Backward{}), Ef.move(Ef.Backward{}, lad, h0), Some{z}, pe.enter(lad, h0, Ef.Backward{}, pe.two_app(h0, pre, z, Nil{}), pe.has_mid(Nil{}, h0, rest)), go)
 
-# Inverse steps
-# -------------
-
-# one cycle step along lad from x, x itself when the step changes nothing
 def pe.tl(+lad: List<&2, Ef.Lv>, +x: Ef.Lv, d: Ef.Dir) -> Ef.Lv:
   Maybe.default(&2, Ef.Lv, Ef.cycle.in(lad, x, d), x)
 
@@ -502,7 +439,6 @@ def pe.tl_two(+lad: List<&2, Ef.Lv>, +x: Ef.Lv, +y: Ef.Lv, +d1: Ef.Dir, +d2: Ef.
   %Equal.sym(Maybe<&2, Ef.Lv>, Ef.cycle.in(lad, y, d2), Some{x}, e2) : {Maybe.default(&2, Ef.Lv, _, y) == x : Ef.Lv}
   {==}
 
-# the levels of xs before its first l
 def pe.spre(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool) -> List<&2, Ef.Lv>:
   match xs:
     case Nil{}:
@@ -514,7 +450,6 @@ def pe.spre(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool) -> List<&2, Ef.Lv>:
         case False{}:
           x <> pe.spre(r, l, Ef.at(r, l))
 
-# the levels of xs after its first l
 def pe.spost(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool) -> List<&2, Ef.Lv>:
   match xs:
     case Nil{}:
@@ -526,7 +461,6 @@ def pe.spost(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool) -> List<&2, Ef.Lv>:
         case False{}:
           pe.spost(r, l, Ef.at(r, l))
 
-# a list that has l splits at its first l
 def pe.split(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool, eh: {Ef.at(xs, l) == hit : Bool}, in: {Ef.has(xs, l) == True{} : Bool}) -> {xs == List.append(&2, Ef.Lv, pe.spre(xs, l, hit), l <> pe.spost(xs, l, hit)) : List<&2, Ef.Lv>}:
   match xs:
     case Nil{}:
@@ -540,10 +474,6 @@ def pe.split(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool, eh: {Ef.at(xs, l) == hit
           +ih = pe.split(r, l, Ef.at(r, l), {==}, pe.or_l_false(Ef.Lv.eq(x, l), Ef.has(r, l), eh, in))
           Equal.cong(List<&2, Ef.Lv>, List<&2, Ef.Lv>, ys => x <> ys, r, List.append(&2, Ef.Lv, pe.spre(r, l, Ef.at(r, l)), l <> pe.spost(r, l, Ef.at(r, l))), ih)
 
-# The session
-# -----------
-
-# the session holds a level that fits to itself
 def pe.Fixed(s: Ef.Sess) -> Type:
   match s:
     case Ef.Sess{mo, st}:
@@ -604,7 +534,6 @@ def pe.run_fix(acts: List<&2, Ef.Act>, +s: Ef.Sess, f: pe.Fixed(s)) -> pe.Fixed(
     case +a <> rest:
       pe.run_fix(rest, Ef.act(a, s), pe.act_fix(s, a, f))
 
-# a level of the ladder the map keeps is offered
 def pe.ladder_kept(+map: Ef.LvMap, +l: Ef.Lv, k: {Ef.keep(map, l) == True{} : Bool}) -> {Ef.has(Ef.offered(Ef.Mdl{True{}, map}), l) == True{} : Bool}:
   +ladder = Ef.ladder()
   pe.offer_keep(map, ladder, l, pe.kat(map, ladder), {==}, Ef.at(ladder, l), {==}, k, pe.on_ladder(l))
@@ -625,18 +554,12 @@ def pq.lad_has_keep.at(+map: Ef.LvMap, +l: Ef.Lv, b: Bool, eb: {Ef.keep(map, l) 
     case False{}:
       pe.offer_out(map, Ef.ladder(), l, pe.kat(map, Ef.ladder()), {==}, Ef.at(Ef.ladder(), l), {==}, eb)
 
-# a level is in the offer of a map exactly when the map keeps it
 def pq.lad_has_keep(+map: Ef.LvMap, +l: Ef.Lv) -> {Ef.has(Ef.offer(map, Ef.ladder()), l) == Ef.keep(map, l) : Bool}:
   pq.lad_has_keep.at(map, l, Ef.keep(map, l), {==})
 
-# a Bool reads back (Laws.wire_bool_round_trip, turned around)
 def pc.bool(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
 
-# (effort)
-# --------
-
-# the seq of FEf reads back a then b (the two decoders in turn)
 def pc.seqFEf(~A: Data, ~B: Data, ~get: String -> Wr.Dec<B>, +a: A, +r: String, +b: B, +r2: String, d: Wr.Dec<A>,
   h1: {Wr.Got{a, r} == d : Wr.Dec<A>}, h2: {Wr.Got{b, r2} == get(r) : Wr.Dec<B>}) ->
   {Wr.Got{FEf.P2{a, b}, r2} == FEf.seq(~A, ~B, ~get, d) : Wr.Dec<FEf.P2<A, B>>}:
@@ -644,7 +567,6 @@ def pc.seqFEf(~A: Data, ~B: Data, ~get: String -> Wr.Dec<B>, +a: A, +r: String, 
   %h2 : {Wr.Got{FEf.P2{a, b}, r2} == FEf.seq.fin(~A, ~B, a, _) : Wr.Dec<FEf.P2<A, B>>}
   {==}
 
-# a Ef.Lv reads back
 def pc.e_lv(+x: Ef.Lv, +rest: String) -> {Wr.Got{x, rest} == FEf.get_lv(FEf.put_lv(x, rest)) : Wr.Dec<Ef.Lv>}:
   match x:
     case Ef.Off{}:
@@ -662,7 +584,6 @@ def pc.e_lv(+x: Ef.Lv, +rest: String) -> {Wr.Got{x, rest} == FEf.get_lv(FEf.put_
     case Ef.Max{}:
       {==}
 
-# a Ef.Ent reads back
 def pc.e_ent(+x: Ef.Ent, +rest: String) -> {Wr.Got{x, rest} == FEf.get_ent(FEf.put_ent(x, rest)) : Wr.Dec<Ef.Ent>}:
   match x:
     case Ef.Missing{}:
@@ -672,7 +593,6 @@ def pc.e_ent(+x: Ef.Ent, +rest: String) -> {Wr.Got{x, rest} == FEf.get_ent(FEf.p
     case Ef.Wire{}:
       {==}
 
-# a Ef.Dir reads back
 def pc.e_dir(+x: Ef.Dir, +rest: String) -> {Wr.Got{x, rest} == FEf.get_dir(FEf.put_dir(x, rest)) : Wr.Dec<Ef.Dir>}:
   match x:
     case Ef.Forward{}:
@@ -680,7 +600,6 @@ def pc.e_dir(+x: Ef.Dir, +rest: String) -> {Wr.Got{x, rest} == FEf.get_dir(FEf.p
     case Ef.Backward{}:
       {==}
 
-# a map reads back
 def pc.e_map(+m: Ef.LvMap, +rest: String) -> {Wr.Got{m, rest} == FEf.get_map(FEf.put_map(m, rest)) : Wr.Dec<Ef.LvMap>}:
   match m:
     case Ef.LvMap{+o, +mi, +lo, +me, +hi, +xh, +mx}:
@@ -708,7 +627,6 @@ def pc.e_map(+m: Ef.LvMap, +rest: String) -> {Wr.Got{m, rest} == FEf.get_map(FEf
       %e6 : {Wr.Got{Ef.LvMap{o, mi, lo, me, hi, xh, mx}, rest} == FEf.get_map.of(_) : Wr.Dec<Ef.LvMap>}
       {==}
 
-# a Maybe<LvMap> reads back
 def pc.e_mmap(+m: Maybe<&2, Ef.LvMap>, +rest: String) -> {Wr.Got{m, rest} == FEf.get_mmap(FEf.put_mmap(m, rest)) : Wr.Dec<Maybe<&2, Ef.LvMap>>}:
   match m:
     case None{}:
@@ -717,7 +635,6 @@ def pc.e_mmap(+m: Maybe<&2, Ef.LvMap>, +rest: String) -> {Wr.Got{m, rest} == FEf
       %pc.e_map(x, rest) : {Wr.Got{Some{x}, rest} == FEf.get_mmap.some(_) : Wr.Dec<Maybe<&2, Ef.LvMap>>}
       {==}
 
-# the items of xs, then rest (Ef.Lv)
 def pc.e_lv_items(xs: List<&2, Ef.Lv>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -734,13 +651,11 @@ def pc.e_lv_put_go(xs: List<&2, Ef.Lv>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Ef.Lv, ~FEf.put_lv, t, rest), (List.length(&2, Ef.Lv, t), pc.e_lv_items(t, rest)), pc.e_lv_put_go(t, rest)) : {Wr.put_list.step(~Ef.Lv, ~FEf.put_lv, x, _) == (1n+List.length(&2, Ef.Lv, t), FEf.put_lv(x, pc.e_lv_items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def pc.e_lv_put(+xs: List<&2, Ef.Lv>, -rest: String) ->
   {Wr.put_list(~Ef.Lv, ~FEf.put_lv, xs, rest) == Wr.put_nat(List.length(&2, Ef.Lv, xs), pc.e_lv_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Ef.Lv, ~FEf.put_lv, xs, rest), (List.length(&2, Ef.Lv, xs), pc.e_lv_items(xs, rest)), pc.e_lv_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Ef.Lv, xs), pc.e_lv_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pc.e_lv_go_rt(+t: List<&2, Ef.Lv>, +x: Ef.Lv, +rest: String) ->
   {Wr.get_list.go(~Ef.Lv, ~FEf.get_lv, List.length(&2, Ef.Lv, t), FEf.get_lv(FEf.put_lv(x, pc.e_lv_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ef.Lv>>}:
   match t:
@@ -752,7 +667,6 @@ def pc.e_lv_go_rt(+t: List<&2, Ef.Lv>, +x: Ef.Lv, +rest: String) ->
       %Equal.sym(Wr.Dec<List<&2, Ef.Lv>>, Wr.get_list.go(~Ef.Lv, ~FEf.get_lv, List.length(&2, Ef.Lv, u), FEf.get_lv(FEf.put_lv(y, pc.e_lv_items(u, rest)))), Wr.Got{y <> u, rest}, pc.e_lv_go_rt(u, y, rest)) : {Wr.get_list.cons(Ef.Lv, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Ef.Lv>>}
       {==}
 
-# a list whose length fits reads back
 def pc.e_lvs(+xs: List<&2, Ef.Lv>, +rest: String, h: {LawsBase.wire_fits(List.length(&2, Ef.Lv, xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Ef.Lv, ~FEf.get_lv, Wr.put_list(~Ef.Lv, ~FEf.put_lv, xs, rest)) : Wr.Dec<List<&2, Ef.Lv>>}:
   match xs:
@@ -765,7 +679,6 @@ def pc.e_lvs(+xs: List<&2, Ef.Lv>, +rest: String, h: {LawsBase.wire_fits(List.le
       %LWire.pc.nat(List.length(&2, Ef.Lv, x <> t), pc.e_lv_items(x <> t, r), h) : {Wr.Got{x <> t, r} == Wr.get_list.start(~Ef.Lv, ~FEf.get_lv, _) : Wr.Dec<List<&2, Ef.Lv>>}
       Equal.sym(Wr.Dec<List<&2, Ef.Lv>>, Wr.get_list.go(~Ef.Lv, ~FEf.get_lv, List.length(&2, Ef.Lv, t), FEf.get_lv(FEf.put_lv(x, pc.e_lv_items(t, r)))), Wr.Got{x <> t, r}, pc.e_lv_go_rt(t, x, r))
 
-# the facts that fit read back
 def pc.e_facts(+f: FEf.Facts, +rest: String, h: {EffortLadder.core_facts_fit(f) == True{} : Bool}) -> {Wr.Got{f, rest} == FEf.get_facts(FEf.put_facts(f, rest)) : Wr.Dec<FEf.Facts>}:
   match f:
     case FEf.Facts{+flag, +by_map, +explicit, +rule, +reasoning, +plain}:
@@ -792,7 +705,6 @@ def pc.e_facts(+f: FEf.Facts, +rest: String, h: {EffortLadder.core_facts_fit(f) 
       %e5 : {Wr.Got{FEf.Facts{flag, by_map, explicit, rule, reasoning, plain}, rest} == FEf.get_facts.of(_) : Wr.Dec<FEf.Facts>}
       {==}
 
-# a ladder request that fits reads back
 def pc.e_req(+q: FEf.Req, +rest: String, h: {EffortLadder.core_effort_fits(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FEf.get_req(FEf.put_req(q, rest)) : Wr.Dec<FEf.Req>}:
   match q:
     case FEf.Offered{+f}:
@@ -833,6 +745,5 @@ def pq.lad_has_keep.at_orig(+map: Ef.LvMap, +l: Ef.Lv, b: Bool, eb: {Ef.keep(map
     case False{}:
       pe.offer_out(map, Ef.ladder(), l, pe.kat(map, Ef.ladder()), {==}, Ef.at(Ef.ladder(), l), {==}, eb)
 
-# a level is in the offer of a map exactly when the map keeps it
 def pq.lad_has_keep_orig(+map: Ef.LvMap, +l: Ef.Lv) -> {Ef.has(Ef.offer(map, Ef.ladder()), l) == Ef.keep(map, l) : Bool}:
   pq.lad_has_keep.at_orig(map, l, Ef.keep(map, l), {==})

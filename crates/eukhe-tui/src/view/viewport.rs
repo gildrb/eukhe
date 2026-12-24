@@ -6,28 +6,21 @@ use crate::theme::ThemeColor;
 use crate::worker_pane::Placement;
 use crate::Line;
 
-/// How far one scroll request moves the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollAmount {
   Rows(usize),
-  /// The transcript rows a scrolled window shows (the indicator row
-  /// takes one) minus one, so one row stays in view across a page.
   Page,
 }
 
-/// One scroll request against the fullscreen transcript window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollRequest {
   Up(ScrollAmount),
   Down(ScrollAmount),
-  /// The first transcript row.
   Top,
-  /// The bottom, following new output.
   Bottom,
 }
 
 impl ScrollRequest {
-  /// One wheel notch.
   #[must_use]
   pub fn wheel(direction: WheelDirection) -> Self {
     let rows = ScrollAmount::Rows(crate::screen_mode::WHEEL_ROWS);
@@ -38,71 +31,50 @@ impl ScrollRequest {
   }
 }
 
-/// A transcript row: a block and a row within it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowAt {
   block: usize,
   row: usize,
 }
 
-/// Where the window is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Position {
-  /// The window shows the last rows and moves with new output.
   #[default]
   Follow,
-  /// The window's first row; new output below does not move it.
   Anchored(RowAt),
 }
 
-/// The fullscreen window state an [`AgentView`] keeps between frames.
 #[derive(Debug, Default)]
 pub(crate) struct Viewport {
   position: Position,
-  /// Requests since the last frame; the frame applies them against
-  /// its own geometry.
   pending: Vec<ScrollRequest>,
-  /// Rows of the settled blocks: the splash, then the settled prefix of
-  /// the chat, filled on first use. Fullscreen keeps its own settled
-  /// prefix: nothing it shows enters the native scrollback.
   settled: Vec<Option<Vec<Line>>>,
-  /// The terminal changed size or the chat was replaced: the next
-  /// fullscreen frame paints in full.
   pub(super) stale: bool,
-  /// The last frame's transcript window: where a mouse cell lands.
   shown: Option<select::Shown>,
-  /// The in-app text selection (`viewport_select.rs`).
   select: select::Select,
-  /// The screen cell the frame's column starts at (columns, rows): the
-  /// studio layout's title bar and margin move it off (0, 0).
   origin: (usize, usize),
 }
 
 impl Viewport {
-  /// The chat entries whose rows the window caches.
   fn settled_entries(&self) -> usize {
     self.settled.len().saturating_sub(1)
   }
 
-  /// Chat entry `index` changed: render it again when shown.
   pub(super) fn forget(&mut self, index: usize) {
     if let Some(slot) = self.settled.get_mut(index + 1) {
       *slot = None;
     }
   }
 
-  /// The chat entries from `index` on left: drop their cached rows.
   pub(super) fn forget_from(&mut self, index: usize) {
     self.settled.truncate(index + 1);
   }
 }
 
-/// The blocks of one frame.
 struct Blocks<'a> {
   view: &'a AgentView,
   width: usize,
   settled: &'a mut Vec<Option<Vec<Line>>>,
-  /// The unsettled entries, then the tail.
   live: Vec<Vec<Line>>,
 }
 
@@ -127,18 +99,15 @@ impl Blocks<'_> {
     self.rows(block).len()
   }
 
-  /// The transcript row id of `at`: rows counted from the first.
   fn id(&mut self, at: RowAt) -> usize {
     (0..at.block).map(|block| self.len(block)).sum::<usize>() + at.row
   }
 
-  /// Up to `count` rows from the row with id `id` on.
   fn rows_by_id(&mut self, id: usize, count: usize) -> Vec<Line> {
     let at = self.down(RowAt { block: 0, row: 0 }, id);
     self.collect(at, count)
   }
 
-  /// One past the last row.
   fn end(&self) -> RowAt {
     RowAt {
       block: self.count(),
@@ -146,7 +115,6 @@ impl Blocks<'_> {
     }
   }
 
-  /// Rows from `at` to the end.
   fn rows_from(&mut self, at: RowAt) -> usize {
     let mut total = 0;
     for block in at.block..self.count() {
@@ -155,7 +123,6 @@ impl Blocks<'_> {
     total.saturating_sub(at.row)
   }
 
-  /// The row `n` rows above `at`, clamped at the first row.
   fn up(&mut self, mut at: RowAt, mut n: usize) -> RowAt {
     loop {
       if n <= at.row {
@@ -178,7 +145,6 @@ impl Blocks<'_> {
     }
   }
 
-  /// The row `n` rows below `at`, clamped at the end.
   fn down(&mut self, mut at: RowAt, mut n: usize) -> RowAt {
     while at.block < self.count() {
       let remaining = self.len(at.block).saturating_sub(at.row);
@@ -193,7 +159,6 @@ impl Blocks<'_> {
     self.end()
   }
 
-  /// Up to `count` rows from `at` on.
   fn collect(&mut self, mut at: RowAt, count: usize) -> Vec<Line> {
     let mut out = Vec::with_capacity(count);
     while out.len() < count && at.block < self.count() {
@@ -207,7 +172,6 @@ impl Blocks<'_> {
     out
   }
 
-  /// Apply one request to `position` for a window of `window` rows.
   fn scroll(&mut self, position: Position, request: ScrollRequest, window: usize) -> Position {
     let page = window.saturating_sub(2).max(1);
     let rows = |amount: ScrollAmount| match amount {
@@ -232,18 +196,12 @@ impl Blocks<'_> {
 }
 
 impl AgentView {
-  /// Queue a scroll of the fullscreen transcript window; the next
-  /// fullscreen frame applies it. Inline, nothing scrolls.
   pub fn scroll_viewport(&mut self, request: ScrollRequest) {
     if self.screen_mode == crate::screen_mode::ScreenMode::Fullscreen {
       self.viewport.pending.push(request);
     }
   }
 
-  /// Compose the fullscreen frame for a `width` x `height` terminal:
-  /// exactly `height` live rows and no history. The terminal layout
-  /// gives the window the whole pane; the studio layout puts its title
-  /// bar on top and the window in the centered column under it.
   pub fn compose_fullscreen(&mut self, width: usize, height: usize) -> ChatFrame {
     match self.layout {
       crate::studio::Layout::Terminal => {
@@ -273,13 +231,8 @@ impl AgentView {
     }
   }
 
-  /// The frame's column, `width` x `height`: the dock is laid out
-  /// first; the toasts sit above it; the transcript window takes the
-  /// rest. A reshaped frame asks the terminal for a full repaint.
   fn compose_window(&mut self, width: usize, height: usize) -> ChatFrame {
     self.refresh_loader();
-    // The transcript's own width: the worker pane's right split
-    // takes its columns (and a separator) off it.
     let start = self.begin_fullscreen_frame(self.transcript_width(width));
     if start != FrameStart::Continue {
       self.viewport.settled.clear();
@@ -315,8 +268,6 @@ impl AgentView {
     }
   }
 
-  /// The columns the transcript window renders at: the whole width, or
-  /// what the active pane's right split leaves (`crate::worker_pane`).
   fn transcript_width(&self, width: usize) -> usize {
     match self.pane_placement(width, 0) {
       Placement::Right { width: pane } => width - pane - 1,
@@ -324,13 +275,10 @@ impl AgentView {
     }
   }
 
-  /// Where the active pane goes in a `width` x `window` transcript area.
   fn pane_placement(&self, width: usize, window: usize) -> Placement {
     crate::worker_pane::placement(self.pane_mode(), width, window, /*split*/ true)
   }
 
-  /// The transcript window with the active pane laid in: beside it, under
-  /// it, or in its place; exactly `window` rows of `width`.
   fn transcript_with_worker(&mut self, width: usize, window: usize) -> Vec<Line> {
     match self.pane_placement(width, window) {
       Placement::None => self.transcript_window(width, window),
@@ -349,7 +297,6 @@ impl AgentView {
     }
   }
 
-  /// The transcript window: exactly `window` rows.
   fn transcript_window(&mut self, width: usize, window: usize) -> Vec<Line> {
     let pending = std::mem::take(&mut self.viewport.pending);
     let mut position = self.viewport.position;
@@ -368,8 +315,6 @@ impl AgentView {
           (Vec::new(), RowAt { block: 0, row: 0 })
         }
         Position::Follow => {
-          // A held press keeps a following window where it was:
-          // new output does not move the rows under the pointer.
           let bottom = blocks.up(blocks.end(), window);
           let top = match select.hold() {
             Some(at) if blocks.id(at) < blocks.id(bottom) => at,
@@ -398,8 +343,6 @@ impl AgentView {
     rows
   }
 
-  /// Run `f` over this frame's blocks at `width` (the settled rows
-  /// cached, the live entries and the tail rendered now).
   fn with_blocks<R>(&mut self, width: usize, f: impl FnOnce(&mut Blocks<'_>) -> R) -> R {
     let mut live: Vec<Vec<Line>> = (self.viewport.settled_entries()..self.chat.len())
       .map(|index| self.render_entry_at(index, width))
@@ -416,7 +359,6 @@ impl AgentView {
     out
   }
 
-  /// The dim `v N more below` row under a scrolled-up window.
   fn more_below_row(&self, below: usize, width: usize) -> Line {
     use std::fmt::Write as _;
     let mut text = format!("v {below} more below");

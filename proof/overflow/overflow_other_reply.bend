@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_other_reply
-#
-# PROOF: a tool-use or abort reply is no error, no stop and no length stop: every test is false (LA.ovb.and_false).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

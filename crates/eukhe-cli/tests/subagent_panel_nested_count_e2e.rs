@@ -37,7 +37,6 @@ fn spawn_supervisor(dir: &Path) -> Daemon {
   Daemon::spawn_bound(&mut command, &socket, Duration::from_secs(15))
 }
 
-/// Minimal JSONL supervisor client (`roster_subscribe` / list).
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -61,7 +60,7 @@ impl Client {
       writer: write_stream,
     };
     let mut hello = String::new();
-    let _ = client.reader.read_line(&mut hello); // daemon_hello
+    let _ = client.reader.read_line(&mut hello);
     client
   }
 
@@ -112,7 +111,6 @@ impl Client {
     }
   }
 
-  /// The full roster snapshot (`roster_subscribe`).
   fn roster(&mut self, id: &str) -> Vec<Value> {
     self.send_command(id, &json!({ "type": "roster_subscribe" }));
     let response = self.read_response(id);
@@ -124,7 +122,6 @@ impl Client {
   }
 }
 
-/// One scripted-response script file (the child worker's scripted engine).
 fn write_script(dir: &Path, answer: &str) -> PathBuf {
   let script = dir.join("script.json");
   std::fs::write(
@@ -135,9 +132,6 @@ fn write_script(dir: &Path, answer: &str) -> PathBuf {
   script
 }
 
-/// The identity of one supervisor-backed parent, keyed like the worker's
-/// own engine binds it (TS `ParentIdentity`): its live active id, its
-/// persisted session id, and its session file.
 #[derive(Clone)]
 struct Parent {
   active_session_id: String,
@@ -160,7 +154,6 @@ fn children_host(
   sessions.set_identity(ParentIdentity {
     rlm_depth: depth,
     rlm_max_depth: 3,
-    // Off-catalog on purpose: scripted children do not resolve models.
     model: Some("scripted/faux-1".to_string()),
     cwd: Some(agent_dir.to_string_lossy().to_string()),
     session_id: Some(parent.session_id.clone()),
@@ -171,13 +164,10 @@ fn children_host(
   sessions
 }
 
-/// The roster id of the `index`-th spawned child.
 fn child_id(index: u32) -> String {
   format!("sub-0000000{index}")
 }
 
-/// Spawn one child through the durable host and admit its task (the
-/// parent's `eukhe.rlm.child` task drives exactly these keyed calls).
 async fn spawn_prompted(
   host: &SupervisorChildSessions,
   index: u32,
@@ -229,7 +219,6 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
   }
 }
 
-/// The summary value of one roster entry (the wire shape the TUI walks).
 fn entry_summary(entry: &Value) -> &Value {
   entry.get("summary").unwrap_or(entry)
 }
@@ -241,7 +230,6 @@ fn entry_field<'a>(entry: &'a Value, field: &str) -> Option<&'a str> {
     .filter(|value| !value.is_empty())
 }
 
-/// The parent keys of one roster entry (TS `getParentKeys`).
 fn entry_parent_keys(entry: &Value) -> Vec<String> {
   [
     entry_field(entry, "parentActiveSessionId").map(|id| format!("active:{id}")),
@@ -253,10 +241,6 @@ fn entry_parent_keys(entry: &Value) -> Vec<String> {
   .collect()
 }
 
-/// A root session spawns a child, the child spawns a grandchild, and every
-/// count surface reports the whole subtree: the roster walk the summary
-/// box uses counts two descendants from the root (one from the child),
-/// and the grandchild's roster row links to its parent's live ids.
 #[tokio::test]
 async fn a_two_level_spawn_counts_the_whole_tree() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -271,10 +255,8 @@ async fn a_two_level_spawn_counts_the_whole_tree() {
   };
   let root_host = children_host(&supervisor.socket, &agent_dir, &script, &root, 0);
 
-  // The root spawns its child (depth 1).
   spawn_prompted(&root_host, 1, "worker-b", "ship the lane", 1).await;
 
-  // The child's roster row carries the live ids its own spawns key by.
   let child_row = wait_until(Duration::from_secs(15), || {
     let roster = client.roster("rs1");
     roster
@@ -294,12 +276,9 @@ async fn a_two_level_spawn_counts_the_whole_tree() {
       .to_string(),
   };
 
-  // The child spawns its own child (the root's grandchild, depth 2),
-  // through the same supervisor-backed host bound to the child's ids.
   let child_host = children_host(&supervisor.socket, &agent_dir, &script, &child, 1);
   spawn_prompted(&child_host, 2, "worker-c", "audit the lane", 2).await;
 
-  // The grandchild's roster row appears with its parent linkage.
   let grandchild_row = wait_until(Duration::from_secs(15), || {
     let roster = client.roster("rs2");
     roster
@@ -324,8 +303,6 @@ async fn a_two_level_spawn_counts_the_whole_tree() {
     "the grandchild links to its parent's session file: {grandchild_parent_keys:?}"
   );
 
-  // The summary-box walk over the live roster counts the whole subtree:
-  // the root sees both descendants, the child sees its own child.
   let roster = client.roster("rs3");
   let root_identity = SessionIdentity::new(
     Some(root.active_session_id.clone()),
@@ -342,7 +319,6 @@ async fn a_two_level_spawn_counts_the_whole_tree() {
   let child_counts = count_descendants(&roster, &child_identity);
   assert_eq!(child_counts.total, 1, "the child sees its own child");
 
-  // Both child rows settle with their scripted answers.
   wait_until(Duration::from_secs(20), || {
     let roster = client.roster("rs4");
     let child_settled = roster.iter().any(|entry| {

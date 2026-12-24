@@ -15,22 +15,15 @@ use super::{
   lock_core, CommandResult, EventPump, HostedSession, OutboundFrame, SessionCore, Worker,
 };
 
-/// Why the state tree did not convert to its wire form.
 #[derive(Debug, thiserror::Error)]
 enum StateTreeWireError {
-  /// The client's cursor is past the tree's.
   #[error(transparent)]
   CursorAhead(#[from] CursorAhead),
-  /// A node the tree holds has no key.
   #[error("state tree node {} has no key", .id.0)]
   NoKey { id: NodeId },
 }
 
 impl Worker {
-  /// Follow the state tree of `hosted` (the installed session; `None`
-  /// for none): the previous forwarder stops, and a new one sends each
-  /// new record batch as a `state_tree_update` frame until the next
-  /// follow.
   pub(crate) async fn follow_state_tree(&self, hosted: Option<&HostedSession>) {
     let task = hosted
       .and_then(|hosted| hosted.session().ok())
@@ -45,11 +38,6 @@ impl Worker {
     super::lifecycle::replace_forwarder(&self.state_tree_updates, task).await;
   }
 
-  /// `get_state_tree { since? }` and `subscribe_state_tree { since? }`
-  /// (Rust-native, advertised by the `state_tree` capability): the whole
-  /// state tree with its cursor, or the records after the client cursor
-  /// `since`. The supervisor keeps the subscription; for the worker both
-  /// are the same read.
   pub(crate) async fn handle_get_state_tree(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let since = payload
@@ -76,9 +64,6 @@ impl Worker {
     respond(reply)
   }
 
-  /// `get_state_rewind_plan { cursor }` (Rust-native, advertised by the
-  /// `state_tree` capability): what a rewind of the state tree to the
-  /// tree at `cursor` does to the work of each node.
   pub(crate) async fn handle_get_state_rewind_plan(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let target = payload
@@ -115,16 +100,11 @@ fn cursor(value: &Value) -> Option<usize> {
   usize::try_from(value.as_u64()?).ok()
 }
 
-/// The response for a read of the tree: `None` when its build failed.
 fn respond<T: serde::Serialize>(reply: Option<Result<T, StateTreeWireError>>) -> CommandResult {
   let data = reply.ok_or_else(|| anyhow::Error::msg("the state tree build failed"))??;
   Ok(Some(serde_json::to_value(data)?))
 }
 
-/// Send each new record batch of the tree as a `state_tree_update` frame.
-/// The frames chain from the cursor at the end of the build: each one
-/// holds the records from the last frame's cursor to the tree's cursor. A
-/// subscriber reads its own start with `subscribe_state_tree`.
 #[tracing::instrument(skip_all)]
 async fn forward_state_tree(
   session: Weak<EukheSession>,

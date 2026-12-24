@@ -6,7 +6,6 @@ use eukhe_types::cvar::{Aliases, Binds, Command, ExpandError};
 use crate::wire::{read_reply, Reader, WireError, Writer};
 use crate::{expect_core, Entry, Stepper};
 
-/// The numbers of the alias names, and the commands kept aside.
 #[derive(Debug, Default)]
 struct Opaque {
   names: Vec<String>,
@@ -15,7 +14,6 @@ struct Opaque {
 }
 
 impl Opaque {
-  /// The table's aliases take the numbers 0.. in table order.
   fn of(aliases: &Aliases) -> Self {
     let mut opaque = Opaque::default();
     for (name, _) in aliases.iter() {
@@ -34,8 +32,6 @@ impl Opaque {
     n
   }
 
-  /// `commands` as the model's list: a run is `CRun{n}` (tag 2), any
-  /// other command `CToggle{i}` (tag 1) with `i` its place in `kept`.
   fn commands(&mut self, w: &mut Writer, commands: &[Command]) {
     w.list(commands, |w, command| match command {
       Command::Run { alias } => {
@@ -70,7 +66,6 @@ impl Opaque {
       .ok_or(WireError::malformed("the number of an alias"))
   }
 
-  /// The expansion the reply holds (the model's `Exp`).
   fn expansion(&self, r: &mut Reader<'_>) -> Result<Result<Vec<Command>, ExpandError>, WireError> {
     let tag = r.tag_of(3, "an expansion")?;
     Ok(if tag == 0 {
@@ -99,14 +94,7 @@ impl Opaque {
   }
 }
 
-/// `commands` with every run of an alias replaced by its commands: the top
-/// level and one level per alias of the table; the first error, left to
-/// right, stops it (`bend/cvar.bend` `expand`).
-///
 /// # Errors
-///
-/// [`ExpandError::Cycle`] for a nest deeper than the table,
-/// [`ExpandError::Unknown`] for a run of an alias that does not exist.
 pub fn expand(commands: &[Command], aliases: &Aliases) -> Result<Vec<Command>, ExpandError> {
   let mut opaque = Opaque::of(aliases);
   let mut w = Writer::new();
@@ -118,18 +106,14 @@ pub fn expand(commands: &[Command], aliases: &Aliases) -> Result<Vec<Command>, E
   )
 }
 
-/// The presses of a bind table: the binds and the aliases live in the
-/// compiled core, so a press sends only its key. A clone shares the table.
 #[derive(Debug, Clone)]
 pub struct Presses {
   opaque: Arc<Opaque>,
-  /// The number of each bound key (keys bound twice keep one number).
   keys: Arc<HashMap<String, usize>>,
   table: Arc<Mutex<Stepper>>,
 }
 
 impl Presses {
-  /// The presses of `binds` with the alias table `aliases`.
   #[must_use]
   pub fn new(binds: &Binds, aliases: &Aliases) -> Self {
     let mut opaque = Opaque::of(aliases);
@@ -156,20 +140,12 @@ impl Presses {
     }
   }
 
-  /// The commands a press of `key` runs: its first bind's commands,
-  /// expanded (`bend/cvar.bend` `press`); none for an unbound key.
-  ///
   /// # Errors
-  ///
-  /// As [`expand`].
   pub fn press(&self, key: &str) -> Result<Vec<Command>, ExpandError> {
-    // An unbound key takes a number no bind has.
     let n = self.keys.get(key).copied().unwrap_or(self.keys.len());
     let mut w = Writer::new();
     w.count(n);
     let event = expect_core(Entry::Cvar, w.finish());
-    // The table's lock covers the step alone: the decode reads the
-    // presser's own copy of the commands.
     let reply = {
       let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
       expect_core(Entry::Cvar, table.step(&event))
@@ -199,8 +175,6 @@ mod tests {
     }
   }
 
-  /// The glue the laws do not see: names and commands map to the model's
-  /// numbers and back (the rule itself is pinned by `laws/cvar/` S4).
   #[test]
   fn names_and_commands_cross_the_core_and_back() {
     let mut aliases = Aliases::default();

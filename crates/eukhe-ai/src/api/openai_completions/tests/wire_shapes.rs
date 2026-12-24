@@ -9,7 +9,6 @@ use crate::types::{
   StreamOptions, ThinkingLevel,
 };
 
-/// The request fields that carry a reasoning control.
 const EFFORT_FIELDS: [&str; 6] = [
   "reasoning_effort",
   "thinking",
@@ -23,9 +22,6 @@ fn model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).unwrap_or_else(|| panic!("missing model {provider}/{id}"))
 }
 
-/// The thinking levels a row names. `off` is the caller turning reasoning
-/// off (no level, `disable_reasoning`); `unset` names no level and does not
-/// turn reasoning off (an internal request without a level).
 fn level(name: &str) -> Option<ThinkingLevel> {
   match name {
     "off" | "unset" => None,
@@ -36,9 +32,6 @@ fn level(name: &str) -> Option<ThinkingLevel> {
   }
 }
 
-/// The first payload of one `streamSimple` call at `reasoning`, turning
-/// reasoning off when `disable`. The env configures Cloudflare AI
-/// Gateway's account and gateway.
 async fn payload(model: &Model, reasoning: Option<ThinkingLevel>, disable: bool) -> JsonValue {
   let (fetch, _requests) = sse_fetch(stop_chunks());
   let (hook, seen) = payload_recorder();
@@ -75,7 +68,6 @@ async fn payload(model: &Model, reasoning: Option<ThinkingLevel>, disable: bool)
     .unwrap_or_else(|| panic!("no payload captured: {:?}", message.error_message))
 }
 
-/// The effort fields of the payload `provider/id` sends at `level_name`.
 async fn effort_fields(provider: &str, id: &str, level_name: &str) -> JsonValue {
   let payload = payload(&model(provider, id), level(level_name), level_name == "off").await;
   let fields: serde_json::Map<String, JsonValue> = EFFORT_FIELDS
@@ -89,7 +81,6 @@ async fn effort_fields(provider: &str, id: &str, level_name: &str) -> JsonValue 
   JsonValue::Object(fields)
 }
 
-/// Every `(provider, id, level)` row sends `expected` effort fields.
 async fn assert_rows(rows: &[(&str, &str, &str)], expected: impl Fn(&str) -> JsonValue) {
   let mut mismatches = Vec::new();
   for (provider, id, level_name) in rows {
@@ -104,7 +95,6 @@ async fn assert_rows(rows: &[(&str, &str, &str)], expected: impl Fn(&str) -> Jso
   assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
-/// Every model of `providers` at every level in `levels`.
 fn catalog_rows<'a>(
   providers: &[&'a str],
   keep: impl Fn(&Model) -> bool,
@@ -123,7 +113,6 @@ fn catalog_rows<'a>(
   rows
 }
 
-/// [`catalog_rows`] in the shape [`assert_rows`] takes.
 fn borrowed<'a>(rows: &'a [(&'a str, String, &'a str)]) -> Vec<(&'a str, &'a str, &'a str)> {
   rows
     .iter()
@@ -133,10 +122,6 @@ fn borrowed<'a>(rows: &'a [(&'a str, String, &'a str)]) -> Vec<(&'a str, &'a str
 
 const THINKING_LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
-/// Xiaomi `MiMo` on the first-party hosts (`xiaomi`, the token plans) takes
-/// no `reasoning_effort` and speaks the `zai` dialect, so a thinking level
-/// sends only
-/// `thinking: { type: "enabled" }` and off sends `{ type: "disabled" }`.
 #[tokio::test]
 async fn xiaomi_mimo_sends_thinking_without_reasoning_effort() {
   let providers = [
@@ -159,13 +144,6 @@ async fn xiaomi_mimo_sends_thinking_without_reasoning_effort() {
   .await;
 }
 
-/// Moonshot-native Kimi (`moonshot` provider, the `zai` dialect) supports
-/// `reasoning_effort` (only Grok, Xiaomi `MiMo` and pre-5.2 Z.AI GLM lack
-/// it). K2.6 keeps every earlier turn's thinking
-/// (`thinkingKeep: "all"`): a level sends
-/// `thinking: { type: "enabled", keep: "all" }` plus `reasoning_effort`.
-/// K2.7 Code always thinks (`requiresEnabledThinking`, disable mode
-/// `omit`): a level sends `reasoning_effort` alone.
 #[tokio::test]
 async fn moonshot_kimi_sends_reasoning_effort_and_k2_6_keeps_thinking() {
   for provider in ["moonshotai", "moonshotai-cn"] {
@@ -194,9 +172,6 @@ async fn moonshot_kimi_sends_reasoning_effort_and_k2_6_keeps_thinking() {
   }
 }
 
-/// A Kimi model always sends an output cap: a request without a caller's
-/// cap carries the catalog max on every host whose rulebook rule does not
-/// leave the default cap out.
 #[tokio::test]
 async fn kimi_always_sends_an_output_cap() {
   for provider in ["moonshotai", "moonshotai-cn"] {
@@ -217,17 +192,12 @@ async fn kimi_always_sends_an_output_cap() {
   }
 }
 
-/// A chat-completions reasoning model whose id names Qwen.
 fn is_qwen_chat(model: &Model) -> bool {
   model.reasoning
     && model.api.as_str() == "openai-completions"
     && model.id.to_ascii_lowercase().contains("qwen")
 }
 
-/// Qwen on Hugging Face, Cloudflare Workers AI and `OpenCode` speaks the
-/// `qwen` dialect (Qwen off Fireworks/Venice/NVIDIA is `qwen`) whose
-/// disable mode is `qwen-enable-thinking-false`: a level sends
-/// `enable_thinking: true` and no `reasoning_effort`; off sends `false`.
 #[tokio::test]
 async fn qwen_sends_enable_thinking_without_reasoning_effort() {
   let rows = catalog_rows(
@@ -252,9 +222,6 @@ async fn qwen_sends_enable_thinking_without_reasoning_effort() {
   .await;
 }
 
-/// Cloudflare Workers AI chat models (Qwen aside) take `OpenAI`-style
-/// `reasoning_effort` (only Grok, Xiaomi `MiMo` and pre-5.2 Z.AI GLM lack
-/// it; the dialect is `openai`, `DeepSeek` included).
 #[tokio::test]
 async fn cloudflare_workers_ai_sends_reasoning_effort() {
   let rows = catalog_rows(
@@ -271,11 +238,6 @@ async fn cloudflare_workers_ai_sends_reasoning_effort() {
   assert_rows(&borrowed(&rows), |_| json!({ "reasoning_effort": "high" })).await;
 }
 
-/// `OpenCode`'s Kimi K2.6 and `OpenCode` Go's `DeepSeek` lanes speak the
-/// `openai` dialect (`zai` is only for Moonshot-native Kimi, Z.AI, Zhipu and
-/// Xiaomi `MiMo`): a level sends `reasoning_effort` alone, no `thinking`
-/// object. `OpenCode` Go's `LongCat` 2.5 Preview has no effort tiers: a
-/// level sends no effort.
 #[tokio::test]
 async fn opencode_kimi_and_deepseek_send_reasoning_effort_only() {
   assert_rows(
@@ -295,11 +257,6 @@ async fn opencode_kimi_and_deepseek_send_reasoning_effort_only() {
   .await;
 }
 
-/// Off on a model of the `openai` dialect (disable mode `lowest-effort`)
-/// sends the model's lowest offered effort, not nothing, and not `"none"` where
-/// that lowest effort matches the model's ladder. A request that names no
-/// level without turning reasoning off (an internal call) sends no effort:
-/// only the caller's off is the disable.
 #[tokio::test]
 async fn off_sends_the_lowest_offered_effort() {
   assert_rows(
@@ -333,10 +290,6 @@ async fn off_sends_the_lowest_offered_effort() {
   .await;
 }
 
-/// Fireworks is a chat-completions provider (no Anthropic route; effort
-/// thinking) whose effort map sends
-/// minimal as `"none"`: every catalog model is `openai-completions` and a
-/// level sends `reasoning_effort` (off: the lowest offered effort).
 #[tokio::test]
 async fn fireworks_models_send_chat_completions_reasoning_effort() {
   let other_api: Vec<String> = crate::providers::all::get_builtin_models("fireworks")
@@ -364,8 +317,6 @@ async fn fireworks_models_send_chat_completions_reasoning_effort() {
   }
 }
 
-/// `OpenCode` Go serves `MiniMax` M3 on chat completions with
-/// `reasoning_effort`, not as an Anthropic body.
 #[tokio::test]
 async fn opencode_go_minimax_m3_sends_chat_completions_reasoning_effort() {
   assert_eq!(
@@ -379,10 +330,6 @@ async fn opencode_go_minimax_m3_sends_chat_completions_reasoning_effort() {
   .await;
 }
 
-/// `OpenCode` Go's `LongCat` has a reasoning switch, not effort tiers: off
-/// turns it off with `reasoning: {enabled: false}` (disable mode
-/// `openrouter-enabled-false`), never a lowest effort, and a level sends
-/// no effort.
 #[tokio::test]
 async fn opencode_go_longcat_turns_reasoning_off_with_enabled_false() {
   let id = "longcat-2.5-preview-free";
@@ -399,8 +346,6 @@ async fn opencode_go_longcat_turns_reasoning_off_with_enabled_false() {
   assert_rows(&rows, |_| json!({})).await;
 }
 
-/// `OpenRouter`'s Qwen3 14B and 32B, `DeepSeek` V3.2 and GLM 5 (V) Turbo do
-/// not reason: no level, off included, sends a reasoning control.
 #[tokio::test]
 async fn openrouter_models_without_reasoning_send_no_reasoning_control() {
   let ids = [
@@ -426,17 +371,12 @@ async fn openrouter_models_without_reasoning_send_no_reasoning_control() {
   assert_rows(&rows, |_| json!({})).await;
 }
 
-/// The output-cap field `payload` carries, if any.
 fn cap_field(payload: &JsonValue) -> Option<&'static str> {
   ["max_tokens", "max_completion_tokens"]
     .into_iter()
     .find(|key| payload.get(*key).is_some())
 }
 
-/// The output-cap field is `max_tokens` on Fireworks and on the `OpenCode`
-/// Go `DeepSeek` V4 Flash/Pro lanes, else `max_completion_tokens` (Cloudflare
-/// Workers AI,
-/// `OpenCode`, `OpenCode` Go).
 #[tokio::test]
 async fn output_cap_field_matches_the_reference() {
   let expected_field = |provider: &str, id: &str| match (provider, id) {

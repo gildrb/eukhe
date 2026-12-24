@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW glob_step_malformed_unless_event
-#
-# PROOF: stage by stage over the event's decoder (gsm.ev): each Nat or
-# string it reads is the spelling of that value, then the rest, and fits
-# (LAWS wire_nat_exact, wire_nat_decoded_fits, wire_str_exact,
-# wire_str_decoded_fits); an event read whole, nothing after it, is the
-# spelling of a path's time, a path whole or the page. A text it reads as
-# no event answers the malformed-event error the premise excludes
-# (gsm.main).
-
 import Base
 import ../../bend/doc_glob.bend as Gb
 import ../../bend/ffi_doc_glob.bend as FGb
@@ -24,7 +14,6 @@ import ../wire/base/spell.bend as LAWireSpell
 def gsm.G(x: String) -> Type:
   &e: DocGlob.glob.Ev -> {x == DocGlob.glob.spell_ev(e) : String} & {DocGlob.glob.EvsFit([e]) == True{} : Bool}
 
-# what the decoder read, when it read an event
 def gsm.Ok(x: String, m: Maybe<&2, FGb.Ev>) -> Type:
   match m:
     case None{}:
@@ -32,7 +21,6 @@ def gsm.Ok(x: String, m: Maybe<&2, FGb.Ev>) -> Type:
     case Some{v}:
       gsm.G(x)
 
-# the page: the tag 2, nothing after
 def gsm.show(+x: String, r: String, ex: {x == Wr.put_nat(2n, r) : String}) -> gsm.Ok(x, FGb.ev.end(Wr.end(r), FGb.Show{})):
   match r:
     case SNil{}:
@@ -40,7 +28,6 @@ def gsm.show(+x: String, r: String, ex: {x == Wr.put_nat(2n, r) : String}) -> gs
     case SCon{h, t}:
       Unit{}
 
-# a path's time: the tag 0, the time, nothing after
 def gsm.met_end(+x: String, +r: String, ex: {x == Wr.put_nat(0n, r) : String}, +m: Nat, r2: String, e2: {r == Wr.put_nat(m, r2) : String}, fm: {LawsBase.wire_fits(m) == True{} : Bool}) -> gsm.Ok(x, FGb.ev.end(Wr.end(r2), FGb.Met{m})):
   match r2:
     case SNil{}:
@@ -58,7 +45,6 @@ def gsm.met(+x: String, +r: String, ex: {x == Wr.put_nat(0n, r) : String}, d: Wr
     case Wr.Bad{}:
       Unit{}
 
-# a path whole: the tag 1, the time, the path, nothing after
 def gsm.add_end(+x: String, +r: String, ex: {x == Wr.put_nat(1n, r) : String}, +m: Nat, +r2: String, e2: {r == Wr.put_nat(m, r2) : String}, fm: {LawsBase.wire_fits(m) == True{} : Bool}, +p: String, r3: String, e3: {r2 == Wr.put_str(p, r3) : String}, fp: {LawsBase.wire_fits(String.length(p)) == True{} : Bool}) -> gsm.Ok(x, FGb.ev.end(Wr.end(r3), FGb.Add{m, p})):
   match r3:
     case SNil{}:
@@ -85,7 +71,6 @@ def gsm.add(+x: String, +r: String, ex: {x == Wr.put_nat(1n, r) : String}, d: Wr
     case Wr.Bad{}:
       Unit{}
 
-# whatever the decoder reads as an event is its spelling and fits
 def gsm.ev(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}) -> gsm.Ok(x, FGb.ev(d)):
   match d:
     case Wr.Got{t, +r}:
@@ -101,7 +86,6 @@ def gsm.ev(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}) -
     case Wr.Bad{}:
       Unit{}
 
-# no event answers the malformed-event error
 def gsm.main(+s: Nat, +k: Nat, +c: Nat, +len: Nat, +low: Nat, +xs: List<&2, Gb.It>, +x: String, m: Maybe<&2, FGb.Ev>, ok: gsm.Ok(x, m), other: {String.eq(DocGlob.glob.Snd(FGb.step.ev(FGb.Gl{s, k, c, len, low, xs}, m)), Wr.err("doc_glob: malformed event")) == False{} : Bool}) -> gsm.G(x):
   match m:
     case None{}:

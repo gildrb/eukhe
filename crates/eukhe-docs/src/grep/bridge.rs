@@ -10,7 +10,6 @@ use crate::Documents;
 
 const BOM: &str = "\u{FEFF}";
 
-/// A request for every line of `path`.
 fn every_line(path: &str) -> GrepRequest {
   GrepRequest {
     pattern: "^".to_owned(),
@@ -25,8 +24,6 @@ fn every_line(path: &str) -> GrepRequest {
   }
 }
 
-/// `(line, text)` of each row at its place in `rendered`: the text after
-/// the row's `N:` (grep: `*N:`).
 fn rows_of(rendered: &str, rows: &[crate::read::Row]) -> Vec<(u32, String)> {
   let lines: Vec<&str> = rendered.split('\n').collect();
   rows
@@ -38,7 +35,6 @@ fn rows_of(rendered: &str, rows: &[crate::read::Row]) -> Vec<(u32, String)> {
     .collect()
 }
 
-/// The rows read and grep show of a file holding `bytes`.
 fn read_and_grep(dir: &Path, bytes: &str) -> [Vec<(u32, String)>; 2] {
   let cwd = dir.join("w");
   std::fs::create_dir_all(&cwd).unwrap();
@@ -66,9 +62,6 @@ fn read_and_grep(dir: &Path, bytes: &str) -> [Vec<(u32, String)>; 2] {
   [rows_of(&view.rendered, &file.rows), grep]
 }
 
-/// Read and grep show the same rows on 100 bodies: lone `\r` (also before
-/// `\r\n` and at the end), mixed `\n` and `\r\n` endings, a final newline or
-/// not, a BOM.
 #[test]
 fn read_and_grep_show_the_same_rows() {
   let mut rng = Rng(0x6e9e_1a5e_7a95_0003);
@@ -89,7 +82,6 @@ fn read_and_grep_show_the_same_rows() {
   }
 }
 
-/// Version `v` of the file: `lines` lines `vV lI`.
 fn version(v: u64, lines: u64) -> String {
   let mut text = String::new();
   for line in 1..=lines {
@@ -98,7 +90,6 @@ fn version(v: u64, lines: u64) -> String {
   text
 }
 
-/// The versions (1, 2) for which `holds` is true, as ` 1 2`.
 fn which(holds: impl Fn(u64) -> bool) -> String {
   let mut out = String::new();
   for v in [1, 2] {
@@ -109,8 +100,6 @@ fn which(holds: impl Fn(u64) -> bool) -> String {
   out
 }
 
-/// What the tag and the rows of a grep name when the file changes from
-/// version 1 to version 2 between the search and the record.
 fn rewritten(dir: &Path, lines: [u64; 2]) -> String {
   let cwd = dir.join("w");
   std::fs::create_dir_all(&cwd).unwrap();
@@ -149,9 +138,6 @@ fn rewritten(dir: &Path, lines: [u64; 2]) -> String {
   )
 }
 
-/// The tag of a grep result and its rows name the searched version when
-/// the file is rewritten between the search and the record, on 30
-/// rewrites of 1 to 12 lines.
 #[test]
 fn a_grep_tag_names_the_searched_text() {
   let mut rng = Rng(0x7a95_5ea2_c4ed_0002);

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW crown_never_blocks
-#
-# PROOF: a tree event is taken exactly when the tree's step on the view is
-# (the code's bounds and view are the spec's). A taken finish at p leaves a
-# node at p that does not run (the edit puts the Finished node back at p);
-# the charges taken off keep its status (base/view.bend ac_view.runs_shift),
-# so the sweep cancels every running help leaf at p.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A
@@ -25,7 +17,6 @@ def ac_fin.took_on(+s: T.Step, -hs: List<&2, A.Help>, -e: T.Ev) -> {AgentCrown.c
     case T.Refused{why}:
       {==}
 
-# a taken step leaves a node at p that does not run
 def ac_fin.Stops(s: T.Step, +p: List<&2, T.Dir>) -> Type:
   match s:
     case T.Took{x}:
@@ -33,7 +24,6 @@ def ac_fin.Stops(s: T.Step, +p: List<&2, T.Dir>) -> Type:
     case T.Refused{why}:
       Unit
 
-# a taken local step leaves a node that does not run
 def ac_fin.Done(s: T.Step) -> Type:
   match s:
     case T.Took{m}:
@@ -93,7 +83,6 @@ def ac_fin.via_stops(+m: Maybe<&2, T.Node>, +p: List<&2, T.Dir>, +t: T.Node, +q:
     case Some{+n}:
       ac_fin.lift_stops(T.local(T.OpFinish{q}, n, E.at_edit.npred(p, k)), p, t, n, e, ac_fin.local_fin(n, q, E.at_edit.npred(p, k)))
 
-# a taken finish at p leaves a node at p that does not run
 def ac_fin.step_stops(+b: T.Bounds, +t: T.Node, +p: List<&2, T.Dir>, +q: List<&2, Maybe<&2, Nat>>) -> ac_fin.Stops(T.step(b, t, T.EvFinish{p, q}), p):
   %E.at_edit.edit_at(p, t, T.OpFinish{q}, T.bound_depth(b)) : ac_fin.Stops(_, p)
   ac_fin.via_stops(S.node_at(p, t), p, t, q, T.bound_depth(b), {==})
@@ -109,7 +98,6 @@ def ac_fin.cancel_quiet(st: T.Status) -> {Bool.or(False{}, Bool.not(T.running(T.
     case T.Cancelled{}:
       {==}
 
-# one help leaf at q2 after the sweep: not at p, or not running
 def ac_fin.one(c: Bool, +q2: List<&2, T.Dir>, +p: List<&2, T.Dir>, +y: T.Node, +st: T.Status, +dl: T.Lim, +e: T.Ev, ec: {CS.path_is(q2, p) == c : Bool}, h: {A.runs(A.node_at(p, y)) == False{} : Bool}) -> {Bool.or(Bool.not(c), Bool.not(T.running(A.sweep_st(Bool.or(Bool.not(A.runs(A.node_at(q2, y))), A.help_late(dl, e)), st)))) == True{} : Bool}:
   match c:
     case True{}:
@@ -120,7 +108,6 @@ def ac_fin.one(c: Bool, +q2: List<&2, T.Dir>, +p: List<&2, T.Dir>, +y: T.Node, +
     case False{}:
       {==}
 
-# no node at p runs in y: the sweep leaves no help leaf at p running
 def ac_fin.sweep_quiet(hs: List<&2, A.Help>, +p: List<&2, T.Dir>, +y: T.Node, +e: T.Ev, +h: {A.runs(A.node_at(p, y)) == False{} : Bool}) -> {CS.none_run_at(p, A.sweep(hs, y, e)) == True{} : Bool}:
   match hs:
     case Nil{}:

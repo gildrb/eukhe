@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_close_bracket
-#
-# PROOF: `]` is no `[` (LT.mt.do_app), so the host reads as before with one more trailing `]`, which is dropped (LT.mt.dc_snoc).
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl

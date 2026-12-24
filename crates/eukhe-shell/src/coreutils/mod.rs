@@ -5,17 +5,14 @@ mod text;
 use std::io::{Read, Write};
 use std::path::Path;
 
-/// The status of a command that wrote to a closed pipe (128 + SIGPIPE).
 pub(crate) const BROKEN_PIPE: i32 = 141;
 
-/// The streams of one command.
 pub(crate) struct Io<'a> {
   pub stdin: &'a mut dyn Read,
   pub stdout: &'a mut dyn Write,
   pub stderr: &'a mut dyn Write,
 }
 
-/// What one command that does not stream wrote, and its exit status.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Output {
   pub stdout: Vec<u8>,
@@ -24,30 +21,24 @@ pub(crate) struct Output {
 }
 
 impl Output {
-  /// Add a `name: message` line to stderr and fail with `status`.
   fn fail(&mut self, name: &str, text: &str, status: i32) {
     message(&mut self.stderr, name, text);
     self.status = status;
   }
 
-  /// Write the output to `io`; the command's status.
   fn deliver(self, name: &str, io: &mut Io) -> i32 {
     if let Err(error) = io.stdout.write_all(&self.stdout) {
       return broken(name, &error, io.stderr);
     }
-    // A closed stderr loses only the messages.
     let _ = io.stderr.write_all(&self.stderr);
     self.status
   }
 }
 
-/// Write a `name: message` line to `stderr` (a closed stderr loses it).
 fn message(stderr: &mut dyn Write, name: &str, message: &str) {
   let _ = writeln!(stderr, "{name}: {message}");
 }
 
-/// The status of a command whose output could not be written: a closed
-/// pipe ends it as SIGPIPE ends a program; another error is reported.
 fn broken(name: &str, error: &std::io::Error, stderr: &mut dyn Write) -> i32 {
   if error.kind() == std::io::ErrorKind::BrokenPipe {
     return BROKEN_PIPE;
@@ -56,7 +47,6 @@ fn broken(name: &str, error: &std::io::Error, stderr: &mut dyn Write) -> i32 {
   1
 }
 
-/// GNU's wording of an I/O error.
 fn reason(error: &std::io::Error) -> String {
   match error.kind() {
     std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
@@ -83,12 +73,10 @@ enum Syntax {
   Grep,
 }
 
-/// A lone `-` is an operand, even for commands with their own option grammar.
 fn flags(arg: &str) -> Option<&str> {
   arg.strip_prefix('-').filter(|flags| !flags.is_empty())
 }
 
-/// Defaults apply only when no operand was given, not to an empty name.
 fn operands_or<'a>(operands: &'a [&'a str], default: &'a [&'a str]) -> &'a [&'a str] {
   if operands.is_empty() {
     default
@@ -97,9 +85,6 @@ fn operands_or<'a>(operands: &'a [&'a str], default: &'a [&'a str]) -> &'a [&'a 
   }
 }
 
-/// Single-letter flags and operands, interspersed until `--`. Only grep
-/// accepts `-e PATTERN` and `--color`; unsupported flags defer the whole
-/// operation to the external command before any I/O.
 fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
   let (allowed, grep) = match syntax {
     Syntax::Short(letters) => (letters, false),
@@ -133,8 +118,6 @@ fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
   Some(parsed)
 }
 
-/// Run `words` in process on `io`: its exit status, or `None` (before
-/// any I/O) when it needs the external program.
 pub(crate) fn run(words: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let (name, args) = words.split_first()?;
   let files = |allowed, command: fn(Options<'_>, &Path) -> Output| {
@@ -164,7 +147,6 @@ pub(crate) fn run(words: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   Some(out.deliver(name, io))
 }
 
-/// [`run`] on `stdin`, with its output kept.
 #[cfg(test)]
 fn captured(words: &[String], cwd: &Path, stdin: &[u8]) -> Option<Output> {
   let (mut stdout, mut stderr) = (Vec::new(), Vec::new());

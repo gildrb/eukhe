@@ -8,38 +8,24 @@ use std::task::Poll;
 use eukhe_bend::rules::wait::{Deadline, End, Ready, Wait};
 use eukhe_chord::context::{AbortReason, AbortSignal};
 
-/// The exits of a [`race`] besides the awaited event.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Exits {
-  /// When the wait gives up; `None`: never.
   pub(super) deadline: Option<tokio::time::Instant>,
-  /// What cancels the wait; `None`: nothing.
   pub(super) signal: Option<AbortSignal>,
 }
 
-/// How a [`race`] ended.
 #[derive(Debug)]
 pub(super) enum Raced<T> {
-  /// The awaited event came first.
   Done(T),
-  /// The deadline passed first.
   Expired,
-  /// The signal aborted first, with its reason.
   Cancelled(AbortReason),
 }
 
-/// Await `work` until it completes, the deadline passes, or the signal
-/// aborts, whichever the core picks among those ready at a poll. The wait
-/// ends exactly once, and the losers are dropped: dropping `work` must end
-/// the work it waits for, or leave it safe to finish alone. A deadline
-/// already passed or a signal already aborted ends the wait at its first
-/// poll unless the event is ready by then.
 pub(super) async fn race<F: Future>(work: F, exits: Exits) -> Raced<F::Output> {
   let (mut wait, opened) = Wait::open(match exits.deadline {
     Some(_) => Deadline::Set,
     None => Deadline::Never,
   });
-  // What came, kept: a finished future is not polled again.
   let mut output = None;
   let mut reason = None;
   if let Some(end) = opened {
@@ -86,7 +72,6 @@ pub(super) async fn race<F: Future>(work: F, exits: Exits) -> Raced<F::Output> {
   .await
 }
 
-/// The race's end `end`, with what it brought.
 fn raced<T>(end: End, output: &mut Option<T>, reason: &mut Option<AbortReason>) -> Raced<T> {
   match end {
     End::Work => Raced::Done(

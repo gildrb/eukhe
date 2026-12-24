@@ -1,8 +1,3 @@
-# eukhe: lemmas of area slash_args: the entry's reply encoders are the
-# spec spellers of laws/slash_args/entry.bend (case by case on the answer;
-# a list of words by wire_strs_spells), every reply opens with a Nat (never
-# 'E'), and a decoded request is a spelled one (dcw.nat, dcw.str)
-
 import Base
 import ../../../bend/slash_args.bend as Sa
 import ../../../bend/ffi_slash_args.bend as FSa
@@ -15,9 +10,6 @@ import ../../wire/wire_strs_spells.bend as PWireStrsSpells
 import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../base/wire_dec.bend as LE
 import ../../base/staging.bend as LStg
-
-# Encoders
-# --------
 
 def sae.mstr(m: Maybe<&2, String>, rest: String) -> {FSa.put_mstr(m, rest) == SlashArgsEntry.sae_mstr(m, rest) : String}:
   match m:
@@ -86,9 +78,6 @@ def sae.auto(a: Sa.Auto) -> {FSa.put_auto(a) == SlashArgsEntry.sae_auto(a) : Str
     case Sa.ATask{t}:
       {==}
 
-# Replies never open with 'E'
-# ---------------------------
-
 def sae.auto_ok(x: Sa.Auto) -> {LawsBase.wire_opens_err(FSa.put_auto(x)) == False{} : Bool}:
   match x:
     case Sa.AStatus{}:
@@ -112,9 +101,6 @@ def sae.answer_ok(q: FSa.Req) -> {LawsBase.wire_opens_err(FSa.answer(q)) == Fals
       LE.dcw.fin_ok(Wr.put_list.go(~String, ~Wr.put_str, Sa.words(a), ""))
     case FSa.QAutonomous{a}:
       sae.auto_ok(Sa.auto(a))
-
-# Decoded requests are spelled
-# ----------------------------
 
 def sax.T(s: String) -> Type:
   Sigma<&1, &1, FSa.Req, q => {s == SlashArgsEntry.sae_req(q, "") : String} & {SlashArgsEntry.sae_fits(q) == True{} : Bool}>
@@ -167,7 +153,6 @@ def sax.autonomous(-s: String, -s1: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s1,
     case Wr.Bad{}:
       LStg.stg.absurd(sax.T(s), ok)
 
-# a reply that is no error comes from a spelled request
 def sax.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSa.ffi.got(FSa.get_req.start(d))) == False{} : Bool}) -> sax.T(s):
   match d:
     case Wr.Got{+t, +s1}:

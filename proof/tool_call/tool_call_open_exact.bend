@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tool_call_open_exact
-
 import Base
 import ../../bend/ffi_tool_call.bend as FTc
 import ../../laws/tool_call.bend as ToolCall

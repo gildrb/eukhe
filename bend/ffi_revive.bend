@@ -1,24 +1,6 @@
-# ffi_revive: the compiled Bend core's entry for the boot revival's veto
-# (bend/revive.bend `veto`). Rust `revival_gate::revival_veto` gathers the
-# facts and calls it through `eukhe_bend::call`.
-#
-# Request (crates/eukhe-bend/WIRE.md): a record
-#   failed: Bool         the supervisor gave the worker up
-#   archived: Bool       its session file holds the archived belt
-#   lease: Maybe<Nat>    the pid of a live worker holding its session lease
-#   busy: tag            0 no busy record with a stamp, 1 a stamp that
-#                        cannot be read, 2 recorded at `at: Nat` (ms)
-#   now, max, skew: Nat  the boot's time, the max age, the skew (ms)
-# Reply: a tag: 0 revive, 1 gave up, 2 archived, 3 leased (then the pid),
-# 4 no busy evidence, 5 stale busy evidence. A malformed request or input
-# left over answers the error form "revive: malformed request".
-
 import Base
 import ./wire.bend as W
 import ./revive.bend as M
-
-# Decoding
-# --------
 
 def get_facts.skew(f: Bool, a: Bool, l: Maybe<&2, Nat>, b: M.Busy, n: Nat, m: Nat, r: W.Dec<Nat>) -> W.Dec<M.Facts>:
   match r:
@@ -117,12 +99,8 @@ def get_facts.archived(r: W.Dec<Bool>) -> W.Dec<M.Facts>:
     case W.Bad{}:
       W.Bad{}
 
-# the facts at the start of s
 def get_facts(s: String) -> W.Dec<M.Facts>:
   get_facts.archived(W.get_bool(s))
-
-# Encoding
-# --------
 
 def put_veto(v: M.Veto) -> String:
   match v:
@@ -138,9 +116,6 @@ def put_veto(v: M.Veto) -> String:
       W.put_nat(4n, "")
     case M.Stale{}:
       W.put_nat(5n, "")
-
-# The entry
-# ---------
 
 def ffi.fin(done: Bool, f: M.Facts) -> String:
   match done:

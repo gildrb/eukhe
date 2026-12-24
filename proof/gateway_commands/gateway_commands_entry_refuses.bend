@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_entry_refuses
-#
-# PROOF: the entry answers either a meaning, opening with a Nat tag (never
-# 'E': wire_nat_not_err), or the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/ffi_gateway_commands.bend as FGc

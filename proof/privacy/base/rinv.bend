@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: what the
-# IPv6 reader has read at each step, as the text the spec writes (the
-# groups read so far, joined by `:`, a `::` after the groups before it),
-# and the address it answers when it stops
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
@@ -14,10 +9,6 @@ import ./quad.bend as LQd
 import ./items.bend as LIt
 import ./qinv.bend as LQi
 
-# Texts
-# -----
-
-# the items xs, then `:` and X (X alone when there is none)
 def pri.sep(xs: List<&2, String>, X: String) -> String:
   match xs:
     case Nil{}:
@@ -25,7 +16,6 @@ def pri.sep(xs: List<&2, String>, X: String) -> String:
     case y <> ys:
       S.join(y <> ys, SCon{':', X})
 
-# the text read before X, from the groups read so far
 def pri.pre(acc: Ip.Acc, X: String) -> String:
   match acc:
     case Ip.Acc{gap, l, r}:
@@ -42,13 +32,11 @@ def pri.GapR(gap: Bool, r: List<&2, String>) -> Type:
     case True{}:
       Unit
 
-# the groups read so far are groups, and none follows a `::` not read
 def pri.AccOK(acc: Ip.Acc) -> Type:
   match acc:
     case Ip.Acc{gap, l, r}:
       {S.groups(l) == True{} : Bool} & ({S.groups(r) == True{} : Bool} & pri.GapR(gap, r))
 
-# what the reader answers: an address the spec writes, then t
 def pri.RP(F: String, r: Ip.Read) -> Type:
   match r:
     case Ip.Bad{}:
@@ -56,7 +44,6 @@ def pri.RP(F: String, r: Ip.Read) -> Type:
     case Ip.Got{a, rest}:
       Sigma<&1, &1, String, t => {F == S.text6(a, t) : String} & ({rest == Ip.Sym.list(t) : List<&2, Ip.Sym>} & {S.shaped(a) == True{} : Bool})>
 
-# where the reader is in F, with s left
 def pri.Inv(F: String, s: String, m: Ip.Mode, acc: Ip.Acc) -> Type:
   match m:
     case Ip.Begin{}:
@@ -68,12 +55,8 @@ def pri.Inv(F: String, s: String, m: Ip.Mode, acc: Ip.Acc) -> Type:
     case Ip.Open{}:
       Sigma<&1, &1, List<&2, String>, l => {acc == Ip.Acc{True{}, l, Nil{}} : Ip.Acc} & ({F == S.join(l, SCon{':', SCon{':', s}}) : String} & {S.groups(l) == True{} : Bool})>
 
-# the reading of what is left after s, from every place
 def pri.IH(u: String) -> Type:
   @m2: Ip.Mode -> @acc2: Ip.Acc -> @F2: String -> pri.Inv(F2, u, m2, acc2) -> pri.RP(F2, Ip.read(Ip.Sym.list(u), m2, acc2))
-
-# Groups
-# ------
 
 def pri.lsnoc(G: String, -c: Char) -> {String.length(String.append(G, SCon{c, SNil{}})) == 1n+String.length(G) : Nat}:
   match G:
@@ -115,7 +98,6 @@ def pri.le4(+G: String, +room: Nat, +er: {Nat.add(String.length(G), room) == 4n 
   %er : {Nat.is_le(String.length(G), _) == True{} : Bool}
   pri.le_add(String.length(G), room)
 
-# a group read with room left is a group
 def pri.grp(+G: String, +room: Nat, +eh: {S.all_hex(G) == True{} : Bool}, +e1: {Nat.is_le(1n, String.length(G)) == True{} : Bool}, +er: {Nat.add(String.length(G), room) == 4n : Nat}) -> {S.group(G) == True{} : Bool}:
   LQd.pqd.and_i(S.all_hex(G), Bool.and(Nat.is_le(1n, String.length(G)), Nat.is_le(String.length(G), 4n)), eh, LQd.pqd.and_i(Nat.is_le(1n, String.length(G)), Nat.is_le(String.length(G), 4n), e1, pri.le4(G, room, er)))
 
@@ -127,9 +109,6 @@ def pri.grp_add(+G: String, +c: Char, +p: Nat, +er: {Nat.add(String.length(G), 1
   %Equal.sym(Nat, String.length(String.append(G, SCon{c, SNil{}})), 1n+String.length(G), pri.lsnoc(G, c)) : {Nat.add(_, p) == 4n : Nat}
   Equal.trans(Nat, 1n+Nat.add(String.length(G), p), Nat.add(String.length(G), 1n+p), 4n, Equal.sym(Nat, Nat.add(String.length(G), 1n+p), 1n+Nat.add(String.length(G), p), LRd.prd.add_succ(String.length(G), p)), er)
 
-# Joins
-# -----
-
 def pri.j1c(xs: List<&2, String>, +x: String, +G: String, +Y: String) -> {pri.sep(x <> xs, String.append(G, Y)) == S.join(x <> List.append(&2, String, xs, [G]), Y) : String}:
   match xs:
     case Nil{}:
@@ -137,7 +116,6 @@ def pri.j1c(xs: List<&2, String>, +x: String, +G: String, +Y: String) -> {pri.se
     case +y <> +ys:
       Equal.cong(String, String, z => String.append(x, SCon{':', z}), pri.sep(y <> ys, String.append(G, Y)), S.join(y <> List.append(&2, String, ys, [G]), Y), pri.j1c(ys, y, G, Y))
 
-# a group G read after the items l, then Y
 def pri.j1(l: List<&2, String>, +G: String, +Y: String) -> {pri.sep(l, String.append(G, Y)) == S.join(List.append(&2, String, l, [G]), Y) : String}:
   match l:
     case Nil{}:
@@ -155,7 +133,6 @@ def pri.j2(l: List<&2, String>, -G: String, -X: String) -> {pri.sep(List.append(
 def pri.app_nil_join(+xs: List<&2, String>, +t: String) -> {S.join(xs, t) == S.join(List.append(&2, String, xs, Nil{}), t) : String}:
   Equal.cong(List<&2, String>, String, z => S.join(z, t), xs, List.append(&2, String, xs, Nil{}), Equal.sym(List<&2, String>, List.append(&2, String, xs, Nil{}), xs, LIt.pit.app_nil(xs)))
 
-# a group G read, then `:` and X: the text read before X after it
 def pri.pre_push(acc: Ip.Acc, +G: String, +X: String) -> {pri.pre(acc, String.append(G, SCon{':', X})) == pri.pre(Ip.Acc.push(acc, G), X) : String}:
   match acc:
     case Ip.Acc{gap, +l, +r}:
@@ -178,10 +155,6 @@ def pri.ok_push(acc: Ip.Acc, +G: String, ok: pri.AccOK(acc), +hG: {S.group(G) ==
           (hr, u0) = rr
           (hl, (pri.gsnoc(r, G, hr, hG), u0))
 
-# Group starts
-# ------------
-
-# no hex digit
 def pri.nh(y: Ip.Sym) -> Bool:
   match y:
     case Ip.Dig{c}:
@@ -243,27 +216,20 @@ def pri.nh_stop(y: Ip.Sym, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) ->
     case Ip.Oth{}:
       {==}
 
-# the group that started at start, G then s, is G
 def pri.gis(+G: String, +s: String, -start: List<&2, Ip.Sym>, +es: {start == Ip.Sym.list(String.append(G, s)) : List<&2, Ip.Sym>}, +eh: {S.all_hex(G) == True{} : Bool}, +hr: {Ip.run(Ip.Sym.list(s)) == Ip.Cut{SNil{}, Ip.Sym.list(s)} : Ip.Cut}) -> {Ip.group(start) == G : String}:
   %Equal.sym(List<&2, Ip.Sym>, start, Ip.Sym.list(String.append(G, s)), es) : {Ip.group(_) == G : String}
   %Equal.sym(List<&2, Ip.Sym>, Ip.Sym.list(String.append(G, s)), List.append(&2, Ip.Sym, Ip.Sym.list(G), Ip.Sym.list(s)), LRd.prd.sym_app(G, s)) : {Ip.group(_) == G : String}
   LRd.prd.group_is(G, Ip.Sym.list(s), eh, hr)
 
-# a group G read, s left: the same reading with G then c, u left
 def pri.snoc_es(+G: String, +c: Char, +u: String, -start: List<&2, Ip.Sym>, +es: {start == Ip.Sym.list(String.append(G, SCon{c, u})) : List<&2, Ip.Sym>}) -> {start == Ip.Sym.list(String.append(String.append(G, SCon{c, SNil{}}), u)) : List<&2, Ip.Sym>}:
   Equal.trans(List<&2, Ip.Sym>, start, Ip.Sym.list(String.append(G, SCon{c, u})), Ip.Sym.list(String.append(String.append(G, SCon{c, SNil{}}), u)), es, Equal.cong(String, List<&2, Ip.Sym>, z => Ip.Sym.list(z), String.append(G, SCon{c, u}), String.append(String.append(G, SCon{c, SNil{}}), u), Equal.sym(String, String.append(String.append(G, SCon{c, SNil{}}), u), String.append(G, SCon{c, u}), LRd.prd.app_assoc(G, SCon{c, SNil{}}, u))))
 
 def pri.snoc_ef(+acc: Ip.Acc, +G: String, +c: Char, +u: String, -F: String, +ef: {F == pri.pre(acc, String.append(G, SCon{c, u})) : String}) -> {F == pri.pre(acc, String.append(String.append(G, SCon{c, SNil{}}), u)) : String}:
   Equal.trans(String, F, pri.pre(acc, String.append(G, SCon{c, u})), pri.pre(acc, String.append(String.append(G, SCon{c, SNil{}}), u)), ef, Equal.cong(String, String, z => pri.pre(acc, z), String.append(G, SCon{c, u}), String.append(String.append(G, SCon{c, SNil{}}), u), Equal.sym(String, String.append(String.append(G, SCon{c, SNil{}}), u), String.append(G, SCon{c, u}), LRd.prd.app_assoc(G, SCon{c, SNil{}}, u))))
 
-# Answers
-# -------
-
-# the reading ends after a `::`, s left
 def pri.fin_open(+l: List<&2, String>, +s: String, -rest: List<&2, Ip.Sym>, +er: {rest == Ip.Sym.list(s) : List<&2, Ip.Sym>}, -F: String, +ef: {F == S.join(l, SCon{':', SCon{':', s}}) : String}, +hg: {S.groups(l) == True{} : Bool}) -> pri.RP(F, Ip.Got{Ip.Gap{l, Nil{}, None{}}, rest}):
   (s, (ef, (er, LQd.pqd.and_i(Bool.and(S.groups(l), True{}), True{}, LQd.pqd.and_i(S.groups(l), True{}, hg, {==}), {==}))))
 
-# the reading ends after a group G, s left
 def pri.fin_grp(acc: Ip.Acc, +G: String, +s: String, -rest: List<&2, Ip.Sym>, +er: {rest == Ip.Sym.list(s) : List<&2, Ip.Sym>}, -F: String, +ef: {F == pri.pre(acc, String.append(G, s)) : String}, ok: pri.AccOK(acc), +hG: {S.group(G) == True{} : Bool}) -> pri.RP(F, Ip.finish(Ip.Acc.push(acc, G), None{}, rest)):
   match acc:
     case Ip.Acc{gap, +l, +r}:
@@ -280,7 +246,6 @@ def pri.fin_grp(acc: Ip.Acc, +G: String, +s: String, -rest: List<&2, Ip.Sym>, +e
           +E = Equal.trans(String, F, S.join(l, SCon{':', SCon{':', pri.sep(r, String.append(G, s))}}), S.join(l, SCon{':', SCon{':', S.join(List.append(&2, String, R, Nil{}), s)}}), ef, Equal.cong(String, String, z => S.join(l, SCon{':', SCon{':', z}}), pri.sep(r, String.append(G, s)), S.join(List.append(&2, String, R, Nil{}), s), Equal.trans(String, pri.sep(r, String.append(G, s)), S.join(R, s), S.join(List.append(&2, String, R, Nil{}), s), pri.j1(r, G, s), pri.app_nil_join(R, s))))
           (s, (E, (er, LQd.pqd.and_i(Bool.and(S.groups(l), S.groups(R)), True{}, LQd.pqd.and_i(S.groups(l), S.groups(R), hl, pri.gsnoc(r, G, hr, hG)), {==}))))
 
-# the reading ends after an IPv4 q, t left
 def pri.fin_q(acc: Ip.Acc, +q: Ip.Quad, +t: String, -rest: List<&2, Ip.Sym>, +er: {rest == Ip.Sym.list(t) : List<&2, Ip.Sym>}, -F: String, +ef: {F == pri.pre(acc, S.quad_text(q, t)) : String}, ok: pri.AccOK(acc), +hq: {S.quad_ok(q) == True{} : Bool}) -> pri.RP(F, Ip.Got{Ip.Acc.addr(acc, Some{q}), rest}):
   match acc:
     case Ip.Acc{gap, +l, +r}:
@@ -299,7 +264,6 @@ def pri.fin_q(acc: Ip.Acc, +q: Ip.Quad, +t: String, -rest: List<&2, Ip.Sym>, +er
           +E = Equal.trans(String, F, S.join(l, SCon{':', SCon{':', pri.sep(r, S.quad_text(q, t))}}), S.join(l, SCon{':', SCon{':', S.join(List.append(&2, String, r, [q0]), t)}}), ef, Equal.cong(String, String, z => S.join(l, SCon{':', SCon{':', z}}), pri.sep(r, S.quad_text(q, t)), S.join(List.append(&2, String, r, [q0]), t), Equal.trans(String, pri.sep(r, S.quad_text(q, t)), pri.sep(r, String.append(q0, t)), S.join(List.append(&2, String, r, [q0]), t), Equal.cong(String, String, z => pri.sep(r, z), S.quad_text(q, t), String.append(q0, t), qa), pri.j1(r, q0, t))))
           (t, (E, (er, LQd.pqd.and_i(Bool.and(S.groups(l), S.groups(r)), S.quad_ok(q), LQd.pqd.and_i(S.groups(l), S.groups(r), hl, hr), hq))))
 
-# the IPv4 read from where a group started, X there
 def pri.qend(+acc: Ip.Acc, +X: String, -F: String, +ef: {F == pri.pre(acc, X) : String}, ok: pri.AccOK(acc), m: Maybe<&2, Ip.QCut>, qp: LQi.pqi.QP(X, m)) -> pri.RP(F, Ip.quad_end(acc, m)):
   match m:
     case None{}:

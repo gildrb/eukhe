@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (ve.req),
-# so the entry answers the model's decision, encoded as the spec spells it
-# (ve.answer).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV

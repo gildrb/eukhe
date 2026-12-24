@@ -1,7 +1,3 @@
-# eukhe: lemmas the reply reader proofs of area command share: what a
-# reader accepts fits the wire (a list of strings, a list of Nats), and a
-# spelling and a fit make the pair the exactness laws conclude.
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../laws/base.bend as LawsBase
@@ -12,20 +8,15 @@ import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_strs_decoded_fit.bend as PWireStrsDecodedFit
 import ../command_ffi_reads_only_requests.bend as PCommandFfiReadsOnlyRequests
 
-# the claim of an exactness law: the input is the spelling, and it fits
 def cr_pair(+s: String, +t: String, +b: Bool, c: {s == t : String} & {b == True{} : Bool}) -> {(s, b) == (t, True{}) : String & Bool}:
   (e1, e2) = c
   %Equal.sym(Bool, b, True{}, e2) : {(s, _) == (t, True{}) : String & Bool}
   %Equal.sym(String, s, t, e1) : {(_, True{}) == (t, True{}) : String & Bool}
   {==}
 
-# a list of strings the reader accepts fits, as the entry's laws say it
 def cr_strs_fit(+s: String, +p: List<&2, String>, +r: String, ed: {Wr.get_list(~String, ~Wr.get_str, s) == Wr.Got{p, r} : Wr.Dec<List<&2, String>>}) -> {Command.cmd_strs_fit(p) == True{} : Bool}:
   PCommandFfiReadsOnlyRequests.ci_strs_fit(p, Wire.wire_strs_decoded_fit(s, p, r, ed))
 
-# ---- a list of Nats the reader accepts fits ----
-
-# what the item loop's answer says (m + 1 items): every Nat fits
 def cr_nl(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -56,7 +47,6 @@ def cr_nl_spec(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur :
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder answer says: the count and every Nat fit
 def cr_nf(d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -93,7 +83,6 @@ def cr_nf_at(+s: String, -d: Wr.Dec<List<&2, Nat>>, er: {Wr.get_list(~Nat, ~Wr.g
   %er : cr_nf(_)
   cr_nf_top(s, Wr.get_nat(s), {==})
 
-# a list of Nats the reader accepts fits: its count and every Nat
 def cr_nats_fit(+s: String, +xs: List<&2, Nat>, -r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) ->
   {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}:
   cr_nf_at(s, Wr.Got{xs, r}, ed)

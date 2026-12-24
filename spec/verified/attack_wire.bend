@@ -1,12 +1,3 @@
-# verified (spec): the wire of the attack entry (bend/ffi_attack.bend) as
-# the laws of area attack (laws/attack.bend, section entry) read it: the
-# requests and replies spelled with the wire primitives only
-# (bend/wire.bend; their round trips: laws/wire.bend), what fits the wire,
-# and the reader of a request. Verify's label and the gauges are spelled
-# as the strength entry spells them (spec/verified/strength_wire.bend),
-# the slots as the verify entry does (spec/verified/verify_wire.bend). A
-# spec: the shipped code never calls it.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St
@@ -17,10 +8,6 @@ import ../../laws/base.bend as LawsBase
 import ./verify_wire.bend as SVW
 import ./strength_wire.bend as SSW
 
-# Spellers: a request as Rust writes it
-# -------------------------------------
-
-# the judge's verdict: 0 none; 1 and whether it agrees
 def w_agrees(m: Maybe<&2, Bool>, rest: String) -> String:
   match m:
     case None{}:
@@ -28,13 +15,11 @@ def w_agrees(m: Maybe<&2, Bool>, rest: String) -> String:
     case Some{yes}:
       Wr.put_nat(1n, Wr.put_bool(yes, rest))
 
-# what running an attack showed: ran, passes, differs, then the verdict
 def w_run(r: At.Run, rest: String) -> String:
   match r:
     case At.Run{ran, passes, differs, agrees}:
       Wr.put_bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, w_agrees(agrees, rest))))
 
-# the tag of an outcome: 0 survived, 1 clean, 2 unrun
 def w_outcome(o: At.Outcome) -> Nat:
   match o:
     case At.Survived{}:
@@ -44,14 +29,12 @@ def w_outcome(o: At.Outcome) -> Nat:
     case At.Unrun{}:
       2n
 
-# an outcome, then rest
 def w_outcome_s(o: At.Outcome, rest: String) -> String:
   Wr.put_nat(w_outcome(o), rest)
 
 def w_outcomes(os: List<&2, At.Outcome>, rest: String) -> String:
   Wr.put_list(~At.Outcome, ~w_outcome_s, os, rest)
 
-# a request, then rest
 def w_req(q: FA.Req, rest: String) -> String:
   match q:
     case FA.QOutcome{r}:
@@ -61,15 +44,6 @@ def w_req(q: FA.Req, rest: String) -> String:
     case FA.QExit{base, now, slots, gs, os}:
       Wr.put_nat(2n, Wr.put_nat(base, Wr.put_nat(now, SVW.w_slots(slots, SSW.w_gauges(gs, w_outcomes(os, rest))))))
 
-# Spellers: the reply, as Rust reads it
-# -------------------------------------
-
-# the reply to a request: the model's decision, spelled as Rust reads it
-# (the label as the strength entry spells it). The decisions are the
-# model's (bend/attack.bend), each pinned by the laws of laws/attack.bend:
-# outcome by the laws of A1 (attack_survives_iff, attack_unrun_iff,
-# attack_clean_iff), label by attack_label_is_spec, exit by
-# attack_exit_is_spec.
 def w_reply(q: FA.Req) -> String:
   match q:
     case FA.QOutcome{r}:
@@ -79,10 +53,6 @@ def w_reply(q: FA.Req) -> String:
     case FA.QExit{base, now, slots, gs, os}:
       Wr.put_nat(At.exit(base, now, slots, gs, os), "")
 
-# Bounds: every number of a request fits the wire
-# -----------------------------------------------
-
-# the count of the outcomes fits the wire (each tag is below 3)
 def fit_outcomes(+os: List<&2, At.Outcome>) -> Bool:
   LawsBase.wire_fits(List.length(&2, At.Outcome, os))
 
@@ -94,9 +64,6 @@ def fit_req(q: FA.Req) -> Bool:
       Bool.and(LawsBase.wire_fits(now), Bool.and(SSW.fit_gauges(gs), fit_outcomes(os)))
     case FA.QExit{base, now, slots, gs, os}:
       Bool.and(LawsBase.wire_fits(base), Bool.and(LawsBase.wire_fits(now), Bool.and(SVW.fit_slots(slots), Bool.and(SSW.fit_gauges(gs), fit_outcomes(os)))))
-
-# The reader: the request an input spells, read with the wire's decoders
-# ----------------------------------------------------------------------
 
 def r_outcome.tag(r: Wr.Dec<Nat>) -> Wr.Dec<At.Outcome>:
   match r:
@@ -259,6 +226,5 @@ def r_whole(r: Wr.Dec<FA.Req>) -> Maybe<&2, FA.Req>:
     case Wr.Bad{}:
       None{}
 
-# the request s spells whole, with nothing after it
 def read(s: String) -> Maybe<&2, FA.Req>:
   r_whole(r_req(Wr.get_nat(s)))

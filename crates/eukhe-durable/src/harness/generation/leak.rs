@@ -1,56 +1,30 @@
 use eukhe_ai::utils::json_parse::{parse_json_with_repair, JsonSyntaxError};
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-/// The open tag of a Hermes or Qwen3 call section.
 const TOOL_CALL_OPEN: &str = "<tool_call>";
-/// The close tag of a Hermes or Qwen3 call section.
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
-/// The open tag of one Qwen3-Coder XML call.
 const FUNCTION_OPEN: &str = "<function=";
-/// The close tag of one Qwen3-Coder XML call.
 const FUNCTION_CLOSE: &str = "</function>";
-/// The open tag of one Qwen3-Coder XML argument.
 const PARAMETER_OPEN: &str = "<parameter=";
-/// The close tag of one Qwen3-Coder XML argument.
 const PARAMETER_CLOSE: &str = "</parameter>";
-/// The open tag of an omp "qwen" call section.
 const TOOL_CALLS_OPEN: &str = "<tool_calls>";
-/// The close tag of an omp "qwen" call section.
 const TOOL_CALLS_CLOSE: &str = "</tool_calls>";
-/// The token that opens a Kimi call section.
 const KIMI_SECTION_BEGIN: &str = "<|tool_calls_section_begin|>";
-/// The token that closes a Kimi call section.
 const KIMI_SECTION_END: &str = "<|tool_calls_section_end|>";
-/// The token that opens one Kimi call.
 const KIMI_CALL_BEGIN: &str = "<|tool_call_begin|>";
-/// The token that closes one Kimi call.
 const KIMI_CALL_END: &str = "<|tool_call_end|>";
-/// The token between the Kimi call id and its JSON arguments.
 const KIMI_ARGUMENT_BEGIN: &str = "<|tool_call_argument_begin|>";
-/// The two spellings of the DSML pipe: fullwidth (U+FF5C) and ASCII.
 const DSML_PIPES: [char; 2] = ['｜', '|'];
 
-/// The markup family a leaked call was written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Markup {
-  /// Hermes, Qwen2.5 and Qwen3 JSON:
-  /// `<tool_call>{"name": "x", "arguments": {...}}</tool_call>`.
   Hermes,
-  /// Qwen3-Coder XML: `<tool_call><function=x><parameter=k>v</parameter>
-  /// </function></tool_call>`.
   Qwen3,
-  /// The omp "qwen" pattern: self-closing elements in a section,
-  /// `<tool_calls><x k="v"/></tool_calls>`.
   QwenXml,
-  /// Kimi section tokens: `<|tool_calls_section_begin|>` and
-  /// `<|tool_call_begin|>functions.x:0<|tool_call_argument_begin|>{...}`.
   Kimi,
-  /// `DeepSeek` DSML: `<｜DSML｜tool_calls><｜DSML｜invoke name="x">...`,
-  /// with fullwidth or ASCII pipes.
   Dsml,
 }
 
-/// Why leaked tool-call markup does not parse: a short reason.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LeakParseError {
   #[error("the <tool_call> section has no close tag")]
@@ -111,14 +85,11 @@ pub(crate) enum LeakParseError {
   DsmlParameterNoName { name: String },
   #[error("the tool-call section has no call")]
   NoCall,
-  /// Every call parsed, but one names a tool the request did not offer.
   #[error("it names no offered tool {name:?}")]
   UnknownTool { name: String },
 }
 
 impl Markup {
-  /// The name of the family: `hermes`, `qwen3`, `qwen-xml`, `kimi` or
-  /// `dsml`.
   pub(crate) fn as_str(self) -> &'static str {
     match self {
       Self::Hermes => "hermes",
@@ -129,14 +100,9 @@ impl Markup {
     }
   }
 
-  /// Reads one call section of this family. `body` starts after the open
-  /// tag of the section. The calls of the section go to `calls` in text
-  /// order. Returns the length of `body` up to the end of the close tag, or
-  /// the reason the section does not parse.
   #[allow(clippy::too_many_lines)] // One arm per family, as omp has one scanner per dialect.
   fn section(self, body: &str, calls: &mut Vec<LeakedCall>) -> Result<usize, LeakParseError> {
     match self {
-      // omp dialect/hermes.ts:147-159 (`#parseCall`).
       Self::Hermes => {
         let close = body
           .find(TOOL_CALL_CLOSE)
@@ -166,7 +132,6 @@ impl Markup {
         calls.push(LeakedCall { name, arguments });
         Ok(close + TOOL_CALL_CLOSE.len())
       }
-      // The Qwen3-Coder XML call format (the `qwen3coder` parser of vLLM).
       Self::Qwen3 => {
         let close = body
           .find(TOOL_CALL_CLOSE)
@@ -206,7 +171,6 @@ impl Markup {
         }
         Ok(close + TOOL_CALL_CLOSE.len())
       }
-      // omp dialect/qwen-xml.ts:52-80 (`#drain`, `parseToolElement`).
       Self::QwenXml => {
         let close = body
           .find(TOOL_CALLS_CLOSE)
@@ -222,7 +186,6 @@ impl Markup {
             continue;
           }
           section = &element[end + 1..];
-          // omp skips an element that is not self-closing.
           let Some(tag) = element[..end].strip_suffix('/') else {
             continue;
           };
@@ -388,48 +351,26 @@ impl Markup {
   }
 }
 
-/// One rebuilt call.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LeakedCall {
-  /// The name of the tool.
   pub(crate) name: String,
-  /// The arguments of the call.
   pub(crate) arguments: JsonObject,
 }
 
-/// What the scan found in a text.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leak {
-  /// No tool-call markup.
   None,
-  /// Every leaked call parsed: the calls in text order, and the text with
-  /// each markup section removed (trimmed).
   Calls {
-    /// The family of the markup.
     markup: Markup,
-    /// The rebuilt calls, in text order.
     calls: Vec<LeakedCall>,
-    /// The text without the markup sections, trimmed.
     text: String,
   },
-  /// Markup was found but a call in it did not parse (unclosed section, bad
-  /// JSON, no name): the markup family and a short reason.
   Broken {
-    /// The family of the markup.
     markup: Markup,
-    /// Why the call does not parse.
     reason: LeakParseError,
   },
 }
 
-/// Finds tool calls that a model wrote as markup in `text`.
-///
-/// The scan reads the first markup family it finds. It ignores markup of
-/// other families. It ignores markup in a code fence (```` ``` ```` or
-/// `~~~`, to the close fence or the end of the text) and in an inline code
-/// span. A section that is not closed, a call that has no name, arguments
-/// that are not a JSON object, or a section that has no call give
-/// [`Leak::Broken`].
 pub(crate) fn scan(text: &str) -> Leak {
   let mut family = None;
   let mut calls = Vec::new();
@@ -439,7 +380,6 @@ pub(crate) fn scan(text: &str) -> Leak {
   while let Some(offset) = text[cursor..].find(['<', '`', '~']) {
     let at = cursor + offset;
     let rest = &text[at..];
-    // omp utils/dsml-leak.ts:26 (`QUOTED_CODE_PATTERN`).
     if rest.starts_with("```") || rest.starts_with("~~~") {
       cursor = rest[3..]
         .find(&rest[..3])
@@ -470,8 +410,6 @@ pub(crate) fn scan(text: &str) -> Leak {
       Some((Markup::Dsml, rest.len() - body.len()))
     } else if dsml_tag(rest, "<", "invoke").is_some() || dsml_tag(rest, "<", "parameter").is_some()
     {
-      // omp deepseek.ts:228-230 (`BARE_DSML_OPEN`): the tool_calls
-      // wrapper is missing, so the section starts at this tag.
       Some((Markup::Dsml, 0))
     } else {
       None
@@ -529,8 +467,6 @@ fn named_tag<'a>(
   Ok((name, body, after))
 }
 
-/// The text after a DSML tag start: `open` (`<` or `</`), a pipe, `DSML`, a
-/// pipe and `kind`. Each pipe is fullwidth or ASCII.
 fn dsml_tag<'a>(text: &'a str, open: &str, kind: &str) -> Option<&'a str> {
   text
     .strip_prefix(open)?
@@ -540,8 +476,6 @@ fn dsml_tag<'a>(text: &'a str, open: &str, kind: &str) -> Option<&'a str> {
     .strip_prefix(kind)
 }
 
-/// The value of the attribute `key="value"` in a tag. A whitespace comes
-/// before the key (omp deepseek.ts:858-860).
 fn attribute<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
   tag.match_indices(key).find_map(|(at, _)| {
     if !tag[..at].ends_with(char::is_whitespace) {
@@ -552,9 +486,6 @@ fn attribute<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
   })
 }
 
-/// The byte length of the name at the start of `text`: a letter or `_`, then
-/// letters, digits, `_`, `.` or `-` (omp qwen-xml.ts:6-7). Zero when `text`
-/// does not start with a name.
 fn name_len(text: &str) -> usize {
   if !text.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_') {
     return 0;
@@ -564,8 +495,6 @@ fn name_len(text: &str) -> usize {
     .unwrap_or(text.len())
 }
 
-/// Tool-call arguments as a JSON object. Empty text gives an empty object
-/// (omp utils/tool-call-arguments.ts:5-13).
 fn parse_object(raw: &str) -> Result<JsonObject, LeakParseError> {
   let raw = raw.trim();
   if raw.is_empty() {
@@ -584,8 +513,6 @@ fn parse_object(raw: &str) -> Result<JsonObject, LeakParseError> {
   }
 }
 
-/// An argument value: the JSON value when `raw` parses as JSON, else `raw`
-/// as a string (omp deepseek.ts:897-906).
 fn json_or_string(raw: &str) -> JsonValue {
   let trimmed = raw.trim();
   if trimmed.is_empty() {
@@ -612,7 +539,6 @@ mod tests {
     }
   }
 
-  /// The markup and the reason of a scan that finds broken markup.
   fn scan_broken(text: &str) -> (Markup, String) {
     match scan(text) {
       Leak::Broken { markup, reason } => (markup, reason.to_string()),
@@ -741,7 +667,6 @@ mod tests {
 
   #[test]
   fn rebuilds_two_dsml_calls_with_ascii_pipes() {
-    // A parameter without `string` keeps its raw text, as in omp.
     let text = "<|DSML|tool_calls><|DSML|invoke name=\"read\"><|DSML|parameter name=\"path\">42</|DSML|parameter></|DSML|invoke><|DSML|invoke name=\"bash\"><|DSML|parameter name=\"command\" string=\"true\">ls</|DSML|parameter></|DSML|invoke></|DSML|tool_calls> Done.";
     assert_eq!(
       scan(text),
@@ -791,8 +716,6 @@ mod tests {
 
   #[test]
   fn broken_hermes_calls() {
-    // The relaxed dialect reads `{name: bash}` (an unquoted key and a
-    // bareword), as omp does; an object with no close brace stays broken.
     let bad_json = parse_json_with_repair("{\"name\": \"bash\", \"arguments\": {}").unwrap_err();
     assert_eq!(
       [

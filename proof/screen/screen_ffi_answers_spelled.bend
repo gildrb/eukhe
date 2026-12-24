@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_answers_spelled
-#
-# PROOF: the spelled request is the entry's encoding (SP.scsp.req), which
-# reads back whole (SP.scsp.rt); nothing is left, so the entry answers the
-# model's decision, encoded: the spelled reply (SP.scsp.answer).
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/wire.bend as Wr

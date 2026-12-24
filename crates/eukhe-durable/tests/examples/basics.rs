@@ -23,7 +23,6 @@ mod ex06_harness;
 #[path = "../../examples/07-configuration.rs"]
 mod ex07_configuration;
 
-/// The example's output lines.
 fn lines(out: &[u8]) -> Vec<&str> {
   std::str::from_utf8(out)
     .expect("UTF-8 output")

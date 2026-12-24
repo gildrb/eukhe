@@ -19,8 +19,6 @@ use serde_json::{json, Value};
 mod process;
 use process::Daemon;
 
-/// Environment identity that would leak an ambient daemon/worker/session
-/// into the spawned supervisors or change model resolution.
 const SCRUB_ENV: &[&str] = &[
   "EUKHE_INTERNAL_DAEMON_WORKER",
   "EUKHE_INTERNAL_DAEMON_WORKER_TOKEN",
@@ -40,8 +38,6 @@ fn ts_binary() -> Option<PathBuf> {
 
 struct Supervisor(Daemon);
 
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -59,7 +55,7 @@ fn graceful_shutdown(socket: &Path) {
   let mut reader = BufReader::new(stream);
   let mut writer = write_half;
   let mut hello = String::new();
-  let _ = reader.read_line(&mut hello); // daemon_hello
+  let _ = reader.read_line(&mut hello);
   let command = json!({
       "type": "command",
       "id": "test-shutdown",
@@ -100,8 +96,6 @@ fn spawn_supervisor(binary: &Path, dir: &Path) -> Supervisor {
       command.env_remove(var);
     }
   }
-  // A killed supervisor reaps its workers on the same short orphan-exit
-  // window as the TS daemon.
   command.env(
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
@@ -113,8 +107,6 @@ fn spawn_supervisor(binary: &Path, dir: &Path) -> Supervisor {
   ))
 }
 
-/// The daemon wire client: one line in, one matching response line out
-/// (events skip past until the response with our id arrives).
 struct Wire {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -163,11 +155,6 @@ impl Wire {
   }
 }
 
-/// The fixture session: a custom-tool call (`my_tool`) plus its result —
-/// no renderer covers it in either product, so both exports must treat it
-/// through the template's generic tool view (the TS export with no
-/// `renderedTools` section). The TS wire usage shape (`input`/`output`/`cost`) is
-/// required: the daemon computes usage summaries at create.
 fn write_fixture(path: &Path, cwd: &Path) -> Vec<Value> {
   let usage = json!({
       "input": 10, "output": 5, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 15,
@@ -228,7 +215,6 @@ fn write_fixture(path: &Path, cwd: &Path) -> Vec<Value> {
   entries
 }
 
-/// The base64-embedded session data of an exported file, decoded.
 fn exported_session_data(html: &str) -> Value {
   use base64::Engine as _;
   let marker = "session-data\" type=\"application/json\">";
@@ -241,7 +227,6 @@ fn exported_session_data(html: &str) -> Value {
   serde_json::from_slice(&decoded).expect("session data JSON")
 }
 
-/// One side's live export: spawn the daemon, resume the fixture, export.
 fn live_export(binary: &Path, base: &Path, ts_side: bool) -> Value {
   let work = base.join("work");
   std::fs::create_dir_all(&work).expect("work dir");
@@ -251,8 +236,6 @@ fn live_export(binary: &Path, base: &Path, ts_side: bool) -> Value {
   let fixture = base.join("fixture.jsonl");
   let expected_entries = write_fixture(&fixture, &work);
   let mut wire = Wire::connect(&supervisor.0.socket);
-  // TS resolves its faux provider explicitly; the Rust worker drives
-  // the same real engine through the `engine: "faux"` script seam.
   let config = if ts_side {
     json!({
         "cwd": work.to_string_lossy(),
@@ -304,11 +287,6 @@ fn live_export(binary: &Path, base: &Path, ts_side: bool) -> Value {
   data
 }
 
-/// Differential: the live-session export of the same fixture through the
-/// TS daemon (ground truth) and the Rust daemon carries the same tools
-/// section, the same fixture entries, the same header, and the same
-/// omitted pre-render — the custom-tool call renders through the
-/// template's generic fallback in both.
 #[test]
 fn differential_live_export_matches_ts_binary() {
   let Some(ts) = ts_binary() else {
@@ -321,7 +299,6 @@ fn differential_live_export_matches_ts_binary() {
   let ts_data = live_export(&ts, ts_base.path(), true);
   let rs_data = live_export(&rust, rs_base.path(), false);
 
-  // Header: identical except the sandbox-specific cwd.
   let normalize = |value: &Value, base: &Path| {
     serde_json::to_string(value)
       .expect("serialize")
@@ -333,8 +310,6 @@ fn differential_live_export_matches_ts_binary() {
   let rs_header = normalize(&rs_data["header"], rs_base.path());
   assert_eq!(ts_header, rs_header, "session header");
 
-  // The fixture's entries survive the resume identically on both sides
-  // (both daemons may append a creation prefix after them).
   let assert_prefix = |data: &Value, label: &str| {
     let entries = data["entries"].as_array().expect("entries");
     let expected = data["expectedEntries"].as_array().expect("expected");
@@ -349,8 +324,6 @@ fn differential_live_export_matches_ts_binary() {
   assert_prefix(&ts_data, "ts");
   assert_prefix(&rs_data, "rust");
 
-  // The tools section: the session's registered tool contract, equal in
-  // both products (TS `state.tools` vs the Rust engine registry).
   assert_eq!(ts_data["tools"], rs_data["tools"], "tools section");
   let python_registered = ts_data["tools"]
     .as_array()
@@ -371,8 +344,6 @@ fn differential_live_export_matches_ts_binary() {
     ts_data["renderedTools"]
   );
 
-  // The system prompt section exists in both (content parity is
-  // superseded by the layered prompt design).
   assert!(ts_data["systemPrompt"].is_string(), "TS system prompt");
   assert!(rs_data["systemPrompt"].is_string(), "Rust system prompt");
 }

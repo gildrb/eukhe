@@ -4,18 +4,8 @@ use std::path::{Path, PathBuf};
 use eukhe_types::platform::daemon_socket::default_daemon_socket_path;
 use eukhe_types::platform::dirs::expand_tilde;
 
-/// `EUKHE_DAEMON_SOCKET`: the daemon socket path when no explicit one is
-/// given.
 pub const ENV_DAEMON_SOCKET: &str = "EUKHE_DAEMON_SOCKET";
 
-/// The daemon socket path: `explicit` (the `--daemon-socket` flag) wins,
-/// then a non-empty [`ENV_DAEMON_SOCKET`], then the per-user default
-/// (`<agent dir>/run/daemon.sock`, default `~/.eukhe/run/daemon.sock`).
-/// A leading `~`/`~/` expands against the home dir. A relative path
-/// resolves against the current directory
-/// (TS `normalizeSocketPath`), so the daemon binds, and the OS listener
-/// census reports, the same absolute path every client and `shutdown`
-/// resolve.
 #[must_use]
 pub fn resolve_daemon_socket_path(explicit: Option<&Path>) -> PathBuf {
   let socket_path = explicit
@@ -32,10 +22,6 @@ pub fn resolve_daemon_socket_path(explicit: Option<&Path>) -> PathBuf {
     .join(socket_path)
 }
 
-/// [`expand_tilde`] over a raw path: a tilde-prefixed UTF-8 value expands
-/// against the home dir; anything else passes through as the original
-/// bytes (a lossy conversion would rewrite a non-UTF-8 socket path and
-/// point the client at a socket nobody serves).
 fn expand_tilde_os(value: &OsStr) -> PathBuf {
   value
     .to_str()
@@ -50,8 +36,6 @@ mod tests {
 
   use super::*;
 
-  /// Environment mutations are process-global: every test takes this lock
-  /// and restores the previous values on exit.
   static ENV_LOCK: Mutex<()> = Mutex::new(());
 
   fn set_env(name: &str, value: Option<&OsStr>) {
@@ -61,8 +45,6 @@ mod tests {
     }
   }
 
-  /// `body`'s result with the named variables set (`None` removes them),
-  /// the previous values restored afterwards.
   fn with_env<T>(names: &[(&str, Option<&OsStr>)], body: impl FnOnce() -> T) -> T {
     let _guard = ENV_LOCK
       .lock()
@@ -81,9 +63,6 @@ mod tests {
     result
   }
 
-  /// Flag over env over default; `~` and relative paths on both the flag
-  /// and the env; an empty env is no env. The default sits in the agent
-  /// dir's run dir.
   #[test]
   fn the_socket_is_the_flag_then_the_env_then_the_default() {
     let os = |value: &'static str| Some(OsStr::new(value));
@@ -131,8 +110,6 @@ mod tests {
     );
   }
 
-  /// Without `HOME` a tilde path stays as written (relative, so under
-  /// the cwd).
   #[test]
   fn a_tilde_without_home_stays() {
     let cwd = std::env::current_dir().unwrap();
@@ -142,7 +119,6 @@ mod tests {
     assert_eq!(resolved, cwd.join("~/flag.sock"));
   }
 
-  /// A non-UTF-8 env value names its socket by its own bytes.
   #[test]
   fn a_non_utf8_env_socket_keeps_its_bytes() {
     let raw = OsStr::from_bytes(b"/env/\xff.sock");

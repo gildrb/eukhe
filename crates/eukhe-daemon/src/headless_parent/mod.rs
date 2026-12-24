@@ -21,46 +21,30 @@ use crate::worker::InputRowError;
 
 pub(crate) use routes::{HeadlessParents, HeadlessTarget};
 
-/// The frame type of a message the supervisor pushes to a registered
-/// headless parent.
 const DELIVERY_FRAME: &str = "headless_parent_delivery";
 
-/// Budget for reaching the supervisor and its hello at registration.
 const REGISTER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Budget for the whole registration (connect, hello and answer): a
-/// wedged supervisor must not hold the session's first spawn.
 const REGISTER_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The identity a headless session registers with. Its live session id is
-/// its session id.
 #[derive(Debug, Clone)]
 pub struct HeadlessParentIdentity {
   pub session_id: String,
   pub session_name: Option<String>,
-  /// The session's storage; `None` for a memory session.
   pub session_file: Option<PathBuf>,
   pub cwd: PathBuf,
 }
 
-/// Why a registration failed.
 #[derive(Debug, thiserror::Error)]
 pub enum HeadlessParentError {
-  /// The supervisor could not be reached, or the connection broke
-  /// before it answered.
   #[error("cannot register the headless parent with the daemon supervisor: {0:#}")]
   Link(anyhow::Error),
-  /// The supervisor answered with a refusal (an older daemon without
-  /// the command, or a session a daemon worker hosts).
   #[error("the daemon supervisor refused the headless parent: {0}")]
   Refused(String),
-  /// The supervisor did not answer within the registration budget.
   #[error("the daemon supervisor did not answer the headless parent registration")]
   TimedOut,
 }
 
-/// A live registration. Dropping it closes its connection, which ends the
-/// registration on the supervisor.
 pub struct HeadlessParentLink {
   serve: tokio::task::JoinHandle<()>,
 }
@@ -72,13 +56,7 @@ impl Drop for HeadlessParentLink {
 }
 
 impl HeadlessParentLink {
-  /// Register `identity` with the supervisor `link` reaches, and serve
-  /// the deliveries to it into `session` until the link drops or the
-  /// supervisor closes the connection.
-  ///
   /// # Errors
-  ///
-  /// The supervisor cannot be reached, or refuses the registration.
   #[tracing::instrument(level = "debug", skip_all, fields(session = %identity.session_id))]
   pub async fn register(
     link: &SupervisorLink,
@@ -119,13 +97,6 @@ impl HeadlessParentLink {
   }
 }
 
-/// Register the kernel `agent_message.*` and `agent_observe.*` host
-/// handlers of the headless session `identity` names: like a worker's
-/// (`Worker::register_agent_messaging`), over the supervisor `link`
-/// reaches, with `children` (its RLM child registry) as its family's
-/// children. The supervisor admits its sends once it is registered
-/// ([`HeadlessParentLink::register`]), and only to its own children (the
-/// kin rule).
 pub fn register_agent_messaging(
   link: &Arc<SupervisorLink>,
   identity: &HeadlessParentIdentity,
@@ -161,9 +132,6 @@ pub fn register_agent_messaging(
   eukhe_core::agent_messaging::register_agent_observe_host_handlers(observer, handlers);
 }
 
-/// Answer the deliveries on the registration's connection, `early` (the
-/// frames that came before the registration's answer) first, until the
-/// supervisor closes it.
 #[tracing::instrument(level = "debug", skip_all, fields(session = %identity.session_id))]
 async fn serve(
   mut held: HeldLink,
@@ -219,13 +187,8 @@ async fn serve(
   }
 }
 
-/// The delivery key of an irreversible effect a child of the session ran
-/// (`relay_ran_effect`), which the session records in its ledger.
 const RAN_EFFECT_DELIVERY: &str = "ranEffect";
 
-/// Record `effect`, an irreversible effect a subagent of `session` ran
-/// (a `RanEffectDraft`), in the session's ledger: the receipt is the
-/// effect as recorded.
 async fn record_ran_effect(session: &EukheSession, effect: &Value) -> Result<Value, DeliverError> {
   let draft = eukhe_types::effects::RanEffectDraft::deserialize(effect)
     .map_err(|_invalid| DeliverError::InvalidRanEffect)?;
@@ -239,7 +202,6 @@ async fn record_ran_effect(session: &EukheSession, effect: &Value) -> Result<Val
   Ok(serde_json::to_value(recorded).unwrap_or(Value::Null))
 }
 
-/// Why a delivered message was not admitted; the receipt carries the text.
 #[derive(Debug, thiserror::Error)]
 enum DeliverError {
   #[error("The headless session closed")]
@@ -250,15 +212,12 @@ enum DeliverError {
   Refused(#[from] DeliveryRefusal),
   #[error(transparent)]
   Session(#[from] SessionError),
-  /// The inbox document does not decode.
   #[error(transparent)]
   Inbox(#[from] JsonError),
   #[error(transparent)]
   Row(#[from] InputRowError),
 }
 
-/// Admit one delivered message into `session`'s main conversation; the
-/// answer is its receipt.
 #[tracing::instrument(level = "debug", skip_all)]
 async fn deliver(
   session: &EukheSession,

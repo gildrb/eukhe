@@ -3,13 +3,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::keybindings::KeybindingsManager;
 use crate::width::{is_punctuation_char, is_whitespace_char};
 
-/// The single-line search input (TS `Input`): value, cursor, undo stack,
-/// and an Emacs-style kill ring. Dispatch happens through the shared
-/// keybinding manager; the model selector owns when keys reach it.
 #[derive(Debug, Clone)]
 pub(crate) struct SearchInput {
   value: String,
-  /// UTF-8 byte boundary, possibly inside a grapheme. The renderer counts characters.
   cursor: usize,
   undo_stack: Vec<(String, usize)>,
   kill_ring: Vec<String>,
@@ -44,20 +40,12 @@ impl SearchInput {
     self.value[..self.cursor].chars().count()
   }
 
-  /// TS `setValue`: the cursor never moves past the new value (the
-  /// caret-clamp behavior is pinned by
-  /// `set_value_keeps_the_cursor_inside_the_value`).
   #[cfg(test)]
   pub(crate) fn set_value(&mut self, value: &str) {
     self.cursor = crate::prompt_highlight::char_slice(value, 0, self.cursor()).len();
     value.clone_into(&mut self.value);
   }
 
-  /// Prefill a fresh filter from a typed partial (`/model <partial>` +
-  /// Tab): the value lands whole and the caret sits at its end, so the
-  /// next keystroke extends the filter and Backspace deletes the tail.
-  /// Unlike `set_value` (TS `setValue`), which only clamps a caret
-  /// already placed inside the value.
   pub(crate) fn prefill(&mut self, value: &str) {
     value.clone_into(&mut self.value);
     self.cursor = value.len();
@@ -86,7 +74,6 @@ impl SearchInput {
     self.last_action = LastAction::Kill;
   }
 
-  /// One key id (TS `Input.handleInput`, printable + edit bindings).
   pub(crate) fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) {
     let matches = kb.matcher(key);
     if matches("tui.editor.undo") {
@@ -98,7 +85,6 @@ impl SearchInput {
       return;
     }
     if matches("tui.editor.deleteCharBackward") {
-      // TS `handleBackspace`: delete one whole grapheme cluster.
       self.last_action = LastAction::None;
       if let Some(start) = self.previous_boundary() {
         self.push_undo();
@@ -108,7 +94,6 @@ impl SearchInput {
       return;
     }
     if matches("tui.editor.deleteCharForward") {
-      // TS `handleForwardDelete`: delete one whole grapheme cluster.
       self.last_action = LastAction::None;
       if let Some(end) = self.next_boundary() {
         self.push_undo();
@@ -147,8 +132,6 @@ impl SearchInput {
         return;
       }
       self.push_undo();
-      // Prefill can replace the value between yanks. Remove only the
-      // previous entry's character count, clamped to the current prefix.
       self.kill_ring.rotate_right(1);
       let previous = &self.kill_ring[0];
       let start = self.value[..self.cursor]
@@ -164,13 +147,11 @@ impl SearchInput {
     }
     if matches("tui.editor.cursorLeft") {
       self.last_action = LastAction::None;
-      // TS `cursorLeft`: move over one whole grapheme cluster.
       self.cursor = self.previous_boundary().unwrap_or(0);
       return;
     }
     if matches("tui.editor.cursorRight") {
       self.last_action = LastAction::None;
-      // TS `cursorRight`: advance over one whole grapheme cluster.
       self.cursor = self.next_boundary().unwrap_or(self.value.len());
       return;
     }
@@ -203,11 +184,6 @@ impl SearchInput {
     }
   }
 
-  /// A whole-word paste (bracketed paste, newlines stripped like TS).
-  /// Control bytes never reach the value -- the editor's `handle_paste`
-  /// filters them -- so an ESC/OSC sequence riding a paste cannot be
-  /// stored in the query and re-emitted to the terminal on the next
-  /// render of the field.
   pub(crate) fn paste(&mut self, text: &str) {
     let mut clean = text.replace(['\r', '\n'], "");
     clean = clean.replace('\t', "    ");
@@ -254,8 +230,6 @@ impl SearchInput {
   }
 }
 
-/// Both directions skip whitespace then consume one punctuation or word run.
-/// Each cluster carries its far byte boundary in the direction of travel.
 fn word_boundary<'a>(clusters: impl Iterator<Item = (usize, &'a str)>, mut edge: usize) -> usize {
   let mut clusters = clusters.peekable();
   while let Some((next, _)) = clusters.next_if(|(_, text)| text.chars().any(is_whitespace_char)) {
@@ -276,14 +250,6 @@ fn word_boundary<'a>(clusters: impl Iterator<Item = (usize, &'a str)>, mut edge:
   edge
 }
 
-/// The word walk TS `moveWordBackwards` runs on a before-cursor slice:
-/// the byte index where the run in front of the trailing whitespace
-/// starts, the last grapheme's class deciding whether the run is
-/// punctuation or word characters. The slice is segmented standalone,
-/// exactly like the TS original, so the run starts at the grapheme that
-/// ends the slice; an all-whitespace slice walks to 0. Shared by the
-/// search input's cursor walk and the plain-string word deletes that
-/// hold the caret at the slice's end.
 pub(crate) fn word_start_byte(text: &str) -> usize {
   word_boundary(text.grapheme_indices(true).rev(), text.len())
 }
@@ -305,10 +271,6 @@ mod tests {
     input
   }
 
-  /// The `space` key id types a space: TS `Input.handleInput`'s
-  /// regular-character arm reads the RAW space byte (0x20, printable),
-  /// while this port receives TS's `space` key id, so the same printable
-  /// decode that maps it back feeds the value.
   #[test]
   fn the_space_key_id_types_a_space() {
     let mut input = typed("a");
@@ -316,17 +278,12 @@ mod tests {
     input.handle_key("b", &kb());
     assert_eq!(input.value(), "a b");
     assert_eq!(input.cursor(), 3);
-    // Backspace walks the typed characters back out, space included.
     input.handle_key("backspace", &kb());
     assert_eq!(input.value(), "a ");
     input.handle_key("backspace", &kb());
     assert_eq!(input.value(), "a");
   }
 
-  /// A paste's control bytes never reach the value (the editor's
-  /// `handle_paste` filters them): an ESC/OSC sequence riding a
-  /// bracketed paste would otherwise be stored in the query and
-  /// re-emitted to the terminal on the next render of the field.
   #[test]
   fn paste_rejects_control_bytes() {
     let mut input = typed("a");
@@ -335,9 +292,6 @@ mod tests {
     assert!(!input.value().chars().any(char::is_control));
   }
 
-  /// A control-only paste filters to nothing and changes nothing: no
-  /// empty undo step is pushed (the editor's `handle_paste` rule), so
-  /// the next undo still undoes the typing.
   #[test]
   fn a_control_only_paste_leaves_the_undo_stack_alone() {
     let mut input = typed("ab");
@@ -355,7 +309,6 @@ mod tests {
     input.handle_key("backspace", &kb());
     assert_eq!(input.value(), "ab");
     assert_eq!(input.cursor(), 2);
-    // Forward delete at the end is a no-op.
     input.handle_key("delete", &kb());
     assert_eq!(input.value(), "ab");
     input.handle_key("left", &kb());
@@ -366,8 +319,6 @@ mod tests {
 
   #[test]
   fn undo_restores_the_previous_snapshot() {
-    // Word-typed continuations share one snapshot: undo rewinds the
-    // whole word, then the whole line (TS `pushUndo` boundaries).
     let mut input = typed("model picker");
     input.handle_key("ctrl+-", &kb());
     assert_eq!(input.value(), "model");
@@ -380,7 +331,6 @@ mod tests {
     let mut input = typed("model picker");
     input.handle_key("ctrl+w", &kb());
     assert_eq!(input.value(), "model ");
-    // Yank pastes the killed word back at the caret.
     input.handle_key("ctrl+y", &kb());
     assert_eq!(input.value(), "model picker");
   }
@@ -388,36 +338,27 @@ mod tests {
   #[test]
   fn consecutive_kills_accumulate_into_one_ring_entry() {
     let mut input = typed("alpha beta gamma");
-    // Two consecutive backward word kills accumulate: the second kill
-    // prepends into the first entry (TS kill-ring `accumulate`).
     input.handle_key("ctrl+w", &kb());
     input.handle_key("ctrl+w", &kb());
     assert_eq!(input.value(), "alpha ");
-    // A line kill still rides the same kill chain: the whole line
-    // becomes one entry, so yank pastes it back in one piece.
     input.handle_key("ctrl+u", &kb());
     assert_eq!(input.value(), "");
     input.handle_key("ctrl+y", &kb());
     assert_eq!(input.value(), "alpha beta gamma");
-    // One ring entry: yank-pop is a no-op.
     input.handle_key("alt+y", &kb());
     assert_eq!(input.value(), "alpha beta gamma");
   }
 
   #[test]
   fn yank_pop_rotates_through_separate_kills() {
-    // A caret move ends the kill chain, so the line kill below starts a
-    // fresh entry the yank-pop can rotate to.
     let mut input = typed("alpha beta");
     input.handle_key("ctrl+w", &kb());
     assert_eq!(input.value(), "alpha ");
     input.handle_key("ctrl+a", &kb());
     input.handle_key("ctrl+k", &kb());
     assert_eq!(input.value(), "");
-    // Yank pastes the newest entry (the line kill)...
     input.handle_key("ctrl+y", &kb());
     assert_eq!(input.value(), "alpha ");
-    // ...yank-pop replaces it with the next-oldest (the word kill).
     input.handle_key("alt+y", &kb());
     assert_eq!(input.value(), "beta");
   }
@@ -428,7 +369,6 @@ mod tests {
     input.handle_key("home", &kb());
     input.handle_key("ctrl+k", &kb());
     assert_eq!(input.value(), "");
-    // Restore by yank to rebuild, then delete from the start.
     let mut input = typed("one two three");
     input.handle_key("ctrl+u", &kb());
     assert_eq!(input.value(), "");
@@ -438,8 +378,6 @@ mod tests {
 
   #[test]
   fn cursor_word_walks_stop_at_boundaries() {
-    // Punctuation is its own word class (TS `isPunctuationChar`):
-    // `mock-1` walks to the hyphen, not past it.
     let mut input = typed("mock-1 picker");
     input.handle_key("ctrl+a", &kb());
     input.handle_key("alt+f", &kb());
@@ -458,10 +396,6 @@ mod tests {
     assert_eq!(input.cursor(), 0);
   }
 
-  /// A prefill from a typed partial (`/model gp` + Tab) continues where
-  /// the user stopped: the caret sits at the end, typing extends the
-  /// filter, and Backspace deletes the tail -- unlike `set_value`, which
-  /// leaves the caret at its old column (0 on a fresh input).
   #[test]
   fn prefill_places_the_caret_at_the_end() {
     let mut input = SearchInput::new();
@@ -482,17 +416,12 @@ mod tests {
     assert_eq!(input.value(), "mock    12");
   }
 
-  /// Grapheme-model parity (TS `Input`, components/input.ts:18): the
-  /// cursor, deletion, and word motion operate on whole grapheme
-  /// clusters, never single chars of a multi-char cluster.
   #[test]
   fn backspace_deletes_whole_grapheme_clusters() {
-    // e + combining acute is one cluster: one backspace removes both.
     let mut input = typed("cafe\u{301}");
     assert_eq!(input.value(), "cafe\u{301}");
     input.handle_key("backspace", &kb());
     assert_eq!(input.value(), "caf");
-    // A ZWJ family emoji is one cluster of 7 chars.
     let mut emoji = typed("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}x");
     emoji.handle_key("backspace", &kb());
     assert_eq!(
@@ -518,7 +447,6 @@ mod tests {
     input.set_value("ab\u{1f600}cd");
     input.handle_key("end", &kb());
     assert_eq!(input.cursor(), input.value().chars().count());
-    // Left over the astral emoji (one char, one grapheme), then 'c'.
     input.handle_key("left", &kb());
     input.handle_key("left", &kb());
     assert_eq!(input.cursor(), 3);
@@ -531,8 +459,6 @@ mod tests {
     let mut input = SearchInput::new();
     input.set_value("wo\u{301}rd\u{1f600}  next");
     input.handle_key("home", &kb());
-    // Word-right stops before the trailing spaces (TS moveWordForwards
-    // only skips LEADING whitespace).
     input.handle_key("ctrl+right", &kb());
     assert_eq!(
       input
@@ -551,8 +477,6 @@ mod tests {
         .collect::<String>(),
       "wo\u{301}rd\u{1f600}  next"
     );
-    // Word-left lands on the start of "next" (leading spaces skipped by
-    // the next move), then walks the whole word run to the start.
     input.handle_key("ctrl+left", &kb());
     assert_eq!(
       input
@@ -573,7 +497,6 @@ mod tests {
     input.handle_key("end", &kb());
     input.handle_key("ctrl+w", &kb());
     assert_eq!(input.value(), "cafe\u{301} ");
-    // The killed text is one kill-ring entry (the whole cluster run).
     input.handle_key("ctrl+y", &kb());
     assert_eq!(input.value(), "cafe\u{301} done");
   }
@@ -586,7 +509,6 @@ mod tests {
     input.handle_key("ctrl+left", &kb());
     assert_eq!(input.cursor(), 0);
 
-    // A punctuation run is one word class: both "!" go at once.
     let mut bangs = typed("abc!!");
     bangs.handle_key("ctrl+w", &kb());
     assert_eq!(bangs.value(), "abc");
@@ -595,12 +517,10 @@ mod tests {
     assert_eq!(bangs.value(), "");
     assert_eq!(bangs.cursor(), 0);
 
-    // The whitespace run before a word is skipped only up to the word.
     let mut spaced = typed("   x");
     spaced.handle_key("ctrl+left", &kb());
     assert_eq!(spaced.cursor(), 3);
 
-    // A wide ZWJ family cluster is one grapheme of the word run.
     let mut emoji = typed("ab\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
     emoji.handle_key("ctrl+left", &kb());
     assert_eq!(emoji.cursor(), 0);

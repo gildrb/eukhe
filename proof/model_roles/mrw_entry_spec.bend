@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW mrw_entry_spec
-#
-# PROOF: the spec's spelling of a request is the entry's encoding
-# (LMS.mrb.in), which the entry answers with the code's table, encoded
-# (mrw_answers); that reply is the spec's (LMS.mrb.reply: the list writer
-# spells the count then each row, Wire.wire_list_spells_items; each row's
-# tag and source are the spec's, LMS.mrb.own for the own setting).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr

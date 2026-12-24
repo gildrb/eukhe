@@ -66,7 +66,6 @@ fn matches_live_sonnet5_counts() {
 
 #[test]
 fn encode_is_none_for_all_claude_families() {
-  // ctok reconstructs counts, not boundaries: no id sequence exists.
   for enc in [
     Encoding::ClaudeV3,
     Encoding::ClaudeV47,
@@ -80,15 +79,11 @@ fn encode_is_none_for_all_claude_families() {
 
 #[test]
 fn count_routes_per_family() {
-  // Each variant must reach its own family table/frame, not a shared one.
-  // v3 folds curly quotes and marks 4+ caps runs; v4.7+ does neither.
   let caps = "HELLO “WORLD”";
   let v3 = Encoding::ClaudeV3.count(caps);
   let v47 = Encoding::ClaudeV47.count(caps);
   assert_ne!(v3, v47, "v3 and v4.7 must diverge on caps/quotes");
 
-  // V47 and V5 share a vocabulary but differ on the frame ⟨bow⟩: a
-  // leading space is priced differently.
   assert_ne!(
     Encoding::ClaudeV47.count(" hello"),
     Encoding::ClaudeV5.count(" hello"),
@@ -103,24 +98,15 @@ fn count_routes_per_family() {
   assert!(s5 > v5, "sonnet-5 tail is not free");
   assert!(s5 < v47, "sonnet-5 tail gets the ladder discount");
 
-  // Empty content is zero on the 5-series; v3/v4.7 still pay the frame
-  // ⟨bow⟩ token (matches ctok / the fixture corpus).
   assert_eq!(Encoding::ClaudeV5.count(""), 0);
   assert_eq!(Encoding::ClaudeV5Sonnet.count(""), 0);
   assert_eq!(Encoding::ClaudeV3.count(""), 1);
   assert_eq!(Encoding::ClaudeV47.count(""), 1);
 }
 
-/// Counting hands the marked stream to the tiler in 128 KiB chunks, holding
-/// back its last 8 bytes for the seam rewrite, and writes a word longer than a
-/// chunk a piece at a time. None of that may move a count, so every input here
-/// crosses at least one flush, and each reference is what the pre-streaming
-/// implementation (whole stream built, then tiled) counted.
 #[test]
 fn counts_across_stream_flushes() {
   let cases = [
-    // 1- to 4-byte characters and title/caps words joined by single
-    // spaces: flushes land just before an ⟨eow⟩ ' ' ⟨bow⟩ seam.
     (
       "seams",
       "Über café straße 日本 It's x ÉCOLE 😀 ".repeat(12_000),
@@ -136,8 +122,6 @@ fn counts_across_stream_flushes() {
       format!("{} xḁ y", "b".repeat(128 * 1024 - 8)),
       [65_537, 131_069, 131_069, 131_069],
     ),
-    // Single words spanning several chunks in each case form, each
-    // followed by a seam into a short word.
     (
       "long literal",
       format!("{} b", "a".repeat(300_000)),
@@ -179,7 +163,6 @@ fn counts_across_stream_flushes() {
 
 #[test]
 fn utf16_and_utf32_flavor_parity() {
-  // Valid text counts flavor-invariantly through the public generic API.
   let fixtures: Vec<Fixture> =
     serde_json::from_str(include_str!("../claude/testdata/fixtures.json")).expect("fixtures parse");
   let encodings = [

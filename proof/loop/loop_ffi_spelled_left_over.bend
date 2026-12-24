@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW loop_ffi_spelled_left_over
-#
-# PROOF: the decoder reads the spelled request and leaves the rest
-# (le.spelled); a rest that is not empty is refused.
-
 import Base
 import ../../bend/ffi_loop.bend as FLp
 import ../../bend/wire.bend as Wr

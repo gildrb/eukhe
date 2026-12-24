@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_record_needs_verifier
-#
-# PROOF: by cases on who acts: the owner and the worker are refused with the
-# checks kept; the verifier contradicts the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

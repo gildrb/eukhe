@@ -46,15 +46,12 @@ pub use xai::xai_oauth;
 use crate::auth::types::ModelAuth;
 use crate::utils::diagnostics::Thrown;
 
-/// A code (and state) pasted by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AuthorizationInput {
   pub(crate) code: Option<String>,
   pub(crate) state: Option<String>,
 }
 
-/// Parse a pasted redirect URL, `code#state`, query string, or bare code
-/// (the `parseAuthorizationInput` shared by the Anthropic and Codex flows).
 pub(crate) fn parse_authorization_input(input: &str) -> AuthorizationInput {
   let value = input.trim();
   if value.is_empty() {
@@ -90,13 +87,10 @@ pub(crate) fn parse_authorization_input(input: &str) -> AuthorizationInput {
   }
 }
 
-/// Whether a pasted `state` names another login: present, non-empty and
-/// not the login's own (an absent or empty `state` carries no identity).
 pub(crate) fn state_mismatch(state: Option<&str>, expected: &str) -> bool {
   state.is_some_and(|state| !state.is_empty() && state != expected)
 }
 
-/// `": detail"` when `detail` is non-empty; empty otherwise.
 pub(crate) fn colon_suffix(detail: &str) -> String {
   if detail.is_empty() {
     String::new()
@@ -109,7 +103,6 @@ fn callback_server_query(url: &url::Url, name: &str) -> Option<String> {
   callback_server::query_param(url, name)
 }
 
-/// `new URLSearchParams(value)` pairs (a leading `?` is ignored).
 pub(crate) fn query_pairs(value: &str) -> Vec<(String, String)> {
   let value = value.strip_prefix('?').unwrap_or(value);
   url::form_urlencoded::parse(value.as_bytes())
@@ -117,7 +110,6 @@ pub(crate) fn query_pairs(value: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-/// `params.get(name)`.
 pub(crate) fn first_param(params: &[(String, String)], name: &str) -> Option<String> {
   params
     .iter()
@@ -125,7 +117,6 @@ pub(crate) fn first_param(params: &[(String, String)], name: &str) -> Option<Str
     .map(|(_, value)| value.clone())
 }
 
-/// `{ apiKey: credential.access }`.
 pub(crate) fn api_key_auth(access: &str) -> ModelAuth {
   ModelAuth {
     api_key: Some(access.to_owned()),
@@ -133,19 +124,16 @@ pub(crate) fn api_key_auth(access: &str) -> ModelAuth {
   }
 }
 
-/// The JS `error.name` of a thrown value.
 pub(crate) fn error_name(error: &Thrown) -> String {
   crate::utils::diagnostics::error_name(error.as_ref())
 }
 
-/// `Arc` of a fresh flow, the TS module-level `const xOAuth: OAuthAuth`.
 pub(crate) fn shared<T: crate::auth::types::OAuthAuth + 'static>(
   auth: T,
 ) -> Arc<dyn crate::auth::types::OAuthAuth> {
   Arc::new(auth)
 }
 
-/// A JSON field that is a non-empty string (the TS truthiness check).
 pub(crate) fn truthy_str<'a>(json: &'a serde_json::Value, field: &str) -> Option<&'a str> {
   json
     .get(field)
@@ -153,12 +141,10 @@ pub(crate) fn truthy_str<'a>(json: &'a serde_json::Value, field: &str) -> Option
     .filter(|value| !value.is_empty())
 }
 
-/// A JSON field that is a string (TS `typeof x === "string"`).
 pub(crate) fn string_field<'a>(json: &'a serde_json::Value, field: &str) -> Option<&'a str> {
   json.get(field).and_then(serde_json::Value::as_str)
 }
 
-/// A JSON field that is a finite positive number.
 pub(crate) fn positive_number(json: &serde_json::Value, field: &str) -> Option<f64> {
   json
     .get(field)
@@ -166,7 +152,6 @@ pub(crate) fn positive_number(json: &serde_json::Value, field: &str) -> Option<f
     .filter(|value| value.is_finite() && *value > 0.0)
 }
 
-/// JS `Number(value.trim())` for a string: empty is 0, unparsable is NaN.
 pub(crate) fn js_number_from_string(value: &str) -> f64 {
   let trimmed = value.trim();
   if trimmed.is_empty() {
@@ -181,8 +166,6 @@ pub(crate) fn jwt_payload(token: &str) -> Option<&str> {
   (!signature.contains('.')).then_some(payload)
 }
 
-/// `JSON.parse(atob(token.split(".")[1]))` for a three-part JWT; `None` when
-/// anything fails. `atob` yields one char per byte (Latin-1).
 pub(crate) fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
   use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
   use base64::Engine as _;
@@ -196,7 +179,6 @@ pub(crate) fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
   serde_json::from_str(&decoded).ok()
 }
 
-/// `new URL(value)` restricted to http(s): the parsed href, else `None`.
 pub(crate) fn trusted_http_url(value: Option<&serde_json::Value>) -> Option<String> {
   let value = value?.as_str().filter(|value| !value.is_empty())?;
   let url = url::Url::parse(value).ok()?;

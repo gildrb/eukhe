@@ -1,22 +1,3 @@
-//! Drives one `QuickJS` VM through one script on its own thread (pi-codemode
-//! `runtime/vm.ts` in deterministic mode, with the worker thread of
-//! `CodemodeSandbox`).
-//!
-//! The thread owns the VM: it evaluates `host.js` (clock, timezone, and
-//! randomness) and `prelude.js` (built-ins frozen, `tools`, output helpers,
-//! `store`/`load`, globals), compiles the script, runs it until it waits,
-//! then applies results the host sends, strictly in `seq` order, buffering
-//! early ones. Everything it reports goes to the host as [`VmMessage`]s:
-//! `Started` with the fingerprint before the script runs, `Call` for each
-//! call, `Output`, `Idle` after each drain with the calls issued so far, and
-//! one `Done` or `Crash`. The VM never decides on its own when it is
-//! finished: after `Done` or `Crash` it stays alive until the host sends
-//! `Stop` (or drops its command sender).
-//!
-//! `stop` is polled by `QuickJS` while the script runs and while promise
-//! jobs execute; set, it throws an uncatchable error in the script, which
-//! surfaces as `Crash`.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -29,21 +10,10 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::super::types::{CodemodeCallTarget, CodemodeOutputItem, TextOrigin};
 use super::Prelude;
 
-/// The VM's glue: deterministic clock, timezone, and randomness, and the
-/// bridge encoding. Generated from `host.ts` by `make embedded-js` (never
-/// hand-edited). Its bytes are part of the sandbox fingerprint: a change
-/// makes a script started before it fail instead of resuming.
 pub(super) const HOST_SOURCE: &str = include_str!("host.js");
-/// pi-codemode's prelude, unchanged. Generated from `prelude.ts` by
-/// `make embedded-js` (never hand-edited; in the fingerprint like
-/// `HOST_SOURCE`); `protocol.d.ts` types what it exchanges with this module.
 pub(super) const PRELUDE_SOURCE: &str = include_str!("prelude.js");
-/// Versioned, opt-in store-delta boundary; the original prelude stays frozen.
 pub(super) const STORE_BOUNDARY_V1_SOURCE: &str = include_str!("store-replay/v1.js");
 
-/// Intrinsics of the VM: everything `QuickJS` has except `WeakRef` and
-/// `FinalizationRegistry` (collection timing would be observable) and
-/// `performance` (a host clock).
 type Intrinsics = (
   intrinsic::Date,
   intrinsic::Eval,
@@ -56,15 +26,10 @@ type Intrinsics = (
   intrinsic::Promise,
 );
 
-/// What the VM thread starts with.
 pub(super) struct VmData {
-  /// The async function body, as the model wrote it.
   pub(super) code: String,
-  /// JSON text of `[{ name, jsName, description }]`.
   pub(super) tools_json: String,
-  /// JSON text of `[{ name, spread }]`.
   pub(super) globals_json: String,
-  /// JSON text of `{ key: <JSON text of the value> }`.
   pub(super) store_json: String,
   pub(super) memory_limit_bytes: Option<usize>,
   pub(super) max_stack_bytes: usize,
@@ -74,28 +39,22 @@ pub(super) struct VmData {
   pub(super) prelude: Prelude,
 }
 
-/// A result for the VM: call `id` settles as result `seq`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct VmDelivery {
   pub(super) seq: u64,
   pub(super) now: f64,
   pub(super) id: u64,
   pub(super) ok: bool,
-  /// The value's JSON text, or the error message; `None`: `undefined`.
   pub(super) payload: Option<String>,
-  /// JSON text of an error's own properties.
   pub(super) properties: Option<String>,
 }
 
-/// What the host sends the VM thread.
 #[derive(Debug)]
 pub(super) enum VmCommand {
   Deliver(VmDelivery),
-  /// Dispose the VM and end the thread.
   Stop,
 }
 
-/// What the VM reports.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum VmMessage {
   Started {
@@ -105,7 +64,6 @@ pub(super) enum VmMessage {
     id: u64,
     target: CodemodeCallTarget,
     name: String,
-    /// JSON text; `None`: `undefined`.
     args: Option<String>,
   },
   Output(CodemodeOutputItem),
@@ -119,28 +77,23 @@ pub(super) enum VmMessage {
   },
 }
 
-/// How the script ended, as the prelude reported it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct VmDone {
   pub(super) outcome: VmDoneOutcome,
-  /// The result being processed (0: the first run) and the calls issued
-  /// by then; absent for a script that failed to compile.
   pub(super) during: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum VmDoneOutcome {
-  /// The returned value's JSON text (`None`: `undefined`) and the store
-  /// writes' JSON text.
   Completed {
     value: Option<String>,
     writes: String,
   },
-  /// The error's JSON text: `{ name?, message, stack? }`.
-  Failed { error: String },
+  Failed {
+    error: String,
+  },
 }
 
-/// Run the VM until the host stops it. Every failure is posted as `Crash`.
 pub(super) fn run_vm(
   data: VmData,
   post: &UnboundedSender<VmMessage>,
@@ -154,27 +107,18 @@ pub(super) fn run_vm(
   }
 }
 
-/// Why the run crashed; its Display is the crash message.
 #[derive(Debug, thiserror::Error)]
 enum VmError {
-  /// `QuickJS` itself failed.
   #[error("{0}")]
   QuickJs(#[from] rquickjs::Error),
-  /// The glue or the prelude threw while starting; `thrown` is the
-  /// thrown value's text.
   #[error("The sandbox failed to start: {thrown}")]
   StartThrew { thrown: String },
-  /// An API call threw (the VM's own failure); `thrown` is the thrown
-  /// value's text.
   #[error("{thrown}")]
   ApiThrew { thrown: String },
-  /// `stop` interrupted the script.
   #[error("Execution interrupted")]
   Interrupted,
-  /// A promise job failed (only uncatchable errors do).
   #[error("Promise job failed")]
   PromiseJob,
-  /// The bridge got a message the prelude never sends.
   #[error(
         "Sandbox bridge broken: {source}. The script may have modified built-ins such as a prototype's toJSON."
     )]
@@ -182,13 +126,10 @@ enum VmError {
     #[source]
     source: BridgeDecodeError,
   },
-  /// The host delivered result `id` with a sequence number already seen
-  /// or passed.
   #[error("Result {id} has sequence number {seq}, expected {expected} or later, once")]
   OutOfOrder { id: u64, seq: u64, expected: u64 },
 }
 
-/// Why a bridge message does not decode.
 #[derive(Debug, thiserror::Error)]
 enum BridgeDecodeError {
   #[error("bridge message is not valid JSON")]
@@ -210,17 +151,12 @@ enum BridgeDecodeError {
   UnknownKind,
 }
 
-/// What the bridge counts while the script runs.
 #[derive(Default)]
 struct Counters {
-  /// Calls the script issued, tools and globals.
   issued: AtomicU64,
-  /// The result being processed; 0 during the first run.
   current: AtomicU64,
 }
 
-/// Fields drop in order: the persisted API object before the context and
-/// the runtime, which asserts that no object outlives it.
 struct Vm {
   api: Persistent<Object<'static>>,
   context: Context,
@@ -255,8 +191,6 @@ fn start_vm(
     let api = restore(&ctx, &vm.api)?;
     let mut options = EvalOptions::default();
     options.strict = false;
-    // The prefix shares the first line with the script so reported line
-    // numbers match the script as written.
     options.filename = Some("codemode.js".to_owned());
     let source = format!("(async (tools, console) => {{{}\n}})", data.code);
     match ctx.eval_with_options::<Function, _>(source, options) {
@@ -286,8 +220,6 @@ fn start_vm(
   Ok(vm)
 }
 
-/// Evaluate the glue and the prelude; return the API object `{ settle, run,
-/// stalled, setNow, describe }`.
 fn setup(
   ctx: &Ctx<'_>,
   data: &VmData,
@@ -327,7 +259,6 @@ fn setup(
   })
 }
 
-/// A thrown value's text for a crash report.
 fn thrown_text(value: &Value<'_>) -> String {
   if let Some(object) = value.as_object() {
     let name: Option<String> = object.get("name").ok();
@@ -348,8 +279,6 @@ fn restore<'js>(ctx: &Ctx<'js>, api: &Persistent<Object<'static>>) -> Result<Obj
   Ok(api.clone().restore(ctx)?)
 }
 
-/// Call `api[name](args)`. An exception here is uncatchable (an interrupt)
-/// or the VM's own failure: the run crashes.
 fn call_api<'js, A, R>(ctx: &Ctx<'js>, api: &Object<'js>, name: &str, args: A) -> Result<R, VmError>
 where
   A: rquickjs::function::IntoArgs<'js>,
@@ -371,9 +300,6 @@ where
   })
 }
 
-/// Decode one bridge message, `[kind, a, b, c]` as JSON text, and post it.
-/// The prelude only calls the bridge with the shapes below; anything else
-/// is a broken bridge and crashes the run.
 fn bridge(text: &str, post: &UnboundedSender<VmMessage>, counters: &Counters) {
   let message = decode_bridge(text, counters).unwrap_or_else(|source| VmMessage::Crash {
     message: VmError::Bridge { source }.to_string(),
@@ -452,11 +378,8 @@ fn decode_bridge(text: &str, counters: &Counters) -> Result<VmMessage, BridgeDec
   }
 }
 
-/// Run queued jobs, then fail a script that waits on nothing that can ever
-/// resume it.
 fn drain(vm: &Vm, stop: &AtomicBool) -> Result<(), VmError> {
   vm.context.with(|ctx| {
-    // A job only fails for uncatchable errors, such as an interrupt.
     ctx.drain_jobs().map_err(|_| {
       if stop.load(Ordering::SeqCst) {
         VmError::Interrupted
@@ -469,7 +392,6 @@ fn drain(vm: &Vm, stop: &AtomicBool) -> Result<(), VmError> {
   })
 }
 
-/// Apply one result: the clock, the settlement, and the jobs it unblocks.
 fn apply(vm: &Vm, delivery: VmDelivery, stop: &AtomicBool) -> Result<(), VmError> {
   vm.context.with(|ctx| {
     let api = restore(&ctx, &vm.api)?;
@@ -479,7 +401,6 @@ fn apply(vm: &Vm, delivery: VmDelivery, stop: &AtomicBool) -> Result<(), VmError
       &api,
       "settle",
       (
-        // QuickJS numbers; call IDs stay far below 2^53.
         #[expect(clippy::cast_precision_loss, reason = "call IDs are small integers")]
         {
           delivery.id as f64
@@ -494,7 +415,6 @@ fn apply(vm: &Vm, delivery: VmDelivery, stop: &AtomicBool) -> Result<(), VmError
   drain(vm, stop)
 }
 
-/// Serve deliveries until the host stops the VM.
 fn serve(
   vm: &Vm,
   post: &UnboundedSender<VmMessage>,
@@ -528,8 +448,6 @@ fn serve(
   }
 }
 
-/// Report one failure, then keep the VM alive without applying further
-/// deliveries until the host stops it or drops its sender.
 fn crash(post: &UnboundedSender<VmMessage>, commands: &Receiver<VmCommand>, error: &VmError) {
   let _ = post.send(VmMessage::Crash {
     message: error.to_string(),

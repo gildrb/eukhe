@@ -167,11 +167,7 @@ async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
 
   let plan = AgentsHeadlessPlan {
     steps: vec![
-      // The roster snapshot and the failed catalog land inside the
-      // settle window; the failure settles the anchor's wait.
       AgentsStep::WaitSettle { timeout_ms: 2000 },
-      // Enter after the failure: the settled view opens the default
-      // row; pre-settle it would re-arm the loading hint instead.
       AgentsStep::Key("enter".to_string()),
     ],
     width: 120,
@@ -186,8 +182,6 @@ async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
   .expect("the agents view run")
   .outcome;
 
-  // The saved catalog was asked for (the lifecycle's fetch really ran)
-  // and answered with the terminal failure.
   {
     let requests = saved_requests.lock().unwrap();
     assert_eq!(
@@ -196,7 +190,6 @@ async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
       "the saved-catalog fetch ran exactly once: {requests:?}"
     );
   }
-  // The honest error survived to the frames (the status line carried it).
   let frames_text: String = outcome.frames.join("\n");
   assert!(
     frames_text.contains("Saved sessions unavailable"),
@@ -220,7 +213,6 @@ async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
     "Enter after the failure opens the default row (the settled anchor)"
   );
 
-  // The mock served one connection; its thread ends with the run.
   let _ = server.join();
 }
 
@@ -235,7 +227,6 @@ async fn a_failed_fetch_rearms_on_the_next_query_change() {
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2000 },
-      // A query change after the failure re-arms the fetch.
       AgentsStep::Type("q".to_string()),
       AgentsStep::WaitSettle { timeout_ms: 2000 },
     ],
@@ -257,7 +248,6 @@ async fn a_failed_fetch_rearms_on_the_next_query_change() {
     2,
     "the query change after the failure re-armed the saved-catalog fetch: {requests:?}"
   );
-  // The typed query survived into the outcome (the view state rides it).
   assert_eq!(outcome.query.as_deref(), Some("q"));
   let _ = server.join();
 }

@@ -6,8 +6,6 @@ use crate::agent_delivery::delivery_summary;
 use crate::agents_view_forest::{record_parents, SelectionKey};
 use crate::agents_view_state::UnifiedRecord;
 
-/// Published with the displayed rows on every roster/catalog reconcile.
-/// This retains compact action data, not raw roster or saved-history JSON.
 #[derive(Default)]
 pub(super) struct ActionTargets {
   summaries: Vec<Value>,
@@ -25,8 +23,6 @@ impl ActionTargets {
     result.children = vec![false; records.len()];
     for (index, record) in records.iter().enumerate() {
       result.summaries.push(delivery_summary(&record.summary));
-      // Action lookup historically used the first matching record. This
-      // differs deliberately from the hierarchy's last-writer alias map.
       for alias in std::iter::once(&record.identity).chain(&record.aliases) {
         result.aliases.entry(alias.clone()).or_insert(index);
       }
@@ -68,8 +64,6 @@ impl ActionTargets {
   }
 
   pub(super) fn has_children(&self, key: &SelectionKey) -> bool {
-    // An explicit active id must never fall back to another runtime of
-    // the same durable session (the attach identity guard).
     let index = match key.active_session_id.as_deref() {
       Some(active) => self.active.get(active),
       None => key

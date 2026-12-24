@@ -12,11 +12,7 @@ use eukhe_durable::storage::jsonl::{JsonlStorage, JsonlStorageOptions};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
-/// Open the storage in `directory` (which must exist) without writing to it.
-///
 /// # Errors
-///
-/// The files cannot be read or hold corrupt committed data.
 pub(super) async fn open_read_only(
   directory: &str,
   cx: &Context,
@@ -39,7 +35,6 @@ pub(super) async fn open_read_only(
   .await
 }
 
-/// The native filesystem with repairs skipped and writes refused.
 struct ReadOnlyFs {
   native: NativeExecutionEnv,
 }
@@ -142,7 +137,6 @@ impl FileSystem for ReadOnlyFs {
     refused(path)
   }
 
-  /// Recovery's tail repair; the replay already ignores the tail.
   fn truncate_file<'a>(
     &'a self,
     _path: &'a str,
@@ -226,7 +220,6 @@ impl FileSystem for ReadOnlyFs {
     self.native.exists(path, cx)
   }
 
-  /// The storage opens an existing directory: accept it, never create one.
   fn create_dir<'a>(
     &'a self,
     path: &'a str,
@@ -247,7 +240,6 @@ impl FileSystem for ReadOnlyFs {
     .boxed()
   }
 
-  /// Recovery's removal of `.reclaim` leftovers.
   fn remove<'a>(
     &'a self,
     _path: &'a str,

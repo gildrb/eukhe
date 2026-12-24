@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_drop_example
-#
-# PROOF: each message computes.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

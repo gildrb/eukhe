@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW orphan_work_exit_due
-
 import Base
 import ../../laws/orphan.bend as Orphan
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 
-# with n <= p: p <= m - n exactly when n + p <= m (m - n saturates at 0)
 def ps.or_le_sub_zero(np: Nat, p: Nat, h: {Nat.is_le(1n+np, p) == True{} : Bool}) -> {Nat.is_le(p, 0n) == Nat.is_le(Nat.add(1n+np, p), 0n) : Bool}:
   match p:
     case 0n:

@@ -8,7 +8,6 @@ use eukhe_ai::types::{AssistantMessage, AssistantMessageEvent, FetchFunction, Js
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use futures::StreamExt;
 
-/// One captured request.
 #[derive(Debug, Clone)]
 pub struct CapturedRequest {
   pub url: String,
@@ -17,7 +16,6 @@ pub struct CapturedRequest {
 }
 
 impl CapturedRequest {
-  /// A header value by case-insensitive name.
   pub fn header(&self, name: &str) -> Option<String> {
     self
       .headers
@@ -27,7 +25,6 @@ impl CapturedRequest {
   }
 }
 
-/// A canned response.
 #[derive(Debug, Clone)]
 pub struct MockResponse {
   pub status: u16,
@@ -53,17 +50,14 @@ impl MockResponse {
   }
 }
 
-/// SSE body of JSON events (`data: <json>\n\n` each).
 pub fn sse_events(events: &[JsonValue]) -> String {
   events.iter().fold(String::new(), |mut body, event| {
     use std::fmt::Write as _;
-    let _ = write!(body, "data: {event}\n\n"); // Writing to a String cannot fail.
+    let _ = write!(body, "data: {event}\n\n");
     body
   })
 }
 
-/// A fetch mock answering every request with `responses` in turn (the last
-/// one repeats) and recording the requests.
 pub fn mock_fetch(
   responses: Vec<MockResponse>,
 ) -> (FetchFunction, Arc<Mutex<Vec<CapturedRequest>>>) {
@@ -101,7 +95,6 @@ pub fn mock_fetch(
   (fetch, captured)
 }
 
-/// All events of a stream and its final message.
 pub async fn collect(
   stream: AssistantMessageEventStream,
 ) -> (Vec<AssistantMessageEvent>, AssistantMessage) {

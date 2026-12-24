@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW init_name_refused: the law's name test is the
-# code's (AE.ev.name), so the configuration's first error is the name's
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP

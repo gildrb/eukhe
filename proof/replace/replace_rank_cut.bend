@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW replace_rank_cut
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
 import ../base/logic/logic.bend as LLogicLogic
 
-# a text no longer than n is its first 1 + n chars
 def fr.take_all(s: String, n: Nat, h: {Nat.is_le(String.length(s), n) == True{} : Bool}) -> {String.take(s, 1n+n) == s : String}:
   match s:
     case SNil{}:
@@ -17,7 +14,6 @@ def fr.take_all(s: String, n: Nat, h: {Nat.is_le(String.length(s), n) == True{} 
         case 1n+m:
           Equal.cong(String, String, x => SCon{c, x}, String.take(t, 1n+m), t, fr.take_all(t, m, h))
 
-# the first 1 + n chars of a text longer than n are longer than n
 def fr.take_long(s: String, n: Nat, h: {Nat.is_le(String.length(s), n) == False{} : Bool}) -> {Nat.is_le(String.length(String.take(s, 1n+n)), n) == False{} : Bool}:
   match s:
     case SNil{}:

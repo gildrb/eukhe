@@ -1,6 +1,3 @@
-//! A real model: stream an answer from `OpenAI`.
-//! Run (needs `OPENAI_API_KEY`; without it the example only reports that requirement and makes no network call):
-//!   `OPENAI_API_KEY=... cargo run -p eukhe-durable --example 16-real-model`
 use std::future::Future;
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,14 +29,7 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
-/// `openai_api_key` selects whether the example runs; the provider itself
-/// reads `OPENAI_API_KEY` from the environment, like TS `openaiProvider()`.
-///
 /// # Errors
-///
-/// Harness and provider failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -49,12 +39,10 @@ pub async fn run(
     writeln!(out, "skipped: OPENAI_API_KEY is not set")?;
     return Ok(());
   }
-  // The watch prints through a channel; this task writes the text to `out` as it arrives.
   let (print, mut texts) = unbounded_channel::<String>();
   drain(out, &mut texts, real_model(print)).await
 }
 
-/// Writes every printed text to `out` while `work` runs, then the rest.
 async fn drain(
   out: &mut (dyn Write + Send),
   texts: &mut UnboundedReceiver<String>,
@@ -78,7 +66,6 @@ async fn drain(
   result
 }
 
-/// Prints only what each committed partial adds to the text printed so far.
 #[derive(Clone)]
 struct Printer {
   print: UnboundedSender<String>,
@@ -87,13 +74,11 @@ struct Printer {
 
 impl Printer {
   fn write(&self, text: &str) {
-    // The receiver lives until `run` returns.
     let _ = self.print.send(text.to_owned());
   }
 
   fn print_text(&self, text: &str) {
     let mut printed = self.printed.lock().unwrap_or_else(PoisonError::into_inner);
-    // TS compares UTF-16 lengths; a prefix of `text` is shorter in either unit.
     if text.len() <= printed.len() || !text.starts_with(printed.as_str()) {
       return;
     }
@@ -108,10 +93,6 @@ impl Printer {
 )]
 async fn real_model(print: UnboundedSender<String>) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
-  // Production code passes a Models collection with real providers; the Harness never talks to a provider any
-  // other way. openai_provider() reads OPENAI_API_KEY from the environment. While the answer streams, generation
-  // commits throttled partials to the conversation's pi.live document. Watching that document streams the answer;
-  // the watch sees only committed values.
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(openai_provider());
   let registry = create_registry();
@@ -184,7 +165,6 @@ async fn real_model(print: UnboundedSender<String>) -> Result<(), BoxError> {
   let settled_poem = poem.wait(context).await?;
   live_watch.stop().await;
   if let Some(answer) = settled_poem.state.answer() {
-    // The last throttle window may not have been committed as a partial; the answer entry has the rest.
     let entry = root
       .commit(
         move |tx| async move { tx.typed_entry(&ASSISTANT_ENTRY, answer).await },

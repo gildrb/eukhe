@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW loop_take_up_judges
-#
-# PROOF: the restart of a loop in its turn computes to the same state, so
-# each settle after it is the settle of the turn itself, the loop's own
-# (lb.turn_mine: Nat.is_eq(i, i) is True), which computes to Lp.gate; the
-# condition is split: with none the premise is False == True (Unit), each
-# condition computes to the judging state of iteration i with the check
-# asked and the failed turns cleared or one more.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

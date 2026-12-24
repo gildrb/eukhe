@@ -1,14 +1,8 @@
-# eukhe: lemmas the proofs of two or more areas share: director
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/tree.bend as Tr
 import ./list.bend as LList
 
-# Resume and rewind
-# -----------------
-
-# decode reads the layers of encode(s) back onto acc, then goes on
 def pd.dec_go(s: List<&2, Dr.Layer>, +B: List<&2, Tr.Ent>, +acc: List<&2, Dr.Layer>) -> {Dr.decode.go(List.append(&2, Tr.Ent, Dr.encode(s), B), acc) == Dr.decode.go(B, List.append(&2, Dr.Layer, s, acc)) : List<&2, Dr.Layer>}:
   match s:
     case Nil{}:

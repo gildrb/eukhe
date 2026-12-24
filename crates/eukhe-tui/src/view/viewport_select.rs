@@ -8,13 +8,8 @@ use super::{AgentView, Blocks, Position, RowAt, ScrollAmount, ScrollRequest};
 use crate::selection::{copy_text, highlight, Cell, Event, Pan, Reply, Row, Selection};
 use crate::Line;
 
-/// The model's row of transcript row 0 when the model opens: rows above
-/// the selection can grow by this much before the model's rows would go
-/// below 0 (far under the wire's largest Nat).
 const ORIGIN: usize = 1 << 32;
 
-/// Where the last frame put the transcript: its first row, how many
-/// transcript rows it shows from screen row 0 on, and its width.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Shown {
   pub(super) top: RowAt,
@@ -22,34 +17,22 @@ pub(super) struct Shown {
   pub(super) width: usize,
 }
 
-/// What a key does to the transcript selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionKey {
-  /// The app handles the key.
   Pass,
-  /// Esc cleared a shown selection: the app must not see it.
   Spent,
-  /// The copy key over a shown selection: copy this text, again. The
-  /// selection stays.
   Copy(String),
 }
 
-/// Where the rows the model's state covers are, and the text they show.
 #[derive(Debug)]
 struct Anchor {
-  /// The first covered row.
   at: RowAt,
-  /// The covered rows' text, the last row's only through the last
-  /// covered cell (what follows it on that row may still change).
   text: Vec<String>,
-  /// The last covered cell's column.
   to: usize,
-  /// The width the rows were laid out at.
   width: usize,
 }
 
 impl Anchor {
-  /// The covered text of `rows` (the covered rows, first to last).
   fn covered(rows: &[Line], to: usize) -> Vec<String> {
     let last = rows.len().saturating_sub(1);
     rows
@@ -66,14 +49,11 @@ impl Anchor {
       .collect()
   }
 
-  /// The covered text starts at `at`.
   fn starts_at(&self, blocks: &mut Blocks<'_>, at: RowAt) -> bool {
     let rows = blocks.collect(at, self.text.len());
     rows.len() == self.text.len() && Self::covered(&rows, self.to) == self.text
   }
 
-  /// Where the covered text starts now: where it was, else the nearest
-  /// row of the same entry it starts at. `None`: it is gone.
   fn find(&self, blocks: &mut Blocks<'_>) -> Option<RowAt> {
     if self.at.block >= blocks.count() {
       return None;
@@ -93,7 +73,6 @@ impl Anchor {
   }
 }
 
-/// `text` through cell `to`: the glyphs that start at or before it.
 fn through(text: &str, to: usize) -> String {
   use unicode_segmentation::UnicodeSegmentation;
   let mut out = String::new();
@@ -114,22 +93,13 @@ fn through(text: &str, to: usize) -> String {
 
 #[derive(Debug, Default)]
 pub(super) struct Select {
-  /// The model, opened at the first press.
   core: Option<Selection>,
-  /// Press times count from here.
   epoch: Option<Instant>,
-  /// The model's rows are transcript row ids plus this.
   off: usize,
-  /// The range the model shows (the model's rows).
   range: Option<(Cell, Cell)>,
-  /// The pressed cell while the button is held (the model's rows).
   press: Option<Cell>,
-  /// The covered rows of the model's state: its range, else its press.
   anchor: Option<Anchor>,
-  /// The window's first row while a press holds a following window
-  /// still: new output does not move the rows under the pointer.
   hold: Option<RowAt>,
-  /// The text the shown range's release copied.
   copied: Option<String>,
 }
 
@@ -150,22 +120,18 @@ impl Select {
     Some(reply)
   }
 
-  /// The model's cells its state covers: its range, else its press.
   fn span(&self) -> Option<(Cell, Cell)> {
     self.range.or_else(|| self.press.map(|at| (at, at)))
   }
 
-  /// The transcript row id of the model's row `row`.
   fn id(&self, row: usize) -> Option<usize> {
     row.checked_sub(self.off)
   }
 
-  /// The model's row of transcript row id `id`.
   fn row(&self, id: usize) -> usize {
     id + self.off
   }
 
-  /// Note which rows the model's state covers now, and their text.
   fn anchor(&mut self, blocks: &mut Blocks<'_>, width: usize) {
     self.anchor = self.span().and_then(|(start, end)| {
       let first = self.id(start.row)?;
@@ -181,8 +147,6 @@ impl Select {
     });
   }
 
-  /// Find the covered text in this frame's rows and move the model's
-  /// rows onto it; text that is gone (or a new width) is `Changed`.
   fn follow(&mut self, blocks: &mut Blocks<'_>, width: usize) {
     let Some(anchor) = &self.anchor else {
       return;
@@ -207,18 +171,14 @@ impl Select {
     }
   }
 
-  /// The rows with ids `first..=last`.
   fn rows(blocks: &mut Blocks<'_>, first: usize, last: usize) -> Vec<Line> {
     blocks.rows_by_id(first, last.saturating_sub(first) + 1)
   }
 
-  /// The window's first row while a press holds a following window.
   pub(super) fn hold(&self) -> Option<RowAt> {
     self.hold
   }
 
-  /// Paint the shown range over `rows` (the frame's transcript rows,
-  /// `shown.top` first), after following its text to where it is now.
   pub(super) fn paint(&mut self, blocks: &mut Blocks<'_>, shown: Shown, rows: &mut [Line]) {
     self.follow(blocks, shown.width);
     let Some((start, end)) = self.range else {
@@ -238,9 +198,6 @@ impl Select {
     }
   }
 
-  /// One left-button report at screen cell (`col`, `y`) over a window
-  /// that follows the bottom when `follow`: the model's reply and the
-  /// text it copies.
   fn mouse(
     &mut self,
     blocks: &mut Blocks<'_>,
@@ -253,8 +210,6 @@ impl Select {
     let top = blocks.id(shown.top);
     let out = match kind {
       MouseEventKind::Down(MouseButton::Left) => {
-        // A press off the transcript (the dock, the toasts) is not
-        // the selection's.
         if y >= shown.rows {
           return None;
         }
@@ -316,7 +271,6 @@ impl Select {
     Some(out)
   }
 
-  /// Move a held window one row toward `pan` (a drag past its edge).
   fn pan_hold(&mut self, blocks: &mut Blocks<'_>, pan: Pan) {
     if let Some(at) = self.hold {
       self.hold = Some(match pan {
@@ -329,11 +283,6 @@ impl Select {
 }
 
 impl AgentView {
-  /// One left-button report over the fullscreen chat (column and row
-  /// on screen): the selection's model takes it; answers the text to
-  /// copy when the model copies. A press holds a following window still
-  /// until its release; a drag past the window's edge scrolls it one
-  /// row (the held window now, else with the next frame).
   pub fn selection_mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) -> Option<String> {
     if self.screen_mode != crate::screen_mode::ScreenMode::Fullscreen {
       return None;
@@ -342,8 +291,6 @@ impl AgentView {
     let follow = self.viewport.position == Position::Follow;
     let (left, top) = self.viewport.origin;
     let col = usize::from(column).saturating_sub(left);
-    // A press above the window (the studio title bar) is off the
-    // transcript like one on the dock; a drag there pans to its top.
     let y =
       usize::from(row)
         .checked_sub(top)
@@ -372,11 +319,6 @@ impl AgentView {
     copied
   }
 
-  /// A key press reaches the selection first (once it is open): the
-  /// copy key (`tui.editor.copySelection`) over a shown selection
-  /// copies its text again and keeps it; every other key goes to the
-  /// model, which clears the selection (Esc that cleared a shown one is
-  /// spent there).
   pub fn selection_key(&mut self, key: &KeyEvent) -> SelectionKey {
     if key.kind == KeyEventKind::Release {
       return SelectionKey::Pass;
@@ -403,7 +345,6 @@ impl AgentView {
     }
   }
 
-  /// A wheel notch reaches the selection's model before it scrolls.
   pub fn selection_wheel(&mut self) {
     let _ = self.viewport.select.step(&Event::Wheel);
   }

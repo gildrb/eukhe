@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW config_ffi_answers
-# The entry reads as the laws' reader (LFR.pfc.ask), which reads a spelled
-# request back whole (LFS.pfs.ask_rt); the entry then writes the model's
-# decision as the laws spell it (LFP.pfr.answer).
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

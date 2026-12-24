@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW refine_plan_plan_lines
-#
-# PROOF: the code's fold of change lines is the lines of the filtered
-# applied rows (LPlan.rpp.lines).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan

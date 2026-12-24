@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_ffi_notice: the request reads back whole; both sides compute on every retention, count and holding
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

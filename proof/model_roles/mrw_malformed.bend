@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW mrw_malformed
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr

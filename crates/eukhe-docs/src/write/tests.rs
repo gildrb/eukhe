@@ -7,14 +7,11 @@ use super::*;
 use crate::gate::Open;
 use crate::hashline::{apply_hashline, FileChange, HashlineOptions};
 
-/// A gate that records each check and refuses every access to a path
-/// under `refused`.
 struct Recorder {
   refused: PathBuf,
   checks: Mutex<Vec<(Access, PathBuf, String)>>,
 }
 
-/// The refusal of [`Recorder`].
 #[derive(Debug, thiserror::Error)]
 #[error("the user denied it")]
 struct Denied;
@@ -60,7 +57,6 @@ impl Fixture {
     self.write_over(name, content, Base::Seen).unwrap()
   }
 
-  /// Mark the current bytes of `name` seen, as a read does.
   fn saw(&self, name: &str) {
     let path = self.path(name);
     self.store.saw_bytes(
@@ -87,8 +83,6 @@ impl Fixture {
     )
   }
 
-  /// `[name#TAG]` of the current text of `name`, recorded with every
-  /// line seen.
   fn header(&self, name: &str) -> String {
     let text = std::fs::read_to_string(self.path(name)).unwrap();
     let text = crate::text::lf_text(&text);
@@ -101,8 +95,6 @@ impl Fixture {
     format!("[{name}#{tag}]")
   }
 
-  /// Apply `payload` with `faults` and, before the writes, rewrite every
-  /// file of `changed` on disk (another program).
   fn edit(
     &self,
     payload: &str,
@@ -136,8 +128,6 @@ impl Fixture {
   }
 }
 
-/// A writer that lets another program change files after the edit was
-/// staged, then calls the real writer.
 struct Interloper<'a> {
   inner: LockedWriter<'a>,
   changed: Vec<PathBuf>,
@@ -155,7 +145,6 @@ impl crate::hashline::EditWriter for Interloper<'_> {
   }
 }
 
-/// Fails the publish of the file named `name` at `stage`.
 struct FailAt {
   name: &'static str,
   stage: Stage,
@@ -170,7 +159,6 @@ impl Faults for FailAt {
   }
 }
 
-/// `(display, change)` of every file of an outcome.
 fn changes(outcome: &crate::hashline::HashlineOutcome) -> Vec<(String, FileChange)> {
   outcome
     .files
@@ -243,8 +231,6 @@ fn overwrite_keeps_bom_crlf_and_mode() {
   );
 }
 
-/// A BOM in the content of a file that has one is not doubled, and content
-/// whose endings the file does not keep gets a warning.
 #[test]
 fn overwrite_never_doubles_the_bom_and_warns_of_kept_endings() {
   let fixture = Fixture::new();
@@ -261,7 +247,6 @@ fn overwrite_never_doubles_the_bom_and_warns_of_kept_endings() {
   );
 }
 
-/// Replacing a file that is not UTF-8 says that its encoding changed.
 #[test]
 fn overwrite_of_a_file_not_utf8_warns() {
   let fixture = Fixture::new();
@@ -278,8 +263,6 @@ fn overwrite_of_a_file_not_utf8_warns() {
   );
 }
 
-/// Regression: a created file that starts with `#!` was made 0o755, so
-/// an agent's write made a program that a later step could run.
 #[test]
 fn created_script_gets_no_execute_bit() {
   let fixture = Fixture::new();
@@ -291,8 +274,6 @@ fn created_script_gets_no_execute_bit() {
   assert_eq!(mode & 0o111, 0);
 }
 
-/// A write through a symlink is checked on the link's target, and a
-/// refused write changes nothing.
 #[test]
 fn the_gate_judges_a_link_by_its_target_and_a_refusal_writes_nothing() {
   let fixture = Fixture::new();
@@ -341,8 +322,6 @@ fn writing_a_directory_is_refused() {
   assert_eq!(error.to_string(), "Cannot write d: it is a directory.");
 }
 
-/// Two writers doing read-modify-write under the path lock never lose an
-/// update; each opens its own lock file handle, as two processes would.
 #[test]
 fn path_lock_serializes_read_modify_write() {
   let dir = tempfile::tempdir().unwrap();
@@ -379,8 +358,6 @@ fn path_lock_serializes_read_modify_write() {
   );
 }
 
-/// A file another program changed after staging refuses the whole call:
-/// the files before it are not written either.
 #[test]
 fn a_conflict_on_any_file_writes_no_file() {
   let fixture = Fixture::new();
@@ -408,9 +385,6 @@ fn a_conflict_on_any_file_writes_no_file() {
   );
 }
 
-/// Another program with no path lock (a stamper): just before each rename
-/// of `name`, for its first `times` publishes, it inserts `# stamp <n>`
-/// as the second line of the file, as a read-modify-rename.
 struct Stamper {
   name: &'static str,
   times: u32,
@@ -435,10 +409,6 @@ impl Faults for Stamper {
   }
 }
 
-/// A file another program changes after the check of a multi-file edit,
-/// while its new bytes are written: the edit is rebased onto that
-/// program's bytes, never renamed over them (the lost `# stamp` lines of
-/// the bench task `stale`). The program's line is not seen.
 #[test]
 fn a_publish_never_replaces_bytes_another_program_wrote_meanwhile() {
   let fixture = Fixture::new();
@@ -488,11 +458,8 @@ fn a_publish_never_replaces_bytes_another_program_wrote_meanwhile() {
   assert_eq!(fixture.read("b.txt"), Some(both.to_owned()));
 }
 
-/// A file a witness was told of: its name, base, next, and its bytes on
-/// disk when the witness was told.
 type Witnessed = (String, Option<String>, Option<String>, Option<String>);
 
-/// A [`Witness`] that keeps each call's changes.
 #[derive(Default)]
 struct Ledger {
   calls: Mutex<Vec<Vec<Witnessed>>>,
@@ -523,8 +490,6 @@ impl Witness for Ledger {
   }
 }
 
-/// An edit tells its witness every change before any lands, then the
-/// change a rebase makes before that lands; a write tells its one change.
 #[test]
 fn a_witness_hears_of_each_change_before_it_lands() {
   let fixture = Fixture::new();
@@ -598,9 +563,6 @@ fn a_witness_hears_of_each_change_before_it_lands() {
   );
 }
 
-/// A file another program changes again before every rename is refused
-/// once the rebases ran out: it keeps every change of that program; the
-/// files before it landed.
 #[test]
 fn a_publish_refuses_a_file_that_keeps_changing() {
   let fixture = Fixture::new();
@@ -642,8 +604,6 @@ fn a_publish_refuses_a_file_that_keeps_changing() {
   );
 }
 
-/// A publish that fails after an earlier file landed reports what landed
-/// (with its new tag) and what did not; it never says nothing was written.
 #[test]
 fn a_failed_publish_reports_each_file() {
   let fixture = Fixture::new();
@@ -699,8 +659,6 @@ fn a_failed_publish_reports_each_file() {
   );
 }
 
-/// A failed directory sync after the rename is a landed write with a
-/// warning, and the store holds the new text: the next edit uses its tag.
 #[test]
 fn a_failed_directory_sync_is_a_landed_write() {
   let fixture = Fixture::new();
@@ -726,8 +684,6 @@ fn a_failed_directory_sync_is_a_landed_write() {
   assert_eq!(fixture.read("a.txt"), Some("x\ny\nz\n".to_owned()));
 }
 
-/// A move whose source cannot be removed after its destination landed is
-/// a landed move with a warning.
 #[test]
 fn a_move_that_keeps_its_source_is_reported_landed() {
   let fixture = Fixture::new();
@@ -763,9 +719,6 @@ fn a_move_that_keeps_its_source_is_reported_landed() {
   );
 }
 
-/// `MV` onto an existing file is refused and writes nothing, even when
-/// both files were read: the error names both paths and how to replace
-/// the destination on purpose.
 #[test]
 fn a_move_never_replaces_its_destination() {
   let fixture = Fixture::new();
@@ -794,8 +747,6 @@ fn a_move_never_replaces_its_destination() {
   );
 }
 
-/// `MV` to a free path creates it (and its directory) and removes the
-/// source.
 #[test]
 fn a_move_to_a_new_path_lands() {
   let fixture = Fixture::new();
@@ -821,9 +772,6 @@ fn a_move_to_a_new_path_lands() {
   );
 }
 
-/// `[b.txt#TAG]` with the tag `a.txt`'s read printed: `(payload ops,
-/// error, a.txt, b.txt)` after the edit. `same` gives both files the same
-/// text (so the tags are equal).
 fn foreign_tag(ops: &str, same: bool) -> (String, Option<String>, Option<String>) {
   let fixture = Fixture::new();
   std::fs::write(fixture.path("a.txt"), "a\n").unwrap();
@@ -839,11 +787,6 @@ fn foreign_tag(ops: &str, same: bool) -> (String, Option<String>, Option<String>
   )
 }
 
-/// A tag read from one file never addresses another, whatever the op,
-/// and even when both files hold the same text (the tag is a content
-/// hash, so the numbers are equal): an edit that anchors a line of the
-/// same text is refused by the seen-line guard, since b.txt displayed no
-/// line.
 #[test]
 fn a_tag_read_from_one_file_never_addresses_another() {
   for same in [false, true] {
@@ -882,8 +825,6 @@ fn a_tag_read_from_one_file_never_addresses_another() {
   }
 }
 
-/// `REM` and `MV` under a tag of an older read are refused: they anchor no
-/// line, so they would discard what changed since.
 #[test]
 fn a_stale_tag_neither_removes_nor_moves() {
   for ops in ["REM", "MV c.txt"] {
@@ -916,8 +857,6 @@ fn a_stale_tag_neither_removes_nor_moves() {
   }
 }
 
-/// A no-replace publish onto a name that appeared after the check fails
-/// and leaves that file as it is.
 #[test]
 fn a_create_publish_never_replaces() {
   let fixture = Fixture::new();
@@ -944,8 +883,6 @@ fn a_create_publish_never_replaces() {
   );
 }
 
-/// A write removes the temporary files a crashed writer of the same target
-/// left, keeps those a live writer holds, and keeps other targets' ones.
 #[test]
 fn a_write_sweeps_temporary_files_of_dead_writers() {
   let fixture = Fixture::new();
@@ -966,8 +903,6 @@ fn a_write_sweeps_temporary_files_of_dead_writers() {
   );
 }
 
-/// A target name near the file name limit still gets a temporary file: the
-/// temporary name has a fixed length.
 #[test]
 fn a_long_file_name_is_written() {
   let fixture = Fixture::new();

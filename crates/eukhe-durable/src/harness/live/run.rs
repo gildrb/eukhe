@@ -14,13 +14,7 @@ use crate::types::{
   TypedEntryDraft,
 };
 
-/// A Harness clock reading as a pi-ai message timestamp. pi-ai timestamps are
-/// integral milliseconds (`u64`); TS would store any number, so a clock that
-/// returns a negative or fractional value is rejected explicitly.
-///
 /// # Errors
-///
-/// `now` is not a non-negative safe integer.
 pub(crate) fn timestamp(now: f64) -> SessionResult<u64> {
   let integral = now.fract() == 0.0 && (0.0..=eukhe_chord::json::MAX_SAFE_INTEGER).contains(&now);
   if !integral {
@@ -28,7 +22,6 @@ pub(crate) fn timestamp(now: f64) -> SessionResult<u64> {
       "Timestamp {now} is not a non-negative integer"
     )));
   }
-  // A non-negative safe integer converts exactly.
   #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -37,12 +30,7 @@ pub(crate) fn timestamp(now: f64) -> SessionResult<u64> {
   Ok(now as u64)
 }
 
-/// Start a run for `inputs`, placed input submissions: a new generation
-/// takes `pi.live.run`.
-///
 /// # Errors
-///
-/// Task creation, tracker, and JSON failures.
 pub async fn start_run(
   tx: &Tx,
   generation: &AnyTask,
@@ -55,12 +43,7 @@ pub async fn start_run(
   Ok(())
 }
 
-/// A generation owned by its conversation, with `input` (`pi.generation`'s
-/// `GenerationInput`).
-///
 /// # Errors
-///
-/// Task creation failures.
 pub async fn create_generation(
   tx: &Tx,
   generation: &AnyTask,
@@ -80,11 +63,7 @@ pub async fn create_generation(
   .await
 }
 
-/// Hand run control from `from` to `to`; the run's inputs move with it.
-///
 /// # Errors
-///
-/// Tracker and JSON failures.
 pub fn hand_over(live: &Draft, from: TaskId, to: TaskId) -> SessionResult<()> {
   if run_task_id(live)? == Some(from) {
     live.child("run")?.set("taskId", to_json(&to)?)?;
@@ -92,13 +71,7 @@ pub fn hand_over(live: &Draft, from: TaskId, to: TaskId) -> SessionResult<()> {
   Ok(())
 }
 
-/// Append a committed partial left by an interrupted, aborted, faulted, or
-/// orphaned attempt as an aborted assistant entry; the caller replaces or
-/// removes `generation`.
-///
 /// # Errors
-///
-/// Tracker, JSON, and append failures.
 pub async fn convert_partial(
   tx: &Tx,
   live: &Draft,
@@ -116,15 +89,7 @@ pub async fn convert_partial(
   Ok(())
 }
 
-/// Append a provider result and add its usage to `pi.usage` in the same
-/// commit.
-///
-/// REMINDER: every built-in writer of assistant entries goes through here, so
-/// the usage ledger stays complete.
-///
 /// # Errors
-///
-/// Document and append failures.
 pub async fn append_assistant(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -150,7 +115,6 @@ pub async fn append_assistant(
   .await
 }
 
-/// Input of the built-in compaction task (TS `CompactionInput`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionInput {
   pub reason: CompactionReason,
@@ -158,13 +122,7 @@ pub struct CompactionInput {
   pub instructions: Option<String>,
 }
 
-/// Create a compaction task with its status in this commit. `owner` is the
-/// generation that waits for it (a blocking compaction); without one it is
-/// conversation-owned, and `background` unless it is manual.
-///
 /// # Errors
-///
-/// Task creation, document, and JSON failures.
 pub async fn create_compaction(
   tx: &Tx,
   compaction: &AnyTask,

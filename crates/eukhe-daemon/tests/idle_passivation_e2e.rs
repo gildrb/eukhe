@@ -33,10 +33,6 @@ use daemon::supervisor_command;
 use process::Daemon;
 use process_table::process_alive;
 
-/// Whether `pid` still holds a process-table entry. On Linux that is its
-/// `/proc` entry, which a zombie keeps until its parent reaps it, so a
-/// supervisor that stops reaping the workers it retires fails the waits
-/// below; elsewhere the zombie-blind liveness probe answers.
 fn process_present(pid: u32) -> bool {
   if cfg!(target_os = "linux") {
     Path::new(&format!("/proc/{pid}")).exists()
@@ -60,7 +56,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -109,8 +104,6 @@ impl Client {
   }
 }
 
-/// The worker's token from its persisted descriptor (the same lookup the
-/// family e2e uses for the parent's token).
 fn worker_token(agent_dir: &Path, active_session_id: &str) -> Option<String> {
   let instances = std::fs::read_dir(agent_dir.join("daemon-workers")).ok()?;
   for instance in instances.flatten() {
@@ -132,8 +125,6 @@ fn worker_token(agent_dir: &Path, active_session_id: &str) -> Option<String> {
   None
 }
 
-/// The worker's pid from its persisted descriptor (the process the
-/// passivation must retire).
 fn worker_pid(agent_dir: &Path, active_session_id: &str) -> Option<u32> {
   let instances = std::fs::read_dir(agent_dir.join("daemon-workers")).ok()?;
   for instance in instances.flatten() {
@@ -163,9 +154,6 @@ fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
 const CHILD_ID: &str = "sub-0000000a";
 const CHILD_SESSION_ID: &str = "0a000000-0000-4000-8000-00000000000a";
 
-/// Spawn the `parked-kid` child through the durable host, admit its task,
-/// and long-poll it until its run settles (the parent's `eukhe.rlm.child`
-/// task drives exactly these keyed calls).
 async fn spawn_settled_child(children: &SupervisorChildSessions) -> RlmChildSession {
   let child = children
     .spawn(RlmChildSpawnRequest {
@@ -198,7 +186,6 @@ async fn spawn_settled_child(children: &SupervisorChildSessions) -> RlmChildSess
     ))
     .await
     .expect("prompt the child");
-  // The child settles done with a resident worker.
   let deadline = Instant::now() + Duration::from_secs(30);
   loop {
     let observation = children
@@ -221,11 +208,6 @@ async fn spawn_settled_child(children: &SupervisorChildSessions) -> RlmChildSess
   }
 }
 
-/// A settled RLM child's whole-worker idle passivation: the stop keeps
-/// the parent's roster row (done — the POSITIVE verdict), and the
-/// parent's `agent_message.send` passes the kin check, WAKES a fresh
-/// worker over the child's session file and delivers it labeled as the
-/// parent's.
 #[tokio::test]
 async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -322,8 +304,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
     "the idle passivation stop must succeed: {passivated}"
   );
 
-  // The child worker's PROCESS is GONE (TS's whole-worker eviction
-  // semantics: worker AND its kernel leave; the session file stays).
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {
     if !child_alive() {
@@ -434,8 +414,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
   );
 }
 
-/// The root active ids of the persisted worker descriptors (the
-/// descriptor file's stem is the worker's active session id).
 fn root_worker_ids(agent_dir: &Path) -> Vec<String> {
   let mut ids = Vec::new();
   let Ok(instances) = std::fs::read_dir(agent_dir.join("daemon-workers")) else {
@@ -469,14 +447,6 @@ fn root_worker_ids(agent_dir: &Path) -> Vec<String> {
   ids
 }
 
-/// The rename arm of the passivation-aware wake (TS
-/// `renameAgentFamilySession` resolving through the hydrated target): a
-/// revival re-keys the supervisor roster's child row to the revived
-/// worker's fresh id, and the revived worker's own idle passivation stops
-/// it again — after which only the child's DURABLE id still names the
-/// session. The parent's rename addresses that durable id; the host's
-/// wake launches a fresh worker over the child's session file and the
-/// rename lands there.
 #[tokio::test]
 async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_child() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -548,11 +518,8 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
   let child = spawn_settled_child(&children).await;
   let child_active_session_id = child.active_session_id.clone();
   let child_session_id = child.session_id.clone();
-  // The durable child session is its storage directory
-  // (`<child-dir>/<session-id>/`).
   let child_storage = std::path::Path::new(&child.session_dir).join(&child_session_id);
 
-  // THE FIRST PASSIVATION (same ask as the settled-child test).
   let child_token =
     worker_token(&agent_dir, &child_active_session_id).expect("the child worker's token");
   client.send_command(
@@ -580,8 +547,6 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
     "the attach by the durable id must wake the passivated child: {revived}"
   );
 
-  // The fresh worker's identity (its descriptor's root active id is the
-  // new routing id the roster row now carries).
   let deadline = Instant::now() + Duration::from_secs(30);
   let revived_active_session_id = loop {
     let ids = root_worker_ids(&agent_dir)
@@ -639,8 +604,6 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
             )
         });
 
-  // The durable oracle: the child's session carries the new name (its
-  // session document's `name`, written only by a woken worker).
   let entries = storage_text(&child_storage);
   assert!(
     entries.contains("\"renamed-lane\""),
@@ -648,10 +611,6 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
   );
 }
 
-/// An idle unowned ROOT passivates through the same worker-driven ask
-/// (TS `canEvictWorker` reaches roots and children alike) and resumes
-/// by its durable session id: the attach wakes a fresh worker over the
-/// saved file and the snapshot carries the pre-passivation transcript.
 #[tokio::test]
 async fn an_idle_root_passivates_and_resumes_by_its_durable_id_with_its_transcript() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -724,7 +683,6 @@ async fn an_idle_root_passivates_and_resumes_by_its_durable_id_with_its_transcri
     "the root's idle passivation must succeed: {passivated}"
   );
 
-  // The root worker's process is gone (the whole-worker stop).
   let deadline = Instant::now() + Duration::from_secs(60);
   while process_present(root_pid) {
     assert!(
@@ -755,8 +713,6 @@ async fn an_idle_root_passivates_and_resumes_by_its_durable_id_with_its_transcri
   );
 }
 
-/// Create a root session over the faux `script` and attach `client` to
-/// it; answers its active and durable ids.
 fn create_attached(
   client: &mut Client,
   name: &str,
@@ -797,7 +753,6 @@ fn create_attached(
   (active, durable)
 }
 
-/// Wait until `pid` left the process table, at most `budget`.
 async fn wait_gone(pid: u32, budget: Duration, what: &str) {
   let deadline = Instant::now() + budget;
   while process_present(pid) {
@@ -806,11 +761,6 @@ async fn wait_gone(pid: u32, budget: Duration, what: &str) {
   }
 }
 
-/// F5: a root its client left for another session (`/new`, `/resume`: a
-/// `detach` with reason `switch`) releases its worker once idle after the
-/// left grace, not after the 90-minute idle threshold (a left session is
-/// not kept running), and resumes by its durable id with its transcript.
-/// A left root with a turn in flight keeps its worker until the turn ends.
 #[tokio::test]
 async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -843,16 +793,12 @@ async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
     "busy-turn",
     &json!({ "type": "prompt", "activeSessionId": busy, "message": "busy turn" }),
   );
-  // The busy turn's model request holds until the test closes its
-  // connection.
   let (release, released) = std::sync::mpsc::channel::<()>();
   let provider_peer = std::thread::spawn(move || {
     let (connection, _) = listener.accept().expect("the held request connects");
     let _ = released.recv();
     drop(connection);
   });
-  // A session left before its first prompt (each `/new` of a `/new`
-  // spam): its window armed at create, before the attach.
   let (draft, _) = create_attached(
     &mut client,
     "draft",
@@ -866,7 +812,6 @@ async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
   let draft_pid = worker_pid(&agent_dir, &draft).expect("the draft worker's pid");
   let next_pid = worker_pid(&agent_dir, &next).expect("the next worker's pid");
 
-  // The client moves on (the TUI's `/new`): the earlier sessions left.
   let left_at = Instant::now();
   for (id, session) in [
     ("leave-left", &left),
@@ -906,7 +851,6 @@ async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
     "the attached session keeps its worker"
   );
 
-  // The left session resumes by its durable id with its transcript.
   let (mut fresh, _hello) = Client::connect(&socket);
   fresh.send_command(
     "resume-left",
@@ -924,10 +868,6 @@ async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
   );
 }
 
-/// A root whose last client simply disconnects (the window closed; no
-/// `detach` with reason `switch`) releases its worker after the leave
-/// grace, not after the 90-minute idle threshold: an idle unattached
-/// session does not stay resident.
 #[tokio::test]
 async fn a_root_whose_client_disconnects_releases_its_worker_once_idle() {
   let dir = tempfile::TempDir::new().expect("temp dir");

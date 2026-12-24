@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::{read_main_transcript, SessionLocation};
 
-/// The durable session storages in `sessions_dir` (directories holding a
-/// `main.jsonl`), sorted by path.
 pub fn session_dirs(sessions_dir: &Path) -> Vec<PathBuf> {
   let mut dirs: Vec<PathBuf> = std::fs::read_dir(sessions_dir).map_or_default(|entries| {
     entries
@@ -19,16 +17,12 @@ pub fn session_dirs(sessions_dir: &Path) -> Vec<PathBuf> {
   dirs
 }
 
-/// One stored session's main conversation: its agent (`pi.agent`) and its
-/// entries oldest-first, as JSON.
 pub struct Transcript {
   pub agent: serde_json::Value,
   pub entries: Vec<serde_json::Value>,
 }
 
 impl Transcript {
-  /// The text of every model message, in order (user prompts, assistant
-  /// answers, custom rows that reach the model).
   pub fn message_texts(&self) -> Vec<String> {
     self
       .entries
@@ -45,8 +39,6 @@ impl Transcript {
       .collect()
   }
 
-  /// The text of every user and assistant message, in order (the chat
-  /// rows, without the custom rows).
   pub fn chat_texts(&self) -> Vec<String> {
     self
       .entries
@@ -64,7 +56,6 @@ impl Transcript {
       .collect()
   }
 
-  /// The entries of `kind` (`pi.user`, `pi.assistant`, `eukhe.custom`, ...).
   pub fn of_kind(&self, kind: &str) -> Vec<&serde_json::Value> {
     self
       .entries
@@ -73,7 +64,6 @@ impl Transcript {
       .collect()
   }
 
-  /// The `eukhe.custom` rows of `custom_type` (their `data`).
   pub fn custom_rows(&self, custom_type: &str) -> Vec<&serde_json::Value> {
     self
       .of_kind("eukhe.custom")
@@ -84,30 +74,19 @@ impl Transcript {
   }
 }
 
-/// Read the main transcript of the durable storage `dir`.
-///
 /// # Panics
-///
-/// When the storage cannot be read.
 pub fn read_transcript(dir: &Path) -> Transcript {
   load_transcript(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
 }
 
-/// The main transcript of the durable storage `dir`, `None` while it cannot
-/// be read (not created yet), for a poll that waits on a live session.
 pub fn try_read_transcript(dir: &Path) -> Option<Transcript> {
   load_transcript(dir).ok()
 }
 
-/// The durable storage a legacy session file imports into on its first
-/// open (`<sessions>/<stem>/`).
 pub fn legacy_storage(file: &Path) -> PathBuf {
   SessionLocation::Legacy(file.to_path_buf()).storage_dir()
 }
 
-/// Whether one of the durable storage `dir`'s JSONL files carries `needle`
-/// (a document value the transcript read does not surface, such as the
-/// `eukhe.daemon.session` name).
 pub fn storage_contains(dir: &Path, needle: &str) -> bool {
   std::fs::read_dir(dir).is_ok_and(|mut entries| {
     entries.any(|entry| {
@@ -122,8 +101,6 @@ pub fn storage_contains(dir: &Path, needle: &str) -> bool {
   })
 }
 
-/// The read runs its own runtime on a scoped thread, so async tests (whose
-/// runtime already drives the calling thread) can read too.
 fn load_transcript(dir: &Path) -> Result<Transcript, String> {
   let transcript = std::thread::scope(|scope| {
     scope

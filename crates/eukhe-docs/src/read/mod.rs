@@ -21,14 +21,10 @@ pub use selector::SelectorError;
 pub(crate) use view::line_count;
 use view::{Facts, Gate, Note, View};
 
-/// Marker between non-contiguous spans.
 const ELLIPSIS: &str = "…";
-/// Bytes sniffed for a NUL.
 const BINARY_SNIFF_BYTES: usize = 8192;
-/// Lines in the range a notice gives for a file too large to edit.
 const LARGE_FILE_RANGE_LINES: usize = 2000;
 
-/// Why a read failed; the message is model-facing.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
   #[error("Path '{0}' not found")]
@@ -76,26 +72,19 @@ fn open_error(
   }
 }
 
-/// One inclusive, one-based span of source lines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LineSpan {
   pub start_line: usize,
   pub end_line: usize,
 }
 
-/// One shown row of a read or grep result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Row {
-  /// The one-based source line the row shows.
   pub line: u32,
-  /// The 0-based index of the row's line in the rendered text
-  /// ([`ReadView::rendered`], `GrepOutput::render()`).
   pub at: usize,
 }
 
 impl Row {
-  /// Append the numbered part of a read or grep row, after any marker.
-  /// Print the full number even when the edit anchor has to saturate.
   pub(crate) fn write(
     out: &mut String,
     at: usize,
@@ -110,14 +99,11 @@ impl Row {
   }
 }
 
-/// A read result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReadView {
-  /// The edit anchor: cwd-relative, `~/`-shortened, or absolute.
   pub path: String,
   pub absolute: PathBuf,
   pub content: ReadContent,
-  /// The model-facing text: the projection, then one line per notice.
   pub rendered: String,
   pub diags: Vec<Notice>,
 }
@@ -126,33 +112,19 @@ pub struct ReadView {
 pub enum ReadContent {
   File(FileView),
   Directory(Vec<DirEntry>),
-  /// A PNG or JPEG read without a selector: the model sees the image.
   Image(ImageView),
 }
 
-/// A read file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileView {
-  /// The file tag; `None` when the file is over the size limit or not
-  /// UTF-8 (a lossy `:raw` read).
   pub tag: Option<String>,
-  /// The whole text, LF-normalized, without BOM.
   pub text: String,
-  /// Addressable lines in `text`.
   pub total_lines: usize,
-  /// Source spans the projection shows (context lines included).
   pub shown: Vec<LineSpan>,
-  /// The numbered rows shown, with their place in `rendered`; empty for a
-  /// `:raw` read.
   pub rows: Vec<Row>,
 }
 
-/// Read `authored` (which may carry a `:selector`) relative to `cwd`.
-///
 /// # Errors
-///
-/// The path is missing or unreadable, the selector is invalid, or the file
-/// is binary without `:raw`.
 pub(crate) fn read(
   store: &EditStore,
   cwd: &Path,
@@ -171,17 +143,7 @@ pub(crate) fn read(
   project_path(store, cwd, home, authored, absolute, &real, selector, gate)
 }
 
-/// Read the internal URL `url` (whose path may carry a `:selector`):
-/// `locate` turns the names the path reaches under its scheme's root into
-/// the file or directory to read and that root (`None`: there is none).
-/// The real path (symlinks followed) must stay under the root's real path,
-/// and the read opens that checked real path. Display paths stay relative
-/// to `cwd`.
-///
 /// # Errors
-///
-/// The path goes above its root, as written or through a symlink, `locate`
-/// finds nothing, the path or the root has no real path, or as [`read`].
 pub(crate) fn read_under(
   store: &EditStore,
   cwd: &Path,
@@ -232,9 +194,6 @@ pub(crate) fn read_under(
   )
 }
 
-/// Project the file or directory at `absolute`, opened at `real` (its
-/// resolved path), after `gate` let the read (a list, for a directory) of
-/// `real`; `authored` names it in a not-found message.
 #[allow(
   clippy::too_many_arguments,
   reason = "each argument is one part of the read; a struct would only rename them"
@@ -373,8 +332,6 @@ fn project_path(
   })
 }
 
-/// The edit anchor of `path`: relative inside `cwd`, `~/...` inside
-/// `home`, else absolute (omp `format_read_anchor`).
 #[must_use]
 pub fn display_path(path: &Path, cwd: &Path, home: Option<&Path>) -> String {
   if let Ok(relative) = path.strip_prefix(cwd) {
@@ -398,12 +355,10 @@ fn to_usize(line: u64) -> usize {
   usize::try_from(line).unwrap_or(usize::MAX)
 }
 
-/// What a read shows of a file, written out.
 struct Page {
   text: String,
   diags: Vec<Notice>,
   shown: Vec<LineSpan>,
-  /// Numbered rows, with `at` counted in `text`.
   rows: Vec<Row>,
 }
 
@@ -431,15 +386,11 @@ fn remaining(label: &str, count: u64, next: impl std::fmt::Display) -> Notice {
   }
 }
 
-/// The text, rows and notices of what the core decided a read of `lines`
-/// shows (`label` names the file, `size` is its size in bytes).
 fn page(lines: &Projection<'_>, shown: &View, label: &str, size: u64) -> Page {
   let total = shown.total;
   let mut text = String::new();
   let mut rows = Vec::new();
   let mut spans = Vec::with_capacity(shown.spans.len());
-  // Numbered pages with a tag start one row below the header. Each gap
-  // consumes one more row; no need to rescan the preceding spans.
   let mut at = usize::from(shown.tag);
   for span in &shown.spans {
     spans.push(LineSpan {

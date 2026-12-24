@@ -5,25 +5,11 @@ use super::{
   FamilyIdentity, FamilyRoster, SupervisorLink, Value,
 };
 
-/// `agent_observe.*` controller for daemon workers: message previews and
-/// full session summaries from the supervisor. The roster this controller
-/// reports is the caller's parent and own children plus the caller's own
-/// row, derived from the same durable parent edges `agent_message.send`
-/// resolves through; a `list_agents()` never shows a sibling or another
-/// tree, and a relationship label never claims an edge the recorded
-/// topology lacks.
 pub(crate) struct LinkAgentObserveController {
   link: Arc<SupervisorLink>,
-  /// This worker's live active session id (the family-scope anchor).
   active_session_id: String,
-  /// The worker's supervisor token; `None` for a headless session, which
-  /// has no authenticated worker identity and therefore no peer list.
   worker_token: Option<String>,
-  /// This worker's own session summary, pushed at create and rename
-  /// (the durable identity the edge classification reads).
   own_summary: Arc<std::sync::Mutex<Option<Value>>>,
-  /// This session's resident RLM children (the registry join for Child
-  /// rows the roster may not list).
   children: Option<Arc<crate::rlm_children::SupervisorChildSessions>>,
 }
 
@@ -64,8 +50,6 @@ impl AgentObserveController for LinkAgentObserveController {
   }
 
   async fn list_peers(&self) -> anyhow::Result<Vec<AgentPeerSummary>> {
-    // Peer discovery is authenticated by the worker token. A headless
-    // session has no worker identity, so it has no peers to list.
     let Some(token) = self.worker_token.as_deref() else {
       return Ok(Vec::new());
     };
@@ -149,20 +133,12 @@ impl AgentObserveController for LinkAgentObserveController {
   }
 }
 
-/// Flatten the supervisor's roster rows into observation summaries of the
-/// caller's reach: the caller's own row (`isCurrent`), its parent, and its
-/// own children — and nothing else. The relationship of each row derives
-/// from the recorded durable edges ([`family_of`], the same
-/// classification `agent_message.send` resolves through), never from the
-/// row's runtime kind alone. Rows keep the roster order.
 pub(super) fn summaries_from_roster(
   sessions: &[Value],
   identity: &FamilyIdentity,
   children: &[crate::rlm_children::RlmChildIdentity],
 ) -> Vec<AgentObserveSummary> {
   let family = family_of(sessions, identity, |row| {
-    // Observation joins only on live ids, not the durable aliases a
-    // send can resolve after worker replacement.
     row_routing_id(row).is_some_and(|id| children.iter().any(|child| child.active_session_id == id))
   });
   let mut selected: Vec<(usize, Option<AgentFamilyRelationship>)> = family
@@ -262,8 +238,6 @@ pub(super) fn summaries_from_roster(
     .collect()
 }
 
-/// One peer row from the live roster, excluding the caller itself and rows
-/// without a live session address.
 fn peer_summary_from_row(row: &Value, own_active_session_id: &str) -> Option<AgentPeerSummary> {
   let active_session_id = row_str(row, "activeSessionId")?;
   if active_session_id == own_active_session_id {
@@ -298,7 +272,6 @@ fn peer_summary_from_row(row: &Value, own_active_session_id: &str) -> Option<Age
   })
 }
 
-/// Concatenate a stored message's content into preview text.
 fn message_preview_text(message: &Value) -> String {
   match message.get("content") {
     Some(Value::String(text)) => text.clone(),

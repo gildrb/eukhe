@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fallback_notice_once
-#
-# PROOF: by induction on the passes, a session's notices hold no key twice
-# and none of the keys shown before it (afh.inv): a pass notices only a
-# key not shown, which joins the shown keys for the passes after it.
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../laws/aux_fallback/model.bend as AuxFallback

@@ -6,14 +6,11 @@ use super::work_list::Stopped;
 use crate::agent_messaging::sanitize_message_header_value;
 use serde::{Deserialize, Serialize};
 
-/// Cap on the one-line task label shown in kernel rosters.
 const LABEL_MAX_CHARS: usize = 200;
 const ELLIPSIS: &str = "...";
 
-/// The reason a deleted running child's notice carries.
 pub(crate) const DELETED_BY_PARENT: &str = "Deleted by parent orchestrator";
 
-/// How a child run ended, as reported to the parent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -21,25 +18,20 @@ pub(crate) const DELETED_BY_PARENT: &str = "Deleted by parent orchestrator";
   rename_all_fields = "camelCase"
 )]
 pub(crate) enum ChildReport {
-  /// The parent deleted a still-running child.
   Cancelled {
     session_name: String,
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handback: Option<HandbackOutcome>,
   },
-  /// The child finished its task without sending an agent message back.
   CompletedWithoutReply {
     session_name: String,
     last_assistant_text_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handback: Option<HandbackOutcome>,
-    /// The verdict of the child's acceptance on its final state, when
-    /// its parent gave it checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
   },
-  /// The child answered with items of its work list left.
   Stopped {
     session_name: String,
     stopped: Stopped,
@@ -49,8 +41,6 @@ pub(crate) enum ChildReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
   },
-  /// The child's run failed. `failure` is absent on a report checkpointed
-  /// before failures were typed.
   Failed {
     session_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,26 +48,18 @@ pub(crate) enum ChildReport {
     error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handback: Option<HandbackOutcome>,
-    /// The verdict of the child's acceptance on its final state, when
-    /// its parent gave it checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
   },
 }
 
 impl ChildReport {
-  /// The typed origin of the report input.
   pub(crate) fn origin(&self) -> InputOrigin {
     InputOrigin::Report {
       report: self.report(),
     }
   }
 
-  /// The follow-up text: `[child-exited: cancelled|no-reply child:<name>]`,
-  /// `[child-stopped: <left> of <items> items left child:<name>]` or
-  /// `[child-failed: <failure> child:<name>]` with the reason, the items
-  /// left and the preview, or the error as the body, then the verdict of
-  /// the child's acceptance, then the workspace hand-back.
   pub(crate) fn text(&self) -> String {
     let (mut body, preview, acceptance, handback) = match self {
       Self::Cancelled {
@@ -162,7 +144,6 @@ impl ChildReport {
   }
 }
 
-/// One-line task label: the collapsed prompt, capped for roster rows.
 pub(crate) fn rlm_child_label(prompt: &str) -> String {
   let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
   if collapsed.is_empty() {

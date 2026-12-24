@@ -1,6 +1,3 @@
-# eukhe: lemmas of the desk's safety proofs that call nothing of the
-# desk: Bool, Nat and String facts (String.eq is equality).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
@@ -8,9 +5,6 @@ import ../../../laws/auth_flight/entry.bend as S
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../../laws/auth_flight/safety.bend as SS
 import ./entry.bend as LAE
-
-# Logic
-# -----
 
 def ad.and_l(+a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -41,16 +35,12 @@ def ad.or_r(+a: Bool, +b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == Tr
     case False{}:
       h
 
-# a Bool and its value
 def ad.which(b: Bool) -> (&v: Bool -> {b == v : Bool}):
   match b:
     case True{}:
       (True{}, {==})
     case False{}:
       (False{}, {==})
-
-# Nat
-# ---
 
 def ad.eq_true(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -86,7 +76,6 @@ def ad.lt_self(n: Nat) -> {Nat.is_lt(n, 1n+n) == True{} : Bool}:
     case 1n+p:
       ad.lt_self(p)
 
-# a number below b is not b
 def ad.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -125,9 +114,6 @@ def ad.le_succ_r(n: Nat) -> {Nat.is_le(n, 1n+n) == True{} : Bool}:
     case 1n+p:
       ad.le_succ_r(p)
 
-# x + a <= x + b when a <= b
-
-# a <= x + a
 def ad.le_add_l(x: Nat, +a: Nat) -> {Nat.is_le(a, Nat.add(x, a)) == True{} : Bool}:
   match x:
     case 0n:
@@ -142,7 +128,6 @@ def ad.le_add_mono(x: Nat, a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}
     case 1n+p:
       ad.le_add_mono(p, a, b, h)
 
-# b + (1 + c) == 1 + (b + c)
 def ad.add_succ(b: Nat, +c: Nat) -> {1n+Nat.add(b, c) == Nat.add(b, 1n+c) : Nat}:
   match b:
     case 0n:
@@ -150,11 +135,6 @@ def ad.add_succ(b: Nat, +c: Nat) -> {1n+Nat.add(b, c) == Nat.add(b, 1n+c) : Nat}
     case 1n++p:
       Equal.cong(Nat, Nat, x => 1n+x, 1n+Nat.add(p, c), Nat.add(p, 1n+c), ad.add_succ(p, c))
 
-# Strings
-# -------
-
-
-# a + (b + c) == b + (a + c)
 def ad.add_swap(a: Nat, +b: Nat, +c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(b, Nat.add(a, c)) : Nat}:
   match a:
     case 0n:
@@ -220,7 +200,6 @@ def ad.str_fin(+a: String, +b: String, c: Cmp, ec: {String.order(a, b) == c : Cm
     case GT{}:
       Logic.absurd({a == b : String}, e)
 
-# String.eq is equality
 def ad.str_sound(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   ad.str_fin(a, b, String.order(a, b), {==}, e)
 
@@ -267,6 +246,5 @@ def ad.str_sym_fin(+a: String, +b: String, v: Bool, +ev: {String.eq(a, b) == v :
     case False{}:
       ev
 
-# String.eq differs both ways
 def ad.str_ne_sym(+a: String, +b: String, h: {String.eq(b, a) == False{} : Bool}) -> {String.eq(a, b) == False{} : Bool}:
   ad.str_sym_fin(a, b, String.eq(a, b), {==}, h)

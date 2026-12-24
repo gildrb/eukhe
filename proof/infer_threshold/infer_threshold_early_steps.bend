@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_early_steps
-# Induction on the run, generalized over the index of its first request:
-# with a positive margin a request is over some threshold exactly when it
-# reaches the background one (LAThreshold.gt.over: over the limit, it is
-# over the lower background threshold too), the test first_at makes.
-
 import Base
 import ../../bend/infer.bend as If
 import ../../bend/infer_threshold.bend as M

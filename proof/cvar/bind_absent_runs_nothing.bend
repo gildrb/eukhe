@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW bind_absent_runs_nothing
-# Bind by bind: each is of another key (LE.ex.miss), so the lookup goes on;
-# past the last one there is nothing to run.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as CvarEntry

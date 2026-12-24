@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW kernel_sweep_terms_exact
-# Each term by induction on the files, one case per kind and owner.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

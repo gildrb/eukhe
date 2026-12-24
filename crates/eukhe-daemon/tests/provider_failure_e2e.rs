@@ -29,36 +29,20 @@ mod supervisor;
 use supervisor::process::Daemon;
 use supervisor::spawn_supervisor;
 
-// The durable session storage reader the CLI e2e suites share.
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
-/// A mock OpenAI-completions provider: the first `failures` requests get a
-/// 500 with an OpenAI-style error body; the rest get one fixed SSE answer.
 struct FailingMock {
   requests: Arc<Mutex<usize>>,
-  /// When each counted request arrived, in order.
   arrivals: Arc<Mutex<Vec<Instant>>>,
   port: u16,
 }
 
-/// How the mock rejects its first `failures` requests.
 #[derive(Clone, Copy)]
 enum MockRejection {
-  /// A plain 500 with an OpenAI-style server-error body.
   ServerError,
-  /// The rate-limit storm shape: 429 with `Retry-After` and the
-  /// "Too many concurrent requests" body.
   RateLimit { retry_after_secs: u64 },
-  /// THE 402 REGRESSION (the diagnosis's variant B): a wallet-drain
-  /// 402 whose body carries the `invalid_request_error`
-  /// type text — the shape that classified permanent on the first
-  /// attempt and settled SILENTLY (no retry episode, so no outcome
-  /// row) before the failure-scoped disclosure.
   PaymentRequired,
-  /// A stream the provider ends mid-turn: response headers and one
-  /// content chunk, then the connection closes with no terminal
-  /// marker — the terminated-stream shape the stream budget retries.
   MidStreamCut,
 }
 
@@ -99,7 +83,6 @@ impl FailingMock {
     *self.requests.lock().expect("mock lock")
   }
 
-  /// The time between each counted request and the next.
   fn gaps(&self) -> Vec<Duration> {
     let arrivals = self.arrivals.lock().expect("mock lock");
     arrivals
@@ -171,8 +154,6 @@ fn serve(
   };
   if index <= failures {
     if let MockRejection::MidStreamCut = rejection {
-      // Headers and one content chunk, then the connection closes:
-      // no terminal marker, no error frame — the silent drop.
       let payload = format!(
         "data: {}\n\n",
         json!({"role": "assistant", "content": "partial"})
@@ -186,7 +167,6 @@ fn serve(
     }
     let (status_line, headers, body) = match rejection {
             MockRejection::MidStreamCut => {
-                // Taken by the early return above; the match stays total.
                 ("HTTP/1.1 200 OK", String::new(), String::new())
             }
             MockRejection::ServerError => (
@@ -234,7 +214,6 @@ fn serve(
   write_answer(&mut stream, answer)
 }
 
-/// One successful streamed completion carrying `content`.
 fn write_answer(stream: &mut TcpStream, content: &str) -> std::io::Result<()> {
   let mut payload = String::new();
   for data in [
@@ -257,8 +236,6 @@ mod event_client;
 type Client = event_client::Client<60, 120>;
 
 impl Client {
-  /// Collect session events until one matching `found` arrived (each line
-  /// read is bounded by `read_line`'s own deadline).
   fn read_until_event(&mut self, what: &str, found: impl Fn(&Value) -> bool) {
     let deadline = Instant::now() + Duration::from_mins(2);
     while !self.events.iter().any(&found) {
@@ -269,10 +246,6 @@ impl Client {
   }
 }
 
-/// Shared harness: supervisor + models.json + fast retry settings + a
-/// created, attached session. The supervisor handle must outlive the test
-/// body: dropping it kills the supervisor process and closes the client
-/// socket mid-turn.
 fn setup(
   name: &str,
   failures: usize,
@@ -281,7 +254,6 @@ fn setup(
   setup_with_rejection(name, failures, answer, MockRejection::ServerError)
 }
 
-/// The shared harness with a choosable mock rejection mode (the 429 storm).
 #[allow(clippy::type_complexity)]
 fn setup_with_rejection(
   name: &str,
@@ -292,9 +264,6 @@ fn setup_with_rejection(
   setup_world(name, failures, answer, rejection, ChatMemory::Off, None)
 }
 
-/// The shared harness with the stream budget set (`model.streamRetries`)
-/// and the retry budget capped (`retry.maxRetries`), for the turn-level
-/// stream-cut tests.
 #[allow(clippy::type_complexity)]
 fn setup_with_rejection_budget(
   name: &str,
@@ -314,25 +283,14 @@ fn setup_with_rejection_budget(
   )
 }
 
-/// What a mock's `/memory` route answers: the chat-memory compactor's
-/// summary.
 const MEMORY_ANSWER: &str = "user: said hi";
 
-/// Whether the supervisor's chat memory runs in the harness's world.
 #[derive(Clone, Copy)]
 enum ChatMemory {
-  /// No chat memory: its compactor, without a model of its own, would
-  /// run on the session's model, and its requests would land in the
-  /// session's provider accounting.
   Off,
-  /// Chat memory on, its compactor on `memory.model` =
-  /// `chat-memory/summarizer`: a second provider with credentials,
-  /// routed to the mock's `/memory`.
   OnItsOwnModel,
 }
 
-/// The shared harness with a choosable mock rejection mode and chat
-/// memory.
 #[allow(clippy::type_complexity)]
 fn setup_world(
   name: &str,
@@ -437,10 +395,6 @@ fn event_types(events: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// The end of the episode's `provider_retry_outcome` row pair. The row can
-/// trail the turn's `agent_end`, so the prompt's response and a quiet
-/// socket after it can both come before it: a test that reads the row
-/// waits for this event first.
 fn is_retry_outcome_end(event: &Value) -> bool {
   event.get("type").and_then(Value::as_str) == Some("message_end")
     && event["message"]["role"] == "custom"
@@ -459,7 +413,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
   client.read_until_event("the episode's outcome row", is_retry_outcome_end);
   client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-  // The retry policy applied: one initial request plus two retries.
   assert_eq!(mock.count(), 3, "requests: initial + 2 retries");
 
   let types = event_types(&client.events);
@@ -490,7 +443,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     types.iter().filter(|t| *t == "auto_retry_start").count() == 2,
     "two retry starts expected, events: {types:?}"
   );
-  // Each retry start carries the attempt and delay (50ms then 100ms).
   let starts: Vec<&Value> = client
     .events
     .iter()
@@ -509,7 +461,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     assert!(delay <= high, "jittered delay {delay} above {high}");
   }
 
-  // The loop closes with the final failure surfaced.
   let end = client
     .events
     .iter()
@@ -523,8 +474,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     .expect("final error")
     .contains("mock provider overloaded"));
 
-  // The failed assistant message reached the transcript: message_end with
-  // stopReason error and the provider message.
   let failure = client
     .events
     .iter()
@@ -585,12 +534,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     .contains("mock provider overloaded"));
 }
 
-/// Regression (the nightly of 2026-11-22: with chat memory on, a run
-/// whose model gave up went on with the compactor's `memory.model` and the
-/// failure never surfaced): `memory.model` is configured for a side job,
-/// not the run's work, so a run whose only work model fails ends with
-/// that failure, though the memory model's provider has credentials and
-/// answers.
 #[test]
 fn a_failed_run_never_goes_on_with_the_memory_model() {
   let (_dir, mock, _supervisor, mut client, session_id) = setup_world(
@@ -637,22 +580,6 @@ fn a_failed_run_never_goes_on_with_the_memory_model() {
     .contains("mock provider overloaded"));
 }
 
-/// The 429-storm simulation (operator ruling 2026-09-23): a provider that
-/// rate-limits with `Retry-After` gets retried with bounded exponential
-/// backoff — requests cap at initial + maxRetries (never spam), and the
-/// episode leaves exactly ONE durable outcome row while the per-attempt
-/// failures still persist and stream (full transcript fidelity; the TUI
-/// collapses the rows).
-///
-/// pi-durable decides the waits: its generation retry draws a full-jitter
-/// wait under the policy's exponential step (`baseDelayMs * 2^(attempt-1)`)
-/// and never retries before the server's `Retry-After` (capped at
-/// `retry.provider.maxRetryDelayMs`), so both waits here are the
-/// requested second. The provider sees that second: each retry arrives at
-/// least a second after the request it retries. The wire's `delayMs` is
-/// what is LEFT of the wait when the worker translates the retry start
-/// (translator.rs `retry_start`), so it is at most the wait and shrinks
-/// when the translation runs late (a loaded machine read 768 and 0).
 #[test]
 fn storm_429_caps_requests_and_leaves_one_outcome_row() {
   let (_dir, mock, _supervisor, mut client, session_id) = setup_with_rejection(
@@ -672,13 +599,9 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
   client.read_until_event("the episode's outcome row", is_retry_outcome_end);
   client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-  // The request cap: one initial request + maxRetries (2) retries. A
-  // storm can never spam the endpoint past the policy budget.
   assert_eq!(mock.count(), 3, "requests: initial + 2 retries");
 
   let types = event_types(&client.events);
-  // Both 429 attempts stream their failures (wire parity with TS), two
-  // retry starts pace the waits, and the loop closes recovered.
   let failed_attempts = client
     .events
     .iter()
@@ -709,13 +632,9 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
         .contains("Too many concurrent requests"),
       "the 429 text: {start}"
     );
-    // What is left of the wait never exceeds it: the server's second,
-    // which outranks the 50/100 ms ladder draws, with rounding headroom.
     let delay = start["delayMs"].as_u64().expect("delayMs");
     assert!(delay <= 1_400, "Retry-After delay {delay} above 1400");
   }
-  // The provider's view: every retry waited the server's whole second
-  // (1 ms less for the millisecond stamps of the retry's due time).
   let gaps = mock.gaps();
   assert!(
     gaps.len() == 2 && gaps.iter().all(|gap| *gap >= Duration::from_millis(999)),
@@ -729,8 +648,6 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
     .expect("auto_retry_end");
   assert_eq!(end["success"], true);
 
-  // ONE durable outcome row: broadcast as the custom pair right after
-  // the auto_retry_end frame, naming the recovered error.
   let outcome = client
     .events
     .iter()
@@ -748,8 +665,6 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
   assert_eq!(outcome["message"]["details"]["success"], true);
   assert_eq!(outcome["message"]["details"]["attempts"], 2);
 
-  // The transcript holds the per-attempt failures (full fidelity — the
-  // collapse is a TUI presentation rule) plus exactly ONE outcome row.
   client.wire.send_command(
     "g1",
     &json!({ "type": "get_messages", "activeSessionId": session_id }),
@@ -770,13 +685,6 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
   assert_eq!(outcomes, 1, "exactly one outcome row: {list:?}");
 }
 
-/// THE 402 REGRESSION (the diagnosis's variant B — the Mac's per-turn
-/// shape): a wallet-drain 402 whose body carries the
-/// `invalid_request_error` type text must (1) classify by STATUS — the
-/// deterministic `payment_required` kind — so it settles on the FIRST
-/// attempt with no retry ladder burning 13-15s on a dead wallet, and
-/// (2) still emit the failure-scoped disclosure row: the turn never
-/// settles as a silent empty message.
 #[test]
 fn payment_402_settles_once_with_the_disclosure() {
   let (_dir, mock, _supervisor, mut client, session_id) =
@@ -790,12 +698,8 @@ fn payment_402_settles_once_with_the_disclosure() {
   client.read_until_event("the episode's outcome row", is_retry_outcome_end);
   client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-  // The 402 is permanent on the first attempt: exactly ONE provider
-  // request, no retry ladder on the dead wallet.
   assert_eq!(mock.count(), 1, "requests: the 402 settles once");
 
-  // The failure-scoped disclosure row fired with attempt 0 (the
-  // pre-fix silent arm: no episode, no row).
   let outcome_pair: Vec<&Value> = client
     .events
     .iter()
@@ -827,12 +731,6 @@ fn payment_402_settles_once_with_the_disclosure() {
   );
 }
 
-/// THE AUTONOMOUS-SIDE 402 REGRESSION (the diagnosis's repro contract): an
-/// autonomous run whose turn dies on the wallet-drain 402 refuses the NEXT
-/// continuation — the pre-fix behavior minted a fresh continuation into
-/// the dead provider every boundary (the operator's 64-cycle hot loop).
-/// The turn's disclosure row still fires (BUG 1), and exactly ONE provider
-/// request runs: the loop is dead at the first failed boundary.
 #[test]
 fn auto_continuation_refuses_after_the_402_corpse() {
   let (dir, mock, _supervisor, mut client, session_id) = setup_with_rejection(
@@ -875,12 +773,8 @@ fn auto_continuation_refuses_after_the_402_corpse() {
     "the failure is the turn's 402: {failure}"
   );
 
-  // The single failed turn: ONE provider request (the 402 is
-  // permanent), NO continuation after it.
   assert_eq!(mock.count(), 1, "no continuation loop: one request total");
 
-  // The durable run state: the run is on, and the errored turn spent no
-  // continuation.
   let storage = durable_store::session_dirs(&dir.path().join("agent").join("sessions"));
   assert_eq!(storage.len(), 1, "one session storage: {storage:?}");
   let run = stored_autonomous(&storage[0]);
@@ -898,7 +792,6 @@ fn auto_continuation_refuses_after_the_402_corpse() {
     event_types(&client.events)
   );
 
-  // The failure-scoped disclosure row still fired (BUG 1).
   let outcome_rows = client
     .events
     .iter()
@@ -910,8 +803,6 @@ fn auto_continuation_refuses_after_the_402_corpse() {
   );
 }
 
-/// The main conversation's stored `eukhe.autonomous` document in the
-/// durable storage `dir`.
 fn stored_autonomous(dir: &Path) -> Value {
   use eukhe_core::durable::{read_main_transcript, read_session_document, SessionLocation};
   let location = SessionLocation::Durable(dir.to_path_buf());
@@ -937,10 +828,6 @@ fn stored_autonomous(dir: &Path) -> Value {
   serde_json::to_value(run).expect("autonomous JSON")
 }
 
-/// A direct-transport client (thin-supervisor stage 2): ticket from the: ticket from the
-/// supervisor, `peer_auth` + `attach` on the worker's own socket. The turn
-/// events must stream live on this path (the per-connection fan-out writes
-/// while the routed command is still in flight).
 struct DirectClient {
   stream: std::os::unix::net::UnixStream,
 }
@@ -1003,8 +890,6 @@ impl DirectClient {
     (header, payload)
   }
 
-  /// One frame read that returns `None` at `deadline` instead of panicking:
-  /// for bounded post-response drains whose end is "no more frames".
   fn read_frame_soft(&mut self, deadline: Instant) -> Option<(Value, Value)> {
     let mut prefix = [0u8; 8];
     read_exact_soft(&mut self.stream, &mut prefix, deadline)?;
@@ -1037,8 +922,6 @@ impl DirectClient {
   }
 }
 
-/// One frame read with a soft deadline: `None` when no complete
-/// frame arrives in time (a worker close still panics mid-frame).
 fn read_exact_soft(
   stream: &mut std::os::unix::net::UnixStream,
   buffer: &mut [u8],
@@ -1065,7 +948,6 @@ fn read_exact_soft(
 fn provider_failure_surfaces_on_the_direct_transport_path() {
   let (_dir, mock, _supervisor, mut client, session_id) = setup("direct", 5, "never reached");
 
-  // Ticket -> peer_auth -> attach on the worker's own socket.
   client.wire.send_command(
     "ticket",
     &json!({ "type": "get_direct_worker_transport", "activeSessionId": session_id }),
@@ -1078,8 +960,6 @@ fn provider_failure_surfaces_on_the_direct_transport_path() {
     &session_id,
   );
 
-  // The prompt rides the direct connection; the session events stream
-  // live on the same socket while the command is in flight.
   direct.send_frame(
     "prompt_and_wait",
     "p-direct",
@@ -1161,7 +1041,6 @@ fn provider_failure_surfaces_on_the_direct_transport_path() {
     .expect("error message")
     .contains("mock provider overloaded"));
 
-  // The retry policy applied on this path too: initial + two retries.
   assert_eq!(mock.count(), 3, "requests: initial + 2 retries");
 }
 
@@ -1176,7 +1055,6 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
   assert_eq!(done["success"], true, "prompt must succeed: {done}");
   client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-  // Two failures then the third attempt succeeds.
   assert_eq!(mock.count(), 3);
 
   let types = event_types(&client.events);
@@ -1194,7 +1072,6 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
   assert_eq!(end["attempt"], 2);
   assert!(end.get("finalError").is_none(), "no final error: {end}");
 
-  // The recovered reply is the turn's final message.
   let last_message = client
     .events
     .iter()
@@ -1222,8 +1099,6 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
     Some(&json!("user")),
     "the run opens with the prompt: {messages:?}"
   );
-  // The run's attempts in order: both failed rows, then the recovered
-  // answer (full fidelity: the failures stay in the run's message set).
   let attempts: Vec<&Value> = messages
     .iter()
     .filter(|message| message["role"] == "assistant")
@@ -1254,13 +1129,6 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
   );
 }
 
-/// THE TERMINATED STREAM: a provider that ends its response mid-turn
-/// (headers and one chunk, no terminal marker) spends the stream budget
-/// (`model.streamRetries`): the cuts retry the same model with the retry
-/// policy's backoff, and a cut past the budget fails the turn on
-/// today's path with the cuts and their cause named - the model, the
-/// cut count, the last failure, and `model.backups` - instead of the
-/// bare transport word.
 #[test]
 fn a_terminated_stream_spends_the_stream_budget_and_names_the_cuts() {
   let (_dir, mock, _supervisor, mut client, session_id) =
@@ -1270,12 +1138,8 @@ fn a_terminated_stream_spends_the_stream_budget_and_names_the_cuts() {
     &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
   );
   let done = client.request("t1");
-  // The turn fails past the budgets: prompt_and_wait answers with the
-  // honest failure line as the error.
   assert_eq!(done["success"], false, "the turn failed: {done}");
   let error = done["error"].as_str().expect("the failed turn's error");
-  // Every cut of the turn: two stream retries and the failing one. No
-  // retry.maxRetries retry happened (it is 0): the stream budget spent.
   assert_eq!(mock.count(), 3, "request count");
   assert!(
     error.contains("mock-1's stream was cut 3 times"),

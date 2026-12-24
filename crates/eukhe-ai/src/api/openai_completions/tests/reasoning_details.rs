@@ -29,7 +29,6 @@ fn reasoning_summary_detail() -> JsonValue {
   })
 }
 
-/// `{ name: "read", description: "Read a file", parameters: Type.Object({ path: Type.String() }) }`.
 fn read_tool() -> JsonValue {
   json!({
       "name": "read",
@@ -86,8 +85,6 @@ fn replay_chunks() -> Vec<JsonValue> {
   ]
 }
 
-/// `streamOpenAICompletions(model(), normalizeContext({ messages, tools: [readTool] }), { apiKey: "test" })`:
-/// the request payload and the final message.
 async fn run_stream(
   messages: &[JsonValue],
   chunks: Vec<JsonValue>,
@@ -110,7 +107,6 @@ fn message_json(message: &AssistantMessage) -> JsonValue {
   serde_json::to_value(message).expect("serialize assistant message")
 }
 
-/// The first content block of `type`, as JSON.
 fn find_block(message: &JsonValue, block_type: &str) -> Option<JsonValue> {
   message["content"]
     .as_array()?
@@ -300,7 +296,6 @@ async fn merges_consecutive_text_and_summary_reasoning_details_deltas_before_rep
   )
   .await;
   let assistant = message_json(&assistant_message);
-  // TS compares `JSON.stringify(expected)`: key order is part of the assertion.
   assert_eq!(
     find_block(&assistant, "thinking"),
     Some(json!({

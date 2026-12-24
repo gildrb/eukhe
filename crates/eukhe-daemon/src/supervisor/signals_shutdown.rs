@@ -2,31 +2,16 @@ use std::time::Duration;
 
 use super::{json, Arc, ClientRouting, Ordering, Supervisor, Value};
 
-/// How long the initiating client's response write may hold the stop pass:
-/// a client that stops reading must not leave the daemon half-shut down.
-/// The healthy path writes the response and `daemon_closing` lines, then
-/// starts the pass itself; this watchdog only fires when that write stalls.
 const SHUTDOWN_RESPONSE_GRACE: Duration = Duration::from_secs(1);
 const STOP_TOMBSTONE_ATTEMPTS: u32 = 3;
 const STOP_TOMBSTONE_RETRY_DELAY: Duration = Duration::from_millis(100);
 const SHUTDOWN_RETRY_DELAY: Duration = Duration::from_secs(1);
 
-/// The `daemon_closing` frame (the shutdown command's and the OS-signal
-/// drain's shared spelling): every connected client learns the daemon is
-/// going down for a shutdown, the spelling the TUI reconnects attached
-/// windows on.
 pub(super) fn daemon_closing_shutdown_event() -> Value {
   json!({ "type": "daemon_closing", "reason": "shutdown" })
 }
 
 impl Supervisor {
-  /// Run the one terminal stop pass, whichever connection first reaches it.
-  ///
-  /// The shutdown command sets `shutting_down` synchronously, but the stop
-  /// pass still has to start even if its initiating client disconnects or
-  /// the response write fails. `shutdown_started` is the one-owner gate:
-  /// the first caller runs `begin_shutdown`; every later observer returns
-  /// immediately instead of duplicating the worker stops.
   pub(super) async fn ensure_shutdown_started(self: &Arc<Self>) {
     if self.shutdown_started.swap(true, Ordering::SeqCst) {
       return;
@@ -34,8 +19,6 @@ impl Supervisor {
     self.begin_shutdown().await;
   }
 
-  /// Start the stop pass after a bounded response-write grace when the
-  /// initiating connection has not reached its own post-write call.
   pub(super) fn schedule_shutdown_start(self: &Arc<Self>, connection_id: String) {
     let supervisor = Arc::clone(self);
     tokio::spawn(async move {
@@ -104,27 +87,6 @@ impl Supervisor {
     self.shutdown_notify.notify_one();
   }
 
-  /// The OS-signal drain step (SIGTERM/SIGINT; the loop in
-  /// `crate::signal_drain` runs this once per received signal): the
-  /// first signal enters the graceful drain, and any later signal - or
-  /// one that finds a client-command shutdown already in flight -
-  /// force-exits instead.
-  ///
-  /// The gate flips synchronously, so from this moment every later
-  /// client command is refused at the dispatch gate and every create
-  /// at the launch gate; the connected clients get the same
-  /// `daemon_closing` event the shutdown command broadcasts. The
-  /// terminal stop pass then runs in the background
-  /// ([`Self::ensure_shutdown_started`]): each resident worker gets its
-  /// routed `shutdown` - the worker's handler is the flush barrier, so
-  /// the in-flight turn aborts and settles before the worker exits -
-  /// and a worker that misses the route gets the identity-gated
-  /// SIGTERM → SIGKILL escalation instead of lingering in the
-  /// supervisor-lost window.
-  ///
-  /// Returns `true` when this call started the drain (the signal loop
-  /// keeps waiting for the force signal); `false` when a drain or
-  /// shutdown was already in flight (the caller is the forced exit).
   pub(crate) fn begin_signal_drain(self: &Arc<Self>) -> bool {
     if self.shutting_down.swap(true, Ordering::SeqCst) {
       return false;

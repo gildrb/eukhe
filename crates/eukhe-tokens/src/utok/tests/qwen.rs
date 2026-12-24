@@ -31,17 +31,11 @@ fn qwen3_matches_reference() {
   }
 }
 
-/// Every fixture case must produce identical ids/counts when the input is
-/// re-encoded as UTF-16 or UTF-32 units (flavor invariance for valid text).
-/// Qwen additionally normalizes NFC, so non-u8 flavors exercise the
-/// codepoint-level normalization path (NFD extras below).
 #[test]
 fn qwen3_utf16_utf32_parity() {
   let raw = include_str!("../../../fixtures/qwen3.json");
   let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture parses");
   let cases = fixture["cases"].as_array().expect("cases array");
-  // NFD text (normalization must fire in every flavor), astral CJK,
-  // ZWJ emoji, and single-digit runs.
   let extra = "cafe\u{301} A\u{30a}ngstro\u{308}m \u{1112}\u{1161}\u{11ab} 𝕏𠀀中文👨‍👩‍👧‍👦 12345";
   let texts = cases
     .iter()
@@ -75,13 +69,8 @@ fn qwen3_utf16_utf32_parity() {
   }
 }
 
-/// Merge-unreachable vocab entries (dead ranks) must never be emitted:
-/// the pack blanks them, so whole-piece short-circuits cannot resolve to
-/// them. Guarded by fixtures too; this pins the ids explicitly.
 #[test]
 fn qwen3_dead_ranks_not_emitted() {
-  // "毛泽东" is vocab id 105_115 but unreachable via merges; HF emits
-  // [97008, 98340, 96265].
   let got = Encoding::Qwen3
     .encode("毛泽东")
     .expect("qwen is a BPE family");

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW first_merges_0_7
-
 import Base
 import ../../bend/optchat/fit.bend as OFit
 import ../../bend/optchat/info.bend as OInfo

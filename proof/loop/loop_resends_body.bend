@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_resends_body
-#
-# PROOF: the premise is rewritten into the goal (lj.If); lj.resends splits
-# the event and the phase: the only Submit that is not a new `/loop` comes
-# from Lp.advance.on (lj.adv_resends), with the state's iteration and
-# prompt.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

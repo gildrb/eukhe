@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW force_retry_flag
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -12,7 +10,6 @@ def pi.nxx(f: Bool) -> {True{} == Bool.not(Bool.xor(f, f)) : Bool}:
     case False{}:
       {==}
 
-# every try of a retry carries the provider's support
 def pi.flags_sup(+replies: List<&2, Bool>, +r: Nat, +f: Bool) -> {If.flags(Pair.fst(List<&2, If.Try>, If.Forced, If.force.go(replies, r, f, f)), f) == True{} : Bool}:
   match replies:
     case Nil{}:

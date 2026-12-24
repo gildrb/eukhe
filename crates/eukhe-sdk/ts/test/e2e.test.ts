@@ -1,10 +1,3 @@
-/**
- * The SDK against the real `eukhe acp` on the scripted faux provider (no
- * network). Runs when EUKHE_E2E_BIN names a built eukhe; set
- * EUKHE_KERNEL_PYTHON to the test kernel interpreter so sessions skip the
- * kernel download. Each test owns a sandboxed HOME and daemon socket and
- * stops that daemon when it ends.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
@@ -18,7 +11,6 @@ import { Eukhe, NotLoggedIn, UnknownModel, type EukheEvent } from "../src/index.
 const BIN = process.env["EUKHE_E2E_BIN"];
 const skip = BIN === undefined ? "EUKHE_E2E_BIN is not set" : false;
 
-/** The daemon wire version the sandbox's shutdown frame speaks (eukhe-types DAEMON_PROTOCOL_VERSION). */
 const DAEMON_PROTOCOL_VERSION = 7;
 
 type Sandbox = { home: string; socket: string; env: Record<string, string> };
@@ -39,10 +31,6 @@ async function sandbox(t: TestContext, script: unknown): Promise<Sandbox> {
   return { home, socket, env };
 }
 
-/**
- * Stop the sandboxed supervisor (eukhe leaves its shared daemon running; a
- * test owns its own). On Linux eukhe binds its socket path in the abstract namespace.
- */
 async function shutdownDaemon(socket: string): Promise<void> {
   const stream = connect(process.platform === "linux" ? `\0${socket}` : socket);
   const { promise: connected, resolve: opened, reject: refused } = Promise.withResolvers<boolean>();
@@ -72,7 +60,6 @@ async function collect(events: AsyncIterable<EukheEvent>): Promise<EukheEvent[]>
 }
 
 test("start, session, prompt with run report, cancel, close", { skip, timeout: 180_000 }, async (t) => {
-  // Two tokens a second: the second answer is still streaming when the test cancels it.
   const box = await sandbox(t, {
     engine: "faux",
     tokensPerSecond: 2,
@@ -104,7 +91,6 @@ test("start, session, prompt with run report, cancel, close", { skip, timeout: 1
     const budget = await session.budget.get();
     assert.ok(budget === null || typeof budget.phase === "string");
     assert.deepEqual(await session.effects(), { ran: [], unknown: [] });
-    // No turn changed a file: undo restores nothing and reverses no effect.
     const undone = await session.undo();
     assert.deepEqual([undone.restored, undone.notUndone], [[], []]);
     await assert.rejects(eukhe.session({ model: "no-such/model" }), (error: unknown) => {

@@ -1,6 +1,3 @@
-//! Run a durable task.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 12-tasks
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,15 +40,8 @@ struct Receipt {
   receipt: u64,
 }
 
-/// The fake payment service: charges keyed by idempotency key.
 type Payments = Arc<Mutex<HashMap<String, u64>>>;
 
-// A task is a small state machine. Its state, the checkpoint, is saved after
-// every step, so after a crash the next open continues from the last saved
-// step. The usual pattern: save what you are about to do, do it, then save
-// the result. A crash between doing and saving reruns that step, so the step
-// must be safe to repeat; here the fake payment service ignores a repeated
-// key.
 fn payment_task(payments: &Payments) -> Task<PaymentInput, PaymentState, Receipt, ()> {
   let payments = Arc::clone(payments);
   define_task(
@@ -59,8 +49,6 @@ fn payment_task(payments: &Payments) -> Task<PaymentInput, PaymentState, Receipt
       "example.payment",
       1,
       |_: &PaymentInput| Ok(PaymentState::Prepare),
-      // Runs instead of the phases after harness.abort_task(); it
-      // decides the outcome.
       |_task, runtime, task_context| async move {
         runtime
           .commit(
@@ -77,10 +65,6 @@ fn payment_task(payments: &Payments) -> Task<PaymentInput, PaymentState, Receipt
           .await
       },
     )
-    // One handler per phase. Each must save progress through
-    // runtime.commit(): its callback returns the next checkpoint or the
-    // final outcome, and that state is saved in the same commit as
-    // everything else the callback wrote.
     .phase("prepare", |task, runtime, task_context| async move {
       let key = format!("payment-{}", task.id);
       runtime
@@ -122,11 +106,7 @@ fn payment_task(payments: &Payments) -> Task<PaymentInput, PaymentState, Receipt
   )
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -136,9 +116,6 @@ pub async fn run(
   let payments = Payments::default();
   let payment = payment_task(&payments);
 
-  // Extensions bring task code; the Harness finds it by name in the
-  // registry. Nothing runs until resume() or a call that waits for
-  // progress, such as wait_for_task().
   let registry = create_registry();
   registry.install(define_extension(Extension {
     tasks: vec![payment.erase()],
@@ -154,8 +131,6 @@ pub async fn run(
   )
   .await?;
   let root = harness.root(RootOptions::default(), context).await?;
-  // Every task names its owner. This one belongs to the conversation; a
-  // task can also own child tasks and wait for them (24-child-tasks.rs).
   let definition = payment.as_definition_ref();
   let input = to_json(&PaymentInput { amount: 5 })?;
   let payment_id = root
@@ -176,7 +151,6 @@ pub async fn run(
       context,
     )
     .await?;
-  // The finished task record is the durable receipt.
   let paid = harness.wait_for_task(payment_id, context).await?;
   writeln!(out, "payment outcome: {}", to_json(&paid.outcome)?)?;
 

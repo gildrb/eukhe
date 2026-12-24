@@ -1,5 +1,3 @@
-# eukhe: lemmas of the refine_plan proofs: each model def is its spec helper (laws/refine_plan/model.bend), def by def
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan

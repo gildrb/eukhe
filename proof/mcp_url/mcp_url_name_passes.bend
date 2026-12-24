@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_name_passes
-#
-# PROOF: a lowercase host without brackets reads as itself (mn.open, mn.close); not a localhost name, of other than four parts it is no IPv4 quad (mn.parts), and without `:` no IPv6 address (mn.colon).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/mcp_url.bend as Mu

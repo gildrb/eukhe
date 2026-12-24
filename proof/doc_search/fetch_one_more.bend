@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fetch_one_more
-#
-# PROOF: with no range the fetch is 1 + min(p, rem); a file keeps
-# min(h, min(p, rem)), at most min(p, rem), so less than the fetch; and
-# min(p, rem) is at most p and at most rem.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

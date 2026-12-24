@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_usage_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

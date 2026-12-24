@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_unknown_res
-#
-# PROOF of LAW command_ffi_unknown_res: the tag 4n + n reads as itself when
-# it fits and as Bad when too long (ws_nat_read); both ways the resolve reply
-# decoder answers Bad.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

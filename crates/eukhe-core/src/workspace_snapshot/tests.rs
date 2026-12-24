@@ -13,8 +13,6 @@ use super::{
 use super::{open_leaf, OpenLeaf};
 
 fn git(dir: &Path, args: &[&str]) {
-  // The host's global config signs commits through an agent the clean
-  // test env cannot reach; the fixture repos sign none.
   let mut unsigned = vec!["-c", "commit.gpgsign=false"];
   unsigned.extend_from_slice(args);
   let output = git_command(&unsigned, dir).into_std().output().unwrap();
@@ -95,7 +93,6 @@ fn head_tree(entries: Vec<CapturedEntry>) -> Baseline {
   }
 }
 
-/// A manifest for hand-built staging: no commits, no baseline, version 2.
 fn bare_manifest(captured: Vec<CapturedEntry>, excluded: Vec<ExcludedEntry>) -> SnapshotManifest {
   SnapshotManifest {
     version: 2,
@@ -106,8 +103,6 @@ fn bare_manifest(captured: Vec<CapturedEntry>, excluded: Vec<ExcludedEntry>) -> 
   }
 }
 
-/// The manifest a committed repository produces with a HEAD-tree
-/// baseline.
 fn repo_manifest(
   root: &Path,
   baseline: Baseline,
@@ -142,9 +137,6 @@ fn read_blob(staging: &Path, sha256: &str) -> Vec<u8> {
   std::fs::read(staging.join("blobs").join(sha256)).unwrap()
 }
 
-/// A SHA-256 repository snapshots and verifies the same as a SHA-1 one:
-/// the object ids follow the repository's own format, and the manifest's
-/// head commit is the repository's 64-character branch id.
 #[tokio::test]
 async fn a_sha256_repository_snapshots_and_verifies() {
   let repo = tempfile::tempdir().unwrap();
@@ -199,8 +191,6 @@ async fn snapshot_collapses_a_path_git_lists_twice() {
     .unwrap();
   let expected = repo_manifest(
     root,
-    // The delta row covers the path, so the HEAD-tree baseline does not
-    // restate it.
     head_tree(vec![]),
     vec![file_entry("tracked.txt", "??", "base\n")],
     vec![],
@@ -219,8 +209,6 @@ async fn snapshot_captures_worktree_delta() {
   write(root, ".gitignore", "ignored.log\n");
   git(root, &["add", "."]);
   git(root, &["commit", "-q", "-m", "base"]);
-  // The working-state delta: unstaged modification, staged addition,
-  // staged deletion, two untracked paths, and one ignored path.
   write(root, "tracked.txt", "modified\n");
   write(root, "staged.txt", "staged\n");
   git(root, &["add", "staged.txt"]);
@@ -232,8 +220,6 @@ async fn snapshot_captures_worktree_delta() {
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
     .await
     .unwrap();
-  // Only .gitignore is unmodified, so it alone forms the HEAD-tree
-  // baseline; every changed path is carried by the delta instead.
   let expected = repo_manifest(
     root,
     head_tree(vec![file_entry(".gitignore", "100644", "ignored.log\n")]),
@@ -257,7 +243,6 @@ async fn snapshot_captures_worktree_delta() {
     b"modified\n"
   );
   assert_eq!(read_blob(staging.path(), &digest(b"staged\n")), b"staged\n");
-  // Verification agrees with what was staged, manifest included.
   assert_eq!(verify_workspace_snapshot(staging.path()).unwrap(), expected);
 }
 
@@ -279,8 +264,6 @@ async fn snapshot_is_deterministic() {
     create_workspace_snapshot(root, second.path(), BaselineMode::HeadTree, &limits())
       .await
       .unwrap();
-  // No timestamps and no git pack bytes: identical manifests, byte for
-  // byte, and each one verifies in full.
   assert_eq!(snapshot_a.manifest, snapshot_b.manifest);
   let bytes_a = std::fs::read(&snapshot_a.manifest_path).unwrap();
   let bytes_b = std::fs::read(&snapshot_b.manifest_path).unwrap();
@@ -294,8 +277,6 @@ async fn snapshot_excludes_secret_named_files_in_delta_and_baseline() {
   let repo = tempfile::tempdir().unwrap();
   let root = repo.path();
   init_repo(root);
-  // A committed secret left unmodified and a modified tracked one: the
-  // denylist must reach the baseline exactly like the delta.
   write(root, "old.pem", "committed-secret\n");
   write(root, ".env", "old-secret\n");
   write(root, "keep.txt", "kept\n");
@@ -328,8 +309,6 @@ async fn snapshot_excludes_secret_named_files_in_delta_and_baseline() {
       ]
     )
   );
-  // Exactly one blob is staged - the unmodified keep.txt baseline -
-  // and no secret content from either layer.
   let staged_blobs: Vec<String> = std::fs::read_dir(staging.path().join("blobs"))
     .unwrap()
     .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -412,7 +391,6 @@ async fn snapshot_never_reads_behind_symlinked_ancestors() {
       ]
     )
   );
-  // No file content was staged at all, victim's or otherwise.
   assert!(std::fs::read_dir(staging.path().join("blobs"))
     .unwrap()
     .next()
@@ -516,8 +494,6 @@ async fn snapshot_records_gitlink_absence_and_excludes_present_submodules() {
   write(root, "tracked.txt", "base\n");
   git(root, &["add", "."]);
   git(root, &["commit", "-q", "-m", "base"]);
-  // A gitlink registered without its directory: only the absence is
-  // meaningful, so it is recorded as a deletion.
   git(
     root,
     &[
@@ -538,7 +514,6 @@ async fn snapshot_records_gitlink_absence_and_excludes_present_submodules() {
       status: "AD".to_string(),
     }]
   );
-  // Once the submodule directory exists its content is never captured.
   std::fs::create_dir(root.join("submod")).unwrap();
   let staging = tempfile::tempdir().unwrap();
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
@@ -582,8 +557,6 @@ async fn snapshot_captures_unmerged_conflict_worktree_content() {
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
     .await
     .unwrap();
-  // f.txt differs from HEAD, so the delta covers it and the HEAD-tree
-  // baseline stays empty.
   assert_eq!(
     snapshot.manifest,
     repo_manifest(
@@ -617,8 +590,6 @@ async fn head_tree_baseline_ships_head_content_and_full_coverage() {
     snapshot.manifest.head_commit.as_deref(),
     Some(head.as_str())
   );
-  // The baseline holds HEAD's content for the unmodified path - the
-  // changed path is carried by the delta instead.
   assert_eq!(
     snapshot.manifest.baseline,
     Some(head_tree(vec![file_entry("b.txt", "100644", "bee\n")]))
@@ -639,14 +610,10 @@ async fn head_tree_baseline_ships_head_content_and_full_coverage() {
     git_blob_oid(&head_content, false),
     String::from_utf8(hash_object.stdout).unwrap().trim()
   );
-  // Materializing = baseline plus delta blobs: the worktree's content,
-  // reproduced from the staging directory alone.
   assert_eq!(
     read_blob(staging.path(), &digest(b"working\n")),
     b"working\n"
   );
-  // Full coverage: every path in HEAD's tree is carried by the delta,
-  // the baseline, or an exclusion with a reason.
   let ls_tree = git_command(&["ls-tree", "-r", "--name-only", "HEAD"], root)
     .into_std()
     .output()
@@ -777,7 +744,6 @@ fn baseline_rejects_concurrent_mutation_loudly() {
     skip_worktree: false,
     oid: oid.to_string(),
   };
-  // Matching content, mode, and object id stages the leaf.
   let expected = head_entry(&git_blob_oid(b"right\n", false), "100644");
   let outcome = capture_leaf(
     root.path(),
@@ -788,7 +754,6 @@ fn baseline_rejects_concurrent_mutation_loudly() {
   )
   .unwrap();
   assert!(matches!(outcome, LeafOutcome::Entry(_)));
-  // Content that no longer reproduces HEAD's object id fails loudly.
   let mutated = head_entry(&git_blob_oid(b"other\n", false), "100644");
   let error = capture_leaf(
     root.path(),
@@ -803,8 +768,6 @@ fn baseline_rejects_concurrent_mutation_loudly() {
     "{error}"
   );
   assert!(error.to_string().contains("hashes to object"), "{error}");
-  // A path HEAD records that vanished from the worktree is an error,
-  // never a silent omission: drive it through build_manifest itself.
   let bare = tempfile::tempdir().unwrap();
   let status = GitStatus {
     head_commit: Some("ee3a902349fa5446bf3edd1e1e8d8f7f48013081".to_string()),
@@ -842,8 +805,6 @@ async fn external_baseline_mode_records_the_choice() {
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::External, &limits())
     .await
     .unwrap();
-  // The delta ships and the manifest states explicitly that the
-  // consumer must obtain the head commit itself.
   assert_eq!(
     snapshot.manifest,
     repo_manifest(
@@ -866,8 +827,6 @@ async fn unborn_repository_snapshot_is_self_contained() {
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
     .await
     .unwrap();
-  // No commits: no baseline to stage, and the manifest says so
-  // explicitly - the delta already is the whole worktree.
   assert_eq!(
     snapshot.manifest,
     bare_manifest(vec![file_entry("fresh.txt", "??", "fresh\n")], vec![])
@@ -942,7 +901,6 @@ async fn snapshot_enforces_limits() {
   )
   .await;
   assert!(error.contains("max_total_bytes"), "{error}");
-  // An oversized HEAD tree fails its own bound.
   let error = capture_error(
     root,
     &SnapshotLimits {
@@ -963,7 +921,6 @@ async fn snapshot_rejects_unusable_staging_directories() {
   git(root, &["add", "."]);
   git(root, &["commit", "-q", "-m", "base"]);
   write(root, "untracked.txt", "fresh\n");
-  // A staging directory holding prior content is refused.
   let occupied = tempfile::tempdir().unwrap();
   std::fs::write(occupied.path().join("prior.txt"), "prior\n").unwrap();
   let error = create_workspace_snapshot(root, occupied.path(), BaselineMode::HeadTree, &limits())
@@ -973,7 +930,6 @@ async fn snapshot_rejects_unusable_staging_directories() {
     matches!(error, SnapshotError::StagingDirNotEmpty { .. }),
     "{error}"
   );
-  // A staging directory inside the worktree would capture itself.
   let inside = root.join(".staging");
   let error = create_workspace_snapshot(root, &inside, BaselineMode::HeadTree, &limits())
     .await
@@ -982,7 +938,6 @@ async fn snapshot_rejects_unusable_staging_directories() {
     matches!(error, SnapshotError::StagingDirInsideWorktree { .. }),
     "{error}"
   );
-  // A missing nested staging directory is created.
   let outside = tempfile::tempdir().unwrap();
   let staging = outside.path().join("nested/stage");
   create_workspace_snapshot(root, &staging, BaselineMode::HeadTree, &limits())
@@ -1006,8 +961,6 @@ async fn untracked_special_paths_never_block_the_leaf_open() {
     Ok(OpenLeaf::NotRegularFile)
   ));
   drop(listener);
-  // The fix's end-to-end behavior: a repo holding such files snapshots
-  // and verifies fine, mentioning them nowhere (git does not list them).
   init_repo(root);
   write(root, "tracked.txt", "base\n");
   git(root, &["add", "tracked.txt"]);
@@ -1041,19 +994,16 @@ async fn staging_and_staged_files_are_owner_private() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
   };
-  // A pre-existing empty staging directory is tightened, not trusted.
   let staging = tempfile::tempdir().unwrap();
   create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
     .await
     .unwrap();
   assert_eq!(mode_of(staging.path()), 0o700);
   assert_eq!(mode_of(&staging.path().join("blobs")), 0o700);
-  // Staged files stay owner-only even if later moved out of staging.
   for entry in std::fs::read_dir(staging.path().join("blobs")).unwrap() {
     assert_eq!(mode_of(&entry.unwrap().path()), 0o600);
   }
   assert_eq!(mode_of(&staging.path().join("manifest.json")), 0o600);
-  // A freshly created nested staging directory is private from birth.
   let parent = tempfile::tempdir().unwrap();
   let staging = parent.path().join("nested/stage");
   create_workspace_snapshot(root, &staging, BaselineMode::HeadTree, &limits())
@@ -1100,7 +1050,6 @@ async fn snapshot_from_a_subdirectory_captures_the_whole_repository() {
   )
   .await
   .unwrap();
-  // Porcelain paths are repository-root-relative from any cwd.
   assert_eq!(
     snapshot.manifest.captured,
     vec![
@@ -1257,15 +1206,12 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 f.txt\0";
       },
     ]
   );
-  // An unborn branch has no commit to pin.
   let unborn = b"# branch.oid (initial)\0# branch.head main\0";
   assert_eq!(parse_status(unborn).unwrap().head_commit, None);
 }
 
 #[test]
 fn status_parser_rejects_unknown_records() {
-  // Rename records cannot appear under --no-renames; treat them, and
-  // anything else unrecognized, as a failure rather than guessing.
   let renamed = b"2 R. N... 100644 100644 100644 h1 h2\0old.txt\0new.txt\0";
   assert!(matches!(
     parse_status(renamed),
@@ -1291,8 +1237,6 @@ fn path_and_target_safety_rules() {
   assert!(!symlink_target_stays_inside("link", "/absolute"));
   assert!(!symlink_target_stays_inside("link", "C:/x"));
   assert!(!symlink_target_stays_inside("link", ""));
-  // Backslash and drive-like forms are rejected outright, so a manifest
-  // never blesses them.
   assert!(!symlink_target_stays_inside("link", "..\\..\\evil"));
   assert!(!symlink_target_stays_inside("link", "\\\\server\\share\\x"));
   assert!(!symlink_target_stays_inside("link", "\\root"));
@@ -1328,8 +1272,6 @@ fn secret_name_rules() {
 
 #[test]
 fn verification_hashes_a_shared_blob_once_and_accepts_it() {
-  // Two paths sharing one digest: every entry's size claim is checked,
-  // the content hash runs once, and the snapshot verifies.
   let shared = digest(b"same\n");
   let manifest = bare_manifest(
     vec![
@@ -1356,8 +1298,6 @@ fn verification_hashes_a_shared_blob_once_and_accepts_it() {
 
 #[test]
 fn verification_rejects_a_non_regular_file_manifest() {
-  // A FIFO named manifest.json reports length zero but blocks the
-  // open until a writer appears; it is a malformed staging area.
   {
     let staging = tempfile::tempdir().unwrap();
     let fifo = staging.path().join("manifest.json");
@@ -1419,17 +1359,14 @@ fn verification_rejects_tampered_blobs() {
       .unwrap()
       .to_string()
   };
-  // A flipped byte fails the recorded hash.
   let staging = stage(&manifest, &[(&digest(b"hello\n"), b"jello\n")]);
   assert!(error(&staging).contains("hashes to"), "{}", error(&staging));
-  // A missing blob fails its file entry.
   let staging = stage(&manifest, &[]);
   assert!(
     error(&staging).contains("missing blob"),
     "{}",
     error(&staging)
   );
-  // An unreferenced blob fails the set check.
   let staging = stage(
     &manifest,
     &[
@@ -1442,7 +1379,6 @@ fn verification_rejects_tampered_blobs() {
     "{}",
     error(&staging)
   );
-  // A size lie fails before any hashing.
   let lying = bare_manifest(
     vec![CapturedEntry::File {
       path: "hello.txt".to_string(),
@@ -1483,7 +1419,6 @@ fn verification_rejects_baseline_tampering() {
       .unwrap()
       .to_string()
   };
-  // A manifest head without a baseline is rejected.
   let headless = SnapshotManifest {
     baseline: None,
     ..manifest.clone()
@@ -1494,7 +1429,6 @@ fn verification_rejects_baseline_tampering() {
     "{}",
     error(&staging)
   );
-  // A baseline without a head commit is rejected.
   let headless = SnapshotManifest {
     head_commit: None,
     ..manifest.clone()
@@ -1505,17 +1439,14 @@ fn verification_rejects_baseline_tampering() {
     "{}",
     error(&staging)
   );
-  // A baseline entry's missing blob is rejected.
   let staging = stage(&manifest, &[]);
   assert!(
     error(&staging).contains("missing blob"),
     "{}",
     error(&staging)
   );
-  // A tampered baseline blob fails the recorded hash.
   let staging = stage(&manifest, &[(&digest(b"a\n"), b"b\n")]);
   assert!(error(&staging).contains("hashes to"), "{}", error(&staging));
-  // The untampered pair verifies.
   let staging = stage(&manifest, &[(&digest(b"a\n"), b"a\n")]);
   assert_eq!(verify_workspace_snapshot(staging.path()).unwrap(), manifest);
 }
@@ -1529,7 +1460,6 @@ fn verification_rejects_paths_claimed_by_two_lists() {
       .unwrap()
       .to_string()
   };
-  // A delta path cannot be captured and excluded at once.
   let overlap = bare_manifest(
     vec![CapturedEntry::Deleted {
       path: "a.txt".to_string(),
@@ -1546,7 +1476,6 @@ fn verification_rejects_paths_claimed_by_two_lists() {
     "{}",
     error(&staging)
   );
-  // Nor can a baseline path be staged and excluded at once.
   let overlap = SnapshotManifest {
     version: 2,
     head_commit: Some(head.to_string()),
@@ -1566,8 +1495,6 @@ fn verification_rejects_paths_claimed_by_two_lists() {
     "{}",
     error(&staging)
   );
-  // Nor can the delta and the baseline carry the same path - the
-  // delta holds the newer state, so the baseline must omit it.
   let overlap = SnapshotManifest {
     version: 2,
     head_commit: Some(head.to_string()),
@@ -1588,8 +1515,6 @@ fn verification_rejects_paths_claimed_by_two_lists() {
 
 #[test]
 fn verification_rejects_deletions_in_a_head_tree_baseline() {
-  // A deletion restates nothing HEAD's tree holds; it would tell the
-  // materializer to remove a path the baseline exists to provide.
   let manifest = SnapshotManifest {
     version: 2,
     head_commit: Some("ee3a902349fa5446bf3edd1e1e8d8f7f48013081".to_string()),
@@ -1623,7 +1548,6 @@ fn verification_rejects_bad_manifests() {
       .unwrap()
       .to_string()
   };
-  // Missing, unreadable, or unparseable manifests.
   let empty = tempfile::tempdir().unwrap();
   assert!(error(&empty).contains("unreadable"), "{}", error(&empty));
   let staging = tempfile::tempdir().unwrap();
@@ -1633,8 +1557,6 @@ fn verification_rejects_bad_manifests() {
     .unwrap()
     .to_string();
   assert!(unreadable.contains("invalid JSON"), "{unreadable}");
-  // A manifest past the read cap is rejected before it is loaded: entry
-  // counts are bounded at capture, so a larger file is tampering.
   let staging = tempfile::tempdir().unwrap();
   std::fs::write(
     staging.path().join("manifest.json"),
@@ -1646,7 +1568,6 @@ fn verification_rejects_bad_manifests() {
     .unwrap()
     .to_string();
   assert!(oversized.contains("cap is"), "{oversized}");
-  // Unsupported version.
   let future = SnapshotManifest {
     version: 3,
     ..good.clone()
@@ -1657,7 +1578,6 @@ fn verification_rejects_bad_manifests() {
     "{}",
     error(&staging)
   );
-  // Unsafe, duplicated, and unsorted paths.
   let escaping = bare_manifest(
     vec![CapturedEntry::Deleted {
       path: "../evil".to_string(),
@@ -1667,7 +1587,6 @@ fn verification_rejects_bad_manifests() {
   );
   let staging = stage(&escaping, &[]);
   assert!(error(&staging).contains("unsafe"), "{}", error(&staging));
-  // An unsafe path inside a HEAD-tree baseline is rejected too.
   let bad_baseline = SnapshotManifest {
     head_commit: Some("ee3a902349fa5446bf3edd1e1e8d8f7f48013081".to_string()),
     baseline: Some(head_tree(vec![CapturedEntry::Deleted {
@@ -1697,7 +1616,6 @@ fn verification_rejects_bad_manifests() {
     "{}",
     error(&staging)
   );
-  // Escaping symlink target.
   let escaping_link = bare_manifest(
     vec![CapturedEntry::Symlink {
       path: "link".to_string(),
@@ -1712,7 +1630,6 @@ fn verification_rejects_bad_manifests() {
     "{}",
     error(&staging)
   );
-  // Malformed digests and commit ids.
   let bad_digest = bare_manifest(
     vec![CapturedEntry::File {
       path: "hello.txt".to_string(),

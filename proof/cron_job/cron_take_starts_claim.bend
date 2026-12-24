@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW cron_take_starts_claim
-# A job the claim pass leaves alone, or only rolls, keeps its claim: the
-# rest stays (cts.same). A due active job with no claim gets p's claim at
-# its next run n: p joins the runs and n the occurrences started.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_job.bend as CronJob
 
-# the claim on record did not change: the rest stays
 def cts.same(cl: Maybe<&2, Cr.Claim>, +r: CronJob.Rest) -> {r == CronJob.started_spec(cl, cl, r) : CronJob.Rest}:
   match cl:
     case None{}:

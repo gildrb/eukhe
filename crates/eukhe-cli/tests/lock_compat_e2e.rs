@@ -12,14 +12,10 @@ use std::process::Command;
 
 use eukhe_core::platform::LockDir;
 
-/// The TS binary ground truth, located like `differential_cli.rs`
-/// (`EUKHE_TS_BINARY`; skipped when absent).
 fn ts_binary() -> Option<PathBuf> {
   std::env::var_os("EUKHE_TS_BINARY").map(PathBuf::from)
 }
 
-/// A per-test sandbox under the temp dir, removed when the returned
-/// handle drops (a pid-named fixed path outlived every run).
 fn sandbox(prefix: &str) -> tempfile::TempDir {
   let base = tempfile::Builder::new()
     .prefix(&format!("eukhe-cli-lock-compat-{prefix}-"))
@@ -36,7 +32,6 @@ fn run(binary: &Path, args: &[&str], sandbox: &Path) -> (Option<i32>, String, St
     .arg("30")
     .arg(binary)
     .args(args)
-    // Fixture agent dir only: never the ambient installation.
     .env("EUKHE_CODING_AGENT_DIR", sandbox.join("agent"))
     .env("HOME", sandbox.join("home"))
     .env("TMPDIR", sandbox.join("tmp"))
@@ -59,23 +54,18 @@ fn lock_path(sandbox: &Path) -> PathBuf {
   settings_path(sandbox).with_extension("json.lock")
 }
 
-/// Write a stale FILE artifact at the lock path (a pre-compat Rust flock
-/// lock) with an mtime past every staleness threshold in play.
 fn seed_stale_lock_file(sandbox: &Path) {
   let path = lock_path(sandbox);
   std::fs::write(&path, "pre-compat flock artifact").expect("seed stale lock file");
   age(&path);
 }
 
-/// Write a stale lock DIRECTORY artifact at the lock path: exactly what a
-/// crashed TS (or Rust) holder leaves behind.
 fn seed_stale_lock_dir(sandbox: &Path) {
   let path = lock_path(sandbox);
   std::fs::create_dir(&path).expect("seed stale lock directory");
   age(&path);
 }
 
-/// Set a path's mtime far past every staleness threshold in play.
 fn age(path: &Path) {
   use nix::sys::stat::{utimensat, UtimensatFlags};
   use nix::sys::time::TimeSpec;
@@ -145,8 +135,6 @@ fn ts_binary_fails_on_stale_lock_file_artifact() {
 
 #[test]
 fn ts_binary_reclaims_stale_lock_directory_artifact() {
-  // A crashed TS (or Rust) holder leaves an empty lock directory. The TS
-  // product judges it stale, reclaims it, and proceeds.
   let Some(ts) = ts_binary() else {
     eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
     return;
@@ -180,7 +168,6 @@ fn ts_binary_sees_a_rust_held_lock_as_contention() {
     return;
   };
   let sandbox = sandbox("interop");
-  // Hold the lock the way the Rust production code does.
   let guard = LockDir::acquire(
     &settings_path(sandbox.path()),
     std::time::Duration::from_secs(10),
@@ -254,8 +241,6 @@ fn rust_binary_reclaims_stale_lock_directory_artifact() {
 
 #[test]
 fn rust_binary_heals_stale_lock_file_artifact() {
-  // Pre-compat Rust builds left flock FILEs at the lock path. The Rust
-  // binary removes the foreign artifact and proceeds; the TS binary cannot.
   let rust = PathBuf::from(env!("CARGO_BIN_EXE_eukhe"));
   let sandbox = sandbox("rs-stale-file");
   seed_stale_lock_file(sandbox.path());

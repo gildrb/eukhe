@@ -1,6 +1,3 @@
-// The dynamic workflow script API, over the `wf.*` host globals. The tool
-// declares `args` and `__wfLimits` before this prelude and runs the
-// script's body after it, all in one async function body.
 const __wfQueue: (() => void)[] = [];
 let __wfFree = __wfLimits.concurrency;
 let __wfOrdinal = 0;
@@ -9,16 +6,10 @@ let __wfPhase: string | null = null;
 const __wfSeen = new Map<string, number>();
 const __wfIgnore = () => undefined;
 const __wfUpdates: Promise<undefined>[] = [];
-// The writing agents called since the last microtask: one group.
 let __wfBatch: AgentWriter[] | null = null;
-// Readers and writers, including calls queued for a shared permit.
 let __wfActive = 0;
 let __wfSettlements = 0;
-// Slot waiters can run after unused reservations return; budget waiters
-// require a real agent settlement, not another planning reservation.
 let __wfWaiting: BatchWaiter[] = [];
-// The errors the run's problems hold: a refused group rejects each of its
-// agents with one error.
 const __wfReported = new Set<unknown>();
 const __wfPending = new Set<Promise<unknown>>();
 
@@ -85,9 +76,6 @@ function __wfWake() {
 	}
 }
 
-// Join the group of the writing agents called in this turn of the script:
-// the group starts once the turn yields, so `parallel()` and the first
-// stage of `pipeline()` start their writing agents together.
 function __wfJoinBatch(request: AgentRequest): Promise<AgentAnswer> {
 	let batch = __wfBatch;
 	if (batch === null) {
@@ -105,9 +93,6 @@ function __wfJoinBatch(request: AgentRequest): Promise<AgentAnswer> {
 	});
 }
 
-// Check the whole group, reserve a concurrency-sized writing wave and
-// defer only while another agent can release budget. A settlement during
-// the host request retries immediately instead of losing its wakeup.
 function __wfStartBatch(group: AgentWriter[]) {
 	if (__wfFree === 0) {
 		__wfWaiting.push({ kind: "slots", group });
@@ -168,7 +153,6 @@ function __wfRunWriter(writer: AgentWriter) {
 	);
 }
 
-// Every reader and writer uses the same run-level concurrency permit.
 async function __wfRun(request: AgentRequest): Promise<AgentAnswer> {
 	__wfActive += 1;
 	await __wfAcquire();
@@ -180,8 +164,6 @@ async function __wfRun(request: AgentRequest): Promise<AgentAnswer> {
 	}
 }
 
-// Record why a slot of `parallel()` or an item of `pipeline()` became
-// `null`, once per error: the run's report lists it.
 function __wfProblem(where: string, error: unknown): null {
 	if (__wfReported.has(error)) {
 		return null;

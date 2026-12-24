@@ -1,7 +1,3 @@
-//! Cancellation-owned offers outside the compiled controller's bounded tickets.
-//! FIFO gates serialize only each class's offers. A pending interactive owner
-//! remains visible until its core ticket exists, including with a zero queue.
-
 use std::sync::Arc;
 
 use futures::future::poll_fn;
@@ -34,8 +30,6 @@ async fn turn<'a>(gate: &'a Mutex<()>, notice: &mut WaitingNotice) -> MutexGuard
   }
 }
 
-/// The count and each background admit/collect decision share the state lock.
-/// Dropping an unaccepted offer wakes background work when the last one leaves.
 struct InteractiveOffer {
   controller: Arc<AdmissionController>,
 }
@@ -69,9 +63,6 @@ impl Drop for InteractiveOffer {
 }
 
 impl AdmissionController {
-  /// Acquire without rejecting saturation. The owning future keeps its fair
-  /// offer position; dropping it withdraws any uncollected ticket or grant.
-  /// `on_queued` fires once across offer, capacity and core-ticket waits.
   pub async fn acquire(
     self: &Arc<Self>,
     priority: AdmissionPriority,
@@ -88,7 +79,6 @@ impl AdmissionController {
     let offered = InteractiveOffer::new(self);
     let turn = turn(&self.offers.interactive, notice).await;
     let admitted = loop {
-      // Subscribe before the offer: a release racing rejection cannot be lost.
       let mut capacity = self.capacity.subscribe();
       if let Ok(admitted) = self.admit(AdmissionPriority::Interactive) {
         break admitted;
@@ -99,7 +89,6 @@ impl AdmissionController {
         .await
         .expect("the controller owns the capacity publisher");
     };
-    // The ticket now represents this owner, so no priority visibility gap exists.
     drop(offered);
     drop(turn);
     match admitted {
@@ -154,8 +143,6 @@ impl AdmissionController {
               None => break,
             }
           }
-          // Leave exactly once before reoffering; never retain a granted slot
-          // while an interactive acquisition is outside the ticket queue.
           drop(waiting);
         }
       }

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW flight_callers_get_its_outcome
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight

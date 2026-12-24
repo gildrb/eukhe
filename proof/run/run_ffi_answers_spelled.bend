@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW run_ffi_answers_spelled
-#
-# PROOF: the spelled request is the entry's encoding of it (LSp.sp.ask), so
-# the entry answers it with its answer (run_ffi_answers), the spelled value
-# of its decision (LSp.sp.answer).
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../laws/run/entry.bend as Run

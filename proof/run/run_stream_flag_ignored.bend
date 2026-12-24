@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW run_stream_flag_ignored
-#
-# PROOF: the flag joins the step only through `Reply.cut`, so a reply the
-# cut rejects decides the same with the flag and without it: on both
-# sides on_stream takes its cut-arg to `False` (definitionally for a
-# reply with no cut, by the bool cases for an error), and both sides are
-# the base step.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState
@@ -21,8 +13,6 @@ def flag.calls(+lim: RnDecision.Lim, +t: RnDecision.At) -> {RnDecision.decide.re
 def flag.deferred(+lim: RnDecision.Lim, +t: RnDecision.At) -> {RnDecision.decide.reply(lim, t, RnState.Deferred{}, True{}) == RnDecision.decide.reply(lim, t, RnState.Deferred{}, False{}) : RnDecision.Then}:
   {==}
 
-# an error's cut is `retryable and not noted`, so the flag without the cut
-# is `False` on both sides whatever the two bools are
 def flag.error(+lim: RnDecision.Lim, +t: RnDecision.At, +retryable: Bool, +noted: Bool) -> {RnDecision.decide.reply(lim, t, RnState.Error{retryable, noted}, Bool.not(RnDecision.Reply.cut(RnState.Error{retryable, noted}))) == RnDecision.decide.reply(lim, t, RnState.Error{retryable, noted}, False{}) : RnDecision.Then}:
   match retryable noted:
     case True{} True{}:

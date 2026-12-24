@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_blocking_check_never_certifies
-#
-# PROOF: the blocking check makes the model's clear fold false wherever it
-# stands (LS.sg.clear_around: induction on the checks before it), so the
-# conjunction is false (LS.sv.and_false).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

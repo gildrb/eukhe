@@ -15,8 +15,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// A mock OpenAI-completions provider: the first `failures` requests get a
-/// 500 with an OpenAI-style error body; the rest get one fixed SSE answer.
 struct FailingMock {
   requests: Arc<Mutex<usize>>,
   port: u16,
@@ -147,9 +145,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 mod event_client;
 type Client = event_client::Client<60, 180>;
 
-/// Shared harness: supervisor + a two-provider models.json (both serving
-/// `mock-1`, the catalog order the failover chain walks) + fast retry and
-/// failover settings + a created, attached session.
 fn setup(
   name: &str,
   primary: &FailingMock,
@@ -258,7 +253,6 @@ fn retry_end(events: &[Value]) -> &Value {
 
 #[test]
 fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
-  // The primary always fails; the backup answers on its first request.
   let primary = FailingMock::start(usize::MAX, "never reached");
   let backup = FailingMock::start(0, "recovered on the backup provider");
   let (_dir, _supervisor, mut client, session_id) = setup("failover", &primary, &backup);
@@ -273,8 +267,6 @@ fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
   assert_eq!(primary.count(), 1, "primary requests: the failed initial");
   assert_eq!(backup.count(), 1, "backup served the switched turn");
 
-  // The retry progression: the provider switch (reason "backup", the
-  // backup reference, no delay) within the switch budget of 1.
   let starts = retry_starts(&client.events);
   assert_eq!(starts.len(), 1, "events: {:?}", client.events);
   assert_eq!(starts[0]["attempt"], 1);
@@ -287,13 +279,11 @@ fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
     .expect("error message")
     .contains("mock provider overloaded"));
 
-  // The loop settles with the primary restored.
   let end = retry_end(&client.events);
   assert_eq!(end["success"], true);
   assert_eq!(end["attempt"], 1);
   assert_eq!(end["restoredModel"], "local-inference/mock-1");
 
-  // The switched turn's assistant message reached the transcript.
   let answer = client
     .events
     .iter()
@@ -352,13 +342,9 @@ fn every_provider_failing_surfaces_the_final_error() {
   assert_eq!(done["success"], false, "prompt must fail: {done}");
   client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-  // Both providers got their budget: pi-durable's initial request and its
-  // one retry, each switching from the primary to the backup.
   assert_eq!(primary.count(), 2);
   assert_eq!(backup.count(), 2);
 
-  // Durable composition (module doc): the switch comes first inside each
-  // request, the pi-durable quick retry between the two requests.
   let starts = retry_starts(&client.events);
   assert_eq!(starts.len(), 3, "events: {:?}", client.events);
   assert_eq!(starts[0]["reason"], "backup");
@@ -370,8 +356,6 @@ fn every_provider_failing_surfaces_the_final_error() {
   );
   assert_eq!(starts[1]["attempt"], 1);
   assert_eq!(starts[1]["maxAttempts"], 1);
-  // pi-durable draws the wait with full jitter under the policy's ladder
-  // step (50 ms: [0, 50]); the upper band leaves rounding headroom.
   let delay = starts[1]["delayMs"].as_u64().expect("delayMs");
   assert!(delay <= 70, "quick retry delay {delay} above 70");
   assert_eq!(
@@ -379,8 +363,6 @@ fn every_provider_failing_surfaces_the_final_error() {
     "the retried request switches too"
   );
 
-  // The episode closes once, failed: its attempt is the episode's retry
-  // count (two switches plus the quick retry).
   let end = retry_end(&client.events);
   assert_eq!(end["success"], false);
   assert_eq!(end["attempt"], 3);
@@ -390,8 +372,6 @@ fn every_provider_failing_surfaces_the_final_error() {
     .contains("mock provider overloaded"));
   assert_eq!(end.get("restoredModel"), None);
 
-  // The final failed assistant message reached the transcript and the
-  // turn ends with the error for headless callers.
   let failure = client
     .events
     .iter()
@@ -410,8 +390,6 @@ fn every_provider_failing_surfaces_the_final_error() {
     .rev()
     .find(|event| event.get("type").and_then(Value::as_str) == Some("turn_end"))
     .expect("turn_end");
-  // The TS `turn_end` shape: the terminal frame carries the failed
-  // assistant message as its payload (no separate error field).
   assert_eq!(turn_end["message"]["stopReason"], "error");
   assert!(turn_end["message"]["errorMessage"]
     .as_str()

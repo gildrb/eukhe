@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW budget_fund_repays_first
-#
-# PROOF: funding x on the overrun o leaves o - x overrun and adds x - o to
-# free, in each dimension.
-
 import Base
 import ./base/amt.bend as BA
 import ../../laws/budget.bend as Budget

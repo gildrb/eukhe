@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_profile_table
-#
-# PROOF: each row computes.
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L

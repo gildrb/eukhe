@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_capped
-#
-# PROOF: big picks the cap of the code's cap.
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../laws/gateway_backoff.bend as GatewayBackoff

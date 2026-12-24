@@ -1,7 +1,3 @@
-# eukhe: lemmas of the cron_job proofs
-# The model's leave of the runs (Cr.drop) is the spec's drop_spec; its
-# membership (Cr.has) and its clear verdict (Cr.clears) are the spec's.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_job.bend as CronJob

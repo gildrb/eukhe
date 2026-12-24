@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rec_redo_is_noted
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/state.bend as RnState

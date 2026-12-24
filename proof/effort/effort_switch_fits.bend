@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW effort_switch_fits
-# No stored level stays none; a stored one is clamped to the new model,
-# its fit (SF.sf.fit).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef

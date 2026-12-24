@@ -18,23 +18,14 @@ use super::types::{
   CodemodeStoreWrites,
 };
 
-/// The engine the VM runs, part of the fingerprint. Kept in step with
-/// `Cargo.lock` by a test.
 const ENGINE: &str = "rquickjs 0.15.0";
 
-/// Bumped whenever the VM glue changes what a deterministic script observes
-/// beyond what the fingerprint's other parts (engine, glue hash, limits)
-/// capture.
 const DETERMINISTIC_VERSION: u32 = 1;
 
-/// `QuickJS`'s own stack limit; deep recursion throws a catchable
-/// `RangeError` well before the thread's stack overflows.
 const MAX_STACK_BYTES: usize = 1024 * 1024;
 
-/// Stack of the VM thread: room for `QuickJS`'s limit plus the host frames.
 const VM_THREAD_STACK_BYTES: usize = 8 * 1024 * 1024;
 
-/// Names scripts own; globals may not shadow them.
 const RESERVED_GLOBALS: [&str; 9] = [
   "tools",
   "ALL_TOOLS",
@@ -47,17 +38,11 @@ const RESERVED_GLOBALS: [&str; 9] = [
   "load",
 ];
 
-/// Options of a [`CodemodeSandbox`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CodemodeSandboxOptions {
-  /// Memory the VM may allocate; beyond it allocations fail inside the
-  /// script as `InternalError: out of memory`. `None`: no limit.
   pub memory_limit_bytes: Option<usize>,
 }
 
-/// Runs code mode scripts, each in its own VM (pi-codemode
-/// `CodemodeSandboxBase`). Clones share the sandbox; [`close`](Self::close)
-/// aborts every running script and refuses new ones.
 #[derive(Clone)]
 pub struct CodemodeSandbox {
   inner: Arc<SandboxInner>,
@@ -87,7 +72,6 @@ impl Prelude {
   }
 }
 
-/// The immutable prelude no longer exposes the v1 store-delta boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("The v1 store replay boundary does not match this sandbox prelude")]
 pub struct CodemodeStoreReplayError;
@@ -102,22 +86,16 @@ impl std::fmt::Debug for CodemodeSandbox {
   }
 }
 
-/// What a run starts with (pi-codemode `CodemodeRunOptions`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodemodeRunOptions {
-  /// The VM clock's start, in ms since the epoch.
   pub started_at: f64,
-  /// Seeds `Math.random()`.
   pub seed: u32,
   pub tools: Vec<CodemodeDeclaredTool>,
   pub globals: Vec<CodemodeDeclaredGlobal>,
-  /// Values the script reads with `load(key)`.
   pub store: IndexMap<String, JsonValue>,
-  /// Deadline of this run; `None`: none.
   pub timeout_ms: Option<f64>,
 }
 
-/// Why a run could not start.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CodemodeStartError {
   #[error("Sandbox is closed")]
@@ -138,8 +116,6 @@ pub enum CodemodeStartError {
   Thread(String),
 }
 
-/// Why a result could not be delivered (pi-codemode `CodemodeRun.deliver()`
-/// throws).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CodemodeDeliverError {
   #[error("The clock value of result {0} is not a finite number")]
@@ -150,40 +126,30 @@ pub enum CodemodeDeliverError {
   NotWaiting(u64),
 }
 
-/// What a run reports, in order; `Finished` is last.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CodemodeRunEvent {
-  /// The VM's fingerprint, before the script runs and before any call.
   Started { fingerprint: String },
-  /// The script made a call; answer it with [`CodemodeRunHandle::deliver`].
   Call(CodemodeHostCall),
-  /// The VM processed result `seq` (0: the script's first run) and waits
-  /// again, having issued `issued` calls in total.
   Idle { seq: u64, issued: u64 },
-  /// The run has its outcome and its VM stopped.
   Finished(CodemodeResult),
 }
 
-/// A running script (pi-codemode `CodemodeRun`): its events and a handle.
 pub struct CodemodeRun {
   events: async_mpsc::UnboundedReceiver<CodemodeRunEvent>,
   handle: CodemodeRunHandle,
 }
 
 impl CodemodeRun {
-  /// The next event; `None` once `Finished` was taken.
   pub async fn next_event(&mut self) -> Option<CodemodeRunEvent> {
     self.events.recv().await
   }
 
-  /// A handle to answer calls and abort the run.
   #[must_use]
   pub fn handle(&self) -> CodemodeRunHandle {
     self.handle.clone()
   }
 }
 
-/// Answers a run's calls and aborts it; clones share the run.
 #[derive(Clone)]
 pub struct CodemodeRunHandle {
   control: Arc<RunControl>,
@@ -198,13 +164,9 @@ struct RunControl {
 
 #[derive(Default)]
 struct RunState {
-  /// Whether the run has its outcome.
   finished: bool,
-  /// Result numbers `deliver()` used.
   delivered: HashSet<u64>,
-  /// Calls waiting for a result.
   pending: HashSet<u64>,
-  /// The first abort's message.
   abort: Option<String>,
 }
 
@@ -213,23 +175,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl CodemodeRunHandle {
-  /// Whether the run has its outcome: the script ended, timed out, or
-  /// failed, or the run was aborted. Calls can no longer be answered.
   #[must_use]
   pub fn finished(&self) -> bool {
     lock(&self.control.state).finished
   }
 
-  /// Answer call `id` as result number `seq`. Results are numbered 1, 2,
-  /// ... without gaps, and the VM applies them strictly in that order,
-  /// whatever order they arrive in. While it processes this one, its clock
-  /// reads `now` (ms since the epoch), or the previous value if `now` is
-  /// earlier. A finished run ignores deliveries.
-  ///
   /// # Errors
-  ///
-  /// A call that is not waiting for an answer, a `seq` used before or 0,
-  /// or a `now` that is not finite.
   pub fn deliver(
     &self,
     seq: u64,
@@ -266,8 +217,6 @@ impl CodemodeRunHandle {
     state.delivered.insert(seq);
     state.pending.remove(&id);
     drop(state);
-    // A VM that already ended dropped its receiver; its outcome arrives
-    // as an event.
     let _ = lock(&self.control.commands).send(VmCommand::Deliver(VmDelivery {
       seq,
       now,
@@ -279,8 +228,6 @@ impl CodemodeRunHandle {
     Ok(())
   }
 
-  /// End the run with an `aborted` error the script cannot catch; the
-  /// first abort's message counts.
   pub fn abort(&self, message: impl Into<String>) {
     {
       let mut state = lock(&self.control.state);
@@ -304,7 +251,6 @@ fn sandbox_fingerprint(options: CodemodeSandboxOptions, prelude: &str) -> String
 }
 
 impl CodemodeSandbox {
-  /// A sandbox with `options`.
   #[must_use]
   pub fn new(options: CodemodeSandboxOptions) -> Self {
     Self::using_prelude(options, Prelude::Original)
@@ -328,14 +274,7 @@ impl CodemodeSandbox {
     }
   }
 
-  /// A fresh sandbox with the versioned store-delta completion boundary.
-  /// The boundary drops pending writes but retains script-visible values.
-  /// Default sandboxes and their fingerprints remain unchanged. This
-  /// additive opt-in accepts only its exact original-source fingerprint.
-  ///
   /// # Errors
-  ///
-  /// The static prelude does not contain exactly one insertion boundary.
   pub fn with_store_replay_boundary_v1(&self) -> Result<Self, CodemodeStoreReplayError> {
     const AT: &str = "\tfunction serializeWrites() {";
     let (before, after) = vm::PRELUDE_SOURCE
@@ -356,22 +295,12 @@ impl CodemodeSandbox {
       && (recorded == observed || self.inner.compatible_fingerprint.as_deref() == Some(recorded))
   }
 
-  /// The fingerprint every VM of this sandbox reports: what a replay must
-  /// match.
   #[must_use]
   pub fn fingerprint(&self) -> &str {
     &self.inner.fingerprint
   }
 
-  /// Run `code`, an async function body (`return` and top-level `await`
-  /// work), deterministically, with the caller answering its calls. Never
-  /// fails for script failures; those end the run with an error result.
-  /// Must be called within a Tokio runtime.
-  ///
   /// # Errors
-  ///
-  /// The sandbox is closed, the options are invalid, or the VM thread
-  /// cannot be spawned.
   #[expect(
     clippy::needless_pass_by_value,
     reason = "mirrors upstream `start(code, options)`: a run owns its options"
@@ -387,8 +316,6 @@ impl CodemodeSandbox {
     if !options.started_at.is_finite() || options.started_at < 0.0 {
       return Err(CodemodeStartError::StartedAt);
     }
-    // Check tool names first so a conflict in both sets reports the
-    // original tool, not its script alias.
     let mut names = HashSet::with_capacity(options.tools.len());
     if options.tools.iter().any(|tool| !names.insert(&tool.name)) {
       return Err(CodemodeStartError::DuplicateTool);
@@ -451,8 +378,6 @@ impl CodemodeSandbox {
     })
   }
 
-  /// Abort every running script (they end `aborted`: "Sandbox closed") and
-  /// refuse new ones.
   pub fn close(&self) {
     self.inner.closed.store(true, Ordering::SeqCst);
     let running: Vec<Arc<RunControl>> = lock(&self.inner.running)
@@ -465,8 +390,6 @@ impl CodemodeSandbox {
   }
 }
 
-/// FNV-1a over the UTF-16 code units of `parts`, as 8 hex digits: identifies
-/// the VM glue in the fingerprint.
 fn fnv1a(parts: &[&str]) -> String {
   let mut hash: u32 = 0x811c_9dc5;
   for unit in parts.iter().flat_map(|part| part.encode_utf16()) {
@@ -476,8 +399,6 @@ fn fnv1a(parts: &[&str]) -> String {
   format!("{hash:08x}")
 }
 
-/// Global names: identifiers or `namespace.member`, not shadowing a built-in
-/// global or each other.
 fn check_globals(globals: &[CodemodeDeclaredGlobal]) -> Result<(), CodemodeStartError> {
   let mut names = HashSet::new();
   let mut namespaces = Vec::new();
@@ -525,7 +446,6 @@ fn globals_json(globals: &[CodemodeDeclaredGlobal]) -> String {
   serde_json::Value::Array(items).to_string()
 }
 
-/// `{ key: <JSON text of the value> }`, as the prelude reads its store.
 fn store_json(store: &IndexMap<String, JsonValue>) -> String {
   let mut object = serde_json::Map::new();
   for (key, value) in store {
@@ -534,9 +454,6 @@ fn store_json(store: &IndexMap<String, JsonValue>) -> String {
   serde_json::Value::Object(object).to_string()
 }
 
-/// A payload the VM sent that does not decode. The prelude runs in the same
-/// VM as the script, so a script that patches built-ins could make it send
-/// malformed data; the run then fails as a sandbox error.
 struct BridgeError(String);
 
 fn parse_bridge_json(json: &str, what: &str) -> Result<JsonValue, BridgeError> {
@@ -605,21 +522,18 @@ fn bridge_failure(error: &BridgeError) -> CodemodeError {
     ))
 }
 
-/// The host side of one run.
 struct Execution {
   control: Arc<RunControl>,
   events: async_mpsc::UnboundedSender<CodemodeRunEvent>,
   output: Vec<CodemodeOutputItem>,
 }
 
-/// How the run ended, before its result is assembled.
 struct Finish {
   ending: CodemodeEnding,
   during: Option<CodemodeDuring>,
 }
 
 impl Finish {
-  /// Host failures happen outside the script's result processing.
   fn failed(error: CodemodeError) -> Self {
     Self {
       ending: CodemodeEnding::Failed(error),
@@ -648,7 +562,6 @@ impl Execution {
     timeout_ms: Option<f64>,
   ) {
     let deadline = timeout_ms.map(|ms| {
-      // An unrepresentable deadline is none.
       tokio::time::Instant::now().checked_add(Duration::from_secs_f64(ms.max(0.0) / 1000.0))
     });
     let finish = loop {
@@ -702,7 +615,6 @@ impl Execution {
     }
     self.control.stop.store(true, Ordering::SeqCst);
     let _ = lock(&self.control.commands).send(VmCommand::Stop);
-    // The thread ends after disposing the VM, dropping its sender.
     let _ = vm_stopped.await;
     let _ = self.events.send(CodemodeRunEvent::Finished(CodemodeResult {
       ending: finish.ending,
@@ -711,7 +623,6 @@ impl Execution {
     }));
   }
 
-  /// Handle one VM message; `Some` when it ends the run.
   fn receive(&mut self, message: VmMessage) -> Option<Finish> {
     match message {
       VmMessage::Started { fingerprint } => {

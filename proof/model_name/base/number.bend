@@ -1,9 +1,3 @@
-# eukhe: lemmas of the model_name proofs: R5 number against its split
-# (name = p ++ z ++ d ++ r). drop0 takes off exactly the leading zeros
-# (mnn.drop0_sp, mnn.drop0_app); num.first / num.second / num.rest accept
-# exactly a passing run of digits and a rest that ends it (mnn.*_sp,
-# mnn.*_app).
-
 import Base
 import ../../../bend/text_pat.bend as Tp
 import ../../../bend/phrase.bend as P
@@ -11,16 +5,12 @@ import ../../../bend/model_name.bend as M
 import ../../../laws/model_name.bend as ModelName
 import ../base.bend as LA
 
-# s opens with no `0`
 def mnn.nz(s: String) -> Bool:
   match s:
     case SNil{}:
       True{}
     case SCon{x, t}:
       Bool.not(ModelName.sp_zero(x))
-
-# Leading zeros
-# -------------
 
 def mnn.DP(s: String, u: String) -> Type:
   Sigma<&1, &1, String, z => {s == String.append(z, u) : String} & ({ModelName.sp_zeros(z) == True{} : Bool} & {mnn.nz(u) == True{} : Bool})>
@@ -33,7 +23,6 @@ def mnn.drop0_at(+xc: U32, +t: String, b: Bool, eb: {U32.is_eq(xc, 48) == b : Bo
     case False{}:
       (SNil{}, ({==}, ({==}, LA.mnb.not_f(U32.is_eq(xc, 48), eb))))
 
-# drop0 takes off leading zeros, and what is left opens with no `0`
 def mnn.drop0_sp(s: String) -> mnn.DP(s, M.drop0(s)):
   match s:
     case SNil{}:
@@ -53,7 +42,6 @@ def mnn.drop0_nz(u: String, h: {mnn.nz(u) == True{} : Bool}) -> {M.drop0(u) == u
           %Equal.sym(Bool, U32.is_eq(xc, 48), False{}, LA.mnb.not_t(U32.is_eq(xc, 48), h)) : {M.drop0.at(_, SCon{Chr{xc}, t}, v => M.drop0(t)) == SCon{Chr{xc}, t} : String}
           {==}
 
-# leading zeros before a text that opens with no `0` are dropped
 def mnn.drop0_app(z: String, +u: String, hz: {ModelName.sp_zeros(z) == True{} : Bool}, hu: {mnn.nz(u) == True{} : Bool}) -> {M.drop0(String.append(z, u)) == u : String}:
   match z:
     case SNil{}:
@@ -65,9 +53,6 @@ def mnn.drop0_app(z: String, +u: String, hz: {ModelName.sp_zeros(z) == True{} : 
           %Equal.sym(Bool, U32.is_eq(xc, 48), True{}, LA.mnb.and_l(U32.is_eq(xc, 48), ModelName.sp_zeros(t), h2)) : {M.drop0.at(_, SCon{Chr{xc}, String.append(t, u)}, v => M.drop0(String.append(t, u))) == u : String}
           mnn.drop0_app(t, u, LA.mnb.and_r(U32.is_eq(xc, 48), ModelName.sp_zeros(t), h2), hu)
 
-# The run of digits, sound
-# ------------------------
-
 def mnn.RP(s: String, w: Bool, v: Bool) -> Type:
   match v:
     case True{}:
@@ -75,7 +60,6 @@ def mnn.RP(s: String, w: Bool, v: Bool) -> Type:
     case False{}:
       Unit
 
-# the end of a run: no digit at x, the rest after it as it is
 def mnn.end_ok(w: Bool, +xc: U32, -t: String, eg: {Tp.is_dig(Chr{xc}) == False{} : Bool}, e2: {M.num.end(w, Chr{xc}) == True{} : Bool}) -> {ModelName.sp_after(w, SCon{Chr{xc}, t}) == True{} : Bool}:
   match w:
     case True{}:
@@ -107,7 +91,6 @@ def mnn.rest_at(+xc: U32, +t: String, +w: Bool, g: Bool, eg: {Tp.is_dig(Chr{xc})
     case False{}:
       mnn.rest_end(xc, t, w, eg, M.num.end(w, Chr{xc}), {==})
 
-# num.rest accepts digits, then a rest that ends the run
 def mnn.rest_sp(s: String, +w: Bool) -> mnn.RP(s, w, M.num.rest(s, w)):
   match s:
     case SNil{}:
@@ -154,8 +137,6 @@ def mnn.sec_nil(ok: Bool, -w: Bool) -> mnn.SecP(SNil{}, ok, w, ok):
     case False{}:
       Unit{}
 
-# num.second accepts digits (none only when ok), then a rest that ends the
-# run
 def mnn.sec_sp(s: String, +ok: Bool, +w: Bool) -> mnn.SecP(s, ok, w, M.num.second(s, ok, w)):
   match s:
     case SNil{}:
@@ -187,8 +168,6 @@ def mnn.first_at(+xc: U32, +t: String, +n: Nat, +w: Bool, hz: {Bool.not(U32.is_e
     case False{}:
       Unit{}
 
-# num.first, on a text that opens with no `0`, accepts a passing run and a
-# rest that ends it
 def mnn.first_sp(s: String, +n: Nat, +w: Bool, hz: {mnn.nz(s) == True{} : Bool}) -> mnn.FP(s, n, w, M.num.first(s, n, w)):
   match s:
     case SNil{}:
@@ -237,16 +216,12 @@ def mnn.nums_at(+q: String, +more: List<&2, String>, -s: String, +n: Nat, +w: Bo
     case Some{+r0}:
       mnn.nums_some(q, more, s, n, w, r0, v, b2, v2)
 
-# a number found after one of ps: its split
 def mnn.nums_sp(ps: List<&2, String>, +s: String, +n: Nat, +w: Bool) -> mnn.NumsP(ps, s, n, w, M.nums(ps, s, n, w)):
   match ps:
     case Nil{}:
       Unit{}
     case +q <> +more:
       mnn.nums_at(q, more, s, n, w, M.strip(q, s), LA.mnb.sp(q, s), M.nums(more, s, n, w), mnn.nums_sp(more, s, n, w))
-
-# The run of digits, complete
-# ---------------------------
 
 def mnn.end_eq(w: Bool, +xc: U32, h: {ModelName.sp_ends(w, Chr{xc}) == True{} : Bool}) -> {M.num.end(w, Chr{xc}) == True{} : Bool}:
   match w:
@@ -269,7 +244,6 @@ def mnn.rest_end_app(+w: Bool, r: String, hr: {ModelName.sp_after(w, r) == True{
     case SCon{+x, +t}:
       mnn.end_at(w, x, t, hr)
 
-# digits, then a rest that ends the run: num.rest accepts
 def mnn.rest_app(d: String, +r: String, +w: Bool, hd: {ModelName.sp_digits(d) == True{} : Bool}, hr: {ModelName.sp_after(w, r) == True{} : Bool}) -> {M.num.rest(String.append(d, r), w) == True{} : Bool}:
   match d:
     case SNil{}:
@@ -292,8 +266,6 @@ def mnn.sec_end_app(+ok: Bool, +w: Bool, r: String, ho: {ok == True{} : Bool}, h
           %Equal.sym(Bool, Tp.is_dig(Chr{xc}), False{}, LA.mnb.not_t(Tp.is_dig(Chr{xc}), LA.mnb.and_l(Bool.not(Tp.is_dig(Chr{xc})), ModelName.sp_ends(w, Chr{xc}), hh))) : {M.ite(_, u => M.num.rest(t, w), v => Bool.and(ok, M.num.end(w, Chr{xc}))) == True{} : Bool}
           LA.mnb.and_t(ok, M.num.end(w, Chr{xc}), ho, mnn.end_eq(w, xc, LA.mnb.and_r(Bool.not(Tp.is_dig(Chr{xc})), ModelName.sp_ends(w, Chr{xc}), hh)))
 
-# digits (none only when ok), then a rest that ends the run: num.second
-# accepts
 def mnn.sec_app(d: String, +ok: Bool, +r: String, +w: Bool, hd: {ModelName.sp_digits(d) == True{} : Bool}, ho: {Bool.or(Bool.not(String.is_empty(d)), ok) == True{} : Bool}, hr: {ModelName.sp_after(w, r) == True{} : Bool}) -> {M.num.second(String.append(d, r), ok, w) == True{} : Bool}:
   match d:
     case SNil{}:
@@ -305,7 +277,6 @@ def mnn.sec_app(d: String, +ok: Bool, +r: String, +w: Bool, hd: {ModelName.sp_di
           %Equal.sym(Bool, Tp.is_dig(Chr{xc}), True{}, LA.mnb.and_l(Tp.is_dig(Chr{xc}), ModelName.sp_digits(t), hh)) : {M.ite(_, u => M.num.rest(String.append(t, r), w), v => Bool.and(ok, M.num.end(w, Chr{xc}))) == True{} : Bool}
           mnn.rest_app(t, r, w, LA.mnb.and_r(Tp.is_dig(Chr{xc}), ModelName.sp_digits(t), hh), hr)
 
-# a passing run, then a rest that ends it: num.first accepts
 def mnn.first_app(d: String, +n: Nat, +r: String, +w: Bool, hd: {ModelName.sp_sig(d, n) == True{} : Bool}, hr: {ModelName.sp_after(w, r) == True{} : Bool}) -> {M.num.first(String.append(d, r), n, w) == True{} : Bool}:
   match d:
     case SNil{}:
@@ -321,7 +292,6 @@ def mnn.first_app(d: String, +n: Nat, +r: String, +w: Bool, hd: {ModelName.sp_si
           %Equal.sym(Bool, Tp.is_dig(Chr{xc}), True{}, LA.mnb.and_l(Tp.is_dig(Chr{xc}), Bool.not(U32.is_eq(xc, 48)), ha)) : {M.ite(_, u => M.num.second(String.append(t, r), Nat.is_le(n, M.digit(Chr{xc})), w), v => False{}) == True{} : Bool}
           mnn.sec_app(t, Nat.is_le(n, M.digit(Chr{xc})), r, w, LA.mnb.and_l(ModelName.sp_digits(t), Bool.or(Bool.not(String.is_empty(t)), Nat.is_le(n, M.digit(Chr{xc}))), hb), LA.mnb.and_r(ModelName.sp_digits(t), Bool.or(Bool.not(String.is_empty(t)), Nat.is_le(n, M.digit(Chr{xc}))), hb), hr)
 
-# a passing run opens with no `0`
 def mnn.sig_nz(d: String, -r: String, -n: Nat, hd: {ModelName.sp_sig(d, n) == True{} : Bool}) -> {mnn.nz(String.append(d, r)) == True{} : Bool}:
   match d:
     case SNil{}:
@@ -339,7 +309,6 @@ def mnn.nums_in(pre: List<&2, String>, +p: String, +post: List<&2, String>, +s: 
     case +q <> more:
       LA.mnb.or_rl(M.num.on(M.strip(q, s), n, w), M.nums(List.append(&2, String, more, p <> post), s, n, w), mnn.nums_in(more, p, post, s, n, w, h))
 
-# p, zeros, a passing run and a rest that ends it: num.on accepts
 def mnn.on_app(+p: String, +z: String, +d: String, +r: String, +n: Nat, +w: Bool, hz: {ModelName.sp_zeros(z) == True{} : Bool}, hd: {ModelName.sp_sig(d, n) == True{} : Bool}, hr: {ModelName.sp_after(w, r) == True{} : Bool}) -> {M.num.on(M.strip(p, String.append(p, String.append(z, String.append(d, r)))), n, w) == True{} : Bool}:
   +hd2 = hd
   %Equal.sym(Maybe<&2, String>, M.strip(p, String.append(p, String.append(z, String.append(d, r)))), Some{String.append(z, String.append(d, r))}, LA.mnb.strip_app(p, String.append(z, String.append(d, r)))) : {M.num.on(_, n, w) == True{} : Bool}

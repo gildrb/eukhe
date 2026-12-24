@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_empty_cap_keeps_nothing: keep answers nothing for no line before it reads the text, and for no byte once it has a line
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

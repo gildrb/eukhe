@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW core_facts_unknown_cap
-#
-# PROOF: the request tag 2 reads; the caller's cap tag reads as itself or Bad
-# (ws_nat_read), and a tag of 2 or more is no presence: Bad, the malformed
-# error form.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx

@@ -1,11 +1,3 @@
-# verified (spec): the wire of the strength entry (bend/ffi_strength.bend)
-# as the laws of area strength (laws/strength.bend, section entry) read
-# it: the requests and replies spelled with the wire primitives only
-# (bend/wire.bend; their round trips: laws/wire.bend), what fits the wire,
-# and the reader of a request. Slots and actors are spelled as the verify
-# entry spells them (spec/verified/verify_wire.bend). A spec: the shipped
-# code never calls it.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St
@@ -14,10 +6,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ./verify_wire.bend as SW
 
-# Spellers: a request as Rust writes it
-# -------------------------------------
-
-# the tag of verify's label: 0 verified, 1 failed, 2 unverified, 3 passed
 def w_vlabel(l: V.Label) -> Nat:
   match l:
     case V.Verified{}:
@@ -29,7 +17,6 @@ def w_vlabel(l: V.Label) -> Nat:
     case V.Passed{}:
       3n
 
-# a bar: 0 exempt; 1 waived; 2 needs and the percent
 def w_bar(b: St.Bar, rest: String) -> String:
   match b:
     case St.Exempt{}:
@@ -39,8 +26,6 @@ def w_bar(b: St.Bar, rest: String) -> String:
     case St.Needs{pct}:
       Wr.put_nat(2n, Wr.put_nat(pct, rest))
 
-# a mark: 0 unmeasured; 1 measured, the breaks caught, run and planned,
-# the state
 def w_mark(m: St.Mark, rest: String) -> String:
   match m:
     case St.Unmeasured{}:
@@ -48,7 +33,6 @@ def w_mark(m: St.Mark, rest: String) -> String:
     case St.Measured{c, n, p, at}:
       Wr.put_nat(1n, Wr.put_nat(c, Wr.put_nat(n, Wr.put_nat(p, Wr.put_nat(at, rest)))))
 
-# a gauge: the bar, then the mark
 def w_gauge(g: St.Gauge, rest: String) -> String:
   match g:
     case St.Gauge{b, m}:
@@ -57,7 +41,6 @@ def w_gauge(g: St.Gauge, rest: String) -> String:
 def w_gauges(gs: List<&2, St.Gauge>, rest: String) -> String:
   Wr.put_list(~St.Gauge, ~w_gauge, gs, rest)
 
-# a request, then rest
 def w_req(q: FS.Req, rest: String) -> String:
   match q:
     case FS.QSettle{l, now, gs}:
@@ -71,11 +54,6 @@ def w_req(q: FS.Req, rest: String) -> String:
     case FS.QStrength{now, g}:
       Wr.put_nat(4n, Wr.put_nat(now, w_gauge(g, rest)))
 
-# Spellers: the reply, as Rust reads it
-# -------------------------------------
-
-# the tag of a label: 0 verified, 1 failed, 2 unverified, 3 passed, 4 not
-# certified
 def w_label(l: St.Label) -> Nat:
   match l:
     case St.Verified{}:
@@ -89,7 +67,6 @@ def w_label(l: St.Label) -> Nat:
     case St.Uncertified{}:
       4n
 
-# a step: 0 measure and the index; 1 end and the label
 def w_step(x: St.Step) -> String:
   match x:
     case St.Measure{i}:
@@ -97,7 +74,6 @@ def w_step(x: St.Step) -> String:
     case St.End{l}:
       Wr.put_nat(1n, Wr.put_nat(w_label(l), ""))
 
-# the tag of a strength: 0 strong, 1 weak, 2 unshown, 3 free
 def w_strength(x: St.Strength) -> Nat:
   match x:
     case St.Strong{}:
@@ -113,11 +89,6 @@ def w_recorded(r: Bool & List<&2, St.Gauge>) -> String:
   (ok, gs) = r
   Wr.put_bool(ok, w_gauges(gs, ""))
 
-# the reply to a request: the model's decision, spelled as Rust reads it.
-# The decisions are the model's (bend/strength.bend), each pinned by the
-# laws of laws/strength.bend: settle by the laws of K4, label by
-# strength_label_is_spec, exit by strength_exit_is_spec, record by the
-# laws of K5, strength by the laws of K1.
 def w_reply(q: FS.Req) -> String:
   match q:
     case FS.QSettle{l, now, gs}:
@@ -130,9 +101,6 @@ def w_reply(q: FS.Req) -> String:
       w_recorded(St.record(who, i, m, gs))
     case FS.QStrength{now, g}:
       Wr.put_nat(w_strength(St.strength(now, g)), "")
-
-# Bounds: every number of a request fits the wire
-# -----------------------------------------------
 
 def fit_bar(b: St.Bar) -> Bool:
   match b:
@@ -162,7 +130,6 @@ def fit_gauges.items(gs: List<&2, St.Gauge>) -> Bool:
     case Con{g, t}:
       Bool.and(fit_gauge(g), fit_gauges.items(t))
 
-# the count of the gauges and every gauge fit the wire
 def fit_gauges(+gs: List<&2, St.Gauge>) -> Bool:
   Bool.and(LawsBase.wire_fits(List.length(&2, St.Gauge, gs)), fit_gauges.items(gs))
 
@@ -178,9 +145,6 @@ def fit_req(q: FS.Req) -> Bool:
       Bool.and(LawsBase.wire_fits(i), Bool.and(fit_mark(m), fit_gauges(gs)))
     case FS.QStrength{now, g}:
       Bool.and(LawsBase.wire_fits(now), fit_gauge(g))
-
-# The reader: the request an input spells, read with the wire's decoders
-# ----------------------------------------------------------------------
 
 def r_vlabel(r: Wr.Dec<Nat>) -> Wr.Dec<V.Label>:
   match r:
@@ -427,6 +391,5 @@ def r_whole(r: Wr.Dec<FS.Req>) -> Maybe<&2, FS.Req>:
     case Wr.Bad{}:
       None{}
 
-# the request s spells whole, with nothing after it
 def read(s: String) -> Maybe<&2, FS.Req>:
   r_whole(r_req(Wr.get_nat(s)))

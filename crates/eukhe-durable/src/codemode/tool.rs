@@ -26,26 +26,16 @@ use crate::harness::types::{
 use crate::harness::{OutputLimits, Truncation};
 use crate::session::{SessionError, SessionResult};
 
-/// Version of everything in this module that turns stored results into
-/// what a script sees: result mapping, globals, start data. Bump it when
-/// that changes, so a call started before an upgrade is not replayed by
-/// different code.
 pub const CODEMODE_MODULE_VERSION: u32 = 1;
 
 pub const CODEMODE_TOOL_NAME: &str = "codemode";
 
-/// Outputs bounded by the script's own token budget; the Harness's limits
-/// only stop a runaway.
 pub(super) const OUTPUT_LIMITS: OutputLimits = OutputLimits {
   max_bytes: 4 * 1024 * 1024,
   max_lines: 100_000,
   retain: OutputRetain::Head,
 };
 
-/// A host function scripts call as a top-level global: `(args, api, cx)`,
-/// where `args` is what the script passed (the argument list when
-/// `spread`), resolving to the value (`None`: `undefined`). Its result is
-/// journaled, so a replay does not call it again.
 pub type CodemodeGlobalExecute = Arc<
   dyn Fn(
       Option<JsonValue>,
@@ -56,12 +46,9 @@ pub type CodemodeGlobalExecute = Arc<
     + Sync,
 >;
 
-/// A host global (TS `CodemodeGlobal`): an identifier or `namespace.member`.
 #[derive(Clone)]
 pub struct CodemodeGlobal {
   pub name: String,
-  /// The call passes its whole argument list instead of the first
-  /// argument.
   pub spread: bool,
   pub execute: CodemodeGlobalExecute,
 }
@@ -76,30 +63,17 @@ impl std::fmt::Debug for CodemodeGlobal {
   }
 }
 
-/// Options of the code mode tool (TS `CodemodeToolOptions`).
 #[derive(Debug, Clone)]
 pub struct CodemodeToolOptions {
-  /// Runs the scripts.
   pub sandbox: CodemodeSandbox,
-  /// Groups of tools by name prefix, such as MCP servers, for the
-  /// `codemode` section and tool search.
   pub namespaces: Vec<CodemodeNamespace>,
-  /// Tokens (of the request model's tokenizer) the tool declarations in
-  /// the `codemode` section may use.
   pub inline_budget: usize,
-  /// Whether scripts get `models.*`: the model catalog, classifiers, and
-  /// image generation.
   pub models: CodemodeModels,
-  /// The model of a `models.classify()` call that names none.
   pub classifier: ClassifierDefault,
-  /// Host functions scripts call as globals.
   pub globals: Vec<CodemodeGlobal>,
 }
 
 impl CodemodeToolOptions {
-  /// The defaults with `sandbox`: no namespaces, the default inline
-  /// budget, `models.*` included without a default classifier, no host
-  /// globals.
   #[must_use]
   pub fn new(sandbox: CodemodeSandbox) -> Self {
     Self {
@@ -113,8 +87,6 @@ impl CodemodeToolOptions {
   }
 }
 
-/// The code mode tool. Scripts call the conversation's callable tools as
-/// `tools.<name>(args)`.
 #[must_use]
 pub fn create_codemode_tool(options: &Arc<CodemodeToolOptions>) -> Arc<ToolRegistration> {
   let parameters = Type::object([("code", Type::string())]);
@@ -135,8 +107,6 @@ pub fn create_codemode_tool(options: &Arc<CodemodeToolOptions>) -> Arc<ToolRegis
       }
     },
   );
-  // Capable models write the script as raw text instead of a JSON-escaped
-  // string; pi-ai applies it only for them.
   let mut variants = GrammarVariants::new();
   variants.insert(
     GrammarFormat::OpenAILark,
@@ -151,10 +121,6 @@ pub fn create_codemode_tool(options: &Arc<CodemodeToolOptions>) -> Arc<ToolRegis
   define_tool(tool)
 }
 
-/// The `codemode` extension: the code mode tool, the internal tools behind
-/// `models.*` when included, and the `codemode` prompt section listing the
-/// tools scripts can call that the model does not have as its own tools
-/// (those it already knows from their schemas).
 #[must_use]
 pub fn create_codemode_extension(options: CodemodeToolOptions) -> Arc<Extension> {
   let options = Arc::new(options);

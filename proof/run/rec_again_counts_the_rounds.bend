@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rec_again_counts_the_rounds
-#
-# PROOF: by cases on `same` and on whether the hashes are equal.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as RunRecover

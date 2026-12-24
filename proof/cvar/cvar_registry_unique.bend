@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cvar_registry_unique
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
@@ -32,10 +30,6 @@ def pv.ne_comm(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == False{} : Bool}) -> {Nat
   %pv.eq_comm(a, b) : {_ == False{} : Bool}
   h
 
-# The registry
-# ------------
-
-# a lookup that misses a list misses its head
 def pv.find_ne(b: Bool, +h: Cv.Decl, +r: List<&2, Cv.Decl>, +y: Nat, nf: {Maybe.is_some(&2, Cv.Decl, Cv.find.go(h <> r, y, b)) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
@@ -43,7 +37,6 @@ def pv.find_ne(b: Bool, +h: Cv.Decl, +r: List<&2, Cv.Decl>, +y: Nat, nf: {Maybe.
     case False{}:
       {==}
 
-# a lookup that misses a list misses its tail
 def pv.find_tail(b: Bool, +h: Cv.Decl, +r: List<&2, Cv.Decl>, +y: Nat, nf: {Maybe.is_some(&2, Cv.Decl, Cv.find.go(h <> r, y, b)) == False{} : Bool}) -> {Maybe.is_some(&2, Cv.Decl, Cv.find(r, y)) == False{} : Bool}:
   match b:
     case True{}:
@@ -51,7 +44,6 @@ def pv.find_tail(b: Bool, +h: Cv.Decl, +r: List<&2, Cv.Decl>, +y: Nat, nf: {Mayb
     case False{}:
       nf
 
-# a lookup that misses ds misses ds with another id appended
 def pv.find_snoc(r: List<&2, Cv.Decl>, +d: Cv.Decl, +y: Nat, b: Bool, eb: {Cv.id.at(r, y) == b : Bool}, h1: {Maybe.is_some(&2, Cv.Decl, Cv.find.go(r, y, b)) == False{} : Bool}, h2: {Nat.is_eq(Cv.Decl.id(d), y) == False{} : Bool}) -> {Maybe.is_some(&2, Cv.Decl, Cv.find(List.append(&2, Cv.Decl, r, [d]), y)) == False{} : Bool}:
   match r:
     case Nil{}:
@@ -97,13 +89,8 @@ def pv.reg_unique(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, h: {Cv.unique(d
     case +d <> rest:
       pv.reg_unique(rest, Cv.declare(ds, d), pv.declare_unique(Maybe.is_some(&2, Cv.Decl, Cv.find(ds, Cv.Decl.id(d))), Cv.Decl.typed(d), ds, d, {==}, h))
 
-# The laws
-# --------
-
 def pv.cvar_registry_unique(xs: List<&2, Cv.Decl>) -> {Cv.unique(Cv.registry(xs)) == True{} : Bool}:
   pv.reg_unique(xs, Nil{}, {==})
-
-# (S4) Settings as console variables
 
 def Cvar.cvar_registry_unique(xs):
   pv.cvar_registry_unique(xs)

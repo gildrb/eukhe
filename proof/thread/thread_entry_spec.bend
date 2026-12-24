@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW thread_entry_spec
-#
-# PROOF: the count is the model's (witness Th.history_lines): the entry
-# answers it, spelled (thread_history_lines_is_model), and it is the
-# length of the leading run of starts below end
-# (thread_history_lines_run).
-
 import Base
 import ../../bend/thread.bend as Th
 import ../../bend/ffi_thread.bend as FTh

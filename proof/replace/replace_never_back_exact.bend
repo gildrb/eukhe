@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW replace_never_back_exact
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
 import ./base.bend as LA
-
-# (D1) replace_never_back_exact: by induction on the builds, from any seen:
-# each check is rp_not_below's (LA.st.not_below_exact)
 
 def st.never_back_go(xs: List<&2, Rp.Build>, +seen: List<&2, Rp.Build>) -> {Rp.never_back.go(xs, seen) == Replace.rp_never_back.go(xs, seen) : Bool}:
   match xs:

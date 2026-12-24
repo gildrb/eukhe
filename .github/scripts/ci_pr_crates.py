@@ -31,9 +31,6 @@ import sys
 from pathlib import Path
 
 
-# Conservative impact graph: some edges cover behavior beyond a direct
-# Cargo.toml link. Over-selecting is safe; missing a dependent is not.
-# The selection runs without Cargo.
 WORKSPACE_DEPS = {
   "eukhe-types": set(),
   "eukhe-build-info": set(),
@@ -115,13 +112,11 @@ def select_crates(rows: list[tuple[str, str]]) -> list[str] | None:
   crates: set[str] = set()
   for name, previous in rows:
     if not name:
-      # An empty path column means the input is not the row shape:
-      # never select from it.
       print("an empty filename in the change list: the full selection runs")
       return None
     for candidate in (name, previous):
       if not candidate:
-        continue  # an ordinary (non-rename) row has no removed side
+        continue
       parts = candidate.split("/")
       if len(parts) >= 2 and parts[0] == "crates" and parts[1]:
         if parts[1] not in WORKSPACE_DEPS:
@@ -131,11 +126,8 @@ def select_crates(rows: list[tuple[str, str]]) -> list[str] | None:
       else:
         print(f"non-crate path {candidate}: the full selection runs")
         return None
-  # eukhe-types owns the shared wire vocabulary: select every crate for its
-  # changes.
   if "eukhe-types" in crates:
     return sorted(WORKSPACE_DEPS)
-  # Walk upward through the DAG until no dependent is left unselected.
   while True:
     dependents = {crate for crate, deps in WORKSPACE_DEPS.items() if deps & crates}
     expanded = crates | dependents

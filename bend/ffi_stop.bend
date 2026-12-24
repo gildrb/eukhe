@@ -1,41 +1,14 @@
-# ffi_stop: the entry of the compiled Bend core for the Directors at a
-# candidate stop (bend/stop.bend; Rust: eukhe-durable
-# harness/generation/stop.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  0, cut, text, broken, pending (Bools), then the facts of the
-#            window at a cut reply: window, catalog, prompt, out (Nats),
-#            cuttable (Bool)
-#              -> the pick (Nat): 0 stands | 1 LengthStop | 2 EmptyStop |
-#                 3 MarkupStop | 4 PendingWork | 5 dropped (the stop
-#                 stands without the reply: it leaves the model's context)
-#            1, max, done (Nats)
-#              -> the round note (Maybe<String>: 0, | 1, then the text)
-#
-# A tag past 1, malformed input, or input left after the request answers
-# `E stop: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./stop.bend as S
 import ./run/recovery.bend as MRecovery
 
-# A request of the entry. AskWalk: the facts Rust gathers at a candidate
-# stop: cut, text, broken, pending, and what the ladder of a length stop
-# reads about the window (bend/run/decision.bend `Thought`): the model's
-# context window (0: unknown) and catalog max output, the reply's prompt
-# and output tokens, whether a compaction can run
 type Ask is Data:
   AskWalk{cut: Bool, text: Bool, broken: Bool, pending: Bool, window: Nat, catalog: Nat, prompt: Nat, out: Nat, cuttable: Bool}
   AskRounds{max: Nat, done: Nat}
 
-# the facts of the stop the walk reads: `spent` is the ladder's test that
-# the window ran out (MRecovery.bound), `cuttable` as Rust found it
 def facts(cut: Bool, text: Bool, broken: Bool, pending: Bool, +window: Nat, +catalog: Nat, +prompt: Nat, +out: Nat, cuttable: Bool) -> S.Facts:
   S.Facts{cut, text, broken, pending, MRecovery.bound(window, catalog, prompt, out), cuttable}
-
-# Reading a request
-# -----------------
 
 def get_walk.cuttable(c: Bool, t: Bool, b: Bool, p: Bool, w: Nat, ca: Nat, pr: Nat, o: Nat, d: W.Dec<Bool>) -> W.Dec<Ask>:
   match d:
@@ -127,12 +100,8 @@ def get_ask.tag(d: W.Dec<Nat>) -> W.Dec<Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<Ask>:
   get_ask.tag(W.get_nat(s))
-
-# The answers
-# -----------
 
 def put_pick(p: S.Pick, rest: String) -> String:
   match p:
@@ -158,16 +127,12 @@ def put_text(m: Maybe<&2, String>, rest: String) -> String:
     case Some{t}:
       W.put_nat(1n, W.put_str(t, rest))
 
-# the reply of a request: the model's answer, encoded
 def answer(a: Ask) -> String:
   match a:
     case AskWalk{c, t, b, p, +w, +ca, +pr, +o, cu}:
       put_pick(S.walk(facts(c, t, b, p, w, ca, pr, o, cu)), "")
     case AskRounds{m, d}:
       put_text(S.rounds(m, d), "")
-
-# The entry
-# ---------
 
 def ffi.done(a: Ask, end: Bool) -> String:
   match end:
@@ -183,6 +148,5 @@ def ffi.got(r: W.Dec<Ask>) -> String:
     case W.Bad{}:
       W.err("stop: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_ask(input))

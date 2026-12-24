@@ -16,22 +16,15 @@ use tokio::task::JoinHandle;
 
 use super::error::{SessionError, SessionResult};
 
-/// A committed document revision, or `None` once the incarnation retired
-/// (TS `Readonly<JsonObject> | null`).
 pub type ObservedDocumentValue = Option<Arc<JsonObject>>;
 
-/// Shared exact operation batch of one committed frame.
 pub type Ops = Arc<[Op]>;
 
-/// Maximum exact committed frames retained behind one unavailable watch listener.
 const MAX_PENDING_WATCH_FRAMES: usize = 100;
 
-/// Canonical terminal update for a retired document incarnation: `[["r", null]]`.
 pub(crate) static RETIREMENT_OPERATIONS: LazyLock<Ops> =
   LazyLock::new(|| Arc::from(vec![Op::Replace(JsonValue::Null)]));
 
-/// Session-to-Chord bridge owned one-to-one by one attached state: a document,
-/// or a conversation view. A retirement value retires it.
 #[derive(Clone)]
 pub(crate) struct CommittedStateSource {
   inner: Arc<Mutex<SourceState>>,
@@ -41,7 +34,6 @@ struct SourceState {
   attachments: Vec<(u64, Arc<SessionSourceAttachment>)>,
   next_attachment: u64,
   release: Option<Box<dyn FnOnce() + Send>>,
-  /// Present until disposal, including a retired incarnation's JSON null.
   value: Option<JsonValue>,
   cursor: i64,
   retired: bool,
@@ -65,7 +57,6 @@ impl CommittedStateSource {
     }
   }
 
-  /// Publish one committed frame to every attachment.
   pub(crate) fn advance<T: ObservedValue>(&self, value: &T, ops: Ops, context: Context) {
     let (frame, attachments) = {
       let mut state = lock_source(&self.inner);
@@ -94,7 +85,6 @@ impl CommittedStateSource {
     }
   }
 
-  /// Dispose every attachment and release the Session subscriptions.
   pub(crate) fn close_session(&self) {
     let attachments: Vec<_> = {
       let state = lock_source(&self.inner);
@@ -165,7 +155,6 @@ impl ReplicatedStateSource for CommittedStateSource {
 }
 
 struct AttachmentState {
-  /// Taken on disposal. `activated` survives it for repeated activation errors.
   release: Option<Box<dyn FnOnce() + Send>>,
   frames: VecDeque<ReplicatedStateSourceFrame>,
   listener: Option<SourceFrameListener>,
@@ -195,7 +184,6 @@ impl SessionSourceAttachment {
     }
     state.scheduled = true;
     let attachment = Arc::clone(self);
-    // TS `queueMicrotask`: deliver after the publishing commit's listeners.
     tokio::spawn(async move {
       attachment.lock().scheduled = false;
       attachment.drain();
@@ -228,7 +216,6 @@ impl SessionSourceAttachment {
       listener
     };
     loop {
-      // Disposal clears both the listener and every undelivered frame.
       let Some(frame) = self.lock().frames.pop_front() else {
         break;
       };
@@ -238,7 +225,6 @@ impl SessionSourceAttachment {
   }
 }
 
-/// The boxed attachment handed to Chord.
 struct AttachmentHandle(Arc<SessionSourceAttachment>);
 
 impl ReplicatedStateSourceAttachment for AttachmentHandle {
@@ -268,12 +254,8 @@ impl ReplicatedStateSourceAttachment for AttachmentHandle {
   }
 }
 
-/// A value an observer delivers: `retired` is the TS `value === null` test,
-/// `to_json` the value a root replacement carries.
 pub trait ObservedValue: Clone + Send + Sync + 'static {
-  /// Whether this value retires the observed incarnation (TS `null`).
   fn is_retirement(&self) -> bool;
-  /// The JSON this value replaces the root with.
   fn to_json(&self) -> JsonValue;
 }
 
@@ -289,26 +271,17 @@ impl ObservedValue for ObservedDocumentValue {
   }
 }
 
-/// Terminal result of one document watch.
 #[derive(Clone, Debug)]
 pub enum WatchEnd {
-  /// `stop()` ended the watch.
   Stopped,
-  /// The acquisition context was cancelled.
   Cancelled,
-  /// The Session began closing.
   SessionClosed,
-  /// The observed incarnation retired and its `null` frame was delivered.
   Retired,
-  /// The listener failed; no later frame is delivered.
   ListenerError(Arc<dyn std::error::Error + Send + Sync>),
-  /// The Session failed; the error is what failed it, usually a storage
-  /// error (see [`crate::errors::SessionFailed`]).
   SessionFailed(Arc<SessionError>),
 }
 
 impl WatchEnd {
-  /// The TS `reason` string.
   #[must_use]
   pub fn reason(&self) -> &'static str {
     match self {
@@ -322,7 +295,6 @@ impl WatchEnd {
   }
 }
 
-/// Equal reasons; listener errors compare by message (TS `toEqual` on `Error`).
 impl PartialEq for WatchEnd {
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
@@ -337,53 +309,36 @@ impl PartialEq for WatchEnd {
   }
 }
 
-/// Failure a watch listener reports.
 pub type WatchListenerError = Arc<dyn std::error::Error + Send + Sync>;
 
-/// The sole asynchronous listener of a watch: `(value, ops, context)`.
 pub type WatchListener<T> =
   Arc<dyn Fn(T, Ops, Context) -> BoxFuture<'static, Result<(), WatchListenerError>> + Send + Sync>;
 
-/// Serialized exact-frame observation of an immutable value with bounded pending
-/// delivery (TS `WatchHandle`).
 pub type DocumentWatch = CommittedWatch<ObservedDocumentValue>;
 
 struct WatchFrame<T> {
   value: T,
   ops: Ops,
   context: Context,
-  /// Position in queue order; an overflow replacement takes the newest.
   seq: u64,
 }
 
-/// How far delivery got, for [`CommittedWatch::delivered`].
 #[derive(Clone, Copy, Debug, Default)]
 struct Delivery {
-  /// `seq` of the last frame whose listener future settled.
   settled: u64,
-  /// The watch terminated; nothing more is delivered.
   ended: bool,
 }
 
-/// The watch's delivery lifecycle: one-way, from no listener to a terminal
-/// result. `Scheduled`/`Running` track the single drain task; `Terminated`
-/// carries the terminal result (the old `end`).
 #[derive(Debug, Clone)]
 enum WatchPhase {
-  /// No listener installed yet.
   NotStarted,
-  /// Listener installed, no drain task in flight.
   Idle,
-  /// A drain task is spawned but has not started running.
   Scheduled,
-  /// A drain task is running.
   Running,
-  /// The watch terminated with this result.
   Terminated(WatchEnd),
 }
 
 impl WatchPhase {
-  /// The terminal result, if any (the old `end`).
   #[must_use]
   fn end(&self) -> Option<&WatchEnd> {
     match self {
@@ -400,14 +355,12 @@ struct WatchState<T> {
   phase: WatchPhase,
   detach: Option<Box<dyn FnOnce() + Send>>,
   retired: bool,
-  /// `seq` of the newest queued frame.
   queued: u64,
   resolved: bool,
   cancellation_installed: bool,
   cancellation: Option<JoinHandle<()>>,
 }
 
-/// Receives a watch listener's failure, which also ends the watch.
 pub(crate) type WatchReport = Arc<dyn Fn(SessionError) + Send + Sync>;
 
 struct WatchInner<T> {
@@ -418,8 +371,6 @@ struct WatchInner<T> {
   delivery: watch::Sender<Delivery>,
 }
 
-/// Serialized exact-frame watch bound to one document incarnation or
-/// conversation view. A retirement value retires it. Clones share the watch.
 pub struct CommittedWatch<T: ObservedValue> {
   inner: Arc<WatchInner<T>>,
 }
@@ -442,8 +393,6 @@ impl<T: ObservedValue> fmt::Debug for CommittedWatch<T> {
   }
 }
 
-/// Wait for a terminal value. Like an unresolved TS promise, this never
-/// settles if every sender disappears before publishing a result.
 pub(super) async fn terminal_value<T: Clone>(mut receiver: watch::Receiver<Option<T>>) -> T {
   let value = receiver
     .wait_for(Option::is_some)
@@ -457,9 +406,6 @@ pub(super) async fn terminal_value<T: Clone>(mut receiver: watch::Receiver<Optio
 }
 
 impl<T: ObservedValue> CommittedWatch<T> {
-  /// A watch at `value`; `detach` runs once when it terminates. `report`
-  /// gets a listener's failure, which also ends the watch. `replace` gives
-  /// the value an overflow delivers; by default the newest value.
   pub(crate) fn new(
     value: T,
     detach: Box<dyn FnOnce() + Send>,
@@ -497,23 +443,16 @@ impl<T: ObservedValue> CommittedWatch<T> {
       .unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Acquisition revision before start; latest delivered immutable revision afterward.
   #[must_use]
   pub fn value(&self) -> T {
     self.lock().value.clone()
   }
 
-  /// Settles when the watch terminates; an already-running callback remains
-  /// caller-owned.
   pub fn closed(&self) -> impl Future<Output = WatchEnd> + Send + 'static {
     terminal_value(self.inner.closed.subscribe())
   }
 
-  /// Install the sole asynchronous listener. Never invokes it inline.
-  ///
   /// # Errors
-  ///
-  /// `Watch is already started`, or `Watch is stopped` after termination.
   pub fn start(&self, listener: WatchListener<T>) -> SessionResult<()> {
     let mut state = self.lock();
     match state.phase {
@@ -531,36 +470,21 @@ impl<T: ObservedValue> CommittedWatch<T> {
     Ok(())
   }
 
-  /// Idempotently stop future callbacks and return this watch's terminal result.
   pub fn stop(&self) -> impl Future<Output = WatchEnd> + Send + 'static {
     self.terminate(WatchEnd::Stopped);
     self.closed()
   }
 
-  /// eukhe addition (TS has no counterpart): resolves once every frame
-  /// queued when this is called, including an overflow replacement, has
-  /// been passed to the listener and the listener future for the last of
-  /// them has settled. Resolves at once when the watch has terminated
-  /// (stopped, cancelled, closed, retired, or a listener failure), and as
-  /// soon as it terminates later. Commits queue their frames before their
-  /// commit future resolves, so after `wait_for_idle()` this is a barrier
-  /// for every batch committed so far. Before `start()` it waits for the
-  /// listener.
   pub fn delivered(&self) -> impl Future<Output = ()> + Send + 'static {
     let target = self.lock().queued;
     let mut receiver = self.inner.delivery.subscribe();
     async move {
-      // Every handle dropped: nothing can be delivered any more.
       let _ = receiver
         .wait_for(|delivery| delivery.ended || delivery.settled >= target)
         .await;
     }
   }
 
-  /// Bind the watch to the acquisition context's signal: an already
-  /// aborted one terminates the watch and fails the call with its reason,
-  /// a later abort terminates it as `cancelled`. A context without a
-  /// signal leaves the watch running.
   pub(crate) fn bind_cancellation(&self, signal: Option<&AbortSignal>) -> SessionResult<()> {
     let Some(signal) = signal else {
       return Ok(());
@@ -572,7 +496,6 @@ impl<T: ObservedValue> CommittedWatch<T> {
     self.observe_cancellation(signal)
   }
 
-  /// Terminate as `cancelled` when `signal` aborts.
   pub(crate) fn observe_cancellation(&self, signal: &AbortSignal) -> SessionResult<()> {
     let mut state = self.lock();
     if state.cancellation_installed {
@@ -598,19 +521,14 @@ impl<T: ObservedValue> CommittedWatch<T> {
     Ok(())
   }
 
-  /// Terminate as `cancelled`.
   pub(crate) fn cancel(&self) {
     self.terminate(WatchEnd::Cancelled);
   }
 
-  /// Terminate as `session_closed`, or as `session_failed` with the error
-  /// when the Session failed.
   pub(crate) fn close_session(&self, failure: Option<Arc<SessionError>>) {
     self.terminate(failure.map_or(WatchEnd::SessionClosed, WatchEnd::SessionFailed));
   }
 
-  /// Queue one committed frame; past 100 pending frames they fold into one
-  /// root replacement.
   pub(crate) fn advance(&self, value: T, ops: Ops, context: Context) {
     let mut state = self.lock();
     if state.phase.end().is_some() || state.retired {

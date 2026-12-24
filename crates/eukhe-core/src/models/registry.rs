@@ -14,43 +14,25 @@ use crate::auth::types::AuthCredential;
 use super::custom::{ModelsConfig, ModelsJsonError, ModelsJsonLoad, ProviderConfig, ProviderError};
 use super::resolver::model_key;
 
-/// The process-wide built-in catalog: the union of the packaged bundled
-/// snapshot and the compiled catalog. The install's assets never change
-/// while the process runs, so one resolution serves every registry.
 static BUILT_IN_CATALOG: LazyLock<ModelCatalog> = LazyLock::new(ModelCatalog::new);
 
-/// The report a request on an expired login ends with: the stored login's
-/// refresh failed, and eukhe signs in to a provider only when the user
-/// asks it to (`/login`).
 pub(crate) const LOGIN_EXPIRED_REPORT: &str = "The stored login expired and its refresh failed.";
 
-/// The result of `getApiKeyAndHeaders`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResolvedRequestAuth {
   pub ok: bool,
   pub api_key: Option<String>,
-  /// Ordered (`BTreeMap`): providers iterate this map when composing
-  /// request headers, and unordered iteration would order them randomly.
   pub headers: Option<BTreeMap<String, String>>,
   pub error: Option<String>,
 }
 
-/// Why a `set_model` selection failed to resolve (the daemon's
-/// `set_model` classification): the provider is not signed in (the
-/// client offers the sign-in flow and retries) or the model is genuinely
-/// not in the catalog (the TS refusal).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetModelSelectionError {
-  /// The model exists in the catalog, but its provider has no
-  /// credential and none is stale: sign in, then retry the switch.
   ProviderUnauthenticated { provider: String },
-  /// No such model in the catalog (the TS `set_model` message).
   NotFound { provider: String, model_id: String },
 }
 
 impl SetModelSelectionError {
-  /// The refused provider of the sign-in variant (the daemon's typed
-  /// `errorInfo` payload); `None` on the not-found refusal.
   #[must_use]
   pub fn unauthenticated_provider(&self) -> Option<&str> {
     match self {
@@ -76,30 +58,17 @@ impl std::fmt::Display for SetModelSelectionError {
 
 impl std::error::Error for SetModelSelectionError {}
 
-/// Composed model catalog with auth-aware availability.
 pub struct ModelRegistry {
   pub auth: AuthStorage,
-  /// Built-in models stay borrowed from the process-wide catalog unless
-  /// models.json or a stored subscription rewrites them.
   models: Vec<Cow<'static, Model>>,
-  /// The models.json document (its good providers only).
   config: ModelsConfig,
-  /// The models.json diagnostics ([`ModelRegistry::diagnostics`]).
   diagnostics: Vec<String>,
 }
 
-/// TS `getXaiSubscriptionModel`: the xAI provider's models switch onto
-/// the openai-responses API under a stored subscription, with the
-/// `supportsLongCacheRetention: false` compat. A model without a
-/// thinking map gets the quirks rulebook's ladder of its family
-/// (`thinking_ladder`), else a map that sets every level to null (the
-/// reasoning output stays; unverified effort controls never send).
 fn xai_subscription_model(model: &Model) -> Model {
   let mut adapted = model.clone();
   adapted.api = Api::parse("openai-responses");
   adapted.base_url = "https://api.x.ai/v1".to_string();
-  // TS `getXaiSubscriptionModel` fills only an absent map: a model
-  // that already declares its levels keeps them.
   if adapted.thinking_level_map.is_none() {
     let ladder = eukhe_ai::models::registry_rule_ladder(&adapted).unwrap_or_else(|| {
       ModelThinkingLevel::ALL
@@ -119,9 +88,6 @@ fn xai_subscription_model(model: &Model) -> Model {
 }
 
 impl ModelRegistry {
-  /// The built-in catalog with `models_json_path` composed over it. A bad
-  /// `providers.<id>` entry drops only that provider, and
-  /// [`Self::diagnostics`] names it.
   pub fn create(auth: AuthStorage, models_json_path: impl AsRef<Path>) -> Self {
     let (config, models, diagnostics) = compose(models_json_path.as_ref());
     Self::with_models(auth, config, models, diagnostics)
@@ -153,41 +119,25 @@ impl ModelRegistry {
     registry
   }
 
-  /// The models.json diagnostics: one for each bad `providers.<id>`
-  /// entry (the registry drops that provider), or one for a file that
-  /// cannot be read or parsed (the registry has no custom models). Empty
-  /// when the file is good or absent.
   #[must_use]
   pub fn diagnostics(&self) -> &[String] {
     &self.diagnostics
   }
 
-  /// Why the built-in catalog serves the compiled models in place of the
-  /// install's damaged bundled snapshot. `None` when the snapshot is in
-  /// use or the install has none.
   #[must_use]
   pub fn built_in_catalog_fallback() -> Option<&'static BundledCatalogFallback> {
     BUILT_IN_CATALOG.bundled_fallback()
   }
 
-  /// The built-in catalog's models (the bundled snapshot's union with the
-  /// compiled catalog): the models a session serves beside its compiled
-  /// providers (`durable::models`).
   #[must_use]
   pub fn built_in_catalog_models() -> &'static [Model] {
     BUILT_IN_CATALOG.models()
   }
 
-  /// Built-in + custom models (auth not filtered).
   pub fn get_all(&self) -> impl ExactSizeIterator<Item = &Model> + Clone {
     self.models.iter().map(AsRef::as_ref)
   }
 
-  /// The models `keep` passes, each provider's answer computed once: the
-  /// catalog walks hundreds of models over a few dozen providers and each
-  /// probe rebuilds the provider's auth-source candidates, while a
-  /// same-registry probe is stable by construction (`&self`, no mutation
-  /// between models).
   fn filter_per_provider<'a>(
     &self,
     models: impl Iterator<Item = &'a Model>,
@@ -203,13 +153,10 @@ impl ModelRegistry {
       .collect()
   }
 
-  /// Models whose provider has configured auth (TS `getAvailable`).
   pub fn get_available(&self) -> Vec<&Model> {
     self.filter_per_provider(self.get_all(), Self::has_configured_auth)
   }
 
-  /// Models `rlm.find_models` may search: auth-configured, and not on a
-  /// stale or expired provider credential.
   pub fn get_rlm_searchable_models(&self) -> Vec<&Model> {
     self.filter_per_provider(self.get_available().into_iter(), |registry, model| {
       !registry.provider_auth_expired(&model.provider)
@@ -225,22 +172,15 @@ impl ModelRegistry {
         .is_some_and(ProviderConfig::has_request_auth)
   }
 
-  /// The provider's auth status without credential values (TS
-  /// `getProviderAuthStatus`): callers that classify unauthenticated
-  /// vs stale providers read it instead of probing for keys.
   pub fn get_provider_auth_status(&self, provider: &str) -> crate::auth::types::AuthStatus {
     self.auth.get_auth_status(provider)
   }
 
-  /// An absent credential is distinct from a stale one: a session may
-  /// supply its own model outside the credential-backed catalog.
   pub(crate) fn provider_auth_expired(&self, provider: &str) -> bool {
     let status = self.get_provider_auth_status(provider);
     status.source == Some(crate::auth::types::AuthSource::Stale)
   }
 
-  /// The catalog's models of `provider`, mutable: a subscription
-  /// adaptation rewrites the whole provider at once.
   fn provider_models_mut<'a>(
     &'a mut self,
     provider: &'a str,
@@ -251,17 +191,7 @@ impl ModelRegistry {
       .filter(move |model| model.provider == provider)
   }
 
-  /// TS `loadModels`'s `modifyModels` loop plus
-  /// `getModelForCurrentAuth`'s xAI subscription switch, applied at
-  /// load: a stored Copilot credential rewrites its models' base URL
-  /// through the credential (the token's proxy endpoint, else the
-  /// enterprise domain, else the catalog default), and a stored xAI
-  /// subscription switches the provider's models onto the
-  /// openai-responses API with the TS thinking maps. Callers build a
-  /// fresh registry after every credential change, so the adaptations
-  /// track the store exactly like TS's per-read switch.
   fn apply_subscription_model_adaptations(&mut self) {
-    // TS `githubCopilotOAuthProvider.modifyModels`.
     let copilot_credential = self
       .auth
       .get_all()
@@ -295,12 +225,6 @@ impl ModelRegistry {
     }
   }
 
-  /// Resolve request auth for `model` (TS `getApiKeyAndHeaders`): the
-  /// stored credential (an expired OAuth token refreshes), else the
-  /// models.json `apiKey`. Headers merge in precedence order: auth
-  /// storage, the models.json provider headers, its model headers, the
-  /// `authHeader` bearer, then the model's own headers. Blocking: reads
-  /// auth storage and may refresh a token over the network.
   pub fn get_api_key_and_headers(&mut self, model: &Model) -> ResolvedRequestAuth {
     let failure = |error: String| ResolvedRequestAuth {
       ok: false,
@@ -338,8 +262,6 @@ impl ModelRegistry {
   }
 }
 
-/// The built-in catalog (bundled snapshot and compiled catalog), borrowed,
-/// then the `refreshed` models (the overlay's models the catalog lacks).
 fn built_in_models(refreshed: Vec<Model>) -> Vec<Cow<'static, Model>> {
   BUILT_IN_CATALOG
     .models()
@@ -349,17 +271,8 @@ fn built_in_models(refreshed: Vec<Model>) -> Vec<Cow<'static, Model>> {
     .collect()
 }
 
-/// One custom provider's layer over the catalog: the built-in slots it
-/// rewrites (by index) and the models it adds, or why it does not load.
 type ProviderLayer = Result<(Vec<(usize, Model)>, Vec<Model>), ProviderError>;
 
-/// `models_json` composed over [`built_in_models`] with the refreshed
-/// models of the overlay beside it (TS `loadModels`): the provider and
-/// model overrides rewrite the catalog's built-in and refreshed models,
-/// then the custom models land, winning on provider+id conflicts. A
-/// provider entry that does not load or compose is dropped (its built-in
-/// models stay as the catalog has them), and a diagnostic names it. The
-/// diagnostics leave rendered: they are the registry's user-facing text.
 fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<String>) {
   let compiled = eukhe_models::transports::compiled_models();
   let ModelsJsonLoad {
@@ -404,8 +317,6 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
   (config, models, diagnostics)
 }
 
-/// Stage the whole provider before changing a slot. A failure at any
-/// stage leaves both its built-in models and the other providers intact.
 fn provider_layer(
   provider_id: &str,
   provider: &ProviderConfig,
@@ -417,8 +328,6 @@ fn provider_layer(
     if slot.provider == provider_id && provider.rewrites(&slot.id) {
       let model = provider.rewrite_built_in(slot.as_ref())?;
       let mut view = registry_view(&model, provider)?;
-      // Metrics are catalog provenance, not models.json overrides:
-      // the rewritten view keeps the built-in slot's values.
       view.int = slot.int;
       view.tps = slot.tps;
       rewritten.push((index, view));
@@ -436,8 +345,6 @@ fn provider_layer(
   Ok((rewritten, custom))
 }
 
-/// The registry form of a composed pi-ai model; a `maxTokens` models.json
-/// configures is explicit (it bypasses the default output ceiling).
 fn registry_view(
   model: &eukhe_types::pi_ai::Model,
   provider: &ProviderConfig,
@@ -447,7 +354,5 @@ fn registry_view(
   Ok(view)
 }
 
-// The unit battery lives in the child module (registry::tests); its
-// use-super glob resolves through this facade's bindings and re-exports.
 #[cfg(test)]
 mod tests;

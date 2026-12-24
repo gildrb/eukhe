@@ -1,9 +1,3 @@
-// The files that cannot read the token source: the browser's theme color
-// in index.html, the manifest and theme.js must be the palette's `bg`, and
-// global.css must hold no literal (the lint rule eukhe/token-literals
-// covers the scripts). The palettes and scales themselves are written by
-// the compiled Bend core (eukhe-bend rules::tokens checks the file).
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -34,11 +28,9 @@ test("global.css holds no presentation literal", () => {
   const found: string[] = [];
   let fontFace = false;
   readFileSync(join(UI, "src/global.css"), "utf8")
-    // Comments go, their lines stay: the line numbers hold.
     .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ""))
     .split("\n")
     .forEach((line, at) => {
-      // @font-face descriptors describe the font files, not the look.
       if (line.startsWith("@font-face")) fontFace = true;
       const what = fontFace ? null : literalIn(line);
       if (what) found.push(`src/global.css:${at + 1}: ${what}`);

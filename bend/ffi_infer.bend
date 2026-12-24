@@ -1,29 +1,10 @@
-# ffi_infer: the entry of the compiled Bend core for the strict schema
-# plan of a request (bend/infer.bend section 3, `plan`; crates/eukhe-ai
-# `api/constrained_sampling.rs`). One request, one reply, in the wire
-# format of bend/wire.bend:
-#
-#   request (a record)                                reply (a constructor)
-#   (cap: Maybe<Nat>, tools: List<ToolPrio>,              0 Fits{loose: List<Nat>}
-#    need: List<Nat>)                                 1 Over{id: Nat}
-#
-# A tool is the record (id: Nat, prio: Nat); need holds the ids of the
-# tools that require a strict schema. A malformed request, or one with
-# input left over, answers the error form. Pure: no IO, no @unsafe, no
-# foreign effect.
-
 import Base
 import ./wire.bend as W
 import ./infer.bend as If
 
-# Decoding
-# --------
-
-# two decoded values, in order
 type P2<-A: Data, -B: Data> is Data:
   P2{fst: A, snd: B}
 
-# the value of d paired with the next value, read by get from d's rest
 def seq.fin(~A: Data, ~B: Data, a: A, d: W.Dec<B>) -> W.Dec<P2<A, B>>:
   match d:
     case W.Got{b, r}:
@@ -38,7 +19,6 @@ def seq(~A: Data, ~B: Data, ~get: String -> W.Dec<B>, d: W.Dec<A>) -> W.Dec<P2<A
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<Nat>: 0 None, 1 then the Nat
 def get_mnat.some(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match d:
     case W.Got{n, r}:
@@ -67,7 +47,6 @@ def get_mnat.go(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 def get_mnat(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_mnat.go(W.get_nat(s))
 
-# a tool: its id, then its priority
 def get_tool.of(d: W.Dec<P2<Nat, Nat>>) -> W.Dec<If.ToolPrio>:
   match d:
     case W.Got{q, r}:
@@ -85,9 +64,6 @@ def get_tools(s: String) -> W.Dec<List<&2, If.ToolPrio>>:
 def get_ids(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
 
-# Requests
-# --------
-
 type Req is Data:
   Req{cap: Maybe<&2, Nat>, tools: List<&2, If.ToolPrio>, need: List<&2, Nat>}
 
@@ -100,14 +76,8 @@ def get_req.of(d: W.Dec<P2<P2<Maybe<&2, Nat>, List<&2, If.ToolPrio>>, List<&2, N
     case W.Bad{}:
       W.Bad{}
 
-# a request
 def get_req(s: String) -> W.Dec<Req>:
   get_req.of(seq(~P2<Maybe<&2, Nat>, List<&2, If.ToolPrio>>, ~List<&2, Nat>, ~get_ids, seq(~Maybe<&2, Nat>, ~List<&2, If.ToolPrio>, ~get_tools, get_mnat(s))))
-
-# Encoding
-# --------
-# The request as Rust's `Writer` spells it (`api/constrained_sampling.rs`):
-# the inverse of get_req, used by the laws (laws/base.bend `core entries`).
 
 def put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -126,9 +96,6 @@ def put_req(q: Req, rest: String) -> String:
     case Req{cap, ts, need}:
       put_mnat(cap, W.put_list(~If.ToolPrio, ~put_tool, ts, W.put_list(~Nat, ~W.put_nat, need, rest)))
 
-# Replies
-# -------
-
 def put_plan(p: If.Plan, rest: String) -> String:
   match p:
     case If.Fits{ls}:
@@ -136,13 +103,11 @@ def put_plan(p: If.Plan, rest: String) -> String:
     case If.Over{i}:
       W.put_nat(1n, W.put_nat(i, rest))
 
-# the reply to a request
 def answer(q: Req) -> String:
   match q:
     case Req{cap, +ts, +need}:
       put_plan(If.plan(cap, ts, need), "")
 
-# whole is W.end(rest): nothing is left after the request
 def ffi.done(whole: Bool, q: Req) -> String:
   match whole:
     case True{}:
@@ -157,6 +122,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("strict plan request: malformed")
 
-# the entry: decode the request, answer it
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_step_reads_only_ops
-#
-# PROOF: whatever the decoder reads is a spelled op that fits, then its
-# rest (asx.op); an answer that is no error comes from an op read whole,
-# nothing left, and is the model's next controller, spelled (asp.live).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd
@@ -23,7 +17,6 @@ def aro.top(+x: Ad.Live, +s: String, +o: Ad.Op, -a: FAd.St & String, e: {s == Ad
   %Equal.sym(FAd.St & String, a, (FAd.Running{Ad.Live.step(x, o)}, AdmissionWire.adw_spell_live(Ad.Live.step(x, o), "")), ea) : {(AdmissionWire.adw_spell_op(o, ""), (True{}, _)) == (AdmissionWire.adw_spell_op(o, ""), (True{}, (FAd.Running{Ad.Live.step(x, o)}, AdmissionWire.adw_spell_live(Ad.Live.step(x, o), "")))) : String & (Bool & (FAd.St & String))}
   {==}
 
-# a whole op answers the model's next controller, spelled
 def aro.ans(+x: Ad.Live, +o: Ad.Op) -> {FAd.step.end(True{}, x, o) == (FAd.Running{Ad.Live.step(x, o)}, AdmissionWire.adw_spell_live(Ad.Live.step(x, o), "")) : FAd.St & String}:
   %LASpell.asp.live(Ad.Live.step(x, o), "") : {FAd.step.end(True{}, x, o) == (FAd.Running{Ad.Live.step(x, o)}, _) : FAd.St & String}
   {==}

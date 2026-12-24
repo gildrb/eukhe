@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW idle_wake_refines
-# The arming sleeps the whole deadline; from a timer within the deadline,
-# each event meets the stall at last + d past the deadline, else comes
-# with the timer still within it (LARetryIdle.ri.drive); a silent stream
-# stalls at the first fire.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry_idle.bend as RetryIdle

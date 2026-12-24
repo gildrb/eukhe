@@ -1,5 +1,3 @@
-# eukhe: the laws of area infer_threshold
-
 import Base
 import ../bend/infer.bend as If
 import ../bend/infer_threshold.bend as M
@@ -7,48 +5,6 @@ import ../bend/ffi_infer_threshold.bend as FT
 import ../bend/wire.bend as Wr
 import ./base.bend as LawsBase
 
-# (S6.6) Early compaction, one request at a time
-# ----------------------------------------------
-# The model `first_at` in bend/infer.bend section
-# 5; the harness asks the compiled core (bend/ffi_infer_threshold.bend)
-# which threshold each request's context is over and where a compaction
-# cuts (`plan`). Every input is free: compaction on or off, any token
-# count, window, reserve, margin, keepRecentTokens, sizes and cuts.
-#
-# R1 (S6.6): with compaction on and a known window w, a context of t
-#     tokens is over the blocking threshold when t + reserve > w, else
-#     over the background threshold when the margin c is positive and
-#     t + reserve + c > w, else over none; with compaction off or the
-#     window unknown (0), over none; the thresholds `first_at` reads are
-#     the first counts over them.
-# R2 (S6.6b): a compaction runs once the context the last turn reached
-#     crossed a threshold, never because the request about to go would;
-#     a request past the hard window that has a cut blocks.
-# R3 (S6.7): a compaction keeps the most newest entries that are a cut,
-#     within keepRecentTokens and (with a known window) within the target
-#     less the base, else the newest cut, and none when nothing is left to
-#     summarize; a background compaction runs only when its cut reaches
-#     the target; after a compaction to the target none runs until a turn
-#     crosses a threshold again.
-# R4: the entry answers every request Rust writes (crates/eukhe-durable
-#     compaction/range.rs `plan`) with the model's plan; every other input
-#     gets exactly the error form 'E ', then "infer_threshold: malformed
-#     request".
-# R1 is infer_threshold_over_exact, infer_threshold_limit_at and
-# infer_threshold_start_at; R2 is infer_threshold_turn_under,
-# infer_threshold_past_window_blocks and infer_threshold_plan_exact; R3 is
-# infer_threshold_plan_exact, infer_threshold_cut_within_target and
-# infer_threshold_target_under; R4 is infer_threshold_ffi_answers,
-# infer_threshold_ffi_reads and infer_threshold_ffi_refuses.
-
-# The decision, independently, on whole numbers: with compaction on and
-# a window w > 0, a context of t tokens is over the blocking threshold
-# when t + reserve > w (the code compares strictly), else over the
-# background threshold when the margin is positive and t + reserve +
-# margin > w, else over none; with compaction off or the window unknown
-# (0) over none. A reserve or margin Up{n} is n, Down{n} is -(1+n).
-
-# t + r > w
 def above(t: Nat, r: M.Z, w: Nat) -> Bool:
   match r:
     case M.Up{a}:
@@ -56,7 +12,6 @@ def above(t: Nat, r: M.Z, w: Nat) -> Bool:
     case M.Down{a}:
       Nat.is_lt(Nat.add(1n+a, w), t)
 
-# t + r + c > w, for a margin c > 0
 def above_by(t: Nat, r: M.Z, c: Nat, w: Nat) -> Bool:
   match r:
     case M.Up{a}:
@@ -100,7 +55,6 @@ def over_spec(on: Bool, +t: Nat, w: Nat, +r: M.Z, m: M.Z) -> M.Over:
         case 1n++v:
           over_spec.on(above(t, r, 1n+v), t, r, m, 1n+v)
 
-# LAW infer_threshold_over_exact: the threshold a context is over is exactly: none with compaction off or the window unknown; blocking when tokens + reserve > window; else background when the margin is positive and tokens + reserve + margin > window; else none
 law infer_threshold_over_exact:
   for on: Bool
   for +t: Nat
@@ -109,8 +63,6 @@ law infer_threshold_over_exact:
   for m: M.Z
   {M.over(on, t, w, r, m) == over_spec(on, t, w, r, m) : M.Over}
 
-# the threshold `first_at` reads for the limit window - r: the least whole
-# count over it, at least 0
 def lim_spec(w: Nat, r: M.Z) -> Nat:
   match r:
     case M.Up{a}:
@@ -118,26 +70,12 @@ def lim_spec(w: Nat, r: M.Z) -> Nat:
     case M.Down{a}:
       Nat.add(2n+a, w)
 
-# LAW infer_threshold_limit_at (R1): the blocking threshold `first_at`
-# reads, M.limit_at(w, r) (the least whole count over the limit window -
-# reserve), is reached by exactly the contexts over the limit: a context of
-# t tokens is at or past it exactly when t + reserve > w, for every window
-# w, reserve r and t
-# EXCLUDES: a threshold off by one (t + r >= w), a reserve added instead of
-#   taken away, a negative reserve -(1 + n) read as -n, a threshold that
-#   wraps below 0
 law infer_threshold_limit_at:
   for +w: Nat
   for r: M.Z
   for +t: Nat
   {Nat.is_le(M.limit_at(w, r), t) == above(t, r, w) : Bool}
 
-# LAW infer_threshold_start_at (R1): the background threshold `first_at`
-# reads with a margin c, M.limit_at(w, r) - c, is reached by exactly the
-# contexts with t + reserve + c > w, for every window w, reserve r, margin
-# c and t
-# EXCLUDES: a background threshold off by one, the margin added to the
-#   limit instead of taken from it, a threshold that wraps below 0
 law infer_threshold_start_at:
   for +w: Nat
   for +r: M.Z
@@ -145,17 +83,6 @@ law infer_threshold_start_at:
   for +t: Nat
   {Nat.is_le(Nat.sub(M.limit_at(w, r), c), t) == above_by(t, r, c, w) : Bool}
 
-# (S6.6b) After the turn
-# ----------------------
-# A compaction runs once the context actually crossed a threshold: the
-# thresholds read the tokens the last turn reached (the provider's count
-# of the newest answer since the last compaction), never the request
-# about to go. The request only has to stay within the hard window: with
-# compaction on and a window w > 0 it blocks when t > w, or t + reserve >
-# w with a negative reserve (a request never outgrows the window, nor the
-# limit a negative reserve sets past it).
-
-# t > w, or t + r > w with a negative reserve r
 def past_spec(t: Nat, r: M.Z, w: Nat) -> Bool:
   match r:
     case M.Up{a}:
@@ -170,8 +97,6 @@ def due_spec.at(past: Bool, +last: Nat, +r: M.Z, m: M.Z, +w: Nat) -> M.Over:
     case False{}:
       over_spec(True{}, last, w, r, m)
 
-# the threshold a request of t tokens compacts at, after a turn that
-# reached last tokens
 def due_spec(on: Bool, +t: Nat, +last: Nat, w: Nat, +r: M.Z, m: M.Z) -> M.Over:
   match on:
     case False{}:
@@ -183,21 +108,6 @@ def due_spec(on: Bool, +t: Nat, +last: Nat, w: Nat, +r: M.Z, m: M.Z) -> M.Over:
         case 1n++v:
           due_spec.at(past_spec(t, r, 1n+v), last, r, m, 1n+v)
 
-# (S6.7) The cut and the hysteresis
-# ---------------------------------
-# The entries after the head come newest first: their sizes xs (Rust
-# calibrates them on the provider's counts), the cuts (k keeps the k
-# newest entries) and full (a cut keeping k leaves something to summarize
-# when k < full). The base is what no cut removes: t less the sizes. The
-# target is half the start, the first context over any threshold: the
-# least whole count over the limit window - reserve, less a positive
-# margin. A compaction keeps the most entries whose tokens stay within
-# keepRecentTokens and keep base + kept within the target; when no cut
-# does, the newest cut. The threshold is the one the request compacts at
-# (S6.6b); it compacts only with a cut, the background one only when its
-# cut reaches the target.
-
-# the tokens of the k newest of xs
 def held(k: Nat, xs: List<&2, Nat>) -> Nat:
   match k:
     case 0n:
@@ -209,7 +119,6 @@ def held(k: Nat, xs: List<&2, Nat>) -> Nat:
         case x <> rest:
           Nat.add(held(j, rest), x)
 
-# the tokens of all of xs
 def sum(xs: List<&2, Nat>) -> Nat:
   match xs:
     case Nil{}:
@@ -224,7 +133,6 @@ def mem.at(eq: Bool, rest: Bool) -> Bool:
     case False{}:
       rest
 
-# k is in cuts
 def mem(cuts: List<&2, Nat>, +k: Nat) -> Bool:
   match cuts:
     case Nil{}:
@@ -232,7 +140,6 @@ def mem(cuts: List<&2, Nat>, +k: Nat) -> Bool:
     case c <> rest:
       mem.at(Nat.is_eq(c, k), mem(rest, k))
 
-# k is a cut of n entries: 1 <= k <= n, and in cuts
 def is_cut(cuts: List<&2, Nat>, +n: Nat, +k: Nat) -> Bool:
   Bool.and(Nat.is_lt(0n, k), Bool.and(Nat.is_le(k, n), mem(cuts, k)))
 
@@ -243,7 +150,6 @@ def fit_spec.at(ok: Bool, +k: Nat, rest: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case False{}:
       rest
 
-# the largest cut k <= j of the n entries xs whose tokens are within b
 def fit_spec(+xs: List<&2, Nat>, +cuts: List<&2, Nat>, +n: Nat, +b: Nat, j: Nat) -> Maybe<&2, Nat>:
   match j:
     case 0n:
@@ -251,7 +157,6 @@ def fit_spec(+xs: List<&2, Nat>, +cuts: List<&2, Nat>, +n: Nat, +b: Nat, j: Nat)
     case 1n++i:
       fit_spec.at(Bool.and(is_cut(cuts, n, 1n+i), Nat.is_le(held(1n+i, xs), b)), 1n+i, fit_spec(xs, cuts, n, b, i))
 
-# the least cut of n entries among k, k + 1, ... k + d - 1
 def least_cut(d: Nat, +cuts: List<&2, Nat>, +n: Nat, +k: Nat) -> Maybe<&2, Nat>:
   match d:
     case 0n:
@@ -273,18 +178,14 @@ def left_spec(c: Maybe<&2, Nat>, +full: Nat) -> Maybe<&2, Nat>:
     case Some{+k}:
       fit_spec.at(Nat.is_lt(k, full), k, None{})
 
-# the newest cut of xs: the least
 def newest_spec(+xs: List<&2, Nat>, +cuts: List<&2, Nat>) -> Maybe<&2, Nat>:
   +n = List.length(&2, Nat, xs)
   least_cut(n, cuts, n, 1n)
 
-# the cut within the budget b: the largest cut within b, else the
-# newest cut, kept only when something is left to summarize
 def cut_spec(+xs: List<&2, Nat>, +cuts: List<&2, Nat>, +b: Nat, +full: Nat) -> Maybe<&2, Nat>:
   +n = List.length(&2, Nat, xs)
   left_spec(or_else(fit_spec(xs, cuts, n, b, n), newest_spec(xs, cuts)), full)
 
-# the first context over any threshold of a window w > 0
 def start_spec(+w: Nat, +r: M.Z, m: M.Z) -> Nat:
   match m:
     case M.Up{c}:
@@ -292,7 +193,6 @@ def start_spec(+w: Nat, +r: M.Z, m: M.Z) -> Nat:
     case M.Down{c}:
       lim_spec(w, r)
 
-# the target: half the start
 def target_spec(+w: Nat, +r: M.Z, m: M.Z) -> Nat:
   Nat.div(start_spec(w, r, m), 2n)
 
@@ -303,8 +203,6 @@ def budget_spec.min(le: Bool, a: Nat, b: Nat) -> Nat:
     case False{}:
       b
 
-# what the kept entries may hold: keep, and with a window at most the
-# target less the base
 def budget_spec(w: Nat, +r: M.Z, m: M.Z, +keep: Nat, +base: Nat) -> Nat:
   match w:
     case 0n:
@@ -340,22 +238,11 @@ def gate_spec(o: M.Over, c: Maybe<&2, Nat>, +xs: List<&2, Nat>, +base: Nat, +tgt
         case Some{k}:
           M.Blocks{}
 
-# the plan, independently
 def plan_spec(on: Bool, +t: Nat, +last: Nat, +w: Nat, +r: M.Z, +m: M.Z, +keep: Nat, +full: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>) -> M.Plan:
   +base = Nat.sub(t, sum(xs))
   +c = cut_spec(xs, cuts, budget_spec(w, r, m, keep, base), full)
   M.Plan{gate_spec(due_spec(on, t, last, w, r, m), c, xs, base, target_spec(w, r, m)), c}
 
-# LAW infer_threshold_plan_exact: the plan of every request is exactly: the cut keeps the largest number of the newest entries that is a cut and whose tokens stay within keepRecentTokens and (with a known window) the target less the request's base, else the newest cut, and none when that leaves nothing to summarize; the threshold is the one the request compacts at (blocking for a request past the hard window, else the one the context the last turn reached is over), kept only with a cut (with no cut it is none, for a request past the hard window too), and the background one only when its cut brings base + kept within the target
-# EXCLUDES: a cut that keeps an older entry past the budget (the 8
-#   compactions of bench longmem: each kept the paste that crossed the
-#   keep window, so the next turn compacted again), a cut that keeps
-#   fewer entries than fit, a cut off the cuts, a compaction with nothing
-#   to summarize, an early compaction that leaves the context over the
-#   start again, a compaction without a cut, a threshold read off the
-#   request rather than the turn (the 4 compactions of bench longmem: the
-#   context plus the next paste crossed it before any turn did), a
-#   request that has a cut sent past the window
 law infer_threshold_plan_exact:
   for on: Bool
   for +t: Nat
@@ -369,11 +256,9 @@ law infer_threshold_plan_exact:
   for +cuts: List<&2, Nat>
   {M.plan(on, t, last, w, r, m, keep, full, xs, cuts) == plan_spec(on, t, last, w, r, m, keep, full, xs, cuts) : M.Plan}
 
-# kept stays within keep and base + kept within the target
 def fits_spec(+k: Nat, +xs: List<&2, Nat>, +base: Nat, +tgt: Nat, +keep: Nat) -> Bool:
   Bool.and(Nat.is_le(Nat.add(base, held(k, xs)), tgt), Nat.is_le(held(k, xs), keep))
 
-# k is the newest cut
 def is_newest(n: Maybe<&2, Nat>, +k: Nat) -> Bool:
   match n:
     case None{}:
@@ -381,14 +266,9 @@ def is_newest(n: Maybe<&2, Nat>, +k: Nat) -> Bool:
     case Some{j}:
       Nat.is_eq(j, k)
 
-# the cut keeping k leaves base + kept within the target and kept within
-# keep, or it is the newest cut
 def within(+k: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, +base: Nat, +tgt: Nat, +keep: Nat) -> Bool:
   Bool.or(fits_spec(k, xs, base, tgt, keep), is_newest(newest_spec(xs, cuts), k))
 
-# LAW infer_threshold_cut_within_target: with a known window and a base within the target, a compaction leaves the context within the target (base + kept) and keeps at most keepRecentTokens, unless no cut does: then it keeps only the newest cut
-# EXCLUDES: a compaction that leaves the next turn no room (kept past the
-#   target while a smaller cut fits)
 law infer_threshold_cut_within_target:
   for on: Bool
   for +t: Nat
@@ -405,9 +285,6 @@ law infer_threshold_cut_within_target:
   for cut: {M.Plan.cut(M.plan(on, t, last, 1n+v, r, m, keep, full, xs, cuts)) == Some{k} : Maybe<&2, Nat>}
   {within(k, xs, cuts, Nat.sub(t, sum(xs)), target_spec(1n+v, r, m), keep) == True{} : Bool}
 
-# LAW infer_threshold_target_under: with a known window that leaves an empty context under every threshold, a request within the target after a turn within the target compacts at no threshold: after a compaction to the target, none runs until a turn grows the context past a threshold again
-# EXCLUDES: a target at or past the background start (compaction again at
-#   the next request), a plan that compacts under every threshold
 law infer_threshold_target_under:
   for +t: Nat
   for +last: Nat
@@ -423,11 +300,6 @@ law infer_threshold_target_under:
   for settled: {Nat.is_le(last, target_spec(1n+v, r, m)) == True{} : Bool}
   {M.Plan.over(M.plan(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts)) == M.Under{} : M.Over}
 
-# LAW infer_threshold_turn_under: with compaction on and a known window, a request within the hard window after a turn whose context is under every threshold compacts at no threshold, however far the request itself is past them: a compaction runs only after the context actually crossed a threshold
-# EXCLUDES: a compaction before a request because the context plus the
-#   next turn would cross the threshold (bench longmem: 4 compactions a
-#   run, where compacting after the turn that crossed takes 2), a
-#   threshold read off the request
 law infer_threshold_turn_under:
   for +t: Nat
   for +last: Nat
@@ -442,10 +314,6 @@ law infer_threshold_turn_under:
   for under: {over_spec(True{}, last, 1n+v, r, m) == M.Under{} : M.Over}
   {M.Plan.over(M.plan(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts)) == M.Under{} : M.Over}
 
-# LAW infer_threshold_past_window_blocks: with compaction on and a known window, a request past the hard window that has a cut blocks, whatever its last turn reached: it waits for its compaction rather than going out past the window (a request past the window with no cut compacts at no threshold and is sent: infer_threshold_plan_exact)
-# EXCLUDES: a request that has a cut sent past the window because the
-#   last turn stayed under every threshold (left to the provider's
-#   overflow), a background compaction beside a request that cannot fit
 law infer_threshold_past_window_blocks:
   for +t: Nat
   for +last: Nat
@@ -461,10 +329,6 @@ law infer_threshold_past_window_blocks:
   for cut: {M.Plan.cut(M.plan(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts)) == Some{k} : Maybe<&2, Nat>}
   {M.Plan.over(M.plan(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts)) == M.Blocks{} : M.Over}
 
-# The entry (bend/ffi_infer_threshold.bend)
-# -----------------------------------------
-# The spellers write what Rust writes, with the wire primitives only.
-
 def spell_z(z: M.Z, rest: String) -> String:
   match z:
     case M.Up{n}:
@@ -472,16 +336,12 @@ def spell_z(z: M.Z, rest: String) -> String:
     case M.Down{n}:
       Wr.put_nat(1n, Wr.put_nat(n, rest))
 
-# a list of Nats, then rest
 def spell_nats(xs: List<&2, Nat>, rest: String) -> String:
   Wr.put_list(~Nat, ~Wr.put_nat, xs, rest)
 
-# a request: on, tokens, the last turn's tokens, window, reserve, margin,
-# keepRecentTokens, full, the sizes, the cuts
 def spell_req(on: Bool, t: Nat, last: Nat, w: Nat, r: M.Z, m: M.Z, keep: Nat, full: Nat, xs: List<&2, Nat>, cuts: List<&2, Nat>) -> String:
   Wr.put_bool(on, Wr.put_nat(t, Wr.put_nat(last, Wr.put_nat(w, spell_z(r, spell_z(m, Wr.put_nat(keep, Wr.put_nat(full, spell_nats(xs, spell_nats(cuts, ""))))))))))
 
-# what Rust reads: 0 none | 1 background | 2 blocking, then rest
 def spell_over(o: M.Over, rest: String) -> String:
   match o:
     case M.Under{}:
@@ -491,7 +351,6 @@ def spell_over(o: M.Over, rest: String) -> String:
     case M.Blocks{}:
       Wr.put_nat(2n, rest)
 
-# the cut: 0 none | 1 then how many entries it keeps
 def spell_cut(c: Maybe<&2, Nat>) -> String:
   match c:
     case None{}:
@@ -499,7 +358,6 @@ def spell_cut(c: Maybe<&2, Nat>) -> String:
     case Some{k}:
       Wr.put_nat(1n, Wr.put_nat(k, ""))
 
-# the reply: the threshold, then the cut
 def spell_plan(p: M.Plan) -> String:
   match p:
     case M.Plan{o, c}:
@@ -512,27 +370,22 @@ def z_fits(z: M.Z) -> Bool:
     case M.Down{n}:
       LawsBase.wire_fits(n)
 
-# a list fits the wire: its count and every item
 def nats_fit(+xs: List<&2, Nat>) -> Bool:
   Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs))
 
-# every number of a request fits the wire
 def req_fits(t: Nat, last: Nat, w: Nat, r: M.Z, m: M.Z, keep: Nat, full: Nat, xs: List<&2, Nat>, cuts: List<&2, Nat>) -> Bool:
   Bool.and(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(last), Bool.and(LawsBase.wire_fits(w), Bool.and(z_fits(r), Bool.and(z_fits(m), Bool.and(LawsBase.wire_fits(keep), Bool.and(LawsBase.wire_fits(full), Bool.and(nats_fit(xs), nats_fit(cuts)))))))))
 
-# a request Rust writes, as the entry's record
 def spell_ask(q: FT.Req) -> String:
   match q:
     case FT.Req{on, t, last, w, r, m, keep, full, xs, cuts}:
       spell_req(on, t, last, w, r, m, keep, full, xs, cuts)
 
-# every number of a request record fits the wire
 def ask_fits(q: FT.Req) -> Bool:
   match q:
     case FT.Req{on, t, last, w, r, m, keep, full, xs, cuts}:
       req_fits(t, last, w, r, m, keep, full, xs, cuts)
 
-# LAW infer_threshold_ffi_answers: for every request whose numbers fit the wire, the entry answers the model's plan: the threshold, then the cut
 law infer_threshold_ffi_answers:
   for +on: Bool
   for +t: Nat
@@ -547,29 +400,17 @@ law infer_threshold_ffi_answers:
   for fits: {req_fits(t, last, w, r, m, keep, full, xs, cuts) == True{} : Bool}
   {FT.ffi(spell_req(on, t, last, w, r, m, keep, full, xs, cuts)) == spell_plan(M.plan(on, t, last, w, r, m, keep, full, xs, cuts)) : String}
 
-# LAW infer_threshold_ffi_reads (R4): every input the entry does not
-# answer with the error form (a reply that opens with 'E') is a request
-# Rust writes, spelled by spell_req (spell_ask of the request), whose
-# numbers fit the wire
-# EXCLUDES: an answer for an input that is no request: input left over, a
-#   sign tag past 1, a list shorter than its count, a short or malformed
-#   field, a number past the wire's 14 digits, a second spelling of a
-#   request
 law infer_threshold_ffi_reads:
   for +s: String
   for ok: {LawsBase.wire_opens_err(FT.ffi(s)) == False{} : Bool}
   exs q: FT.Req
   {s == spell_ask(q) : String} & {ask_fits(q) == True{} : Bool}
 
-# LAW infer_threshold_ffi_refuses (R4): every error the entry answers is
-# exactly the error form 'E ', then "infer_threshold: malformed request"
-# EXCLUDES: an error text that varies with the input, a second error form
 law infer_threshold_ffi_refuses:
   for +s: String
   for bad: {LawsBase.wire_opens_err(FT.ffi(s)) == True{} : Bool}
   {FT.ffi(s) == SCon{'E', SCon{' ', "infer_threshold: malformed request"}} : String}
 
-# LAW infer_threshold_ffi_example: anchor: the bytes Rust sends and reads, window 10 and reserve 2 (limit 8, start 6, target 3, hard window 10), margin 3, keep 9, two entries (newest first) and a cut that keeps the newest: a request of 5 after a turn of 5 is under; a request of 9 after a turn of 5 is under too (past the limit, within the window); after a turn of 6 a request over the background threshold compacts early when the cut brings it to the target (base 2 + 1), not when it cannot (base 2 + 2); after a turn of 9 it blocks; a request of 11 blocks after any turn; with no cut nothing compacts; compaction off, none; with the window unknown keep alone bounds the cut (keep 2 keeps 2 of 3 sizes 1, 1, 1); a cut that leaves nothing to summarize is none; an unknown tag and input left over are refused
 law infer_threshold_ffi_example:
   {FT.ffi("T5,5,10,0,2,0,3,9,2,2,1,3,1,1,") == "0,1,1," : String} &
   {FT.ffi("T9,5,10,0,2,0,3,9,2,2,1,3,1,1,") == "0,1,1," : String} &
@@ -593,8 +434,6 @@ def is_blocks(o: M.Over) -> Bool:
     case M.Under{}:
       False{}
 
-# the first context of xs is over the blocking threshold (b) or any
-# threshold
 def head.blocks(xs: List<&2, Nat>, +w: Nat, +r: M.Z, +m: M.Z) -> Bool:
   match xs:
     case Nil{}:
@@ -602,9 +441,6 @@ def head.blocks(xs: List<&2, Nat>, +w: Nat, +r: M.Z, +m: M.Z) -> Bool:
     case x <> rest:
       is_blocks(M.over(True{}, x, w, r, m))
 
-# the requests of a run as the harness asks them, the first at index i:
-# the index of the first over the blocking threshold (hit: the first of
-# xs is), or over any threshold
 def first_blocks(xs: List<&2, Nat>, +i: Nat, +w: Nat, +r: M.Z, +m: M.Z, hit: Bool) -> Maybe<&2, Nat>:
   match xs:
     case Nil{}:
@@ -616,7 +452,6 @@ def first_blocks(xs: List<&2, Nat>, +i: Nat, +w: Nat, +r: M.Z, +m: M.Z, hit: Boo
         case False{}:
           first_blocks(rest, 1n+i, w, r, m, head.blocks(rest, w, r, m))
 
-# LAW infer_threshold_blocks_steps: over a run of requests (context sizes xs), with a known window, the first the entry finds over the blocking threshold is `first_at` at the limit window - reserve + 1, whatever the margin
 law infer_threshold_blocks_steps:
   for +xs: List<&2, Nat>
   for +v: Nat
@@ -651,7 +486,6 @@ def first_over(xs: List<&2, Nat>, +i: Nat, +w: Nat, +r: M.Z, +m: M.Z, hit: Bool)
         case False{}:
           first_over(rest, 1n+i, w, r, m, head.over(rest, w, r, m))
 
-# LAW infer_threshold_early_steps: with a positive margin c, the first request the entry finds over any threshold is `first_at` at the background threshold window - reserve - c + 1: so every law of `first_at` (compact_starts_early) holds for them
 law infer_threshold_early_steps:
   for +xs: List<&2, Nat>
   for +v: Nat

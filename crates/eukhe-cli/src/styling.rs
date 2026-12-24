@@ -8,7 +8,6 @@ pub(crate) enum Styling {
 }
 
 impl Styling {
-  /// chalk's enable rule for stdout.
   pub(crate) fn for_stdout() -> Self {
     if std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal() {
       Styling::Ansi
@@ -17,8 +16,6 @@ impl Styling {
     }
   }
 
-  /// Wrap `text` in SGR `code` with chalk's reset (dim closes with 22,
-  /// colors with 39).
   pub(crate) fn paint(self, code: Sgr, text: &str) -> String {
     match self {
       Styling::Ansi => {
@@ -35,7 +32,6 @@ impl Styling {
   }
 }
 
-/// The SGR styles the command output uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sgr {
   Dim,

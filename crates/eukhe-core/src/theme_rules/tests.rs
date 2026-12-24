@@ -31,8 +31,6 @@ fn default_with(warnings: Vec<String>) -> ResolvedPalette {
   }
 }
 
-/// The bundled files paint the tables the laws check (legible, status
-/// colors distinct): `bend/theme/bundled.bend` holds them.
 #[test]
 fn the_bundled_files_paint_the_shipped_tables() {
   for (index, name) in (0..).zip(BUILTIN_THEME_NAMES) {
@@ -45,7 +43,6 @@ fn the_bundled_files_paint_the_shipped_tables() {
   }
 }
 
-/// The builtins load with their names, modes and backgrounds.
 #[test]
 fn builtins_load_with_their_modes() {
   let modes: Vec<(String, Mode, Rgb)> = BUILTIN_THEME_NAMES
@@ -69,8 +66,6 @@ fn builtins_load_with_their_modes() {
   );
 }
 
-/// The JSON a file holds reaches the rules: variables, an index, the
-/// terminal default and a light background.
 #[test]
 fn a_file_decodes_into_the_rules() {
   let mut value: serde_json::Value = serde_json::from_str(DUSK_APPLE).expect("json");
@@ -94,8 +89,6 @@ fn a_file_decodes_into_the_rules() {
   );
 }
 
-/// A custom-directory file resolves by the name it advertises, not by its
-/// file name.
 #[test]
 fn a_custom_theme_resolves_by_its_json_name() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -109,8 +102,6 @@ fn a_custom_theme_resolves_by_its_json_name() {
   );
 }
 
-/// A saved `eukhe`, the default theme's old name, resolves to the default
-/// theme without a warning.
 #[test]
 fn the_old_default_name_resolves_quietly_to_the_default() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -138,9 +129,6 @@ fn an_invalid_theme_warns_and_falls_back_to_the_default() {
   );
 }
 
-/// A registered file (`--theme <path>`) resolves by its JSON name; a
-/// registered file that fails to parse warns even when another theme is
-/// requested; an empty name is the default theme.
 #[test]
 fn registered_files_resolve_by_their_json_name() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -175,9 +163,6 @@ fn registered_files_resolve_by_their_json_name() {
   );
 }
 
-/// A registered file shadows a builtin of the same name; a second file
-/// with a name already taken and other colors warns and loses; a second
-/// file with the same theme loses silently.
 #[test]
 fn the_first_file_with_a_name_wins() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -227,8 +212,6 @@ fn a_missing_registered_path_warns() {
   );
 }
 
-/// A name is never a path: `../x` finds no file outside the sources, even
-/// when that file is a valid theme.
 #[test]
 fn a_name_never_reaches_outside_the_sources() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -243,7 +226,6 @@ fn a_name_never_reaches_outside_the_sources() {
   );
 }
 
-/// A load reads at most 4096 theme files and says so.
 #[test]
 fn a_load_reads_at_most_4096_files() {
   let dir = tempfile::tempdir().expect("temp dir");

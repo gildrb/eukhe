@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW mrw_rows_round_trip
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr
@@ -11,11 +9,9 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ./mrw_row_round_trip.bend as PMrwRowRoundTrip
 
-# a row reads back (turned around for rewriting)
 def pmr.row(+t: Mr.Row, +rest: String, h: {ModelRoles.mrw_row_fits(t) == True{} : Bool}) -> {Wr.Got{t, rest} == FMr.get_row(FMr.put_row(t, rest)) : Wr.Dec<Mr.Row>}:
   Equal.sym(Wr.Dec<Mr.Row>, FMr.get_row(FMr.put_row(t, rest)), Wr.Got{t, rest}, ModelRoles.mrw_row_round_trip(t, rest, h))
 
-# the items of xs, then rest (Mr.Row; a copy of PROOF.bend wire's wr_items)
 def pmr.row_items(xs: List<&2, Mr.Row>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -32,13 +28,11 @@ def pmr.row_put_go(xs: List<&2, Mr.Row>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Mr.Row, ~FMr.put_row, t, rest), (List.length(&2, Mr.Row, t), pmr.row_items(t, rest)), pmr.row_put_go(t, rest)) : {Wr.put_list.step(~Mr.Row, ~FMr.put_row, x, _) == (1n+List.length(&2, Mr.Row, t), FMr.put_row(x, pmr.row_items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def pmr.row_put(+xs: List<&2, Mr.Row>, -rest: String) ->
   {Wr.put_list(~Mr.Row, ~FMr.put_row, xs, rest) == Wr.put_nat(List.length(&2, Mr.Row, xs), pmr.row_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Mr.Row, ~FMr.put_row, xs, rest), (List.length(&2, Mr.Row, xs), pmr.row_items(xs, rest)), pmr.row_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Mr.Row, xs), pmr.row_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t (wr_list_go_rt for Mr.Row)
 def pmr.row_go_rt(+t: List<&2, Mr.Row>, +x: Mr.Row, +rest: String,
   +hf: {ModelRoles.mrw_rows_fit(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Mr.Row, ~FMr.get_row, List.length(&2, Mr.Row, t), FMr.get_row(FMr.put_row(x, pmr.row_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Mr.Row>>}:

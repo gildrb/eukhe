@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW core_effort_answers_spelled
-#
-# PROOF: the spelled request is the entry's encoding (ES.es.req), which
-# reads back whole (round trip), so with nothing left the entry answers
-# its reply, the spelled reply of the model's decision (ES.es.answer).
-
 import Base
 import ../../bend/ffi_effort.bend as FEf
 import ../../laws/effort/ladder.bend as EffortLadder

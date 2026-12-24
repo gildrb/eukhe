@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW table_line_per_row: the table renders one line per
-# row it walks
-
 import Base
 import ../../bend/gateway_width.bend as Gw
 import ../../laws/gateway_width.bend as GatewayWidth

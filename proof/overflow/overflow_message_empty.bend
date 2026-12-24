@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_message_empty
-#
-# PROOF: the message test stops at the empty message.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

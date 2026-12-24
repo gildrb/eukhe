@@ -1,15 +1,3 @@
-# ffi_catalog_union: the entry of the compiled Bend core for the built-in
-# model catalog (bend/catalog_union.bend `fast`, which law union_fast pins
-# to `union`; crates/eukhe-models/src/effective.rs `effective_catalog`).
-# The request is the two sources projected by Rust (key and api interned,
-# data the entry's place, each optional field the place it comes from when
-# stated); the reply is the union. An entry crosses as seven Nats: key,
-# api, data, then each optional field (0 none, 1 + v the value v). The
-# wire format is bend/wire.bend; malformed input answers the error form.
-#
-#   request  List<Nat> List<Nat>      (the bundle, the compiled catalog)
-#   reply    List<Nat>                (the union)
-
 import Base
 import ./wire.bend as W
 import ./catalog_union.bend as CU
@@ -28,7 +16,6 @@ def opt.of(n: Nat) -> Maybe<&2, Nat>:
     case 1n+v:
       Some{v}
 
-# the entries of es, seven Nats each, then rest
 def ents(es: List<&2, CU.Ent>) -> List<&2, Nat>:
   match es:
     case Nil{}:
@@ -43,7 +30,6 @@ def ents.cons(e: CU.Ent, m: Maybe<&2, List<&2, CU.Ent>>) -> Maybe<&2, List<&2, C
     case Some{es}:
       Some{e <> es}
 
-# the entries ns spells, or none when its length is not a multiple of 7
 def ents.of(ns: List<&2, Nat>) -> Maybe<&2, List<&2, CU.Ent>>:
   match ns:
     case Nil{}:
@@ -114,7 +100,6 @@ def get_req.b(r: W.Dec<List<&2, Nat>>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.b(W.get_list(~Nat, ~W.get_nat, s))
 
-# the reply to a request read whole (done: nothing is left)
 def reply(done: Bool, q: Req) -> String:
   match done:
     case True{}:

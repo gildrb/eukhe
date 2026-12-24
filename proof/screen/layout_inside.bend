@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW layout_inside
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
@@ -22,10 +20,6 @@ def ps.min_le_r(n: Nat, m: Nat) -> {Nat.is_le(Nat.min(n, m), m) == True{} : Bool
     case 1n+np 1n+mp:
       ps.min_le_r(np, mp)
 
-# 4. Layout
-# ---------
-
-# one child placed at row y ends inside the viewport, or is not shown
 def ps.inside_one(+y: Nat, +rows: Nat, +h: Nat) -> {Bool.or(Nat.is_eq(Nat.min(h, Nat.sub(rows, y)), 0n), Nat.is_le(Nat.add(y, Nat.min(h, Nat.sub(rows, y))), rows)) == True{} : Bool}:
   match y rows:
     case 0n 0n:

@@ -1,7 +1,3 @@
-// The Settings sections. Controls render from the daemon's values
-// (`session.state`, cvars) and re-read them after every change, so a
-// reload shows the same thing.
-
 import * as stylex from "@stylexjs/stylex";
 import { ArrowLeft, ChevronRight } from "lucide-preact";
 import type { ComponentChildren } from "preact";
@@ -47,13 +43,10 @@ const OFF_ON = [
   { value: "on", label: "On" },
 ];
 
-/** A cvar value as one line. */
 const valueText = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-/** `MEMORY_VIEW_CEILING` (eukhe-types/src/daemon/memory.rs): the view's ceiling in bytes. */
 const VIEW_CEILING = 128_000;
 const EVENTS_SHOWN = 200;
 
-/** The link's status word: a fixed label per status, the raw value when unknown. */
 const LINK_WORDS: Record<string, string> = {
   open: "Connected",
   connecting: "Connecting",
@@ -64,7 +57,6 @@ const LINK_WORDS: Record<string, string> = {
 
 type Result = { text: string; error: boolean } | null;
 
-/** Run `action`; report "Not changed. …" on failure. */
 function useAction(): [Result, (action: () => Promise<unknown>, done?: string) => void] {
   const [result, setResult] = useState<Result>(null);
   const perform = (action: () => Promise<unknown>, done = "") => {
@@ -85,7 +77,6 @@ function NoChat() {
   return <p {...stylex.props(ui.tertiary)}>Open a chat to see this.</p>;
 }
 
-/** A figures grid: label (tertiary) above value, two columns. */
 function Figures({ pairs }: { pairs: [string, string | null | undefined, boolean?][] }) {
   return (
     <dl {...stylex.props(styles.figures)}>
@@ -107,8 +98,6 @@ function Figures({ pairs }: { pairs: [string, string | null | undefined, boolean
     </dl>
   );
 }
-
-// ---------------------------------------------------------------- general --
 
 export function General() {
   const prefs = useStore((state) => state.prefs);
@@ -173,8 +162,6 @@ export function General() {
     </Stack>
   );
 }
-
-// ------------------------------------------------------------------ model --
 
 function ModelList() {
   const session = useStore((state) => state.session);
@@ -261,7 +248,6 @@ export function ModelSection() {
   const [result, perform] = useAction();
   if (!session) return <NoChat />;
   const state = session.state;
-  // The daemon's own names, verbatim (as the CLI shows them).
   const levels = thinkingLevels(state).map((level) => ({ value: level, label: level }));
   const tiers = serviceTiers(state).map((tier) => ({ value: tier, label: tier }));
   return (
@@ -301,8 +287,6 @@ export function ModelSection() {
     </Stack>
   );
 }
-
-// --------------------------------------------------------------- behavior --
 
 type Cvars = { values?: { id: string; value: unknown }[] } | null;
 
@@ -410,8 +394,6 @@ export function Behavior() {
     </Stack>
   );
 }
-
-// ----------------------------------------------------------------- memory --
 
 type MemoryNode = {
   id: number;
@@ -546,8 +528,6 @@ export function MemorySection() {
   );
 }
 
-// ------------------------------------------------------------------ usage --
-
 type Stats = {
   cost: number;
   totalMessages: number;
@@ -555,7 +535,6 @@ type Stats = {
   contextUsage?: { tokens: number; contextWindow: number; percent?: number };
 } | null;
 
-/** The settled assistant messages with a counted usage, newest first. */
 function settleUsage(messages: Message[]): Message[] {
   return messages.filter((message) => message.role === "assistant" && message.usage).toReversed();
 }
@@ -667,9 +646,6 @@ export function Usage() {
   );
 }
 
-// --------------------------------------------------------------- advanced --
-
-/** A string or number from a frame, as text; anything else as nothing. */
 function wireText(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
@@ -875,8 +851,6 @@ export function Advanced() {
     </Stack>
   );
 }
-
-// ------------------------------------------------------------------ about --
 
 export function About() {
   const link = useStore((state) => state.link);

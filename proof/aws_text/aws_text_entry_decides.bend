@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_text_entry_decides
-#
-# PROOF: the spelled request reads back whole (awe.req_rt), nothing is left,
-# and the answer is the spelled model answer (awe.answer).
-
 import Base
 import ../../bend/ffi_aws_text.bend as FA
 import ../../bend/wire.bend as Wr

@@ -32,13 +32,8 @@ use supervisor::spawn_supervisor;
 
 const TASK: &str = "keep the lane alive until merged";
 
-/// One client connection over the supervisor socket.
 type Client = command_client::Client<300, 300>;
 
-/// One faux-scripted session over the daemon: its identities — the active
-/// id (the worker's addressable id) and the durable session id (the
-/// session-file stem and the artifact-partition key, the uuid the create
-/// answers as `sessionId`).
 struct Session {
   agent_dir: PathBuf,
   #[allow(dead_code)]
@@ -86,7 +81,6 @@ fn create_session(
 }
 
 impl Session {
-  /// The session's durable storage (`<sessions>/<id>/`).
   fn session_file(&self) -> PathBuf {
     self.agent_dir.join("sessions").join(&self.session_id)
   }
@@ -99,18 +93,12 @@ impl Session {
       .join("scheduled-jobs.json")
   }
 
-  /// The session's catalog state (`archived` after a kill, else
-  /// `active`), folded from the storage's session document by the
-  /// catalog reader (the old test scanned `session_state` rows).
   fn session_state(&self) -> String {
     eukhe_daemon::session_store::read_session_info(&self.session_file())
       .and_then(|info| info.state)
       .unwrap_or_default()
   }
 
-  /// The main conversation's `eukhe.autonomous` document (the durable
-  /// run state the continuation loop writes), read through the
-  /// read-only storage view.
   fn autonomous_record(&self) -> Option<Value> {
     let runtime = tokio::runtime::Builder::new_current_thread()
       .enable_all()
@@ -135,8 +123,6 @@ impl Session {
     })
   }
 
-  /// The storage's commit count: every commit appends one marker line to
-  /// its `main.jsonl` (the old test counted the session file's rows).
   fn file_rows(&self) -> usize {
     std::fs::read_to_string(self.session_file().join("main.jsonl"))
       .expect("session storage readable")
@@ -152,13 +138,6 @@ impl Session {
   }
 }
 
-/// A killed session with an autonomous run and a heartbeat stays dead
-/// across the supervisor restart: its scheduled jobs cancel at the kill
-/// (durable store rows), its session file archives, the boot re-arm never
-/// wakes it, the tombstoned-stop adoption finishes the stop instead of
-/// relaunching the killed worker, and its autonomous run state freezes (no
-/// continuation). The crashed sibling (no stop) comes back — the wake
-/// model survives crashes; only the stop kills it.
 #[test]
 fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
   let root = tempfile::TempDir::new().expect("temp dir");
@@ -185,8 +164,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
   )
   .expect("write faux script");
 
-  // The first daemon generation: sessions A (`/auto` + heartbeat) and B
-  // (heartbeat) over one supervisor.
   let supervisor = spawn_supervisor(&socket, &agent_dir);
   let mut client = Client::connect_checked(&socket);
   let a = create_session(&mut client, "c-a", &dir, &agent_dir, &script, "stop-lane-a");
@@ -208,8 +185,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
   };
   let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket);
 
-  // A: the zombie-orchestrator shape — an autonomous run plus a
-  // lane-liveness heartbeat.
   let started = client.exchange(
     "a-auto",
     &json!({
@@ -239,7 +214,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
   );
   assert_eq!(a.job_status().as_deref(), Some("active"));
 
-  // B: the crashed sibling — a heartbeat, no stop.
   let heartbeat = client.exchange(
     "b-hb",
     &json!({
@@ -255,8 +229,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
   );
   assert_eq!(b.job_status().as_deref(), Some("active"));
 
-  // THE STOP: A dies through the wire kill. Its jobs cancel durably
-  // (TS cancelScheduledJobsForSession) and its file archives.
   let killed = client.exchange(
     "a-kill",
     &json!({ "type": "kill", "activeSessionId": a.active_id }),
@@ -306,8 +278,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     let Ok(value) = serde_json::from_str::<Value>(&content) else {
       continue;
     };
-    // A mid-write artifact (the atomic persist's temp file or a
-    // half-flushed descriptor) carries no pid: nothing to signal.
     if let Some(pid) = value["pid"].as_u64() {
       worker_pids.push(pid);
     }
@@ -315,20 +285,15 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
   for pid in worker_pids {
     let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
   }
-  // A's stop tombstone is in place for the next boot's adoption scan.
   std::fs::write(&planted_path, planted_content).expect("replant the tombstoned descriptor");
   let stopped_socket = PathBuf::from(tombstoned["socketPath"].as_str().expect("socket path"));
   std::fs::remove_file(&stopped_socket).ok();
   let _silent_impostor = UnixListener::bind(&stopped_socket).expect("bind silent impostor");
   std::fs::remove_file(&socket).ok();
 
-  // The second generation: the adoption scan must finish A's stop (the
-  // tombstone) and relaunch B (the plain crash).
   let supervisor = spawn_supervisor(&socket, &agent_dir);
   let mut client = Client::connect_checked(&socket);
 
-  // The tombstoned stop finishes instead of relaunching: the planted
-  // descriptor goes away.
   let deadline = Instant::now() + Duration::from_secs(20);
   while planted_path.exists() && Instant::now() < deadline {
     std::thread::sleep(Duration::from_millis(100));
@@ -338,8 +303,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     "the tombstoned stop's adoption never finished (the descriptor survived)"
   );
 
-  // The crashed sibling comes back (the adoption relaunch, or the boot
-  // re-arm waking its due heartbeat): the wake model survives crashes.
   let deadline = Instant::now() + Duration::from_secs(30);
   loop {
     let sessions = client.listed_sessions();
@@ -356,8 +319,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     std::thread::sleep(Duration::from_millis(200));
   }
 
-  // THE ACCEPTANCE: the killed session never revives across the window
-  // (an active `every 10s` heartbeat would have woken it within the window).
   let window = Instant::now() + Duration::from_secs(12);
   while Instant::now() < window {
     let sessions = client.listed_sessions();
@@ -379,7 +340,6 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     file_rows_at_kill,
     "the stopped session's file grew after the kill"
   );
-  // The durable cancel + archived state held across the restart.
   assert_eq!(a.job_status().as_deref(), Some("cancelled"));
   assert_eq!(a.session_state(), "archived");
   drop(client);

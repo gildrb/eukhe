@@ -30,7 +30,6 @@ use super::state::service_delivery_context;
 use super::state_internals::ReplicatedStateRef;
 use super::wire::{catalogue_json, decode_service_control_call, ServiceControlCall};
 
-/// The most updates that wait for one subscriber before a reset.
 const BUFFER_LIMIT: usize = 100;
 
 fn collect_delivery(errors: &mut Vec<ChordError>, pending: PendingDelivery) {
@@ -39,7 +38,6 @@ fn collect_delivery(errors: &mut Vec<ChordError>, pending: PendingDelivery) {
   }
 }
 
-/// Member kinds, for singleton replacement shape checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ServiceMemberKind {
   Method,
@@ -61,8 +59,6 @@ impl InstanceMember {
   }
 }
 
-/// An implementation's members, sorted by name (UTF-16 order, like JS
-/// `Array.prototype.sort`).
 struct ClassifiedImplementation {
   implementation: Arc<dyn RemoteServiceObject>,
   members: Vec<(String, InstanceMember)>,
@@ -115,18 +111,13 @@ struct ProviderSubscriber {
   state: Mutex<SubscriberState>,
 }
 
-/// One entry of the provider's constructor list (`ServiceProviderDefinition`
-/// or a bare `{ id }`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceProviderDefinition {
-  /// The service.
   pub service: ServiceToken,
-  /// Its mode.
   pub mode: ServiceMode,
 }
 
 impl ServiceProviderDefinition {
-  /// A singleton definition.
   #[must_use]
   pub fn singleton(service: &impl AsRef<ServiceToken>) -> Self {
     Self {
@@ -135,7 +126,6 @@ impl ServiceProviderDefinition {
     }
   }
 
-  /// A keyed definition.
   #[must_use]
   pub fn keyed(service: &impl AsRef<ServiceToken>) -> Self {
     Self {
@@ -234,20 +224,13 @@ struct ProviderInner {
   state: Mutex<ProviderState>,
 }
 
-/// Publishes services to remote consumers: singleton providers with
-/// replacement, keyed instances with generations, and subscriptions with
-/// per-subscriber FIFOs. Clones share one provider.
 #[derive(Clone)]
 pub struct RemoteServiceProvider {
   inner: Arc<ProviderInner>,
 }
 
 impl RemoteServiceProvider {
-  /// Allowlist `entries` (TS `new RemoteServiceProvider(entries)`).
-  ///
   /// # Errors
-  ///
-  /// A process-local service or a duplicate ID.
   pub fn new(
     entries: impl IntoIterator<Item = ServiceProviderDefinition>,
   ) -> Result<Self, ChordError> {
@@ -299,24 +282,17 @@ impl RemoteServiceProvider {
     })
   }
 
-  /// The published services in constructor order.
   #[must_use]
   pub fn catalogue(&self) -> &[ServiceCatalogueEntry] {
     &self.inner.catalogue
   }
 
-  /// Whether both handles are the same provider.
   #[must_use]
   pub fn same(&self, other: &Self) -> bool {
     Arc::ptr_eq(&self.inner, &other.inner)
   }
 
-  /// Install the singleton implementation of `service`.
-  ///
   /// # Errors
-  ///
-  /// A disposed provider, a local or unlisted service, a keyed service, an
-  /// existing provider, an invalid implementation, or a shape change.
   pub fn provide(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -342,12 +318,7 @@ impl RemoteServiceProvider {
     Ok(())
   }
 
-  /// Disconnect one singleton while preserving active subscriptions and
-  /// remote facades.
-  ///
   /// # Errors
-  ///
-  /// Misuse, or subscriber failures publishing the unavailability.
   pub fn withdraw(&self, service: &impl AsRef<ServiceToken>) -> Result<(), ChordError> {
     let service = service.as_ref();
     let pending = {
@@ -362,11 +333,7 @@ impl RemoteServiceProvider {
     pending.deliver()
   }
 
-  /// Check a singleton replacement without changing the active provider.
-  ///
   /// # Errors
-  ///
-  /// Misuse, an invalid implementation, or a shape change.
   pub fn validate_replacement(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -381,13 +348,7 @@ impl RemoteServiceProvider {
       .map(drop)
   }
 
-  /// Replace one singleton without making its stable remote facade
-  /// unavailable.
-  ///
   /// # Errors
-  ///
-  /// Misuse, an invalid implementation, a shape change, or subscriber
-  /// failures publishing the replacement.
   pub fn replace(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -415,11 +376,7 @@ impl RemoteServiceProvider {
     pending.deliver()
   }
 
-  /// The current singleton implementation.
-  ///
   /// # Errors
-  ///
-  /// Misuse, or no singleton provider.
   pub fn use_service(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -436,13 +393,7 @@ impl RemoteServiceProvider {
     Ok(Arc::clone(&singleton.implementation))
   }
 
-  /// Spawn the next generation of keyed instance `key`. The returned closer
-  /// retires it.
-  ///
   /// # Errors
-  ///
-  /// Misuse, an empty or live key, an invalid implementation, or
-  /// subscriber failures publishing the spawn.
   pub fn spawn(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -532,8 +483,6 @@ impl RemoteServiceProvider {
     })
   }
 
-  /// Invoke one method. Misuse is reported through the returned future,
-  /// like a rejected TS async method.
   #[must_use]
   pub fn invoke(&self, call: ServiceCall, context: &Context) -> MethodFuture {
     let target = (|| {
@@ -570,12 +519,7 @@ impl RemoteServiceProvider {
     }
   }
 
-  /// Open one subscription. Updates buffer until
-  /// [`activate`](ProviderSubscription::activate).
-  ///
   /// # Errors
-  ///
-  /// Misuse, or a singleton without a provider.
   pub fn subscribe(
     &self,
     service_id: &str,
@@ -617,12 +561,7 @@ impl RemoteServiceProvider {
     })
   }
 
-  /// Retire every provider and terminate every subscription after it
-  /// drains its final updates. Idempotent.
-  ///
   /// # Errors
-  ///
-  /// Subscriber failures publishing the final updates.
   pub fn dispose(&self) -> Result<(), ChordError> {
     let registrations = {
       let mut state = lock(&self.inner.state);
@@ -721,8 +660,6 @@ impl RemoteServiceProvider {
   }
 }
 
-/// Queue `update` on the registration's subscribers (under the provider
-/// lock) and deliver it afterwards.
 fn emit(
   provider: &ProviderInner,
   service_id: &str,
@@ -739,8 +676,6 @@ fn emit(
   pending.deliver()
 }
 
-/// Updates queued for subscribers, to drain once the provider lock is
-/// released.
 #[must_use]
 struct PendingDelivery {
   service_id: String,
@@ -776,8 +711,6 @@ fn enqueue(
     };
   }
   let delivery_context = context.cloned().unwrap_or_else(service_delivery_context);
-  // Queue for everyone before invoking user code, including reentrant
-  // publications.
   for subscriber in &subscribers {
     let mut state = lock(&subscriber.state);
     if state.closed || update_covered_by_snapshot(&mut state.snapshot_sequences, update) {
@@ -837,7 +770,6 @@ fn drain_subscriber(subscriber: &ProviderSubscriber) -> Vec<ChordError> {
   errors
 }
 
-/// One provider subscription.
 pub struct ProviderSubscription {
   provider: Weak<ProviderInner>,
   service_id: String,
@@ -846,17 +778,12 @@ pub struct ProviderSubscription {
 }
 
 impl ProviderSubscription {
-  /// The atomic baseline.
   #[must_use]
   pub fn snapshot(&self) -> &ServiceSubscriptionSnapshot {
     &self.snapshot
   }
 
-  /// Deliver buffered and later updates. Idempotent.
-  ///
   /// # Errors
-  ///
-  /// Listener failures while replaying the buffer.
   pub fn activate(&self) -> Result<(), ChordError> {
     {
       let mut state = lock(&self.subscriber.state);
@@ -871,7 +798,6 @@ impl ProviderSubscription {
     )
   }
 
-  /// Stop delivery. Idempotent.
   pub fn close(&self) {
     {
       let mut state = lock(&self.subscriber.state);
@@ -996,10 +922,6 @@ fn instance_key(instance: &ProviderInstance) -> &str {
     .map_or("", |address| address.key.as_str())
 }
 
-/// An approximation of `String.prototype.localeCompare` under the root
-/// collation: letters compare case-insensitively first, lowercase before
-/// uppercase on a tie, then by code points. ICU's full collation tables
-/// are not reproduced.
 fn locale_compare(left: &str, right: &str) -> Ordering {
   let folded = left
     .chars()
@@ -1096,7 +1018,6 @@ fn update_covered_by_snapshot(
   }
 }
 
-/// Check that an implementation is remotely exposable.
 pub(crate) fn validate_remote_service_implementation(
   service_id: &str,
   implementation: &Arc<dyn RemoteServiceObject>,
@@ -1142,14 +1063,9 @@ fn member_shape(members: &[(String, InstanceMember)]) -> MemberShape {
     .collect()
 }
 
-/// Publishes one subscription's update to a remote consumer: TS
-/// `(subscriptionId, update, context) => void | Promise<void>`. Its failures
-/// belong to the publisher and are ignored by the endpoint, as in TS.
 pub type ServiceUpdatePublisher =
   Arc<dyn Fn(&str, ServiceProviderUpdate, &Context) -> Outcome + Send + Sync>;
 
-/// Hosts one provider for one remote consumer and owns that consumer's
-/// subscriptions.
 #[derive(Clone)]
 pub struct RemoteServiceEndpoint {
   provider: RemoteServiceProvider,
@@ -1162,7 +1078,6 @@ struct EndpointState {
   disposed: bool,
 }
 
-/// Create the endpoint of one remote consumer.
 #[must_use]
 pub fn create_remote_service_endpoint(provider: RemoteServiceProvider) -> RemoteServiceEndpoint {
   RemoteServiceEndpoint {
@@ -1172,7 +1087,6 @@ pub fn create_remote_service_endpoint(provider: RemoteServiceProvider) -> Remote
 }
 
 impl RemoteServiceEndpoint {
-  /// Handle one call: `$chord.service` control calls or a method call.
   pub fn invoke(
     &self,
     call: ServiceCall,
@@ -1236,8 +1150,6 @@ impl RemoteServiceEndpoint {
       service_id,
       mode,
       Arc::new(move |update, context| {
-        // TS `void Promise.resolve(publish(...)).catch(() => {})`: the
-        // publisher owns its delivery failures.
         settle_detached(
           publish(&id, update, context),
           Arc::new(|_ignored: ChordError| {}),
@@ -1252,7 +1164,6 @@ impl RemoteServiceEndpoint {
     Ok(Some(subscription.snapshot().to_json()))
   }
 
-  /// Close every subscription. Idempotent.
   pub fn dispose(&self) {
     let subscriptions = {
       let mut state = lock(&self.state);

@@ -1,12 +1,3 @@
-# eukhe: lemmas of the entry proofs of area budget_share
-# (bend/ffi_budget_share.bend): a spelled request that fits reads back
-# (bse.reads: each field by the round trips of the budget entry's
-# decoders, proof/budget/base/entry.bend), and the decoder answers a
-# request only for an input that is its spelling, every number and count
-# within the wire (bsx.*: a predicate per decoder answer, carried stage by
-# stage on the field lemmas of the budget entry's decoders,
-# proof/budget/base/exact.bend)
-
 import Base
 import ../../../bend/budget.bend as B
 import ../../../bend/ffi_budget.bend as FBg
@@ -19,10 +10,6 @@ import ../../budget/base/entry.bend as BE
 import ../../budget/base/exact.bend as BX
 import ../../base/bool.bend as LBool
 
-# Round trip
-# ----------
-
-# the tag of a use is read as that use
 def bse.use_of(u: B.Use, +n: Nat, s: String) -> {FBs.get_req.base(n, u, FBg.get_ask(s)) == FBs.get_req.use(Budget.sp_use_tag(u), n, s) : Wr.Dec<FBs.Req>}:
   match u:
     case B.Work{}:
@@ -32,7 +19,6 @@ def bse.use_of(u: B.Use, +n: Nat, s: String) -> {FBs.get_req.base(n, u, FBg.get_
     case B.Side{}:
       {==}
 
-# a spelled request that fits reads back, the rest untouched
 def bse.reads(q: FBs.Req, +rest: String, h: {BudgetShare.sh_fit_req(q) == True{} : Bool}) -> {FBs.get_req(BudgetShare.sh_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FBs.Req>}:
   match q:
     case FBs.Req{+n, +u, +base, +keep, +want, +less, +free, +now, +until}:
@@ -81,16 +67,11 @@ def bse.reads(q: FBs.Req, +rest: String, h: {BudgetShare.sh_fit_req(q) == True{}
       %BE.be.nat(until, rest, fu) : {FBs.get_req.until(n, u, base, keep, want, less, free, now, _) == v : Wr.Dec<FBs.Req>}
       {==}
 
-# the entry answers a request read whole with the model's start spelled
 def bse.reply(q: FBs.Req) -> {FBs.ffi.got(Wr.Got{q, ""}) == BudgetShare.sh_reply(q) : String}:
   match q:
     case FBs.Req{n, u, base, keep, want, less, free, now, until}:
       {==}
 
-# Exactness: the request
-# ----------------------
-
-# the spelling of a request up to the field after each one, then rest
 def bsx.p_base(+n: Nat, u: B.Use, rest: String) -> String:
   Wr.put_nat(n, Wr.put_nat(Budget.sp_use_tag(u), rest))
 
@@ -112,7 +93,6 @@ def bsx.p_now(+n: Nat, u: B.Use, base: B.Ask, keep: B.Ask, want: B.Ask, less: Li
 def bsx.p_until(+n: Nat, u: B.Use, base: B.Ask, keep: B.Ask, want: B.Ask, less: List<&2, B.Ask>, free: B.Amt, now: Nat, rest: String) -> String:
   bsx.p_now(n, u, base, keep, want, less, free, Wr.put_nat(now, rest))
 
-# what the request reader's answer says about its input s
 def bsx.RP(s: String, d: Wr.Dec<FBs.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -120,7 +100,6 @@ def bsx.RP(s: String, d: Wr.Dec<FBs.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# nine that hold: all hold
 def bsx.fit9(-a1: Bool, -a2: Bool, -a3: Bool, -a4: Bool, -a5: Bool, -a6: Bool, -a7: Bool, -a8: Bool, -a9: Bool, e1: {a1 == True{} : Bool}, e2: {a2 == True{} : Bool}, e3: {a3 == True{} : Bool}, e4: {a4 == True{} : Bool}, e5: {a5 == True{} : Bool}, e6: {a6 == True{} : Bool}, e7: {a7 == True{} : Bool}, e8: {a8 == True{} : Bool}, e9: {a9 == True{} : Bool}) -> {Bool.and(a1, Bool.and(a2, Bool.and(a3, Bool.and(a4, Bool.and(a5, Bool.and(a6, Bool.and(a7, Bool.and(a8, a9)))))))) == True{} : Bool}:
   LBool.cb_and_intro(a1, Bool.and(a2, Bool.and(a3, Bool.and(a4, Bool.and(a5, Bool.and(a6, Bool.and(a7, Bool.and(a8, a9))))))), e1, LBool.cb_and_intro(a2, Bool.and(a3, Bool.and(a4, Bool.and(a5, Bool.and(a6, Bool.and(a7, Bool.and(a8, a9)))))), e2, LBool.cb_and_intro(a3, Bool.and(a4, Bool.and(a5, Bool.and(a6, Bool.and(a7, Bool.and(a8, a9))))), e3, LBool.cb_and_intro(a4, Bool.and(a5, Bool.and(a6, Bool.and(a7, Bool.and(a8, a9)))), e4, LBool.cb_and_intro(a5, Bool.and(a6, Bool.and(a7, Bool.and(a8, a9))), e5, LBool.cb_and_intro(a6, Bool.and(a7, Bool.and(a8, a9)), e6, LBool.cb_and_intro(a7, Bool.and(a8, a9), e7, LBool.cb_and_intro(a8, a9, e8, e9))))))))
 
@@ -180,7 +159,6 @@ def bsx.base(-s: String, +n: Nat, +u: B.Use, +s3: String, pre: {s == bsx.p_base(
     case Wr.Bad{}:
       Unit{}
 
-# the use of tag t
 def bsx.use(t: Nat, -s: String, +n: Nat, +s2: String, pre: {s == Wr.put_nat(n, Wr.put_nat(t, s2)) : String}, fn: {LawsBase.wire_fits(n) == True{} : Bool}) -> bsx.RP(s, FBs.get_req.use(t, n, s2)):
   match t:
     case 0n:
@@ -212,6 +190,5 @@ def bsx.n(-s: String, d: Wr.Dec<Nat>, np: BX.bx.NP(s, d)) -> bsx.RP(s, FBs.get_r
     case Wr.Bad{}:
       Unit{}
 
-# the request reader accepts only spelled requests that fit
 def bsx.req(+s: String) -> bsx.RP(s, FBs.get_req(s)):
   bsx.n(s, Wr.get_nat(s), BX.bx.nat(s))

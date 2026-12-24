@@ -5,7 +5,6 @@ use serde_json::{json, Value};
 
 use crate::public_command::{parse_subcommand, run_parsed, ArgumentError, CommandOptions};
 
-/// One machine as the kernel lists it (`cli_dispatch`'s `list` op).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 struct MachineListing {
   name: String,
@@ -14,13 +13,10 @@ struct MachineListing {
   version: String,
   #[serde(default)]
   author: String,
-  /// The library level: `repo` (the bundled library) or `user`.
   source: String,
   path: String,
 }
 
-/// The thin runner executed by the kernel Python: one JSON payload in on
-/// stdin, one JSON result out on stdout (`rlm.factory.cli_dispatch`).
 const CLI_DISPATCH_RUNNER: &str = concat!(
   "import json, sys\n",
   "from rlm.factory import cli_dispatch\n",
@@ -28,7 +24,6 @@ const CLI_DISPATCH_RUNNER: &str = concat!(
   "print(json.dumps(cli_dispatch(payload)))\n",
 );
 
-/// The parsed `eukhe factory` invocation.
 #[derive(Debug, PartialEq, Eq)]
 enum FactoryCommand {
   List {
@@ -45,7 +40,6 @@ enum FactoryCommand {
   },
 }
 
-/// Why one kernel dispatch did not produce a result.
 #[derive(Debug, thiserror::Error)]
 enum FactoryDispatchError {
   #[error("failed to start the CLI runtime: {0}")]
@@ -58,7 +52,6 @@ enum FactoryDispatchError {
   SendPayload(#[source] std::io::Error),
   #[error("failed to wait for the kernel python: {0}")]
   Wait(#[source] std::io::Error),
-  /// The runner exited non-zero; the last stderr lines say why.
   #[error("the kernel python failed (exit {status}): {}", .stderr_tail.join(" | "))]
   Failed {
     status: std::process::ExitStatus,
@@ -68,7 +61,6 @@ enum FactoryDispatchError {
   Unreadable(#[source] serde_json::Error),
 }
 
-/// Parse the subcommand and its flags.
 fn parse_factory_command(args: &[String]) -> Result<FactoryCommand, ArgumentError> {
   let (
     spec,
@@ -93,7 +85,6 @@ fn parse_factory_command(args: &[String]) -> Result<FactoryCommand, ArgumentErro
   }
 }
 
-/// Run the `factory` command; returns the process exit code.
 pub fn run_factory_command(args: &[String]) -> i32 {
   run_parsed("factory", parse_factory_command(args), |command| {
     let (payload, json, operation) = match command {
@@ -119,13 +110,10 @@ pub fn run_factory_command(args: &[String]) -> i32 {
   })
 }
 
-/// The `list` payload: the op alone -- the kernel resolves every library
-/// directory itself.
 fn list_payload() -> Value {
   json!({"op": "list"})
 }
 
-/// The `import` payload: the machine file the user pointed at.
 fn import_payload(path: &std::path::Path) -> Value {
   json!({
       "op": "import",
@@ -133,7 +121,6 @@ fn import_payload(path: &std::path::Path) -> Value {
   })
 }
 
-/// The `export` payload: the name and the out target the user chose.
 fn export_payload(name: &str, out: &std::path::Path) -> Value {
   json!({
       "op": "export",
@@ -142,7 +129,6 @@ fn export_payload(name: &str, out: &std::path::Path) -> Value {
   })
 }
 
-/// A successful text listing: warnings first, then the machines as rows.
 fn render_list(result: &Value) -> i32 {
   let machines: Vec<MachineListing> = match result.get("machines").map_or_else(
     || Ok(Vec::new()),
@@ -178,7 +164,6 @@ fn render_list(result: &Value) -> i32 {
   0
 }
 
-/// Format one listing row (exposed for the unit tests).
 #[must_use]
 fn listing_row(machine: &MachineListing, name_width: usize) -> String {
   format!(
@@ -189,8 +174,6 @@ fn listing_row(machine: &MachineListing, name_width: usize) -> String {
   )
 }
 
-/// Resolve the kernel Python (Eukhe's pinned interpreter, fetched first
-/// when it is absent), the same interpreter the factory gate lives in.
 fn resolve_kernel_python() -> Result<eukhe_core::kernel::KernelPython, FactoryDispatchError> {
   let runtime =
     crate::public_command::current_thread_runtime().map_err(FactoryDispatchError::Runtime)?;
@@ -203,7 +186,6 @@ fn resolve_kernel_python() -> Result<eukhe_core::kernel::KernelPython, FactoryDi
     .map_err(FactoryDispatchError::KernelPython)
 }
 
-/// Drive one `rlm.factory.cli_dispatch` payload through the kernel Python.
 fn dispatch_via_kernel(
   kernel: &eukhe_core::kernel::KernelPython,
   payload: &Value,
@@ -242,9 +224,6 @@ fn dispatch_via_kernel(
     .map_err(FactoryDispatchError::Unreadable)
 }
 
-/// The failed dispatch's error sentences (the validator's exact text,
-/// unwrapped from the JSON envelope -- printing the `Value` would show the
-/// JSON quoting around every sentence).
 fn dispatch_error_sentences(result: &Value) -> Vec<&str> {
   result
     .get("errors")
@@ -252,7 +231,6 @@ fn dispatch_error_sentences(result: &Value) -> Vec<&str> {
     .map_or_default(|errors| errors.iter().filter_map(Value::as_str).collect())
 }
 
-/// The subcommand a dispatch result answers.
 #[derive(Debug, Clone, Copy)]
 enum Operation {
   List,
@@ -260,8 +238,6 @@ enum Operation {
   Export,
 }
 
-/// Print one dispatch result: errors verbatim (the validator's exact
-/// sentences), or the ok-payload as text or JSON.
 fn print_dispatch_result(result: &Value, json: bool, operation: Operation) -> i32 {
   if result.get("ok").and_then(Value::as_bool) != Some(true) {
     for error in dispatch_error_sentences(result) {
@@ -367,11 +343,8 @@ mod tests {
       r#"{"ok": false, "errors": ["run max_parallel must be an integer between 1 and 64"]}"#,
     )
     .expect("fixture");
-    // Errors go to stderr inside print_dispatch_result; the exit code is the pin.
     assert_eq!(print_dispatch_result(&failure, false, Operation::Import), 1);
     assert_eq!(print_dispatch_result(&failure, false, Operation::List), 1);
-    // The sentence prints verbatim: unwrapped from the JSON envelope,
-    // never with JSON quoting.
     assert_eq!(
       dispatch_error_sentences(&failure),
       ["run max_parallel must be an integer between 1 and 64"]
@@ -386,8 +359,6 @@ mod tests {
 
   #[test]
   fn payloads_carry_only_what_the_user_typed() {
-    // The kernel resolves every library directory itself, so the
-    // payloads carry no directory fields to drift out of sync.
     assert_eq!(list_payload(), serde_json::json!({"op": "list"}));
     assert_eq!(
       import_payload(std::path::Path::new("/tmp/m.MACHINE.md")),
@@ -428,7 +399,6 @@ mod tests {
             ], "warnings": []}"#,
         )
         .expect("fixture");
-    // The rows print to stdout; the exit code pins the ok-path.
     assert_eq!(print_dispatch_result(&result, false, Operation::List), 0);
     assert_eq!(print_dispatch_result(&result, true, Operation::List), 0);
   }

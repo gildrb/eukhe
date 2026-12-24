@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_rewind_kills_newer
-# A commit at or past t is not below t, so the tree at t does not hold
-# the job.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job

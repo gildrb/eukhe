@@ -3,8 +3,6 @@ use serde::Deserialize;
 
 use super::{shipped_family, ModelKey, Rulebook};
 
-/// One entry of the table: the tiers that `provider` honors over the wire
-/// API `api`, for every model, or only for the models of `family`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TierEntry {
@@ -36,11 +34,6 @@ fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
   supported
 }
 
-/// The service tiers that the provider of `model` honors, in
-/// [`ServiceTier::ALL`] order: `default` always, and each tier of each
-/// entry of the shipped table whose provider and wire API are the model's
-/// and whose family, when the entry names one, is the model's family. A
-/// model that two families match names no family (the overlap is logged).
 #[must_use]
 pub fn service_tiers(model: ModelKey<'_>) -> Vec<ServiceTier> {
   let supported = supported(model);
@@ -51,7 +44,6 @@ pub fn service_tiers(model: ModelKey<'_>) -> Vec<ServiceTier> {
     .collect()
 }
 
-/// Whether the provider of `model` honors `tier` ([`service_tiers`]).
 #[must_use]
 pub fn supports_service_tier(model: ModelKey<'_>, tier: ServiceTier) -> bool {
   supported(model)[tier as usize]
@@ -74,9 +66,6 @@ mod tests {
     }
   }
 
-  /// The predicate that the rulebook's table replaced (a hardcoded list
-  /// of model ids), kept here only as the oracle of
-  /// [`the_table_keeps_every_answer_of_the_former_predicate`].
   fn former(provider: &str, api: &str, model_id: &str, tier: ServiceTier) -> bool {
     if tier == Default {
       return true;
@@ -100,8 +89,6 @@ mod tests {
     tier == Flex && eligible_id && openai_responses
   }
 
-  /// Every model of the compiled catalog and every tier: the rulebook's
-  /// table answers as the former predicate did.
   #[test]
   fn the_table_keeps_every_answer_of_the_former_predicate() {
     for model in crate::quirks::tests::catalog() {
@@ -116,8 +103,6 @@ mod tests {
     }
   }
 
-  /// The tiers of each kind of entry: provider and API; provider, API
-  /// and family (flex only on the API-key backend); no entry.
   #[test]
   fn a_model_honors_the_tiers_of_its_provider_api_and_family() {
     assert_eq!(

@@ -19,48 +19,31 @@ use crate::durable::main_conversation::{main_conversation, main_conversation_id}
 use crate::durable::rlm::CustomNotice;
 use crate::durable::HostDeps;
 
-/// The custom type of the row that shows the wrap-up of a budget
-/// (display-only: the user sees it, the model reads the notice in its
-/// final-answer request).
 pub const BUDGET_NOTICE_CUSTOM_TYPE: &str = "eukhe.budget";
 
-/// The custom type of the rows that tell the agent its budget (set, runs
-/// low): the model reads them, the user sees them.
 pub const BUDGET_STATUS_CUSTOM_TYPE: &str = "eukhe.budget.status";
 
-/// The error of a request the gate stopped at its granted time.
 pub(super) const REQUEST_STOPPED: &str =
   "Budget exhausted (time): the request was stopped at its granted time.";
 
-/// The tool error of a call the gate stopped at its granted time.
 pub(super) const TOOL_STOPPED: &str = "Budget exhausted (time): the tool call was stopped.";
 
-/// What a notice is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NoticeKind {
-  /// The task has a budget: it was set or added to.
   Set,
-  /// The budget runs low.
   Low,
-  /// The work budget is used up: the final answer is due.
   WrapUp,
 }
 
-/// One notice of a gate, for its session to deliver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Notice {
   pub kind: NoticeKind,
-  /// Stable under one budget: a rerun does not deliver it twice.
   pub request_id: String,
   pub text: String,
 }
 
-/// Receives a gate's notices. Called on the task of the request or tool
-/// call that caused the notice; it must not block.
 pub(super) type NoticeSink = Arc<dyn Fn(Notice) + Send + Sync>;
 
-/// The notices a gate gave since its budget was last set or added to, and
-/// those of them the agent's next request is still to carry.
 #[derive(Debug, Default)]
 pub(super) struct Told {
   set: bool,
@@ -70,14 +53,10 @@ pub(super) struct Told {
 }
 
 impl BudgetGate {
-  /// Send the gate's wrap-up notices to `sink` (the first sink stays).
   pub(super) fn deliver_notices(&self, sink: NoticeSink) {
-    // A second sink is dropped: the first one delivers.
     let _ = self.notices.set(sink);
   }
 
-  /// The notice of `kind` under the budget `report` shows, unless it was
-  /// given since the budget was last set or added to; it is given now.
   fn give(
     &self,
     kind: NoticeKind,
@@ -109,8 +88,6 @@ impl BudgetGate {
     })
   }
 
-  /// Give the notice of `kind` (see [`Self::give`]) to the sink now: the
-  /// wrap-up, which its own request carries.
   pub(super) fn tell(
     &self,
     kind: NoticeKind,
@@ -125,9 +102,6 @@ impl BudgetGate {
     }
   }
 
-  /// Give the notice of `kind` (see [`Self::give`]) to the agent's next
-  /// request ([`Self::due`]): a low budget, found by a grant whose
-  /// request is already built.
   pub(super) fn tell_next(
     &self,
     kind: NoticeKind,
@@ -144,18 +118,11 @@ impl BudgetGate {
     }
   }
 
-  /// Whether the agent's next request may have notices due: the budget
-  /// was not yet looked at since it was last set or added to, or a grant
-  /// gave a notice since.
   pub(super) fn may_have_due(&self) -> bool {
     let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
     !told.set || !told.due.is_empty()
   }
 
-  /// The notices the agent's next request carries, oldest first: the
-  /// budget, once the run's limits are known (its first effect starts the
-  /// session's first run; a run without limits is told nothing), and
-  /// what grants gave since. Blocking file IO.
   pub(super) fn due(&self) -> Vec<Notice> {
     let mut due = Vec::new();
     let set = self.told.lock().unwrap_or_else(PoisonError::into_inner).set;
@@ -166,7 +133,6 @@ impl BudgetGate {
           Some(report) if !report.limits.is_unlimited() => {
             due.extend(self.give(NoticeKind::Set, &report, || set_text(&report)));
           }
-          // Nothing to tell until the budget is set or added to.
           Some(_) | None => {
             self.told.lock().unwrap_or_else(PoisonError::into_inner).set = true;
           }
@@ -178,16 +144,10 @@ impl BudgetGate {
   }
 }
 
-/// What is left in each dimension the budget limits, as a notice shows it:
-/// `$0.0123, 12.3k tokens, 1m 20s, 7 tool calls, 3 requests` (money with 4
-/// decimals below a dollar, else 2; time until the deadline; each amount
-/// rounded down).
 pub(super) fn remaining(report: &BudgetReport) -> String {
   shown(&report.limits, report.free)
 }
 
-/// `amounts` in each dimension `limits` limits, as a notice shows them
-/// (see [`remaining`]; `time_ms` is a duration).
 fn shown(limits: &BudgetLimits, amounts: BudgetAmounts) -> String {
   let left: Vec<String> = BudgetDimension::ALL
     .into_iter()
@@ -234,7 +194,6 @@ fn shown(limits: &BudgetLimits, amounts: BudgetAmounts) -> String {
   }
 }
 
-/// The notice of a budget that was set or added to.
 pub(super) fn set_text(report: &BudgetReport) -> String {
   format!(
         "[budget] This task has a budget: {}. Every model request and tool call reserves its worst case before it runs: plan your work to fit. In the Python kernel (the python tool) `await budget.status()` returns what is left.",
@@ -242,10 +201,6 @@ pub(super) fn set_text(report: &BudgetReport) -> String {
     )
 }
 
-/// The notice of a budget that runs low: what the agent can still spend
-/// (what is free and what its requests in flight hold, which settle at
-/// what they actually spend), and the part of it its final answer keeps
-/// (`keep`).
 pub(super) fn low_text(report: &BudgetReport, keep: BudgetAmounts) -> String {
   let unspent = BudgetDimension::ALL
     .into_iter()
@@ -265,8 +220,6 @@ pub(super) fn low_text(report: &BudgetReport, keep: BudgetAmounts) -> String {
     )
 }
 
-/// The notice that ends a final-answer request of at most `cap` output
-/// tokens: the `short` budget is used up.
 pub(super) fn wrap_up_text(short: &str, report: &BudgetReport, cap: u64) -> String {
   format!(
         "[budget] The {short} budget of this task is used up for work: {} left, too little for another step beside the final answer. Tools are no longer available. Give your final answer now: what is done, what is left, and that the {short} limit ended the work. At most {cap} output tokens.",
@@ -274,8 +227,6 @@ pub(super) fn wrap_up_text(short: &str, report: &BudgetReport, cap: u64) -> Stri
     )
 }
 
-/// The word for what ran short when a reservation was refused: the
-/// dimension the refusal names, else the one that ended the work phase.
 pub(super) fn short_label(refusal: Refusal, report: &BudgetReport) -> &'static str {
   match refusal {
     Refusal::Short(dimension) => dimension.label(),
@@ -283,26 +234,18 @@ pub(super) fn short_label(refusal: Refusal, report: &BudgetReport) -> &'static s
   }
 }
 
-/// The error of a model request that was not sent: the `short` budget is
-/// used up.
 pub(super) fn request_refused(short: &str) -> String {
   format!("Budget exhausted ({short}): the request was not sent.")
 }
 
-/// The tool error of a call that did not run: the `short` budget is used
-/// up.
 pub(super) fn tool_refused(short: &str) -> String {
   format!("Budget exhausted ({short}): this tool call was not run. Give your final answer now.")
 }
 
-/// The error of a request or tool call the ledger could not admit
-/// (`refused`: what did not happen): a ledger that fails refuses.
 pub(super) fn ledger_failed(refused: &str, error: &dyn std::fmt::Display) -> String {
   format!("Budget ledger failed: {refused}. {error}")
 }
 
-/// `amount` of `dimension` as the floor's error writes it: money and time
-/// as a notice shows them, counts as numbers.
 fn floor_amount(dimension: BudgetDimension, amount: u64) -> String {
   match dimension {
     BudgetDimension::Cost | BudgetDimension::Time => shown(
@@ -315,9 +258,6 @@ fn floor_amount(dimension: BudgetDimension, amount: u64) -> String {
   }
 }
 
-/// The error of a run's first request that does not fit its `limits`
-/// beside the final answer (the `short` dimension): it asks `first`, the
-/// final answer keeps `keep`.
 pub(super) fn floor_text(
   short: BudgetDimension,
   limits: &BudgetLimits,
@@ -333,9 +273,6 @@ pub(super) fn floor_text(
     )
 }
 
-/// The refusal of limits below the floor of one request, said when they
-/// are set: the short dimension, its limit and who set it, and the least
-/// the run's first request and its final answer ask in it.
 impl std::fmt::Display for BelowFloor {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     let from = match &self.source {
@@ -355,8 +292,6 @@ impl std::fmt::Display for BelowFloor {
   }
 }
 
-/// The notice that ends a final-answer request of at most `cap` output
-/// tokens: the run reached its share of the plan's quota.
 pub(super) fn plan_wrap_text(plan: &PlanShare, cap: u64) -> String {
   let (label, used) = plan.windows.get(plan.wrapped_by).map_or(("", 0), |window| {
     (window.label.as_str(), window.used_permille / 10)
@@ -367,9 +302,6 @@ pub(super) fn plan_wrap_text(plan: &PlanShare, cap: u64) -> String {
     )
 }
 
-/// The write of `notice`'s row: the set and low notices as rows the model
-/// reads, the wrap-up as a display-only row; `None` (logged) when the row
-/// cannot be built.
 fn row(notice: Notice) -> Option<SubmissionDraft> {
   let custom_type = match notice.kind {
     NoticeKind::Set | NoticeKind::Low => BUDGET_STATUS_CUSTOM_TYPE,
@@ -387,10 +319,6 @@ fn row(notice: Notice) -> Option<SubmissionDraft> {
   }
 }
 
-/// Deliver the wrap-up `notice` to the session's main conversation as a
-/// passive write: a busy conversation places it at its next boundary, an
-/// idle one at once. A closing session takes none; a notice that cannot be
-/// delivered is logged.
 #[tracing::instrument(skip_all, fields(kind = ?notice.kind, request_id = %notice.request_id))]
 pub(super) async fn deliver(harness: HarnessCell, closing: SessionClosing, notice: Notice) {
   let Some(harness) = harness.get() else {
@@ -414,17 +342,8 @@ pub(super) async fn deliver(harness: HarnessCell, closing: SessionClosing, notic
   }
 }
 
-/// The name of the budget's extension.
 const BUDGET_EXTENSION: &str = "eukhe.budget.notices";
 
-/// The budget's extension: a `before_prepare` hook of `pi.generation` that
-/// writes the notices due ([`BudgetGate::due`]) into the session's main
-/// conversation and places them before its request reads the context. The
-/// model reads the budget in the run's first request and a low budget in
-/// the request after the grant that found it. Other conversations are told
-/// nothing. The deps are held weakly (they hold the Harness that holds
-/// this hook); a notice that cannot be written is logged and the request
-/// goes on.
 pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let deps: Weak<HostDeps> = Arc::downgrade(deps);
   let notices = hook(

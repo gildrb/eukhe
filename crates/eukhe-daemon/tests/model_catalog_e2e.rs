@@ -12,13 +12,8 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// Each test supervises a daemon and a session worker; serializing them
-/// keeps the harness out of parallel-spawn resource races.
 static DAEMON_E2E: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Spawn the supervisor with `package_dir` as the install's package
-/// directory: the bundled catalog it holds (if any) is the bundle the
-/// built-in catalog reads, never one beside the test binary.
 fn spawn_supervisor(socket: &Path, agent_dir: &Path, package_dir: &Path) -> Daemon {
   std::fs::create_dir_all(agent_dir).expect("agent dir");
   std::fs::create_dir_all(package_dir).expect("package dir");
@@ -62,8 +57,6 @@ fn write_models_json(agent_dir: &Path, base_url: &str) {
   .expect("write models.json");
 }
 
-/// Create a session and answer its `get_model_catalog` data: the full
-/// catalog with the configured providers.
 fn served_catalog(client: &mut Client, dir: &Path, agent_dir: &Path) -> Value {
   let session_dir = agent_dir.join("sessions");
   let created = client.exchange(
@@ -92,7 +85,6 @@ fn served_catalog(client: &mut Client, dir: &Path, agent_dir: &Path) -> Value {
   response["data"].clone()
 }
 
-/// The catalog fields of a model object, for whole-object comparison.
 fn catalog_fields(model: &Value) -> Value {
   let fields = [
     "provider",
@@ -113,10 +105,6 @@ fn catalog_fields(model: &Value) -> Value {
     .into()
 }
 
-/// The bundled catalog (the eukhe-models parity fixture) carries no model
-/// the compiled catalog has, Claude Haiku 5.5 among them. With it as the
-/// install's bundled catalog, the `/model` list of an Anthropic login
-/// still has the model, as the compiled catalog defines it.
 #[test]
 fn a_bundle_without_a_compiled_model_still_lists_it() {
   let _serial = DAEMON_E2E
@@ -154,7 +142,6 @@ fn a_bundle_without_a_compiled_model_still_lists_it() {
       .expect("the compiled Claude Haiku 5.5"),
   )
   .expect("serialize the compiled model");
-  // The registry model has no pricing tiers.
   compiled["cost"]
     .as_object_mut()
     .expect("the compiled cost")
@@ -170,14 +157,11 @@ fn daemon_serves_the_local_catalog() {
   let _serial = DAEMON_E2E
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
-  // The default short prefix (see the test above).
   let temp = tempfile::TempDir::new().expect("temp dir");
   let dir = temp.path();
   let agent_dir = dir.join("agent");
   let socket = dir.join("daemon.sock");
-  // No auth beyond the models.json key: no provider credentials.
   write_models_json(&agent_dir, "http://127.0.0.1:9/v1");
-  // An install without a bundled catalog: the compiled catalog serves.
   let supervisor = spawn_supervisor(&socket, &agent_dir, &dir.join("package"));
   let mut client = Client::connect_checked(&socket);
   let data = served_catalog(&mut client, dir, &agent_dir);
@@ -187,12 +171,9 @@ fn daemon_serves_the_local_catalog() {
     "the built-in catalog must serve (got {} models)",
     models.len()
   );
-  // The models.json custom model is part of the catalog.
   assert!(models
     .iter()
     .any(|model| model["id"] == "mock-1" && model["provider"] == "local-inference"));
-  // Every model object carries the levels and tiers it offers, read from
-  // the eukhe-ai quirks rulebook (the `CatalogModel` shape).
   for model in models {
     let entry: eukhe_types::ai::CatalogModel =
       serde_json::from_value(model.clone()).expect("a catalog model");
@@ -207,14 +188,11 @@ fn daemon_serves_the_local_catalog() {
       entry.model.id
     );
   }
-  // The non-reasoning models.json model offers "off" only.
   let mock = models
     .iter()
     .find(|model| model["id"] == "mock-1" && model["provider"] == "local-inference")
     .expect("the models.json model");
   assert_eq!(mock["thinkingLevels"], json!(["off"]));
-  // The configured providers: local-inference (the models.json key) and
-  // nothing else — no ambient credentials authorize other providers.
   let providers: Vec<&str> = data["configuredProviders"]
     .as_array()
     .expect("configuredProviders array")

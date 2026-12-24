@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_entry_answers
-#
-# PROOF: the entry's decoder reads the spelled request back whole with nothing left (cle.req_rt), so the entry answers the count of the calls and their lifts by the shipped table, spelled by encoders that are the spec spellers (cle.answer).
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../bend/ffi_call_lift.bend as FCl

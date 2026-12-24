@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cut_longest
-# Induction on the start p: its first character fits the room (p fits),
-# so the cut keeps that character too and goes on with the room left.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

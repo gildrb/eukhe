@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW staging_entry_answers
-#
-# PROOF of LAW staging_entry_answers: every part of a request Rust spells
-# reads back by the wire laws (wire_nat_round_trip, wire_str_round_trip;
-# tags and Bools compute), a list item by item (the count, then each item:
-# se.*_go), so the decoder reads the whole request and nothing is left
-# (se.req); the entry then answers the rule's decision, spelled as the
-# spec spells it (se.reply: each encoder is its speller, item by item).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_staging.bend as FSg
@@ -19,10 +10,6 @@ import ../../laws/wire.bend as Wire
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_str_exact.bend as PWireStrExact
 import ../base/wire.bend as LWire
-
-# Bool
-# ----
-
 
 def se.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -37,9 +24,6 @@ def se.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
       e
     case False{}:
       Logic.absurd({b == True{} : Bool}, e)
-
-# Items
-# -----
 
 def se.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -88,9 +72,6 @@ def se.cwd(c: Maybe<&2, String>, +rest: String, h: {Staging.sp_fit_cwd(c) == Tru
       %se.str(s, rest, h) : {FSg.get_cwd.some(_) == Wr.Got{Some{s}, rest} : Wr.Dec<Maybe<&2, String>>}
       {==}
 
-# Lists of seens
-# ------------
-
 def se.seens_items(xs: List<&2, Sg.Seen>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -130,9 +111,6 @@ def se.seens_rt(+xs: List<&2, Sg.Seen>, +rest: String, h: {Bool.and(LawsBase.wir
       %Equal.sym(String, Wr.put_list(~Sg.Seen, ~Staging.sp_w_seen, x <> t, r), Wr.put_nat(List.length(&2, Sg.Seen, x <> t), se.seens_items(x <> t, r)), se.seens_put(x <> t, r)) : {Wr.get_list(~Sg.Seen, ~FSg.get_seen, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Sg.Seen>>}
       %se.nat(List.length(&2, Sg.Seen, x <> t), se.seens_items(x <> t, r), se.and_l(LawsBase.wire_fits(List.length(&2, Sg.Seen, x <> t)), Staging.sp_fit_seens.all(x <> t), hh)) : {Wr.get_list.start(~Sg.Seen, ~FSg.get_seen, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Sg.Seen>>}
       se.seens_go_rt(t, x, r, se.and_r(LawsBase.wire_fits(List.length(&2, Sg.Seen, x <> t)), Staging.sp_fit_seens.all(x <> t), hh))
-
-# Lists of times
-# ------------
 
 def se.times_items(xs: List<&2, Sg.Time>, rest: String) -> String:
   match xs:
@@ -185,9 +163,6 @@ def se.obs(o: Ls.Obs, +rest: String, h: {Staging.sp_fit_obs(o) == True{} : Bool}
       %Equal.sym(Wr.Dec<List<&2, Sg.Time>>, Wr.get_list(~Sg.Time, ~FSg.get_time, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, ts, rest)), Wr.Got{ts, rest}, se.times_rt(ts, rest, ht)) : {FSg.get_obs.times(e, c, _) == Wr.Got{Ls.Obs{e, c, ts}, rest} : Wr.Dec<Ls.Obs>}
       {==}
 
-# Lists of obss
-# ------------
-
 def se.obss_items(xs: List<&2, Ls.Obs>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -228,10 +203,6 @@ def se.obss_rt(+xs: List<&2, Ls.Obs>, +rest: String, h: {Bool.and(LawsBase.wire_
       %se.nat(List.length(&2, Ls.Obs, x <> t), se.obss_items(x <> t, r), se.and_l(LawsBase.wire_fits(List.length(&2, Ls.Obs, x <> t)), Staging.sp_fit_obss.all(x <> t), hh)) : {Wr.get_list.start(~Ls.Obs, ~FSg.get_obs, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Ls.Obs>>}
       se.obss_go_rt(t, x, r, se.and_r(LawsBase.wire_fits(List.length(&2, Ls.Obs, x <> t)), Staging.sp_fit_obss.all(x <> t), hh))
 
-# The request
-# -----------
-
-# the times of a judge request, after its tags (c and l concrete)
 def se.judge.t(-c: Sg.Cand, -l: Sg.Lock, +now: Sg.Time, +own: Sg.Time, +inner: List<&2, Sg.Time>,
   e1: {FSg.get_time(Staging.sp_w_time(now, Staging.sp_w_time(own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, "")))) == Wr.Got{now, Staging.sp_w_time(own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, ""))} : Wr.Dec<Sg.Time>},
   e2: {FSg.get_time(Staging.sp_w_time(own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, ""))) == Wr.Got{own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, "")} : Wr.Dec<Sg.Time>},
@@ -242,7 +213,6 @@ def se.judge.t(-c: Sg.Cand, -l: Sg.Lock, +now: Sg.Time, +own: Sg.Time, +inner: L
   %Equal.sym(Wr.Dec<List<&2, Sg.Time>>, Wr.get_list(~Sg.Time, ~FSg.get_time, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, "")), Wr.Got{inner, ""}, e3) : {FSg.get_judge.inner(c, l, now, own, _) == Wr.Got{FSg.Judge{c, l, now, own, inner}, ""} : Wr.Dec<FSg.Req>}
   {==}
 
-# the body of a judge request reads back, its times by the lemmas e1 e2 e3
 def se.judge(c: Sg.Cand, l: Sg.Lock, +now: Sg.Time, +own: Sg.Time, +inner: List<&2, Sg.Time>,
   e1: {FSg.get_time(Staging.sp_w_time(now, Staging.sp_w_time(own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, "")))) == Wr.Got{now, Staging.sp_w_time(own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, ""))} : Wr.Dec<Sg.Time>},
   e2: {FSg.get_time(Staging.sp_w_time(own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, ""))) == Wr.Got{own, Wr.put_list(~Sg.Time, ~Staging.sp_w_time, inner, "")} : Wr.Dec<Sg.Time>},
@@ -287,9 +257,6 @@ def se.req(r: FSg.Req, h: {Staging.sp_fit_req(r) == True{} : Bool}) -> {FSg.get_
     case FSg.Rows{+os}:
       %Equal.sym(Wr.Dec<List<&2, Ls.Obs>>, Wr.get_list(~Ls.Obs, ~FSg.get_obs, Wr.put_list(~Ls.Obs, ~Staging.sp_w_obs, os, "")), Wr.Got{os, ""}, se.obss_rt(os, "", h)) : {FSg.get_rows(_) == Wr.Got{FSg.Rows{os}, ""} : Wr.Dec<FSg.Req>}
       {==}
-
-# The reply
-# ---------
 
 def se.mets_items(xs: List<&2, Sg.Met>, rest: String) -> String:
   match xs:

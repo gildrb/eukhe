@@ -19,8 +19,6 @@ use wire_client::WireClient;
 
 const MODEL: &str = "mock-1";
 
-/// The start of the title request's system prompt
-/// (`eukhe_tiny::TITLE_SYSTEM_PROMPT`).
 const TITLE_MARKER: &str = "You name conversations.";
 
 const FIRST_PROMPT: &str = "How do I resize a btrfs partition on an encrypted LUKS volume?";
@@ -31,7 +29,6 @@ fn is_title_request(request: &Request) -> bool {
   request.body.to_string().contains(TITLE_MARKER)
 }
 
-/// The title request gets a title; everything else an answer.
 fn script(request: &Request) -> Reply {
   if is_title_request(request) {
     Reply::text("<title>Resizing Btrfs on LUKS</title>")
@@ -40,9 +37,7 @@ fn script(request: &Request) -> Reply {
   }
 }
 
-/// A supervisor with one new, attached top-level session on the mock.
 struct Session {
-  // Dropped last: the supervisor and the mock use its paths.
   _dir: tempfile::TempDir,
   _supervisor: Supervisor,
   mock: MockLlm,
@@ -92,7 +87,6 @@ impl Session {
     }
   }
 
-  /// Runs the first prompt to its end.
   fn first_prompt(&mut self) {
     let done = self.client.request(
       &json!({
@@ -103,7 +97,6 @@ impl Session {
     assert_eq!(done["success"], true, "prompt: {done}");
   }
 
-  /// The session's `list` summary name.
   fn listed_name(&mut self) -> Option<String> {
     let listed = self.client.request(&json!({ "type": "list" }), BUDGET);
     assert_eq!(listed["success"], true, "list: {listed}");
@@ -115,7 +108,6 @@ impl Session {
     summary["sessionName"].as_str().map(str::to_owned)
   }
 
-  /// The user text of each title request the mock got.
   fn title_requests(&self) -> Vec<String> {
     self
       .mock
@@ -126,7 +118,6 @@ impl Session {
       .collect()
   }
 
-  /// The names of the `session_info_changed` events so far.
   fn renames(&self) -> Vec<Option<String>> {
     self
       .client

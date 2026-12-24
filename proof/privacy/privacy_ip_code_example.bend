@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW privacy_ip_code_example
-#
-# PROOF: computation.
-
 import Base
 import ../../laws/privacy/ip.bend as PrivacyIp
 

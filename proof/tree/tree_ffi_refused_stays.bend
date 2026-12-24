@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_refused_stays
-#
-# PROOF: an open answers the error form only when it is refused (the open
-# of halves read whole answers nothing, no error: the premise excludes it);
-# the refused state answers every step with the refusal and stays refused
-# (rs.go, by induction on the inputs).
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/wire.bend as Wr
@@ -12,7 +5,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/tree.bend as Tree
 import ../wire/base/spell.bend as LAWireSpell
 
-# from the refused state, every step is refused
 def rs.go(ins: List<&2, String>, +x: String) -> {Tree.tree.trace(ins, (Ft.Shut{}, x)) == x <> Tree.tree.refusals(ins) : List<&2, String>}:
   match ins:
     case Nil{}:

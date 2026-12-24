@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_google_budget_at_most_high
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

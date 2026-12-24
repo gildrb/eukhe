@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW model_name_holds_sets_append
-#
-# PROOF: the verdicts over one group are the row of the sets; the row of
-# s1 ++ s2 is the row of s1 before the row of s2 (LH.mnh.row_split), and
-# what follows a row can be appended after it (LH.mnh.row_app).
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName

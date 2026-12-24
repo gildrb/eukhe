@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

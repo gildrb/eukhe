@@ -2,10 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::manager::read_session_header;
 
-/// The minimum normalized length before a "did you mean" suggestion is offered.
 const SUGGESTION_MIN_LENGTH: usize = 4;
 
-/// One line of a session header, as the resolver needs it.
 #[derive(Debug, Clone)]
 pub struct SessionHeaderInfo {
   pub path: PathBuf,
@@ -13,26 +11,19 @@ pub struct SessionHeaderInfo {
   pub cwd: String,
 }
 
-/// Where a `--resume` selector resolved to, mirroring `ResolvedSession`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedSession {
-  /// The selector was path-like and is used as-is.
   Path(PathBuf),
-  /// A saved session whose cwd matches the current one.
   Local(PathBuf),
-  /// A saved session belonging to a different project.
   Global { path: PathBuf, cwd: PathBuf },
 }
 
-/// A `--resume` selector failure, mirroring `SessionSelectorError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionSelectorError {
-  /// No session matched; may carry a "did you mean" suggestion.
   NotFound {
     selector: String,
     suggestion: Option<String>,
   },
-  /// More than one session matched.
   Ambiguous {
     selector: String,
     matches: Vec<String>,
@@ -40,7 +31,6 @@ pub enum SessionSelectorError {
 }
 
 impl SessionSelectorError {
-  /// The error message body, matching the TS constructor text.
   #[must_use]
   pub fn message(&self) -> String {
     match self {
@@ -56,7 +46,6 @@ impl SessionSelectorError {
     }
   }
 
-  /// The suggestion sentence main appends to a not-found error.
   #[must_use]
   pub fn suggestion(&self) -> Option<String> {
     match self {
@@ -77,19 +66,16 @@ impl std::fmt::Display for SessionSelectorError {
 
 impl std::error::Error for SessionSelectorError {}
 
-/// `normalizeSessionId`: strip id separators and lowercase.
 fn normalize_session_id(id: &str) -> String {
   id.replace('-', "").to_lowercase()
 }
 
-/// Hex session ids normalize to bare alphanumeric; other ids stay text.
 fn normalize_hex_session_id(id: &str) -> Option<String> {
   let normalized = normalize_session_id(id);
   (!normalized.is_empty() && normalized.bytes().all(|b| b.is_ascii_hexdigit()))
     .then_some(normalized)
 }
 
-/// `looksLikeSessionPath`: separators or a `.jsonl` suffix mean a path.
 #[must_use]
 pub fn looks_like_session_path(selector: &str) -> bool {
   selector.contains('/')
@@ -99,17 +85,14 @@ pub fn looks_like_session_path(selector: &str) -> bool {
       .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("jsonl"))
 }
 
-/// `normalizeCwd`: an absolute path without symlink resolution.
 fn normalize_cwd(cwd: &Path) -> PathBuf {
   std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf())
 }
 
-/// True when a session's recorded cwd matches the given cwd.
 pub(crate) fn session_cwd_matches(session_cwd: &str, cwd: &Path) -> bool {
   !session_cwd.is_empty() && normalize_cwd(Path::new(session_cwd)) == normalize_cwd(cwd)
 }
 
-/// Scan a session directory for valid session headers (invalid files skip).
 #[must_use]
 pub fn scan_session_headers(session_dir: &Path) -> Vec<SessionHeaderInfo> {
   let mut headers = Vec::new();
@@ -132,8 +115,6 @@ pub fn scan_session_headers(session_dir: &Path) -> Vec<SessionHeaderInfo> {
   headers
 }
 
-/// `matchesSavedSessionSelector`: hex ids match by prefix or suffix; plain
-/// ids match by prefix only.
 fn matches_saved_session_selector(candidate: &str, selector: &str) -> bool {
   let normalized_candidate = normalize_hex_session_id(candidate);
   let normalized_selector = normalize_hex_session_id(selector);
@@ -143,17 +124,12 @@ fn matches_saved_session_selector(candidate: &str, selector: &str) -> bool {
   candidate.starts_with(selector)
 }
 
-/// The tier a saved session matched a selector in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SavedSessionMatch<'a, T> {
-  /// A saved session whose cwd matches the current one.
   Local(&'a T),
-  /// A saved session belonging to a different project.
   Global(&'a T),
 }
 
-/// Resolve one session among the matching tier, erroring on ties like
-/// `resolveUniqueMatch`.
 fn resolve_unique_match<'a, T>(
   selector: &str,
   mut matches: impl Iterator<Item = &'a T>,
@@ -190,14 +166,7 @@ fn resolve_tier<'a, T>(
     .map(|matched| matched.map(SavedSessionMatch::Global))
 }
 
-/// The saved-session tiers of `resolveSessionPath` (after its path check)
-/// over any session listing: exact local, exact global, partial local,
-/// partial global, else not found with a "did you mean" suggestion.
-///
 /// # Errors
-///
-/// [`SessionSelectorError::Ambiguous`] when a tier holds several sessions,
-/// [`SessionSelectorError::NotFound`] when none matches.
 pub(crate) fn match_saved_session<'a, T>(
   selector: &str,
   sessions: &'a [T],
@@ -209,14 +178,12 @@ pub(crate) fn match_saved_session<'a, T>(
     .filter(|session| is_local(session))
     .collect();
 
-  // Exact local, then exact global.
   let normalized_selector = normalize_session_id(selector);
   let exact = |session: &&T| normalize_session_id(id(session)) == normalized_selector;
   if let Some(matched) = resolve_tier(selector, sessions, &local, id, exact)? {
     return Ok(matched);
   }
 
-  // Partial local, then partial global.
   let partial = |session: &&T| matches_saved_session_selector(id(session), selector);
   if let Some(matched) = resolve_tier(selector, sessions, &local, id, partial)? {
     return Ok(matched);
@@ -228,15 +195,7 @@ pub(crate) fn match_saved_session<'a, T>(
   })
 }
 
-/// Resolve a `--resume` selector against the session directory, mirroring
-/// `resolveSessionPath`: path-like selectors pass through, then exact and
-/// partial matches are tried local-first, global second.
-///
 /// # Errors
-///
-/// Returns [`SessionSelectorError::Ambiguous`] when a match tier contains
-/// several sessions, and [`SessionSelectorError::NotFound`] when no session
-/// matches the selector.
 pub fn resolve_session_path(
   selector: &str,
   cwd: &Path,
@@ -261,8 +220,6 @@ pub fn resolve_session_path(
   })
 }
 
-/// `findClosestSessionId`: the unique closest id within the tolerance, if
-/// any, among every saved session id (the local ones are a subset).
 fn find_closest_session_id<'a>(
   selector: &str,
   ids: impl Iterator<Item = &'a str>,
@@ -305,8 +262,6 @@ fn find_closest_session_id<'a>(
   }
 }
 
-/// Edit distance (`editDistance`), over char slices so multi-byte ids stay
-/// in-bounds.
 fn edit_distance(left: &[char], right: &[char]) -> usize {
   let left_len = left.len();
   let right_len = right.len();
@@ -408,8 +363,6 @@ mod tests {
     write_session(dir.path(), "aaaa0001", "/work");
     write_session(dir.path(), "aaaa0002", "/work");
     let error = resolve_session_path("aaaa", Path::new("/work"), dir.path()).unwrap_err();
-    // Directory scan order is filesystem-dependent (TS readdir is too):
-    // compare the match set, not its order.
     match &error {
       SessionSelectorError::Ambiguous { selector, matches } => {
         assert_eq!(selector, "aaaa");
@@ -421,8 +374,6 @@ mod tests {
         panic!("expected an ambiguous error, got {other:?}")
       }
     }
-    // The rendered message lists matches in scan order; only the shape is
-    // order-independent to assert here.
     let message = error.message();
     assert!(message.starts_with("Ambiguous saved session \"aaaa\": matches "));
     assert!(message.contains("aaaa0001"));

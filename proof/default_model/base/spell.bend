@@ -1,13 +1,9 @@
-# eukhe: the grammar's spelling of the default_model entry (laws
-# dmw_spell_*) is the entry's own encoding, field by field
-
 import Base
 import ../../../bend/default_model.bend as Dm
 import ../../../bend/ffi_default_model.bend as FDm
 import ../../../bend/wire.bend as Wr
 import ../../../laws/default_model.bend as DefaultModel
 
-# a saved default
 def dms.saved(x: Dm.Saved, rest: String) -> {FDm.put_saved(x, rest) == DefaultModel.dmw_spell_saved(x, rest) : String}:
   match x:
     case Dm.NoDefault{}:
@@ -15,7 +11,6 @@ def dms.saved(x: Dm.Saved, rest: String) -> {FDm.put_saved(x, rest) == DefaultMo
     case Dm.Default{m}:
       {==}
 
-# a request
 def dms.req.at(saved: Dm.Saved, next: Dm.Next, cat: Bool, key: Bool, out: Bool, rest: String) -> {FDm.put_in(Dm.In{saved, cat, key, out, next}, rest) == DefaultModel.dmw_spell_req(Dm.In{saved, cat, key, out, next}, rest) : String}:
   match saved:
     case Dm.NoDefault{}:
@@ -36,7 +31,6 @@ def dms.req(x: Dm.In, rest: String) -> {FDm.put_in(x, rest) == DefaultModel.dmw_
     case Dm.In{saved, cat, key, out, next}:
       dms.req.at(saved, next, cat, key, out, rest)
 
-# a reason
 def dms.reason(r: Dm.Reason, rest: String) -> {FDm.put_reason(r, rest) == DefaultModel.dmw_spell_reason(r, rest) : String}:
   match r:
     case Dm.NotInCatalog{}:
@@ -46,13 +40,11 @@ def dms.reason(r: Dm.Reason, rest: String) -> {FDm.put_reason(r, rest) == Defaul
     case Dm.NotInScope{}:
       {==}
 
-# a key
 def dms.key(k: Dm.Key, +rest: String) -> {FDm.put_key(k, rest) == DefaultModel.dmw_spell_key(k, rest) : String}:
   match k:
     case Dm.K{+m, +r}:
       Equal.cong(String, String, z => Wr.put_nat(m, z), FDm.put_reason(r, rest), DefaultModel.dmw_spell_reason(r, rest), dms.reason(r, rest))
 
-# a pick
 def dms.pick(p: Dm.Pick, rest: String) -> {FDm.put_pick(p, rest) == DefaultModel.dmw_spell_pick(p, rest) : String}:
   match p:
     case Dm.Saved{}:
@@ -60,7 +52,6 @@ def dms.pick(p: Dm.Pick, rest: String) -> {FDm.put_pick(p, rest) == DefaultModel
     case Dm.Other{n}:
       {==}
 
-# a substitution
 def dms.sub(s: Dm.Sub, +rest: String) -> {FDm.put_sub(s, rest) == DefaultModel.dmw_spell_sub(s, rest) : String}:
   match s:
     case Dm.Kept{}:
@@ -68,7 +59,6 @@ def dms.sub(s: Dm.Sub, +rest: String) -> {FDm.put_sub(s, rest) == DefaultModel.d
     case Dm.Swapped{+k}:
       Equal.cong(String, String, z => Wr.put_nat(1n, z), FDm.put_key(k, rest), DefaultModel.dmw_spell_key(k, rest), dms.key(k, rest))
 
-# a reply
 def dms.res(r: Dm.Res, +rest: String) -> {FDm.put_res(r, rest) == DefaultModel.dmw_spell_res(r, rest) : String}:
   match r:
     case Dm.Runs{+p, +s}:

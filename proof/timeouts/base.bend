@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area timeouts share
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_timeouts.bend as FT
@@ -10,10 +8,6 @@ import ../../laws/timeouts.bend as Timeouts
 import ../autoresearch/base/conf/nat.bend as CN
 import ../wire/wire_u32_round_trip.bend as PWU
 
-# The reply
-# ---------
-
-# the entry counts digits as the wire does
 def tmo.digits(f: Nat, q: Nat) -> {LawsBase.wire_digits.go(f, q) == FT.digits.go(f, q) : Nat}:
   match f:
     case 0n:
@@ -26,12 +20,10 @@ def tmo.digits(f: Nat, q: Nat) -> {LawsBase.wire_digits.go(f, q) == FT.digits.go
           %tmo.digits(g, Nat.div(1n+p, 10n)) : {1n+LawsBase.wire_digits.go(g, Nat.div(1n+p, 10n)) == 1n+_ : Nat}
           {==}
 
-# the entry's bound is the laws'
 def tmo.below(+x: Nat) -> {Timeouts.tw_below(x) == FT.fits(x) : Bool}:
   %tmo.digits(x, Nat.div(x, 10n)) : {Timeouts.tw_below(x) == Nat.is_le(1n+_, 14n) : Bool}
   {==}
 
-# the entry spells the values as the laws do
 def tmo.spell(xs: List<&2, Nat>) -> {Timeouts.tw_spell_values(xs) == FT.put_nats(xs, "") : String}:
   match xs:
     case Nil{}:
@@ -40,10 +32,6 @@ def tmo.spell(xs: List<&2, Nat>) -> {Timeouts.tw_spell_values(xs) == FT.put_nats
       %tmo.spell(r) : {Wr.put_nat(x, Timeouts.tw_spell_values(r)) == Wr.put_nat(x, _) : String}
       {==}
 
-# Magnitude: a value past the wire stays past it in a sum or a product
-# ---------------------------------------------------------------------
-
-# the quotient of divmod.go is at most its dividend plus its accumulator
 def tmo.q(n: Nat, m: Nat, +d: Nat, +r: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), Nat.add(n, d)) == True{} : Bool}:
   match n:
     case 0n:
@@ -60,19 +48,15 @@ def tmo.le_rw(-a: Nat, -b: Nat, -c: Nat, h: {Nat.is_le(a, b) == True{} : Bool}, 
   %e : {Nat.is_le(a, _) == True{} : Bool}
   h
 
-# n / 10 <= n
 def tmo.div10_le(+n: Nat) -> {Nat.is_le(Nat.div(n, 10n), n) == True{} : Bool}:
   tmo.le_rw(Nat.div(n, 10n), Nat.add(n, 0n), n, tmo.q(n, 9n, 0n, 0n), CN.ac.add_zero(n))
 
-# (1 + p) / 10 <= p
 def tmo.div10_lt(+p: Nat) -> {Nat.is_le(Nat.div(1n+p, 10n), p) == True{} : Bool}:
   tmo.le_rw(Nat.div(1n+p, 10n), Nat.add(p, 0n), p, tmo.q(p, 8n, 0n, 1n), CN.ac.add_zero(p))
 
-# (1 + p) / 2 <= p
 def tmo.div2_lt(+p: Nat) -> {Nat.is_le(Nat.div(1n+p, 2n), p) == True{} : Bool}:
   tmo.le_rw(Nat.div(1n+p, 2n), Nat.add(p, 0n), p, tmo.q(p, 0n, 0n, 1n), CN.ac.add_zero(p))
 
-# more digits for a larger higher part (with enough fuel for it)
 def tmo.go_mono(f: Nat, q: Nat, f2: Nat, q2: Nat, hq: {Nat.is_le(q, q2) == True{} : Bool}, hf: {Nat.is_le(q2, f2) == True{} : Bool}) -> {Nat.is_le(FT.digits.go(f, q), FT.digits.go(f2, q2)) == True{} : Bool}:
   match f:
     case 0n:
@@ -96,11 +80,9 @@ def tmo.go_mono(f: Nat, q: Nat, f2: Nat, q2: Nat, hq: {Nat.is_le(q, q2) == True{
                 case 1n++p2:
                   tmo.go_mono(g, Nat.div(1n+p, 10n), g2, Nat.div(1n+p2, 10n), PWU.wu_div_mono(1n+p, 1n+p2, hq), PWU.wu_le_trans(Nat.div(1n+p2, 10n), p2, g2, tmo.div10_lt(p2), hf))
 
-# a larger Nat has at least as many digits
 def tmo.digits_mono(+a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_le(FT.digits(a), FT.digits(b)) == True{} : Bool}:
   tmo.go_mono(a, Nat.div(a, 10n), b, Nat.div(b, 10n), PWU.wu_div_mono(a, b, h), tmo.div10_le(b))
 
-# x not at most c, x <= y: y not at most c
 def tmo.le_false(x: Nat, y: Nat, c: Nat, h: {Nat.is_le(x, y) == True{} : Bool}, n: {Nat.is_le(x, c) == False{} : Bool}) -> {Nat.is_le(y, c) == False{} : Bool}:
   match x y c:
     case 0n y c:
@@ -116,7 +98,6 @@ def tmo.le_false(x: Nat, y: Nat, c: Nat, h: {Nat.is_le(x, y) == True{} : Bool}, 
     case 1n+a 1n+b 1n+cp:
       tmo.le_false(a, b, cp, h, n)
 
-# a value past the wire: every larger one is past it
 def tmo.fits_mono(+x: Nat, +y: Nat, h: {Nat.is_le(x, y) == True{} : Bool}, n: {FT.fits(x) == False{} : Bool}) -> {FT.fits(y) == False{} : Bool}:
   tmo.le_false(FT.digits(x), FT.digits(y), 14n, tmo.digits_mono(x, y, h), n)
 
@@ -134,9 +115,6 @@ def tmo.le_add_r(a: Nat, +b: Nat) -> {Nat.is_le(b, Nat.add(a, b)) == True{} : Bo
     case 1n++p:
       PWU.wu_le_succ_r(b, Nat.add(p, b), tmo.le_add_r(p, b))
 
-# Capped sums and products
-# ------------------------
-
 def tmo.plus.at(ba: Bool, bb: Bool, +a: Nat, +b: Nat, ea: {FT.fits(a) == ba : Bool}, eb: {FT.fits(b) == bb : Bool}) -> {FT.plus(FT.fit.put(ba, a), FT.fit.put(bb, b)) == FT.fit(Nat.add(a, b)) : Maybe<&2, Nat>}:
   match ba:
     case False{}:
@@ -150,17 +128,14 @@ def tmo.plus.at(ba: Bool, bb: Bool, +a: Nat, +b: Nat, ea: {FT.fits(a) == ba : Bo
         case True{}:
           {==}
 
-# the capped sum of two values is the value of their sum
 def tmo.plus(+a: Nat, +b: Nat) -> {FT.plus(FT.fit(a), FT.fit(b)) == FT.fit(Nat.add(a, b)) : Maybe<&2, Nat>}:
   tmo.plus.at(FT.fits(a), FT.fits(b), a, b, {==}, {==})
 
-# the capped sum of two capped values
 def tmo.pc(-ma: Maybe<&2, Nat>, -mb: Maybe<&2, Nat>, +a: Nat, +b: Nat, ea: {ma == FT.fit(a) : Maybe<&2, Nat>}, eb: {mb == FT.fit(b) : Maybe<&2, Nat>}) -> {FT.plus(ma, mb) == FT.fit(Nat.add(a, b)) : Maybe<&2, Nat>}:
   %Equal.sym(Maybe<&2, Nat>, ma, FT.fit(a), ea) : {FT.plus(_, mb) == FT.fit(Nat.add(a, b)) : Maybe<&2, Nat>}
   %Equal.sym(Maybe<&2, Nat>, mb, FT.fit(b), eb) : {FT.plus(FT.fit(a), _) == FT.fit(Nat.add(a, b)) : Maybe<&2, Nat>}
   tmo.plus(a, b)
 
-# 2 q y + r y is (2 q + r) y
 def tmo.arith(+q: Nat, +r: Nat, +y: Nat) -> {Nat.mul(Nat.add(Nat.mul(q, 2n), r), y) == Nat.add(Nat.add(Nat.mul(q, y), Nat.mul(q, y)), Nat.mul(r, y)) : Nat}:
   +qy = Nat.mul(q, y)
   %Equal.sym(Nat, Nat.mul(Nat.add(Nat.mul(q, 2n), r), y), Nat.add(Nat.mul(Nat.mul(q, 2n), y), Nat.mul(r, y)), CN.ac.mul_add(Nat.mul(q, 2n), r, y)) : {_ == Nat.add(Nat.add(qy, qy), Nat.mul(r, y)) : Nat}
@@ -173,12 +148,10 @@ def tmo.fit_cong(-a: Nat, -b: Nat, e: {a == b : Nat}) -> {FT.fit(a) == FT.fit(b)
   %e : {FT.fit(a) == FT.fit(_) : Maybe<&2, Nat>}
   {==}
 
-# a value that fits is itself, capped
 def tmo.some(+y: Nat, hy: {FT.fits(y) == True{} : Bool}) -> {Some{y} == FT.fit(y) : Maybe<&2, Nat>}:
   %Equal.sym(Bool, FT.fits(y), True{}, hy) : {Some{y} == FT.fit.put(_, y) : Maybe<&2, Nat>}
   {==}
 
-# one bit of the product: twice q y, plus y for a bit 1, is x1 y
 def tmo.bit(r: Nat, +q: Nat, -x1: Nat, +y: Nat, hr: {Nat.is_le(r, 1n) == True{} : Bool}, ex: {Nat.add(Nat.mul(q, 2n), r) == x1 : Nat}, hy: {FT.fits(y) == True{} : Bool}) -> {FT.times.bit(r, FT.fit(Nat.mul(q, y)), y) == FT.fit(Nat.mul(x1, y)) : Maybe<&2, Nat>}:
   match r:
     case 0n:
@@ -198,7 +171,6 @@ def tmo.bit(r: Nat, +q: Nat, -x1: Nat, +y: Nat, hr: {Nat.is_le(r, 1n) == True{} 
         case 1n+rq:
           Logic.absurd({FT.times.bit(2n+rq, FT.fit(Nat.mul(q, y)), y) == FT.fit(Nat.mul(x1, y)) : Maybe<&2, Nat>}, hr)
 
-# the product of x and a y that fits, with enough fuel
 def tmo.times_go(f: Nat, x: Nat, +y: Nat, hx: {Nat.is_le(x, f) == True{} : Bool}, +hy: {FT.fits(y) == True{} : Bool}) -> {FT.times.go(f, x, y) == FT.fit(Nat.mul(x, y)) : Maybe<&2, Nat>}:
   match f:
     case 0n:
@@ -226,15 +198,10 @@ def tmo.times.at(b: Bool, +k: Nat, +y: Nat, eb: {FT.fits(y) == b : Bool}) -> {FT
       %Equal.sym(Bool, FT.fits(Nat.mul(1n+k, y)), False{}, tmo.fits_mono(y, Nat.mul(1n+k, y), tmo.le_add_l(y, Nat.mul(k, y)), eb)) : {None{} == FT.fit.put(_, Nat.mul(1n+k, y)) : Maybe<&2, Nat>}
       {==}
 
-# the capped product of 1 + k and a capped value
 def tmo.times(+k: Nat, -mb: Maybe<&2, Nat>, +b: Nat, eb: {mb == FT.fit(b) : Maybe<&2, Nat>}) -> {FT.times(1n+k, mb) == FT.fit(Nat.mul(1n+k, b)) : Maybe<&2, Nat>}:
   %Equal.sym(Maybe<&2, Nat>, mb, FT.fit(b), eb) : {FT.times(1n+k, _) == FT.fit(Nat.mul(1n+k, b)) : Maybe<&2, Nat>}
   tmo.times.at(FT.fits(b), k, b, {==})
 
-# The derived values
-# ------------------
-
-# each value, capped
 def tmo.fitl(xs: List<&2, Nat>) -> List<&2, Maybe<&2, Nat>>:
   match xs:
     case Nil{}:
@@ -247,14 +214,12 @@ def tmo.cons(-x: Maybe<&2, Nat>, -y: Maybe<&2, Nat>, -xs: List<&2, Maybe<&2, Nat
   %et : {x <> xs == x <> _ : List<&2, Maybe<&2, Nat>>}
   {==}
 
-# the base values' capped sums, by name
 def tc.F(+n: Nat) -> Maybe<&2, Nat>:
   FT.fit(n)
 
 def tc.ks(+k: Nat) -> Maybe<&2, Nat>:
   FT.plus(FT.fit(k), FT.plus(FT.fit(k), FT.plus(FT.fit(k), FT.fit(0n))))
 
-# the entry's capped values are the laws' values, capped
 def tmo.derived(t: Su.Tm) -> {FT.derived(t) == tmo.fitl(Timeouts.tw_values(t)) : List<&2, Maybe<&2, Nat>>}:
   match t:
     case Su.Tm{+snap, +host, +kstep, +kterm, +kverify, +harness, +wterm, +wverify, +margin, +refresh, +boot, +relaunch, +startup, +check, +slack, +k, +bmax, +loop, +qanswer}:
@@ -316,9 +281,6 @@ def tmo.derived(t: Su.Tm) -> {FT.derived(t) == tmo.fitl(Timeouts.tw_values(t)) :
       +e2 = tmo.cons(SG, FT.fit(sg), L3, R3, esg, e3)
       tmo.cons(TD, FT.fit(td), L2, R2, etd, e2)
 
-# Every value, or none
-# --------------------
-
 def tmo.sel(b: Bool, xs: List<&2, Nat>) -> Maybe<&2, List<&2, Nat>>:
   match b:
     case True{}:
@@ -341,7 +303,6 @@ def tmo.every.at(b: Bool, +v: Nat, +t: List<&2, Nat>, ih: {FT.every(tmo.fitl(t))
       %Equal.sym(Maybe<&2, List<&2, Nat>>, FT.every(tmo.fitl(t)), tmo.sel(Timeouts.tw_all_below(t), t), ih) : {FT.every.cons(v, _) == tmo.sel(Timeouts.tw_all_below(t), v <> t) : Maybe<&2, List<&2, Nat>>}
       tmo.cons_sel(Timeouts.tw_all_below(t), v, t)
 
-# the capped values are every value exactly when every value fits
 def tmo.every(xs: List<&2, Nat>) -> {FT.every(tmo.fitl(xs)) == tmo.sel(Timeouts.tw_all_below(xs), xs) : Maybe<&2, List<&2, Nat>>}:
   match xs:
     case Nil{}:
@@ -357,7 +318,6 @@ def tmo.of(b: Bool, xs: List<&2, Nat>) -> {FT.answer.of(tmo.sel(b, xs)) == Timeo
     case False{}:
       {==}
 
-# the entry answers the laws' reply on every base values
 def tmo.answer(+t: Su.Tm) -> {FT.answer(t) == Timeouts.tw_reply(t) : String}:
   +xs = Timeouts.tw_values(t)
   %Equal.sym(List<&2, Maybe<&2, Nat>>, FT.derived(t), tmo.fitl(xs), tmo.derived(t)) : {FT.answer.of(FT.every(_)) == Timeouts.tw_reply(t) : String}

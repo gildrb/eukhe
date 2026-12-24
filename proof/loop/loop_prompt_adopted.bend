@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_prompt_adopted
-#
-# PROOF: the premise is rewritten into the goal (lj.If); lj.adopted splits
-# the phase: on, Lp.prompt computes to the adopted turn; off or ended, the
-# premise is False.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

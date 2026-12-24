@@ -4,7 +4,6 @@ use crate::api::builtin::openai_completions_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `nvidiaProvider()`.
 #[must_use]
 pub fn nvidia_provider() -> Provider {
   build_provider(CreateProviderOptions {

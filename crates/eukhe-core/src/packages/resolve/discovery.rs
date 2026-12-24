@@ -7,19 +7,14 @@ use super::super::source::path_relative;
 use crate::skills::diagnostics::ResourceDiagnostic;
 use crate::skills::skill_markdown_name;
 
-/// Ignore-file names consulted during resource discovery.
 const IGNORE_FILE_NAMES: [&str; 3] = [".gitignore", ".ignore", ".fdignore"];
 
-/// Skill discovery styles: `pi` reads root markdown skills in addition to
-/// `SKILL.md` packages; `agents` only reads `SKILL.md` packages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillDiscoveryMode {
   Pi,
   Agents,
 }
 
-/// One directory entry: name, path, and whether it is a symlink (classified
-/// through the target, matching the TS `statSync`-after-readdir flow).
 struct DirEntry {
   name: String,
   path: PathBuf,
@@ -40,8 +35,6 @@ fn read_entries_sorted(dir: &Path) -> Vec<DirEntry> {
   entries
 }
 
-/// Follow symlinks: classify an entry as (`is_dir`, `is_file`); unreadable
-/// symlinks classify as nothing.
 fn classify(path: &Path) -> (bool, bool) {
   match std::fs::metadata(path) {
     Ok(meta) => (meta.is_dir(), meta.is_file()),
@@ -49,27 +42,12 @@ fn classify(path: &Path) -> (bool, bool) {
   }
 }
 
-/// Ordered gitignore-style rule set, added incrementally as the walk enters
-/// nested directories (patterns from nested files are prefixed with their
-/// directory, so a single root-relative matcher stays correct). Broken
-/// rules and ignore files that cannot be read go into `diagnostics`. A
-/// rule that is not a valid glob, or an ignore file that cannot be read,
-/// becomes the rule that ignores every path under its directory
-/// ([`IgnoreRule::Everything`], a prefix that is empty for the root, else
-/// ends in `/`): a broken rule can only ignore more paths, never fewer.
-/// The compiled core decides which paths the rules ignore, one directory
-/// listing per call, given only the rules that can decide a path of that
-/// listing ([`IgnoreMatcher::ignored`]).
 pub(crate) struct IgnoreMatcher {
   rules: Vec<IgnoreRule>,
-  /// Per rule, the prefix of every path it can decide (its nested ignore
-  /// file's directory), or `None`: any path.
   scopes: Vec<Option<String>>,
   diagnostics: Vec<ResourceDiagnostic>,
 }
 
-/// The characters with a meaning in a glob: a prefix with none of them
-/// matches only itself.
 const GLOB_SPECIAL: [char; 7] = ['*', '?', '[', ']', '{', '}', '\\'];
 
 impl IgnoreMatcher {
@@ -81,9 +59,6 @@ impl IgnoreMatcher {
     }
   }
 
-  /// Add the ignore-file rules found in `dir` (relative to `root`). A
-  /// missing ignore file adds nothing. An ignore file that cannot be read
-  /// is reported, and every path under `dir` is then ignored.
   pub(crate) fn add_rules(&mut self, dir: &Path, root: &Path) {
     let relative_dir = path_relative(root, dir);
     let prefix = if relative_dir.is_empty() {
@@ -117,10 +92,6 @@ impl IgnoreMatcher {
     }
   }
 
-  /// Add one prefixed `pattern` (from `line` of `ignore_path`). A pattern
-  /// that is not a valid glob is reported. If it is a negated pattern, it
-  /// is not used, because it can only include paths again. Else every
-  /// path under `prefix` is ignored.
   fn add_pattern(&mut self, pattern: &str, line: &str, prefix: &str, ignore_path: &Path) {
     let negated = pattern.starts_with('!');
     let glob = pattern.strip_prefix('!').unwrap_or(pattern);
@@ -153,7 +124,6 @@ impl IgnoreMatcher {
     });
   }
 
-  /// The rule that ignores every path that starts with `prefix`.
   fn push_everything(&mut self, prefix: &str) {
     self.rules.push(IgnoreRule::Everything {
       prefix: prefix.to_string(),
@@ -163,10 +133,6 @@ impl IgnoreMatcher {
       .push((!prefix.is_empty()).then(|| prefix.to_string()));
   }
 
-  /// Per root-relative path (`true`: a directory; the TS side passes
-  /// trailing-slash paths), whether it is ignored. One core call for
-  /// the whole listing, with the rules that can decide one of its paths
-  /// ([`IgnoreMatcher::deciding`]); none when no rule can.
   pub(crate) fn ignored(&self, entries: &[(String, bool)]) -> Vec<bool> {
     let rules = self.deciding(entries);
     if rules.is_empty() {
@@ -182,10 +148,6 @@ impl IgnoreMatcher {
     expect_core(Entry::Glob, glob::ignored(&rules, &entries))
   }
 
-  /// The rules, in order, that can decide one of the paths of
-  /// `entries`: a rule decides a path only when it matches it, so a rule
-  /// scoped to a prefix none of them starts with (a sibling directory's
-  /// ignore file) changes no answer and costs the core a match per path.
   fn deciding(&self, entries: &[(String, bool)]) -> Vec<IgnoreRule> {
     self
       .rules
@@ -201,10 +163,6 @@ impl IgnoreMatcher {
   }
 }
 
-/// Prepare one ignore-file line for the root-relative matcher: comments drop,
-/// `!`/`\!` negation/escape prefixes and leading `/` anchors normalize, and
-/// nested-directory patterns get their directory prefix. Returns the
-/// negation-prefixed pattern (or `None` for blank/comment lines).
 fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
   let trimmed = line.trim();
   if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -230,9 +188,6 @@ fn theme_name(name: &str) -> bool {
   Path::new(name).extension().is_some_and(|ext| ext == "json")
 }
 
-/// Collect all files of a kind under `dir`, honoring ignore rules and
-/// skipping dotfiles and `node_modules`. Broken ignore rules go into
-/// `diagnostics`.
 fn collect_files(
   dir: &Path,
   accepts_name: fn(&str) -> bool,
@@ -245,15 +200,12 @@ fn collect_files(
   files
 }
 
-/// An entry admitted by the ignore rules, classified through symlinks.
 struct Listed {
   entry: DirEntry,
   is_dir: bool,
   is_file: bool,
 }
 
-/// Every walk skips dotfiles and `node_modules`. Decide the remaining
-/// root-relative paths in one core call and preserve the sorted order.
 fn listing(
   dir: &Path,
   root: &Path,
@@ -322,9 +274,6 @@ fn collect_files_inner(
     .collect()
 }
 
-/// Scan one directory level for skill entries: a `SKILL.md` file present in
-/// the directory stops the scan there. Broken ignore rules go into
-/// `diagnostics`.
 pub(crate) fn collect_skill_entries(
   dir: &Path,
   mode: SkillDiscoveryMode,
@@ -364,7 +313,6 @@ fn collect_skill_entries_inner(
   }
 
   for listed in listed {
-    // Root markdown skills apply only in `pi` mode at the scan root.
     if mode == SkillDiscoveryMode::Pi
       && dir == root
       && listed.is_file
@@ -384,7 +332,6 @@ fn collect_skill_entries_inner(
   entries
 }
 
-/// Auto-discovery of top-level `.md` prompt files (no recursion).
 pub(crate) fn collect_auto_prompt_entries(
   dir: &Path,
   diagnostics: &mut Vec<ResourceDiagnostic>,
@@ -392,7 +339,6 @@ pub(crate) fn collect_auto_prompt_entries(
   collect_top_level_files(dir, skill_markdown_name, diagnostics)
 }
 
-/// Auto-discovery of top-level `.json` theme files (no recursion).
 pub(crate) fn collect_auto_theme_entries(
   dir: &Path,
   diagnostics: &mut Vec<ResourceDiagnostic>,
@@ -415,26 +361,15 @@ fn collect_top_level_files(
   entries
 }
 
-/// True when `error` tells that nothing is at `path`. A symlink that points
-/// to nothing is not missing. It is a broken entry.
 fn is_missing(path: &Path, error: &std::io::Error) -> bool {
   error.kind() == std::io::ErrorKind::NotFound && !path.is_symlink()
 }
 
-/// Read the `pi` manifest in the `package.json` of a package. `Ok(None)`
-/// tells that the package has no `package.json`, or that its `package.json`
-/// has no `pi` key. Then the convention directories apply.
-///
 /// # Errors
-///
-/// Returns a diagnostic for a `package.json` that cannot be read or parsed,
-/// or that has a `pi` value of the wrong shape. Then the package loads
-/// nothing.
 pub(crate) fn read_pi_manifest(
   package_root: &Path,
 ) -> Result<Option<super::ResourceLists>, Box<ResourceDiagnostic>> {
   let package_json = package_root.join("package.json");
-  // The diagnostic renders the reason once.
   let broken = |reason: PiManifestError| {
     Box::new(ResourceDiagnostic::Error {
       message: format!("package manifest not used, so the package loads nothing: {reason}"),
@@ -464,7 +399,6 @@ pub(crate) fn read_pi_manifest(
   Ok(Some(lists))
 }
 
-/// Why a package's `package.json` gives no `pi` manifest.
 #[derive(Debug, thiserror::Error)]
 enum PiManifestError {
   #[error("{0}")]
@@ -481,8 +415,6 @@ enum PiManifestError {
   NotAString { key: &'static str },
 }
 
-/// The list of strings at `pi.<key>`. A missing key gives `None`. A value
-/// that is not a list of strings gives the reason as an error.
 fn string_array(
   pi: &serde_json::Map<String, serde_json::Value>,
   key: &'static str,
@@ -505,9 +437,6 @@ fn string_array(
     .map(Some)
 }
 
-/// Collect resource files from a directory by kind: skills use the
-/// skill-entry scanner, others recursive file collection. Broken ignore
-/// rules go into `diagnostics`.
 pub(crate) fn collect_resource_files(
   dir: &Path,
   resource_type: super::ResourceType,
@@ -516,7 +445,6 @@ pub(crate) fn collect_resource_files(
   collect_resource_files_with_boundary(dir, resource_type, diagnostics, None)
 }
 
-/// Package resources stay under `root`, including through symlinks.
 pub(crate) fn collect_resource_files_bounded(
   dir: &Path,
   resource_type: super::ResourceType,
@@ -555,8 +483,6 @@ fn collect_resource_files_with_boundary(
   }
 }
 
-/// Every ancestor's `.agents/skills` directory from the start dir up to the
-/// git repo root (or the filesystem root outside a repo), nearest first.
 pub(crate) fn collect_ancestor_agents_skill_dirs(start_dir: &Path) -> Vec<PathBuf> {
   let mut dirs = Vec::new();
   for dir in start_dir.ancestors() {
@@ -577,11 +503,6 @@ mod tests {
     std::fs::write(path, "").expect("the file");
   }
 
-  /// Ignore files of sibling directories, as a walk adds them: each
-  /// listing goes to the core with only the rules that can decide one of
-  /// its paths, and every answer is the one all the rules give. A root
-  /// rule, a nested `/` line (the unanchored directory name) and the
-  /// rules of a directory whose name is a glob are never left out.
   #[test]
   fn a_listing_gets_only_the_rules_that_can_decide_its_paths() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -644,8 +565,6 @@ mod tests {
       );
       sent.push((sub, matcher.deciding(&entries).len(), matcher.rules.len()));
     }
-    // `a[b]/*.md` is a glob of `ab/`, so it ignores `ab/one.md`, not
-    // `a[b]/two.md`; `a/`'s `/` line ignores every `a`.
     assert_eq!(
       ignored,
       [
@@ -659,8 +578,6 @@ mod tests {
         "d/one.tmp",
       ]
     );
-    // All 8 rules once `c/` is read; `c/x` gets the root's, `a/`'s `/`
-    // line, `a[b]/`'s and `c/`'s.
     assert_eq!(
       sent,
       [

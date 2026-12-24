@@ -33,8 +33,6 @@ use process::Daemon;
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir)
-      // Hermetic agent dir: the ambient environment exports a real
-      // agent dir; point every fallback at the test sandbox instead.
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
       .env(
         "EUKHE_PACKAGE_DIR",
@@ -58,8 +56,6 @@ use rlm_parent::{
   wait_until, Client,
 };
 
-/// The kernel cell of the probe turn: the replacement session's
-/// `rlm.list_subagents()` roster, recorded verbatim.
 fn roster_cell(receipt: &Path, error_receipt: &Path) -> String {
   format!(
         "import inspect, traceback\ntry:\n    roster = rlm.list_subagents()\n    if inspect.isawaitable(roster):\n        roster = await roster\n    open({receipt:?}, \"w\").write(repr(roster))\n    print(repr(roster))\nexcept Exception:\n    open({error_receipt:?}, \"w\").write(traceback.format_exc())\n    raise",
@@ -68,7 +64,6 @@ fn roster_cell(receipt: &Path, error_receipt: &Path) -> String {
     )
 }
 
-/// The probe cell: the restarted parent's roster rows, then a send to the child.
 fn probe_cell(list_receipt: &Path, send_receipt: &Path, error_receipt: &Path) -> String {
   format!(
         "import inspect, json, traceback\ntry:\n    roster = rlm.list_subagents()\n    if inspect.isawaitable(roster):\n        roster = await roster\n    rows = [[s.rlm_child_id, s.status, s.active_session_id] for s in roster]\n    open({list:?}, \"w\").write(json.dumps(rows))\n    receipt = await agent_message.send(\"boot-ping\", receiver_role=\"child\", receiver_name=\"kid\")\n    open({send:?}, \"w\").write(json.dumps(receipt))\n    print(rows, receipt)\nexcept Exception:\n    open({error:?}, \"w\").write(traceback.format_exc())\n    raise",
@@ -78,9 +73,6 @@ fn probe_cell(list_receipt: &Path, send_receipt: &Path, error_receipt: &Path) ->
     )
 }
 
-/// The child's scripted engine: one held response keeps its task turn
-/// running while the replacement fires, so the close lands on a live
-/// child (TS closes running children - abort, archive, dispose).
 fn write_child_script(dir: &Path) -> PathBuf {
   let script = dir.join("child.json");
   std::fs::write(
@@ -91,7 +83,6 @@ fn write_child_script(dir: &Path) -> PathBuf {
   script
 }
 
-/// The parent's faux script whose turns run the spawn/roster cells.
 fn write_parent_script(dir: &Path, first_cell: &str, probe_cell: &str) -> PathBuf {
   let script = dir.join("parent.json");
   std::fs::write(
@@ -115,14 +106,6 @@ fn write_parent_script(dir: &Path, first_cell: &str, probe_cell: &str) -> PathBu
   script
 }
 
-/// `new_session` (TS `AgentSessionRuntime.newSession` ->
-/// `teardownForReplacement` -> `teardownCurrent` ->
-/// `disposeHostedSubagentRuntimes` -> `closeChildSessions(parent,
-/// "replaced")`): a spawned RLM child is supervisor-backed, so the close
-/// ports as a stop through the supervisor. The child's observable state
-/// after the replacement: gone from the supervisor roster, its session
-/// file archived, the parent's wire roster empty, and the replacement
-/// session's kernel `rlm.list_subagents()` reading an empty roster.
 #[test]
 fn new_session_closes_the_spawned_child_and_empties_the_roster() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -160,8 +143,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     .to_string();
   let parent_session_id = parent["sessionId"].as_str().expect("parent session id");
 
-  // Turn 1: the kernel cell spawns the child through the parent's own
-  // registry (the `rlm.spawn` host surface).
   run_turn(&mut client, &parent_id, "spawn the kid", "t1");
   let spawned: Value =
     serde_json::from_str(&await_receipt(&spawn_receipt)).expect("spawn receipt json");
@@ -179,8 +160,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     std::fs::read_to_string(&spawn_error).unwrap_or_default()
   );
 
-  // The child runs: its worker session is resident in the supervisor and
-  // tracked in the parent's registry (the surface the close drains).
   let child_row = wait_until(&mut client, Duration::from_mins(1), |client| {
     let rows = rlm_children_rows(client, "g1", &parent_id);
     rows
@@ -198,7 +177,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     .expect("child active session id")
     .to_string();
 
-  // The replacement (TS disposes the runtime, then the hosted children).
   client.send_command(
     "n1",
     &json!({ "type": "new_session", "activeSessionId": parent_id }),
@@ -206,7 +184,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
   let replaced = client.read_response("n1");
   assert_eq!(replaced["success"], true, "new_session failed: {replaced}");
 
-  // The child's observable state after: closed with the parent.
   wait_until(&mut client, Duration::from_mins(1), |client| {
     let summaries = roster_summaries(client, "l2");
     summaries
@@ -237,8 +214,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     "the closed child's session must be archived: {child_session}"
   );
 
-  // The model-facing surface agrees: the replacement session's kernel
-  // reads an empty roster.
   run_turn(&mut client, &parent_id, "probe the roster", "t2");
   assert!(
     !roster_error.exists(),
@@ -252,8 +227,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
   );
 }
 
-/// A daemon restart must not lose the parent's RLM children: the
-/// reattached parent lists its child again and messaging it wakes the child.
 #[test]
 fn a_daemon_restart_relists_and_wakes_the_parents_child() {
   restart_relists_child(0, "completed");
@@ -331,8 +304,6 @@ fn restart_relists_child(delay_ms: u64, display_status: &str) {
     .as_str()
     .expect("child session id")
     .to_string();
-  // The durable child session is its storage directory
-  // (`<child-dir>/<session-id>/`), beside the child's display entry.
   let child_storage = agent_dir
     .join("session-artifacts")
     .join(parent_session_id)
@@ -419,7 +390,6 @@ fn restart_relists_child(delay_ms: u64, display_status: &str) {
     "the probe cell failed: {}",
     std::fs::read_to_string(&probe_error).unwrap_or_default()
   );
-  // (a) relisted
   let rows: Value = serde_json::from_str(&await_receipt(&list_receipt)).expect("list receipt json");
   assert_eq!(
     rows,
@@ -434,10 +404,8 @@ fn restart_relists_child(delay_ms: u64, display_status: &str) {
     ]]),
     "the restarted parent must relist its ledger child with its persisted status"
   );
-  // (b) send receipt
   let _send: Value =
     serde_json::from_str(&await_receipt(&send_receipt)).expect("send receipt json");
-  // (c) wake oracle
   let deadline = Instant::now() + Duration::from_secs(30);
   loop {
     let content = storage_text(&child_storage);
@@ -450,7 +418,6 @@ fn restart_relists_child(delay_ms: u64, display_status: &str) {
     );
     std::thread::sleep(Duration::from_millis(100));
   }
-  // (d) child runtime
   client.send_command(
     "gs",
     &json!({ "type": "get_state", "activeSessionId": child_session_id }),

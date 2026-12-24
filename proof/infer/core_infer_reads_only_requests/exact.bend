@@ -1,12 +1,3 @@
-# eukhe: the entry's decoders read only spelled values
-#
-# Whatever a decoder of bend/ffi_infer.bend reads is the laws' spelling
-# (laws/infer.bend core_infer_spell_*) of what it read, then its rest, and
-# every number fits: a Nat by wire_nat_exact and wire_nat_decoded_fits, the
-# cap by its tag (an unknown tag is Bad), a tool field by field, a list by
-# its count and item by item, the request stage by stage along the entry's
-# seq, the equation of the input so far carried in a predicate per stage.
-
 import Base
 import ../../../bend/ffi_infer.bend as FIn
 import ../../../bend/infer.bend as If
@@ -18,20 +9,15 @@ import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def ix.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# and(and(a, b), c) holds: and(a, and(b, c)) holds
 def ix.assoc(a: Bool, -b: Bool, -c: Bool, h: {Bool.and(Bool.and(a, b), c) == True{} : Bool}) -> {Bool.and(a, Bool.and(b, c)) == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
       h
-
-# A Nat, the cap
-# --------------
 
 def ix.Nat(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -84,9 +70,6 @@ def ix.mnat.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 
 def ix.mnat(+s: String) -> ix.MNat(s, FIn.get_mnat(s)):
   ix.mnat.go(s, Wr.get_nat(s), {==})
-
-# A tool: its id, then its priority
-# ---------------------------------
 
 def ix.t2(q: FIn.P2<Nat, Nat>, r: String) -> String:
   match q:
@@ -141,10 +124,6 @@ def ix.tool(+s: String) -> ix.ToolPrio(s, FIn.get_tool(s)):
   +d1 = Wr.get_nat(s)
   ix.tool.of(s, FIn.seq(~Nat, ~Nat, ~Wr.get_nat, d1), ix.ts2(s, d1, ix.nat(s)))
 
-# A list of tools: its count, then tool by tool
-# ---------------------------------------------
-
-# what the item loop's answer says about its input s (m + 1 tools)
 def ix.Ttl(s: String, m: Nat, d: Wr.Dec<List<&2, If.ToolPrio>>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -177,7 +156,6 @@ def ix.ttl.step2(-s: String, +x: If.ToolPrio, +s3: String, -k: Nat, ex: ix.ToolP
   (ea, eb) = ex
   ix.ttl.step(s, x, s3, k, ea, eb, d, ih)
 
-# the item loop accepts only spelled tools that fit
 def ix.ttl(m: Nat, cur: Wr.Dec<If.ToolPrio>, +s: String, er: {FIn.get_tool(s) == cur : Wr.Dec<If.ToolPrio>}) ->
   ix.Ttl(s, m, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, m, cur)):
   match m cur:
@@ -191,7 +169,6 @@ def ix.ttl(m: Nat, cur: Wr.Dec<If.ToolPrio>, +s: String, er: {FIn.get_tool(s) ==
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a tool list decoder's answer says about its input s
 def ix.Tools(s: String, d: Wr.Dec<List<&2, If.ToolPrio>>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -238,14 +215,9 @@ def ix.tools.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# every list of tools the decoder reads is spelled, its numbers fit
 def ix.tools(+s: String) -> ix.Tools(s, FIn.get_tools(s)):
   ix.tools.top(s, Wr.get_nat(s), {==})
 
-# A list of ids: its count, then id by id
-# ---------------------------------------
-
-# what the item loop's answer says about its input s (m + 1 ids)
 def ix.Ntl(s: String, m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -278,7 +250,6 @@ def ix.ntl.step2(-s: String, +x: Nat, +s3: String, -k: Nat, ex: ix.Nat(s, Wr.Got
   (ea, eb) = ex
   ix.ntl.step(s, x, s3, k, ea, eb, d, ih)
 
-# the item loop accepts only spelled ids that fit
 def ix.ntl(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur : Wr.Dec<Nat>}) ->
   ix.Ntl(s, m, Wr.get_list.go(~Nat, ~Wr.get_nat, m, cur)):
   match m cur:
@@ -292,7 +263,6 @@ def ix.ntl(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur : Wr.
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what an id list decoder's answer says about its input s
 def ix.Ids(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -339,12 +309,8 @@ def ix.ids.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# every list of ids the decoder reads is spelled, its numbers fit
 def ix.ids(+s: String) -> ix.Ids(s, FIn.get_ids(s)):
   ix.ids.top(s, Wr.get_nat(s), {==})
-
-# A request: the cap, the tools, the needed ids
-# ---------------------------------------------
 
 def ix.r2(q: FIn.P2<Maybe<&2, Nat>, List<&2, If.ToolPrio>>, r: String) -> String:
   match q:
@@ -412,7 +378,6 @@ def ix.rs3(-s: String, d: Wr.Dec<FIn.P2<Maybe<&2, Nat>, List<&2, If.ToolPrio>>>,
     case Wr.Bad{}:
       Unit{}
 
-# what a request decoder's answer says about its input s
 def ix.Req(s: String, d: Wr.Dec<FIn.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -432,7 +397,6 @@ def ix.req.of(-s: String, d: Wr.Dec<FIn.P2<FIn.P2<Maybe<&2, Nat>, List<&2, If.To
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and fits; the rest follows
 def ix.req(+s: String) -> ix.Req(s, FIn.get_req(s)):
   +d1 = FIn.get_mnat(s)
   +d2 = FIn.seq(~Maybe<&2, Nat>, ~List<&2, If.ToolPrio>, ~FIn.get_tools, d1)

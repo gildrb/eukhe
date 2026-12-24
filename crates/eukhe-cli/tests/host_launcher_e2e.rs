@@ -15,9 +15,6 @@ use eukhe_types::daemon::DaemonCommand;
 #[path = "support/eukhe.rs"]
 mod eukhe;
 
-/// The built `eukhe-daemon` next to this crate's `eukhe` binary (Cargo
-/// builds the bins of the crate under test only: the workspace gate builds
-/// it, else `cargo build -p eukhe-daemon`).
 fn daemon_binary() -> PathBuf {
   let daemon = Path::new(env!("CARGO_BIN_EXE_eukhe"))
     .with_file_name(format!("eukhe-daemon{}", std::env::consts::EXE_SUFFIX));
@@ -29,9 +26,6 @@ fn daemon_binary() -> PathBuf {
   daemon
 }
 
-/// The host's supervisor command: the bundled daemon on `socket` over
-/// `agent_dir`. A supervisor left behind by a failed test must not leak
-/// session workers: they exit on the short supervisor-lost window.
 fn host_command(socket: &Path, agent_dir: &Path) -> Command {
   let mut command = Command::new(daemon_binary());
   eukhe::eukhe_env(&mut command)

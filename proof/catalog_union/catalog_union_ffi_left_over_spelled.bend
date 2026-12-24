@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW catalog_union_ffi_left_over_spelled
-#
-# PROOF: the spec's spelling is the entry's put_req (cua.req), which reads
-# back with the rest untouched (catalog_union_ffi_request_round_trip); a
-# rest that is not empty answers the left-over error.
-
 import Base
 import ../../bend/ffi_catalog_union.bend as FCu
 import ../../bend/wire.bend as Wr

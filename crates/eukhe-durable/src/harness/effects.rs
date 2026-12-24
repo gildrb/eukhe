@@ -23,35 +23,22 @@ use crate::types::{
   LatestFork,
 };
 
-/// The corrected entries the ledger keeps for people to read; an
-/// uncorrected one is never dropped, whatever their number.
 pub const RESOLVED_KEPT: usize = 64;
 
-/// The persisted kind of [`EFFECTS_DOC`].
 const EFFECTS_DOC_KIND: &str = "eukhe.effects";
 
-/// The ledger: the steps treated as not run, oldest first, the run of the
-/// root session in flight and the key of the run that started it, and
-/// the irreversible effects that ran, by id (a ledger written before it
-/// had them reads as none; a ledger with none is written as one written
-/// before, so its bytes stay as they were).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectsState {
   pub unknown: Vec<UnknownEffect>,
-  /// The root session's current run (0: none yet): a step noted now is
-  /// listed in that run's end-of-run report.
   #[serde(default)]
   pub run: u64,
-  /// The key of the root run [`EffectsState::run`] numbers (its first
-  /// input); `None` before the first.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub run_key: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub ran: Vec<RanEffect>,
 }
 
-/// The `eukhe.effects` document token.
 pub static EFFECTS_DOC: ConversationDoc<EffectsState> = match ConversationDoc::define(
   DocDefinition {
     kind: EFFECTS_DOC_KIND,
@@ -70,7 +57,6 @@ fn index(at: usize) -> SessionResult<i64> {
   i64::try_from(at).map_err(|_| SessionError::error("An effect ledger index past i64"))
 }
 
-/// Read from the same draft the operation will update.
 async fn ledger_draft(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -80,7 +66,6 @@ async fn ledger_draft(
   Ok((ledger, state))
 }
 
-/// Reading or correcting an unknown entry only decodes this list.
 async fn unknown_draft(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -93,14 +78,7 @@ async fn unknown_draft(
   Ok((unknown, held))
 }
 
-/// Note that a restart treated `effect` as not run, in the commit that
-/// tells the model, under the run in flight ([`EffectsState::run`]), so
-/// that run's end-of-run report lists it. An effect is noted once: a
-/// second note of its id changes nothing.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn note_unknown(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -111,7 +89,6 @@ pub async fn note_unknown(
     return Ok(());
   }
   let unknown = doc.child("unknown")?;
-  // The oldest corrected entry makes room; an uncorrected one stays.
   let mut resolved = state
     .unknown
     .iter()
@@ -131,13 +108,7 @@ pub async fn note_unknown(
   Ok(())
 }
 
-/// Correct the uncorrected entry `id` as `resolution` (optional: nothing
-/// waits for it): the entry as corrected, or `None` when the ledger holds
-/// no uncorrected entry of that id.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn resolve_unknown(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -160,12 +131,7 @@ pub async fn resolve_unknown(
   Ok(Some(resolved))
 }
 
-/// The unknown effects of the conversation, oldest first, as the commit in
-/// flight sees them.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn unknown_effects(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -175,11 +141,7 @@ pub async fn unknown_effects(
     .map(|(_, held)| held)
 }
 
-/// The whole ledger as the commit in flight sees it.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn effects_state(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -189,14 +151,7 @@ pub async fn effects_state(
     .map(|(_, state)| state)
 }
 
-/// Start the root session's run `key` (its first input), in the commit
-/// that sees it start: its number (the first is 1). A run is numbered
-/// once: beginning the current run's key again (a replayed start after a
-/// restart) changes nothing and gives its number.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn begin_run(tx: &Tx, conversation_id: ConversationId, key: &str) -> SessionResult<u64> {
   let (ledger, state) = ledger_draft(tx, conversation_id).await?;
   if state.run_key.as_deref() == Some(key) {
@@ -208,12 +163,10 @@ pub async fn begin_run(tx: &Tx, conversation_id: ConversationId, key: &str) -> S
   Ok(run)
 }
 
-/// The number `N` of the id `e<N>`; `None` for any other text.
 fn ran_number(id: &str) -> Option<u64> {
   id.strip_prefix('e')?.parse().ok()
 }
 
-/// The compiled core's view of the ran list.
 fn ran_entries(ran: &[RanEffect]) -> Vec<Entry> {
   ran
     .iter()
@@ -231,14 +184,7 @@ fn core_error(error: &eukhe_bend::Error) -> SessionError {
   SessionError::error(format!("the effect ledger's core call failed: {error}"))
 }
 
-/// Record that the irreversible effect `draft` ran, in the root session's
-/// run `run`: the effect as recorded, under the next id `e<N>` (never
-/// reused). An effect is recorded once: recording its key again (a replay)
-/// changes nothing and gives the effect as first recorded.
-///
 /// # Errors
-///
-/// Document access or draft failures, or the core call failed.
 pub async fn record_ran(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -265,13 +211,7 @@ pub async fn record_ran(
   }
 }
 
-/// The end of run `run` of the ledger `state`: the irreversible effects
-/// that ran in it, in order, and the unknown effects it treated as not
-/// run.
-///
 /// # Errors
-///
-/// The core call failed.
 pub fn run_report(state: &EffectsState, run: u64) -> SessionResult<RunReport> {
   let numbers =
     irreversible::this_run(&ran_entries(&state.ran), run).map_err(|error| core_error(&error))?;
@@ -293,12 +233,7 @@ pub fn run_report(state: &EffectsState, run: u64) -> SessionResult<RunReport> {
   })
 }
 
-/// The committed ledger of the conversation (empty while it was never
-/// written).
-///
 /// # Errors
-///
-/// The document cannot be read or decoded.
 pub async fn read_effects_state(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -310,12 +245,7 @@ pub async fn read_effects_state(
   }
 }
 
-/// The committed unknown effects of the conversation, oldest first (none
-/// while the ledger was never written).
-///
 /// # Errors
-///
-/// The document cannot be read or decoded.
 pub async fn read_unknown_effects(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -328,12 +258,7 @@ pub async fn read_unknown_effects(
   )
 }
 
-/// The committed irreversible effects that ran in the conversation, by id
-/// (none while the ledger was never written).
-///
 /// # Errors
-///
-/// The document cannot be read or decoded.
 pub async fn read_ran_effects(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -342,23 +267,17 @@ pub async fn read_ran_effects(
   Ok(read_effects_state(harness, conversation_id, cx).await?.ran)
 }
 
-/// A live stream of one list of a conversation's ledger (see
-/// [`watch_unknown_effects`], [`watch_ran_effects`]). Dropping it stops
-/// the subscription.
 pub struct LedgerUpdates<T> {
   receiver: mpsc::UnboundedReceiver<Vec<T>>,
   unsubscribe: Unsubscribe,
   task: JoinHandle<()>,
 }
 
-/// The stream of the unknown effects.
 pub type UnknownEffectUpdates = LedgerUpdates<UnknownEffect>;
 
-/// The stream of the irreversible effects that ran.
 pub type RanEffectUpdates = LedgerUpdates<RanEffect>;
 
 impl<T> LedgerUpdates<T> {
-  /// The next list; `None` once the Harness closed or a read failed.
   pub async fn next(&mut self) -> Option<Vec<T>> {
     self.receiver.recv().await
   }
@@ -371,7 +290,6 @@ impl<T> Drop for LedgerUpdates<T> {
   }
 }
 
-/// Whether `publication` changed the ledger of `conversation_id`.
 fn changes_effects(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
   publication.changes.iter().any(|change| match change {
     CommitChange::Document(
@@ -397,13 +315,7 @@ fn changes_effects(publication: &CommitPublication, conversation_id: Conversatio
   })
 }
 
-/// Watch the unknown effects of `conversation_id`: the committed list
-/// first, then the list after every commit that changed it (an effect
-/// noted or resolved). Cancelling `cx` ends the stream.
-///
 /// # Errors
-///
-/// The Session is closed.
 pub fn watch_unknown_effects(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -412,13 +324,7 @@ pub fn watch_unknown_effects(
   watch_ledger(harness, conversation_id, cx, |ledger| ledger.unknown)
 }
 
-/// Watch the irreversible effects that ran in `conversation_id`: the
-/// committed list first, then the list after every commit that changed it
-/// (an effect recorded). Cancelling `cx` ends the stream.
-///
 /// # Errors
-///
-/// The Session is closed.
 pub fn watch_ran_effects(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -427,8 +333,6 @@ pub fn watch_ran_effects(
   watch_ledger(harness, conversation_id, cx, |ledger| ledger.ran)
 }
 
-/// Watch the list `pick` takes from the ledger of `conversation_id`: sent
-/// first, then again each time a commit changed it.
 fn watch_ledger<T>(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -441,7 +345,6 @@ where
   let (ticks, mut ticked) = mpsc::unbounded_channel::<()>();
   let listener: CommitListener = Arc::new(move |publication, _| {
     if changes_effects(publication, conversation_id) {
-      // A closed receiver means the stream ended; nothing to notify.
       let _ = ticks.send(());
     }
   });
@@ -466,7 +369,6 @@ where
         Ok(Some(())) => {}
         Ok(None) | Err(_) => return,
       }
-      // Coalesce a burst of commits into one read.
       while ticked.try_recv().is_ok() {}
     }
   });

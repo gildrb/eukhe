@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of area retry_ffi share: the laws' spelling is
-# the entry's encoding; every number and count the entry's decoder reads
-# fits the wire; the entry's decisions are no error form
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/retry.bend as R
@@ -13,9 +9,6 @@ import ../../laws/retry_ffi.bend as RetryFfi
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/staging.bend as LStg
-
-# Spelling
-# --------
 
 def rf.mnat(m: Maybe<&2, Nat>, rest: String) -> {RetryFfi.spell_mnat(m, rest) == Fr.put_mnat(m, rest) : String}:
   match m:
@@ -83,8 +76,6 @@ def rf.put_go(ts: List<&2, R.Tried>, +rest: String) -> {Wr.put_list.go(~R.Tried,
 def rf.put_list(+ts: List<&2, R.Tried>, +rest: String) -> {Wr.put_list(~R.Tried, ~RetryFfi.spell_tried, ts, rest) == Wr.put_list(~R.Tried, ~Fr.put_tried, ts, rest) : String}:
   Equal.cong(Nat & String, String, y => Wr.put_list.fin(y), Wr.put_list.go(~R.Tried, ~RetryFfi.spell_tried, ts, rest), Wr.put_list.go(~R.Tried, ~Fr.put_tried, ts, rest), rf.put_go(ts, rest))
 
-# the laws spell every request, with any input after it, as the entry's
-# encoder writes it
 def rf.req(q: Fr.Req, +rest: String) -> {RetryFfi.spell_req(q, rest) == Fr.put_req(q, rest) : String}:
   match q:
     case Fr.QClassify{f}:
@@ -117,9 +108,6 @@ def rf.switch(m: Maybe<&2, R.Switch>) -> {Fr.put_switch(m, "") == RetryFfi.spell
       match sw:
         case R.Switch{to, delay}:
           {==}
-
-# Replies: a decision is no error form
-# -----------------------------------
 
 def rf.bool_ok(b: Bool) -> {LawsBase.wire_opens_err(Wr.put_bool(b, "")) == False{} : Bool}:
   match b:
@@ -155,19 +143,12 @@ def rf.answer_ok(q: Fr.Req) -> {LawsBase.wire_opens_err(Fr.answer(q)) == False{}
     case Fr.QStall{idle}:
       Wire.wire_nat_not_err(R.stall.next(idle), "")
 
-# a decision answered as an error form proves anything
 def rf.answer_err(-G: Type, +q: Fr.Req, -t: String, e: {Fr.answer(q) == Wr.err(t) : String}) -> G:
   LStg.stg.absurdF(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Fr.answer(q)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Fr.answer(q)), False{}, rf.answer_ok(q)), Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), Fr.answer(q), Wr.err(t), e)))
 
-# Fits: every number and count the request decoder reads fits the wire
-# --------------------------------------------------------------------
-
-# both sides of an and hold, so it does
 def rf.and2(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
-
-# Nat
 
 def rf.FN(d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -185,8 +166,6 @@ def rf.fn_go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 
 def rf.fn(+s: String) -> rf.FN(Wr.get_nat(s)):
   rf.fn_go(s, Wr.get_nat(s), {==})
-
-# Maybe<Nat>
 
 def rf.FM(d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -218,8 +197,6 @@ def rf.fm_tag(d: Wr.Dec<Nat>) -> rf.FM(Fr.get_mnat.tag(d)):
 def rf.fm(+s: String) -> rf.FM(Fr.get_mnat(s)):
   rf.fm_tag(Wr.get_nat(s))
 
-# Tried
-
 def rf.FT(d: Wr.Dec<R.Tried>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -246,9 +223,6 @@ def rf.ft_at(d: Wr.Dec<Nat>, fa: rf.FN(d)) -> rf.FT(Fr.get_tried.at(d)):
 def rf.ft(+s: String) -> rf.FT(Fr.get_tried(s)):
   rf.ft_at(Wr.get_nat(s), rf.fn(s))
 
-# List<Tried>
-
-# the item loop's answer (m + 1 items): the attempts fit and there are m + 1
 def rf.FLL(m: Nat, d: Wr.Dec<List<&2, R.Tried>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -311,8 +285,6 @@ def rf.fl_top(d: Wr.Dec<Nat>, fn: rf.FN(d)) -> rf.FLS(Wr.get_list.start(~R.Tried
 def rf.fls(+s: String) -> rf.FLS(Wr.get_list(~R.Tried, ~Fr.get_tried, s)):
   rf.fl_top(Wr.get_nat(s), rf.fn(s))
 
-# Policy
-
 def rf.FP(d: Wr.Dec<R.Policy>) -> Type:
   match d:
     case Wr.Got{p, r}:
@@ -345,8 +317,6 @@ def rf.fp_sw(d: Wr.Dec<Nat>, fsw: rf.FN(d)) -> rf.FP(Fr.get_policy.switches(d)):
 
 def rf.fp(+s: String) -> rf.FP(Fr.get_policy(s)):
   rf.fp_sw(Wr.get_nat(s), rf.fn(s))
-
-# Facts (only the status is a number)
 
 def rf.FF(d: Wr.Dec<R.Facts>) -> Type:
   match d:
@@ -394,8 +364,6 @@ def rf.ff_parked(d: Wr.Dec<Bool>) -> rf.FF(Fr.get_facts.parked(d)):
 
 def rf.ff(+s: String) -> rf.FF(Fr.get_facts(s)):
   rf.ff_parked(Wr.get_bool(s))
-
-# Req
 
 def rf.FR(d: Wr.Dec<Fr.Req>) -> Type:
   match d:
@@ -498,12 +466,9 @@ def rf.fr_start(d: Wr.Dec<Nat>) -> rf.FR(Fr.get_req.start(d)):
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads fits the wire
 def rf.fr(+s: String) -> rf.FR(Fr.get_req(s)):
   rf.fr_start(Wr.get_nat(s))
 
-# the laws' Facts reader against the entry's, stage by stage: the entry
-# reads Facts and wraps them in QClassify
 def rf.f_text(parked: Bool, limit: Bool, status: Maybe<&2, Nat>, kind: Maybe<&2, R.Cause>, r: Wr.Dec<Bool>) -> {RetryFfi.read_facts.text(parked, limit, status, kind, r) == Fr.get_classify(Fr.get_facts.text(parked, limit, status, kind, r)) : Wr.Dec<Fr.Req>}:
   match r:
     case Wr.Got{text, s}:
@@ -766,7 +731,6 @@ def rf.tag(t: Nat, s: String) -> {RetryFfi.read_req.tag(t, s) == Fr.get_req.tag(
     case 4n+u:
       {==}
 
-# the laws read every input as the entry's decoder does
 def rf.rq(r: Wr.Dec<Nat>) -> {RetryFfi.read_req.go(r) == Fr.get_req.start(r) : Wr.Dec<Fr.Req>}:
   match r:
     case Wr.Got{t, s}:

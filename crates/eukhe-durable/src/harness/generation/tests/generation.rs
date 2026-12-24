@@ -80,7 +80,6 @@ fn error_message(text: &str) -> AssistantMessage {
   )
 }
 
-/// TS `ERROR_503`.
 fn error_503() -> AssistantMessage {
   error_message("503 Service Unavailable")
 }
@@ -106,7 +105,6 @@ fn ownerless_with_faux() -> ConversationCreateOptions {
   }
 }
 
-/// The committed `pi.live` value; `null` when absent.
 async fn live(harness: &Harness, conversation: &Conversation) -> JsonValue {
   harness
     .snapshot(&LIVE_DOC, conversation.id(), context())
@@ -131,7 +129,6 @@ async fn run_task(harness: &Harness, conversation: &Conversation) -> TaskId {
   run_task_of(&live(harness, conversation).await).unwrap()
 }
 
-/// The committed partial of a `pi.live` value.
 fn live_message(live: &JsonValue) -> Option<Message> {
   live
     .get("generation")
@@ -143,7 +140,6 @@ fn live_text(live: &JsonValue) -> Option<String> {
   text_of(live_message(live).as_ref())
 }
 
-/// Committed `pi.live` values of every commit that has one.
 fn live_publications(harness: &Harness) -> Values {
   let values: Values = Arc::default();
   let sink = Arc::clone(&values);
@@ -177,8 +173,6 @@ fn values_of(values: &Values) -> Vec<JsonValue> {
     .clone()
 }
 
-/// TS `toMatchObject`: objects match by `expected`'s keys, recursively;
-/// arrays element-wise with equal length; other values are equal.
 fn matches_object(actual: &JsonValue, expected: &JsonValue) -> bool {
   match (actual, expected) {
     (JsonValue::Object(actual), JsonValue::Object(expected)) => {
@@ -252,16 +246,12 @@ fn has_report(setup: &ChatSetup, message: &str) -> bool {
     .any(|report| report.to_string() == message)
 }
 
-/// `setup.models` with the faux provider's `stream_simple` replaced (TS
-/// `withStream`, a `Proxy` over `models`).
 fn with_stream(setup: &ChatSetup, stream_simple: StreamSimpleFn) {
   let mut provider = setup.faux.provider.clone();
   provider.stream_simple = stream_simple;
   setup.models.set_provider(provider);
 }
 
-/// A stream that starts with `partial` and ends with `last` 300 ms later
-/// (TS async generator with a `setTimeout`).
 fn delayed_stream(partial: AssistantMessage, last: AssistantMessage) -> StreamSimpleFn {
   Arc::new(move |_, _, _| {
     let stream = AssistantMessageEventStream::new();
@@ -357,7 +347,6 @@ async fn answers_an_input_and_settles_its_submission() {
     .unwrap();
   let task = &page.items[0];
   assert_eq!(task.kind, "pi.generation");
-  // Entries written by the generation are attributed to it; the admitted user entry is not task work.
   assert_eq!(
     entries
       .iter()
@@ -392,8 +381,6 @@ async fn stores_partials_as_deltas_and_a_complete_base_once_nothing_is_in_flight
     open_chat(Arc::clone(&storage) as Arc<dyn Storage>, &setup, None)
       .await
       .unwrap();
-  // TS `storage.findDocument({ kind: "pi.live", scope: root }, "current")`:
-  // the root is the only conversation, so its creation holds the record.
   let record = storage
     .commits()
     .iter()
@@ -423,7 +410,6 @@ async fn stores_partials_as_deltas_and_a_complete_base_once_nothing_is_in_flight
       _ => None,
     })
     .collect();
-  // Streaming writes deltas; the commit that settles the answer clears generation and writes a base.
   assert!(contents.contains(&"delta"));
   assert_eq!(contents.last(), Some(&"base"));
   harness.close(context()).await.unwrap();
@@ -466,7 +452,6 @@ async fn still_ends_a_run_whose_input_something_else_already_settled() {
       result: None
     }
   );
-  // The earlier settlement stays; the run's own settlement leaves it unchanged.
   assert_matches(
     &submission.status(context()).await.unwrap(),
     r#"{"status":"unanswered","reason":"withdrawn"}"#,
@@ -704,7 +689,6 @@ async fn reports_section_wrapper_failures_while_preparing() {
     "{:?}",
     setup.reports()
   );
-  // The failed section is absent, so nothing was rendered.
   assert_eq!(
     kinds(&all_entries(&root, context()).await.unwrap()),
     ["pi.user", "pi.assistant"]
@@ -889,7 +873,6 @@ async fn cancels_a_deferred_response_when_aborted_during_polling() {
 async fn reports_a_failed_deferred_cancellation_and_still_ends_the_run_aborted() {
   let setup = deferred_setup(100.0, 60_000.0);
   setup.faux.set_responses(vec![text_message("never").into()]);
-  // TS: a `Proxy` over `models` whose `cancelDeferred` rejects.
   let mut provider = setup.faux.provider.clone();
   provider.cancel_deferred = Some(Arc::new(|_, _, _| {
     async { Err(ErrorObject::new("cancel failed").thrown()) }.boxed()
@@ -968,7 +951,6 @@ async fn forwards_stream_options_and_the_thinking_level() {
     .wait(context())
     .await
     .unwrap();
-  // Both are read at the next preparation: the thinking level from pi.agent, the stream options live from settings.
   root
     .configure(
       AgentChange {
@@ -996,8 +978,6 @@ async fn forwards_stream_options_and_the_thinking_level() {
   let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
   let first = seen[0].as_ref().unwrap();
   assert_eq!(first.stream.request.timeout_ms, Some(1234.0));
-  // Every send also carries its request's idempotency key, scoped to the
-  // provider session (resend.rs); the configured headers come with it.
   let key_of = |headers: &mut IndexMap<String, Option<String>>| {
     let key = headers
       .shift_remove(super::super::resend::IDEMPOTENCY_KEY_HEADER)
@@ -1048,7 +1028,6 @@ fn last_user_text(request: &TranscriptContext) -> String {
     .unwrap_or_default()
 }
 
-// Regression coverage for #10424.
 #[tokio::test]
 async fn keeps_provider_session_ids_request_local_across_concurrent_conversations() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -1107,7 +1086,6 @@ async fn keeps_provider_session_ids_request_local_across_concurrent_conversation
   harness.close(context()).await.unwrap();
 }
 
-/// TS `/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u`.
 fn is_uuid_v7(text: &str) -> bool {
   let groups: Vec<&str> = text.split('-').collect();
   let hex = |group: &str| group.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
@@ -1120,7 +1098,6 @@ fn is_uuid_v7(text: &str) -> bool {
     && groups[3].starts_with(['8', '9', 'a', 'b'])
 }
 
-// Regression coverage for #10424.
 #[tokio::test]
 async fn creates_and_persists_provider_state_before_a_legacy_conversations_request() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -1166,7 +1143,6 @@ async fn creates_and_persists_provider_state_before_a_legacy_conversations_reque
   harness.close(context()).await.unwrap();
 }
 
-/// TS settings object with a `stream` getter over a mutable `timeoutMs`.
 struct GetterSettings {
   timeout_ms: Arc<AtomicU64>,
 }
@@ -1199,7 +1175,6 @@ async fn reads_settings_through_getters_at_every_decision() {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(options.and_then(|options| options.stream.request.timeout_ms));
-      // The user changes the setting while the first attempt runs.
       timeout_ms.store(222.0_f64.to_bits(), Ordering::SeqCst);
       Ok(error_503())
     })
@@ -1237,7 +1212,6 @@ async fn reads_settings_through_getters_at_every_decision() {
     .await
     .unwrap();
   assert_matches(settled.record(), r#"{"status":"done"}"#);
-  // The retry prepares again, so it resolves the settings again and sends the new timeout.
   assert_eq!(
     *seen.lock().unwrap_or_else(PoisonError::into_inner),
     [Some(111.0), Some(222.0)]
@@ -1358,8 +1332,6 @@ fn trigger_and_explicit_reserve_keep_independent_threshold_modes() {
   assert_eq!(both.compaction.reserve_tokens, 8_000.0);
 }
 
-/// Whether a run over a stream whose partial is followed 300 ms later by the
-/// final message publishes that partial under `settings`.
 async fn published_partial(settings: HarnessSettings) -> bool {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
   setup.settings.set(settings);
@@ -1383,7 +1355,6 @@ async fn published_partial(settings: HarnessSettings) -> bool {
 
 #[tokio::test(start_paused = true)]
 async fn commits_partials_no_more_often_than_progress_partial_interval_ms() {
-  // 300 ms is longer than the default 100 ms, shorter than the configured interval.
   assert!(published_partial(HarnessSettings::default()).await);
   assert!(
     !published_partial(HarnessSettings {
@@ -1397,7 +1368,6 @@ async fn commits_partials_no_more_often_than_progress_partial_interval_ms() {
   );
 }
 
-/// The first `pi.system` message of a conversation.
 async fn system_of(conversation: &Conversation) -> SystemMessage {
   let entry = all_entries(conversation, context())
     .await
@@ -1425,7 +1395,6 @@ static TEST_AGENT_DOC: ConversationDoc<JsonValue> = match ConversationDoc::defin
   Err(_) => panic!("valid definition"),
 };
 
-/// `input.read.snapshot(Agent, input.conversationId)?.[key]`.
 fn agent_field(
   input: &crate::harness::types::PromptInput,
   cx: &eukhe_chord::context::Context,
@@ -1575,7 +1544,6 @@ async fn commits_no_partial_for_a_response_that_turns_deferred_after_an_empty_st
       ..FauxAssistantMessageOptions::default()
     },
   );
-  // 300 ms is longer than the partial throttle: an empty partial would be committed then.
   with_stream(&setup, delayed_stream(pending(Vec::new()), last));
   let OpenChat { harness, root } = open_chat(storage(), &setup, None).await.unwrap();
   let values = live_publications(&harness);
@@ -1646,7 +1614,6 @@ async fn faults_a_run_task_settling_its_inputs_and_converting_the_committed_part
   harness.close(context()).await.unwrap();
 }
 
-/// TS `{ ...GenerationTask.definition, version: 2 }`.
 struct GenerationV2;
 
 impl TaskDefinitionRef for GenerationV2 {
@@ -1668,7 +1635,6 @@ async fn orphans_a_blocked_run_task_with_full_run_cleanup() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
   let OpenChat { harness, root } = open_chat(storage(), &setup, None).await.unwrap();
   let id = root.id();
-  // A run whose task was stored by a newer generation definition this process cannot run.
   let (task_id, submission_id) = harness
     .commit(
       move |tx| async move {
@@ -1766,12 +1732,6 @@ async fn orphans_a_blocked_run_task_with_full_run_cleanup() {
   harness.close(context()).await.unwrap();
 }
 
-/// TS builds a `RegistrySnapshot` without `pi.generation` and expects
-/// `Harness.open` to reject it. In Rust `RegistrySnapshot` is a concrete
-/// type that only `create_registry()` builds, always with the built-in
-/// tasks, so a snapshot without them cannot be constructed; the closest
-/// observable equivalent checks that even an empty registry's snapshot
-/// resolves every built-in task by name.
 #[test]
 fn rejects_a_registry_without_the_built_in_tasks() {
   use crate::harness::types::RegistryReader;

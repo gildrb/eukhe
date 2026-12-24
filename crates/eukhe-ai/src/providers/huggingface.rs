@@ -4,7 +4,6 @@ use crate::api::builtin::openai_completions_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `huggingfaceProvider()`.
 #[must_use]
 pub fn huggingface_provider() -> Provider {
   build_provider(CreateProviderOptions {

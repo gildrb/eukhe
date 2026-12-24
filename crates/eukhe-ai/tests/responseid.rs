@@ -32,8 +32,6 @@ fn has_azure_openai_credentials() -> bool {
       || env_value("AZURE_OPENAI_RESOURCE_NAME").is_some())
 }
 
-/// TS `resolveAzureDeploymentName()`: the last `modelId=deployment` entry of
-/// `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` for `model_id`.
 fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   let map_value = env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP")?;
   map_value
@@ -55,7 +53,6 @@ fn azure_options(model: &Model) -> ProviderStreamOptions {
   }
 }
 
-/// TS `{ retry: 3 }`.
 async fn with_retries<F, Fut>(mut attempt: F)
 where
   F: FnMut() -> Fut,
@@ -152,7 +149,6 @@ async fn google_vertex_provider_should_expose_response_id_with_api_key() {
 #[ignore = "needs OPENAI_API_KEY; run with --ignored"]
 async fn openai_completions_provider_should_expose_response_id() {
   require_env("OPENAI_API_KEY");
-  // `{ compat: _compat, ...baseModel }` with `api: "openai-completions"`.
   let model = Model {
     api: "openai-completions".into(),
     compat: None,

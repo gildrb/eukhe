@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW tx_grow_lengthens
-#
-# PROOF: the model's length max(l, min(l + k, c)) is the requirement's case
-# split (l + k when it fits under c; else c, or l past c) for every cap c,
-# by induction on l and c (grow.cap); so for c = 2^32 - 1 too. Then, block
-# by block along the edit (induction on the blocks), a block whose id is x
-# grows (grow1) as tx_grew.at asks of each state, and one of another id is
-# kept.
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/events.bend as ScreenEvents
@@ -16,7 +7,6 @@ def grow.succ(-a: Nat, -b: Nat, e: {a == b : Nat}) -> {1n+a == 1n+b : Nat}:
   %e : {1n+a == 1n+_ : Nat}
   {==}
 
-# 1 + the grown length of l under c is the grown length of 1 + l under 1 + c
 def grow.cap_succ(fits: Bool, past: Bool, +l: Nat, +k: Nat, +c: Nat) -> {1n+ScreenEvents.tx_grown.of(fits, past, l, k, c) == ScreenEvents.tx_grown.of(fits, past, 1n+l, k, 1n+c) : Nat}:
   match fits past:
     case True{} True{}:
@@ -35,7 +25,6 @@ def grow.min_succ(fits: Bool, +k: Nat, +c: Nat) -> {1n+ScreenEvents.tx_grown.of(
     case False{}:
       {==}
 
-# from an empty block: min(k, c)
 def grow.min(+k: Nat, +c: Nat) -> {Nat.min(k, c) == ScreenEvents.tx_grown.of(Nat.is_le(k, c), False{}, 0n, k, c) : Nat}:
   match k c:
     case 0n 0n:
@@ -47,7 +36,6 @@ def grow.min(+k: Nat, +c: Nat) -> {Nat.min(k, c) == ScreenEvents.tx_grown.of(Nat
     case 1n++kp 1n++cp:
       Equal.trans(Nat, 1n+Nat.min(kp, cp), 1n+ScreenEvents.tx_grown.of(Nat.is_le(kp, cp), False{}, 0n, kp, cp), ScreenEvents.tx_grown.of(Nat.is_le(kp, cp), False{}, 0n, 1n+kp, 1n+cp), grow.succ(Nat.min(kp, cp), ScreenEvents.tx_grown.of(Nat.is_le(kp, cp), False{}, 0n, kp, cp), grow.min(kp, cp)), grow.min_succ(Nat.is_le(kp, cp), kp, cp))
 
-# the model's capped growth is the requirement's, under any cap c
 def grow.cap(+l: Nat, +k: Nat, +c: Nat) -> {Nat.max(l, Nat.min(Nat.add(l, k), c)) == ScreenEvents.tx_grown.of(Nat.is_le(Nat.add(l, k), c), Nat.is_lt(c, l), l, k, c) : Nat}:
   match l c:
     case 0n 0n:
@@ -63,7 +51,6 @@ def grow.len(+l: Nat, +k: Nat) -> {Nat.is_eq(Nat.max(l, Nat.min(Nat.add(l, k), 4
   %grow.cap(l, k, 4294967295n) : {Nat.is_eq(Nat.max(l, Nat.min(Nat.add(l, k), 4294967295n)), _) == True{} : Bool}
   LAScreenEvents.ev.t(Nat.max(l, Nat.min(Nat.add(l, k), 4294967295n)))
 
-# a block of id x after grow1
 def grow.hit(+i: Nat, +s: Sc.St, +l: Nat, +x: Nat, +k: Nat, e: {Nat.is_eq(i, x) == True{} : Bool}) -> {ScreenEvents.tx_grew.blk(x, k, Sc.Blk{i, s, l}, Sc.edit.one(Sc.Blk{i, s, l}, Some{k})) == True{} : Bool}:
   match s:
     case Sc.Active{}:
@@ -76,7 +63,6 @@ def grow.hit(+i: Nat, +s: Sc.St, +l: Nat, +x: Nat, +k: Nat, e: {Nat.is_eq(i, x) 
       %Equal.sym(Bool, Nat.is_eq(i, x), True{}, e) : {ScreenEvents.tx_grew.at(_, i, Sc.Comm{}, l, i, Sc.Comm{}, l, k) == True{} : Bool}
       LAScreenEvents.ev.and_t(Nat.is_eq(i, i), Nat.is_eq(l, l), LAScreenEvents.ev.t(i), LAScreenEvents.ev.t(l))
 
-# a block of another id, kept
 def grow.miss(+i: Nat, +s: Sc.St, +l: Nat, +x: Nat, +k: Nat, e: {Nat.is_eq(i, x) == False{} : Bool}) -> {ScreenEvents.tx_grew.blk(x, k, Sc.Blk{i, s, l}, Sc.Blk{i, s, l}) == True{} : Bool}:
   %Equal.sym(Bool, Nat.is_eq(i, x), False{}, e) : {ScreenEvents.tx_grew.at(_, i, s, l, i, s, l, k) == True{} : Bool}
   LAScreenEvents.ev.and3(Nat.is_eq(i, i), ScreenEvents.tx_st_eq(s, s), Nat.is_eq(l, l), LAScreenEvents.ev.t(i), LAScreenEvents.ev.st_t(s), LAScreenEvents.ev.t(l))

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_step_left_over_spelled
-#
-# PROOF: the spelled op is the entry's encoding (asp.op); the decoder
-# reads it back with the rest left over (paw.op), refused with the
-# controller kept (awk.step).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

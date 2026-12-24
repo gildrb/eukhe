@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW flight_step_unknown_tag
-# An encoded tag past 3 (or a found past 7, after a caller that reads
-# back) reads back as itself, or Bad when too long
-# (LAWireSpell.ws_nat_read); either way the entry answers its error form
-# and keeps the desk.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../bend/ffi_auth_flight.bend as FA

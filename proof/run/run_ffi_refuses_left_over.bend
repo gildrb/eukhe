@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_ffi_refuses_left_over
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/wire.bend as Wr

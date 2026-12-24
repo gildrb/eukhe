@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_label_done_needs_certified
-#
-# PROOF: the spec's certified is the model's (LS.sg.certified); a label that
-# says done comes from a passing label with the model's certified true
-# (LS.sg.done: a failed or unverified label never says done).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

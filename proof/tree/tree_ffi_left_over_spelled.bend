@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_left_over_spelled
-#
-# PROOF: the laws' spelling of an ask is the entry's (ts.ask), which reads
-# back with the rest untouched (tf.ask_rt); a rest with a char is not the
-# end, so the step keeps the core and answers the left-over error.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

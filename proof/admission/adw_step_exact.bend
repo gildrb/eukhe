@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_step_exact
-# The stepper reads the op as the spec reads it (LE.pae.get_op); the live
-# controller steps as the model does on the state it holds
-# (admission_live_step), the model as the spec (admission_step_exact), and
-# the reply is spelled as the spec spells it (LE.pae.live).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

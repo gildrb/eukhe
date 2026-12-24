@@ -68,18 +68,14 @@ with `zoom(\"worker\")`.";
 
 struct UserWords {
   entry: u64,
-  /// Text byte for byte; an image stands as `[image: <mime>]`.
   text: String,
   images: Vec<ImageContent>,
 }
 
-/// The images of the user's messages in `entry`, in order.
 pub(super) fn entry_images(entry: &EntryRecord) -> impl Iterator<Item = ImageContent> + '_ {
   user_contents(entry).flat_map(user_images)
 }
 
-/// The user's own messages after entry `cursor` of `conversation_id`, in
-/// transcript order.
 async fn user_messages(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -115,9 +111,6 @@ async fn user_messages(
   Ok(messages)
 }
 
-/// What one hand-over carries: the body the worker reads, the user's
-/// messages it holds (verbatim, in order), their images (in order) and
-/// entries, main's note, the cursor before it, and the cursor after it.
 struct HandOver {
   body: String,
   messages: Vec<String>,
@@ -145,9 +138,6 @@ impl HandOver {
     }
   }
 
-  /// The base row details of the message: exactly what went
-  /// (`userMessages`: each message's text, in order; `images`: how many
-  /// images rode them). `worker` names the worker it went to, when known.
   fn details(&self, kind: ChildMessageKind, worker: Option<&str>) -> Map<String, Value> {
     let mut details = Map::new();
     details.insert("deliveryKind".to_owned(), json!(kind.as_str()));
@@ -165,9 +155,6 @@ impl HandOver {
   }
 }
 
-/// The user's messages since the last hand-over, picked by the compiled
-/// core (`forward_pick`), with the images of exactly the picked messages:
-/// refuses when there is neither a new message nor a note.
 async fn hand_over(
   harness: &Harness,
   api: &dyn ToolExecutionApi,
@@ -210,7 +197,6 @@ async fn hand_over(
   Ok(handed)
 }
 
-/// The live worker rows of `conversation_id`, in creation order.
 async fn worker_rows(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -226,7 +212,6 @@ async fn worker_rows(
   )
 }
 
-/// Where a worker row stands, `paused` when main paused the tree.
 fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
   if paused && !row.status.is_terminal() {
     return WorkerRunState::Paused;
@@ -243,7 +228,6 @@ fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
   }
 }
 
-/// The wire row of one worker.
 fn session_worker(row: &ChildRow, paused: bool) -> SessionWorker {
   SessionWorker {
     active_session_id: row
@@ -256,12 +240,7 @@ fn session_worker(row: &ChildRow, paused: bool) -> SessionWorker {
   }
 }
 
-/// The workers of `conversation_id` (main's summary `workers`), in
-/// creation order.
-///
 /// # Errors
-///
-/// Document read failures.
 pub async fn list_workers(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -277,10 +256,6 @@ pub async fn list_workers(
   )
 }
 
-/// A live stream of main's workers (its summary `workers`): the current
-/// rows first, then the rows after every commit that changed its children
-/// registry or its hand-over state, when they changed. Dropping it stops
-/// the subscription.
 pub struct WorkerUpdates {
   receiver: mpsc::UnboundedReceiver<Vec<SessionWorker>>,
   unsubscribe: Unsubscribe,
@@ -288,8 +263,6 @@ pub struct WorkerUpdates {
 }
 
 impl WorkerUpdates {
-  /// The next changed rows; `None` once the Harness closed or a read
-  /// failed.
   pub async fn next(&mut self) -> Option<Vec<SessionWorker>> {
     self.receiver.recv().await
   }
@@ -302,13 +275,7 @@ impl Drop for WorkerUpdates {
   }
 }
 
-/// Watch the workers of `conversation_id`: the current rows first, then
-/// every change (running, paused, idle, stopped). Cancelling `cx` ends the
-/// stream.
-///
 /// # Errors
-///
-/// The Session is closed.
 pub fn watch_workers(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -324,7 +291,6 @@ pub fn watch_workers(
       publication,
       conversation_id,
     ) {
-      // A closed receiver means the stream ended; nothing to notify.
       let _ = ticks.send(());
     }
   });
@@ -347,7 +313,6 @@ pub fn watch_workers(
       let Ok(Some(())) = await_with_context(ticked.recv(), &cx).await else {
         return;
       };
-      // Coalesce a burst of commits into one read.
       while ticked.try_recv().is_ok() {}
     }
   });
@@ -358,14 +323,7 @@ pub fn watch_workers(
   })
 }
 
-/// Pause or resume the worker tree of `conversation_id` (`pause_workers`,
-/// `resume_workers` on main): each worker's own run and its descendants.
-/// A pause cancels nothing; a worker with no work in flight is left alone
-/// (its next task would wake it anyway). Answers the workers after it.
-///
 /// # Errors
-///
-/// A document read or commit failure, or a worker the host cannot reach.
 pub async fn pause_workers(
   harness: &Harness,
   host: &dyn RlmSubagentHost,
@@ -382,14 +340,7 @@ pub async fn pause_workers(
   Ok(list_workers(harness, conversation_id, cx).await?)
 }
 
-/// Pause or resume this session's own run and its whole tree
-/// (`pause_workers` / `resume_workers` with `ownRun`, a parent's call on
-/// its worker): the run pause first, then each child of `conversation_id`
-/// with work in flight.
-///
 /// # Errors
-///
-/// A document read or commit failure, or a child the host cannot reach.
 pub async fn pause_own_tree(
   harness: &Harness,
   host: &dyn RlmSubagentHost,
@@ -403,7 +354,6 @@ pub async fn pause_own_tree(
   pause_rows(host, state.live(), action).await
 }
 
-/// Pause or resume the tree of each child of `rows`.
 async fn pause_rows(
   host: &dyn RlmSubagentHost,
   rows: impl Iterator<Item = &ChildRow>,
@@ -420,14 +370,7 @@ async fn pause_rows(
   Ok(())
 }
 
-/// Run the typed session command `text` (`/auto ...`, `/autonomous ...`
-/// typed on main) on main's worker (`worker`, else the first one), where
-/// the work runs: answers its name, or `None` when main has no worker yet.
-///
 /// # Errors
-///
-/// A document read failure, or the command failed on the worker (its own
-/// chat records the failure too).
 pub async fn worker_session_command(
   reader: &(impl DocumentReader + ?Sized),
   host: &dyn RlmSubagentHost,
@@ -461,7 +404,6 @@ fn optional_text(params: &Value, key: &str) -> SessionResult<Option<String>> {
   .map(|text| text.map(str::to_owned))
 }
 
-/// The text result of a worker tool with its `details`.
 fn result(text: String, mut details: Map<String, Value>, version: &str) -> ToolExecutionResult {
   details.insert("version".to_owned(), json!(version));
   ToolExecutionResult {
@@ -592,7 +534,6 @@ async fn forward_call(
   details.insert("worker".to_owned(), json!(name));
   let count = handed.messages.len();
   if row.available() {
-    // No running work to join: the words start a new watched task.
     assign(
       &children,
       &api,
@@ -613,8 +554,6 @@ async fn forward_call(
     }
   } else {
     let call_id = api.call_id();
-    // A worker whose task ended (its report is still owed) gave its
-    // budget back: it joins this session's account again first.
     relend(&children.services.budget, &row.session_id).await?;
     children
       .services
@@ -638,8 +577,6 @@ async fn forward_call(
         &cx,
       )
       .await?;
-    // A paused tree wakes for the user's words, after they are queued:
-    // the parked run places them at the boundary it resumes from.
     if read_state(&*api, conversation_id, &cx).await?.paused {
       pause_workers(
         &harness,
@@ -739,7 +676,6 @@ async fn status_call(
   Ok(result(text, details, STATUS_VERSION))
 }
 
-/// The three worker tools over `children`.
 pub(super) fn worker_tools(children: &Arc<Children>) -> Vec<Arc<ToolRegistration>> {
   let assign_children = Arc::clone(children);
   let forward_children = Arc::clone(children);

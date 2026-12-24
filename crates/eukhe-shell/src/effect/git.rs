@@ -1,9 +1,6 @@
 use super::{long, operands, short, GIT_UNTRUSTED_REPO_ARGS};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
-/// `git` options before the subcommand that set no configuration and no
-/// program (`-C DIR` aside). Any other one (`-c`, `--config-env`,
-/// `--exec-path`, `--git-dir`, `-p`, ...) makes the step `Exec`.
 const GIT_GLOBAL: &[&str] = &[
   "--glob-pathspecs",
   "--icase-pathspecs",
@@ -15,12 +12,6 @@ const GIT_GLOBAL: &[&str] = &[
   "-P",
 ];
 
-/// `git` subcommands that, run with [`GIT_UNTRUSTED_REPO_ARGS`] and
-/// without the options [`classify`] checks, read objects and refs only and run
-/// no program a repository can name. `status`, `diff` of the work tree,
-/// `blame`, `add` and the like hash work-tree files through the
-/// repository's clean filters (programs no argument can switch off): they
-/// are `Exec`.
 const GIT_READ: &[&str] = &[
   "cat-file",
   "count-objects",
@@ -40,18 +31,10 @@ const GIT_READ: &[&str] = &[
   "version",
 ];
 
-/// `git` subcommands that show a diff: run with `--no-ext-diff
-/// --no-textconv` after the subcommand, so no external diff or textconv
-/// driver of the repository runs.
 const GIT_DIFFING: &[&str] = &["diff", "log", "show"];
 
-/// `git` subcommands that talk to a remote. A remote transport runs
-/// programs the repository can name (`core.sshCommand`, credential
-/// helpers, hooks): `Net` and `Exec`.
 const GIT_NET: &[&str] = &["clone", "fetch", "ls-remote", "pull", "push", "submodule"];
 
-/// `git branch` options that change a branch (`--edit-description` runs
-/// an editor and is checked apart).
 const GIT_BRANCH_CHANGE: &[&str] = &[
   "copy",
   "create-reflog",
@@ -64,8 +47,6 @@ const GIT_BRANCH_CHANGE: &[&str] = &[
   "unset-upstream",
 ];
 
-/// `git log --pretty`/`--format` names git defines; any other name without
-/// a `%` is a `pretty.<name>` alias from the configuration.
 const GIT_PRETTY: &[&str] = &[
   "email",
   "full",
@@ -78,10 +59,6 @@ const GIT_PRETTY: &[&str] = &[
   "short",
 ];
 
-/// The effects of the `git` step `words`. A step that is not `Exec` is
-/// rewritten in place to run with [`GIT_UNTRUSTED_REPO_ARGS`] (and a
-/// diffing subcommand with `--no-ext-diff --no-textconv`): its class holds
-/// only with them.
 pub(super) fn classify(words: &mut Vec<String>) -> ShellEffects {
   let Some((at, false)) = subcommand_at(words) else {
     return ShellEffects::of(&[ShellEffect::Exec]);
@@ -104,9 +81,6 @@ pub(super) fn classify(words: &mut Vec<String>) -> ShellEffects {
   effects
 }
 
-/// The subcommand position and whether a global option can configure the
-/// repository. A configured command is always `Exec`, but its explicit
-/// worktree writes can still be reserved.
 pub(super) fn subcommand_at(words: &[String]) -> Option<(usize, bool)> {
   let mut at = 1;
   let mut configured = false;
@@ -128,7 +102,6 @@ pub(super) fn subcommand_at(words: &[String]) -> Option<(usize, bool)> {
   }
 }
 
-/// The effects of the subcommand `sub` with `options`, the words after it.
 fn subcommand_effects(sub: &str, options: &[String]) -> ShellEffects {
   let exec = ShellEffects::of(&[ShellEffect::Exec]);
   let any = |name: &str| options.iter().any(|arg| long(arg, name));
@@ -147,8 +120,6 @@ fn subcommand_effects(sub: &str, options: &[String]) -> ShellEffects {
   }
 }
 
-/// Whether `options` ask for a signature check, which runs `gpg.program`;
-/// a `pretty.<name>` alias may ask for one (`%G`).
 fn checks_signature(options: &[String]) -> bool {
   options.iter().any(|arg| {
     arg.starts_with('-')
@@ -164,8 +135,6 @@ fn checks_signature(options: &[String]) -> bool {
   })
 }
 
-/// The effects of a subcommand that talks to no remote and runs no
-/// driver or signature program.
 fn local_effects(sub: &str, options: &[String]) -> ShellEffects {
   let read = ShellEffects::of(&[ShellEffect::Read]);
   let write = ShellEffects::of(&[ShellEffect::Write]);
@@ -191,8 +160,6 @@ fn local_effects(sub: &str, options: &[String]) -> ShellEffects {
   }
 }
 
-/// Whether `git branch` with `options` changes a branch: an option that
-/// does, or a branch name to create without `--list`.
 fn changes_branch(options: &[String]) -> bool {
   options.iter().any(|arg| {
     ['c', 'C', 'd', 'D', 'f', 'm', 'M', 't', 'u']

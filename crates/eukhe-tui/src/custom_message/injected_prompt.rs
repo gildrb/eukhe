@@ -12,61 +12,47 @@ use serde_json::Value;
 
 const RULE_INJECTION_TYPE: &str = "ttsr-injection";
 
-/// One injected prompt row (TS `InjectedPromptMessageComponent`); the kind
-/// picks the header shape, `body` renders as markdown when expanded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InjectedPromptRow {
   pub kind: InjectedPromptKind,
-  /// Markdown body (`None` renders nothing extra when expanded).
   pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InjectedPromptKind {
-  /// `o Heartbeat prompt * <schedule>` (error pulse, muted label; the
-  /// clock glyph is the dock's Heartbeats icon -- the operator-directed
-  /// divergence in the module docs).
-  Heartbeat { schedule: Option<String> },
-  /// `<goal label>[ * <objective preview>]` (muted; TS `goalLabel`/`metaText`).
+  Heartbeat {
+    schedule: Option<String>,
+  },
   Goal {
     kind: Option<String>,
     objective: Option<String>,
   },
-  /// `* Restored Python kernel state` / `* Started fresh Python kernel`.
-  KernelRestored { restored: bool },
-  /// `Python skills unavailable * <skill names>` (muted label, dim
-  /// names; TS PR #2381's header -- no marker glyph), expandable to the
-  /// full report.
-  PythonSkillsUnavailable { skills: Vec<String> },
-  /// `[<label>] <first body line>` (dim): an engine continuation the
-  /// model read as user input.
-  Continuation { origin: ContinuationOrigin },
-  /// `[rule] <name> - <reason> - where: <place> - trigger: <pattern>`:
-  /// a hidden user-rule feedback injection, one row per matched rule,
-  /// with its instruction and rule body expanded at `all`.
-  RuleInjection { rules: Vec<RuleInjection> },
+  KernelRestored {
+    restored: bool,
+  },
+  PythonSkillsUnavailable {
+    skills: Vec<String>,
+  },
+  Continuation {
+    origin: ContinuationOrigin,
+  },
+  RuleInjection {
+    rules: Vec<RuleInjection>,
+  },
 }
 
-/// One matched user rule carried by a hidden `ttsr-injection` custom
-/// message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleInjection {
   pub rule: String,
-  /// `None` when only `details.rules` names the rule and the content has
-  /// no parseable feedback block.
   pub reason: Option<RuleInjectionReason>,
   pub trigger: Option<String>,
   pub location: Option<String>,
   pub body: String,
 }
 
-/// Which feedback block the rule engine emitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleInjectionReason {
-  /// `<system-interrupt>`: the output was interrupted.
   Interrupted,
-  /// `<system-reminder>`: the judge flagged the output without
-  /// interrupting it.
   Warning,
 }
 
@@ -95,26 +81,15 @@ impl RuleInjectionReason {
   }
 }
 
-/// The engine continuations a transcript shows: the allow-list over
-/// `InputOrigin::hidden_custom_type`. Goal prompts and every other hidden
-/// type stay out of the transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContinuationOrigin {
-  /// A Director layer's continuation (`[reminder]`).
   Director,
-  /// An autonomous-mode continuation (`[auto]`).
   Autonomous,
-  /// The marker that resumes a session the provider quota parked
-  /// (`[resume]`).
   QuotaResume,
-  /// The prompt that resumes a turn a compaction interrupted
-  /// (`[compaction]`).
   CompactionResume,
 }
 
 impl ContinuationOrigin {
-  /// The continuation whose hidden custom type is `custom_type`; `None`
-  /// for every type off the allow-list.
   fn of(custom_type: &CustomType) -> Option<Self> {
     [
       (InputOrigin::Director, Self::Director),
@@ -133,7 +108,6 @@ impl ContinuationOrigin {
     })
   }
 
-  /// The row's bracketed label.
   #[must_use]
   pub fn label(self) -> &'static str {
     match self {
@@ -145,10 +119,6 @@ impl ContinuationOrigin {
   }
 }
 
-/// The row of an engine continuation (a hidden custom message on the
-/// allow-list), its body the content without an enclosing `<tag>`
-/// wrapper (`<system-reminder>`, `<provider_quota_resumed>`); `None` for
-/// every other custom type.
 fn continuation_row(custom_type: &CustomType, content: &UserContent) -> Option<InjectedPromptRow> {
   let origin = ContinuationOrigin::of(custom_type)?;
   let text = custom_content_text(content);
@@ -158,9 +128,6 @@ fn continuation_row(custom_type: &CustomType, content: &UserContent) -> Option<I
   })
 }
 
-/// The injected row of a hidden custom message that must stay visible:
-/// engine continuations and user-rule feedback. One decision point for
-/// both, before the hidden-display filter in [`super::custom_message_entry`].
 pub(crate) fn injected_row(
   custom_type: &CustomType,
   content: &UserContent,
@@ -324,7 +291,6 @@ fn attr<'a>(attrs: &[(&'a str, &'a str)], key: &str) -> Option<&'a str> {
     .map(|(_, value)| *value)
 }
 
-/// `text` trimmed, without one `<tag>...</tag>` pair around all of it.
 fn unwrapped(text: &str) -> &str {
   let trimmed = text.trim();
   trimmed
@@ -340,18 +306,11 @@ fn unwrapped(text: &str) -> &str {
     .map_or(trimmed, str::trim)
 }
 
-/// A line that is only a bracketed header (`[autonomous-continuation]`):
-/// the row's label already names it.
 fn is_header_line(line: &str) -> bool {
   let line = line.trim();
   line.starts_with('[') && line.ends_with(']')
 }
 
-/// One injected-prompt row (TS `InjectedPromptMessageComponent`): a leading
-/// blank unless `leading` is false (the row joins the injected row above
-/// it), the kind's header, then the guttered markdown body below it when
-/// expanded (the kernel-state row stays header-only in both states). A
-/// continuation renders its dim gutter rows instead.
 pub(crate) fn render_injected_prompt(
   row: &InjectedPromptRow,
   detail: Detail,
@@ -364,8 +323,6 @@ pub(crate) fn render_injected_prompt(
   let accent = theme.fg_style(ThemeColor::Accent);
   let header: Line = match &row.kind {
     InjectedPromptKind::Heartbeat { schedule } => vec![
-      // The o clock (the dock's Heartbeats icon), not the TS heart:
-      // the operator-directed divergence in the module docs.
       Span::styled(
         crate::glyphs::HEARTBEAT.to_string(),
         theme.fg_style(ThemeColor::Error),
@@ -398,8 +355,6 @@ pub(crate) fn render_injected_prompt(
     InjectedPromptKind::PythonSkillsUnavailable { skills } => {
       let mut spans = vec![Span::styled("Python skills unavailable".to_string(), muted)];
       if !skills.is_empty() {
-        // TS `truncateToWidth(skills.join(", "),
-        // max(20, 90 - "Python skills unavailable * ".length))` = 62.
         spans.push(Span::styled(
           format!(
             " - {}",
@@ -433,8 +388,6 @@ pub(crate) fn render_injected_prompt(
   markdown_card(&header, row.body.as_deref(), detail, theme, width, leading)
 }
 
-/// One matched rule: `[rule]` in the step column, attribution on the body
-/// column, and the feedback body behind the quote bar at `all`.
 fn rule_injection_rows(
   rule: &RuleInjection,
   detail: Detail,
@@ -492,10 +445,6 @@ fn rule_header(rule: &RuleInjection) -> String {
   }
 }
 
-/// A continuation's rows on the step gutter, in the label's style: the
-/// label as the step mark, then the body's first line past its bracketed
-/// headers, cut to the width (`...` when more lines follow); at `all`
-/// every body line, wrapped rows hanging at the step's body column.
 fn continuation_rows(
   label: Span,
   body: &str,
@@ -546,10 +495,6 @@ fn continuation_rows(
   Gutter::Step.place(Some(label), rows, theme, width)
 }
 
-/// TS `heartbeatPromptSchedule` over `compactHeartbeatSchedule`: a blank
-/// schedule shows as `scheduled` (the `prompt` compact form), every other
-/// expression as `every <expression>` (a leading case-insensitive `every`
-/// plus whitespace stripped from the stored expression first).
 fn heartbeat_schedule(schedule: Option<&str>) -> String {
   let trimmed = schedule.map_or("", str::trim);
   let compact = if trimmed.is_empty() {
@@ -569,7 +514,6 @@ fn heartbeat_schedule(schedule: Option<&str>) -> String {
   }
 }
 
-/// TS `goalLabel`.
 fn goal_label(kind: Option<&str>) -> String {
   match kind {
     Some("continuation") => "Goal continuation",
@@ -580,9 +524,6 @@ fn goal_label(kind: Option<&str>) -> String {
   .to_string()
 }
 
-/// TS `metaText`: ` - <collapsed objective>` truncated to the TS budget
-/// (`max(20, 90 - width("Goal continuation - "))` = 70) with the default
-/// `...` ellipsis.
 fn goal_meta(objective: &str) -> String {
   let collapsed: String = objective.split_whitespace().collect::<Vec<_>>().join(" ");
   format!(
@@ -612,8 +553,6 @@ mod tests {
   fn heartbeat_header_and_schedule_forms() {
     assert_eq!(heartbeat_schedule(Some("every 10m")), "every 10m");
     assert_eq!(heartbeat_schedule(Some("10m")), "every 10m");
-    // TS `/^every\s+/i`: case-insensitive with any whitespace run;
-    // `every` without whitespace stays part of the expression.
     assert_eq!(heartbeat_schedule(Some("EVERY  10m")), "every 10m");
     assert_eq!(heartbeat_schedule(Some("every10m")), "every every10m");
     assert_eq!(heartbeat_schedule(Some("prompt")), "scheduled");
@@ -649,7 +588,6 @@ mod tests {
       flat(&rows[1]).trim_end(),
       " Goal continuation - ship it today"
     );
-    // Budget-limit and objective-update kinds carry their own labels.
     for (kind, label) in [
       ("budget_limit", "Goal budget limit"),
       ("objective_updated", "Goal updated"),
@@ -680,7 +618,6 @@ mod tests {
     let visible: String = meta.trim_end_matches('.').to_string();
     let preview = visible.trim_end();
     assert_eq!(str_width(preview) + 3, 91, "meta {meta:?}");
-    // The truncated objective alone stays within the TS budget.
     let prefix = " Goal continuation - ";
     assert_eq!(
       str_width(preview.trim_start_matches(prefix)) + 3,
@@ -691,8 +628,6 @@ mod tests {
 
   #[test]
   fn python_skills_unavailable_header_shapes() {
-    // Collapsed: muted label + dim names (the TS header has no marker
-    // glyph); no body.
     let row = InjectedPromptRow {
       kind: InjectedPromptKind::PythonSkillsUnavailable {
         skills: vec!["lookup".to_string(), "edit".to_string()],
@@ -707,14 +642,12 @@ mod tests {
     );
     assert_eq!(rows[1][1].style, theme().fg_style(ThemeColor::Muted));
     assert_eq!(rows[1][2].style, theme().fg_style(ThemeColor::Dim));
-    // Expanded: no hint, the full report renders as the body.
     let rows = render_injected_prompt(&row, Detail::All, &theme(), 80, true);
     assert!(rows.len() > 2, "body renders expanded: {rows:?}");
     assert_eq!(
       flat(&rows[1]).trim_end(),
       " Python skills unavailable - lookup, edit"
     );
-    // The names truncate to the TS budget (62 columns, `...`).
     let long: Vec<String> = (0..12).map(|i| format!("skill-{i}")).collect();
     let row = InjectedPromptRow {
       kind: InjectedPromptKind::PythonSkillsUnavailable { skills: long },
@@ -726,7 +659,6 @@ mod tests {
     let names = meta.trim_start_matches(" Python skills unavailable - ");
     assert_eq!(str_width(names), 62, "names width: {names}");
     assert!(names.ends_with("..."), "ellipsized names: {names}");
-    // No skills details: the label alone.
     let row = InjectedPromptRow {
       kind: InjectedPromptKind::PythonSkillsUnavailable { skills: Vec::new() },
       body: None,
@@ -746,7 +678,6 @@ mod tests {
         body: None,
       };
       let rows = render_injected_prompt(&row, Detail::All, &theme(), 60, true);
-      // Header only, no body even expanded.
       assert_eq!(rows.len(), 2, "{rows:?}");
       assert_eq!(flat(&rows[1]).trim_end(), format!(" * {label}"));
     }
@@ -767,8 +698,6 @@ mod tests {
       .collect()
   }
 
-  /// Every engine continuation shows as one dim row at the step column:
-  /// its label, then the body.
   #[test]
   fn continuations_render_one_dim_labelled_row() {
     for (custom_type, label) in [
@@ -793,9 +722,6 @@ mod tests {
     }
   }
 
-  /// The default levels show the body's first line (`...` when more
-  /// follows, cut at the width); `all` shows the whole body. A
-  /// `<system-reminder>` wrapper never shows.
   #[test]
   fn a_continuation_shows_its_first_line_until_all() {
     let row = continuation(
@@ -816,8 +742,6 @@ mod tests {
         "     Then report the failures."
       ]
     );
-    // A bracketed header line is the label's twin: the row starts past
-    // it. An enclosing tag pair never shows.
     let row = continuation(
       "autonomous_continuation",
       "[autonomous-continuation]\n\nContinue until the tests pass.",
@@ -862,8 +786,6 @@ mod tests {
       .all(|row| row.starts_with("   ") && str_width(row) < 40));
   }
 
-  /// Goal prompts, displayed injected prompts and engine bookkeeping are
-  /// off the allow-list.
   #[test]
   fn only_the_engine_continuations_are_on_the_allow_list() {
     for custom_type in [

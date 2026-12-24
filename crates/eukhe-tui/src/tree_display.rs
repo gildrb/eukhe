@@ -8,15 +8,12 @@ use serde_json::Value;
 
 use crate::tree_nodes::TreeNodeData;
 
-/// Tool-call info collected from assistant messages (tree tool-result rows
-/// render the originating call).
 #[derive(Debug, Clone)]
 pub struct ToolCallInfo {
   pub name: String,
   pub arguments: Value,
 }
 
-/// Collect tool calls from assistant message entries.
 #[must_use]
 pub fn collect_tool_calls<'a>(
   entries: impl IntoIterator<Item = &'a TreeNodeData>,
@@ -44,7 +41,6 @@ pub fn collect_tool_calls<'a>(
   calls
 }
 
-/// Collapse whitespace like the TS normalize (newlines and tabs to spaces).
 fn normalize(s: &str) -> String {
   s.replace(['\n', '\t'], " ").trim().to_string()
 }
@@ -53,12 +49,10 @@ fn user_content_text(content: &eukhe_types::ai::UserContent) -> String {
   content.tagged_text_joined("")
 }
 
-/// Text content of a message, capped (TS `extractContent`, 200 chars).
 fn extract_content(content: &eukhe_types::ai::UserContent) -> String {
   user_content_text(content).chars().take(200).collect()
 }
 
-/// Assistant text content (TS `hasTextContent`/`extractContent` pair).
 #[must_use]
 pub fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
   message
@@ -68,13 +62,11 @@ pub fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
     .collect::<String>()
 }
 
-/// Whether an assistant message carries text (the default filter keeps it).
 #[must_use]
 pub fn assistant_has_text(message: &eukhe_types::ai::AssistantMessage) -> bool {
   !assistant_text(message).trim().is_empty()
 }
 
-/// The user text of a message entry (TS `_extractUserMessageText`).
 #[must_use]
 pub fn user_entry_text(entry: &FileEntry) -> Option<String> {
   match entry {
@@ -89,8 +81,6 @@ pub fn user_entry_text(entry: &FileEntry) -> Option<String> {
   }
 }
 
-/// One tool-call row: `[edit: ~/path]`, `[bash: cmd...]`, `[python: code...]`,
-/// or the truncated-JSON fallback (TS `formatToolCall`).
 fn format_tool_call(theme: &Theme, name: &str, arguments: &Value) -> Line {
   let shorten_path = |p: &str| -> String {
     if let Some(home) = std::env::var("HOME").ok().filter(|home| !home.is_empty()) {
@@ -137,7 +127,6 @@ fn format_tool_call(theme: &Theme, name: &str, arguments: &Value) -> Line {
   vec![theme.fg_span(ThemeColor::Muted, text)]
 }
 
-/// The flat row's content spans (TS `getEntryDisplayText`).
 pub fn entry_display_text<S: std::hash::BuildHasher + Default>(
   theme: &Theme,
   node: &TreeNodeData,
@@ -284,7 +273,6 @@ pub fn entry_display_text<S: std::hash::BuildHasher + Default>(
   spans
 }
 
-/// The searchable text of one node (TS `getSearchableText`).
 #[must_use]
 pub fn searchable_text(node: &TreeNodeData) -> String {
   let mut parts: Vec<Cow<'_, str>> = Vec::new();

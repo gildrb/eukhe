@@ -7,9 +7,6 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::glyphs::ELLIPSIS;
 use crate::width::{grapheme_width, str_width, truncate_middle, truncate_to_width};
 
-/// The label of each model, indexed like `models`: its name, or
-/// `<name> (<id>)` when another model of the same provider has that name
-/// (the trailing provider column cannot tell them apart).
 pub(crate) fn row_labels(models: &[Model]) -> Vec<String> {
   let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
   for model in models {
@@ -32,9 +29,6 @@ pub(crate) fn row_labels(models: &[Model]) -> Vec<String> {
     .collect()
 }
 
-/// For each label, how many leading graphemes it shares with the most
-/// similar other label of `labels` (0 when none shares a start): the
-/// position where it starts to differ from the rows around it.
 pub(crate) fn shared_prefixes(labels: &[&str]) -> Vec<usize> {
   let split: Vec<Vec<&str>> = labels
     .iter()
@@ -53,12 +47,6 @@ pub(crate) fn shared_prefixes(labels: &[&str]) -> Vec<usize> {
     .collect()
 }
 
-/// `label` in at most `width` columns: whole when it fits, else cut in the
-/// middle; when the middle cut would hide where the label starts to differ
-/// from the other rows (`shared` leading graphemes in common), the cut
-/// keeps that part instead (`Thinking Machines: Inkling 2 Fast Edition`
-/// beside `... 2 Preview Edition`, in 15 columns: `...Fast Edition`).
-/// A label that fits borrows (the common whole-row case); a cut builds.
 pub(crate) fn cut_label(label: &str, shared: usize, width: usize) -> Cow<'_, str> {
   if str_width(label) <= width {
     return Cow::Borrowed(label);
@@ -120,9 +108,6 @@ mod tests {
     .expect("model")
   }
 
-  /// Two labels that differ only in the middle keep the differing part
-  /// when cut; a label the middle cut already tells apart keeps the
-  /// middle cut.
   #[test]
   fn cuts_keep_where_the_rows_differ() {
     let labels = [
@@ -141,18 +126,13 @@ mod tests {
       cuts,
       vec!["...Preview E...", "...Fast Edition", "Claude...ku 5.5"]
     );
-    // Room for a lead: the label's start fills it.
     assert_eq!(cut_label(labels[1], 29, 20), "Think...Fast Edition");
-    // The middle cut already shows the difference.
     assert_eq!(
       cut_label("Model Alpha Two", 1, 12),
       truncate_middle("Model Alpha Two", 12, ELLIPSIS)
     );
   }
 
-  /// Two models of one provider with the same name show their ids; the
-  /// same name under another provider stays bare (the provider column
-  /// tells them apart).
   #[test]
   fn shared_names_within_a_provider_carry_the_id() {
     let models = [

@@ -5,7 +5,6 @@ use serde_json::json;
 use super::{cx, entries, text, wait_for, Fixture};
 use crate::durable::HostCall;
 
-/// The texts of the conversation's user and assistant messages, in order.
 fn transcript(all: &[EntryRecord]) -> Vec<String> {
   all
     .iter()
@@ -37,9 +36,6 @@ fn transcript(all: &[EntryRecord]) -> Vec<String> {
     .collect()
 }
 
-/// A run's control loop reports after the cell that started it ended: the
-/// report goes to the main conversation and wakes the idle agent; the same
-/// milestone reported again is admitted once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_report_wakes_the_idle_agent_once() {
   let fixture = Fixture::new();

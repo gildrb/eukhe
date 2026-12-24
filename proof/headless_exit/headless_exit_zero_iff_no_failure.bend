@@ -1,16 +1,3 @@
-# eukhe: the proof of LAW headless_exit_zero_iff_no_failure
-#
-# PROOF: case analysis on the final answer from the reserve, then on the
-# facts in the order the model reads them. Without that answer
-# budget_limited is false (hxz.or_false), and as before the rule: a
-# failed command, a give-up or the wait at the deadline gives code 1 and
-# makes no_failure false; a run that failed gives 1 and its run_cause
-# holds (hxz.run); below the run, a failed terminal entry gives 1 and its
-# primary_cause holds (hxz.primary); below the entry, the compaction
-# flag gives 0 exactly when it does not hold (hxz.flags). With that
-# answer no_failure implies budget_limited (hxz.or_x), and the code is 0
-# exactly when only failures it excuses hold (hxzb.*).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../laws/headless_exit.bend as HeadlessExit
@@ -22,9 +9,6 @@ def hxz.or_false(b: Bool) -> {Bool.or(b, False{}) == b : Bool}:
       {==}
     case False{}:
       {==}
-
-# Without the final answer from the reserve
-# -----------------------------------------
 
 def hxz.flags(c: Bool) -> {Nat.is_eq(Hx.code(Hx.by_flags(c, False{})), 0n) == Bool.not(c) : Bool}:
   match c:
@@ -96,9 +80,6 @@ def hxz.plain(cf: Bool, w: Hx.Wait, run: Hx.Run, p: Hx.Primary, c: Bool) -> {Nat
         case Hx.BudgetDeadline{}:
           {==}
 
-# With the final answer from the reserve
-# --------------------------------------
-
 def hxzb.flags(c: Bool) -> {Nat.is_eq(Hx.code(Hx.by_flags(c, True{})), 0n) == Bool.not(c) : Bool}:
   match c:
     case True{}:
@@ -169,8 +150,6 @@ def hxzb.budget(cf: Bool, w: Hx.Wait, run: Hx.Run, p: Hx.Primary, c: Bool) -> {N
         case Hx.BudgetDeadline{}:
           hxzb.run(run, p, c)
 
-# with the final answer, no failure is budget-limited: the disjunction is
-# budget_limited
 def hxz.step(m: Maybe<&2, Hx.Cause>, -n: Bool, -x: Bool, h: {Bool.or(n, x) == x : Bool}) -> {Bool.or(Bool.and(HeadlessExit.holds_not(m), n), Bool.and(HeadlessExit.only_excused(m), x)) == Bool.and(HeadlessExit.only_excused(m), x) : Bool}:
   match m:
     case None{}:

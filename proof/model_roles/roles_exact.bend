@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW roles_exact
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../laws/model_roles.bend as ModelRoles

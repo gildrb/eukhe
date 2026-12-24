@@ -8,22 +8,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::protocol::{current_protocol_info, DaemonResponse};
 
-/// Sentinel for command-level timeouts.
 #[derive(Debug, thiserror::Error)]
 #[error("supervisor link request timed out")]
 struct LinkTimeout;
 
-/// Marker for write-phase failures: the command never reached the
-/// supervisor, so a transparent reconnect-and-retry is safe. The TS link
-/// gets the same property from its close listener (teardown before the
-/// next request reconnects); this link discovers death lazily instead.
 #[derive(Debug, thiserror::Error)]
 #[error("supervisor link write failed before the request was sent")]
 struct LinkWriteFailed;
 
-/// A connect that never reached a supervisor (nothing listens on the
-/// socket: the supervisor is down or restarting): no command was sent, so
-/// a retry once the supervisor accepts again is safe.
 #[derive(Debug, thiserror::Error)]
 #[error("connect supervisor {socket}")]
 struct LinkConnectFailed {
@@ -32,14 +24,11 @@ struct LinkConnectFailed {
   source: Box<dyn std::error::Error + Send + Sync>,
 }
 
-/// Whether `error` is a link connect that reached no supervisor (see
-/// [`LinkConnectFailed`]): no command was sent.
 #[must_use]
 pub(crate) fn supervisor_unreachable(error: &anyhow::Error) -> bool {
   error.downcast_ref::<LinkConnectFailed>().is_some()
 }
 
-/// One request/response exchange over the supervisor client socket.
 struct LinkClient {
   reader: BufReader<Box<dyn AsyncReadHalf>>,
   writer: Box<dyn AsyncWriteHalf>,
@@ -47,19 +36,11 @@ struct LinkClient {
 }
 
 impl LinkClient {
-  /// Send one command envelope and read the line that answers its id.
-  /// Broadcast lines on the client socket are skipped; ids keep them
-  /// apart from the response this request waits for. A write failure is
-  /// tagged [`LinkWriteFailed`] (the command was not sent); everything
-  /// after the write is uncertain and surfaces as a plain error.
   async fn request(&mut self, command: Value, timeout: Duration) -> Result<DaemonResponse> {
     let deadline = tokio::time::Instant::now() + timeout;
     self.exchange(command, Some(deadline), &mut |_| {}).await
   }
 
-  /// [`Self::request`] with an optional deadline, handing every other
-  /// line the socket carries before the response to `on_frame` (a held
-  /// request's progress frames).
   async fn exchange(
     &mut self,
     command: Value,
@@ -92,8 +73,6 @@ impl LinkClient {
     }
   }
 
-  /// Write one command envelope; returns its id. A write failure is
-  /// tagged [`LinkWriteFailed`] (the command was not sent).
   async fn write(&mut self, command: Value) -> Result<String> {
     let id = format!("link-{}", self.next_id);
     self.next_id += 1;
@@ -119,22 +98,12 @@ impl LinkClient {
   }
 }
 
-/// A supervisor connection kept open after its response: the supervisor
-/// holds what the request acquired (a provider admission slot, a headless
-/// parent registration) until the connection closes, so dropping this —
-/// or the process dying — releases it.
 pub(crate) struct HeldLink {
   client: LinkClient,
 }
 
 impl HeldLink {
-  /// Wait until the supervisor sends a `frame_type` frame on this
-  /// connection, or closes it.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the connection cannot be read or carries a
-  /// line that is not JSON.
   #[tracing::instrument(level = "debug", skip(self))]
   pub(crate) async fn until_frame(&mut self, frame_type: &str) -> Result<()> {
     while let Some(frame) = self.next_frame().await? {
@@ -145,13 +114,7 @@ impl HeldLink {
     Ok(())
   }
 
-  /// The next frame the supervisor sends on this connection; `None` once
-  /// it closes the connection.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the connection cannot be read or carries a
-  /// line that is not JSON.
   #[tracing::instrument(level = "trace", skip(self))]
   pub(crate) async fn next_frame(&mut self) -> Result<Option<Value>> {
     let mut line = String::new();
@@ -175,21 +138,13 @@ impl HeldLink {
     }
   }
 
-  /// Send one more command on this connection without waiting for its
-  /// answer: the answer arrives as a later frame ([`Self::next_frame`]).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the command cannot be written.
   #[tracing::instrument(level = "trace", skip_all)]
   pub(crate) async fn send(&mut self, command: Value) -> Result<()> {
     self.client.write(command).await.map(drop)
   }
 }
 
-/// Supervisor connection endpoint for a daemon worker. Each request uses its
-/// own socket so a long-poll or slow worker cannot block a roster or message
-/// admission request behind the connection's read lock.
 pub struct SupervisorLink {
   socket_path: PathBuf,
 }
@@ -200,24 +155,13 @@ impl SupervisorLink {
     Self { socket_path }
   }
 
-  /// The supervisor socket this link dials.
   #[must_use]
   pub fn socket_path(&self) -> &Path {
     &self.socket_path
   }
 
-  /// Send one request over an independent connection. Once a command is
-  /// written it is never retried; only a failed write can reconnect once.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the connect fails, the deadline passes
-  /// before the response lands (a link timeout), or the command write
-  /// or response read fails (a failed write reconnects once, then
-  /// errors).
   pub async fn request(&self, command: Value, timeout: Duration) -> Result<DaemonResponse> {
-    // Include connect and the supervisor hello in the caller's deadline:
-    // a socket that accepts but never greets must not stall this request.
     let deadline = tokio::time::Instant::now() + timeout;
     tokio::time::timeout_at(deadline, async {
       let mut client = self.connect().await?;
@@ -232,18 +176,7 @@ impl SupervisorLink {
     .map_err(|_| LinkTimeout)?
   }
 
-  /// Send one request whose effect lasts as long as its connection (a
-  /// provider admission slot): no deadline after the connect (the answer
-  /// may wait for a free slot), every non-response line before the
-  /// answer goes to `on_frame`, and the connection comes back with the
-  /// response so the caller decides when it closes. A failed write
-  /// reconnects once, like [`Self::request`].
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the connect or the hello does not finish
-  /// within `connect_timeout`, or the command write or the response
-  /// read fails.
   pub(crate) async fn hold(
     &self,
     command: Value,
@@ -266,7 +199,6 @@ impl SupervisorLink {
     Ok((response, HeldLink { client }))
   }
 
-  /// Consume the supervisor hello and hand back a live client.
   async fn connect(&self) -> Result<LinkClient> {
     let stream = connect_transport(
       &self.socket_path,
@@ -297,13 +229,7 @@ impl SupervisorLink {
     Ok(client)
   }
 
-  /// Send a request and require a successful response; returns its data.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the underlying request fails, or the
-  /// response reports failure (its error text, or "request failed"
-  /// when it carries none).
   pub async fn request_success(&self, command: Value, timeout: Duration) -> Result<Value> {
     let response = self.request(command, timeout).await?;
     if !response.success {
@@ -407,8 +333,6 @@ mod tests {
     server.await.unwrap();
   }
 
-  /// The link round-trips one command against a JSONL echo server: hello
-  /// handshake, id-matched response, reconnect after a dead connection.
   #[tokio::test]
   async fn link_round_trips_against_an_echo_server() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -450,7 +374,6 @@ mod tests {
       .await
       .unwrap();
     assert_eq!(data["echo"]["type"], "list", "echo mismatch: {data}");
-    // Drop the link first: its socket is the server loop's stop signal.
     drop(link);
     server.await.unwrap();
   }

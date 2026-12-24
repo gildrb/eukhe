@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dir_end_is_final
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director

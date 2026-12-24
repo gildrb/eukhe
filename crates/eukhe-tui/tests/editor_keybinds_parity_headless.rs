@@ -140,8 +140,6 @@ fn paste_undo_redo_round_trip() {
     all.contains("PASTED PAYLOAD"),
     "the pasted payload renders after redo"
   );
-  // The undo landed between: some frame shows the draft without the
-  // payload (the paste undone) before the redo frame re-adds it.
   let undone = frames
     .iter()
     .any(|frame| frame.contains("draft before") && !frame.contains("PASTED PAYLOAD"));
@@ -152,8 +150,6 @@ fn paste_undo_redo_round_trip() {
   let pasted_frame = frames
     .iter()
     .position(|frame| frame.contains("PASTED PAYLOAD"));
-  // The LAST draft-without-payload frame is the undo frame (the first
-  // one is the pre-paste typing).
   let undone_frame = frames
     .iter()
     .rposition(|frame| frame.contains("draft before") && !frame.contains("PASTED PAYLOAD"));
@@ -183,7 +179,6 @@ fn select_all_replaces_and_undo_restores() {
     restored,
     "undo restores the replaced original after the select-all overwrite"
   );
-  // The final frame shows the restored original.
   assert!(
     frames
       .last()

@@ -1,9 +1,6 @@
 use crate::keybindings::KeybindingsManager;
 use std::fmt::Write;
 
-/// The `/hotkeys` reference. Keys render from the effective binding set;
-/// a disabled binding (an empty user override) omits its conditional row,
-/// like TS (`${interrupt ? ...}`).
 #[must_use]
 pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
   let cursor_up = kb.key_text("tui.editor.cursorUp");
@@ -172,10 +169,7 @@ mod tests {
       guide.contains("| `Esc` | Clear input / cancel autocomplete |"),
       "{guide}"
     );
-    // The interrupt row is conditional: no default binding, no row.
     assert!(!guide.contains("Interrupt current operation |"), "{guide}");
-    // The `?` quick-shortcut overlay is removed (the operator's
-    // 2026-09-26 directive): the guide keeps no reference to it.
     assert!(!guide.contains("quick shortcuts"), "{guide}");
     assert!(
       guide.contains("| `Ctrl+Z` | Suspend to background |"),
@@ -198,7 +192,6 @@ mod tests {
       )),
       "{guide}"
     );
-    // The fullscreen transcript window's keys.
     assert!(
       guide.contains("| `PageUp` / `PageDown` | Scroll transcript by page |"),
       "{guide}"
@@ -233,8 +226,6 @@ mod tests {
     let kb = KeybindingsManager::with_user_bindings(&cfg);
     let guide = hotkeys_guide(&kb);
     assert!(guide.contains("| `` | Cycle overview"), "{guide}");
-    // Key by key: macOS's `Ctrl+Option+]` holds `Ctrl+O` as a
-    // substring, but no key cell holds the Ctrl+O key.
     assert!(
       guide
         .split(|c: char| c == '`' || c == '/' || c.is_whitespace())

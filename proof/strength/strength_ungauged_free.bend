@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_ungauged_free
-#
-# PROOF: by the model's definition: an exempt or waived bar is free before the
-# mark is read, and so is a share of 0 (strength.needs).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

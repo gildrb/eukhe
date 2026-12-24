@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tokens_readable_wcag
-# The premises give both lookups; meets then compares the two colors with
-# the need's ratio (9/2 text, 3/1 caption), by computation.
-
 import Base
 import ../../bend/tokens.bend as Tk
 import ../../bend/color.bend as Co

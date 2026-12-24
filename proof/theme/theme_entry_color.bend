@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_entry_color
-
 import Base
 import ../../bend/theme/chase.bend as TChase
 import ../../bend/theme/file.bend as TFile

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_bare_query
-#
-# PROOF: the text is calm, so it cleans to itself (LQ.qa.clean); it holds no `?`, `://` or `#` (LP.rp.split_none, LP.rp.scheme_none), and its first piece is a code= pair (LP.rp.split_hit), so its pieces code=c, state=s answer (LQ.qa.one).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

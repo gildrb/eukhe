@@ -1,14 +1,9 @@
-# eukhe: the proof of LAW guard_cuts_repeats
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ./base.bend as LA
-
-# More numbers
-# ------------
 
 def pi.eq_true(+a: Nat, +b: Nat, +h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -44,9 +39,6 @@ def pi.le_add_r(+r: Nat, +s: Nat) -> {Nat.is_le(s, Nat.add(r, s)) == True{} : Bo
     case 1n+p:
       pi.le_succ_r(s, Nat.add(p, s), pi.le_add_r(p, s))
 
-# The repetition guard
-# --------------------
-
 def pi.or_tl(a: Bool, +b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
     case True{}:
@@ -61,7 +53,6 @@ def pi.or_tr(a: Bool, +b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == Tr
     case False{}:
       h
 
-# period 1 is always checked
 def pi.periodic_ge1(+s: List<&2, Nat>, +k: Nat, +r: Nat, +e: {If.each(s, 0n, Nat.sub(k, 1n)) == True{} : Bool}) -> {If.periodic.go(s, k, 1n+r) == True{} : Bool}:
   match r:
     case 0n:
@@ -91,7 +82,6 @@ def pi.le_add0(+k: Nat, +run: Nat, +h: {Nat.is_le(k, Nat.add(run, 0n)) == True{}
   %Equal.sym(Nat, run, Nat.add(run, 0n), LA.pi.add_zero(run)) : {Nat.is_le(k, _) == True{} : Bool}
   h
 
-# a run that reaches k - 1 with what continues it: one chunk more
 def pi.run_h(e: Bool, +y: Nat, +r2: List<&2, Nat>, +x: Nat, +s: List<&2, Nat>, +K: Nat, +ee: {Nat.is_eq(y, x) == e : Bool}, +h: {Nat.is_le(K, Nat.add(If.cycle(x <> s, 0n), If.same_run.go(y <> r2, x, e))) == True{} : Bool}, +lt: {Nat.is_le(K, If.cycle(x <> s, 0n)) == False{} : Bool}) -> {Nat.is_le(K, Nat.add(If.cycle.go(y <> x <> s, 0n, e), If.same_run(r2, y))) == True{} : Bool}:
   match e:
     case True{}:
@@ -101,8 +91,6 @@ def pi.run_h(e: Bool, +y: Nat, +r2: List<&2, Nat>, +x: Nat, +s: List<&2, Nat>, +
     case False{}:
       LA.pi.void({Nat.is_le(K, Nat.add(If.cycle.go(y <> x <> s, 0n, False{}), If.same_run(r2, y))) == True{} : Bool}, LA.pi.flip(Nat.is_le(K, If.cycle(x <> s, 0n)), pi.le_add0(K, If.cycle(x <> s, 0n), h), lt))
 
-# a run of x whose counter of period 1, with the chunks that continue it,
-# reaches k - 1 ends in a periodic window
 def pi.run_loops(+rest: List<&2, Nat>, +k: Nat, +x: Nat, +s: List<&2, Nat>, c: Bool, +ec: {Nat.is_le(Nat.sub(k, 1n), If.cycle(x <> s, 0n)) == c : Bool}, +h: {Nat.is_le(Nat.sub(k, 1n), Nat.add(If.cycle(x <> s, 0n), If.same_run(rest, x))) == True{} : Bool}) -> {Bool.or(If.periodic(x <> s, k), If.loops.go(rest, k, x <> s)) == True{} : Bool}:
   match rest:
     case Nil{}:
@@ -122,7 +110,6 @@ def pi.run_loops(+rest: List<&2, Nat>, +k: Nat, +x: Nat, +s: List<&2, Nat>, c: B
           +r = pi.run_loops(r2, k, y, x <> s, Nat.is_le(Nat.sub(k, 1n), If.cycle(y <> x <> s, 0n)), {==}, h2)
           pi.or_tr(If.periodic(x <> s, k), If.loops.go(y <> r2, k, x <> s), r)
 
-# a run that reaches k after its first chunk
 def pi.rhead(xs: List<&2, Nat>, +k: Nat) -> Bool:
   match xs:
     case Nil{}:
@@ -130,8 +117,6 @@ def pi.rhead(xs: List<&2, Nat>, +k: Nat) -> Bool:
     case x <> +rest:
       Nat.is_le(k, 1n+If.same_run(rest, x))
 
-# a stream that repeats a chunk k times in a row has a periodic window
-# (period 1)
 def pi.rep_go(+xs: List<&2, Nat>, +k: Nat, +seen: List<&2, Nat>, c: Bool, +ec: {pi.rhead(xs, k) == c : Bool}, +rep: {If.repeats(xs, k) == True{} : Bool}) -> {If.loops.go(xs, k, seen) == True{} : Bool}:
   match xs:
     case Nil{}:

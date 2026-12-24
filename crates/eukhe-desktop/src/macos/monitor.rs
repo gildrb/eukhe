@@ -15,8 +15,6 @@ const OTHER_MOUSE_DOWN: u32 = 25;
 const KEY_DOWN: u32 = 10;
 const ESCAPE: i64 = 53;
 
-/// The user's own input: from their devices (no source process), never one
-/// of this backend's tagged events.
 const fn physical(event: &TapEvent) -> bool {
   event.source_pid == 0 && event.user_data != SYNTHETIC_TAG
 }
@@ -25,7 +23,6 @@ const fn physical_escape(event: &TapEvent) -> bool {
   physical(event) && event.kind == KEY_DOWN && event.keycode == ESCAPE
 }
 
-/// The app a physical event went to, as the annotated tap names it.
 fn target(event: &TapEvent) -> Option<Pid> {
   u32::try_from(event.target_pid)
     .ok()
@@ -44,7 +41,6 @@ fn tap_error(error: TapError, feature: Feature) -> Error {
   }
 }
 
-/// Feeds the user's key presses and clicks into the session until dropped.
 pub(crate) struct UserInputMonitor {
   _tap: Tap,
 }
@@ -56,8 +52,6 @@ impl UserInputMonitor {
         permission: Permission::InputMonitoring,
       }));
     }
-    // The user's input before the tap sees any: idle time stands in for
-    // their latest press.
     inputs.monitor_started(Instant::now(), Some(quartz::press_idle()));
     let tap = Tap::listen(
       "eukhe-desktop-user-input",
@@ -83,14 +77,11 @@ impl UserInputMonitor {
   }
 }
 
-/// Stops takeover input on the user's physical Escape until dropped.
 pub(crate) struct EscapeMonitor {
   _tap: Tap,
 }
 
 impl EscapeMonitor {
-  /// `Unsupported` without event-listening access or under Secure Event
-  /// Input, which hides every key from taps: takeover then runs without it.
   pub(crate) fn start(stop: EmergencyStop) -> Result<Self, Error> {
     if !quartz::listen_event_access() || quartz::session().secure_input.is_some() {
       return Err(Error::unsupported(Feature::EscapeStop));
@@ -123,7 +114,6 @@ mod tests {
   #[test]
   fn only_the_users_own_escape_stops_a_takeover() {
     assert!(physical_escape(&event(KEY_DOWN, ESCAPE, 0, 0)));
-    // Posted by a process, or tagged as this backend's own.
     assert!(!physical_escape(&event(KEY_DOWN, ESCAPE, 77, 0)));
     assert!(!physical_escape(&event(KEY_DOWN, ESCAPE, 0, SYNTHETIC_TAG)));
     assert!(!physical_escape(&event(KEY_DOWN, 0, 0, 0)));

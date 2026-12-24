@@ -1,15 +1,11 @@
 use super::command::command_plane;
 
-/// The plane one command type belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DaemonCommandPlane {
-  /// Serves one session; valid on a direct worker peer link.
   Session,
-  /// Supervisor-owned; never valid on a direct worker peer link.
   Control,
 }
 
-/// TS `isSessionPlaneDaemonCommand`.
 #[must_use]
 pub fn is_session_plane_daemon_command(command_type: &str) -> bool {
   command_plane(command_type) == DaemonCommandPlane::Session
@@ -19,8 +15,6 @@ pub fn is_session_plane_daemon_command(command_type: &str) -> bool {
 mod tests {
   use super::*;
 
-  /// The plane assignments the direct-attach path depends on: the session
-  /// commands a peer may send, and the control commands it must not.
   #[test]
   fn planes_match_ts() {
     for session in [
@@ -56,7 +50,6 @@ mod tests {
     ] {
       assert!(!is_session_plane_daemon_command(control), "{control}");
     }
-    // Unknown commands never ride a peer link.
     assert!(!is_session_plane_daemon_command("not_a_command"));
   }
 }

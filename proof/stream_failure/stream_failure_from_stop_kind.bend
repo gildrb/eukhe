@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_from_stop_kind
-#
-# PROOF: a reason is classified with no status; none is unknown: both compute.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

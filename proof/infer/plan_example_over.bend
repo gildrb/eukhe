@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW plan_example_over
-
 import Base
 import ../../laws/infer.bend as Infer
 

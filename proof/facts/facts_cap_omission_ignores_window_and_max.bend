@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_cap_omission_ignores_window_and_max
-
 import Base
 import ../../laws/facts/model.bend as Facts
 

@@ -1,14 +1,7 @@
 use eukhe_chord::delta::{Draft, DraftItem, Seg, TrackerError};
 use eukhe_chord::json::JsonValue;
 
-/// Assign `value` at `target[key]` leaf by leaf. Chord records a container
-/// assignment as one full set and only emits an append when a string leaf is
-/// reassigned with a longer string, so writing the partial whole would store
-/// and publish the complete message on every flush.
-///
 /// # Errors
-///
-/// Draft failures.
 pub fn assign_json(
   target: &Draft,
   key: impl Into<Seg>,
@@ -42,7 +35,6 @@ pub fn assign_json(
       }
     }
   }
-  // `current !== value`: a container draft is never the plain value.
   let unchanged =
     matches!(&current, Some(DraftItem::Value(existing)) if existing.strict_equals(value));
   if !unchanged {

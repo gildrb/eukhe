@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of area auth_flight share (the model: its
-# invariant over the laws' runs am_run, laws/auth_flight/model.bend)
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight
@@ -42,7 +39,6 @@ def pf.add_succ_ne_zero(-A: Type, a: Nat, -b: Nat, e: {Nat.add(a, 1n+b) == 0n : 
     case 1n+p:
       LLogicLogic.pf.succ_ne_zero(A, Nat.add(p, 1n+b), e)
 
-# a + (1 + b) == 1: both are 0
 def pf.add_one(a: Nat, -b: Nat, e: {Nat.add(a, 1n+b) == 1n : Nat}) -> ({a == 0n : Nat} & {b == 0n : Nat}):
   match a:
     case 0n:
@@ -66,8 +62,6 @@ def pf.add_assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.
       %pf.add_assoc(p, b, c) : {1n+Nat.add(Nat.add(p, b), c) == 1n+_ : Nat}
       {==}
 
-# a <= b, by peeling both (the proofs' order; pf.le_is_le ties it to
-# Nat.is_le, which the laws read)
 def pf.le(a: Nat, b: Nat) -> Bool:
   match a b:
     case 0n _:
@@ -88,7 +82,6 @@ def pf.le_is_le(a: Nat, b: Nat) -> {pf.le(a, b) == Nat.is_le(a, b) : Bool}:
     case 1n+p 1n+q:
       pf.le_is_le(p, q)
 
-# Nat.is_le from pf.le
 def pf.is_le(+a: Nat, +b: Nat, h: {pf.le(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   Equal.trans(Bool, Nat.is_le(a, b), pf.le(a, b), True{}, Equal.sym(Bool, pf.le(a, b), Nat.is_le(a, b), pf.le_is_le(a, b)), h)
 
@@ -111,9 +104,6 @@ def auth_flight.pf.le_succ(a: Nat, b: Nat, h: {pf.le(a, b) == True{} : Bool}) ->
 def pf.fst(-A: Type, -B: Type, p: (A & B)) -> A:
   (a, b) = p
   a
-
-# Lists
-# -----
 
 def pf.drop_zero(-A: Data, xs: List<&2, A>) -> {xs == List.drop(&2, A, xs, 0n) : List<&2, A>}:
   match xs:
@@ -138,7 +128,6 @@ def pf.get_append(-A: Data, xs: List<&2, A>, k: Nat, -x: A, +ys: List<&2, A>, g:
     case h <> t 1n+p:
       pf.get_append(A, t, p, x, ys, g)
 
-# a list is the items before k, item k, and the items after it
 def pf.split(-A: Data, +d: A, xs: List<&2, A>, k: Nat, -x: A, g: {List.get(&2, A, xs, k) == Some{x} : Maybe<&2, A>}) -> {xs == List.append(&2, A, List.take(&2, A, xs, k), x <> List.drop(&2, A, xs, 1n+k)) : List<&2, A>}:
   match xs k:
     case Nil{} _:
@@ -151,7 +140,6 @@ def pf.split(-A: Data, +d: A, xs: List<&2, A>, k: Nat, -x: A, g: {List.get(&2, A
       %pf.split(A, d, t, p, x, g) : {h <> t == h <> _ : List<&2, A>}
       {==}
 
-# item k of the list with item k replaced is the new item
 def pf.get_put(-A: Data, xs: List<&2, A>, k: Nat, -x: A, +y: A, g: {List.get(&2, A, xs, k) == Some{x} : Maybe<&2, A>}) -> {List.get(&2, A, List.append(&2, A, List.take(&2, A, xs, k), y <> List.drop(&2, A, xs, 1n+k)), k) == Some{y} : Maybe<&2, A>}:
   match xs k:
     case Nil{} _:
@@ -161,10 +149,6 @@ def pf.get_put(-A: Data, xs: List<&2, A>, k: Nat, -x: A, +y: A, g: {List.get(&2,
     case h <> t 1n+p:
       pf.get_put(A, t, p, x, y, g)
 
-# The invariant
-# -------------
-
-# 1 for a caller that leads a flight
 def pf.lead(l: F.Leg) -> Nat:
   match l:
     case F.Load{}:
@@ -184,7 +168,6 @@ def pf.lead(l: F.Leg) -> Nat:
     case F.Served{v, o}:
       0n
 
-# the callers that lead a flight
 def pf.leads(cs: List<&2, F.Leg>) -> Nat:
   match cs:
     case Nil{}:
@@ -192,7 +175,6 @@ def pf.leads(cs: List<&2, F.Leg>) -> Nat:
     case l <> t:
       Nat.add(pf.lead(l), pf.leads(t))
 
-# the flights in flight
 def pf.holds(b: Bool) -> Nat:
   match b:
     case True{}:
@@ -200,11 +182,9 @@ def pf.holds(b: Bool) -> Nat:
     case False{}:
       0n
 
-# a leader leads the flight in flight, the one that lands next
 def pf.Lead(+fl: Bool, +ld: List<&2, F.Out>, f: Nat) -> Type:
   ({fl == True{} : Bool} & {f == List.length(&2, F.Out, ld) : Nat})
 
-# a credential about to land is stored, or a newer one
 def pf.Kept(o: F.Out, +s: F.Sto) -> Type:
   match o:
     case F.Ok{c}:
@@ -212,7 +192,6 @@ def pf.Kept(o: F.Out, +s: F.Sto) -> Type:
     case F.Err{e}:
       Unit
 
-# a finished caller of flight f holds f's outcome
 def pf.Got(+ld: List<&2, F.Out>, v: Maybe<&2, Nat>, o: F.Out) -> Type:
   match v:
     case None{}:
@@ -220,8 +199,6 @@ def pf.Got(+ld: List<&2, F.Out>, v: Maybe<&2, Nat>, o: F.Out) -> Type:
     case Some{f}:
       {List.get(&2, F.Out, ld, f) == Some{o} : Maybe<&2, F.Out>}
 
-# a caller waiting on flight f: f landed (m, its outcome, is some), or f
-# is the flight in flight
 def pf.WtM(m: Maybe<&2, F.Out>, +fl: Bool, +ld: List<&2, F.Out>, f: Nat) -> Type:
   match m:
     case None{}:
@@ -265,9 +242,6 @@ def auth_flight.pf.Inv(s: F.St) -> Type:
     case F.St{+w, +cs}:
       ({pf.leads(cs) == pf.holds(F.W.fl(w)) : Nat} & pf.All(w, cs))
 
-# Counting and splitting the callers
-# ----------------------------------
-
 def pf.leads_append(xs: List<&2, F.Leg>, +ys: List<&2, F.Leg>) -> {pf.leads(List.append(&2, F.Leg, xs, ys)) == Nat.add(pf.leads(xs), pf.leads(ys)) : Nat}:
   match xs:
     case Nil{}:
@@ -309,15 +283,9 @@ def pf.all_get(+w: F.W, cs: List<&2, F.Leg>, k: Nat, -x: F.Leg, g: {List.get(&2,
       (gh, at) = a
       pf.all_get(w, t, p, x, g, at)
 
-# the invariant of a world and callers that are one list split at a leg
 def pf.inv_of(+w: F.W, +pre: List<&2, F.Leg>, +l: F.Leg, +post: List<&2, F.Leg>, n: {Nat.add(pf.leads(pre), Nat.add(pf.lead(l), pf.leads(post))) == pf.holds(F.W.fl(w)) : Nat}, ap: pf.All(w, pre), gl: pf.Good(w, l), aq: pf.All(w, post)) -> auth_flight.pf.Inv(F.St{w, List.append(&2, F.Leg, pre, l <> post)}):
   (Equal.trans(Nat, pf.leads(List.append(&2, F.Leg, pre, l <> post)), Nat.add(pf.leads(pre), Nat.add(pf.lead(l), pf.leads(post))), pf.holds(F.W.fl(w)), pf.leads_append(pre, l <> post), n), pf.all_join(w, pre, l, post, ap, gl, aq))
 
-# Frames: what a step leaves of the other callers
-# ------------------------------------------------
-
-# a waiter's flight landed or is in flight: a flight starting keeps it
-# (no flight was in flight, so its flight landed)
 def pf.wt_flon(m: Maybe<&2, F.Out>, +ld: List<&2, F.Out>, +f: Nat, g: pf.WtM(m, False{}, ld, f)) -> pf.WtM(m, True{}, ld, f):
   match m:
     case None{}:
@@ -326,9 +294,6 @@ def pf.wt_flon(m: Maybe<&2, F.Out>, +ld: List<&2, F.Out>, +f: Nat, g: pf.WtM(m, 
     case Some{o}:
       Unit{}
 
-# a waiter's flight landed or is in flight: a land keeps it landed (an
-# outcome once landed stays), or lands it (the flight in flight is the
-# one that lands, at index |ld|)
 def pf.wt_land(m: Maybe<&2, F.Out>, +fl: Bool, +ld: List<&2, F.Out>, +o: F.Out, +f: Nat, e: {List.get(&2, F.Out, ld, f) == m : Maybe<&2, F.Out>}, g: pf.WtM(m, fl, ld, f)) -> pf.Wt(False{}, List.append(&2, F.Out, ld, [o]), f):
   match m:
     case None{}:
@@ -340,7 +305,6 @@ def pf.wt_land(m: Maybe<&2, F.Out>, +fl: Bool, +ld: List<&2, F.Out>, +o: F.Out, 
       %Equal.sym(Maybe<&2, F.Out>, List.get(&2, F.Out, List.append(&2, F.Out, ld, [o]), f), Some{o2}, pf.get_append(F.Out, ld, f, o2, [o], e)) : pf.WtM(_, False{}, List.append(&2, F.Out, ld, [o]), f)
       Unit{}
 
-# a flight starts: no leader was in flight
 def pf.good_flon(+s: F.Sto, +ld: List<&2, F.Out>, +n: Nat, l: F.Leg, g: pf.Good(F.W{s, False{}, ld, n}, l)) -> pf.Good(F.W{s, True{}, ld, n}, l):
   match l:
     case F.Load{}:
@@ -373,7 +337,6 @@ def pf.all_flon(+s: F.Sto, +ld: List<&2, F.Out>, +n: Nat, cs: List<&2, F.Leg>, a
       (gh, at) = a
       (pf.good_flon(s, ld, n, h, gh), pf.all_flon(s, ld, n, t, at))
 
-# a fetch counts: no leg depends on the count
 def pf.good_fetch(+s: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, l: F.Leg, g: pf.Good(F.W{s, fl, ld, n}, l)) -> pf.Good(F.W{s, fl, ld, 1n+n}, l):
   match l:
     case F.Load{}:
@@ -401,7 +364,6 @@ def pf.all_fetch(+s: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, cs: List<&
       (gh, at) = a
       (pf.good_fetch(s, fl, ld, n, h, gh), pf.all_fetch(s, fl, ld, n, t, at))
 
-# the leader stores: no other caller leads
 def pf.good_store(+s1: F.Sto, +s2: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, l: F.Leg, z: {pf.lead(l) == 0n : Nat}, g: pf.Good(F.W{s1, fl, ld, n}, l)) -> pf.Good(F.W{s2, fl, ld, n}, l):
   match l:
     case F.Load{}:
@@ -429,7 +391,6 @@ def pf.all_store(+s1: F.Sto, +s2: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Na
       (gh, at) = a
       (pf.good_store(s1, s2, fl, ld, n, h, pf.fst({pf.lead(h) == 0n : Nat}, {pf.leads(t) == 0n : Nat}, LLogicNat.auth_flight.pf.add_zero(pf.lead(h), pf.leads(t), z)), gh), pf.all_store(s1, s2, fl, ld, n, t, LLogicLogic.pf.snd({pf.lead(h) == 0n : Nat}, {pf.leads(t) == 0n : Nat}, LLogicNat.auth_flight.pf.add_zero(pf.lead(h), pf.leads(t), z)), at))
 
-# the leader lands: no other caller leads, and the landed outcomes only grow
 def pf.got_land(+ld: List<&2, F.Out>, +o: F.Out, v: Maybe<&2, Nat>, +o2: F.Out, g: pf.Got(ld, v, o2)) -> pf.Got(List.append(&2, F.Out, ld, [o]), v, o2):
   match v:
     case None{}:
@@ -464,7 +425,6 @@ def pf.all_land(+s: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +o: F.Out, +n: Nat, 
       (gh, at) = a
       (pf.good_land(s, fl, ld, o, n, h, pf.fst({pf.lead(h) == 0n : Nat}, {pf.leads(t) == 0n : Nat}, LLogicNat.auth_flight.pf.add_zero(pf.lead(h), pf.leads(t), z)), gh), pf.all_land(s, fl, ld, o, n, t, LLogicLogic.pf.snd({pf.lead(h) == 0n : Nat}, {pf.leads(t) == 0n : Nat}, LLogicNat.auth_flight.pf.add_zero(pf.lead(h), pf.leads(t), z)), at))
 
-# a peer stores a newer credential
 def pf.kept_peer(o: F.Out, +c: Nat, +fr: Bool, k: pf.Kept(o, F.Sto{c, fr})) -> pf.Kept(o, F.Sto{1n+c, True{}}):
   match o:
     case F.Ok{c2}:
@@ -500,7 +460,6 @@ def pf.all_peer(+c: Nat, +fr: Bool, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, cs
       (gh, at) = a
       (pf.good_peer(c, fr, fl, ld, n, h, gh), pf.all_peer(c, fr, fl, ld, n, t, at))
 
-# the stored credential expires: it stays the stored one
 def pf.kept_expire(o: F.Out, +c: Nat, +fr: Bool, k: pf.Kept(o, F.Sto{c, fr})) -> pf.Kept(o, F.Sto{c, False{}}):
   match o:
     case F.Ok{c2}:
@@ -536,9 +495,6 @@ def pf.all_expire(+c: Nat, +fr: Bool, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, 
       (gh, at) = a
       (pf.good_expire(c, fr, fl, ld, n, h, gh), pf.all_expire(c, fr, fl, ld, n, t, at))
 
-# A step keeps the invariant
-# --------------------------
-
 def pf.zero_sum(-a: Nat, -b: Nat, za: {a == 0n : Nat}, zb: {b == 0n : Nat}) -> {Nat.add(a, b) == 0n : Nat}:
   %Equal.sym(Nat, a, 0n, za) : {Nat.add(_, b) == 0n : Nat}
   zb
@@ -548,7 +504,6 @@ def pf.core.start.count(-a: Nat, -b: Nat, za: {a == 0n : Nat}, zb: {b == 0n : Na
   %Equal.sym(Nat, b, 0n, zb) : {1n+_ == 1n : Nat}
   {==}
 
-# a caller boards and no flight is in flight: it starts the next flight
 def pf.core.start(+s: F.Sto, +ld: List<&2, F.Out>, +n: Nat, +pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +i: {Nat.add(pf.leads(pre), pf.leads(post)) == 0n : Nat}, ap: pf.All(F.W{s, False{}, ld, n}, pre), aq: pf.All(F.W{s, False{}, ld, n}, post)) -> auth_flight.pf.Inv(F.St{F.W{s, True{}, ld, n}, List.append(&2, F.Leg, pre, F.Check{List.length(&2, F.Out, ld)} <> post)}):
   +zp = pf.fst({pf.leads(pre) == 0n : Nat}, {pf.leads(post) == 0n : Nat}, LLogicNat.auth_flight.pf.add_zero(pf.leads(pre), pf.leads(post), i))
   +zq = LLogicLogic.pf.snd({pf.leads(pre) == 0n : Nat}, {pf.leads(post) == 0n : Nat}, LLogicNat.auth_flight.pf.add_zero(pf.leads(pre), pf.leads(post), i))
@@ -558,7 +513,6 @@ def pf.core.land.got(-f: Nat, +ld: List<&2, F.Out>, +o: F.Out, ef: {f == List.le
   %Equal.sym(Nat, f, List.length(&2, F.Out, ld), ef) : {List.get(&2, F.Out, List.append(&2, F.Out, ld, [o]), _) == Some{o} : Maybe<&2, F.Out>}
   pf.get_snoc(F.Out, ld, o)
 
-# the leader stores the fetched credential: no other caller leads
 def pf.core.store(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +f: Nat, +c: Nat, +x: Nat, fl: Bool, +ld: List<&2, F.Out>, +n: Nat, +i: {Nat.add(pf.leads(pre), 1n+pf.leads(post)) == pf.holds(fl) : Nat}, ap: pf.All(F.W{F.Sto{x, False{}}, fl, ld, n}, pre), gl: pf.Lead(fl, ld, f), aq: pf.All(F.W{F.Sto{x, False{}}, fl, ld, n}, post)) -> auth_flight.pf.Inv(F.St{F.W{F.Sto{c, True{}}, fl, ld, n}, List.append(&2, F.Leg, pre, F.Land{f, F.Ok{c}} <> post)}):
   match fl:
     case True{}:
@@ -569,7 +523,6 @@ def pf.core.store(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +f: Nat, +c: Na
       (e, _) = gl
       auth_flight.pf.absurdF(auth_flight.pf.Inv(F.St{F.W{F.Sto{c, True{}}, False{}, ld, n}, List.append(&2, F.Leg, pre, F.Land{f, F.Ok{c}} <> post)}), e)
 
-# the leader lands: no other caller leads, and no flight is in flight
 def pf.core.land(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +f: Nat, +o: F.Out, +s: F.Sto, fl: Bool, +ld: List<&2, F.Out>, +n: Nat, +i: {Nat.add(pf.leads(pre), 1n+pf.leads(post)) == pf.holds(fl) : Nat}, ap: pf.All(F.W{s, fl, ld, n}, pre), gl: (pf.Lead(fl, ld, f) & pf.Kept(o, s)), aq: pf.All(F.W{s, fl, ld, n}, post)) -> auth_flight.pf.Inv(F.St{F.W{s, False{}, List.append(&2, F.Out, ld, [o]), n}, List.append(&2, F.Leg, pre, F.Served{Some{f}, o} <> post)}):
   match fl:
     case True{}:
@@ -583,8 +536,6 @@ def pf.core.land(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +f: Nat, +o: F.O
       (e, _) = lead
       auth_flight.pf.absurdF(auth_flight.pf.Inv(F.St{F.W{s, False{}, List.append(&2, F.Out, ld, [o]), n}, List.append(&2, F.Leg, pre, F.Served{Some{f}, o} <> post)}), e)
 
-# a caller that joined a flight takes its outcome once it landed; else it
-# waits on, its flight still in flight (gl)
 def pf.core.wait(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +f: Nat, +s: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, m: Maybe<&2, F.Out>, e: {List.get(&2, F.Out, ld, f) == m : Maybe<&2, F.Out>}, i: {Nat.add(pf.leads(pre), pf.leads(post)) == pf.holds(fl) : Nat}, ap: pf.All(F.W{s, fl, ld, n}, pre), gl: pf.Wt(fl, ld, f), aq: pf.All(F.W{s, fl, ld, n}, post)) -> auth_flight.pf.Inv(F.St{F.Adv.w(F.adv.wait.got(f, m, F.W{s, fl, ld, n})), List.append(&2, F.Leg, pre, F.Adv.l(F.adv.wait.got(f, m, F.W{s, fl, ld, n})) <> post)}):
   match m:
     case None{}:
@@ -592,7 +543,6 @@ def pf.core.wait(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, +f: Nat, +s: F.S
     case Some{+o}:
       pf.inv_of(F.W{s, fl, ld, n}, pre, F.Served{Some{f}, o}, post, i, ap, e, aq)
 
-# nothing is landed at index |ld|
 def pf.get_len(-A: Data, xs: List<&2, A>) -> {List.get(&2, A, xs, List.length(&2, A, xs)) == None{} : Maybe<&2, A>}:
   match xs:
     case Nil{}:
@@ -600,12 +550,10 @@ def pf.get_len(-A: Data, xs: List<&2, A>) -> {List.get(&2, A, xs, List.length(&2
     case h <> t:
       pf.get_len(A, t)
 
-# a caller that joins the flight in flight (flight |ld|, not landed)
 def pf.wt_new(+ld: List<&2, F.Out>) -> pf.Wt(True{}, ld, List.length(&2, F.Out, ld)):
   %Equal.sym(Maybe<&2, F.Out>, List.get(&2, F.Out, ld, List.length(&2, F.Out, ld)), None{}, pf.get_len(F.Out, ld)) : pf.WtM(_, True{}, ld, List.length(&2, F.Out, ld))
   ({==}, {==})
 
-# one caller's step, between the callers before it and after it
 def pf.core(+pre: List<&2, F.Leg>, +post: List<&2, F.Leg>, l: F.Leg, w: F.W, ok: Bool, i: {Nat.add(pf.leads(pre), Nat.add(pf.lead(l), pf.leads(post))) == pf.holds(F.W.fl(w)) : Nat}, ap: pf.All(w, pre), gl: pf.Good(w, l), aq: pf.All(w, post)) -> auth_flight.pf.Inv(F.St{F.Adv.w(F.adv(l, ok, w)), List.append(&2, F.Leg, pre, F.Adv.l(F.adv(l, ok, w)) <> post)}):
   match l:
     case F.Load{}:

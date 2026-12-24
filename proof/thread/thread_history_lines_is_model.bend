@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW thread_history_lines_is_model
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (thread_entry_reads), so the entry answers the model's count, spelled
-# (thm.reply).
-
 import Base
 import ../../bend/thread.bend as Th
 import ../../bend/ffi_thread.bend as FTh

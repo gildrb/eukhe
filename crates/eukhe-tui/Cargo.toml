@@ -8,23 +8,12 @@ description = "Terminal UI for Eukhe."
 
 [dependencies]
 eukhe-types = { path = "../eukhe-types" }
-# The compiled Bend core: the key binds' presses (the command-language
-# model), the transcript ledger, the pace, the stack and the paint decision
-# run as their Bend models.
 eukhe-bend = { path = "../eukhe-bend" }
-# The daemon-wire client the UI renders from.
 eukhe-client = { path = "../eukhe-client" }
-# Theme files, validation, name resolution and color math.
 eukhe-theme = { path = "../eukhe-theme" }
-# The build identity a daemon's hello is compared against.
 eukhe-build-info = { path = "../eukhe-build-info" }
-# The prefill's uncached prompt tokens: the added user text and tool
-# results counted with the session model's tokenizer (a leaf crate: it
-# links no engine).
 eukhe-tokens.workspace = true
 crossterm = { version = "0.28", features = ["event-stream"] }
-# Safe PTY creation, process-group control, and terminal window sizing for
-# the in-app interactive terminal pane.
 nix = { version = "0.29", features = ["term", "signal", "fs", "process"] }
 rustix = { version = "1", features = ["process", "termios"] }
 unicode-width = "0.2"
@@ -37,12 +26,10 @@ ignore = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 anyhow = "1"
-# Typed errors: every failure the UI shows is an enum, rendered at the row.
 thiserror = { workspace = true }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
-# Dictation: the temporary WAV file of a take goes away with the take.
 tempfile = "3"
 tracing = { workspace = true }
 

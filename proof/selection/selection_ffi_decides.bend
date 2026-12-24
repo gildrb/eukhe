@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW selection_ffi_decides
-#
-# Every decoder of bend/ffi_selection.bend reads back what the spec
-# spellers write for a value that fits (ent.*, from the wire round trips;
-# turned around to rewrite a decode into its value); the reply encoder
-# spells what sl_spell_reply spells (ent.reply). So a spelled input runs
-# the model's step and answers its reply.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../bend/ffi_selection.bend as F
@@ -15,9 +7,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../base/wire.bend as LWire
 import ./base.bend as LS
-
-# Decoders
-# --------
 
 def ent.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -50,7 +39,6 @@ def ent.row(+w: M.Wrap, +gs: List<&2, Nat>, +rest: String, h: {Selection.sl_gs_f
   %Equal.sym(Wr.Dec<List<&2, Nat>>, F.get_gs(Selection.sl_spell_gs(gs, rest)), Wr.Got{gs, rest}, ent.gs(gs, rest, h)) : {F.get_row.gs(w, _) == Wr.Got{M.Row{w, gs}, rest} : Wr.Dec<M.Row>}
   {==}
 
-# the row loop reads back x then t
 def ent.rows_go(+t: List<&2, M.Row>, x: M.Row, +rest: String, +hf: {Selection.sl_rows_fit(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~M.Row, ~F.get_row, List.length(&2, M.Row, t), F.get_row(Selection.sl_spell_rows.items(x <> t, rest))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, M.Row>>}:
   match t:
     case Nil{}:
@@ -110,9 +98,6 @@ def ent.ev(e: M.Ev, +rest: String, h: {Selection.sl_ev_fits(e) == True{} : Bool}
       %ent.nat(6n, rest, {==}) : {F.get_ev.go(_) == Wr.Got{M.EvChanged{}, rest} : Wr.Dec<M.Ev>}
       {==}
 
-# Reply
-# -----
-
 def ent.sel(m: Maybe<&2, M.Rng>, +rest: String) -> {F.put_sel(m, rest) == Selection.sl_spell_sel(m, rest) : String}:
   match m:
     case None{}:
@@ -153,7 +138,6 @@ def ent.pan(p: M.Pan, +rest: String) -> {F.put_pan(p, rest) == Selection.sl_spel
     case M.PanDown{}:
       {==}
 
-# the stepper's answer to a model answer
 def ent.reply(r: M.Res) -> {F.step.res(r) == (Selection.sl_live(r), Selection.sl_spell_reply(r)) : F.St & String}:
   match r:
     case M.Res{s, o}:

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_ffi_spelled
-# The spec's spelling is the entry's encoding (LB.cve.put_xreq), which the
-# entry answers with the model's expansion (cvar_ffi_is_expand), the
-# spec's (alias_expand_exact), spelled as the spec spells it.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

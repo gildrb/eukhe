@@ -6,7 +6,6 @@ use crate::Encoding;
 
 use super::taxonomy::{ModelIdentity, bare_of, classify_model};
 
-/// An embedded tokenizer a model's text is billed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ModelTokenizer {
   ClaudeV3,
@@ -35,7 +34,6 @@ impl ModelTokenizer {
     Self::O200k,
   ];
 
-  /// Catalog name and embedded vocabulary for each tokenizer.
   const fn metadata(self) -> (&'static str, Encoding) {
     match self {
       Self::ClaudeV3 => ("claude-v3", Encoding::ClaudeV3),
@@ -51,13 +49,11 @@ impl ModelTokenizer {
     }
   }
 
-  /// The tokenizer's catalog name (`Model.tokenizer`).
   #[must_use]
   pub const fn name(self) -> &'static str {
     self.metadata().0
   }
 
-  /// The tokenizer whose catalog name is `name`.
   #[must_use]
   pub fn from_name(name: &str) -> Option<Self> {
     Self::ALL
@@ -65,7 +61,6 @@ impl ModelTokenizer {
       .find(|tokenizer| tokenizer.name() == name)
   }
 
-  /// The embedded encoding this tokenizer counts with.
   #[must_use]
   pub const fn encoding(self) -> Encoding {
     self.metadata().1
@@ -85,9 +80,6 @@ fn claude_tokenizer(identity: &ModelIdentity) -> ModelTokenizer {
   }
 }
 
-/// GPT-5 and later bill text in `o200k_base`, GPT-3.5 and GPT-4 (Turbo) in
-/// `cl100k_base`. GPT-4.1, GPT-4.5, gpt-4o and the o-series are `o200k`
-/// too, which is the default for a model without a tokenizer.
 fn openai_tokenizer(identity: &ModelIdentity) -> Option<ModelTokenizer> {
   let revision = identity.revision?;
   if revision >= [5, 0, 0] {
@@ -100,7 +92,6 @@ fn openai_tokenizer(identity: &ModelIdentity) -> Option<ModelTokenizer> {
 fn resolve_uncached(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
   let identity = classify_model(provider, bare_of(model_id));
   let revision = identity.revision;
-  // `class` is a taxonomy id from the embedded class table.
   match identity.class {
     "anthropic" => Some(claude_tokenizer(&identity)),
     "qwen" => (revision >= Some([3, 5, 0])).then_some(ModelTokenizer::Qwen3),
@@ -112,7 +103,6 @@ fn resolve_uncached(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
   }
 }
 
-// Resolution is pure and catalog ids recur across providers and aliases.
 const MAX_TOKENIZER_CACHE_ENTRIES: usize = 2048;
 
 type CacheKey<'a> = (Cow<'a, str>, Cow<'a, str>);
@@ -120,10 +110,6 @@ type CacheKey<'a> = (Cow<'a, str>, Cow<'a, str>);
 static CACHE: LazyLock<Mutex<HashMap<CacheKey<'static>, Option<ModelTokenizer>>>> =
   LazyLock::new(|| Mutex::new(HashMap::with_capacity(MAX_TOKENIZER_CACHE_ENTRIES)));
 
-/// The exact locally embedded tokenizer for a model id on `provider` (`""`
-/// when unknown); `None` means the model has no embedded tokenizer and
-/// counts in `o200k_base`. Catalog policy, memoized per `(provider, id)` in
-/// a cache cleared whenever it reaches 2,048 entries.
 #[must_use]
 pub fn resolve_model_tokenizer(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
   let key = (Cow::Borrowed(provider), Cow::Borrowed(model_id));
@@ -157,7 +143,6 @@ mod tests {
     resolve_model_tokenizer(model_id, provider).map(ModelTokenizer::name)
   }
 
-  // Model-to-tokenizer routing cases.
   #[test]
   fn routes_only_tokenizer_generations_covered_by_embedded_vocabularies() {
     assert_eq!(tok("anthropic/claude-opus-4-7", ""), Some("claude-v47"));

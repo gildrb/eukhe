@@ -91,8 +91,6 @@ fn build_prompt(turn: u32) -> String {
   lines.join("\n")
 }
 
-/// Port of `codex-websocket-cached-probe.ts`: a tool loop over N turns
-/// printing per-request usage and WebSocket debug stats.
 #[tokio::test]
 #[ignore = "needs OPENAI_CODEX_API_KEY; run with --ignored --nocapture"]
 #[allow(clippy::too_many_lines)] // One probe script.

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cvar_toggle_twice
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
@@ -11,9 +9,6 @@ def pv.not_not(b: Bool) -> {Bool.not(Bool.not(b)) == b : Bool}:
       {==}
     case False{}:
       {==}
-
-# Toggle
-# ------
 
 def pv.G_some(+ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, +a: Cv.Ag, +x: Nat, +d: Cv.Decl, em: {Cv.find(ds, x) == Some{d} : Maybe<&2, Cv.Decl>}) -> {Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [a]), x) == Some{Cv.over(ds, a, x, Cv.chain(fam, ds, x, Cv.root.val(ds, cfg, x, d)))} : Maybe<&2, Cv.Val>}:
   +r = Cv.root.val(ds, cfg, x, d)
@@ -40,7 +35,6 @@ def pv.O_snoc_hit(+ds: List<&2, Cv.Decl>, +p: List<&2, Cv.Bind>, +ss: List<&2, C
   %Equal.sym(Maybe<&2, Cv.Val>, Cv.layer([s], ds, Cv.Agent{}, x, c), Some{Cv.Bind.val(s)}, LA.pv.layer_hit(s, ds, Cv.Agent{}, x, c, h)) : {Maybe.default(&2, Cv.Val, _, r) == Cv.Bind.val(s) : Cv.Val}
   {==}
 
-# a Bool set of x is valid whatever its Bool
 def pv.vb_at(m: Maybe<&2, Cv.Decl>, +x: Nat, +c1: Bool, +c2: Bool) -> {Cv.valid.at(m, Cv.Agent{}, Cv.Bind{x, Cv.VBool{c1}}) == Cv.valid.at(m, Cv.Agent{}, Cv.Bind{x, Cv.VBool{c2}}) : Bool}:
   match m:
     case None{}:
@@ -52,7 +46,6 @@ def pv.vb_hit(+ds: List<&2, Cv.Decl>, +x: Nat, +c1: Bool, +c2: Bool) -> {Cv.hit.
   %LA.cvar.pv.eq_refl(x) : {Cv.hit.when(_, ds, Cv.Agent{}, Cv.Bind{x, Cv.VBool{c1}}) == Cv.hit.when(_, ds, Cv.Agent{}, Cv.Bind{x, Cv.VBool{c2}}) : Bool}
   pv.vb_at(Cv.find(ds, x), x, c1, c2)
 
-# the second toggle of a Bool cvar, after the first hit or missed
 def pv.tog_b(w: Bool, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, +p: List<&2, Cv.Bind>, +ss: List<&2, Cv.Bind>, +x: Nat, +d: Cv.Decl, +em: {Cv.find(ds, x) == Some{d} : Maybe<&2, Cv.Decl>}, +b: Bool, +ew: {Cv.hit.at([Cv.Bind{x, Cv.VBool{Bool.not(b)}}], ds, Cv.Agent{}, x) == w : Bool}, +ey: {Cv.over(ds, Cv.Ag{p, ss}, x, Cv.chain(fam, ds, x, Cv.root.val(ds, cfg, x, d))) == Cv.VBool{b} : Cv.Val}) -> {Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.toggle(ds, cfg, fam, Cv.Ag{p, List.append(&2, Cv.Bind, ss, [Cv.Bind{x, Cv.VBool{Bool.not(b)}}])}, x)]), x) == Some{Cv.VBool{b}} : Maybe<&2, Cv.Val>}:
   match w:
     case True{}:
@@ -82,7 +75,6 @@ def pv.tog_b(w: Bool, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: Lis
       %Equal.sym(Maybe<&2, Cv.Val>, Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [a2]), x), Some{Cv.over(ds, a2, x, r)}, pv.G_some(ds, cfg, fam, a2, x, d, em)) : {_ == Some{Cv.VBool{b}} : Maybe<&2, Cv.Val>}
       Equal.cong(Cv.Val, Maybe<&2, Cv.Val>, y => Some{y}, Cv.over(ds, a2, x, r), Cv.VBool{b}, o2)
 
-# two toggles of a declared cvar, by the type of its value
 def pv.tog_y(y: Cv.Val, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, +p: List<&2, Cv.Bind>, +ss: List<&2, Cv.Bind>, +x: Nat, +d: Cv.Decl, +em: {Cv.find(ds, x) == Some{d} : Maybe<&2, Cv.Decl>}, +ey: {Cv.over(ds, Cv.Ag{p, ss}, x, Cv.chain(fam, ds, x, Cv.root.val(ds, cfg, x, d))) == y : Cv.Val}) -> {Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.toggle(ds, cfg, fam, Cv.toggle(ds, cfg, fam, Cv.Ag{p, ss}, x), x)]), x) == Cv.value(ds, cfg, List.append(&2, Cv.Ag, fam, [Cv.Ag{p, ss}]), x) : Maybe<&2, Cv.Val>}:
   match y:
     case Cv.VNat{+n}:

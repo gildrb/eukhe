@@ -1,10 +1,3 @@
-# eukhe: lemmas shared by the proofs of area account: the model's
-# usability is the spec's; the first usable account after unusable ones;
-# no usable account when every one is limited past now or dead; the
-# earliest limit after later ones; the model's wait is the spec's; no
-# login left when every login is dead; the reply's spelling is the
-# spec's; a request's Nats cut back into its marks
-
 import Base
 import ../../bend/account.bend as Ac
 import ../../bend/ffi_account.bend as FAc
@@ -12,10 +5,6 @@ import ../../laws/account.bend as Account
 import ../base/nat.bend as LNat
 import ../base/staging.bend as LStg
 
-# Numbers
-# -------
-
-# not a < b is b <= a
 def acb.nlt_le(a: Nat, b: Nat) -> {Bool.not(Nat.is_lt(a, b)) == Nat.is_le(b, a) : Bool}:
   match a b:
     case 0n 0n:
@@ -27,7 +16,6 @@ def acb.nlt_le(a: Nat, b: Nat) -> {Bool.not(Nat.is_lt(a, b)) == Nat.is_le(b, a) 
     case 1n+p 1n+q:
       acb.nlt_le(p, q)
 
-# a < b <= c: a < c
 def acb.lt_le(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool}, bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n r:
@@ -43,7 +31,6 @@ def acb.lt_le(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool}, bc
     case 1n+p 1n+q 1n+r:
       acb.lt_le(p, q, r, ab, bc)
 
-# not not b: b
 def acb.not_not(b: Bool, h: {Bool.not(Bool.not(b)) == True{} : Bool}) -> {b == True{} : Bool}:
   match b:
     case True{}:
@@ -51,10 +38,6 @@ def acb.not_not(b: Bool, h: {Bool.not(Bool.not(b)) == True{} : Bool}) -> {b == T
     case False{}:
       LStg.stg.absurdF({False{} == True{} : Bool}, h)
 
-# The first usable account
-# ------------------------
-
-# an account the spec finds usable the model does
 def acb.usable(+now: Nat, m: Ac.Mark, h: {Account.ac_usable(now, m) == True{} : Bool}) -> {Ac.free(now, m) == True{} : Bool}:
   match m:
     case Ac.Free{}:
@@ -65,7 +48,6 @@ def acb.usable(+now: Nat, m: Ac.Mark, h: {Account.ac_usable(now, m) == True{} : 
     case Ac.Dead{}:
       LStg.stg.absurdF({False{} == True{} : Bool}, h)
 
-# an account the spec finds unusable the model does not use
 def acb.unusable(+now: Nat, m: Ac.Mark, h: {Bool.not(Account.ac_usable(now, m)) == True{} : Bool}) -> {Ac.free(now, m) == False{} : Bool}:
   match m:
     case Ac.Free{}:
@@ -75,8 +57,6 @@ def acb.unusable(+now: Nat, m: Ac.Mark, h: {Bool.not(Account.ac_usable(now, m)) 
     case Ac.Dead{}:
       {==}
 
-# after accounts p none of which can serve, the usable m is the first
-# usable one, at the place the length of p
 def acb.first_at(+now: Nat, p: List<&2, Ac.Mark>, +m: Ac.Mark, +rest: List<&2, Ac.Mark>, +hp: {Account.ac_none_usable(now, p) == True{} : Bool}, hm: {Account.ac_usable(now, m) == True{} : Bool}) -> {Ac.first(now, List.append(&2, Ac.Mark, p, m <> rest)) == Some{List.length(&2, Ac.Mark, p)} : Maybe<&2, Nat>}:
   match p:
     case Nil{}:
@@ -89,10 +69,6 @@ def acb.first_at(+now: Nat, p: List<&2, Ac.Mark>, +m: Ac.Mark, +rest: List<&2, A
       %Equal.sym(Maybe<&2, Nat>, Ac.first(now, List.append(&2, Ac.Mark, t, m <> rest)), Some{List.length(&2, Ac.Mark, t)}, acb.first_at(now, t, m, rest, ht, hm)) : {Ac.first.of(False{}, _) == Some{1n+List.length(&2, Ac.Mark, t)} : Maybe<&2, Nat>}
       {==}
 
-# No usable account
-# -----------------
-
-# accounts dead or limited until e or later, e past now: none is usable
 def acb.first_none_from(+now: Nat, +e: Nat, ms: List<&2, Ac.Mark>, +he: {Nat.is_lt(now, e) == True{} : Bool}, +h: {Account.ac_all_from(e, ms) == True{} : Bool}) -> {Ac.first(now, ms) == None{} : Maybe<&2, Nat>}:
   match ms:
     case Nil{}:
@@ -111,8 +87,6 @@ def acb.first_none_from(+now: Nat, +e: Nat, ms: List<&2, Ac.Mark>, +he: {Nat.is_
           %Equal.sym(Maybe<&2, Nat>, Ac.first(now, t), None{}, acb.first_none_from(now, e, t, he, h)) : {Ac.first.of(False{}, _) == None{} : Maybe<&2, Nat>}
           {==}
 
-# accounts p dead or limited past e, then one limited until e (past now),
-# then ones dead or limited until e or later: none is usable
 def acb.first_none_at(+now: Nat, p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, Ac.Mark>, +he: {Nat.is_lt(now, e) == True{} : Bool}, +hp: {Account.ac_all_after(e, p) == True{} : Bool}, +hr: {Account.ac_all_from(e, rest) == True{} : Bool}) -> {Ac.first(now, List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest)) == None{} : Maybe<&2, Nat>}:
   match p:
     case Nil{}:
@@ -133,10 +107,6 @@ def acb.first_none_at(+now: Nat, p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, 
           %Equal.sym(Maybe<&2, Nat>, Ac.first(now, List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest)), None{}, acb.first_none_at(now, t, e, rest, he, hp, hr)) : {Ac.first.of(False{}, _) == None{} : Maybe<&2, Nat>}
           {==}
 
-# The earliest limit
-# ------------------
-
-# what the earliest limit answers: none, or a reset at e or later
 def acb.SF(+e: Nat, r: Maybe<&2, Ac.Soon>) -> Type:
   match r:
     case None{}:
@@ -171,8 +141,6 @@ def acb.until_sf(+e: Nat, +u: Nat, r: Maybe<&2, Ac.Soon>, hu: {Nat.is_le(e, u) =
         case Ac.Soon{+a, +t}:
           acb.pick_sf(e, Nat.is_le(u, t), u, a, t, hu, v)
 
-# accounts dead or limited until e or later: their earliest limit, if
-# any, resets at e or later
 def acb.from_sf(+e: Nat, ms: List<&2, Ac.Mark>, +h: {Account.ac_all_from(e, ms) == True{} : Bool}) -> acb.SF(e, Ac.soonest(ms)):
   match ms:
     case Nil{}:
@@ -188,8 +156,6 @@ def acb.from_sf(+e: Nat, ms: List<&2, Ac.Mark>, +h: {Account.ac_all_from(e, ms) 
         case Ac.Dead{}:
           acb.later_sf(e, Ac.soonest(t), acb.from_sf(e, t, h))
 
-# a limit until e before accounts whose earliest limit resets at e or
-# later is the earliest (the first on a tie)
 def acb.until_head(+e: Nat, r: Maybe<&2, Ac.Soon>, v: acb.SF(e, r)) -> {Ac.soonest.until(e, r) == Some{Ac.Soon{0n, e}} : Maybe<&2, Ac.Soon>}:
   match r:
     case None{}:
@@ -200,8 +166,6 @@ def acb.until_head(+e: Nat, r: Maybe<&2, Ac.Soon>, v: acb.SF(e, r)) -> {Ac.soone
           %Equal.sym(Bool, Nat.is_le(e, t), True{}, v) : {Ac.soonest.pick(_, e, a, t) == Some{Ac.Soon{0n, e}} : Maybe<&2, Ac.Soon>}
           {==}
 
-# accounts p dead or limited past e, then one limited until e, then ones
-# dead or limited until e or later: the earliest limit is that one's
 def acb.soonest_at(p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, Ac.Mark>, +hp: {Account.ac_all_after(e, p) == True{} : Bool}, hr: {Account.ac_all_from(e, rest) == True{} : Bool}) -> {Ac.soonest(List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest)) == Some{Ac.Soon{List.length(&2, Ac.Mark, p), e}} : Maybe<&2, Ac.Soon>}:
   match p:
     case Nil{}:
@@ -220,7 +184,6 @@ def acb.soonest_at(p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, Ac.Mark>, +hp:
           %Equal.sym(Maybe<&2, Ac.Soon>, Ac.soonest(List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest)), Some{Ac.Soon{List.length(&2, Ac.Mark, t), e}}, acb.soonest_at(t, e, rest, hp, hr)) : {Ac.later(_) == Some{Ac.Soon{1n+List.length(&2, Ac.Mark, t), e}} : Maybe<&2, Ac.Soon>}
           {==}
 
-# the model's wait is the spec's
 def acb.waits_may(+now: Nat, +cap: Nat, waits: Nat, +e: Nat) -> {Ac.waits_for(now, cap, waits, e) == Account.ac_may_wait(now, cap, waits, e) : Bool}:
   match waits:
     case 0n:
@@ -228,20 +191,12 @@ def acb.waits_may(+now: Nat, +cap: Nat, waits: Nat, +e: Nat) -> {Ac.waits_for(no
     case 1n+w:
       Equal.sym(Bool, Bool.not(Nat.is_lt(Nat.add(now, cap), e)), Nat.is_le(e, Nat.add(now, cap)), acb.nlt_le(Nat.add(now, cap), e))
 
-# accounts p dead or limited past e, then one limited until e (past now),
-# then ones dead or limited until e or later: the run waits for that one
-# or hands it on, as the spec's wait says (turned around: rewrites the
-# choice into it)
 def acb.limited_at(+now: Nat, +cap: Nat, +waits: Nat, +p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, Ac.Mark>, +he: {Nat.is_lt(now, e) == True{} : Bool}, +hp: {Account.ac_all_after(e, p) == True{} : Bool}, +hr: {Account.ac_all_from(e, rest) == True{} : Bool}) -> {Ac.limited.of(Account.ac_may_wait(now, cap, waits, e), List.length(&2, Ac.Mark, p), e) == Ac.choose(Ac.In{now, cap, waits, List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest)}) : Ac.Choice}:
   %Equal.sym(Maybe<&2, Nat>, Ac.first(now, List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest)), None{}, acb.first_none_at(now, p, e, rest, he, hp, hr)) : {Ac.limited.of(Account.ac_may_wait(now, cap, waits, e), List.length(&2, Ac.Mark, p), e) == Ac.choose.of(now, cap, waits, List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest), _) : Ac.Choice}
   %Equal.sym(Maybe<&2, Ac.Soon>, Ac.soonest(List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest)), Some{Ac.Soon{List.length(&2, Ac.Mark, p), e}}, acb.soonest_at(p, e, rest, hp, hr)) : {Ac.limited.of(Account.ac_may_wait(now, cap, waits, e), List.length(&2, Ac.Mark, p), e) == Ac.limited(now, cap, waits, _) : Ac.Choice}
   %Equal.sym(Bool, Ac.waits_for(now, cap, waits, e), Account.ac_may_wait(now, cap, waits, e), acb.waits_may(now, cap, waits, e)) : {Ac.limited.of(Account.ac_may_wait(now, cap, waits, e), List.length(&2, Ac.Mark, p), e) == Ac.limited.of(_, List.length(&2, Ac.Mark, p), e) : Ac.Choice}
   {==}
 
-# No login left
-# -------------
-
-# every login dead: none is usable
 def acb.dead_first(+now: Nat, ms: List<&2, Ac.Mark>, h: {Account.ac_all_dead(ms) == True{} : Bool}) -> {Ac.first(now, ms) == None{} : Maybe<&2, Nat>}:
   match ms:
     case Nil{}:
@@ -256,7 +211,6 @@ def acb.dead_first(+now: Nat, ms: List<&2, Ac.Mark>, h: {Account.ac_all_dead(ms)
           %Equal.sym(Maybe<&2, Nat>, Ac.first(now, t), None{}, acb.dead_first(now, t, h)) : {Ac.first.of(False{}, _) == None{} : Maybe<&2, Nat>}
           {==}
 
-# every login dead: none is limited
 def acb.dead_soonest(ms: List<&2, Ac.Mark>, h: {Account.ac_all_dead(ms) == True{} : Bool}) -> {Ac.soonest(ms) == None{} : Maybe<&2, Ac.Soon>}:
   match ms:
     case Nil{}:
@@ -271,16 +225,11 @@ def acb.dead_soonest(ms: List<&2, Ac.Mark>, h: {Account.ac_all_dead(ms) == True{
           %Equal.sym(Maybe<&2, Ac.Soon>, Ac.soonest(t), None{}, acb.dead_soonest(t, h)) : {Ac.later(_) == None{} : Maybe<&2, Ac.Soon>}
           {==}
 
-# every login dead: no login is left
 def acb.login(+now: Nat, +cap: Nat, +waits: Nat, +ms: List<&2, Ac.Mark>, +h: {Account.ac_all_dead(ms) == True{} : Bool}) -> {Ac.choose(Ac.In{now, cap, waits, ms}) == Ac.Login{} : Ac.Choice}:
   %Equal.sym(Maybe<&2, Nat>, Ac.first(now, ms), None{}, acb.dead_first(now, ms, h)) : {Ac.choose.of(now, cap, waits, ms, _) == Ac.Login{} : Ac.Choice}
   %Equal.sym(Maybe<&2, Ac.Soon>, Ac.soonest(ms), None{}, acb.dead_soonest(ms, h)) : {Ac.limited(now, cap, waits, _) == Ac.Login{} : Ac.Choice}
   {==}
 
-# The wire
-# --------
-
-# the reply's spelling is the spec's
 def acb.reply(c: Ac.Choice) -> {FAc.put_choice(c) == Account.ac_reply(c) : String}:
   match c:
     case Ac.Use{a}:
@@ -292,7 +241,6 @@ def acb.reply(c: Ac.Choice) -> {FAc.put_choice(c) == Account.ac_reply(c) : Strin
     case Ac.Login{}:
       {==}
 
-# the Nats of marks read back as those marks
 def acb.marks_back(ms: List<&2, Ac.Mark>) -> {FAc.marks(Account.ac_marks_nats(ms)) == Some{ms} : Maybe<&2, List<&2, Ac.Mark>>}:
   match ms:
     case Nil{}:
@@ -309,7 +257,6 @@ def acb.marks_back(ms: List<&2, Ac.Mark>) -> {FAc.marks(Account.ac_marks_nats(ms
           %Equal.sym(Maybe<&2, List<&2, Ac.Mark>>, FAc.marks(Account.ac_marks_nats(t)), Some{t}, acb.marks_back(t)) : {FAc.marks.cons(Ac.Dead{}, _) == Some{Ac.Dead{} <> t} : Maybe<&2, List<&2, Ac.Mark>>}
           {==}
 
-# what a read of marks answers: none, or marks whose Nats are xs
 def acb.MX(+xs: List<&2, Nat>, r: Maybe<&2, List<&2, Ac.Mark>>) -> Type:
   match r:
     case None{}:
@@ -324,8 +271,6 @@ def acb.cons_mx(+m: Ac.Mark, +rest: List<&2, Nat>, r: Maybe<&2, List<&2, Ac.Mark
     case Some{+ms}:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => Account.ac_mark_nats(m, z), rest, Account.ac_marks_nats(ms), v)
 
-# every read of marks is exact: the marks it answers are spelled by the
-# Nats it read
 def acb.marks_mx(xs: List<&2, Nat>) -> acb.MX(xs, FAc.marks(xs)):
   match xs:
     case Nil{}:
@@ -345,7 +290,6 @@ def acb.marks_mx(xs: List<&2, Nat>) -> acb.MX(xs, FAc.marks(xs)):
         case 3n+q:
           Unit{}
 
-# what a parse answers: none, or a request whose Nats are xs
 def acb.PX(+xs: List<&2, Nat>, r: Maybe<&2, Ac.In>) -> Type:
   match r:
     case None{}:
@@ -360,7 +304,6 @@ def acb.marks_px(+now: Nat, +cap: Nat, +waits: Nat, +rest: List<&2, Nat>, r: May
     case Some{+ms}:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => now <> cap <> waits <> z, rest, Account.ac_marks_nats(ms), v)
 
-# every parse is exact: a request it answers is spelled by the Nats it read
 def acb.parse_px(xs: List<&2, Nat>) -> acb.PX(xs, FAc.parse(xs)):
   match xs:
     case Nil{}:

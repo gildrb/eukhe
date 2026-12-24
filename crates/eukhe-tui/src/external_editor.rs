@@ -1,8 +1,5 @@
 use anyhow::{Context, Result};
 
-/// The editor command (TS `process.env.VISUAL || process.env.EDITOR`):
-/// `$VISUAL` falls through to `$EDITOR` when unset or empty; `None` when
-/// no non-empty command is configured at all.
 pub(crate) fn editor_command() -> Option<String> {
   let configured = |name: &str| {
     std::env::var(name)
@@ -12,22 +9,10 @@ pub(crate) fn editor_command() -> Option<String> {
   configured("VISUAL").or_else(|| configured("EDITOR"))
 }
 
-/// Run `command` on a temp file seeded with `text` and return the saved
-/// text (TS: the editor writes the file, the parent re-reads it).
-/// `Ok(None)` is a non-zero editor exit -- TS keeps the editor text and
-/// stays silent; the error is the IO/spawn failure TS swallows (surfaced
-/// instead: no swallowed errors). The temp file is created fresh -- a
-/// pre-existing path or symlink is never followed or truncated (TS has
-/// the same predictable name without `O_EXCL`; the owner-only 0600
-/// mode and the never-delete-a-pre-existing-path cleanup are
-/// deliberate deviations) -- and removed on every path past a
-/// successful create: we created it, we remove it.
 pub(crate) async fn edit(command: &str, text: &str) -> Result<Option<String>> {
   let millis = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or_default(|since| since.as_millis());
-  // The name shows in the user's editor buffer; the TS `pi-editor-*`
-  // form is scrubbed per the branding rule (a deliberate deviation).
   let path = std::env::temp_dir().join(format!("eukhe-editor-{millis}.md"));
   let mut options = std::fs::OpenOptions::new();
   options.write(true).create_new(true);
@@ -49,8 +34,6 @@ pub(crate) async fn edit(command: &str, text: &str) -> Result<Option<String>> {
         Err(error) => {
           Err(error).with_context(|| format!("read the edited draft back from {}", path.display()))
         }
-        // TS strips exactly one trailing newline
-        // (`readFileSync(tmp).replace(/\n$/, "")`).
         Ok(saved) => Ok(Some(saved.strip_suffix('\n').unwrap_or(&saved).to_string())),
       },
     }

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW settle_start
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/bits.bend as OBits

@@ -2,12 +2,6 @@ use std::fmt::Write as _;
 
 use super::*;
 
-/// Chunked snapshot streaming on the attach path (live TS goldens in
-/// `tests/goldens/chunked-attach-live-ts.json`): a `chunked_snapshot`
-/// client gets the attach response with the transcript stripped, followed
-/// by `session_snapshot_begin` / `session_snapshot_chunk` /
-/// `session_snapshot_end` records whose reassembly equals the full
-/// snapshot legacy clients receive.
 #[test]
 fn chunked_snapshot_attach_streams_begin_chunk_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -54,8 +48,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
     .expect("session id in create response")
     .to_string();
 
-  // A plain (capability-less) client attaches first so the turn's events
-  // stream; its result is also the no-capability echo golden.
   client.send_command(
     "a0",
     &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
@@ -77,10 +69,8 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
   );
   let (prompt_ack, mut turn_lines) = client.read_response_and_lines("p1");
   assert_eq!(prompt_ack["success"], true, "prompt failed");
-  // The turn_end event may precede the prompt reply (TS order).
   let _ = client.take_session_event(&mut turn_lines, "turn_end");
 
-  // Attach with the chunked_snapshot capability.
   let caps = serde_json::json!([
     "attach_snapshot",
     "event_sequence",
@@ -117,7 +107,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
     .collect();
   sorted_golden.sort();
   assert_eq!(data_keys, sorted_golden, "attach result key set");
-  // The transcript is gone from the streamed result.
   assert_eq!(data["snapshot"]["messages"], serde_json::json!([]));
   assert!(
     data.get("messages").is_none(),
@@ -136,7 +125,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
   );
   let snapshot_id = stream["id"].as_str().expect("snapshot id").to_string();
 
-  // begin / chunk / end records follow the response.
   let mut begin: Option<serde_json::Value> = None;
   let mut chunks: Vec<serde_json::Value> = Vec::new();
   let end = loop {
@@ -175,8 +163,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
   );
   assert_eq!(begin["activeSessionId"], serde_json::json!(session_id));
 
-  // Snapshot id: <activeSessionId>-<generation>-<sequence> from the event
-  // cursor, shared by the response descriptor and every record.
   let cursor = &end["lastEventCursor"];
   assert_eq!(
     snapshot_id,
@@ -191,8 +177,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
     assert_eq!(record["snapshotId"], serde_json::json!(snapshot_id));
   }
 
-  // Chunks: sequential indices, each record within the byte budget
-  // (a single oversized message travels alone).
   let golden_chunk_keys: Vec<String> = golden["chunk"]["keys"]
     .as_array()
     .expect("golden chunk keys")
@@ -226,7 +210,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
     );
   }
 
-  // End record closes the transfer with the counts and cursor.
   let golden_end_keys: Vec<String> = golden["end"]["keys"]
     .as_array()
     .expect("golden end keys")
@@ -247,8 +230,6 @@ fn chunked_snapshot_attach_streams_begin_chunk_end() {
   assert_eq!(end["lastEventSequence"], data["lastEventSequence"]);
   assert_eq!(end["lastEventCursor"], data["lastEventCursor"]);
 
-  // A legacy client still gets the full snapshot inside the response,
-  // and the reassembled chunk transcript equals it exactly.
   let (mut legacy, _hello) = Client::connect(&socket);
   legacy.send_command(
     "a2",

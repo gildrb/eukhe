@@ -10,7 +10,6 @@ use crate::facets::loader::{dispose_loaded_facets, FacetLoader, LoadedFacets};
 use crate::services::provider::RemoteServiceProvider;
 use crate::types::{Service, ServiceToken};
 
-/// An active host for one complete set of facets.
 #[derive(Clone)]
 pub struct FacetHost {
   kernel: FacetKernel,
@@ -18,27 +17,17 @@ pub struct FacetHost {
 }
 
 impl FacetHost {
-  /// The provider publishing the host's remotely exposable services.
   #[must_use]
   pub fn services(&self) -> &RemoteServiceProvider {
     &self.services
   }
 
-  /// Activate and replace facets with matching IDs without disconnecting
-  /// consumer service handles.
-  ///
   /// # Errors
-  ///
-  /// The TS reload failures; failures after cutover terminate the host.
   pub async fn reload(&self, facets: Vec<Arc<dyn Facet>>) -> Result<(), ChordError> {
     self.kernel.reload(facets).await
   }
 
-  /// Dispose every facet in reverse activation order. Idempotent.
-  ///
   /// # Errors
-  ///
-  /// Disposal failures, or a host that is reloading.
   pub async fn dispose(&self) -> Result<(), ChordError> {
     self.kernel.dispose().await
   }
@@ -53,12 +42,7 @@ impl fmt::Debug for FacetHost {
   }
 }
 
-/// Create an active host for one complete set of facets.
-///
 /// # Errors
-///
-/// Invalid facet IDs, setup failures, dependency failures, or activation
-/// failures (after cleaning the generation up).
 pub async fn create_facet_host(options: FacetOptions) -> Result<FacetHost, ChordError> {
   let kernel = FacetKernel::new(options)?;
   kernel.activate().await?;
@@ -79,7 +63,6 @@ impl FacetLoader for StaticFacetLoader {
   }
 }
 
-/// A loader returning the same facets every time.
 #[must_use]
 pub fn create_static_facet_loader(facets: Vec<Arc<dyn Facet>>) -> Arc<dyn FacetLoader> {
   Arc::new(StaticFacetLoader { facets })
@@ -128,7 +111,6 @@ impl FacetLoader for CombinedFacetLoader {
   }
 }
 
-/// A loader loading each loader in order and disposing them in reverse.
 #[must_use]
 pub fn combine_facet_loaders(loaders: Vec<Arc<dyn FacetLoader>>) -> Arc<dyn FacetLoader> {
   Arc::new(CombinedFacetLoader { loaders })
@@ -146,21 +128,12 @@ fn service_token(id: &str, local: bool) -> Result<ServiceToken, ChordError> {
   Ok(ServiceToken::new(id, local))
 }
 
-/// Define a remotely exposable service contract.
-///
 /// # Errors
-///
-/// An empty ID or one in the reserved `$chord.` namespace.
 pub fn define_service<T>(id: &str) -> Result<Service<T>, ChordError> {
   service_token(id, false).map(Service::new)
 }
 
-/// Define a process-local service contract whose implementations are
-/// values of type `T` (TS `defineService(id, { local: true })`).
-///
 /// # Errors
-///
-/// An empty ID or one in the reserved `$chord.` namespace.
 pub fn define_local_service<T>(id: &str) -> Result<Service<T>, ChordError> {
   service_token(id, true).map(Service::new)
 }

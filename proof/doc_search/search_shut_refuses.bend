@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_shut_refuses: the refused state answers before it reads
-# the event
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs

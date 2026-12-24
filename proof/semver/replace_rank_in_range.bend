@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW replace_rank_in_range
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../bend/semver.bend as Sv

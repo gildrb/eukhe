@@ -1,6 +1,3 @@
-// ---- helpers -------------------------------------------------------------
-
-/// Normalize CRLF/CR to LF and tabs to 4 spaces (TS normalizeText).
 #[must_use]
 pub fn normalize_text(text: &str) -> String {
   text
@@ -9,14 +6,6 @@ pub fn normalize_text(text: &str) -> String {
     .replace('\t', "    ")
 }
 
-/// Decode CSI-u Ctrl+letter re-encodings inside a pasted block (TS
-/// `handlePaste`'s pre-filter decode): a tmux popup with
-/// `extended-keys-format=csi-u` re-encodes control bytes inside bracketed
-/// paste as `ESC [ <codepoint> ; 5 u`. Decode them back to their literal
-/// byte so the per-char filter below keeps newlines instead of leaking the
-/// printable tail into the editor: both `a`-`z` (minus 96) and `A`-`Z`
-/// (minus 64) map to the control byte 1-26 (`j` -> LF); any other
-/// sequence stays literal.
 pub(crate) fn decode_paste_ctrl_sequences(text: &str) -> String {
   let bytes = text.as_bytes();
   let mut out = String::with_capacity(text.len());
@@ -38,7 +27,6 @@ pub(crate) fn decode_paste_ctrl_sequences(text: &str) -> String {
         continue;
       }
     }
-    // Push the full UTF-8 char starting at this byte.
     let ch = text[i..].chars().next().expect("a char starts here");
     out.push(ch);
     i += ch.len_utf8();
@@ -46,7 +34,6 @@ pub(crate) fn decode_paste_ctrl_sequences(text: &str) -> String {
   out
 }
 
-/// Split a string at a char (not byte) index.
 pub(crate) fn split_at_char(s: &str, char_idx: usize) -> (String, String) {
   let byte = s
     .char_indices()
@@ -68,7 +55,6 @@ pub(crate) fn char_at(s: &str, char_idx: usize) -> Option<char> {
   s.chars().nth(char_idx)
 }
 
-/// Decode a printable character from a key id ("" for control keys).
 pub(crate) fn decode_printable(input: &str) -> Option<String> {
   let (mods, key) = split_key_id(input);
   let printable = if key == "space" { " " } else { key };
@@ -89,7 +75,6 @@ fn split_key_id(input: &str) -> (&str, &str) {
   input.rsplit_once('+').unwrap_or(("", input))
 }
 
-/// Match `(?:^|[ \t])(?:@|...)...` symbol-token suffix used for @/# autocomplete.
 pub(crate) fn ends_with_symbol_token(text: &str) -> bool {
   let token = text
     .rsplit_once([' ', '\t'])
@@ -103,30 +88,23 @@ mod tests {
 
   #[test]
   fn decodes_csi_u_ctrl_letters_to_literal_bytes() {
-    // Ctrl+J inside a tmux csi-u paste decodes to LF (TS: cp - 96).
     assert_eq!(decode_paste_ctrl_sequences("\x1b[106;5u"), "\n");
-    // Uppercase form decodes the same control byte (cp - 64).
     assert_eq!(decode_paste_ctrl_sequences("\x1b[74;5u"), "\n");
-    // Ctrl+I is the tab byte; normalize_text expands it later.
     assert_eq!(decode_paste_ctrl_sequences("\x1b[105;5u"), "\t");
     assert_eq!(decode_paste_ctrl_sequences("\x1b[73;5u"), "\t");
   }
 
   #[test]
   fn leaves_non_matching_sequences_literal() {
-    // A non-ctrl modifier (shift) and out-of-range codepoints stay.
     assert_eq!(decode_paste_ctrl_sequences("\x1b[106;2u"), "\x1b[106;2u");
     assert_eq!(decode_paste_ctrl_sequences("\x1b[13;5u"), "\x1b[13;5u");
-    // Incomplete sequences and plain text pass through untouched.
     assert_eq!(decode_paste_ctrl_sequences("a\x1b[1"), "a\x1b[1");
     assert_eq!(decode_paste_ctrl_sequences("plain text"), "plain text");
-    // Multi-byte UTF-8 survives byte-wise scanning.
     assert_eq!(decode_paste_ctrl_sequences("héllo"), "héllo");
   }
 
   #[test]
   fn decodes_only_the_reencoded_ctrl_bytes_in_a_block() {
-    // A re-encoded newline inside otherwise-normal paste content.
     let input = "alpha\x1b[106;5ubeta";
     assert_eq!(decode_paste_ctrl_sequences(input), "alpha\nbeta");
   }

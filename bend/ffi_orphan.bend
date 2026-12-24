@@ -1,17 +1,3 @@
-# ffi_orphan: the compiled Bend core's entry for the orphan exit
-# (bend/orphan.bend). Rust `work_gate::orphan_decision` calls it through
-# `eukhe_bend::call`.
-#
-# Request (crates/eukhe-bend/WIRE.md): a record
-#   window: Maybe<Nat>   the lost-exit window in ms; None past the wire's
-#                        Nat range (it never expires)
-#   absent: Nat          the ms the supervisor has been unreachable
-#   work:   tag          0 Idle, 1 Ongoing
-# Reply: a record
-#   due:  Bool           whether the worker exits now (M.exit_due.at)
-#   exit: tag            0 Shut, 1 Handover (M.orphan_exit)
-# A malformed request or input left over answers the wire error form.
-
 import Base
 import ./wire.bend as W
 import ./orphan.bend as M
@@ -21,8 +7,6 @@ type Req is Data:
 
 type Reply is Data:
   Reply{due: Bool, exit: M.Exit}
-
-# Work: a tag
 
 def put_work(w: M.Work, rest: String) -> String:
   match w:
@@ -52,8 +36,6 @@ def get_work.of(r: W.Dec<Nat>) -> W.Dec<M.Work>:
 def get_work(s: String) -> W.Dec<M.Work>:
   get_work.of(W.get_nat(s))
 
-# Exit: a tag
-
 def put_exit(e: M.Exit, rest: String) -> String:
   match e:
     case M.Shut{}:
@@ -81,8 +63,6 @@ def get_exit.of(r: W.Dec<Nat>) -> W.Dec<M.Exit>:
 
 def get_exit(s: String) -> W.Dec<M.Exit>:
   get_exit.of(W.get_nat(s))
-
-# the window: a Maybe<Nat>
 
 def put_window(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -119,8 +99,6 @@ def get_window.of(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 def get_window(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_window.of(W.get_nat(s))
 
-# the request
-
 def put_req(q: Req, rest: String) -> String:
   match q:
     case Req{w, a, k}:
@@ -150,8 +128,6 @@ def get_req.window(r: W.Dec<Maybe<&2, Nat>>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.window(get_window(s))
 
-# the reply
-
 def put_reply(p: Reply, rest: String) -> String:
   match p:
     case Reply{d, e}:
@@ -174,7 +150,6 @@ def get_reply.due(r: W.Dec<Bool>) -> W.Dec<Reply>:
 def get_reply(s: String) -> W.Dec<Reply>:
   get_reply.due(W.get_bool(s))
 
-# the decision on a request
 def decide(q: Req) -> Reply:
   match q:
     case Req{w, a, +k}:

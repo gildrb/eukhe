@@ -1,11 +1,3 @@
-# eukhe: lemmas of LAW run_ffi_reads_only_requests (also used by
-# run_ffi_malformed_unless_request): whatever a decoder of the run entry
-# reads is the grammar's spelling of what it read, then its rest, and its
-# numbers fit the wire. Each stage carries the input spelled up to its
-# field (`pre`); the wire's exactness laws turn a read Nat or Bool into its
-# spelling (wire_nat_exact, wire_bool_exact) and a read Nat into one that
-# fits (wire_nat_decoded_fits); an unknown tag is Bad, so it reads nothing.
-
 import Base
 import ../../../bend/ffi_run.bend as FRn
 import ../../../bend/run/decision.bend as RnDecision
@@ -20,7 +12,6 @@ import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def dk.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
@@ -32,9 +23,6 @@ def dk.and4(-a: Bool, -b: Bool, -c: Bool, -d: Bool, ha: {a == True{} : Bool}, hb
 
 def dk.and5(-a: Bool, -b: Bool, -c: Bool, -d: Bool, -e: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}, hc: {c == True{} : Bool}, hd: {d == True{} : Bool}, he: {e == True{} : Bool}) -> {Bool.and(a, Bool.and(b, Bool.and(c, Bool.and(d, e)))) == True{} : Bool}:
   LAWireSpell.ws_and_tt(a, Bool.and(b, Bool.and(c, Bool.and(d, e))), ha, dk.and4(b, c, d, e, hb, hc, hd, he))
-
-# The limits
-# ----------
 
 def dk.Lim(s: String, d: Wr.Dec<RnDecision.Lim>) -> Type:
   match d:
@@ -86,9 +74,6 @@ def dk.lim.f0(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def dk.lim(+s: String) -> dk.Lim(s, FRn.get_lim(s)):
   dk.lim.f0(s, Wr.get_nat(s), {==})
 
-# The counts
-# ----------
-
 def dk.At(s: String, d: Wr.Dec<RnDecision.At>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -137,9 +122,6 @@ def dk.at.f0(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 
 def dk.at(+s: String) -> dk.At(s, FRn.get_at(s)):
   dk.at.f0(s, Wr.get_nat(s), {==})
-
-# The reply
-# ---------
 
 def dk.Reply(s: String, d: Wr.Dec<RnState.Reply>) -> Type:
   match d:
@@ -191,9 +173,6 @@ def dk.reply.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def dk.reply(+s: String) -> dk.Reply(s, FRn.get_reply(s)):
   dk.reply.go(s, Wr.get_nat(s), {==})
 
-# The message that ended a turn
-# -----------------------------
-
 def dk.Ended(s: String, d: Wr.Dec<RnState.Ended>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -217,9 +196,6 @@ def dk.ended.f0(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
 
 def dk.ended(+s: String) -> dk.Ended(s, FRn.get_ended(s)):
   dk.ended.f0(s, Wr.get_bool(s), {==})
-
-# The threshold and the compaction's end
-# --------------------------------------
 
 def dk.Th(s: String, d: Wr.Dec<RnDecision.Th>) -> Type:
   match d:
@@ -270,9 +246,6 @@ def dk.got.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 
 def dk.got(+s: String) -> dk.Got(s, FRn.get_got(s)):
   dk.got.go(s, Wr.get_nat(s), {==})
-
-# The recovery caps, the stuck reply, the recovery of the note
-# ------------------------------------------------------------
 
 def dk.RCfg(s: String, d: Wr.Dec<RnRecovery.RCfg>) -> Type:
   match d:
@@ -429,9 +402,6 @@ def dk.rk.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 def dk.rk(+s: String) -> dk.Rk(s, FRn.get_rk(s)):
   dk.rk.go(s, Wr.get_nat(s), {==})
 
-# The request
-# -----------
-
 def dk.Ask(s: String, d: Wr.Dec<FRn.Ask>) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -439,8 +409,6 @@ def dk.Ask(s: String, d: Wr.Dec<FRn.Ask>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a reply: the limits, the counts, the reply
-# the stream flag: the last field of a reply ask
 def dk.c0.f3(+s: String, +l: RnDecision.Lim, +t: RnDecision.At, +reply: RnState.Reply, +s3: String, pre: {s == Wr.put_nat(0n, Run.run_spell_lim(l, Run.run_spell_at(t, Run.run_spell_reply(reply, s3)))) : String}, fa: {Bool.and(Run.run.lim_fits(l), Run.run.at_fits(t)) == True{} : Bool}, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s3) == d : Wr.Dec<Bool>}) -> dk.Ask(s, FRn.get_ask.c0.f3(l, t, reply, d)):
   match d:
     case Wr.Got{+stream, +s4}:
@@ -471,7 +439,6 @@ def dk.c0.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# a message that ended a turn
 def dk.c1.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d: Wr.Dec<RnState.Ended>, xd: dk.Ended(s0, d)) -> dk.Ask(s, FRn.get_ask.c1.f0(d)):
   match d:
     case Wr.Got{+m, +s1}:
@@ -479,7 +446,6 @@ def dk.c1.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# a preparation: compacted, the threshold
 def dk.c2.f1(+s: String, +p: Bool, +s1: String, pre: {s == Wr.put_nat(2n, Wr.put_bool(p, s1)) : String}, d: Wr.Dec<RnDecision.Th>, xd: dk.Th(s1, d)) -> dk.Ask(s, FRn.get_ask.c2.f1(p, d)):
   match d:
     case Wr.Got{+th, +s2}:
@@ -494,7 +460,6 @@ def dk.c2.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(2n, s0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# a compaction's end: an overflow's, how it ended
 def dk.c3.f1(+s: String, +p: Bool, +s1: String, pre: {s == Wr.put_nat(3n, Wr.put_bool(p, s1)) : String}, d: Wr.Dec<RnState.Got>, xd: dk.Got(s1, d)) -> dk.Ask(s, FRn.get_ask.c3.f1(p, d)):
   match d:
     case Wr.Got{+got, +s2}:
@@ -509,7 +474,6 @@ def dk.c3.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(3n, s0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# a round's end: the limits, the rounds, a control, a reset
 def dk.c4.f3(+s: String, +l: RnDecision.Lim, +count: Nat, +stops: Bool, +s3: String, pre: {s == Wr.put_nat(4n, Run.run_spell_lim(l, Wr.put_nat(count, Wr.put_bool(stops, s3)))) : String}, fl: {Run.run.lim_fits(l) == True{} : Bool}, fc: {LawsBase.wire_fits(count) == True{} : Bool}, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s3) == d : Wr.Dec<Bool>}) -> dk.Ask(s, FRn.get_ask.c4.f3(l, count, stops, d)):
   match d:
     case Wr.Got{+reset, +s4}:
@@ -540,7 +504,6 @@ def dk.c4.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(4n, s0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# a recovery: the caps, the stuck reply, the recovery of the note, its row
 def dk.c5.f3(+s: String, +rc: RnRecovery.RCfg, +st: RnDecision.Stuck, +k: RnRecovery.Rk, +s3: String, pre: {s == Wr.put_nat(5n, Run.run_spell_rcfg(rc, Run.run_spell_stuck(st, Run.run_spell_rk(k, s3)))) : String}, fr: {Run.run.rcfg_fits(rc) == True{} : Bool}, fs: {Run.run.stuck_fits(st) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s3) == d : Wr.Dec<Nat>}) -> dk.Ask(s, FRn.get_ask.c5.f3(rc, st, k, d)):
   match d:
     case Wr.Got{+row, +s4}:
@@ -572,7 +535,6 @@ def dk.c5.f0(+s: String, +s0: String, pre: {s == Wr.put_nat(5n, s0) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# a failed poll: retryable, the failures, the retries
 def dk.c6.f2(+s: String, +p: Bool, +x: Nat, +s2: String, pre: {s == Wr.put_nat(6n, Wr.put_bool(p, Wr.put_nat(x, s2))) : String}, fx: {LawsBase.wire_fits(x) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> dk.Ask(s, FRn.get_ask.c6.f2(p, x, d)):
   match d:
     case Wr.Got{+y, +s3}:
@@ -619,7 +581,5 @@ def dk.ask.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def dk.ask(+s: String) -> dk.Ask(s, FRn.get_ask(s)):
   dk.ask.go(s, Wr.get_nat(s), {==})

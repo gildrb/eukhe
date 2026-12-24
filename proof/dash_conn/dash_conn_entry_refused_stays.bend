@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_refused_stays
-#
-# PROOF: an open with input is refused (its input is not empty); a refused
-# socket answers each step the refused error and stays refused (ers.go, by
-# induction on the inputs).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

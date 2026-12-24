@@ -9,25 +9,21 @@ use serde_json::{Map, Value};
 use crate::json_out::Format;
 use crate::public_command::{finish, run_parsed};
 
-/// The command the user typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Which {
   Undo,
   Diff,
 }
 
-/// What the command does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verb {
   Undo,
   Diff(DiffScope),
 }
 
-/// The parsed invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UndoCommand {
   verb: Verb,
-  /// The session id; `None`: the live session of the current directory.
   session: Option<String>,
   output: Format,
   daemon_socket: Option<String>,
@@ -59,7 +55,6 @@ fn parse(which: Which, args: &[String]) -> Result<UndoCommand, String> {
   Ok(command)
 }
 
-/// Run `eukhe undo` or `eukhe diff`; the process exit code.
 pub(crate) fn run_undo_command(which: Which, args: &[String]) -> i32 {
   let name = match which {
     Which::Undo => "undo",
@@ -104,8 +99,6 @@ fn run(command: &UndoCommand) -> Result<String> {
   })
 }
 
-/// The active session id of the live session `session`, or, without
-/// one, of the one live session in `cwd`.
 fn live_session(listed: &Value, session: Option<&str>, cwd: &str) -> Result<String> {
   let sessions = listed
     .get("sessions")
@@ -136,9 +129,6 @@ fn live_session(listed: &Value, session: Option<&str>, cwd: &str) -> Result<Stri
   }
 }
 
-/// A reply in the selected format: the shared text renderer's lines, or
-/// the reply as a pretty JSON document followed by a newline (the
-/// `print!` below adds no line of its own).
 fn render<T: serde::Serialize>(reply: &T, output: Format, text: fn(&T) -> String) -> String {
   match output {
     Format::Json => format!(

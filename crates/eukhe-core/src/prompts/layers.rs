@@ -1,12 +1,8 @@
 use crate::refinement::HarnessMemory;
 
-/// The core harness layer (file `layers/core.md`).
 pub const CORE_LAYER: &str = include_str!("layers/core.md");
-/// The mandatory usage layer (file `layers/usage.md`).
 pub const USAGE_LAYER: &str = include_str!("layers/usage.md");
-/// The opinionated guidelines layer (file `layers/opinionated.md`).
 pub const OPINIONATED_LAYER: &str = include_str!("layers/opinionated.md");
-/// The closing `<critical>` block (file `layers/critical.md`).
 pub const CRITICAL_LAYER: &str = include_str!("layers/critical.md");
 
 const HARNESS_MEMORY_OPEN: &str = "<!-- eukhe:harness-memory -->";
@@ -14,9 +10,6 @@ const HARNESS_MEMORY_CLOSE: &str = "<!-- /eukhe:harness-memory -->";
 const CHAT_MEMORY_OPEN: &str = "<!-- eukhe:chat-memory -->";
 const CHAT_MEMORY_CLOSE: &str = "<!-- /eukhe:chat-memory -->";
 
-/// Render a layer file for a session's memory: keep the unmarked lines and
-/// the blocks for `memory`, drop the other memory's blocks and every marker
-/// line (see the module docs).
 #[must_use]
 pub fn render_layer(layer: &str, memory: HarnessMemory) -> String {
   let mut rendered = String::with_capacity(layer.len());
@@ -79,17 +72,11 @@ pub(super) fn rendered_prefix(memory: HarnessMemory) -> [(Layer, String); 3] {
   PREFIX.map(|(layer, text)| (layer, render_layer(text, memory).trim().to_string()))
 }
 
-/// The three constant layers (core, usage, opinionated) rendered for
-/// `memory` and trimmed, with their names, in assembly order.
 #[must_use]
 pub fn constant_layers(memory: HarnessMemory) -> [(&'static str, String); 3] {
   rendered_prefix(memory).map(|(layer, text)| (layer.name, text))
 }
 
-/// The cache-stable layered prefix for `memory` without per-model
-/// additions: the three constant layers rendered for `memory`, joined with
-/// blank lines. A chat-memory session's prompt puts its memory layer in
-/// front of it; everything after is session-specific.
 #[must_use]
 pub fn static_prefix(memory: HarnessMemory) -> String {
   constant_layers(memory)
@@ -104,7 +91,6 @@ mod tests {
   #[test]
   fn static_prefix_is_layer_composition() {
     let prefix = static_prefix(HarnessMemory::Harness);
-    // Exact composition: the three constant layers.
     assert_eq!(
       prefix,
       format!(
@@ -126,7 +112,6 @@ mod tests {
     assert_eq!(render_layer(layer, HarnessMemory::Chat), "a\nb\nc1\nz\n");
   }
 
-  /// No marker line reaches a rendered layer, whatever the memory.
   #[test]
   fn rendered_layers_carry_no_marker_lines() {
     for memory in [HarnessMemory::Chat, HarnessMemory::Harness] {
@@ -136,9 +121,6 @@ mod tests {
     }
   }
 
-  /// Main in the `main-worker` shape (the user's approved design) routes
-  /// each message to its worker by tool choice instead of doing the work;
-  /// every other root does the user's tasks itself.
   #[test]
   fn main_routes_each_message_to_its_worker() {
     let root = crate::memory::memory_system_layer();
@@ -157,9 +139,6 @@ mod tests {
     }
   }
 
-  /// Main's worker runs on a chat of its own, as a top-level session
-  /// does: its layer opens as a session's own chat, never as a subagent
-  /// handed main's view, and carries the worker doctrine.
   #[test]
   fn the_worker_layer_is_its_own_chat_with_the_doctrine() {
     let root = crate::memory::memory_system_layer();

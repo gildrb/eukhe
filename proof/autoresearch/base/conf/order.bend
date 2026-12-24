@@ -1,7 +1,3 @@
-# eukhe: the decimal order (bend/autoresearch/dec.bend Dec.cmp) as the
-# order of the shifted integers of spec/autoresearch/stats.bend, and the
-# smallest metric (stats.bend low), for the proof of LAW confidence_exact
-
 import Base
 import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
@@ -13,7 +9,6 @@ import ../../metric_order_exact.bend as PArMetricOrderExact
 import ./nat.bend as CN
 import ./zint.bend as CZ
 
-# a negative sign on a zero magnitude does not move it
 def ac.off_neg(+K: Nat, A: Nat, +k: Nat) -> {CZ.ac.off(K, SS.Z{Nat.is_ne(A, 0n), SD.shift(k, A)}) == Nat.sub(K, SD.shift(k, A)) : Nat}:
   match A:
     case 0n:
@@ -45,7 +40,6 @@ def ac.sub_pos_lt(K: Nat, X: Nat, h0: {Nat.is_lt(0n, X) == True{} : Bool}, hx: {
     case 1n++k 1n++x:
       CN.ac.le_lt_trans(Nat.sub(k, x), k, 1n+k, CN.ac.sub_le_self(k, x), CN.ac.lt_succ(k))
 
-# a negative against a positive
 def ac.cross_lt(+K: Nat, A: Nat, B: Nat, +p: Nat, +q: Nat, +hx: {Nat.is_le(SD.shift(p, A), K) == True{} : Bool}) -> {SD.order.cross(Bool.and(Nat.is_eq(A, 0n), Nat.is_eq(B, 0n)), LT{}) == Nat.cmp(Nat.sub(K, SD.shift(p, A)), Nat.add(K, SD.shift(q, B))) : Cmp}:
   match A B:
     case 0n 0n:
@@ -64,7 +58,6 @@ def ac.cross_lt(+K: Nat, A: Nat, B: Nat, +p: Nat, +q: Nat, +hx: {Nat.is_le(SD.sh
       +Y = SD.shift(q, bb)
       Equal.sym(Cmp, Nat.cmp(Nat.sub(K, X), Nat.add(K, Y)), LT{}, CN.ac.cmp_lt(Nat.sub(K, X), Nat.add(K, Y), CN.ac.lt_le_trans(Nat.sub(K, X), K, Nat.add(K, Y), ac.sub_pos_lt(K, X, CZ.ac.shift_pos(p, a), hx), CN.ac.le_add(K, Y))))
 
-# a positive against a negative
 def ac.cross_gt(+K: Nat, A: Nat, B: Nat, +p: Nat, +q: Nat, +hy: {Nat.is_le(SD.shift(q, B), K) == True{} : Bool}) -> {SD.order.cross(Bool.and(Nat.is_eq(A, 0n), Nat.is_eq(B, 0n)), GT{}) == Nat.cmp(Nat.add(K, SD.shift(p, A)), Nat.sub(K, SD.shift(q, B))) : Cmp}:
   match A B:
     case 0n 0n:
@@ -82,7 +75,6 @@ def ac.cross_gt(+K: Nat, A: Nat, B: Nat, +p: Nat, +q: Nat, +hy: {Nat.is_le(SD.sh
       +Y = SD.shift(q, bb)
       Equal.sym(Cmp, Nat.cmp(Nat.add(K, X), Nat.sub(K, Y)), GT{}, CN.ac.cmp_gt(Nat.add(K, X), Nat.sub(K, Y), CN.ac.le_lt_trans(Nat.sub(K, Y), K, Nat.add(K, X), CN.ac.sub_le_self(K, Y), ac.lt_add_pos(K, X, CZ.ac.shift_pos(p, a)))))
 
-# the order of two decimals at a scale is that of their shifted integers
 def ac.ord_off(a: ArD.Dec, b: ArD.Dec, +sc: Nat, +K: Nat, +la: {Nat.is_le(ArT.scale(a), sc) == True{} : Bool}, +lb: {Nat.is_le(ArT.scale(b), sc) == True{} : Bool}, +ra: {CZ.ac.rng(K, SS.z(a, sc)) == True{} : Bool}, +rb: {CZ.ac.rng(K, SS.z(b, sc)) == True{} : Bool}) -> {SD.order(a, b) == Nat.cmp(CZ.ac.off(K, SS.z(a, sc)), CZ.ac.off(K, SS.z(b, sc))) : Cmp}:
   match a b:
     case ArD.Dec{False{}, +da, +sa} ArD.Dec{False{}, +db, +sb}:
@@ -112,18 +104,12 @@ def ac.ord_off(a: ArD.Dec, b: ArD.Dec, +sc: Nat, +K: Nat, +la: {Nat.is_le(ArT.sc
       %Equal.sym(Nat, CZ.ac.off(K, SS.Z{Nat.is_ne(B, 0n), SD.shift(q, B)}), Nat.sub(K, SD.shift(q, B)), ac.off_neg(K, B, q)) : {SD.order.cross(Bool.and(SD.zero(da), SD.zero(db)), GT{}) == Nat.cmp(Nat.add(K, SD.shift(Nat.sub(sc, sa), SD.num(da))), _) : Cmp}
       ac.cross_gt(K, SD.num(da), B, Nat.sub(sc, sa), q, ac.rng_neg(K, B, q, rb))
 
-# Dec.cmp is the order of the shifted integers
 def ac.dcmp(+a: ArD.Dec, +b: ArD.Dec, +sc: Nat, +K: Nat, +wa: {SD.Wf(a) == True{} : Bool}, +wb: {SD.Wf(b) == True{} : Bool}, +la: {Nat.is_le(ArT.scale(a), sc) == True{} : Bool}, +lb: {Nat.is_le(ArT.scale(b), sc) == True{} : Bool}, +ra: {CZ.ac.rng(K, SS.z(a, sc)) == True{} : Bool}, +rb: {CZ.ac.rng(K, SS.z(b, sc)) == True{} : Bool}) -> {ArD.Dec.cmp(a, b) == Nat.cmp(CZ.ac.off(K, SS.z(a, sc)), CZ.ac.off(K, SS.z(b, sc))) : Cmp}:
   Equal.trans(Cmp, ArD.Dec.cmp(a, b), SD.order(a, b), Nat.cmp(CZ.ac.off(K, SS.z(a, sc)), CZ.ac.off(K, SS.z(b, sc))), Autoresearch.metric_order_exact(a, b, wa, wb), ac.ord_off(a, b, sc, K, la, lb, ra, rb))
 
-# The smallest metric
-# -------------------
-
-# a decimal's shifted integer at scale sc
 def ac.o(+K: Nat, +sc: Nat, d: ArD.Dec) -> Nat:
   CZ.ac.off(K, SS.z(d, sc))
 
-# well formed, at most the scale, at least -K
 def ac.good(+K: Nat, +sc: Nat, +d: ArD.Dec) -> Bool:
   Bool.and(SD.Wf(d), Bool.and(Nat.is_le(ArT.scale(d), sc), CZ.ac.rng(K, SS.z(d, sc))))
 
@@ -134,7 +120,6 @@ def ac.allgood(+K: Nat, +sc: Nat, vs: List<&2, ArD.Dec>) -> Bool:
     case v <> t:
       Bool.and(ac.good(K, sc, v), ac.allgood(K, sc, t))
 
-# every v of vs is at least c
 def ac.ge(+K: Nat, +sc: Nat, vs: List<&2, ArD.Dec>, +c: Nat) -> Bool:
   match vs:
     case Nil{}:
@@ -151,11 +136,9 @@ def ac.g_sc(+K: Nat, +sc: Nat, +d: ArD.Dec, +h: {ac.good(K, sc, d) == True{} : B
 def ac.g_rng(+K: Nat, +sc: Nat, +d: ArD.Dec, +h: {ac.good(K, sc, d) == True{} : Bool}) -> {CZ.ac.rng(K, SS.z(d, sc)) == True{} : Bool}:
   CN.ac.and_r(Nat.is_le(ArT.scale(d), sc), CZ.ac.rng(K, SS.z(d, sc)), CN.ac.and_r(SD.Wf(d), Bool.and(Nat.is_le(ArT.scale(d), sc), CZ.ac.rng(K, SS.z(d, sc))), h))
 
-# Dec.cmp of good decimals is the order of their shifted integers
 def ac.gcmp(+K: Nat, +sc: Nat, +a: ArD.Dec, +b: ArD.Dec, +ga: {ac.good(K, sc, a) == True{} : Bool}, +gb: {ac.good(K, sc, b) == True{} : Bool}) -> {ArD.Dec.cmp(a, b) == Nat.cmp(ac.o(K, sc, a), ac.o(K, sc, b)) : Cmp}:
   ac.dcmp(a, b, sc, K, ac.g_wf(K, sc, a, ga), ac.g_wf(K, sc, b, gb), ac.g_sc(K, sc, a, ga), ac.g_sc(K, sc, b, gb), ac.g_rng(K, sc, a, ga), ac.g_rng(K, sc, b, gb))
 
-# a lower bound of every v stays one below a smaller c
 def ac.ge_mono(+K: Nat, +sc: Nat, vs: List<&2, ArD.Dec>, +c: Nat, +c2: Nat, +h: {Nat.is_le(c2, c) == True{} : Bool}, +g: {ac.ge(K, sc, vs, c) == True{} : Bool}) -> {ac.ge(K, sc, vs, c2) == True{} : Bool}:
   match vs:
     case Nil{}:
@@ -170,7 +153,6 @@ def ac.low_good.at(less: Bool, +K: Nat, +sc: Nat, +w: ArD.Dec, +m: ArD.Dec, +gw:
     case False{}:
       gm
 
-# the smallest of good decimals is good
 def ac.low_good(+K: Nat, +sc: Nat, +v: ArD.Dec, vs: List<&2, ArD.Dec>, +gv: {ac.good(K, sc, v) == True{} : Bool}, +gs: {ac.allgood(K, sc, vs) == True{} : Bool}) -> {ac.good(K, sc, ArT.low(v, vs)) == True{} : Bool}:
   match vs:
     case Nil{}:
@@ -179,7 +161,6 @@ def ac.low_good(+K: Nat, +sc: Nat, +v: ArD.Dec, vs: List<&2, ArD.Dec>, +gv: {ac.
       +m = ArT.low(v, t)
       ac.low_good.at(Cmp.is_lt(ArD.Dec.cmp(w, m)), K, sc, w, m, CN.ac.and_l(ac.good(K, sc, w), ac.allgood(K, sc, t), gs), ac.low_good(K, sc, v, t, gv, CN.ac.and_r(ac.good(K, sc, w), ac.allgood(K, sc, t), gs)))
 
-# the smallest: at most v, at most every one of vs
 def ac.LowP(+K: Nat, +sc: Nat, +v: ArD.Dec, vs: List<&2, ArD.Dec>, +l: ArD.Dec) -> Bool:
   Bool.and(Nat.is_le(ac.o(K, sc, l), ac.o(K, sc, v)), ac.ge(K, sc, vs, ac.o(K, sc, l)))
 

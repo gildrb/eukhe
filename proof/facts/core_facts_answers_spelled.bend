@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW core_facts_answers_spelled
-#
-# PROOF: the grammar's spelling is the entry's writer (LA.fs.req), whose
-# request reads back whole (LA.pc.f_req); nothing is left, so the entry
-# answers, and its answer is the spelled reply (LA.fs.answer).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx

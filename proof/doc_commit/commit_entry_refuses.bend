@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW commit_entry_refuses
-#
-# PROOF: the entry answers either a request's choice or the one error
-# form; every choice opens with a tag, a count or a length, never 'E'
-# (wire_nat_not_err); so an answer that opens with 'E' is the error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
@@ -40,7 +34,6 @@ def dcw.ok_verdict(v: Cm.Verdict) -> {LawsBase.wire_opens_err(FCm.put_verdict(v)
     case Cm.Summary{ns, p}:
       {==}
 
-# a request's choice is a value, never the error form
 def dcw.answer_ok(q: FCm.Req) -> {LawsBase.wire_opens_err(FCm.answer(q)) == False{} : Bool}:
   match q:
     case FCm.QCheck{ms}:

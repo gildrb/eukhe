@@ -9,7 +9,6 @@ use crate::frame::{Capture, Rgba};
 use crate::geometry::{GlobalRect, PixelSize};
 use crate::types::{Support, Window};
 
-/// Asks for Composite 0.2, which names window pixmaps.
 pub(super) fn composite(conn: &RustConnection) -> Result<Support, XError> {
   let version = conn.composite_query_version(0, 4)?.reply()?;
   Ok(
@@ -27,7 +26,6 @@ fn failed(detail: String) -> Error {
   })
 }
 
-/// How a drawable's pixels are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PixelFormat {
   order: ImageOrder,
@@ -37,14 +35,12 @@ struct PixelFormat {
   alpha: Alpha,
 }
 
-/// A 32-bit ARGB visual's alpha is premultiplied; other visuals are opaque.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Alpha {
   Opaque,
   Premultiplied(u32),
 }
 
-/// One channel of `pixel` under `mask`, scaled to 8 bits.
 fn channel(pixel: u32, mask: u32) -> u8 {
   if mask == 0 {
     return 0;
@@ -54,7 +50,6 @@ fn channel(pixel: u32, mask: u32) -> u8 {
   u8::try_from(u64::from(value) * 255 / u64::from(max)).unwrap_or(u8::MAX)
 }
 
-/// 32-bit pixels of `size` as straight RGBA; `None` when `data` is short.
 fn to_rgba(data: &[u8], format: PixelFormat, size: PixelSize) -> Option<Vec<u8>> {
   let pixels = size.rgba_len()? / 4;
   let words = data.get(..pixels * 4)?;
@@ -85,7 +80,6 @@ fn to_rgba(data: &[u8], format: PixelFormat, size: PixelSize) -> Option<Vec<u8>>
 }
 
 impl X11 {
-  /// The pixels of a 32-bit visual `visual` of `depth`.
   fn format(&self, visual: xproto::Visualid, depth: u8) -> Result<PixelFormat, Error> {
     let setup = self.conn.setup();
     let bits = setup
@@ -124,7 +118,6 @@ impl X11 {
     })
   }
 
-  /// `window`'s content, shadow excluded.
   pub(in crate::linux) fn capture(&self, window: &Window) -> Result<Capture, Error> {
     let client = XWindow::of(&window.id)?;
     let placed = self
@@ -140,8 +133,6 @@ impl X11 {
     }
   }
 
-  /// The window read from the pixmap of the innermost redirected window
-  /// holding it; `None` when no window from it up to the root is.
   fn capture_named(&self, client: XWindow, placed: GlobalRect) -> Result<Option<Capture>, Error> {
     let mut chain = vec![client.0];
     while let Some(parent) = chain.last().and_then(|last| self.parent(*last)) {
@@ -191,7 +182,6 @@ impl X11 {
       .map_err(XError::from)?
       .reply()
       .map_err(XError::from)?;
-    // The pixmap starts at the holder's outer corner, border included.
     let border = i32::from(geometry.border_width);
     let x = placed.x - (i32::from(origin.dst_x) - border);
     let y = placed.y - (i32::from(origin.dst_y) - border);
@@ -207,8 +197,6 @@ impl X11 {
     })
   }
 
-  /// The part of `rect` on the root window, read from the screen under a
-  /// server grab so nothing moves over it between the check and the read.
   fn capture_screen(&self, rect: GlobalRect) -> Result<Capture, Error> {
     let screen = self
       .conn
@@ -297,7 +285,6 @@ impl X11 {
   }
 }
 
-/// The overlap of two rectangles; `None` when they do not meet.
 fn intersect(a: GlobalRect, b: GlobalRect) -> Option<GlobalRect> {
   let end = |rect: GlobalRect, width: u32| i64::from(rect.x) + i64::from(width);
   let left = a.x.max(b.x);
@@ -354,7 +341,6 @@ mod tests {
       width: 1,
       height: 1,
     };
-    // Half-transparent white, premultiplied: 0x80 in every channel.
     assert_eq!(
       to_rgba(&[0x80, 0x80, 0x80, 0x80], argb, size),
       Some(vec![0xff, 0xff, 0xff, 0x80])

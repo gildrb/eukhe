@@ -43,8 +43,6 @@ fn consecutive_repeats_coalesce_into_one_toast() {
   assert_eq!(labels.len(), 1, "three copies are one toast, not rows");
   assert_eq!(labels[0], "Copied to clipboard (x3)");
   assert_eq!(toasts.entries.len(), 1);
-  // The TTL reset: half the TTL twice stays inside a refreshed
-  // window (an unrefreshed toast expires before the second half).
   toasts.age_by(TOAST_TTL / 2);
   toasts.push("Copied to clipboard");
   toasts.age_by(TOAST_TTL / 2);

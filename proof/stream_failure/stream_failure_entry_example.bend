@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

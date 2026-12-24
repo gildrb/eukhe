@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of laws/autoresearch/events.bend (and the
-# history laws built on them) share: the code's tests against the laws'
-# words, and the state each accepted event leaves
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
@@ -14,9 +10,6 @@ import ../../../laws/autoresearch/events.bend as AutoresearchEvents
 import ./step.bend as AS
 import ./log.bend as AgLog
 import ./accept.bend as AA
-
-# Logic
-# -----
 
 def ev.unwrap(-A: Data, d: A, m: Maybe<&2, A>) -> A:
   match m:
@@ -35,7 +28,6 @@ def ev.MN(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       G
 
-# no value is nothing: anything follows
 def ev.none_some(-A: Data, -G: Type, -b: A, e: {None{} == Some{b} : Maybe<&2, A>}) -> G:
   %e : ev.MN(A, _, G)
   Unit{}
@@ -50,7 +42,6 @@ def ev.bnot(b: Bool) -> Bool:
     case False{}:
       True{}
 
-# Some{True} is not Some{False}
 def ev.tf(-G: Type, e: {Some{True{}} == Some{False{}} : Maybe<&2, Bool>}) -> G:
   Logic.absurd_true(G, ev.some_inj(Bool, True{}, False{}, e))
 
@@ -64,10 +55,6 @@ def ev.and_false(b: Bool) -> {Bool.and(b, False{}) == False{} : Bool}:
     case False{}:
       {==}
 
-# Rows
-# ----
-
-# the code's snoc is the append the laws speak of
 def ev.app(rs: List<&2, ArS.Row>, -ys: List<&2, ArS.Row>) -> {ArS.snoc(rs, ys) == List.append(&2, ArS.Row, rs, ys) : List<&2, ArS.Row>}:
   match rs:
     case Nil{}:
@@ -82,7 +69,6 @@ def ev.app_nil(rs: List<&2, ArS.Row>) -> {rs == List.append(&2, ArS.Row, rs, Nil
     case +r <> t:
       Equal.cong(List<&2, ArS.Row>, List<&2, ArS.Row>, x => r <> x, t, List.append(&2, ArS.Row, t, Nil{}), ev.app_nil(t))
 
-# the rows a pending run leaves when abandoned, under any metric name
 def ev.abandons(-c: Maybe<&2, ArS.Cfg>, +seg: Nat, -mode: ArS.Mode, +runs: List<&2, ArS.Row>, pend: Maybe<&2, ArS.Pend>, +m: String) -> AutoresearchEvents.ar_abandons(ArS.St{c, seg, mode, runs, pend}, ArS.snoc(runs, ArS.abandon(m, seg, pend))):
   match pend:
     case None{}:
@@ -96,16 +82,12 @@ def ev.abandons(-c: Maybe<&2, ArS.Cfg>, +seg: Nat, -mode: ArS.Mode, +runs: List<
             case Some{+b}:
               (ArS.row(m, seg, ArS.Pend{id, kvs, Some{b}}, None{}, ""), (ev.app(runs, [ArS.row(m, seg, ArS.Pend{id, kvs, Some{b}}, None{}, "")]), {==}))
 
-# Init
-# ----
-
 def ev.name(+m: String, b: Bool, h: {AutoresearchEvents.ar_name_ok(m) == b : Bool}) -> {ArP.name_ok(m) == b : Bool}:
   Equal.trans(Bool, ArP.name_ok(m), Bool.and(SL.nonempty(m), SL.all_name(m)), b, Equal.sym(Bool, Bool.and(SL.nonempty(m), SL.all_name(m)), ArP.name_ok(m), AS.as.name(m)), h)
 
 def ev.cap(+m: Maybe<&2, Nat>, b: Bool, h: {ArM.ar_cap_ok(m) == b : Bool}) -> {ArP.cap_ok(m) == b : Bool}:
   Equal.trans(Bool, ArP.cap_ok(m), ArM.ar_cap_ok(m), b, Equal.sym(Bool, ArM.ar_cap_ok(m), ArP.cap_ok(m), AS.as.cap(m)), h)
 
-# a configuration with a METRIC name and a cap of at least 1 has no error
 def ev.err_none(+c: ArS.Cfg, name: {AutoresearchEvents.ar_name_ok(ArS.Cfg.metric(c)) == True{} : Bool}, cap: {ArM.ar_cap_ok(ArS.Cfg.max(c)) == True{} : Bool}) -> {ArP.init.err(c) == None{} : Maybe<&2, String>}:
   %Equal.sym(Bool, ArP.name_ok(ArS.Cfg.metric(c)), True{}, ev.name(ArS.Cfg.metric(c), True{}, name)) : {ArP.init.err.name(_, ArS.Cfg.max(c)) == None{} : Maybe<&2, String>}
   %Equal.sym(Bool, ArP.cap_ok(ArS.Cfg.max(c)), True{}, ev.cap(ArS.Cfg.max(c), True{}, cap)) : {ArP.init.err.max(_) == None{} : Maybe<&2, String>}
@@ -122,14 +104,9 @@ def ev.dir(a: ArS.Dir, b: ArS.Dir) -> {ArP.dir_eq(a, b) == ArM.ar_dir_eq(a, b) :
     case ArS.Higher{} ArS.Higher{}:
       {==}
 
-# the code's same kind is the law's
 def ev.same(+o: ArS.Cfg, +c: ArS.Cfg) -> {ArP.same(o, c) == Bool.and(String.eq(ArS.Cfg.metric(o), ArS.Cfg.metric(c)), ArM.ar_dir_eq(ArS.Cfg.dir(o), ArS.Cfg.dir(c))) : Bool}:
   Equal.cong(Bool, Bool, x => Bool.and(String.eq(ArS.Cfg.metric(o), ArS.Cfg.metric(c)), x), ArP.dir_eq(ArS.Cfg.dir(o), ArS.Cfg.dir(c)), ArM.ar_dir_eq(ArS.Cfg.dir(o), ArS.Cfg.dir(c)), ev.dir(ArS.Cfg.dir(o), ArS.Cfg.dir(c)))
 
-# What accepted steps leave
-# -------------------------
-
-# a G about the state after an accepted step, trivial at a refusal
 def ev.After(r: ArS.Res, G: ArS.St -> Type) -> Type:
   match r:
     case ArS.Took{s2, eff, stop}:
@@ -141,7 +118,6 @@ def ev.after(-r: ArS.Res, -G: ArS.St -> Type, -s2: ArS.St, -eff: ArS.Eff, -stop:
   %ok : ev.After(_, G)
   h
 
-# the state an accepted start leaves
 def ev.BeginSt(+s: ArS.St, +n: Nat, s2: ArS.St) -> Type:
   {s2 == ArS.St{ArM.ar_cfg(s), ArM.ar_seg(s), ArM.ar_mode(s), ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)), Some{ArS.Pend{n, Nil{}, None{}}}} : ArS.St}
 
@@ -166,7 +142,6 @@ def ev.begin.walk(s: ArS.St, +n: Nat) -> ev.After(ArP.step(s, ArS.Begin{n}), s2 
 def ev.begin_st(+s: ArS.St, +n: Nat, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.step(s, ArS.Begin{n}) == ArS.Took{s2, eff, stop} : ArS.Res}) -> ev.BeginSt(s, n, s2):
   ev.after(ArP.step(s, ArS.Begin{n}), s2 => ev.BeginSt(s, n, s2), s2, eff, stop, ok, ev.begin.walk(s, n))
 
-# a line, an end or the mode keeps the configuration, segment and rows
 def ev.Same(+s: ArS.St, s2: ArS.St) -> Type:
   {ArM.ar_cfg(s2) == ArM.ar_cfg(s) : Maybe<&2, ArS.Cfg>} & ({ArM.ar_seg(s2) == ArM.ar_seg(s) : Nat} & {ArM.ar_runs(s2) == ArM.ar_runs(s) : List<&2, ArS.Row>})
 
@@ -222,7 +197,6 @@ def ev.snd(p: List<&2, ArS.Row> & Bool) -> Bool:
   (a, b) = p
   b
 
-# the state an accepted flag leaves
 def ev.FlagSt(+s: ArS.St, +n: Nat, s2: ArS.St) -> Type:
   {s2 == ArS.St{ArM.ar_cfg(s), ArM.ar_seg(s), ArM.ar_mode(s), ev.fst(ArP.flag.rows(ArM.ar_runs(s), n)), ArM.ar_pend(s)} : ArS.St}
 
@@ -250,7 +224,6 @@ def ev.flag.reason(ok: Bool, s: ArS.St, +n: Nat) -> ev.After(ArP.flag.reason(ok,
 def ev.flag.walk(+s: ArS.St, +n: Nat, reason: String) -> ev.After(ArP.step(s, ArS.Flag{n, reason}), s2 => ev.FlagSt(s, n, s2)):
   ev.flag.reason(ArL.some(reason), s, n)
 
-# an accepted log appends the pending run's row (ArM.ar_logged)
 def ev.logged(s: ArS.St, st: ArS.Status, +desc: String, +why: Maybe<&2, String>, +devs: Nat, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.step(s, ArS.Log{st, desc, why, devs}) == ArS.Took{s2, eff, stop} : ArS.Res}) -> ArM.ar_logged(s, st, desc, s2):
   match s:
     case ArS.St{+cfg, +seg, +mode, +runs, pend}:
@@ -274,7 +247,6 @@ def ev.logged(s: ArS.St, st: ArS.Status, +desc: String, +why: Maybe<&2, String>,
                     case ArS.Checks{}:
                       AgLog.ag.need_done(passed, ArP.t_failed(), cfg, seg, mode, runs, ArS.Pend{id, kvs, Some{passed}}, ArS.Checks{}, desc, s2, eff, stop, ok)
 
-# the code's text of a best and of a direction are the law's
 def ev.best_text(b: Maybe<&2, ArD.Dec>) -> {ArP.t_best(b) == AutoresearchEvents.ar_best_text(b) : String}:
   match b:
     case None{}:
@@ -296,7 +268,6 @@ def ev.just(w: Maybe<&2, String>) -> {ArP.justified(w) == ArM.ar_justified(w) : 
     case Some{t}:
       AgLog.ag.some_eq(t)
 
-# the code's exit test is the law's
 def ev.exit(neg: Bool, code: Nat, timeout: Bool) -> {ArP.ok_exit(neg, code, timeout) == AutoresearchEvents.ar_exit_passed(neg, code, timeout) : Bool}:
   match neg:
     case True{}:

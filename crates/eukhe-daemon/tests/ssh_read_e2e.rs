@@ -12,7 +12,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<120, 240>;
 
 #[test]
@@ -115,8 +114,6 @@ exit 255
     "m1",
     &json!({ "type": "get_messages", "activeSessionId": session }),
   );
-  // The reads run at once and settle in any order: results and
-  // invocations are compared sorted.
   let mut results: Vec<(String, bool)> = messages["data"]["messages"]
     .as_array()
     .expect("messages")
@@ -134,7 +131,6 @@ exit 255
     })
     .collect();
   results.sort();
-  // One invocation is ten arguments.
   let arguments: Vec<String> = std::fs::read(dir.path().join("ssh-args"))
     .expect("ssh ran")
     .split(|byte| *byte == 0)

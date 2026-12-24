@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW catalog_union_ffi_reads_only_requests
-#
-# PROOF: each list the decoder reads is spelled and fits (NL.nl.nl); the
-# entries FCu.ents.of reads from a list are seven Nats each, and the spec
-# spells them back to that list (cro.eo, each optional field's Nat read
-# back by cro.opt_back); so the request read is spelled and fits
-# (cro.req); the answer is the error form unless the request was read
-# whole, nothing left, and then it is the spelled union (cro.fin with
-# cua.reply).
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../bend/ffi_catalog_union.bend as FCu
@@ -18,10 +8,6 @@ import ../wire/base/spell.bend as LAWireSpell
 import ../tools/tools_ffi_reads_only_requests/nats.bend as NL
 import ./catalog_union_ffi_answers_spelled.bend as PCatalogUnionFfiAnswersSpelled
 
-# Entries read
-# ------------
-
-# an optional field's Nat read and spelled again is the Nat
 def cro.opt_back(n: Nat) -> {CatalogUnion.cu_opt(FCu.opt.of(n)) == n : Nat}:
   match n:
     case 0n:
@@ -29,7 +15,6 @@ def cro.opt_back(n: Nat) -> {CatalogUnion.cu_opt(FCu.opt.of(n)) == n : Nat}:
     case 1n+v:
       {==}
 
-# the entries read from ns spell ns
 def cro.EO(ns: List<&2, Nat>, m: Maybe<&2, List<&2, CU.Ent>>) -> Type:
   match m:
     case None{}:
@@ -80,10 +65,6 @@ def cro.eo(ns: List<&2, Nat>) -> cro.EO(ns, FCu.ents.of(ns)):
                             case h <> +rest:
                               cro.cons(k, a, d, t, c, f, h, rest, FCu.ents.of(rest), cro.eo(rest))
 
-# The decoder
-# -----------
-
-# what the decoder reads is its spelling, then its rest, and fits
 def cro.Req(s: String, d: Wr.Dec<FCu.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -103,7 +84,6 @@ def cro.fit(-bn: List<&2, Nat>, -cn: List<&2, Nat>, -b: List<&2, CU.Ent>, -c: Li
   %ec : {Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, bn)), LawsBase.wire_nats_fit(bn)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cn)), LawsBase.wire_nats_fit(_))) == True{} : Bool}
   LAWireSpell.ws_and_tt(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, bn)), LawsBase.wire_nats_fit(bn)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cn)), LawsBase.wire_nats_fit(cn)), fb, fc)
 
-# the request read: spelled and fitting (each equation used twice)
 def cro.done(-s: String, -bn: List<&2, Nat>, -cn: List<&2, Nat>, -s2: String, -b: List<&2, CU.Ent>, -c: List<&2, CU.Ent>, pre: {s == LawsBase.wire_spell_nats(bn, LawsBase.wire_spell_nats(cn, s2)) : String}, fb: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, bn)), LawsBase.wire_nats_fit(bn)) == True{} : Bool}, fc: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cn)), LawsBase.wire_nats_fit(cn)) == True{} : Bool}, +eb: {bn == CatalogUnion.cu_ents(b) : List<&2, Nat>}, +ec: {cn == CatalogUnion.cu_ents(c) : List<&2, Nat>}) -> {s == CatalogUnion.cu_spell_req(FCu.Req{b, c}, s2) : String} & {CatalogUnion.cu_req_fits(FCu.Req{b, c}) == True{} : Bool}:
   (cro.spell(s, bn, cn, s2, b, c, pre, eb, ec), cro.fit(bn, cn, b, c, fb, fc, eb, ec))
 
@@ -134,32 +114,23 @@ def cro.b(+s: String, d: Wr.Dec<List<&2, Nat>>, xd: NL.nl.NL(s, d)) -> cro.Req(s
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def cro.req(+s: String) -> cro.Req(s, FCu.get_req(s)):
   cro.b(s, Wr.get_list(~Nat, ~Wr.get_nat, s), NL.nl.nl(s))
-
-# The entry
-# ---------
 
 def cro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FCu.Req, q => {(s, (CatalogUnion.cu_req_fits(q), a)) == (CatalogUnion.cu_spell_req(q, ""), (True{}, CatalogUnion.cu_spell_answer(q))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def cro.top_eq(+s: String, +q: FCu.Req, +a: String, e: {s == CatalogUnion.cu_spell_req(q, "") : String}, f: {CatalogUnion.cu_req_fits(q) == True{} : Bool}, ea: {a == CatalogUnion.cu_spell_answer(q) : String}) -> {(s, (CatalogUnion.cu_req_fits(q), a)) == (CatalogUnion.cu_spell_req(q, ""), (True{}, CatalogUnion.cu_spell_answer(q))) : String & (Bool & String)}:
   %Equal.sym(String, s, CatalogUnion.cu_spell_req(q, ""), e) : {(_, (CatalogUnion.cu_req_fits(q), a)) == (CatalogUnion.cu_spell_req(q, ""), (True{}, CatalogUnion.cu_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(Bool, CatalogUnion.cu_req_fits(q), True{}, f) : {(CatalogUnion.cu_spell_req(q, ""), (_, a)) == (CatalogUnion.cu_spell_req(q, ""), (True{}, CatalogUnion.cu_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(String, a, CatalogUnion.cu_spell_answer(q), ea) : {(CatalogUnion.cu_spell_req(q, ""), (True{}, _)) == (CatalogUnion.cu_spell_req(q, ""), (True{}, CatalogUnion.cu_spell_answer(q))) : String & (Bool & String)}
   {==}
 
-# the entry's reply to a request read whole is the spelled union
 def cro.ans(q: FCu.Req) -> {FCu.reply(True{}, q) == CatalogUnion.cu_spell_answer(q) : String}:
   match q:
     case FCu.Req{+b, +c}:
       PCatalogUnionFfiAnswersSpelled.cua.reply(b, c)
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def cro.fin(+s: String, +q: FCu.Req, r: String, pre: {s == CatalogUnion.cu_spell_req(q, r) : String}, f: {CatalogUnion.cu_req_fits(q) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FCu.reply(Wr.end(r), q)) == False{} : Bool}) -> cro.G(s, FCu.reply(Wr.end(r), q)):
   match r:
     case SNil{}:

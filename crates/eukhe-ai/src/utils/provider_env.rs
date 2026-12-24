@@ -1,7 +1,5 @@
 use eukhe_types::pi_ai::ProviderEnv;
 
-/// Resolve a provider env value from scoped overrides, then the process
-/// environment. Empty values count as unset (TS `||`).
 #[must_use]
 pub fn get_provider_env_value(name: &str, env: Option<&ProviderEnv>) -> Option<String> {
   env

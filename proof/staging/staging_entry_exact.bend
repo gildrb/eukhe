@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW staging_entry_exact
-#
-# PROOF of LAW staging_entry_exact: each decoder of bend/ffi_staging.bend
-# answers Got{x, rest} only for an input that is the spec's spelling of x
-# before rest, with x within the wire (ex.*: a predicate per decoder
-# answer, carried stage by stage with the wire's exactness laws
-# wire_nat_exact, wire_str_exact, wire_bool_exact and their fits
-# wire_nat_decoded_fits, ex.str_fits). The entry answers a value only
-# for a request read whole with nothing left: that input is the spelled
-# request (ex.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_staging.bend as FSg
@@ -27,9 +16,6 @@ import ../base/wire.bend as LWire
 import ../base/logic/string.bend as LLogicString
 import ./staging_entry_answers.bend as PA
 
-# Logic
-# -----
-
 def ex.DT(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -37,16 +23,12 @@ def ex.DT(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
     case Wr.Bad{}:
       G
 
-# a decoder answered Got and Bad
 def ex.got_bad(-A: Data, -G: Type, -x: A, -r: String, e: {Wr.Got{x, r} == Wr.Bad{} : Wr.Dec<A>}) -> G:
   %e : ex.DT(A, _, G)
   Unit{}
 
 def ex.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
-
-# Primitives
-# ----------
 
 def ex.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -66,7 +48,6 @@ def ex.nat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def ex.nat(+s: String) -> ex.NP(s, Wr.get_nat(s)):
   ex.nat.at(s, Wr.get_nat(s), {==})
 
-# a decoded string's length fits: a longer one's count is refused
 def ex.str_fits.at(b: Bool, +s: String, +a: String, +r: String, eb: {LawsBase.wire_fits(String.length(a)) == b : Bool}, e1: {s == Wr.put_str(a, r) : String}, ed: {Wr.get_str(s) == Wr.Got{a, r} : Wr.Dec<String>}) -> {LawsBase.wire_fits(String.length(a)) == True{} : Bool}:
   match b:
     case True{}:
@@ -118,12 +99,8 @@ def ex.and_tt(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : B
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   eb
 
-# s is the tag t then s1, and s1 is x: s is the tag t then x
 def ex.after(-s: String, +t: Nat, -s1: String, -x: String, pre: {s == Wr.put_nat(t, s1) : String}, e: {s1 == x : String}) -> {s == Wr.put_nat(t, x) : String}:
   Equal.trans(String, s, Wr.put_nat(t, s1), Wr.put_nat(t, x), pre, Equal.cong(String, String, z => Wr.put_nat(t, z), s1, x, e))
-
-# Names
-# -----
 
 def ex.NF(n: Sg.Name) -> Type:
   match n:
@@ -169,9 +146,6 @@ def ex.name.go(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.NmP(s, FSg.get
 def ex.name(+s: String) -> ex.NmP(s, FSg.get_name(s)):
   ex.name.go(s, Wr.get_nat(s), ex.nat(s))
 
-# Forms
-# -----
-
 def ex.FmP(s: String, d: Wr.Dec<Sg.Form>) -> Type:
   match d:
     case Wr.Got{k, r}:
@@ -212,9 +186,6 @@ def ex.form.go(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.FmP(s, FSg.get
 def ex.form(+s: String) -> ex.FmP(s, FSg.get_form(s)):
   ex.form.go(s, Wr.get_nat(s), ex.nat(s))
 
-# Seen
-# ----
-
 def ex.SeP(s: String, d: Wr.Dec<Sg.Seen>) -> Type:
   match d:
     case Wr.Got{e, r}:
@@ -247,9 +218,6 @@ def ex.seen.go(-s: String, d: Wr.Dec<Sg.Name>, nmp: ex.NmP(s, d)) -> ex.SeP(s, F
 def ex.seen(+s: String) -> ex.SeP(s, FSg.get_seen(s)):
   ex.seen.go(s, FSg.get_name(s), ex.name(s))
 
-# Time
-# ----
-
 def ex.TP(s: String, d: Wr.Dec<Sg.Time>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -275,9 +243,6 @@ def ex.time.go(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.TP(s, FSg.get_
 
 def ex.time(+s: String) -> ex.TP(s, FSg.get_time(s)):
   ex.time.go(s, Wr.get_nat(s), ex.nat(s))
-
-# Cwd
-# ---
 
 def ex.CP(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
@@ -315,9 +280,6 @@ def ex.cwd.go(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.CP(s, FSg.get_c
 
 def ex.cwd(+s: String) -> ex.CP(s, FSg.get_cwd(s)):
   ex.cwd.go(s, Wr.get_nat(s), ex.nat(s))
-
-# Cand and lock
-# -------------
 
 def ex.CaP(s: String, d: Wr.Dec<Sg.Cand>) -> Type:
   match d:
@@ -374,9 +336,6 @@ def ex.lock(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.LkP(s, FSg.get_lo
       ex.lock.tag(t, s1, s, e)
     case Wr.Bad{}:
       Unit{}
-
-# Lists of seens
-# ------------
 
 def ex.seens_PL(s: String, m: Nat, d: Wr.Dec<List<&2, Sg.Seen>>) -> Type:
   match d:
@@ -457,9 +416,6 @@ def ex.seens_top(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.seens_TP(s, 
 def ex.seens(+s: String) -> ex.seens_TP(s, Wr.get_list(~Sg.Seen, ~FSg.get_seen, s)):
   ex.seens_top(s, Wr.get_nat(s), ex.nat(s))
 
-# Lists of times
-# ------------
-
 def ex.times_PL(s: String, m: Nat, d: Wr.Dec<List<&2, Sg.Time>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -539,9 +495,6 @@ def ex.times_top(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.times_TP(s, 
 def ex.times(+s: String) -> ex.times_TP(s, Wr.get_list(~Sg.Time, ~FSg.get_time, s)):
   ex.times_top(s, Wr.get_nat(s), ex.nat(s))
 
-# Obs
-# ---
-
 def ex.ObP(s: String, d: Wr.Dec<Ls.Obs>) -> Type:
   match d:
     case Wr.Got{o, r}:
@@ -579,9 +532,6 @@ def ex.obs.go(-s: String, d: Wr.Dec<Sg.Seen>, sp: ex.SeP(s, d)) -> ex.ObP(s, FSg
 
 def ex.obs(+s: String) -> ex.ObP(s, FSg.get_obs(s)):
   ex.obs.go(s, FSg.get_seen(s), ex.seen(s))
-
-# Lists of obss
-# ------------
 
 def ex.obss_PL(s: String, m: Nat, d: Wr.Dec<List<&2, Ls.Obs>>) -> Type:
   match d:
@@ -661,9 +611,6 @@ def ex.obss_top(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.obss_TP(s, Wr
 
 def ex.obss(+s: String) -> ex.obss_TP(s, Wr.get_list(~Ls.Obs, ~FSg.get_obs, s)):
   ex.obss_top(s, Wr.get_nat(s), ex.nat(s))
-
-# The request
-# -----------
 
 def ex.RP(s: String, d: Wr.Dec<FSg.Req>) -> Type:
   match d:
@@ -795,7 +742,6 @@ def ex.req.go(-s: String, d: Wr.Dec<Nat>, np: ex.NP(s, d)) -> ex.RP(s, FSg.get_r
 def ex.req(+s: String) -> ex.RP(s, FSg.get_req(s)):
   ex.req.go(s, Wr.get_nat(s), ex.nat(s))
 
-# a value answered: a request read whole, nothing left
 def ex.top(-s: String, d: Wr.Dec<FSg.Req>, rp: ex.RP(s, d), ok: {LawsBase.wire_opens_err(FSg.answer(d)) == False{} : Bool}) -> Sigma<&1, &1, FSg.Req, r => {s == Staging.sp_w_req(r, "") : String} & {Staging.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+r, rest}:

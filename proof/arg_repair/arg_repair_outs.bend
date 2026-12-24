@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_outs
-#
-# PROOF: by induction over the arguments, the sent keys and the names
-# taken generalized (ou.go): a refused step refuses the call; a repaired
-# step's out (SV.sv.step) is named as S2 names its key read
-# (AW.aw.name_n, AW.aw.kr) and holds its value read as that name's
-# declared argument; the rest's outs by the hypothesis.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
@@ -15,7 +7,6 @@ import ./base/step.bend as SV
 import ./base/look.bend as PSpec
 import ./base/walk.bend as AW
 
-# the claim about a verdict, the sent keys ks given
 def ou.OK(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, +args: List<&2, Ar.Arg>, v: Ar.Verdict) -> Type:
   match v:
     case Ar.Repaired{os, rs}:

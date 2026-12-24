@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_request_id_least
-#
-# PROOF: a request-id header at place k makes rid.index answer, from 0, at
-# most k + 0 (awf.rid_least); k + 0 is k.
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

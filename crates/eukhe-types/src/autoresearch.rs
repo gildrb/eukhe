@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// Which way the primary metric improves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "bool", into = "bool")]
 pub enum Direction {
@@ -25,7 +24,6 @@ impl From<Direction> for bool {
 }
 
 crate::pi_ai::string_enum! {
-    /// What a logged run became.
     pub enum Status {
         Keep => "keep",
         Discard => "discard",
@@ -34,7 +32,6 @@ crate::pi_ai::string_enum! {
     }
 }
 
-/// Whether the autoresearch loop runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ModeRecord", into = "ModeRecord")]
 pub enum Mode {
@@ -42,7 +39,6 @@ pub enum Mode {
   Off,
 }
 
-// A mode event carries an `on` field alongside its event tag.
 #[derive(Serialize, Deserialize)]
 struct ModeRecord {
   on: bool,
@@ -66,12 +62,10 @@ impl From<Mode> for ModeRecord {
   }
 }
 
-/// The experiment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
   pub name: String,
   pub goal: String,
-  /// The primary metric's name, as its `METRIC` lines spell it.
   pub metric: String,
   pub unit: String,
   #[serde(rename = "higher_is_better")]
@@ -79,38 +73,37 @@ pub struct Config {
   pub secondary: Vec<String>,
   pub scope: Vec<String>,
   pub off_limits: Vec<String>,
-  /// The most runs a segment logs; then the step stops the loop.
   pub max_iterations: Option<u32>,
 }
 
-/// What happens to the lab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-  /// `autoresearch.init()`: the configuration, whether it opens a new
-  /// segment, whether the benchmark harness exists.
   Init {
     config: Config,
     new_segment: bool,
     harness: bool,
   },
-  /// A run starts.
-  Start { run: u32 },
-  /// A line of its output.
-  Line { text: String },
-  /// It ended.
-  Finish { exit_code: i32, timed_out: bool },
-  /// `autoresearch.log()`.
+  Start {
+    run: u32,
+  },
+  Line {
+    text: String,
+  },
+  Finish {
+    exit_code: i32,
+    timed_out: bool,
+  },
   Log {
     status: Status,
     description: String,
     justification: Option<String>,
-    /// How many changed paths leave the scope.
     deviations: u32,
   },
-  /// A logged run is flagged: its metric no longer counts.
-  Flag { run: u32, reason: String },
-  /// The user turned the loop on or off.
+  Flag {
+    run: u32,
+    reason: String,
+  },
   #[serde(rename = "mode")]
   SetMode(Mode),
 }

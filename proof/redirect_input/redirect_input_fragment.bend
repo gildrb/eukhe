@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_fragment
-#
-# PROOF: the paste cleans to the scheme and address cleaned, `://` kept, then the calm fragment (LT.rt.clean_tail, LT.rt.unwrap_app); with no `?` the text after the first `://` (LP.rp.scheme_hit) is cut at its first `#` (LP.rp.split_hit), whose pieces code=c, state=s answer (LQ.qa.one).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

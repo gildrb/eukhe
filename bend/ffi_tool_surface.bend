@@ -1,43 +1,12 @@
-# ffi_tool_surface: the tool surface (bend/tools.bend sections 1 and 2:
-# `build`, `step`, `dyn_call`) as an entry of the compiled Bend core
-# (crates/eukhe-core/src/durable/tool_contract.rs `build` and
-# durable/tool_surface/mod.rs `ToolSurface`, through
-# crates/eukhe-bend/src/rules/tool_surface.rs). Rust interns names as Nats
-# (a schema's parameter `i` is 0, its other parameters 1, 2, ... in
-# declared order; a tool's name its own id) and keeps the registrations;
-# the core decides. A request names its question (crates/eukhe-bend/WIRE.md
-# is the grammar):
-#
-#   tag 0  build  a schema's parameters (List<Nat>), its declared version
-#                 (Nat)
-#                 -> the parameters the harness sends (List<Nat>), then
-#                    the version (Nat): `build`
-#   tag 1  join   the dynamic tools (List<Nat>, as the model keeps them),
-#                 the tool that joins (Nat)
-#                 -> the dynamic tools after it: `step` of `Join`
-#   tag 2  quit   the dynamic tools, the tool that quits
-#                 -> the dynamic tools after it: `step` of `Quit`
-#   tag 3  reach  the dynamic tools, a tool
-#                 -> T when a call through `dyn` reaches it: `dyn_call`
-#
-# Every input that is not exactly one request answers the error form
-# "tool_surface: malformed request", never a default.
-# laws/tool_surface.bend states this file's laws; PROOF.bend proves them.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./tools.bend as Tl
 
-# A request of the entry
 type Req is Data:
   QBuild{params: List<&2, Nat>, version: Nat}
   QJoin{dyn: List<&2, Nat>, t: Nat}
   QQuit{dyn: List<&2, Nat>, t: Nat}
   QReach{dyn: List<&2, Nat>, t: Nat}
-
-# Requests
-# --------
 
 def get_ns(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
@@ -121,9 +90,6 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_ns(xs: List<&2, Nat>, rest: String) -> String:
   W.put_list(~Nat, ~W.put_nat, xs, rest)
 
@@ -132,11 +98,9 @@ def put_schema(x: Tl.Schema) -> String:
     case Tl.Schema{ps, v}:
       put_ns(ps, W.put_nat(v, ""))
 
-# the dynamic tools d as the model keeps them after the event e
 def after(d: List<&2, Nat>, e: Tl.Ev) -> List<&2, Nat>:
   Tl.Sess.dyn(Tl.step(Tl.Sess{Nil{}, d, Nil{}}, e))
 
-# the model's decision on a request, encoded
 def answer(q: Req) -> String:
   match q:
     case QBuild{ps, v}:
@@ -165,6 +129,5 @@ def run(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       malformed()
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   run(get_req(input))

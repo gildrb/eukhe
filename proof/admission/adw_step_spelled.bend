@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW adw_step_spelled
-# The spec's spelling is the entry's encoding (LE.pae.op), which steps the
-# live controller (adw_step_answers) as the model and the spec do.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

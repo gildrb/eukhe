@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_unknown_state
-#
-# PROOF: the Run tag reads back; the block count, the first id and the
-# state tag each read as themselves or Bad (ws_nat_read); a state tag of 3
-# or more is no state, so the first block is Bad, the block list is Bad
-# whatever its count (sus.go), and the entry answers the malformed error.
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/screen.bend as Sc
@@ -29,12 +22,10 @@ def sus.id(b: Bool, +i: Nat, +n: Nat, +rest: String) -> {Wr.Bad{} == FSc.get_blk
     case False{}:
       {==}
 
-# a block of an unknown state reads Bad
 def sus.blk(+i: Nat, +n: Nat, +rest: String) -> {Wr.Bad{} == FSc.get_blk(Wr.put_nat(i, Wr.put_nat(3n+n, rest))) : Wr.Dec<Sc.Blk>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(i, Wr.put_nat(3n+n, rest))), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(i), i, Wr.put_nat(3n+n, rest)), LAWireSpell.ws_nat_read(i, Wr.put_nat(3n+n, rest))) : {Wr.Bad{} == FSc.get_blk.id(_) : Wr.Dec<Sc.Blk>}
   sus.id(LawsBase.wire_fits(i), i, n, rest)
 
-# a bad first block makes the list Bad, whatever the count
 def sus.go(m: Nat) -> {Wr.Bad{} == Wr.get_list.go(~Sc.Blk, ~FSc.get_blk, m, Wr.Bad{}) : Wr.Dec<List<&2, Sc.Blk>>}:
   match m:
     case 0n:

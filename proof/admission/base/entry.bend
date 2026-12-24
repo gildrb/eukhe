@@ -1,15 +1,8 @@
-# eukhe: lemmas of the entry laws of area admission: the stepper's
-# encoders write what the spec's spellers write and its decoders read what
-# the spec's readers read (laws/admission.bend, ads_*), on every input.
-
 import Base
 import ../../../bend/admission.bend as Ad
 import ../../../bend/ffi_admission.bend as FAd
 import ../../../bend/wire.bend as Wr
 import ../../../laws/admission/entry.bend as AdmissionEntry
-
-# Encoders
-# --------
 
 def pae.cls(c: Ad.Cls, rest: String) -> {FAd.put_cls(c, rest) == AdmissionEntry.ads_spell_cls(c, rest) : String}:
   match c:
@@ -111,9 +104,6 @@ def pae.op(o: Ad.Op, +rest: String) -> {FAd.put_op(o, rest) == AdmissionEntry.ad
           {==}
         case Ad.Cap{p}:
           {==}
-
-# Decoders
-# --------
 
 def pae.cls_tag(n: Nat, s: String) -> {FAd.get_cls.tag(n, s) == AdmissionEntry.ads_read_cls.tag(n, s) : Wr.Dec<Ad.Cls>}:
   match n:
@@ -259,9 +249,6 @@ def pae.get_open(+s: String) -> {FAd.get_open(s) == AdmissionEntry.ads_read_open
   %pae.get_lim(s) : {FAd.get_open.go(FAd.get_lim(s)) == AdmissionEntry.ads_read_open.go(_) : Wr.Dec<+Sigma<Ad.Lim, x => Nat>>}
   pae.open_go(FAd.get_lim(s))
 
-# The stepper
-# -----------
-
 def pae.open_end(b: Bool, +l: Ad.Lim, +q: Nat) -> {FAd.open.end(b, l, q) == AdmissionEntry.ads_open.end(b, l, q) : FAd.St & String}:
   match b:
     case True{}:
@@ -282,7 +269,6 @@ def pae.open_go2(d: Wr.Dec<+Sigma<Ad.Lim, x => Nat>>) -> {FAd.open.go(d) == Admi
     case Wr.Bad{}:
       {==}
 
-# an open is the spec's, on every input
 def pae.open(+s: String) -> {FAd.open(s) == AdmissionEntry.ads_open(s) : FAd.St & String}:
   %pae.get_open(s) : {FAd.open.go(FAd.get_open(s)) == AdmissionEntry.ads_open.go(_) : FAd.St & String}
   pae.open_go2(FAd.get_open(s))

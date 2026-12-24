@@ -1,31 +1,9 @@
-# ffi_frames: the gate of one host-request frame of a kernel's stream
-# (bend/sandbox.bend `admit`) as an entry of the compiled Bend core
-# (crates/eukhe-core/src/kernel/manager/frames.rs `Gate::admit`, through
-# crates/eukhe-bend/src/rules/frames.rs). Rust cuts the stream into frames
-# and reads each host request's facts; the core decides. The request
-# (crates/eukhe-bend/WIRE.md is the grammar):
-#
-#   the limit (Nat), whether the frame's id is fresh (Bool), the frame's
-#   length (Nat; past the limit, any length past it), its type: 0 (none)
-#   | 1, Bool (a type, and whether the host serves it)
-#   -> 0 serve | 1 a repeated id | 2 past the limit | 3 no type | 4 a type
-#      the host does not serve
-#
-# Every input that is not exactly one request answers the error form
-# "frames: malformed request", never a default. laws/sandbox.bend (section
-# frames entry) states this file's laws; PROOF.bend proves them. Pure: no
-# IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./sandbox.bend as Sb
 
-# A request of the entry
 type Req is Data:
   Req{max: Nat, fresh: Bool, len: Nat, kind: Sb.Typed}
-
-# Requests
-# --------
 
 def get_named(r: W.Dec<Bool>) -> W.Dec<Sb.Typed>:
   match r:
@@ -81,9 +59,6 @@ def get_req.max(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.max(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_verdict(v: Sb.Verdict, rest: String) -> String:
   match v:
     case Sb.Serve{}:
@@ -97,7 +72,6 @@ def put_verdict(v: Sb.Verdict, rest: String) -> String:
     case Sb.NotServed{}:
       W.put_nat(4n, rest)
 
-# the model's decision on a request, encoded
 def answer(q: Req) -> String:
   match q:
     case Req{m, f, l, k}:
@@ -120,6 +94,5 @@ def run(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       malformed()
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   run(get_req(input))

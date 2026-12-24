@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_floor_is_reserve
-#
-# PROOF: with every dimension a number, the floor and the reservation ask the same lack of the same need (lfr.m).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
@@ -11,7 +7,6 @@ import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 import ../../spec/budget/ledger.bend as SL
 
-# the reservation of the first request gives the floor's answer
 def lfr.m(m: Maybe<&2, B.Dim>, x: B.Amt, +cm: Nat, -id: Nat, -base: B.Ask, -keep: B.Ask, -step: B.Ask, -free: B.Amt, -sp: B.Amt, -le: B.Amt, -ov: B.Amt, -hs: List<&2, B.Hold>, -until: Nat) -> {m == S.short(B.reserve.pick(B.pick.one(m, 0n, B.Ask{x, cm}), B.Work{}, B.Working{}, id, 0n, base, keep, step, free, sp, le, ov, hs, until)) : Maybe<&2, B.Dim>}:
   match m:
     case None{}:

@@ -2,10 +2,6 @@ use crate::style::Style;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
-/// The resolved `syntax*` theme colors the scopes render with (TS
-/// `buildCliHighlightTheme`'s mapping of the highlight.js token classes to
-/// the theme's `syntax*` keys). Shared by every surface that renders
-/// highlighted code (the expanded python cell, the fenced markdown block).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SyntaxPalette {
   pub keyword: Style,
@@ -31,7 +27,6 @@ impl SyntaxPalette {
   }
 }
 
-/// The scope a token renders with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
   Plain,
@@ -61,14 +56,12 @@ impl Scope {
   }
 }
 
-/// Reserved words (`keyword` scope).
 const KEYWORDS: [&str; 32] = [
   "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
   "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
   "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ];
 
-/// Built-in callables (`built_in` scope).
 const BUILT_INS: [&str; 69] = [
   "__import__",
   "abs",
@@ -141,7 +134,6 @@ const BUILT_INS: [&str; 69] = [
   "zip",
 ];
 
-/// Built-in value names (`literal` scope).
 const LITERALS: [&str; 6] = [
   "__debug__",
   "Ellipsis",
@@ -151,7 +143,6 @@ const LITERALS: [&str; 6] = [
   "True",
 ];
 
-/// Typing names (`type` scope).
 const TYPES: [&str; 13] = [
   "Any",
   "Callable",
@@ -168,7 +159,6 @@ const TYPES: [&str; 13] = [
   "Union",
 ];
 
-/// Every entry in the scope lists already matches the grammar's word pattern.
 fn word_scope(word: &str) -> Scope {
   if KEYWORDS.contains(&word) {
     Scope::Keyword
@@ -183,7 +173,6 @@ fn word_scope(word: &str) -> Scope {
   }
 }
 
-/// End of a decimal digit run. Underscores count only between digits.
 fn digits_end(bytes: &[u8], start: usize) -> usize {
   let mut end = start;
   while bytes.get(end).is_some_and(u8::is_ascii_digit) {
@@ -195,8 +184,6 @@ fn digits_end(bytes: &[u8], start: usize) -> usize {
   end
 }
 
-/// The prefix fixes the radix. Leading, repeated and trailing underscores
-/// are permitted, but the run needs a digit and a word boundary.
 fn radix_end(bytes: &[u8], start: usize, radix: u32) -> Option<usize> {
   let mut end = start;
   let mut has_digit = false;
@@ -226,8 +213,6 @@ fn imaginary_end(bytes: &[u8], end: usize) -> usize {
   }
 }
 
-/// All decimal forms share a mantissa. An invalid exponent falls back
-/// to that mantissa, with the original point vs. integer boundary rules.
 fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
   if bytes[start] == b'0' {
     let prefix = bytes.get(start + 1);
@@ -261,8 +246,6 @@ fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
       return Some(after);
     }
   }
-  // Point floats and directly suffixed imaginary integers do not
-  // require a word boundary; long integers (including LJ) do.
   let imaginary = imaginary_end(bytes, end);
   if point || imaginary != end {
     return Some(imaginary);
@@ -273,8 +256,6 @@ fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
   (!ident_continues(bytes, end)).then_some(end)
 }
 
-/// A python string starting at `i`: prefix and body form one `string`
-/// token. Substitutions and escapes keep the string color.
 fn string_at(text: &str, i: usize) -> Option<usize> {
   let bytes = text.as_bytes();
   let mut end = i;
@@ -297,7 +278,6 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
   while cursor < text.len() {
     let rest = &text[cursor..];
     if rest.starts_with('\\') {
-      // Backslash escape: consumed inside the string.
       let escaped = rest.char_indices().nth(1).map_or(1, |(idx, _)| idx + 1);
       cursor += escaped;
       continue;
@@ -306,8 +286,6 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
     if rest.starts_with(delimiter) {
       return Some(cursor + delimiter_len - i);
     }
-    // Single-quoted strings never cross a line break; an unterminated
-    // triple-quoted string runs to the end of the block.
     if ch == '\n' && !triple {
       return None;
     }
@@ -316,14 +294,11 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
   triple.then_some(text.len() - i)
 }
 
-/// Highlight python `code` into per-line spans. The whole block is one
-/// highlight.js pass, so multi-line strings carry across lines.
 pub(crate) fn highlight_python(code: &str, palette: &SyntaxPalette) -> Vec<Line> {
   let mut lines: Vec<Line> = Vec::new();
   let mut current: Line = Vec::new();
   for (text, scope) in tokenize(code) {
     let style = scope.style(palette);
-    // A token carries at most one line break (comments stop at it).
     for (index, part) in text.split('\n').enumerate() {
       if index > 0 {
         lines.push(std::mem::take(&mut current));
@@ -335,7 +310,6 @@ pub(crate) fn highlight_python(code: &str, palette: &SyntaxPalette) -> Vec<Line>
     }
   }
   lines.push(current);
-  // A trailing newline in the source produces a final empty line.
   if code.ends_with('\n') {
     lines.push(Vec::new());
   }
@@ -349,7 +323,6 @@ fn word_len(text: &str) -> usize {
     .count()
 }
 
-/// After def/class, a same-line title can open a parameter group.
 fn header_title(code: &str, gap: usize) -> Option<(usize, usize)> {
   let mut start = gap;
   while code[start..].starts_with(char::is_whitespace) && !code[start..].starts_with('\n') {
@@ -359,8 +332,6 @@ fn header_title(code: &str, gap: usize) -> Option<(usize, usize)> {
   (len != 0).then_some((start, start + len))
 }
 
-/// Only unscoped text changes color in a parameter group. Numbers,
-/// strings and comments consume exactly the same bytes in both contexts.
 fn tokenize(code: &str) -> Vec<(String, Scope)> {
   let mut tokens = Vec::new();
   let mut plain = 0;
@@ -407,7 +378,6 @@ fn tokenize(code: &str) -> Vec<(String, Scope)> {
         }
         tokens.push((code[title..after].to_owned(), Scope::Title));
         i = after;
-        // The opening paren renders outside the params span.
         if code[i..].starts_with('(') {
           tokens.push(("(".to_owned(), Scope::Plain));
           background = Scope::Params;
@@ -480,8 +450,6 @@ mod tests {
 
   #[test]
   fn def_header_line_text_is_lossless() {
-    // The params group's opening paren renders plain but must reach the
-    // stream: dropping it loses text from the rendered line.
     let code = "def gutter_probe(count=7):";
     let lines = highlight_python(code, &SyntaxPalette::from_theme(&theme()));
     assert_eq!(lines.len(), 1);
@@ -518,8 +486,6 @@ mod tests {
     assert!(toks.contains(&("0x1F".into(), Scope::Number)));
     assert!(toks.contains(&("1.5e3j".into(), Scope::Number)));
     assert!(toks.contains(&("'boom'".into(), Scope::String)));
-    // Plain identifiers keep the default color (ValueError is
-    // user-defined, so no token carries it with a non-plain scope).
     assert!(toks
       .iter()
       .filter(|(t, _)| t.contains("ValueError"))

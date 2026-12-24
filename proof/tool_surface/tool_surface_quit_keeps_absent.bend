@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tool_surface_quit_keeps_absent
-# By induction on the dynamic tools: with no copy of t, no head is t
-# (a head that is t counts one), so the model's drop keeps each head.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tool_surface.bend as ToolSurface

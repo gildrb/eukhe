@@ -13,15 +13,12 @@ const OPENAI_RESPONSES_EARLY_EOF_MESSAGE: &str =
 const WRAPPED_DNS_LOOKUP_ERROR: &str =
     "The pending stream has been canceled (caused by: getaddrinfo ENOTFOUND bedrock-runtime.us-east-1.amazonaws.com)";
 const AZURE_PEAK_LOAD_ERROR: &str = "The system is currently experiencing high demand and cannot process your request. Your request exceeds the maximum usage size allowed during peak load. For improved capacity reliability, consider switching to Provisioned Throughput.";
-/// Anthropic's 400 for an image over its size limit (audit H2): the byte
-/// count `5242880` holds the digits `524`.
 const ANTHROPIC_IMAGE_TOO_LARGE: &str = "Provider rejected the request (invalid_request_error, 400): messages.0.content.1.image.source.base64: image exceeds 5 MB maximum: 7340032 bytes > 5242880 bytes";
 
 fn retryable(error_message: &str) -> bool {
   is_retryable_assistant_error(&faux_stop_message(StopReason::Error, Some(error_message)))
 }
 
-/// A failed message whose newest stream failure recorded `details`.
 fn failure(error_message: &str, details: &serde_json::Value) -> AssistantMessage {
   let mut message = faux_stop_message(StopReason::Error, Some(error_message));
   message.diagnostics = Some(vec![AssistantMessageDiagnostic {
@@ -75,14 +72,11 @@ fn matches_http2_pending_stream_cancellation() {
 
 #[test]
 fn a_full_admission_queue_is_never_retried() {
-  // The queue limit in the text must not read as a 5xx status.
   assert!(!retryable(
     "provider admission queue is full for p: 500 requests already wait (providerMaxQueued)"
   ));
 }
 
-/// Regression (audit H2): a status code inside a longer number is no
-/// status, and a recorded 400 is never retried, whatever its text says.
 #[test]
 fn a_client_error_is_never_retried_by_its_text() {
   let recorded = failure(
@@ -103,8 +97,6 @@ fn a_client_error_is_never_retried_by_its_text() {
   );
 }
 
-/// The recorded status decides before the text, and the typed kind
-/// before the text when no status was recorded.
 #[test]
 fn the_status_then_the_kind_decide() {
   let cases = [
@@ -119,8 +111,6 @@ fn the_status_then_the_kind_decide() {
   assert_eq!(verdicts, [true, false, true, true, false, true]);
 }
 
-/// Regression (audit H4): a failure the quota park ended is never
-/// retried, whatever its status and text.
 #[test]
 fn a_parked_failure_is_never_retried() {
   let mut parked = failure(
@@ -148,9 +138,6 @@ fn a_parked_failure_is_never_retried() {
   assert!(!is_retryable_assistant_error(&parked));
 }
 
-/// A request a budget refused carries the typed marker: no retry and no
-/// overflow recovery sends it again, even when its text names a transient
-/// failure and an overflow.
 #[test]
 fn a_budget_refusal_is_never_retried_or_an_overflow() {
   let mut refused = failure(
@@ -173,8 +160,6 @@ fn a_budget_refusal_is_never_retried_or_an_overflow() {
   );
 }
 
-/// The HTTP layer's refusal of a long server wait is never retried
-/// (audit H5).
 #[test]
 fn a_refused_server_wait_is_never_retried() {
   assert!(!retryable(&RetryWait::refusal(
@@ -184,8 +169,6 @@ fn a_refused_server_wait_is_never_retried() {
   )));
 }
 
-/// Regression (audit H5): a server wait above the cap refuses the retry
-/// with the server's time; a wait under it is never cut short.
 #[test]
 fn the_retry_wait_never_goes_before_the_server() {
   let policy = RetryDelay {
@@ -231,8 +214,6 @@ fn the_retry_wait_is_a_full_jitter_draw_under_the_step() {
       RetryWait::Refused { server_ms, .. } => -server_ms,
     })
     .collect();
-  // Attempt 3's step is 4 s: every draw lands in [0, 4 s], and the
-  // draws spread (a fixed ladder would repeat one value).
   assert!(
     waits.iter().all(|wait| (0.0..=4_000.0).contains(wait)),
     "{waits:?}"

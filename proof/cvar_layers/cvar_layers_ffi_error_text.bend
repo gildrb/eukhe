@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_layers_ffi_error_text
-#
-# PROOF: an answer to a request read whole starts with a spelled Nat
-# (wire_nat_not_err), so it is no error; every other input gets the
-# entry's one error form.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar_layers.bend as FCL
@@ -45,7 +39,6 @@ def clet.check(c: Cv.Check) -> {LawsBase.wire_opens_err(FCL.put_check(c, "")) ==
     case Cv.CkFine{}:
       Wire.wire_nat_not_err(3n, "")
 
-# an answer to a request is no error
 def clet.answer(a: FCL.Ask) -> {LawsBase.wire_opens_err(FCL.answer(a)) == False{} : Bool}:
   match a:
     case FCL.AskRegistry{ds}:

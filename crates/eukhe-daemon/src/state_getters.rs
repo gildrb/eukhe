@@ -24,10 +24,6 @@ use crate::worker::durable_host::wire_messages::{
 use crate::worker::{lock_core, model_identity, shown_model, CommandResult, HostedSession, Worker};
 
 impl Worker {
-  /// `get_connection_state`: the connection state block (the same shape
-  /// the attach snapshot carries) with the TS `createConnectionState`
-  /// `heartbeat` overlay (this worker owns no cron store, so the
-  /// overlay is the TS null).
   pub(crate) fn handle_get_connection_state(&self) -> CommandResult {
     self.ready()?;
     let state = self.connection_state();
@@ -36,15 +32,6 @@ impl Worker {
     Ok(Some(value))
   }
 
-  /// `get_context_tree` (TS `session.getContextTree`): the root node is
-  /// the session itself — label, model, context usage, and the main
-  /// conversation's own spend (`pi.usage`, with the per-model breakdown)
-  /// plus its children's totals — and the children are the live RLM
-  /// roster plus every persisted child session under the session's
-  /// artifact tree. The disk walk is the background refresh of the
-  /// context-tree cache (`context_tree_cache`), never this request path:
-  /// the response serves the cached walk with the fresh live identity
-  /// overlaid.
   pub(crate) async fn handle_get_context_tree(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let (label, ledger, identity, catalog, session_id, parent_id) = {
@@ -79,16 +66,11 @@ impl Worker {
     let snapshots = crate::rlm_surface::rlm_child_snapshots(&hosted, parent_id.as_deref())
       .await
       .map_err(|error| anyhow::anyhow!("{error:#}"))?;
-    // The children come from the cache instantly (fresh live-roster
-    // identity and status over the cached bodies).
     let children = self
       .context_tree
       .serve_children(session_id.as_deref(), &snapshots);
-    // Re-arm the background refresh for the next read.
     self.poke_context_tree_refresh();
     let (own_usage, own_usage_by_model) = ledger_usage(&ledger);
-    // The total is the session's own spend plus each child's total
-    // (the children's spend lives in their own sessions).
     let total_usage = usage::tree_total(&own_usage, &children);
     let mut tree = json!({
         "id": "root",
@@ -110,13 +92,6 @@ impl Worker {
     Ok(Some(tree))
   }
 
-  /// Arm the background context-tree walk (`context_tree_cache`) for
-  /// this session: the durable session id (the artifact tree), the
-  /// storage path (the ledger's tombstone record), and the hosted
-  /// session whose live roster overlays the walk, so a replaced session
-  /// never walks the previous tree. Called by `get_context_tree` (re-arm
-  /// on every read older than the TTL) and as the warm at session open
-  /// (create/attach).
   pub(crate) fn poke_context_tree_refresh(&self) {
     let request = self.session.get().and_then(|hosted| {
       let core = lock_core(&self.core);
@@ -132,17 +107,12 @@ impl Worker {
       .poke_refresh(&self.config.agent_dir, request);
   }
 
-  /// `get_commands` (TS `createAgentConnectionCommands`): prompt
-  /// templates, then skills, from the session's loaded resources.
   pub(crate) fn handle_get_commands(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let commands = resources::connection_commands(&hosted.deps().resources);
     Ok(Some(json!({ "commands": commands })))
   }
 
-  /// `get_resource_snapshot` (TS
-  /// `createAgentConnectionResourceSnapshot`) over the session's loaded
-  /// resources.
   pub(crate) fn handle_get_resource_snapshot(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let deps = hosted.deps();
@@ -150,15 +120,10 @@ impl Worker {
     Ok(Some(snapshot))
   }
 
-  /// `get_session_context` (TS `session.buildSessionContext`): the main
-  /// conversation's active context — its messages (wire `AgentMessage`
-  /// rows from the context head on), the effective thinking level, the
-  /// service-tier preference, and the model selector.
   pub(crate) async fn handle_get_session_context(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;
     let cx = &BACKGROUND_CONTEXT;
-    // The active context as wire `AgentMessage` rows (TS `session.state.messages`).
     let messages = {
       let view = main.context(cx, ContextOptions::default()).await?;
       transcript_messages_of(view.entries.iter().map(AsRef::as_ref))
@@ -178,23 +143,12 @@ impl Worker {
     })))
   }
 
-  /// `get_system_prompt` (TS `{ systemPrompt }`): the main conversation's
-  /// system prompt as its next request renders it.
   pub(crate) async fn handle_get_system_prompt(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let prompt = render_system_prompt(&hosted, &BACKGROUND_CONTEXT).await?;
     Ok(Some(json!({ "systemPrompt": prompt })))
   }
 
-  /// `get_chat_view` (Rust-native, advertised by the `chat_view`
-  /// capability): the view the session's next fresh turn starts from --
-  /// the pinned call's pieces (the settled history that scrolled out of
-  /// its transcript), not the raw view: an unbuilt line is a placeholder
-  /// for a message the transcript still holds whole, and the startup
-  /// block shows the user what the agent sees. `{ "view": null }` when
-  /// the session keeps no chat memory (a subagent, or a scripted
-  /// session), or when nothing is pinned (a fresh conversation, or one
-  /// whose transcript holds every message).
   pub(crate) async fn handle_get_chat_view(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let view = match hosted.deps().memory.as_ref() {
@@ -206,12 +160,6 @@ impl Worker {
     )?))
   }
 
-  /// `get_memory { zoom? }` (Rust-native, advertised by the `memory`
-  /// capability): the chat memory's status with its view (one `id+n|text`
-  /// line per node, without the `<chat>` frame) or, with a zoom, the zoom
-  /// tool's answer, for `/memory` and the status gauge; `{ "memory": null }`
-  /// when the session keeps no chat memory (a subagent, or a scripted
-  /// session).
   pub(crate) async fn handle_get_memory(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let zoom = memory_zoom(payload, "zoom")?;
@@ -222,11 +170,6 @@ impl Worker {
     Ok(Some(serde_json::to_value(MemoryReply { memory })?))
   }
 
-  /// `get_memory_tree { node? }` (Rust-native, advertised by the
-  /// `memory_tree` capability): one level of the chat memory's tree --
-  /// the view's lines, or what line `node` opens into -- with the
-  /// memory's status, for the `/memory` tree and the dashboard;
-  /// `{ "tree": null }` when the session keeps no chat memory.
   pub(crate) async fn handle_get_memory_tree(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let node = memory_zoom(payload, "node")?;
@@ -237,11 +180,6 @@ impl Worker {
     Ok(Some(serde_json::to_value(MemoryTreeReply { tree })?))
   }
 
-  /// `get_tool_definition { name }` (TS
-  /// `createAgentConnectionToolDefinition`): the definition of one tool
-  /// the main conversation's next request offers; an unknown name
-  /// answers success with the key omitted, exactly like the TS
-  /// `undefined` field.
   pub(crate) async fn handle_get_tool_definition(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let name = payload
@@ -255,8 +193,6 @@ impl Worker {
         "toolDefinition".to_string(),
         json!({
             "name": tool.name,
-            // Durable tool registrations carry no display label;
-            // the TS label defaults to the name.
             "label": tool.name,
             "description": tool.description,
             "parameters": serde_json::to_value(&tool.parameters).unwrap_or(Value::Null),
@@ -266,8 +202,6 @@ impl Worker {
     Ok(Some(Value::Object(data)))
   }
 
-  /// `get_available_models` (TS `refreshAvailableModels`): the session's
-  /// models whose providers have credentials.
   pub(crate) async fn handle_get_available_models(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let models = hosted
@@ -279,10 +213,6 @@ impl Worker {
   }
 }
 
-/// The view the session's next fresh turn starts from: the pinned call's
-/// pieces joined into one text, `None` when nothing is pinned or the pin
-/// holds no lines (a fresh conversation, or a transcript that still holds
-/// every message).
 async fn pinned_chat_view(hosted: &HostedSession) -> SessionResult<Option<ChatViewSnapshot>> {
   let main = hosted.main()?;
   let Some(call) =
@@ -294,7 +224,6 @@ async fn pinned_chat_view(hosted: &HostedSession) -> SessionResult<Option<ChatVi
   };
   let text = call.pieces.concat();
   Ok(Some(ChatViewSnapshot {
-    // Every line but the `<chat>`/`</chat>` frame is one part.
     lines: u64::try_from(text.lines().count().saturating_sub(2)).unwrap_or(u64::MAX),
     bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
     messages: call.through,
@@ -307,18 +236,12 @@ fn memory_zoom(payload: &Value, key: &str) -> anyhow::Result<Option<MemoryZoom>>
     .map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
 }
 
-/// What the context usage the clients show measures against: the session
-/// model's window and its tokenizer (shared process-wide, so recounting
-/// unchanged text is a cache hit). Public for
-/// [`session_stats`](crate::session_stats::session_stats)'s signature;
-/// built only in this crate.
 pub struct ContextMeter {
   pub(crate) window: u64,
   pub(crate) tokenizer: Arc<Tokenizer>,
 }
 
 impl ContextMeter {
-  /// The meter of a catalog model; `None` when its window is unknown.
   pub(crate) fn of_model(model: &Model) -> Option<Self> {
     (model.context_window > 0).then(|| Self {
       window: model.context_window,
@@ -327,12 +250,6 @@ impl ContextMeter {
   }
 }
 
-/// The active context off the event mirror as wire `AgentMessage` rows (TS
-/// `session.state.messages`), one row at a time: the newest head marker
-/// (the compaction summary), then the visible non-head entries from its
-/// head on -- the entries the Harness derives -- without a Harness read.
-/// The summary's `tokensBefore` is the context the last answer before it
-/// measured. Without a marker every entry is kept.
 pub(crate) fn mirror_context_rows(
   entries: &[Arc<EntryRecord>],
 ) -> impl Iterator<Item = Value> + '_ {
@@ -354,14 +271,6 @@ pub(crate) fn mirror_context_rows(
   summary.into_iter().chain(transcript_rows(kept))
 }
 
-/// The context usage the clients show (`contextUsage`) of `view` against
-/// the session model's `meter`: the count the compaction threshold reads
-/// ([`context_tokens`], spec §8.3: the newest provider usage plus the
-/// session model's count of the messages after it), so the percent the
-/// user sees is the percent that starts a compaction. The threshold also
-/// counts the system entries the next request plans; the shown view holds
-/// the committed ones. Only the messages after the newest usage are
-/// counted, each fragment once per process (the tokenizer's cache).
 pub(crate) fn context_usage(view: &ContextView, meter: &ContextMeter) -> Value {
   let tokens = context_tokens(view, &[], &meter.tokenizer);
   #[expect(
@@ -372,9 +281,6 @@ pub(crate) fn context_usage(view: &ContextView, meter: &ContextMeter) -> Value {
   json!({ "tokens": tokens, "contextWindow": meter.window, "percent": percent })
 }
 
-/// The chat memory as `get_memory` answers it: its status (the compactor
-/// model as the agent dir's settings configure it) with the zoom tool's
-/// answer when `zoom` asks one, else the view without its frame.
 async fn memory_snapshot(
   memory: &eukhe_core::memory::Memory,
   zoom: Option<MemoryZoom>,
@@ -390,8 +296,6 @@ async fn memory_snapshot(
   })
 }
 
-/// The memory's status as `get_memory` and `get_memory_tree` answer it
-/// (the compactor model as the agent dir's settings configure it).
 async fn memory_status(
   memory: &eukhe_core::memory::Memory,
   agent_dir: &std::path::Path,
@@ -408,7 +312,6 @@ async fn memory_status(
   })
 }
 
-/// One level of the memory tree as `get_memory_tree` answers it.
 async fn memory_tree(
   memory: &eukhe_core::memory::Memory,
   node: Option<MemoryZoom>,
@@ -421,22 +324,12 @@ async fn memory_tree(
   })
 }
 
-/// The rendered view's `id+n|text` lines without the `<chat>` and `</chat>`
-/// frame lines (empty for an empty view).
 fn unframed_view(text: &str) -> &str {
   let body = text.strip_prefix("<chat>\n").unwrap_or(text);
   let body = body.strip_suffix("</chat>").unwrap_or(body);
   body.strip_suffix('\n').unwrap_or(body)
 }
 
-/// Render the main conversation's system prompt the way its next request
-/// prepares it: every section of the resolved agent rendered in order over
-/// the sections the transcript already shows (untagged sections as is,
-/// tagged ones as `<key>\n...\n</key>`), joined like the provider prompt
-/// (non-empty parts separated by a blank line). A section that fails keeps
-/// the text the transcript shows for it, as the request preparation does.
-/// Sections render without an execution environment (the eukhe prompt
-/// reads none).
 async fn render_system_prompt(hosted: &HostedSession, cx: &Context) -> SessionResult<String> {
   let main = hosted.main()?;
   let agent = Arc::new(main.agent(cx).await?);

@@ -65,14 +65,8 @@ use crate::durable::HostDeps;
 use crate::models::resolver::alternate_providers;
 use crate::settings::SettingsManager;
 
-/// The provider runtime's wire events the durable Harness does not emit
-/// (the backup-switch `auto_retry_*` vocabulary and the serving server's
-/// prompt progress): broadcast to every subscriber; the daemon worker
-/// translates them onto the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderWireEvent {
-  /// The failed request re-routes to `backup_model` ("provider/model-id")
-  /// immediately.
   AutoRetryStart {
     attempt: u32,
     max_attempts: u32,
@@ -80,28 +74,18 @@ pub enum ProviderWireEvent {
     error_message: String,
     backup_model: String,
   },
-  /// A failover episode ended: `restored_model` is the
-  /// "provider/model-id" primary a successful switch restored.
   AutoRetryEnd {
     success: bool,
     attempt: u32,
     final_error: Option<String>,
     restored_model: Option<String>,
   },
-  /// The serving request's server reported prompt progress (llama.cpp
-  /// `prompt_progress`, before the first token).
   PromptProgress(PromptProgress),
 }
 
-/// One underlying provider dispatch of the wrapped chain: the provider's
-/// original stream function with this request's options bound.
 type OriginalDispatch =
   Arc<dyn Fn(&Model, &TranscriptContext) -> AssistantMessageEventStream + Send + Sync>;
 
-/// What a failover attempt keeps of the caller's request options: the
-/// abort signal, and the stream clock whose idle deadline an admission
-/// queue holds (a queued fallback is not a stalled stream). Everything else
-/// is per-provider and rebuilt for the sibling.
 #[derive(Clone, Default)]
 struct CarriedOptions {
   signal: Option<AbortSignal>,
@@ -117,15 +101,6 @@ impl CarriedOptions {
   }
 }
 
-/// Send `context` to `model` through `send`. A remote model
-/// (`privacy.anonymizeRemote`, `eukhe_ai::privacy`) gets the scrubbed
-/// context, numbered in `privacy`, the session's token map, and its
-/// answer comes back restored with that map, so the transcript, the user
-/// and every tool see the real strings and no other session's value.
-/// Every dispatch of the wrapped chain (the primary and each failover
-/// sibling) sends through here once, against the model it reaches, so no
-/// caller (turns, the compactor, branch summaries, side questions) can
-/// send raw text to a remote endpoint. Loopback models see the raw text.
 fn send_private(
   settings: &Arc<crate::durable::EukheSettings>,
   privacy: &eukhe_ai::privacy::TokenMap,
@@ -143,7 +118,6 @@ fn send_private(
   privacy.restore_stream(send(&outbound))
 }
 
-/// The installed provider runtime of one session.
 pub struct ProviderRuntime {
   inner: Arc<Inner>,
 }
@@ -154,64 +128,28 @@ struct Inner {
   events: broadcast::Sender<ProviderWireEvent>,
   park: Mutex<Option<ParkDocState>>,
   timing: Arc<timing::RequestTimingWiring>,
-  /// Every provider's original (unwrapped) stream functions, keyed by
-  /// provider id: a failover re-dispatch must bypass the wrappers.
   originals: Mutex<HashMap<String, (StreamFn, StreamSimpleFn)>>,
-  /// The session's privacy token map (`privacy.anonymizeRemote`): it
-  /// opens empty with the session and goes with it.
   privacy: eukhe_ai::privacy::TokenMap,
-  /// The retryable failures in a row of each model a request asked for
-  /// ("provider/model-id"); an answer of the model clears its count.
   failures: Mutex<HashMap<String, u64>>,
-  /// The providers whose stored login expired and could not be
-  /// refreshed, with the refresh's error ([`LoginWatch`]): the next
-  /// request to one fails without leaving and goes to another model.
   logins: Arc<Mutex<HashMap<String, String>>>,
-  /// The account logins this run found unusable ([`DeadLogin`]).
   dead_logins: DeadLogins,
-  /// The session's model moves, one per pair of models, oldest first.
   moves: Mutex<Vec<ModelMove>>,
-  /// The session's accounts: the account each provider's requests use
-  /// ([`AccountBook`]).
   accounts: Arc<AccountBook>,
-  /// The session's account switches, oldest first.
   switches: Mutex<Vec<AccountSwitch>>,
-  /// The `model.backups` serving map: the model a dead end moved the
-  /// session to, keyed by the reference its requests still carry
-  /// (sticky until `/model` resets it).
   backup_serving: Mutex<HashMap<String, Model>>,
-  /// The models a dead end took out for the session, by reference, with
-  /// the switch line's reason: the failover walk skips them.
   parked_models: Mutex<HashMap<String, String>>,
 }
 
-/// An account's login: its provider id and the account's identity (the
-/// account the provider's credential store serves,
-/// [`AccountBook::current_identity`]; empty for a provider with no stored
-/// account).
 type LoginKey = (String, String);
 
-/// The account logins a run found unusable, by account.
 type DeadLogins = Arc<Mutex<HashMap<LoginKey, DeadLogin>>>;
 
-/// An account login a request of this run found unusable ([`Why::Login`])
-/// and left. It stays unusable for the rest of the run, and is never
-/// refreshed again ([`LoginWatch`]), so no request pays another failed
-/// refresh. The provider's requests go on with its next account
-/// (`laws/account.bend`); once every account of the provider is dead, a
-/// later request on it starts on the model the run went on with. A new
-/// login of the account clears it.
 #[derive(Clone)]
 struct DeadLogin {
-  /// The login's failure, as the request that left it read it.
   error: String,
-  /// The model the run went on with: the latest that answered.
   moved_to: Model,
 }
 
-/// The dead login of `provider`'s current account, when every account of
-/// the provider (or the one login of a provider with no stored account)
-/// is dead for the run: the provider has no login left.
 fn provider_dead_login(inner: &Inner, provider: &ProviderId) -> Option<DeadLogin> {
   let provider = provider.as_str();
   let accounts = inner.accounts.accounts(provider);
@@ -229,9 +167,6 @@ fn provider_dead_login(inner: &Inner, provider: &ProviderId) -> Option<DeadLogin
   dead.get(&(provider.to_owned(), current)).cloned()
 }
 
-/// Record `provider`'s login found unusable: the account a request just
-/// failed on, and each account this session's account rotation found
-/// dead ([`AccountBook::is_dead`]).
 fn mark_dead_login(inner: &Inner, provider: &ProviderId, dead: &DeadLogin) {
   let provider = provider.as_str();
   let accounts = inner.accounts.accounts(provider);
@@ -248,40 +183,28 @@ fn mark_dead_login(inner: &Inner, provider: &ProviderId, dead: &DeadLogin) {
   }
 }
 
-/// One move of the session's requests from the model they asked for to
-/// another model the user configured, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelMove {
-  /// The model the requests asked for ("provider/model-id").
   pub from: String,
-  /// The model that took them.
   pub to: String,
-  /// Why the first model could not go on, the latest time it moved.
   pub reason: String,
 }
 
 impl ModelMove {
-  /// The report line of the move.
   #[must_use]
   pub fn text(&self) -> String {
     format!("moved from {} to {}: {}", self.from, self.to, self.reason)
   }
 }
 
-/// One switch of a provider's requests to another of its accounts, and
-/// why the account before could not go on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSwitch {
-  /// The provider.
   pub provider: String,
-  /// The account that took the requests (its identity, or `account <n>`).
   pub to: String,
-  /// Why the account before could not go on.
   pub cause: String,
 }
 
 impl AccountSwitch {
-  /// The report line of the switch.
   #[must_use]
   pub fn text(&self) -> String {
     format!("switched to account {}: {}", self.to, self.cause)
@@ -289,10 +212,6 @@ impl AccountSwitch {
 }
 
 impl ProviderRuntime {
-  /// Wrap every provider of `models` with the eukhe provider behaviors,
-  /// register the runtime on `deps` (`HostDeps::provider_runtime`), and
-  /// start the open-time service that restores a persisted park.
-  /// `accounts`: the accounts the collection's credential store serves.
   #[must_use]
   pub fn install(
     models: &Models,
@@ -372,40 +291,26 @@ impl ProviderRuntime {
     runtime
   }
 
-  /// The runtime's wire events (the `auto_retry_*` failover
-  /// vocabulary and prompt progress); a late subscriber sees only later
-  /// events.
   #[must_use]
   pub fn subscribe(&self) -> broadcast::Receiver<ProviderWireEvent> {
     self.inner.events.subscribe()
   }
 
-  /// The live quota park (its wake time and provider), `None` unparked
-  /// (TS `session.isQuotaParked`): the session summary carries it so a
-  /// client names the wake time.
   #[must_use]
   pub fn quota_park(&self) -> Option<ParkDocState> {
     self.inner.park.lock().unwrap_or_else(poisoned).clone()
   }
 
-  /// The session's model moves, oldest first, one per pair of models:
-  /// the end of a run reports each.
   #[must_use]
   pub fn model_moves(&self) -> Vec<ModelMove> {
     self.inner.moves.lock().unwrap_or_else(poisoned).clone()
   }
 
-  /// The session's account switches, oldest first: the end of a run
-  /// reports each.
   #[must_use]
   pub fn account_switches(&self) -> Vec<AccountSwitch> {
     self.inner.switches.lock().unwrap_or_else(poisoned).clone()
   }
 
-  /// The `model.backups` failover state reset (`/model`'s manual
-  /// override): the sticky serving choice and every parked model go, so
-  /// the session runs on the model the user chose and every model gets
-  /// a fresh chance.
   pub fn reset_model_failover(&self) {
     self
       .inner
@@ -421,15 +326,11 @@ impl ProviderRuntime {
       .clear();
   }
 
-  /// The identity of the account each provider's requests use, for the
-  /// providers the session chose one of, by provider.
   #[must_use]
   pub fn pinned_accounts(&self) -> std::collections::BTreeMap<String, String> {
     self.inner.accounts.pins()
   }
 
-  /// The report lines of the session's switches: each account switch,
-  /// then each model move (accounts go before models), oldest first.
   #[must_use]
   pub fn switch_report(&self) -> Vec<String> {
     self
@@ -440,10 +341,6 @@ impl ProviderRuntime {
       .collect()
   }
 
-  /// Wake the live park as its scheduled wake does, for an embedding
-  /// that runs no scheduler and waited for the reset itself (a headless
-  /// run): the park clears and the resume marker continues the
-  /// interrupted task. Nothing when no park is live.
   pub async fn wake_park(&self) {
     if self.inner.park.lock().unwrap_or_else(poisoned).is_none() {
       return;
@@ -453,27 +350,15 @@ impl ProviderRuntime {
   }
 }
 
-/// A provider's OAuth whose failed refresh the provider runtime takes over:
-/// the refresh's error is recorded for the provider and the stored
-/// credential stands, so the request reaches the runtime, which fails it
-/// there without sending it ([`take_login_failure`]) and moves it to
-/// another model the user configured. A refresh that succeeds clears the
-/// record; an aborted refresh fails as before. An account login the run
-/// found unusable ([`DeadLogin`]) is not refreshed again: its failure is
-/// recorded at once. A new login of the account clears both.
 struct LoginWatch {
   oauth: Arc<dyn OAuthAuth>,
   provider: String,
   logins: Arc<Mutex<HashMap<String, String>>>,
   dead: DeadLogins,
-  /// The session's accounts: a refresh is of the account the provider's
-  /// credential store serves ([`AccountBook::current_identity`]).
   accounts: Arc<AccountBook>,
 }
 
 impl LoginWatch {
-  /// Record this provider's failed refresh (`error`), which makes its next
-  /// request fail without leaving.
   fn record_login_failure(&self, error: String) {
     self
       .logins
@@ -482,7 +367,6 @@ impl LoginWatch {
       .insert(self.provider.clone(), error);
   }
 
-  /// Clear this provider's recorded failed refresh.
   fn clear_login_failure(&self) {
     self
       .logins
@@ -512,7 +396,6 @@ impl OAuthAuth for LoginWatch {
   ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
     Box::pin(async move {
       let credential = self.oauth.login(interaction, options).await?;
-      // The account the login signs in as is alive again.
       let identity = eukhe_ai::auth::oauth::oauth_identity(&self.provider, &credential);
       self.accounts.revive(&self.provider, &identity);
       self
@@ -572,8 +455,6 @@ impl OAuthAuth for LoginWatch {
   }
 }
 
-/// The recorded failed refresh of `provider`'s login, taken: the request
-/// about to go out on that login fails instead.
 fn take_login_failure(
   logins: &Mutex<HashMap<String, String>>,
   provider: &ProviderId,
@@ -584,12 +465,8 @@ fn take_login_failure(
     .remove(provider.as_str())
 }
 
-/// The diagnostic kind of a request that failed at the provider runtime
-/// because its provider's login expired and its refresh failed.
 pub(super) const LOGIN_EXPIRED_DIAGNOSTIC: &str = "login_expired";
 
-/// The stream of a request whose provider's login expired: its one event
-/// is the failure ([`login_failed_message`]).
 fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStream {
   let out = create_assistant_message_event_stream();
   finish_error(
@@ -600,8 +477,6 @@ fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStrea
   out
 }
 
-/// The failure of a request on `model` whose provider's login expired:
-/// the refresh's `error` and the login diagnostic.
 fn login_failed_message(model: &Model, error: &str) -> AssistantMessage {
   let mut message = terminal_message(model, StopReason::Error, Some(error.to_owned()));
   message.diagnostics = Some(vec![AssistantMessageDiagnostic {
@@ -616,8 +491,6 @@ fn poisoned<T>(error: std::sync::PoisonError<T>) -> T {
   error.into_inner()
 }
 
-/// Bind the primary's own options. Both stream APIs dispatch privately
-/// while the session lives and return to the original stream afterwards.
 fn wrapped_stream<Options: Clone + Send + Sync + 'static>(
   inner: &Arc<Inner>,
   original: ProviderStream<Options>,
@@ -649,10 +522,6 @@ fn wrapped_stream<Options: Clone + Send + Sync + 'static>(
   })
 }
 
-/// Drive one provider request through the eukhe behaviors: image routing,
-/// request timing, the failover chain, and the quota park at its give-up.
-/// Events of the serving attempt stream out live; the terminal event is the
-/// chain's outcome.
 fn dispatch_request(
   inner: Arc<Inner>,
   model: Model,
@@ -673,8 +542,6 @@ fn dispatch_request(
       biased;
       () = closed.closed() => {
         cancellation.cancel();
-        // Let admitted durable park/resume work settle. The request loop checks
-        // cancellation before dispatching another model attempt.
         work.await;
       }
       () = &mut work => {},
@@ -683,15 +550,6 @@ fn dispatch_request(
   out
 }
 
-/// The original stream function of `model`'s provider with that provider's
-/// own auth (a sibling's, or a configured model's the request moved to): a
-/// re-dispatch resolves the candidate provider's
-/// credentials through the collection (the primary's request options carry
-/// the primary's key, and the original bypasses the collection's auth
-/// merge) and otherwise builds fresh options per provider contract (the
-/// provider-neutral defaults; API-specific keys ride `extra` on the full
-/// seam, which the sibling provider would not honor identically anyway),
-/// keeping only the `carried` abort signal and stream clock.
 fn original_dispatch(
   inner: &Inner,
   model: &Model,
@@ -724,8 +582,6 @@ fn original_dispatch(
         stream_clock: carried.stream_clock,
         ..ProviderRequestOptions::default()
       };
-      // An unconfigured provider keeps default options: the provider
-      // itself surfaces its missing-credential failure.
       if let Some(resolution) = models
         .get_auth_for_model(&request_model, AuthResolutionOverrides::default())
         .await?
@@ -737,7 +593,6 @@ fn original_dispatch(
         request.headers = resolution.auth.headers;
         request.env = resolution.env;
       }
-      // A login whose refresh just failed sends nothing.
       if let Some(error) = take_login_failure(&logins, &request_model.provider) {
         return Ok(login_failed_stream(&request_model, &error));
       }
@@ -745,8 +600,6 @@ fn original_dispatch(
         request,
         ..StreamOptions::default()
       };
-      // The failover target may be remote where the primary was
-      // local: scrub (and restore) against the resolved target.
       Ok(send_private(
         &settings,
         &privacy,
@@ -778,11 +631,6 @@ fn original_dispatch(
   })
 }
 
-/// Terminal failure: the quota-park seam, then the failure surfaces. A
-/// parked failure keeps its diagnostics (the server's wait) and gains the
-/// park's own (H4), so no retry resends it to the blocked provider. The
-/// park reads the message before `backups` (the failover note) joins its
-/// text.
 async fn finish_failure(
   inner: Arc<Inner>,
   out: WeakAssistantMessageEventStream,
@@ -821,7 +669,6 @@ fn finish_error(
   out.end(None);
 }
 
-/// An absent or empty provider error has the same wording in the stream and retry row.
 pub(in crate::durable) fn final_error_of(message: &AssistantMessage) -> &str {
   message
     .error_message
@@ -830,10 +677,6 @@ pub(in crate::durable) fn final_error_of(message: &AssistantMessage) -> &str {
     .unwrap_or("Unknown error")
 }
 
-/// The one-line note of a failed failover: each backup the request tried,
-/// in the order it first went there, with that backup's latest error:
-/// `(failover to <provider/model> failed too: <error>; failover to ...)`;
-/// `None` when it tried none.
 fn failover_note(backups: &[(String, String)]) -> Option<String> {
   if backups.is_empty() {
     return None;
@@ -845,7 +688,6 @@ fn failover_note(backups: &[(String, String)]) -> Option<String> {
   Some(format!("({})", tried.join("; ")))
 }
 
-/// Both account waits and the model fallback use the run's retry limit.
 fn retry_limit(settings: &SettingsManager) -> u64 {
   if settings.get_retry_enabled() {
     settings.get_retry_max_retries()
@@ -854,9 +696,6 @@ fn retry_limit(settings: &SettingsManager) -> u64 {
   }
 }
 
-/// The failover policy from the settings (`retry.failover`): the old
-/// per-provider retry budget maps to the Harness's durable retries; the
-/// switch budget and the return backoff are the request's own.
 fn failover_policy(settings: &SettingsManager) -> ProviderFailoverPolicy {
   ProviderFailoverPolicy {
     enabled: settings.get_failover_enabled(),
@@ -866,7 +705,6 @@ fn failover_policy(settings: &SettingsManager) -> ProviderFailoverPolicy {
   }
 }
 
-/// The quota-park policy from the settings (`retry.provider.waitForUsage`).
 fn park_policy(settings: &SettingsManager) -> ProviderParkPolicy {
   ProviderParkPolicy {
     pause_until_reset: settings.get_park_pause_until_reset(),
@@ -876,13 +714,10 @@ fn park_policy(settings: &SettingsManager) -> ProviderParkPolicy {
   }
 }
 
-/// The bounded-wait cap of the quick-retry policy (the park seam's
-/// reset-too-far bound).
 fn wait_cap_ms(settings: &SettingsManager) -> u64 {
   settings.get_max_retry_delay_ms()
 }
 
-/// Whether `context` attaches image blocks.
 fn context_has_images(context: &TranscriptContext) -> bool {
   context.messages().iter().any(|message| match message {
     Message::User(user) => user_content_has_images(&user.content),
@@ -899,9 +734,6 @@ fn user_content_has_images(content: &UserContent) -> bool {
   }
 }
 
-/// A terminal message the request itself writes when no provider reply
-/// carries the outcome: the `stop_reason` and the `error_message` are the
-/// two facts that differ, so they are the parameters.
 fn terminal_message(
   model: &Model,
   stop_reason: StopReason,
@@ -929,15 +761,6 @@ fn terminal_message(
   }
 }
 
-/// The failover chain of a request to `primary`: the primary, then its
-/// candidates among the models whose providers have credentials
-/// ([`Models::get_available`]: a stored API key or OAuth credential, the
-/// provider's environment key, or a configured `apiKey`), allowlisted
-/// like every other model resolution. A provider that only declares an
-/// auth method (every built-in provider does) never receives a switch: a
-/// request to a provider without credentials fails with that provider's
-/// missing key in place of the primary's own failure. When the
-/// credential check itself fails, the chain is the primary alone.
 async fn failover_chain(
   inner: &Inner,
   primary: &Model,
@@ -954,9 +777,6 @@ async fn failover_chain(
     .collect()
 }
 
-/// The models whose providers have credentials
-/// ([`Models::get_available`]); none when the credential check fails, so
-/// the request stays on `serving`.
 async fn credentialed_models(
   inner: &Inner,
   carried: &CarriedOptions,
@@ -981,28 +801,16 @@ async fn credentialed_models(
     })
 }
 
-/// What a failed request does with the accounts of its provider
-/// ([`account_turn`]).
 enum AccountTurn {
-  /// It goes on after `delay_ms` with another account (`switch`, for the
-  /// run's report) or with the same one after its reset; `cause`: why the
-  /// account before stopped.
   Go {
     delay_ms: u64,
     switch: Option<AccountSwitch>,
     cause: String,
   },
-  /// Every account is out: the model fallback takes the request for
-  /// `Why` (the earliest reset of a usage limit, or no login left).
   Out(Why),
-  /// The failure is not the account's, or the provider has one account.
   Stays,
 }
 
-/// The account `provider`'s failed request goes on with
-/// ([`AccountBook::step`], `laws/account.bend`): the next usable account,
-/// a wait for the earliest reset while the request has `waits` left and
-/// the reset is within the run's wait limit, else the model fallback.
 fn account_turn(
   inner: &Inner,
   settings: &SettingsManager,
@@ -1037,7 +845,6 @@ fn account_turn(
     inner.accounts.pin(provider, identity);
     AccountTurn::Go {
       delay_ms,
-      // A wait for the account that failed is no switch.
       switch: (identity != from).then(|| AccountSwitch {
         provider: provider.to_owned(),
         to: label(identity),
@@ -1057,13 +864,10 @@ fn account_turn(
   }
 }
 
-/// Record an account switch for the run's report.
 fn record_switch(inner: &Inner, switch: AccountSwitch) {
   inner.switches.lock().unwrap_or_else(poisoned).push(switch);
 }
 
-/// Wait `delay_ms` (none for 0); `true` when the request was aborted
-/// meanwhile.
 async fn waited_out(carried: &CarriedOptions, delay_ms: u64) -> bool {
   if delay_ms == 0 {
     return false;
@@ -1079,45 +883,26 @@ async fn waited_out(carried: &CarriedOptions, delay_ms: u64) -> bool {
   }
 }
 
-/// The request a model move is for.
 struct MoveRequest<'a> {
-  /// The model the request asked for.
   primary: &'a Model,
-  /// The routed primary and the session's original sticky-backup key can differ.
   primary_reference: &'a str,
   session_reference: &'a str,
-  /// The configured models it already moved to, in order.
   moved: &'a [Model],
-  /// It attaches images: only a model that takes images can serve it.
   images: bool,
-  /// Why every account of the failing model's provider is out, when they
-  /// are ([`account_turn`]): the model fallback's failure.
   accounts_out: Option<Why>,
 }
 
-/// What a failed request does next ([`model_move`]).
 enum Move {
-  /// It goes on with `model`, for `reason` (recorded for the run's
-  /// report), because its model failed for `why`. A sticky move is a
-  /// `model.backups` switch: the session's later requests for its own
-  /// model go to `model` too, until `/model` resets the choice.
   To {
     model: Box<Model>,
     reason: String,
     why: Why,
     sticky: bool,
   },
-  /// Its failure stands: the run's own retries go on, a usage limit
-  /// waits (`finish_failure` parks it), no other model cures the
-  /// failure, or no model is left and the failure names no fix.
   Stays,
-  /// It ends with this report: the cause and the one command that fixes
-  /// it ([`fallback::end_report`]).
   Ends(String),
 }
 
-/// The model the sticky `model.backups` choice serves for `requested`,
-/// else `requested`.
 fn sticky_backup(inner: &Inner, requested: Model) -> (String, Model) {
   let reference = model_reference(&requested);
   let serving = inner.backup_serving.lock().unwrap_or_else(poisoned);
@@ -1125,9 +910,6 @@ fn sticky_backup(inner: &Inner, requested: Model) -> (String, Model) {
   (reference, model)
 }
 
-/// The transcript row of a `model.backups` switch (display-only: the
-/// user sees it, the model does not). A row that cannot be written is
-/// logged: the wire event and the run's report still carry the switch.
 async fn show_switch_notice(inner: &Inner, text: &str) {
   let Some(root) = inner.deps.harness.root() else {
     return;
@@ -1141,10 +923,6 @@ async fn show_switch_notice(inner: &Inner, text: &str) {
   .await;
 }
 
-/// The generic fallback's `Why` a `backups::Trigger` reports with (the
-/// end report and the login death marking read it): an auth rejection is
-/// a dead login; a spent limit and a gone model are plain failures (the
-/// switch line carries the specific reason).
 fn trigger_why(trigger: backups::Trigger) -> Why {
   match trigger {
     backups::Trigger::AuthRejected => Why::Login,
@@ -1155,13 +933,6 @@ fn trigger_why(trigger: backups::Trigger) -> Why {
   }
 }
 
-/// The `model.backups` chain's verdict on `failure` of `failing`
-/// ([`backups::trigger`], [`backups::pick`]). A dead end with entries
-/// configured: the chain's verdict is final — a pick moves the session
-/// for the rest of it (sticky), `failing`'s model+credential parks for
-/// the session, the switch shows as one transcript row; every entry out:
-/// the failure stands (the existing error, no loop). No dead end or no
-/// entries: `None`, the generic walk decides.
 async fn backup_move(
   inner: &Inner,
   settings: &SettingsManager,
@@ -1177,8 +948,6 @@ async fn backup_move(
     Some((failing.provider.as_str(), failing.id.as_ref())),
   );
   for diagnostic in diagnostics {
-    // The session open reported each on the settings-error row; a
-    // later drop (a /model switch changed the primary) is a warn.
     tracing::warn!("{diagnostic}");
   }
   let trigger = backups::trigger(failure, request.accounts_out.as_ref())?;
@@ -1192,8 +961,6 @@ async fn backup_move(
       .any(|known| known.provider == model.provider)
   };
   let now = now_millis();
-  // The chain's facts, read under one lock: the guard ends with the
-  // block, so no await point sees it.
   let moved: Vec<String> = request.moved.iter().map(model_reference).collect();
   let entries: Vec<backups::Entry> = {
     let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
@@ -1221,7 +988,6 @@ async fn backup_move(
       .collect()
   };
   let Some(model) = backups::pick(&entries) else {
-    // Every entry is out: the existing error stands, no loop.
     return Some(Move::Stays);
   };
   let reason = backups::switch_notice(model, trigger);
@@ -1230,8 +996,6 @@ async fn backup_move(
     .lock()
     .unwrap_or_else(poisoned)
     .insert(model_reference(failing), reason.clone());
-  // The run report's move line names the cause only; the transcript
-  // notice carries the full switch line.
   record_move(inner, request.session_reference, model, trigger.text());
   show_switch_notice(inner, &reason).await;
   Some(Move::To {
@@ -1242,12 +1006,6 @@ async fn backup_move(
   })
 }
 
-/// What a request does after `failing` failed with `failure`
-/// ([`fallback::step`], `laws/fallback.bend`): the `model.backups` chain
-/// decides first ([`backup_move`], its own triggers); past it, the
-/// request moves to the first untried model the user configured, then to
-/// the first untried default model of another signed-in provider, or it
-/// stays, or it ends with a report.
 async fn model_move(
   inner: &Inner,
   settings: &SettingsManager,
@@ -1273,8 +1031,6 @@ async fn model_move(
     .into_iter()
     .filter(|model| serves(model))
     .collect();
-  // A provider whose login just failed is not signed in: its default is
-  // no way on.
   let defaults: Vec<Model> = fallback::signed_in_defaults(&available)
     .into_iter()
     .filter(|model| serves(model))
@@ -1303,16 +1059,8 @@ async fn model_move(
   }
 }
 
-/// How a provider's request without a key fails (every API's wording).
 pub(super) const MISSING_KEY_PREFIX: &str = "No API key for provider: ";
 
-/// Why `failure` keeps its model from going on, `None` for a failure no
-/// other model cures: a provider without a usable login (its login
-/// expired and the refresh failed, its credential store failed the
-/// refresh, or it has no key); a usage limit whose
-/// reset is past the bounded wait; else a retryable failure, the
-/// request's model's failures in a row counted against the run's retries
-/// (a request that already moved has none left).
 fn failure_why(
   inner: &Inner,
   settings: &SettingsManager,
@@ -1325,8 +1073,6 @@ fn failure_why(
     .or_else(|| failed_model_why(inner, settings, request, failure))
 }
 
-/// A usage limit whose reset is past the bounded wait ends the model at
-/// its reset time.
 fn quota_reset_why(failure: &AssistantMessage, settings: &SettingsManager) -> Option<Why> {
   is_quota_block_failure(failure)
     .then(|| quota_failure_reset_ms(failure))
@@ -1337,9 +1083,6 @@ fn quota_reset_why(failure: &AssistantMessage, settings: &SettingsManager) -> Op
     })
 }
 
-/// A retryable provider failure counts its model's failures in a row
-/// against the run's retries; an unsupported model or one the request
-/// already moved to has none left.
 fn failed_model_why(
   inner: &Inner,
   settings: &SettingsManager,
@@ -1370,8 +1113,6 @@ fn failed_model_why(
   })
 }
 
-/// Record that requests to `from` went to `to` because of `reason`: one
-/// record per pair, with its latest reason.
 fn record_move(inner: &Inner, from: &str, to: &Model, reason: &str) {
   let to = model_reference(to);
   let mut moves = inner.moves.lock().unwrap_or_else(poisoned);
@@ -1388,21 +1129,14 @@ fn record_move(inner: &Inner, from: &str, to: &Model, reason: &str) {
   }
 }
 
-/// The daemon `allowedModels` gate over one candidate (fail closed on an
-/// unreadable policy: no failover may bypass the configured allowlist).
 fn allowlist_allows(settings: &SettingsManager, candidate: &Model) -> bool {
   super::enforce_allowlist(settings, &model_reference(candidate)).is_ok()
 }
 
-/// Whether `model` can serve `request`'s images (a request without images
-/// is served by every model).
 fn model_serves_images(request: &MoveRequest<'_>, model: &Model) -> bool {
   !request.images || model.input.contains(&Modality::Image)
 }
 
-/// Restore a persisted park at open (TS's build-time
-/// `_restoreQuotaPark` scan, on the durable document): a live park keeps
-/// its wake; a resume already recorded cleared the document.
 async fn restore_park(inner: &Arc<Inner>, conversation: ConversationId) {
   let Some(root) = inner.deps.harness.root() else {
     return;
@@ -1418,13 +1152,10 @@ async fn restore_park(inner: &Arc<Inner>, conversation: ConversationId) {
   }
 }
 
-/// Whether a document state is a live park (a cleared or never-set park
-/// document reads as the all-default value and must not restore).
 fn live_park(state: &ParkDocState) -> bool {
   state.park_count > 0 && state.resume_at_ms > 0
 }
 
-/// The park document's current value (creating the document when absent).
 async fn read_park_doc(
   tx: &Tx,
   conversation: ConversationId,
@@ -1433,7 +1164,6 @@ async fn read_park_doc(
   Ok(from_json(&draft.value()?).ok())
 }
 
-/// Write the park document and its transition row in one commit.
 async fn write_park(
   inner: &Inner,
   state: Option<&ParkDocState>,
@@ -1470,11 +1200,6 @@ async fn write_park(
     .await
 }
 
-/// The park seam at the chain's give-up: a quota failure whose
-/// provider-reported reset exceeds the bounded wait parks the session until
-/// the reset (durable document + wake job + transcript row) and returns the
-/// parked status for the surfaced message with the park's wake time (epoch
-/// ms); `None` keeps the give-up.
 async fn park_for_quota_reset(
   inner: &Arc<Inner>,
   message: &AssistantMessage,
@@ -1486,8 +1211,6 @@ async fn park_for_quota_reset(
   let reset_ms = quota_failure_reset_ms(message);
   let cap = wait_cap_ms(settings);
   if reset_ms.is_some_and(|reset| reset <= cap) {
-    // A reset inside the bounded wait keeps the quick-retry schedule
-    // (the old wait loop waited those out in-turn).
     return None;
   }
   let error = final_error_of(message);
@@ -1523,7 +1246,6 @@ async fn park_for_quota_reset(
     ));
   }
   let parks_used = existing.as_ref().map_or(0, |park| park.park_count);
-  // A park ends by the run's deadline (its budget's time limit).
   let time_left_ms = inner
     .deps
     .budget
@@ -1539,8 +1261,6 @@ async fn park_for_quota_reset(
       ProviderParkDecision::None {
         reason: NoParkReason::Disabled | NoParkReason::ParkBudget | NoParkReason::Deadline,
       } => {
-        // The episode ends here: a stale park's wake already fired,
-        // so nothing else would resume it.
         if let Some(park) = existing {
           cancel_park_wake(inner, Some(&park));
           clear_park(inner, "wake-error").await;
@@ -1552,10 +1272,7 @@ async fn park_for_quota_reset(
       } => return None,
     };
   let resume_at_ms = now.saturating_add(resume_after_ms);
-  // The old park cancels the existing wake before arming the replacement.
   cancel_park_wake(inner, existing.as_ref());
-  // Arm the durable wake first: without a wake the park would be a silent
-  // death, so a failed job creation declines the park.
   let job_id = create_wake_job(inner, resume_at_ms).await?;
   let park_count = parks_used + 1;
   let state = ParkDocState {
@@ -1565,8 +1282,6 @@ async fn park_for_quota_reset(
     provider: Some(message.provider.as_str().to_owned()),
     wake_retries: 0,
   };
-  // The durable park record gates the park exactly like the wake: a
-  // failed write cancels the wake and declines the park.
   if let Err(write_error) = write_park(
     inner,
     Some(&state),
@@ -1596,9 +1311,6 @@ async fn park_for_quota_reset(
   Some((quota_parked_final_error(&wait, error), resume_at_ms))
 }
 
-/// What wakes this session's park: the embedding's scheduler when it wired
-/// one (its post-mutation hook arms the wake job's timer); without one, a
-/// later `--resume` of the saved session, or nothing for an unsaved one.
 fn park_wake(inner: &Inner) -> ParkWake {
   let scheduler = inner
     .deps
@@ -1612,11 +1324,6 @@ fn park_wake(inner: &Inner) -> ParkWake {
   }
 }
 
-/// A parked session completed a model call: the quota is back. Clear the
-/// park (cancelling any pending wake), record the resumed transition, and —
-/// unless the wake job already fired its resume marker — queue the marker
-/// so the interrupted task continues right away (TS
-/// `_completeQuotaParkResume`).
 async fn resume_if_parked(inner: &Arc<Inner>) {
   let Some(park) = inner.park.lock().unwrap_or_else(poisoned).clone() else {
     return;
@@ -1629,13 +1336,10 @@ async fn resume_if_parked(inner: &Arc<Inner>) {
     clear_park(inner, "wake").await;
   } else {
     clear_park(inner, "early").await;
-    // Early resume: the marker continues the interrupted task now.
     submit_resume_marker(inner).await;
   }
 }
 
-/// Queue the resume marker on the root conversation: the interrupted task
-/// continues.
 async fn submit_resume_marker(inner: &Inner) {
   if let Some(root) = inner.deps.harness.root() {
     let submitted = root
@@ -1653,8 +1357,6 @@ async fn submit_resume_marker(inner: &Inner) {
   }
 }
 
-/// Clear the live park: cancel the wake, clear the document, record the
-/// resume row.
 async fn clear_park(inner: &Arc<Inner>, outcome: &str) {
   let park = inner.park.lock().unwrap_or_else(poisoned).take();
   let Some(park) = park else {
@@ -1673,12 +1375,6 @@ async fn clear_park(inner: &Arc<Inner>, outcome: &str) {
   }
 }
 
-/// Create the durable one-shot wake that resumes a parked session: a
-/// `quota-resume` cron job in the session's own artifacts whose prompt is
-/// the resume marker (TS `_createQuotaResumeJob`), through the embedding's
-/// scheduled-jobs wiring when wired, else the private
-/// `<agent_dir>/cron-jobs.json` store bound to this session (the heartbeat
-/// fallback). `None` when no store can serve the session.
 async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
   let store = cron_store(inner);
   let binding = inner
@@ -1715,8 +1411,6 @@ async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
       ..Default::default()
     })
     .ok()?;
-  // Re-arm the scheduler so the armed job gets a live timer (the same
-  // post-mutation seam the kernel heartbeat controllers use).
   if let Some(hook) = inner
     .deps
     .cron
@@ -1732,7 +1426,6 @@ async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
   Some(job.id)
 }
 
-/// The park's wake job `job_id` in `store`, read by `read`, when present.
 fn wake_job_in<T>(
   store: &AgentCronJobStore,
   job_id: &str,
@@ -1741,22 +1434,18 @@ fn wake_job_in<T>(
   store.list().iter().find(|job| job.id == job_id).map(read)
 }
 
-/// Whether `store`'s wake job `job_id` is still scheduled (Active).
 fn wake_job_active_in(store: &AgentCronJobStore, job_id: &str) -> bool {
   wake_job_in(store, job_id, |job| job.status == JobStatus::Active).unwrap_or(false)
 }
 
-/// Whether the park's wake job is still scheduled (Active).
 fn wake_job_active(inner: &Inner, job_id: &str) -> bool {
   wake_job_active_in(&cron_store(inner), job_id)
 }
 
-/// Whether the park's wake job has fired its resume marker.
 fn wake_job_fired(inner: &Inner, job_id: &str) -> bool {
   wake_job_in(&cron_store(inner), job_id, |job| job.run_count > 0).unwrap_or(false)
 }
 
-/// Cancel a pending wake job (a completed — fired — job stays).
 fn cancel_wake_job(inner: &Inner, job_id: &str) {
   let store = cron_store(inner);
   if wake_job_active_in(&store, job_id) {
@@ -1766,14 +1455,12 @@ fn cancel_wake_job(inner: &Inner, job_id: &str) {
   }
 }
 
-/// Cancel the park's wake job when it has one.
 fn cancel_park_wake(inner: &Inner, park: Option<&ParkDocState>) {
   if let Some(job_id) = park.and_then(|park| park.job_id.as_deref()) {
     cancel_wake_job(inner, job_id);
   }
 }
 
-/// The scheduled-jobs store used by this session's quota wakes.
 fn cron_store(inner: &Inner) -> Arc<AgentCronJobStore> {
   inner.deps.cron.as_ref().map_or_else(
     || {

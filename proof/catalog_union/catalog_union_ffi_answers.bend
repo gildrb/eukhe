@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW catalog_union_ffi_answers
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../bend/ffi_catalog_union.bend as FCu

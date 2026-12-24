@@ -8,30 +8,16 @@ description = "the compiled Bend core: every rule with a Bend model, called thro
 links = "eukhe_bend"
 
 [dependencies]
-# The command language's vocabulary (`rules::cvar`): eukhe-types holds no
-# behavior and no C; the rule over its types lives here.
 eukhe-types.workspace = true
-# The theme vocabulary (`rules::theme::THEME_RULES`): eukhe-theme holds no
-# C; its rules over the core live here, once for eukhe-core and eukhe-tui.
 eukhe-theme = { path = "../eukhe-theme" }
-# Typed errors of the rules that refuse an input before the core
-# (`rules::rlm_query::PlanError`).
 thiserror.workspace = true
 
 [dev-dependencies]
-# rules/shape_incident_tests.rs builds the incident classifier's log
-# entries from JSON, as eukhe-types reads them. Already in the graph.
 serde_json.workspace = true
 
 [build-dependencies]
-# Compiles c/shim.c (which includes the generated c/core.c). Already in the
-# graph (Cargo.lock). MIT OR Apache-2.0.
 cc = "1.4.6"
 
-# The workspace lints, spelled out because Cargo cannot override one lint of
-# `[lints] workspace = true`: identical but `unsafe_code = "deny"` (not
-# "forbid"), so src/ffi.rs, the C boundary, can carry the one narrow allow.
-# Keep these tables equal to the root Cargo.toml's [workspace.lints].
 [lints.rust]
 unsafe_code = "deny"
 

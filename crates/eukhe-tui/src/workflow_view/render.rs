@@ -9,7 +9,6 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;
 use crate::{Line, Span};
 
-/// Log lines a panel shows.
 const LOG_ROWS: usize = 5;
 
 fn state_text(state: &WorkflowRunState) -> (String, ThemeColor) {
@@ -196,7 +195,6 @@ pub(super) fn render(
   let budget = view.viewport_rows.max(1);
   let panel_budget = budget.saturating_sub(chrome.len());
   if panels.len() > panel_budget {
-    // Keep the selected run's panel in sight.
     let start = focus_row.min(panels.len().saturating_sub(panel_budget));
     panels.drain(..start);
     panels.truncate(panel_budget);

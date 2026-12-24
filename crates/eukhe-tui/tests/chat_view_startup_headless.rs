@@ -113,8 +113,6 @@ fn the_chat_view_lands_after_first_paint_and_its_row_stays_as_written() {
   let plan = HeadlessPlan {
     steps: vec![
       wait(SUMMARY),
-      // Overview -> Details -> All: the committed row keeps its
-      // collapsed form.
       HeadlessStep::Key(ctrl_o()),
       HeadlessStep::Key(ctrl_o()),
     ],

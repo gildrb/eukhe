@@ -25,7 +25,6 @@ fn vllm_model(compat: &JsonValue) -> Model {
   }))
 }
 
-/// The TS default compat: `{ thinkingFormat: "zai", supportsThinkingTokenBudget: true }`.
 fn default_vllm_model() -> Model {
   vllm_model(&json!({ "thinkingFormat": "zai", "supportsThinkingTokenBudget": true }))
 }
@@ -37,7 +36,6 @@ struct CaptureOptions {
   max_tokens: Option<u64>,
 }
 
-/// The `onPayload` params of one `streamSimple` call.
 async fn capture(model: &Model, options: CaptureOptions) -> JsonValue {
   let (fetch, _) = sse_fetch(vec![json!({
       "choices": [{ "delta": {}, "finish_reason": "stop" }],
@@ -192,7 +190,6 @@ async fn uses_the_caller_max_tokens_as_the_ceiling_when_it_is_lower_than_the_mod
   );
 }
 
-/// `it.each(["thinking_budget", "thinking_budget_tokens"])`.
 async fn sends_field_when_thinking_token_budget_field_is_set(field: &str) {
   let params = capture(
     &vllm_model(&json!({ "thinkingFormat": "qwen", "thinkingTokenBudgetField": field })),

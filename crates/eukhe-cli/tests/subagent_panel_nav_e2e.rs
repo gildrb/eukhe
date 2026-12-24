@@ -27,9 +27,6 @@ mod legacy_fixture;
 
 use legacy_fixture::{assistant_message, leaf_id, write_fixture};
 
-/// One billed assistant turn appended to a turnless fixture transcript
-/// (a child of its `session_info` root): the usage-bearing row the
-/// own-usage fold reads.
 fn append_billed_turn(path: &Path, id: &str, input: u64, output: u64, cost: f64) {
   let stem = path
     .file_stem()
@@ -56,7 +53,6 @@ fn append_billed_turn(path: &Path, id: &str, input: u64, output: u64, cost: f64)
     .expect("append the billed turn");
 }
 
-/// The last frame showing `marker`.
 fn frame_of(frames: &[String], marker: &str) -> String {
   frames
     .iter()
@@ -71,7 +67,6 @@ fn frame_of(frames: &[String], marker: &str) -> String {
     .clone()
 }
 
-/// The interactive options for one fixture session.
 fn session_options(
   socket: &Path,
   session_dir: &Path,
@@ -182,8 +177,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
       .await
       .expect("parent session run");
 
-  // The single Enter opened the scoped agents view directly: no
-  // grouped panel frame ever renders.
   assert!(
     !parent_run
       .frames
@@ -200,8 +193,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
     .clone()
     .expect("the open came from the dock's direct navigation (scoped)");
 
-  // Run 2 — the scoped agents view: the child lists as the root's direct
-  // child, and Enter drills into its transcript.
   let view_options = AgentsViewOptions {
     socket_path: supervisor.0.socket.clone(),
     cwd: PathBuf::from("/tmp"),
@@ -288,8 +279,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
   );
 }
 
-/// The attached parent's prompt-context row bills the ledger-seeded passive child's
-/// spend: the parent's own $1.00 plus the child's $0.30.
 #[tokio::test]
 async fn the_prompt_context_bills_a_passive_subagents_spend() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -298,8 +287,6 @@ async fn the_prompt_context_bills_a_passive_subagents_spend() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The family fixture: the parent and its ledger-linked child, each
-  // with one billed assistant turn (the parent $1.00, the child $0.30).
   let parent_path = write_fixture(
     &session_dir,
     "title-bill-parent",
@@ -366,12 +353,6 @@ async fn the_prompt_context_bills_a_passive_subagents_spend() {
   );
 }
 
-/// The attached parent's prompt-context row bills a deleted subagent's spend: the
-/// RLM-deleted child keeps its transcript under session-artifacts (no
-/// catalog row exists for it), so its captured spend rides the parent's
-/// roster row through the deleted-descendant bucket. This test asserts
-/// the prompt-context row; the agents-view row reads the same row through the same
-/// `compute_rollups`, so it bills the same number.
 #[tokio::test]
 async fn the_prompt_context_bills_a_deleted_subagents_spend() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -401,7 +382,6 @@ async fn the_prompt_context_bills_a_deleted_subagents_spend() {
     Some(1),
     &[],
   );
-  // The billed turns: the parent $1.00, the deleted child $0.30.
   append_billed_turn(&parent_path, "dm1a", 100, 10, 1.0);
   append_billed_turn(&child_path, "dm1c", 50, 5, 0.3);
 

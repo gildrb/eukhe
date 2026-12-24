@@ -59,9 +59,6 @@ async fn runtime_socket_opens_exchanges_messages_and_reports_the_close() {
   assert_eq!(server.await.expect("server").as_deref(), Some("yes"));
 }
 
-/// The refused port is held bound without a listen: a connect to it is
-/// refused, and no other socket (of this process or another) can take
-/// the port and answer it, as one could after a listener's close.
 #[tokio::test]
 async fn runtime_socket_connect_failure_is_an_error_event() {
   let held =

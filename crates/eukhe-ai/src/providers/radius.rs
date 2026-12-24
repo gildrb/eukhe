@@ -16,7 +16,6 @@ use crate::models::{
 use crate::models_store::ModelsStoreEntry;
 use crate::utils::diagnostics::Thrown;
 
-/// Options of [`radius_provider`]: TS `RadiusProviderOptions`.
 #[derive(Debug, Clone, Default)]
 pub struct RadiusProviderOptions {
   pub id: Option<String>,
@@ -26,10 +25,6 @@ pub struct RadiusProviderOptions {
 
 struct RadiusCatalog {
   baseline: Arc<[AnyModel]>,
-  /// Gateway catalog for this account. Radius org owners can disable
-  /// models, so once known it replaces the shipped baseline instead of
-  /// overlaying it. The baseline only covers the time before any catalog
-  /// exists.
   dynamic: Mutex<Option<Arc<[AnyModel]>>>,
 }
 
@@ -82,7 +77,6 @@ async fn refresh_radius_models(
         return Ok(());
       }
     }
-    // Import catalogs cached by the pre-ModelsStore Radius implementation.
     None => {
       if let Some(Credential::OAuth(credential)) = &context.credential {
         let legacy = get_radius_models(&id, Some(credential));
@@ -137,7 +131,6 @@ async fn refresh_radius_models(
   Ok(())
 }
 
-/// Radius gateway provider with a persisted, dynamically refreshed catalog.
 #[must_use]
 pub fn radius_provider(options: RadiusProviderOptions) -> Provider {
   let id = options.id.unwrap_or_else(|| "radius".to_owned());

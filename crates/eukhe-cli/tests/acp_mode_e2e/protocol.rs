@@ -1,15 +1,11 @@
 use super::*;
 
-/// Whether `update` carries the run's budget report: every run has a
-/// ledger, so its reports ride `_eukhe/session_info` beside the TS frames.
 fn is_budget_frame(update: &Value) -> bool {
   update["method"] == "_eukhe/session_info"
     && update["params"]["update"]["sessionUpdate"] == "session_info_update"
     && update["params"]["update"]["_meta"]["com.eukhe"]["budget"].is_object()
 }
 
-/// The TS initialize response shape (capture `ts-happy_path.jsonl`), with the
-/// version and sessionId-class fields normalized as volatile.
 #[test]
 fn acp_initialize_matches_the_ts_golden() {
   let script = json!({ "responses": ["unused"] });
@@ -124,7 +120,6 @@ fn acp_prompt_stream_completion_envelope_and_stop_reason_match_ts() {
     json!({ "stopReason": "end_turn" })
   );
 
-  // Sequences are strictly increasing across the whole turn.
   let mut sequences: Vec<u64> = Vec::new();
   for update in turn {
     sequences.push(
@@ -171,8 +166,6 @@ fn acp_prompt_chunk_carries_the_assistant_message_id() {
     chunk["params"]["update"]["content"],
     json!({ "type": "text", "text": "ACP-OK" })
   );
-  // The turn's sequence counts every frame before the chunk (the run's
-  // budget reports included).
   assert_eq!(
     chunk["params"]["update"]["_meta"]["com.eukhe"],
     json!({ "promptTurnId": 1, "eventSequence": place + 1, "phase": "event" })
@@ -189,8 +182,6 @@ fn acp_cwd_mismatch_is_reported_not_adopted() {
   let (new_response, _) = client.wait_response(new, TIMEOUT);
   let meta = &new_response["result"]["_meta"]["com.eukhe"]["cwd"];
   assert_eq!(meta["requested"], "/tmp");
-  // The actual cwd is the temp dir the client runs in; only the mismatch
-  // shape is asserted here (the value is tempdir-random).
   assert!(meta["actual"]
     .as_str()
     .is_some_and(|actual| actual.starts_with(std::path::MAIN_SEPARATOR)));
@@ -203,7 +194,6 @@ fn acp_error_shapes_match_the_ts_goldens() {
   let init = client.request("initialize", &initialize_params());
   let _ = client.wait_response(init, TIMEOUT);
 
-  // Unknown session: ACP's -32002 with the id.
   let prompt = client.request(
     "session/prompt",
     &json!({ "sessionId": "bogus-session", "prompt": [{ "type": "text", "text": "hi" }] }),
@@ -225,7 +215,6 @@ fn acp_error_shapes_match_the_ts_goldens() {
     .unwrap()
     .to_string();
 
-  // Second session/new on a live connection (ts-errors.jsonl).
   let again = client.request("session/new", &json!({ "mcpServers": [] }));
   let (response, _) = client.wait_response(again, TIMEOUT);
   assert_eq!(response["error"]["code"], -32603);
@@ -234,7 +223,6 @@ fn acp_error_shapes_match_the_ts_goldens() {
         "eukhe ACP mode hosts one session per connection; start another eukhe process for a second session"
     );
 
-  // Unknown method (ts-errors.jsonl): -32601 with the observed message.
   let unknown = client.request("unknown/method", &json!({}));
   let (response, _) = client.wait_response(unknown, TIMEOUT);
   assert_eq!(response["error"]["code"], -32601);
@@ -307,7 +295,6 @@ fn acp_cancel_without_an_active_turn_is_a_noop() {
   wait_session_start(&client);
 
   client.notify("session/cancel", &json!({ "sessionId": session_id }));
-  // The no-op cancel answers nothing; the session still closes cleanly.
   let close = client.request("session/close", &json!({ "sessionId": session_id }));
   let (close_response, notifications) = client.wait_response(close, TIMEOUT);
   assert!(notifications.is_empty(), "a no-op cancel publishes nothing");
@@ -354,8 +341,6 @@ fn acp_mcp_admission_rejects_a_second_session_only_when_open() {
     .as_str()
     .expect("admission succeeds")
     .to_string();
-  // Rejected admission keeps serving: the single-session error is
-  // internal with the raw details, exactly like the TS host.
   let second = client.request(
     "session/new",
     &json!({ "mcpServers": [
@@ -369,7 +354,6 @@ fn acp_mcp_admission_rejects_a_second_session_only_when_open() {
         second_response["error"]["data"]["details"],
         "eukhe ACP mode hosts one session per connection; start another eukhe process for a second session"
     );
-  // Close, then a replacement admission with a different server list.
   let close = client.request("session/close", &json!({ "sessionId": session_id }));
   let (close_response, _) = client.wait_response(close, TIMEOUT);
   assert_eq!(close_response["result"], json!({}));
@@ -446,7 +430,6 @@ fn acp_mcp_schema_invalid_entries_are_dropped_like_the_sdk() {
   let _ = client.wait_response(init, TIMEOUT);
   let new = client.request(
         "session/new",
-        // No `env` (required), invalid env item, http without headers.
         &json!({ "mcpServers": [
             { "name": "no-env", "type": "stdio", "command": "cat", "args": [] },
             { "name": "bad-item", "type": "stdio", "command": "cat", "args": [], "env": [{"name": 1, "value": "x"}] },
@@ -500,7 +483,6 @@ fn acp_daemon_attached_cancels_mid_turn() {
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "a slow question" }] }),
   );
-  // The turn is mid-delay: cancel, then wait for the prompt response.
   client.notify("session/cancel", &json!({ "sessionId": session_id }));
   let (prompt_response, updates) = client.wait_response(prompt, Duration::from_mins(1));
   assert_eq!(prompt_response["result"]["stopReason"], "cancelled");
@@ -518,8 +500,6 @@ fn acp_daemon_attached_cancels_mid_turn() {
 
 #[test]
 fn acp_daemon_attached_overlapping_prompt_is_refused() {
-  // A second prompt while the first runs is refused; the running turn
-  // is untouched and the next prompt after its settle runs.
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "engine": "faux", "tokensPerSecond": 2, "responses": [
@@ -539,7 +519,6 @@ fn acp_daemon_attached_overlapping_prompt_is_refused() {
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "a slow question" }] }),
   );
-  // Readiness is the turn's own first streamed chunk, not a timer.
   client.wait_update("agent_message_chunk", TIMEOUT);
   let second = client.request(
     "session/prompt",

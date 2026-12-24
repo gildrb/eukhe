@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW env_ffi_answers_spelled
-#
-# PROOF: the spelled request is the entry's own encoding of it, and so is
-# the spelled reply (pes.req, pes.vars); on that encoding the entry answers
-# the model's environment of the child (env_ffi_is_child).
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../bend/ffi_child_env.bend as FEnv

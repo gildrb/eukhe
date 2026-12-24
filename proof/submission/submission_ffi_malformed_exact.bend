@@ -1,18 +1,9 @@
-# eukhe: the proof of LAW submission_ffi_malformed_exact
-
 import Base
 import ../../bend/submission.bend as Sb
 import ../../bend/ffi_submission.bend as FSb
 import ../../bend/wire.bend as Wr
 import ../../laws/submission.bend as Submission
 
-# PROOF of LAW submission_ffi_malformed_exact: the code's decoder and the spec reader read the
-# same numbers stage by stage (sb_bad and the stages below it); where the
-# reader answers Bad (a missing id, an unknown tag) the decoder answers Bad
-# and the entry the malformed error form; where it reads a whole request the
-# premise is false (sb_got_bad).
-
-# a request read whole is no Bad: a contradiction
 def sb_dec_if(d: Wr.Dec<Submission.SpecReq>, G: Type) -> Type:
   match d:
     case Wr.Got{q, s}:

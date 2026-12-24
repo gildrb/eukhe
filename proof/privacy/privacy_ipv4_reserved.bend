@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW privacy_ipv4_reserved
-#
-# PROOF: the first octet is read whole (its digits, then the dot), so the
-# IPv6 reader turns to an IPv4 from the start: two groups, never counted
-# (prs.v6_none); the IPv4 grammar reads the first octet 0, 127 or 255 and
-# refuses whatever the other three octets are (prs.v4b).
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../bend/privacy/context.bend as Cx
 import ../../laws/privacy/ip.bend as PrivacyIp
 
-# with an IPv4 at the start, the IPv6 reader answers none
 def prs.v6_none(-n: Nat, m: Maybe<&2, Ip.QCut>) -> {Ip.v6.got(n, Ip.quad_end(Ip.Acc{False{}, Nil{}, Nil{}}, m)) == None{} : Maybe<&2, Nat>}:
   match m:
     case None{}:

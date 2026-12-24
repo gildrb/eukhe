@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tree_diff_spec
-#
-# PROOF: the model's deletes keep the nodes of a whose key b lacks, its
-# puts the nodes of b that a does not hold the same, as the spec's filters
-# do: the lookups and the sameness are the spec's (LB.ts.has, LB.ts.get,
-# LB.ts.same).
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree

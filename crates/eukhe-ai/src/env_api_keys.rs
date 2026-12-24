@@ -22,12 +22,6 @@ pub const GEMINI_API_KEY_ENV: &str = "GEMINI_API_KEY";
 pub const GOOGLE_API_KEY_ENV: &str = "GOOGLE_API_KEY";
 pub const GOOGLE_APPLICATION_CREDENTIALS_ENV: &str = "GOOGLE_APPLICATION_CREDENTIALS";
 
-/// The API key variables of each provider, in lookup order
-/// ([`find_env_keys`]). [`credential_env_vars`] reads the same table.
-///
-/// `ANTHROPIC_AUTH_TOKEN` participates in env discovery/status, but
-/// [`get_env_api_key`] skips it because requests must pass it as
-/// `Authorization: Bearer`.
 const PROVIDER_API_KEY_ENV_VARS: &[(&str, &[&str])] = &[
   ("github-copilot", &["COPILOT_GITHUB_TOKEN"]),
   (
@@ -79,10 +73,6 @@ const PROVIDER_API_KEY_ENV_VARS: &[(&str, &[&str])] = &[
   ("xiaomi-token-plan-sgp", &["XIAOMI_TOKEN_PLAN_SGP_API_KEY"]),
 ];
 
-/// The other credentials the providers read from the environment: AWS
-/// keys and tokens (Bedrock), the Google API key and the Application
-/// Default Credentials file (Gemini, Vertex), and the Anthropic workload
-/// identity token file.
 const OTHER_CREDENTIAL_ENV_VARS: &[&str] = &[
   AWS_ACCESS_KEY_ID_ENV,
   AWS_SECRET_ACCESS_KEY_ENV,
@@ -95,9 +85,6 @@ const OTHER_CREDENTIAL_ENV_VARS: &[&str] = &[
   ANTHROPIC_IDENTITY_TOKEN_FILE_ENV,
 ];
 
-/// Every variable the provider and auth code reads a credential from: the
-/// API key variables of each provider, then the other credentials. All are
-/// upper case; a name can come more than once.
 pub fn credential_env_vars() -> impl Iterator<Item = &'static str> {
   PROVIDER_API_KEY_ENV_VARS
     .iter()
@@ -105,13 +92,8 @@ pub fn credential_env_vars() -> impl Iterator<Item = &'static str> {
     .chain(OTHER_CREDENTIAL_ENV_VARS.iter().copied())
 }
 
-/// Marker returned by [`get_env_api_key`] for providers configured through
-/// ambient credentials (ADC files, AWS credential chains) rather than a key.
 pub const AMBIENT_AUTHENTICATED_MARKER: &str = "<authenticated>";
 
-/// Cached existence of the default Vertex ADC file (or the file named by
-/// `GOOGLE_APPLICATION_CREDENTIALS` at first check). Explicit provider-env
-/// paths bypass the cache.
 static CACHED_VERTEX_ADC_CREDENTIALS_EXISTS: Mutex<Option<bool>> = Mutex::new(None);
 
 fn has_vertex_adc_credentials(env: Option<&ProviderEnv>) -> bool {
@@ -126,8 +108,6 @@ fn has_vertex_adc_credentials(env: Option<&ProviderEnv>) -> bool {
     .lock()
     .unwrap_or_else(PoisonError::into_inner);
   *cached.get_or_insert_with(|| {
-    // Check GOOGLE_APPLICATION_CREDENTIALS env var first (standard way),
-    // then fall back to the default ADC path.
     get_provider_env_value(GOOGLE_APPLICATION_CREDENTIALS_ENV, env).map_or_else(
       || {
         std::env::home_dir().is_some_and(|home| {
@@ -143,12 +123,6 @@ fn has_vertex_adc_credentials(env: Option<&ProviderEnv>) -> bool {
   })
 }
 
-/// Find configured environment variables that can provide an API key for a
-/// provider.
-///
-/// This only reports actual API key variables. It intentionally excludes
-/// ambient credential sources such as AWS profiles, AWS IAM credentials, and
-/// Google Application Default Credentials.
 #[must_use]
 pub fn find_env_keys(provider: &str, env: Option<&ProviderEnv>) -> Option<Vec<String>> {
   let (_, env_vars) = PROVIDER_API_KEY_ENV_VARS
@@ -162,11 +136,6 @@ pub fn find_env_keys(provider: &str, env: Option<&ProviderEnv>) -> Option<Vec<St
   (!found.is_empty()).then_some(found)
 }
 
-/// Get the API key for a provider from known environment variables, e.g.
-/// `OPENAI_API_KEY`. Returns [`AMBIENT_AUTHENTICATED_MARKER`] for Vertex ADC
-/// and AWS credential chains.
-///
-/// Will not return API keys for providers that require OAuth tokens.
 #[must_use]
 pub fn get_env_api_key(provider: &str, env: Option<&ProviderEnv>) -> Option<String> {
   if let Some(env_keys) = find_env_keys(provider, env) {

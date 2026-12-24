@@ -31,15 +31,11 @@ fn kimi_k2_matches_reference() {
   }
 }
 
-/// Every fixture case must produce identical ids/counts when the input is
-/// re-encoded as UTF-16 or UTF-32 units (flavor invariance for valid text).
 #[test]
 fn kimi_k2_utf16_utf32_parity() {
   let raw = include_str!("../../../fixtures/kimi_k2.json");
   let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture parses");
   let cases = fixture["cases"].as_array().expect("cases array");
-  // Surrogate-pair-heavy extra: Kimi's Han classes meet 2-unit UTF-16
-  // codepoints (emoji, 𝕏 U+1D54D, and astral Han U+20000 𠀀).
   let extra = "👨‍👩‍👧‍👦𝕏≈中文𠀀𠀁English🇹🇵123'll  \n";
   let texts = cases
     .iter()

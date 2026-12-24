@@ -15,8 +15,6 @@ TARGET = "aarch64-apple-darwin"
 def main() -> int:
   with Path("rust-toolchain.toml").open("rb") as toolchain_file:
     toolchain = tomllib.load(toolchain_file)["toolchain"]["channel"]
-  # The caller runs in the release candidate worktree. Explicitly select its
-  # pinned compiler even when the shell has a different toolchain override.
   env = os.environ.copy()
   env.pop("RUSTUP_TOOLCHAIN", None)
   env.pop("RUSTC", None)

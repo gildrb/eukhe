@@ -1,34 +1,17 @@
-//! Irreversible effects that ran, across a worker crash (spec I2, I4, I6,
-//! I8): a `bash` step that talks to a host runs unasked and is recorded
-//! once (`e1`, run 1), and the call's result names it. The worker dies at
-//! the call's end after its step is recorded, before the call settles; the
-//! replacement takes the run up again: nothing new is recorded, the ledger
-//! holds `e1` as it was, and the run's end reports exactly `e1`, after its
-//! `agent_end`. A later
-//! run with no irreversible effect reports nothing; the next one reports
-//! only its own.
-
 use std::net::TcpListener;
 
 use super::*;
 
-/// The prompt tag the script answers with the `bash` call that talks to
-/// the test's host.
 pub(crate) const TAG: &str = "[ran-effect]";
 
-/// The gate the answer after an irreversible call waits on, so the test
-/// attaches before the run ends.
 pub(crate) const REPORT_GATE: &str = "report";
 
-/// The call's script: one request to the test's host.
 pub(crate) fn script(release: &Path) -> String {
   let port = std::fs::read_to_string(release.with_file_name(irreversible_net::PORT_FILE))
     .expect("the host port");
   format!("curl -s http://127.0.0.1:{}/ran", port.trim())
 }
 
-/// The effect `id` the ledger records for the call of the prompt `tag`
-/// in run `run` of `session`, recorded at `at_ms`.
 fn ran(id: &str, tag: &str, run: u64, release: &Path, session: &str, at_ms: &Value) -> Value {
   json!({
       "id": id,
@@ -42,7 +25,6 @@ fn ran(id: &str, tag: &str, run: u64, release: &Path, session: &str, at_ms: &Val
   })
 }
 
-/// The ledger as `get_ran_effects` answers it.
 fn ledger(client: &mut WireClient, session_id: &str) -> Vec<Value> {
   let listed = client.request(
     &json!({ "type": "get_ran_effects", "activeSessionId": session_id }),
@@ -85,8 +67,6 @@ fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
   let worker = worker_pid(&mut client, &session_id);
   let first = prompt("first", &[TAG], 0);
   client.send(&json!({ "type": "prompt", "activeSessionId": session_id, "message": first }));
-  // The script ran and its irreversible step is recorded at its own
-  // end; the worker dies there, cutting the call before it settles.
   let deadline = Instant::now() + WAIT;
   while !marker.exists() {
     assert!(
@@ -140,8 +120,6 @@ fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
     .into_iter()
     .filter(|event| event["type"] == "run_report")
     .collect();
-  // The step is recorded at its own end, so the kill cut the call
-  // after it: the first run also lists the call as treated as not run.
   let cut_at = reports
     .first_mut()
     .map_or(Value::Null, |report| report["unknown"][0]["at"].take());
@@ -167,8 +145,6 @@ fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
         json!({ "type": "run_report", "ran": [e1], "unknown": [cut] }),
         json!({ "type": "run_report", "ran": [e2], "unknown": [] }),
       ],
-      // The cut call's result is the interrupted notice (its step's
-      // effect is in the ledger and the report).
       vec![
         "</harness>".to_owned(),
         format!("[irreversible: e2 {} (net)]", script(&release)),

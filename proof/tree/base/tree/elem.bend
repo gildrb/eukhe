@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/elem
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/logic/bool.bend as LLogicBool
@@ -18,7 +16,6 @@ def tc.elem_none(gone: List<&2, Nat>, +x: Nat, +y: Nat, +ng: {LALogic.tc.nall(go
       %Equal.sym(Bool, Nat.is_eq(g, y), False{}, ne) : {Bool.or(_, Tr.elem(rest, y)) == False{} : Bool}
       tc.elem_none(rest, x, y, LLogicBool.and_r(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng), yx)
 
-# a key that is not x is not gone, while gone holds x and keys below it
 def tc.gb_elem(gone: List<&2, Nat>, +x: Nat, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +g: {LALogic.tc.gb(gone, x, e <> r) == True{} : Bool}, +kx: {Nat.is_eq(Tr.Ent.k(e), x) == False{} : Bool}) -> {Tr.elem(gone, Tr.Ent.k(e)) == False{} : Bool}:
   match gone:
     case Nil{}:

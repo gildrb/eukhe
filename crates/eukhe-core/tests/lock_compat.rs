@@ -13,15 +13,12 @@ use std::time::Duration;
 use eukhe_core::auth::{AuthStorageBackend, FileAuthStorageBackend};
 use eukhe_core::settings::{FileSettingsStorage, SettingsScope, SettingsStorage};
 
-/// Every staleness threshold in play is far below this.
 const STALE: Duration = Duration::from_secs(10);
 
 fn lock_path(file: &Path) -> std::path::PathBuf {
   eukhe_core::platform::LockDir::path_for(file)
 }
 
-/// Set a path's mtime far in the past, the way a crashed holder's artifact
-/// looks after a while.
 fn age(path: &Path) {
   use nix::sys::stat::{utimensat, UtimensatFlags};
   use nix::sys::time::TimeSpec;
@@ -36,8 +33,6 @@ fn age(path: &Path) {
   assert_eq!(result, Ok(()), "aging {}", path.display());
 }
 
-/// Hold a pre-compat flock on the artifact FILE the way the legacy Rust
-/// builds did (std's file locks are `flock(2)` on Linux).
 struct Flock {
   file: std::fs::File,
 }
@@ -55,7 +50,6 @@ impl Flock {
 
 impl Drop for Flock {
   fn drop(&mut self) {
-    // Best-effort release, as before: closing the file drops the lock anyway.
     let _ = self.file.unlock();
   }
 }
@@ -113,8 +107,6 @@ fn settings_write_reports_contention_on_a_live_lock_directory() {
       .contains("Failed to acquire settings lock"),
     "contention surfaces as a lock error: {error}"
   );
-  // The failed write left no artifact and no changes, and the contender
-  // left the live lock alone.
   assert!(!settings.exists());
   assert!(lock_path(&settings).exists(), "the live lock is intact");
   drop(guard);

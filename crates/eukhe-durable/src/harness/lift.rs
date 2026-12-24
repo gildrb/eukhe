@@ -4,29 +4,22 @@ use eukhe_bend::rules::call_lift::{self, Arg, Lift, Receipt, StoredCall};
 use eukhe_types::pi_ai::{AssistantContentBlock, JsonObject, JsonValue, Message};
 use serde_json::json;
 
-/// Where one stamped call and its result sit in the ordered messages.
 struct Site {
   assistant: usize,
   block: usize,
   result: usize,
 }
 
-/// Why the arguments a lift placed could not be built.
 #[derive(Debug, thiserror::Error)]
 enum PlaceError {
-  /// The transcript holds no call where the lift's call was read.
   #[error("the lifted call is not where the transcript held it")]
   NoCall,
-  /// A kept argument names no stored argument, or one placed already.
   #[error("the lift placed stored argument {0}, which is missing or placed twice")]
   Stored(usize),
-  /// A stored argument was not placed.
   #[error("the lift dropped stored argument {0}")]
   Dropped(usize),
-  /// Two placed arguments share a name.
   #[error("the lift placed two arguments named `{0}`")]
   Twice(String),
-  /// An added argument's value is not JSON.
   #[error("the lift added `{key}` with a value that is not JSON: {source}")]
   Added {
     key: String,
@@ -34,10 +27,6 @@ enum PlaceError {
   },
 }
 
-/// Lift every stamped call of `messages`, ordered as
-/// [`super::context::order_tool_results`] leaves them: each assistant
-/// message followed by its tool results in call order. A message the lift
-/// changes is copied first; the others stay shared.
 pub(crate) fn lift_calls(messages: &mut [Arc<Message>]) {
   let mut sites = Vec::new();
   let mut stored = Vec::new();
@@ -83,7 +72,6 @@ pub(crate) fn lift_calls(messages: &mut [Arc<Message>]) {
   }
 }
 
-/// The family and rev of a result's stamp.
 fn stamp(details: Option<&JsonValue>) -> Option<(&str, &str)> {
   details?.get("version")?.as_str()?.rsplit_once('@')
 }
@@ -116,7 +104,6 @@ fn apply(messages: &mut [Arc<Message>], site: &Site, lift: Lift) {
   record(messages, site, receipt, rev.as_deref());
 }
 
-/// The call at `site` with the arguments the lift placed.
 fn lift_arguments(
   messages: &mut [Arc<Message>],
   site: &Site,
@@ -137,8 +124,6 @@ fn lift_arguments(
   Ok(())
 }
 
-/// The `lift` receipt in the result's details, after the stamp it was
-/// lifted from; a lifted call's result is stamped with the current `rev`.
 fn record(messages: &mut [Arc<Message>], site: &Site, receipt: JsonValue, rev: Option<&str>) {
   let Some(details) = details_mut(messages, site) else {
     return;
@@ -180,8 +165,6 @@ fn details_mut<'a>(messages: &'a mut [Arc<Message>], site: &Site) -> Option<&'a 
   }
 }
 
-/// The arguments a lift placed: each kept one the stored value at its
-/// index under its (new) name, each added one its parsed value.
 fn place(stored: &JsonObject, args: Vec<Arg>) -> Result<JsonObject, PlaceError> {
   let mut values: Vec<Option<&JsonValue>> = stored.values().map(Some).collect();
   let mut placed = JsonObject::new();

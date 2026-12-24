@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_owing_follows_its_submission
-# The task reads the fate of the first submission n (LAR.pcr.finds); the
-# report rule on each fate computes (po.some).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

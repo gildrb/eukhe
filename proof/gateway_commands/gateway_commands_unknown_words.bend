@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_unknown_words
-#
-# PROOF: the text routes to the code's answer to an unknown name (gcb.unknown), which with words after it is a prompt.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW work_list_finished_exactly_all_done
-#
-# PROOF: the hand-back is finished exactly when its open positions are
-# none (LA.wlb.finished). By induction on the items: none, then none are
-# open; a done item opens nothing at 0 and the rest counted from 1 are the
-# rest counted from 0, one up (LA.wlb.shift), which keeps emptiness
-# (LA.wlb.nil_up); an item not done opens position 0.
-
 import Base
 import ../../bend/work_list.bend as Wl
 import ../../spec/agents/work_list.bend as S

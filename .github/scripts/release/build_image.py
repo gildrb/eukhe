@@ -43,8 +43,6 @@ def build(image: str, tag: str) -> str:
     print(f"unsupported architecture {arch}", file=sys.stderr)
     raise SystemExit(1)
   ref = f"{image}:{tag}-{arch}"
-  # No cache and a fresh base: the image holds exactly what the Dockerfile
-  # installs today. No provenance/SBOM manifests: a plain image per arch.
   subprocess.run(
     [
       "docker",
@@ -69,7 +67,6 @@ def build(image: str, tag: str) -> str:
   print(f"{ref}: apt source {source}")
   print(f"{ref}: installed packages")
   print(packages, flush=True)
-  # The same image, with the apt source and the installed packages as labels.
   subprocess.run(
     [
       "docker",

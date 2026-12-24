@@ -20,7 +20,6 @@ use crate::durable::rlm::tests::{
 use crate::durable::EukheSession;
 use crate::settings::types::Consequence;
 
-/// A model step that calls `tool` with `arguments`.
 fn call(tool: &str, call_id: &str, arguments: Value) -> FauxResponseStep {
   let Value::Object(arguments) = arguments else {
     unreachable!("an object literal");
@@ -55,7 +54,6 @@ fn window(id: &str, app: &str) -> Window {
   }
 }
 
-/// A fixture whose global settings set `computer` to `computer`.
 fn fixture(computer: &Value) -> Fixture {
   let fixture = Fixture::new();
   std::fs::write(
@@ -73,8 +71,6 @@ async fn open(fixture: &Fixture, fake: &Arc<FakeDesktop>) -> EukheSession {
     .await
 }
 
-/// Run the faux turns queued on `fixture` and return each tool result's
-/// text and error flag.
 async fn run(session: &EukheSession) -> Vec<(String, bool)> {
   let id = submit(session, "go").await;
   assert_eq!(settle(session, id).await, SubmissionStatus::Done);
@@ -90,8 +86,6 @@ fn act_e1() -> Value {
   serde_json::from_str(ACT_E1).expect("an act")
 }
 
-/// Off by default: a session offers no computer tool, and a call to one
-/// reaches no desktop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_tools_are_offered_only_while_computer_use_is_on() {
   let fake = Arc::new(FakeDesktop::new(
@@ -125,9 +119,6 @@ async fn the_tools_are_offered_only_while_computer_use_is_on() {
   session.close(cx()).await.expect("close");
 }
 
-/// A window of an app the user did not allow, a consequential step the
-/// user did not allow, and a window the desktop cannot find are each
-/// refused with nothing sent, and say why; an allowed step runs once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn refusals_send_nothing_and_say_why() {
   let fake = Arc::new(FakeDesktop::new(
@@ -190,9 +181,6 @@ async fn refusals_send_nothing_and_say_why() {
   session.close(cx()).await.expect("close");
 }
 
-/// Speculation, then effect (`effect_once` in `laws/tool_call.bend`): a
-/// crash while an act runs settles it `interrupted` after the reopen, and
-/// the act is never sent again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resume_never_resends_an_act_a_crash_interrupted() {
   let fake = Arc::new(FakeDesktop::new(
@@ -211,7 +199,6 @@ async fn a_resume_never_resends_an_act_a_crash_interrupted() {
     async move { acted }
   })
   .await;
-  // The worker dies mid-act: nothing more commits.
   session.harness().close(cx()).await.expect("harness close");
   drop(session);
 
@@ -230,11 +217,6 @@ async fn a_resume_never_resends_an_act_a_crash_interrupted() {
   session.close(cx()).await.expect("close");
 }
 
-/// A `codemode` script that acts, then observes, is cut off by a crash
-/// during the observation; the resumed script replays from its journal:
-/// the observation (replay-safe) runs again, the finished act is answered
-/// from the journal and never sent again, and the script ends as it would
-/// have.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_codemode_replay_answers_a_finished_act_from_the_journal() {
   let fake = Arc::new(FakeDesktop::new(

@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 crate::pi_ai::string_enum! {
-    /// How many agents one dynamic workflow runs concurrently.
     pub enum WorkflowSize {
         Small => "small",
         Medium => "medium",
@@ -9,16 +8,13 @@ crate::pi_ai::string_enum! {
     }
 }
 
-/// The scheduling limits of one size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowLimits {
-  /// Agents that run at once.
   pub concurrency: u32,
 }
 
 impl WorkflowSize {
-  /// The limits of the size.
   #[must_use]
   pub fn limits(self) -> WorkflowLimits {
     match self {
@@ -29,7 +25,6 @@ impl WorkflowSize {
   }
 }
 
-/// Where a run stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum WorkflowRunState {
@@ -40,7 +35,6 @@ pub enum WorkflowRunState {
 }
 
 impl WorkflowRunState {
-  /// Whether the run ended.
   #[must_use]
   pub fn is_terminal(&self) -> bool {
     match self {
@@ -50,7 +44,6 @@ impl WorkflowRunState {
   }
 }
 
-/// Where one phase stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowPhaseState {
@@ -59,7 +52,6 @@ pub enum WorkflowPhaseState {
   Done,
 }
 
-/// One phase of a run, as its `meta` declares it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowPhase {
@@ -67,7 +59,6 @@ pub struct WorkflowPhase {
   pub state: WorkflowPhaseState,
 }
 
-/// Where one agent of a run stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowAgentStatus {
@@ -76,12 +67,10 @@ pub enum WorkflowAgentStatus {
   Done,
   Failed,
   Cancelled,
-  /// A resumed run took the agent's answer from an earlier run.
   Cached,
 }
 
 impl WorkflowAgentStatus {
-  /// Whether the agent ended.
   #[must_use]
   pub fn is_terminal(self) -> bool {
     match self {
@@ -91,25 +80,20 @@ impl WorkflowAgentStatus {
   }
 }
 
-/// One agent of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowAgent {
-  /// The agent's number in its run: 1, 2, ... in call order.
   pub ordinal: u32,
   pub label: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub phase: Option<String>,
   pub status: WorkflowAgentStatus,
-  /// The child session; `None` before the spawn, and for a cached agent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub child_session_id: Option<String>,
-  /// A short note: the answer preview or the error.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub note: Option<String>,
 }
 
-/// One run of a dynamic workflow, as the `/workflows` view shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowRunSnapshot {
@@ -121,16 +105,13 @@ pub struct WorkflowRunSnapshot {
   pub state: WorkflowRunState,
   pub phases: Vec<WorkflowPhase>,
   pub agents: Vec<WorkflowAgent>,
-  /// Agents spawned so far (cached agents not counted).
   pub spawned: u32,
   pub done: u32,
   pub failed: u32,
   pub concurrency: u32,
-  /// The last log lines, oldest first.
   pub logs: Vec<String>,
 }
 
-/// Log lines a snapshot keeps.
 pub const WORKFLOW_LOG_TAIL: usize = 20;
 
 #[cfg(test)]

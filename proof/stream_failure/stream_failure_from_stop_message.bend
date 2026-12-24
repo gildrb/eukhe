@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_from_stop_message
-#
-# PROOF: a reason is the type of its message, so the message is the cause's text and " (x)" (LA.sfm.quals1); no reason computes.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

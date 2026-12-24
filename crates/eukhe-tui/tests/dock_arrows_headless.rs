@@ -57,8 +57,6 @@ impl MockSupervisor {
         Err(_) => return,
       }
     };
-    // macOS accept(2) hands the connection the listener's O_NONBLOCK
-    // (Linux does not); the serve below reads blocking.
     stream
       .set_nonblocking(false)
       .expect("blocking mock connection");
@@ -160,8 +158,6 @@ fn run_plan(
   steps: Vec<HeadlessStep>,
   heartbeats: Option<Value>,
 ) -> eukhe_tui::interactive::InteractiveOutcome {
-  // The ambient TMUX variable adds a startup notice to the transcript;
-  // scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -191,11 +187,8 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
       needle: "dock arrows session".to_string(),
       timeout_ms: 5_000,
     },
-    // Focus the dock: the selection starts on the subagents section.
     HeadlessStep::Key(alt_a()),
     HeadlessStep::WaitMs(100),
-    // One right press lands on the EMPTY heartbeats section — the
-    // old skip stepped straight over it.
     HeadlessStep::Key(right()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(enter()),
@@ -205,7 +198,6 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
     },
     HeadlessStep::Key(escape()),
     HeadlessStep::WaitMs(100),
-    // The next press in order: the empty shells section.
     HeadlessStep::Key(right()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(enter()),
@@ -215,7 +207,6 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
     },
     HeadlessStep::Key(escape()),
     HeadlessStep::WaitMs(100),
-    // Left walks the same sections in reverse: shells -> heartbeats.
     HeadlessStep::Key(left()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(enter()),
@@ -225,8 +216,6 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
     },
     HeadlessStep::Key(escape()),
     HeadlessStep::WaitMs(100),
-    // Left from the heartbeats section lands on the subagents section —
-    // the reverse walk's last stop before the row's first section.
     HeadlessStep::Key(left()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(left()),
@@ -234,14 +223,10 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
   ];
   let outcome = run_plan(steps, None);
   let all = outcome.frames.join("\n");
-  // The focused dock shows every section, empty ones included, with
-  // its live count.
   assert!(
     all.contains(" - 0 subagents - 0 heartbeats - 0 shells"),
     "the focused dock renders every section with its zero count:\n{all}"
   );
-  // Entering an empty section opens its view, and the empty state is
-  // the pane's own grammar row.
   assert!(
     all.contains("No running or paused heartbeats"),
     "the empty heartbeats section opens its view's empty state:\n{all}"
@@ -250,8 +235,6 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
     all.contains("No background commands"),
     "the empty shells section opens its view's empty state:\n{all}"
   );
-  // The left handoff from the subagents section reached the scoped
-  // agents view (the subagents section's destination).
   assert!(
     outcome.return_to_agents_view,
     "left from the subagents selection hands the pane to the agents view"
@@ -261,13 +244,10 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
 #[test]
 fn dock_arrows_visit_the_same_sections_when_one_has_rows() {
   let steps = vec![
-    // The dock row shows the filled section's live count beside the
-    // other sections' zeros.
     HeadlessStep::WaitRender {
       needle: " 1 heartbeat".to_string(),
       timeout_ms: 5_000,
     },
-    // The identical right-walk: one press to the heartbeats section.
     HeadlessStep::Key(alt_a()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(right()),
@@ -279,8 +259,6 @@ fn dock_arrows_visit_the_same_sections_when_one_has_rows() {
     },
     HeadlessStep::Key(escape()),
     HeadlessStep::WaitMs(100),
-    // The second press: the empty shells section — the row-bearing
-    // section never shifts the cycle.
     HeadlessStep::Key(right()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(enter()),
@@ -290,8 +268,6 @@ fn dock_arrows_visit_the_same_sections_when_one_has_rows() {
     },
     HeadlessStep::Key(escape()),
     HeadlessStep::WaitMs(100),
-    // The identical left-walk: one press back to the row-bearing
-    // heartbeats section.
     HeadlessStep::Key(left()),
     HeadlessStep::WaitMs(100),
     HeadlessStep::Key(enter()),
@@ -322,11 +298,8 @@ fn left_from_the_subagents_selection_opens_the_agents_view() {
       needle: "dock arrows session".to_string(),
       timeout_ms: 5_000,
     },
-    // Focus the dock: the selection starts on the subagents
-    // section.
     HeadlessStep::Key(alt_a()),
     HeadlessStep::WaitMs(100),
-    // The operator's left: one press, the agents view.
     HeadlessStep::Key(left()),
     HeadlessStep::WaitMs(300),
   ];

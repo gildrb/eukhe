@@ -1,7 +1,3 @@
-# eukhe: digit-list naturals (bend/autoresearch/stats.bend big.*) for the
-# proof of LAW confidence_exact: what sums, differences, comparisons and
-# reversed decimal digits are worth (big.val), and that they stay digits
-
 import Base
 import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
@@ -9,9 +5,6 @@ import ../../../../bend/autoresearch/state.bend as ArS
 import ../../../../bend/autoresearch/stats.bend as ArT
 import ../../../../spec/autoresearch/decimal.bend as SD
 import ./nat.bend as CN
-
-# Digits
-# ------
 
 def ac.dok_hd(+x: Nat, -t: List<&2, Nat>, +h: {SD.digits_ok(x <> t) == True{} : Bool}) -> {Nat.is_lt(x, 10n) == True{} : Bool}:
   CN.ac.and_l(Nat.is_lt(x, 10n), SD.digits_ok(t), h)
@@ -25,9 +18,6 @@ def ac.dok_cons(-x: Nat, -t: List<&2, Nat>, +hx: {Nat.is_lt(x, 10n) == True{} : 
 def ac.lt10_le9(+y: Nat, +h: {Nat.is_lt(y, 10n) == True{} : Bool}) -> {Nat.is_le(y, 9n) == True{} : Bool}:
   %Equal.sym(Bool, Nat.is_le(y, 9n), Nat.is_lt(y, 10n), CN.ac.le_lt_succ(y, 9n)) : {_ == True{} : Bool}
   h
-
-# Division by 10
-# --------------
 
 def ac.dm10(+s: Nat) -> {Nat.add(Nat.mod(s, 10n), Nat.mul(Nat.div(s, 10n), 10n)) == s : Nat}:
   %CN.ac.add_comm(Nat.mul(Nat.div(s, 10n), 10n), Nat.mod(s, 10n)) : {_ == s : Nat}
@@ -49,19 +39,14 @@ def ac.carry1.go(+q: Nat, +r: Nat, -s: Nat, +e: {Nat.add(Nat.mul(q, 10n), r) == 
           +h2 = {%Equal.sym(Nat, Nat.add(Nat.mul(2n+u, 10n), r), s, e) : {Nat.is_lt(_, 20n) == True{} : Bool}; h : {Nat.is_lt(Nat.add(Nat.mul(2n+u, 10n), r), 20n) == True{} : Bool}}
           CN.ac.lt0({Nat.is_le(2n+u, 1n) == True{} : Bool}, Nat.add(Nat.mul(u, 10n), r), h2)
 
-# a carry out of a sum below 20 is at most 1
 def ac.carry1(+s: Nat, +h: {Nat.is_lt(s, 20n) == True{} : Bool}) -> {Nat.is_le(Nat.div(s, 10n), 1n) == True{} : Bool}:
   ac.carry1.go(Nat.div(s, 10n), Nat.mod(s, 10n), s, CN.ac.div_eq(s, 9n), h)
 
-# two digits and a carry of at most 1 add up to less than 20
 def ac.sum20(+x: Nat, +y: Nat, +c: Nat, +hx: {Nat.is_lt(x, 10n) == True{} : Bool}, +hy: {Nat.is_lt(y, 10n) == True{} : Bool}, +hc: {Nat.is_le(c, 1n) == True{} : Bool}) -> {Nat.is_lt(Nat.add(x, Nat.add(y, c)), 20n) == True{} : Bool}:
   +yc = CN.ac.le_add_mono(y, 9n, c, 1n, ac.lt10_le9(y, hy), hc)
   +xyc = CN.ac.le_add_mono(x, 9n, Nat.add(y, c), 10n, ac.lt10_le9(x, hx), yc)
   %CN.ac.le_lt_succ(Nat.add(x, Nat.add(y, c)), 19n) : {_ == True{} : Bool}
   xyc
-
-# Sums
-# ----
 
 def ac.val_last(+c: Nat) -> {ArT.big.val(ArT.big.add.last(c)) == c : Nat}:
   match c:
@@ -71,7 +56,6 @@ def ac.val_last(+c: Nat) -> {ArT.big.val(ArT.big.add.last(c)) == c : Nat}:
       %CN.ac.add_zero(p) : {1n+Nat.add(p, 0n) == 1n+_ : Nat}
       {==}
 
-# a digit and a carry over: mod s + 10 (V + div s) = s + 10 V
 def ac.vstep(+s: Nat, +V: Nat) -> {Nat.add(Nat.mod(s, 10n), Nat.mul(Nat.add(V, Nat.div(s, 10n)), 10n)) == Nat.add(s, Nat.mul(V, 10n)) : Nat}:
   +m = Nat.mod(s, 10n)
   +d = Nat.div(s, 10n)
@@ -82,7 +66,6 @@ def ac.vstep(+s: Nat, +V: Nat) -> {Nat.add(Nat.mod(s, 10n), Nat.mul(Nat.add(V, N
   %Equal.sym(Nat, Nat.add(m, Md), s, ac.dm10(s)) : {Nat.add(MV, _) == Nat.add(s, MV) : Nat}
   CN.ac.add_comm(MV, s)
 
-# big.add is a + b + c
 def ac.val_add(+a: List<&2, Nat>, +b: List<&2, Nat>, +c: Nat) -> {ArT.big.val(ArT.big.add(a, b, c)) == Nat.add(ArT.big.val(a), Nat.add(ArT.big.val(b), c)) : Nat}:
   match a b:
     case Nil{} Nil{}:
@@ -132,7 +115,6 @@ def ac.dok_last(+c: Nat, +h: {Nat.is_le(c, 1n) == True{} : Bool}) -> {SD.digits_
         case 1n++q:
           Logic.absurd({SD.digits_ok(ArT.big.add.last(2n+q)) == True{} : Bool}, h)
 
-# a sum of digit lists with a carry of at most 1 is digits
 def ac.dok_add(+a: List<&2, Nat>, +b: List<&2, Nat>, +c: Nat, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}, +hc: {Nat.is_le(c, 1n) == True{} : Bool}) -> {SD.digits_ok(ArT.big.add(a, b, c)) == True{} : Bool}:
   match a b:
     case Nil{} Nil{}:
@@ -149,9 +131,6 @@ def ac.dok_add(+a: List<&2, Nat>, +b: List<&2, Nat>, +c: Nat, +ha: {SD.digits_ok
       +s = Nat.add(x, Nat.add(y, c))
       +rec = ArT.big.add(xr, yr, Nat.div(s, 10n))
       ac.dok_cons(Nat.mod(s, 10n), rec, ac.mod10(s), ac.dok_add(xr, yr, Nat.div(s, 10n), ac.dok_tl(x, xr, ha), ac.dok_tl(y, yr, hb), ac.carry1(s, ac.sum20(x, y, c, ac.dok_hd(x, xr, ha), ac.dok_hd(y, yr, hb), hc))))
-
-# Comparison
-# ----------
 
 def ac.then_eq(+c: Cmp) -> {ArD.then(c, EQ{}) == c : Cmp}:
   match c:
@@ -171,7 +150,6 @@ def ac.then_assoc(+c: Cmp, -d: Cmp, -e: Cmp) -> {ArD.then(ArD.then(c, d), e) == 
     case GT{}:
       {==}
 
-# x < k is below k + W
 def ac.cmp_small(+x: Nat, +k: Nat, +W: Nat, +h: {Nat.is_lt(x, k) == True{} : Bool}) -> {Nat.cmp(x, Nat.add(k, W)) == LT{} : Cmp}:
   match x k:
     case x 0n:
@@ -190,8 +168,6 @@ def ac.cmp_large(+x: Nat, +k: Nat, +W: Nat, +h: {Nat.is_lt(x, k) == True{} : Boo
     case 1n++p 1n++q:
       ac.cmp_large(p, q, W, h)
 
-# two numbers of a last digit and the rest compare by the rest, then the
-# digit
 def ac.cmp_dig(+x: Nat, +y: Nat, +A: Nat, +B: Nat, +hx: {Nat.is_lt(x, 10n) == True{} : Bool}, +hy: {Nat.is_lt(y, 10n) == True{} : Bool}) -> {Nat.cmp(Nat.add(x, Nat.mul(A, 10n)), Nat.add(y, Nat.mul(B, 10n))) == ArD.then(Nat.cmp(A, B), Nat.cmp(x, y)) : Cmp}:
   match A B:
     case 0n 0n:
@@ -217,7 +193,6 @@ def ac.cmp_dig(+x: Nat, +y: Nat, +A: Nat, +B: Nat, +hx: {Nat.is_lt(x, 10n) == Tr
       %Equal.sym(Cmp, Nat.cmp(Nat.add(10n, Nat.add(x, Ma)), Nat.add(10n, Nat.add(y, Mb))), Nat.cmp(Nat.add(x, Ma), Nat.add(y, Mb)), CN.ac.cmp_cancel(10n, Nat.add(x, Ma), Nat.add(y, Mb))) : {_ == rhs : Cmp}
       ac.cmp_dig(x, y, a, b, hx, hy)
 
-# big.cmp(a, b, acc) is the order of their values, then acc
 def ac.cmp_val(+a: List<&2, Nat>, +b: List<&2, Nat>, +acc: Cmp, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}) -> {ArT.big.cmp(a, b, acc) == ArD.then(Nat.cmp(ArT.big.val(a), ArT.big.val(b)), acc) : Cmp}:
   match a b:
     case Nil{} Nil{}:
@@ -248,9 +223,6 @@ def ac.cmp_val(+a: List<&2, Nat>, +b: List<&2, Nat>, +acc: Cmp, +ha: {SD.digits_
       %Equal.sym(Cmp, Nat.cmp(Nat.add(x, Nat.mul(Vx, 10n)), Nat.add(y, Nat.mul(Vy, 10n))), ArD.then(c1, c2), ac.cmp_dig(x, y, Vx, Vy, ac.dok_hd(x, xr, ha), ac.dok_hd(y, yr, hb))) : {ArD.then(c1, ArD.then(c2, acc)) == ArD.then(_, acc) : Cmp}
       Equal.sym(Cmp, ArD.then(ArD.then(c1, c2), acc), ArD.then(c1, ArD.then(c2, acc)), ac.then_assoc(c1, c2, acc))
 
-# Differences
-# -----------
-
 def ac.add_1(+V: Nat) -> {Nat.add(V, 1n) == 1n+V : Nat}:
   %CN.ac.add_zero(V) : {Nat.add(V, 1n) == 1n+_ : Nat}
   CN.ac.add_succ(V, 0n)
@@ -262,7 +234,6 @@ def ac.one_le(b: Bool) -> {Nat.is_le(ArS.one(b), 1n) == True{} : Bool}:
     case False{}:
       {==}
 
-# 10 + x - k is a digit for x < k
 def ac.sub_lt10(x: Nat, k: Nat, h: {Nat.is_lt(x, k) == True{} : Bool}) -> {Nat.is_lt(Nat.sub(Nat.add(10n, x), k), 10n) == True{} : Bool}:
   match x k:
     case x 0n:
@@ -280,7 +251,6 @@ def ac.dok_at(low: Bool, +x: Nat, +k: Nat, -rec: List<&2, Nat>, hlow: {Nat.is_lt
     case False{}:
       ac.dok_cons(Nat.sub(x, k), rec, CN.ac.le_lt_trans(Nat.sub(x, k), x, 10n, CN.ac.sub_le_self(x, k), hx), hr)
 
-# a difference of digit lists is digits
 def ac.dok_sub(+a: List<&2, Nat>, +b: List<&2, Nat>, +br: Nat, +ha: {SD.digits_ok(a) == True{} : Bool}) -> {SD.digits_ok(ArT.big.sub(a, b, br)) == True{} : Bool}:
   match a b:
     case Nil{} Nil{}:
@@ -295,7 +265,6 @@ def ac.dok_sub(+a: List<&2, Nat>, +b: List<&2, Nat>, +br: Nat, +ha: {SD.digits_o
       +low = Nat.is_lt(x, k)
       ac.dok_at(low, x, k, ArT.big.sub(xr, yr, ArS.one(low)), {==}, ac.dok_hd(x, xr, ha), ac.dok_sub(xr, yr, ArS.one(low), ac.dok_tl(x, xr, ha)))
 
-# k + 10 A <= x + 10 B with x < k: A < B
 def ac.mul10_lt(A: Nat, B: Nat, +k: Nat, +x: Nat, +h: {Nat.is_le(Nat.add(k, Nat.mul(A, 10n)), Nat.add(x, Nat.mul(B, 10n))) == True{} : Bool}, +hl: {Nat.is_lt(x, k) == True{} : Bool}) -> {Nat.is_lt(A, B) == True{} : Bool}:
   match A B:
     case 0n 0n:
@@ -314,7 +283,6 @@ def ac.mul10_lt(A: Nat, B: Nat, +k: Nat, +x: Nat, +h: {Nat.is_le(Nat.add(k, Nat.
       +h2 = {%Equal.sym(Nat, Nat.add(10n, Nat.add(k, Ma)), Nat.add(k, Nat.add(10n, Ma)), CN.ac.add_swap(10n, k, Ma)) : {Nat.is_le(_, Nat.add(10n, Nat.add(x, Mb))) == True{} : Bool}; %Equal.sym(Nat, Nat.add(10n, Nat.add(x, Mb)), Nat.add(x, Nat.add(10n, Mb)), CN.ac.add_swap(10n, x, Mb)) : {Nat.is_le(Nat.add(k, Nat.add(10n, Ma)), _) == True{} : Bool}; h : {Nat.is_le(Nat.add(10n, Nat.add(k, Ma)), Nat.add(10n, Nat.add(x, Mb))) == True{} : Bool}}
       ac.mul10_lt(a, b, k, x, h2, hl)
 
-# k + 10 A <= x + 10 B with x a digit: A <= B
 def ac.mul10_le(A: Nat, B: Nat, +k: Nat, +x: Nat, +h: {Nat.is_le(Nat.add(k, Nat.mul(A, 10n)), Nat.add(x, Nat.mul(B, 10n))) == True{} : Bool}, +hx: {Nat.is_lt(x, 10n) == True{} : Bool}) -> {Nat.is_le(A, B) == True{} : Bool}:
   match A B:
     case 0n bb:
@@ -330,7 +298,6 @@ def ac.mul10_le(A: Nat, B: Nat, +k: Nat, +x: Nat, +h: {Nat.is_le(Nat.add(k, Nat.
       +h2 = {%Equal.sym(Nat, Nat.add(10n, Nat.add(k, Ma)), Nat.add(k, Nat.add(10n, Ma)), CN.ac.add_swap(10n, k, Ma)) : {Nat.is_le(_, Nat.add(10n, Nat.add(x, Mb))) == True{} : Bool}; %Equal.sym(Nat, Nat.add(10n, Nat.add(x, Mb)), Nat.add(x, Nat.add(10n, Mb)), CN.ac.add_swap(10n, x, Mb)) : {Nat.is_le(Nat.add(k, Nat.add(10n, Ma)), _) == True{} : Bool}; h : {Nat.is_le(Nat.add(10n, Nat.add(k, Ma)), Nat.add(10n, Nat.add(x, Mb))) == True{} : Bool}}
       ac.mul10_le(a, b, k, x, h2, hx)
 
-# the borrow taken from the rest is affordable
 def ac.sub_pre(low: Bool, +x: Nat, +k: Nat, +Vyr: Nat, +Vxr: Nat, +hlow: {Nat.is_lt(x, k) == low : Bool}, +hx: {Nat.is_lt(x, 10n) == True{} : Bool}, +h: {Nat.is_le(Nat.add(k, Nat.mul(Vyr, 10n)), Nat.add(x, Nat.mul(Vxr, 10n))) == True{} : Bool}) -> {Nat.is_le(Nat.add(Vyr, ArS.one(low)), Vxr) == True{} : Bool}:
   match low:
     case True{}:
@@ -341,7 +308,6 @@ def ac.sub_pre(low: Bool, +x: Nat, +k: Nat, +Vyr: Nat, +Vxr: Nat, +hlow: {Nat.is
       %Equal.sym(Nat, Nat.add(Vyr, 0n), Vyr, CN.ac.add_zero(Vyr)) : {Nat.is_le(_, Vxr) == True{} : Bool}
       ac.mul10_le(Vyr, Vxr, k, x, h, hx)
 
-# one digit of a difference and the difference of the rest
 def ac.sub_at_val(low: Bool, +x: Nat, +k: Nat, +rec: List<&2, Nat>, +Vyr: Nat, +Vxr: Nat, +hlow: {Nat.is_lt(x, k) == low : Bool}, +hk: {Nat.is_le(k, 10n) == True{} : Bool}, +ih: {Nat.add(ArT.big.val(rec), Nat.add(Vyr, ArS.one(low))) == Vxr : Nat}) -> {Nat.add(ArT.big.val(ArT.big.sub.at(low, x, k, rec)), Nat.add(k, Nat.mul(Vyr, 10n))) == Nat.add(x, Nat.mul(Vxr, 10n)) : Nat}:
   match low:
     case True{}:
@@ -376,7 +342,6 @@ def ac.sub_at_val(low: Bool, +x: Nat, +k: Nat, +rec: List<&2, Nat>, +Vyr: Nat, +
       %CN.ac.mul_add(R, Vyr, 10n) : {Nat.add(x, _) == Nat.add(x, M) : Nat}
       {==}
 
-# big.sub is a - b - borrow, for a >= b + borrow
 def ac.val_sub(+a: List<&2, Nat>, +b: List<&2, Nat>, +br: Nat, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}, +hbr: {Nat.is_le(br, 1n) == True{} : Bool}, +h: {Nat.is_le(Nat.add(ArT.big.val(b), br), ArT.big.val(a)) == True{} : Bool}) -> {Nat.add(ArT.big.val(ArT.big.sub(a, b, br)), Nat.add(ArT.big.val(b), br)) == ArT.big.val(a) : Nat}:
   match a b:
     case Nil{} Nil{}:
@@ -411,11 +376,9 @@ def ac.val_sub(+a: List<&2, Nat>, +b: List<&2, Nat>, +br: Nat, +ha: {SD.digits_o
       %CN.ac.add_rcomm(y, br, MV) : {Nat.add(ArT.big.val(ArT.big.sub.at(low, x, k, rec)), _) == Nat.add(x, Nat.mul(Vxr, 10n)) : Nat}
       st
 
-# |a - b| as the spec writes it: (a - b) + (b - a)
 def ac.dist(+a: Nat, +b: Nat) -> Nat:
   Nat.add(Nat.sub(a, b), Nat.sub(b, a))
 
-# a below b: big.sub(b, a, 0) is b - a
 def ac.diff_lt(+a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}, +hlt: {Nat.is_lt(ArT.big.val(a), ArT.big.val(b)) == True{} : Bool}) -> {ArT.big.val(ArT.big.sub(b, a, 0n)) == ac.dist(ArT.big.val(a), ArT.big.val(b)) : Nat}:
   +va = ArT.big.val(a)
   +vb = ArT.big.val(b)
@@ -427,7 +390,6 @@ def ac.diff_lt(+a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits_ok(a) == Tr
   %Equal.cong(Nat, Nat, t => Nat.sub(vb, t), Nat.add(va, 0n), va, CN.ac.add_zero(va)) : {V == _ : Nat}
   Equal.sym(Nat, Nat.sub(vb, Nat.add(va, 0n)), V, CN.ac.sub_of_sum(V, Nat.add(va, 0n), vb, vs))
 
-# a not below b: big.sub(a, b, 0) is a - b
 def ac.diff_ge(+a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}, +hnl: {Nat.is_lt(ArT.big.val(a), ArT.big.val(b)) == False{} : Bool}) -> {ArT.big.val(ArT.big.sub(a, b, 0n)) == ac.dist(ArT.big.val(a), ArT.big.val(b)) : Nat}:
   +va = ArT.big.val(a)
   +vb = ArT.big.val(b)
@@ -449,7 +411,6 @@ def ac.diff_at(c: Cmp, +a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits_ok(
     case GT{}:
       ac.diff_ge(a, b, ha, hb, {%Equal.sym(Cmp, Nat.cmp(ArT.big.val(a), ArT.big.val(b)), GT{}, e) : {Cmp.is_lt(_) == False{} : Bool}; {==} : {Nat.is_lt(ArT.big.val(a), ArT.big.val(b)) == False{} : Bool}})
 
-# big.diff is |a - b|
 def ac.val_diff(+a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}) -> {ArT.big.val(ArT.big.diff(a, b)) == ac.dist(ArT.big.val(a), ArT.big.val(b)) : Nat}:
   +c = Nat.cmp(ArT.big.val(a), ArT.big.val(b))
   +e = Equal.trans(Cmp, c, ArD.then(c, EQ{}), ArT.big.cmp(a, b, EQ{}), Equal.sym(Cmp, ArD.then(c, EQ{}), c, ac.then_eq(c)), Equal.sym(Cmp, ArT.big.cmp(a, b, EQ{}), ArD.then(c, EQ{}), ac.cmp_val(a, b, EQ{}, ha, hb)))
@@ -468,9 +429,6 @@ def ac.dok_diff_at(c: Cmp, +a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits
 def ac.dok_diff(+a: List<&2, Nat>, +b: List<&2, Nat>, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}) -> {SD.digits_ok(ArT.big.diff(a, b)) == True{} : Bool}:
   ac.dok_diff_at(ArT.big.cmp(a, b, EQ{}), a, b, ha, hb)
 
-# Zero
-# ----
-
 def ac.mul10_eq0(V: Nat) -> {Nat.is_eq(Nat.mul(V, 10n), 0n) == Nat.is_eq(V, 0n) : Bool}:
   match V:
     case 0n:
@@ -478,7 +436,6 @@ def ac.mul10_eq0(V: Nat) -> {Nat.is_eq(Nat.mul(V, 10n), 0n) == Nat.is_eq(V, 0n) 
     case 1n++v:
       {==}
 
-# big.zero is a value of 0
 def ac.zero_val(xs: List<&2, Nat>) -> {ArT.big.zero(xs) == Nat.is_eq(ArT.big.val(xs), 0n) : Bool}:
   match xs:
     case Nil{}:
@@ -489,9 +446,6 @@ def ac.zero_val(xs: List<&2, Nat>) -> {ArT.big.zero(xs) == Nat.is_eq(ArT.big.val
           Equal.trans(Bool, Bool.not(ArD.nz(t)), Nat.is_eq(ArT.big.val(t), 0n), Nat.is_eq(Nat.mul(ArT.big.val(t), 10n), 0n), ac.zero_val(t), Equal.sym(Bool, Nat.is_eq(Nat.mul(ArT.big.val(t), 10n), 0n), Nat.is_eq(ArT.big.val(t), 0n), ac.mul10_eq0(ArT.big.val(t))))
         case 1n++p:
           {==}
-
-# Reversed decimal digits
-# -----------------------
 
 def ac.val_rev(xs: List<&2, Nat>, +acc: List<&2, Nat>) -> {ArT.big.val(ArT.rev(xs, acc)) == SD.num.go(xs, ArT.big.val(acc)) : Nat}:
   match xs:
@@ -517,7 +471,6 @@ def ac.num_zeros(k: Nat, +a: Nat) -> {SD.num.go(ArD.zeros(k), a) == SD.shift(k, 
       %Equal.sym(Nat, Nat.add(Nat.mul(a, 10n), 0n), Nat.mul(a, 10n), CN.ac.add_zero(Nat.mul(a, 10n))) : {SD.num.go(ArD.zeros(p), _) == SD.shift(p, Nat.mul(a, 10n)) : Nat}
       ac.num_zeros(p, Nat.mul(a, 10n))
 
-# a decimal's magnitude at scale sc is worth its digits shifted by sc - s
 def ac.val_mag(d: ArD.Dec, +sc: Nat) -> {ArT.big.val(ArT.mag(d, sc)) == SD.shift(Nat.sub(sc, ArT.scale(d)), SD.num(ArD.Dec.ds(d))) : Nat}:
   match d:
     case ArD.Dec{neg, +ds, +s}:

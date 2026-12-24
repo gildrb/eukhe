@@ -1,7 +1,6 @@
 // Chat and session actions shared by the sidebar, the chat menu, the
 // model menu, the composer and Settings. Each resolves with a short
 // success sentence or rejects with an Error whose message shows inline.
-
 import { fmt } from "./format.ts";
 import { darkPalette, lightPalette, media } from "../tokens.stylex.ts";
 import { linkOpen, request, run, supports } from "./link.ts";
@@ -12,7 +11,6 @@ import { store, type Prefs } from "./store.ts";
 import { contentText, withoutSignalRules, type Pending } from "./turn.ts";
 import type { AgentState, Model, ModelRef } from "./types.ts";
 
-/** Re-read the bound session's AgentConnectionState (switch commands carry no event). */
 export async function reloadState(): Promise<void> {
   const id = store.get().session?.id;
   const fresh = await run<AgentState | null>({ type: "get_connection_state" });
@@ -23,7 +21,6 @@ export async function reloadState(): Promise<void> {
   );
 }
 
-/** Run one switch command, then re-read the state so the UI shows the daemon's value. */
 export async function setAndReload(command: {
   type: string;
   [field: string]: unknown;
@@ -32,11 +29,6 @@ export async function setAndReload(command: {
   await reloadState();
 }
 
-/**
- * Start a new chat in the current chat's folder and open it (`open` gets
- * its hash: the drawer replaces its own history entry with it). A failure
- * shows as the notice under the conversation.
- */
 export async function newChat(open: (hash: string) => void = navigate): Promise<void> {
   try {
     const session = await createSession(store.get().session?.state.cwd ?? null);
@@ -46,7 +38,6 @@ export async function newChat(open: (hash: string) => void = navigate): Promise<
   }
 }
 
-/** Rename chat `id` (through its live worker, else the catalog). */
 export async function renameChat(id: string, name: string): Promise<string> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("A name cannot be empty.");
@@ -69,7 +60,6 @@ export async function renameChat(id: string, name: string): Promise<string> {
   return "Renamed.";
 }
 
-/** Fork the whole chat (at its latest entry) into a new chat and open it. */
 export async function forkChat(): Promise<string> {
   const tree = await run<{ leafId?: string } | null>({ type: "get_session_tree" });
   if (!tree?.leafId) throw new Error("There is nothing to fork yet.");
@@ -88,7 +78,6 @@ export async function forkChat(): Promise<string> {
   return "Forked into a new chat.";
 }
 
-/** Download the bound chat as HTML or JSONL (the bridge's `export` op). */
 export async function exportChat(format: "html" | "jsonl"): Promise<string> {
   if (!supports("export")) throw new Error("This eukhe build cannot export from the dashboard.");
   const file = await request<{ name: string; mimeType: string; data: string }>("export", {
@@ -106,7 +95,6 @@ export async function exportChat(format: "html" | "jsonl"): Promise<string> {
   return `Downloaded ${file.name}`;
 }
 
-/** Compact the bound chat's context (optional instructions). */
 export async function compactChat(instructions = ""): Promise<string> {
   const text = instructions.trim();
   const result = await run<{ tokensBefore?: number } | null>(
@@ -117,11 +105,6 @@ export async function compactChat(instructions = ""): Promise<string> {
     : "Compacted.";
 }
 
-/**
- * Delete chat `id` (the bridge stops its worker first and refuses a chat
- * open in another window). Deleting the current chat lands on the newest
- * remaining one, or a new chat.
- */
 export async function deleteChat(id: string): Promise<void> {
   const current = store.get().session;
   const wasCurrent = current?.id === id;
@@ -144,14 +127,10 @@ export async function deleteChat(id: string): Promise<void> {
   }
 }
 
-// --------------------------------------------------------------- models --
-
-/** `provider/id` of a model. */
 export function modelKey(model: ModelRef | Model | null | undefined): string {
   return model ? `${model.provider}/${model.id || ("modelId" in model ? model.modelId : "")}` : "";
 }
 
-/** The usable models (`get_available_models`) or, with `all`, the catalog. */
 export async function listModels(all = false): Promise<Model[]> {
   const reply = await run<{ models?: Model[] } | null>({
     type: all ? "get_model_catalog" : "get_available_models",
@@ -161,21 +140,14 @@ export async function listModels(all = false): Promise<Model[]> {
   );
 }
 
-// Level and tier names are the daemon's strings, shown verbatim as the CLI
-// shows them: `availableThinkingLevels` and `availableServiceTiers` of the
-// connection state. The UI keeps no list of its own.
-
-/** Switch the model. */
 export function setModel(model: Model): Promise<void> {
   return setAndReload({ type: "set_model", provider: model.provider, modelId: model.id });
 }
 
-/** Switch the thinking level (one of `availableThinkingLevels`). */
 export function setThinking(level: string): Promise<void> {
   return setAndReload({ type: "set_thinking_level", level });
 }
 
-/** Switch the service tier (one of `availableServiceTiers`); the daemon may keep its own. */
 export async function setTier(serviceTier: string): Promise<void> {
   await setAndReload({ type: "set_service_tier", serviceTier });
   const kept = store.get().session?.state.serviceTier;
@@ -185,7 +157,6 @@ export async function setTier(serviceTier: string): Promise<void> {
 }
 
 // -------------------------------------------------------------- sending --
-
 export function admissionId(): string {
   return crypto.randomUUID();
 }
@@ -198,7 +169,6 @@ function setPending(sessionId: string, change: (pending: Pending[]) => Pending[]
   );
 }
 
-/** Send one message optimistically; a failure keeps it as "Not sent". Held while offline. */
 export async function send(item: Omit<Pending, "status" | "error">): Promise<void> {
   const state = store.get();
   const session = state.session;
@@ -237,21 +207,18 @@ export async function send(item: Omit<Pending, "status" | "error">): Promise<voi
   }
 }
 
-/** Send the held messages once the link is back. */
 export function flushHeld(): void {
   const session = store.get().session;
   if (!session || !linkOpen()) return;
   for (const item of session.pending) if (item.status === "held") void send(item);
 }
 
-/** Drop one pending message (before editing it). */
 export function dropPending(item: Pending): void {
   const id = store.get().session?.id;
   if (id)
     setPending(id, (pending) => pending.filter((other) => other.admissionId !== item.admissionId));
 }
 
-/** Send the last user message again. */
 export function retryLast(): void {
   const session = store.get().session;
   const last = session
@@ -268,12 +235,10 @@ export function retryLast(): void {
   });
 }
 
-/** Stop the running turn. */
 export async function stop(): Promise<void> {
   await request("abort");
 }
 
-/** Take a queued message out of the daemon's queue; resolves its text. */
 export async function unqueue(
   lane: "steering" | "followUp",
   index: number,
@@ -291,10 +256,8 @@ export async function unqueue(
 }
 
 // ---------------------------------------------------------------- prefs --
-
 const systemDark = matchMedia(mediaQuery(media.dark));
 
-/** Apply the theme: `color-scheme` on the root drives every `light-dark()` color. */
 export function applyTheme(theme: Prefs["theme"]): void {
   const root = document.documentElement;
   root.style.colorScheme = theme === "system" ? "light dark" : theme;
@@ -307,6 +270,7 @@ export function applyTheme(theme: Prefs["theme"]): void {
     else localStorage.setItem("theme", theme);
   } catch {
     // Private mode: the choice lasts for this tab.
+    // Private mode: the choice lasts for this tab.
   }
 }
 systemDark.addEventListener("change", () => applyTheme(store.get().prefs.theme));
@@ -315,7 +279,6 @@ export function notificationsSupported(): boolean {
   return window.isSecureContext && "Notification" in window;
 }
 
-/** Set one preference. Resolves false when it could not take effect (notifications refused). */
 export async function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): Promise<boolean> {
   let effective: Prefs[K] = value;
   if (key === "notify" && value === true) {
@@ -332,6 +295,7 @@ export async function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): P
     const { theme: _theme, ...rest } = prefs;
     localStorage.setItem("eukhe.prefs", JSON.stringify(rest));
   } catch {
+    // Private mode.
     // Private mode.
   }
   return effective === value;

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW fallback_switches_first_untried_default
-#
-# PROOF: past a keep the run takes the first untried model of the
-# candidates, then the defaults (LA.fbb.past_keep); every candidate is
-# tried, so that model is the first untried default (LA.fbb.first_skip);
-# every model of p is tried and d is not, so it is d (LA.fbb.first_after).
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../laws/fallback.bend as Fallback

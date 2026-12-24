@@ -1,10 +1,7 @@
 use super::*;
 
-/// The prompt tag the script answers with a `bash` call that records its
-/// pid and then runs until killed.
 pub(crate) const TAG: &str = "[slow-bash]";
 
-/// The call's script: `sh` records its pid, then becomes the `sleep`.
 pub(crate) fn script(release: &Path) -> String {
   let pids = release.with_file_name("bash-pids");
   format!("sh -c 'echo $$ >> {}; exec sleep 600'", pids.display())
@@ -18,7 +15,6 @@ fn a_worker_killed_mid_bash_takes_the_command_with_it() {
   let worker = worker_pid(&mut client, &session_id);
   let message = prompt("crash", &[TAG], 0);
   client.send(&json!({ "type": "prompt", "activeSessionId": session_id, "message": message }));
-  // The file the command appends its pid to, once per run.
   let pids = world.dir.path().join("bash-pids");
   let deadline = Instant::now() + WAIT;
   let command: u32 = loop {
@@ -34,8 +30,6 @@ fn a_worker_killed_mid_bash_takes_the_command_with_it() {
 
   sigkill(worker);
   wait_dead(worker);
-  // The command outlives the worker only until the supervisor sees the
-  // exit: its group dies before the session relaunches.
   wait_dead(command);
   drop(client);
 

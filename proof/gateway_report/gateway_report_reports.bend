@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_report_reports
-#
-# PROOF: the run end sends the report of the run's last answer
-# (grb.last_end); with no left text that report is the answer as it is
-# (grb.report_plain).
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/gateway_report.bend as Gr

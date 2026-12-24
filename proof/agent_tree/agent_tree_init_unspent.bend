@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW agent_tree_init_unspent
-#
-# PROOF: the root is a leaf with nothing spent; its subtree spend is its own
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

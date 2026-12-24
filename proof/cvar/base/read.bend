@@ -1,10 +1,3 @@
-# eukhe: lemmas of the cvar entry proofs: whatever a decoder of the entry
-# reads is the laws' spelling of what it read (laws/cvar/entry.bend
-# cvar_spell_*), then its rest, and every number of it fits the wire. Tag
-# by tag with the wire's exactness laws (wire_nat_exact, wire_bool_exact,
-# wire_nat_decoded_fits): an unknown tag reads Bad; a list's count is its
-# length (the item loop, as proof/base/wire_strs.bend).
-
 import Base
 import ../../../bend/cvar.bend as Cv
 import ../../../bend/ffi_cvar.bend as FCv
@@ -17,17 +10,12 @@ import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def cvr.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# n read with a count of 1 + m is a list of length 1 + m
 def cvr.len(-A: Data, -xs: List<&2, A>, -m: Nat, -G: Nat -> Type, g: G(1n+m), e: {List.length(&2, A, xs) == 1n+m : Nat}) -> G(List.length(&2, A, xs)):
   %Equal.sym(Nat, List.length(&2, A, xs), 1n+m, e) : G(_)
   g
-
-# Values
-# ------
 
 def cvr.Val(s: String, d: Wr.Dec<Cv.Val>) -> Type:
   match d:
@@ -64,12 +52,8 @@ def cvr.val.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a value read is spelled and fits
 def cvr.val(+s: String) -> cvr.Val(s, FCv.get_val(s)):
   cvr.val.go(s, Wr.get_nat(s), {==})
-
-# Commands
-# --------
 
 def cvr.Cmd(s: String, d: Wr.Dec<Cv.Cmd>) -> Type:
   match d:
@@ -135,14 +119,9 @@ def cvr.cmd.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a command read is spelled and fits
 def cvr.cmd(+s: String) -> cvr.Cmd(s, FCv.get_cmd(s)):
   cvr.cmd.go(s, Wr.get_nat(s), {==})
 
-# Command lists
-# -------------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def cvr.cs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cv.Cmd>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -204,12 +183,8 @@ def cvr.cs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a command list read is spelled and fits
 def cvr.cmds(+s: String) -> cvr.Cmds(s, FCv.get_cmds(s)):
   cvr.cs.top(s, Wr.get_nat(s), {==})
-
-# Aliases and binds
-# -----------------
 
 def cvr.Alias(s: String, d: Wr.Dec<Cv.Alias>) -> Type:
   match d:
@@ -234,7 +209,6 @@ def cvr.alias.name(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<
     case Wr.Bad{}:
       Unit{}
 
-# an alias read is spelled and fits
 def cvr.alias(+s: String) -> cvr.Alias(s, FCv.get_alias(s)):
   cvr.alias.name(s, Wr.get_nat(s), {==})
 
@@ -261,12 +235,8 @@ def cvr.bind.key(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a bind read is spelled and fits
 def cvr.bind(+s: String) -> cvr.Bind(s, FCv.get_bind(s)):
   cvr.bind.key(s, Wr.get_nat(s), {==})
-
-# Alias lists
-# -----------
 
 def cvr.as.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cv.Alias>>) -> Type:
   match d:
@@ -329,12 +299,8 @@ def cvr.as.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# an alias table read is spelled and fits
 def cvr.aliases(+s: String) -> cvr.Aliases(s, Wr.get_list(~Cv.Alias, ~FCv.get_alias, s)):
   cvr.as.top(s, Wr.get_nat(s), {==})
-
-# Bind lists
-# ----------
 
 def cvr.bs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cv.KeyBind>>) -> Type:
   match d:
@@ -397,12 +363,8 @@ def cvr.bs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a bind table read is spelled and fits
 def cvr.binds(+s: String) -> cvr.Binds(s, Wr.get_list(~Cv.KeyBind, ~FCv.get_bind, s)):
   cvr.bs.top(s, Wr.get_nat(s), {==})
-
-# The expand request and the press table
-# --------------------------------------
 
 def cvr.Xq(s: String, q: FCv.Xreq, r: String) -> Type:
   match q:
@@ -432,11 +394,9 @@ def cvr.xreq.aliases(+s: String, d: Wr.Dec<List<&2, Cv.Alias>>, xd: cvr.Aliases(
     case Wr.Bad{}:
       Unit{}
 
-# an expand request read is spelled and fits
 def cvr.xreq(+s: String) -> cvr.Xreq(s, FCv.get_xreq(s)):
   cvr.xreq.aliases(s, Wr.get_list(~Cv.Alias, ~FCv.get_alias, s), cvr.aliases(s))
 
-# a table read is spelled and fits; the decoder never reads a refused state
 def cvr.Tb(s: String, t: FCv.St, r: String) -> Type:
   match t:
     case FCv.Table{+bs, +as}:
@@ -467,6 +427,5 @@ def cvr.table.binds(+s: String, d: Wr.Dec<List<&2, Cv.KeyBind>>, xd: cvr.Binds(s
     case Wr.Bad{}:
       Unit{}
 
-# a press table read is spelled and fits
 def cvr.table(+s: String) -> cvr.Table(s, FCv.get_table(s)):
   cvr.table.binds(s, Wr.get_list(~Cv.KeyBind, ~FCv.get_bind, s), cvr.binds(s))

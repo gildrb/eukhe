@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW uncommitted_drop_inert
-# Every history from w0 is a shape (LA.ep.from_w0); without a commit
-# that shape is w0's (LA.ep.inert).
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc

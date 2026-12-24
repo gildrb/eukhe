@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW limits_prefix_reads
-#
-# PROOF: the code reads the message char by char; the spec word by word.
-# The opener is the code's first word (lpr.word, lpr.opener_at). From
-# there on, by induction on the words (lpr.main): a gap reads nothing
-# (lpr.gapskip), nor do a word's chars until a gap or the end closes it
-# (lpr.inword, lpr.close_at); the closed word is the word as typed
-# (lpr.word), its kind the spec's (lpr.kind: fold, folded, the names, the
-# cut at `=`, the keys, the value read and the keys given are the spec's);
-# each kind then reads on as the spec does (lpr.step_kind), the presets and
-# pairs so far in front (lpr.pre).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/limits.bend as L
@@ -17,9 +5,6 @@ import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 import ../autoresearch/base/line.bend as ALine
-
-# Chars
-# -----
 
 def lpr.fsp(b: Bool, c: Char) -> {L.fold.space(b, c) == S.fold.space(b, c) : Char}:
   match b:
@@ -39,7 +24,6 @@ def lpr.fold_in(lo: Bool, hi: Bool, +x: U32, +c: Char) -> {L.fold.in(Bool.and(lo
     case False{} False{}:
       lpr.fsp(U32.is_eq(x, 12288), c)
 
-# the code's fold is the spec's
 def lpr.fold(c: Char) -> {L.fold(c) == S.fold(c) : Char}:
   match c:
     case Chr{+x}:
@@ -50,12 +34,10 @@ def lpr.code_of(d: Char) -> {L.code.of(d) == S.code(d) : Nat}:
     case Chr{x}:
       {==}
 
-# the code's folded code is the spec's
 def lpr.code(+c: Char) -> {L.code(c) == S.code(S.fold(c)) : Nat}:
   %Equal.sym(Char, L.fold(c), S.fold(c), lpr.fold(c)) : {L.code.of(_) == S.code(S.fold(c)) : Nat}
   lpr.code_of(S.fold(c))
 
-# the code's space is the spec's
 def lpr.space(+c: Char) -> {L.is_space(c) == S.space(c) : Bool}:
   %Equal.sym(Nat, L.code(c), S.code(S.fold(c)), lpr.code(c)) : {L.is_space.n(_) == S.space(c) : Bool}
   {==}
@@ -74,9 +56,6 @@ def lpr.folded(s: String) -> {L.folded(s) == S.folded(s) : String}:
       %Equal.sym(Char, L.fold(c), S.fold(c), lpr.fold(c)) : {SCon{_, L.folded(t)} == SCon{S.fold(c), S.folded(t)} : String}
       %Equal.sym(String, L.folded(t), S.folded(t), lpr.folded(t)) : {SCon{S.fold(c), _} == SCon{S.fold(c), S.folded(t)} : String}
       {==}
-
-# Words
-# -----
 
 def lpr.first(b: Bool, i: Nat, x: Maybe<&2, Nat>) -> {L.named.at(b, i, x) == S.first(b, i, x) : Maybe<&2, Nat>}:
   match b:
@@ -250,16 +229,11 @@ def lpr.kind_at(m: Maybe<&2, Nat>, +w: String, +ps: List<&2, L.KV>) -> {L.classi
       %Equal.sym(Maybe<&2, L.Cut>, L.split(w), S.eq_cut(w), lpr.cut(w)) : {L.word_kv(_, ps) == S.word_kind.kv(S.eq_cut(w), ps) : L.Wd}
       lpr.kind_kv(S.eq_cut(w), ps)
 
-# the code's word kind is the spec's
 def lpr.kind(+w: String, +ns: List<&2, String>, +ps: List<&2, L.KV>) -> {L.classify(w, ns, ps) == S.word_kind(w, ns, ps) : L.Wd}:
   %Equal.sym(String, L.folded(w), S.folded(w), lpr.folded(w)) : {L.classify.at(L.named(_, ns, 0n), w, ps) == S.word_kind(w, ns, ps) : L.Wd}
   %Equal.sym(Maybe<&2, Nat>, L.named(S.folded(w), ns, 0n), S.named(S.folded(w), ns, 0n), lpr.named(S.folded(w), ns, 0n)) : {L.classify.at(_, w, ps) == S.word_kind(w, ns, ps) : L.Wd}
   lpr.kind_at(S.named(S.folded(w), ns, 0n), w, ps)
 
-# The reading
-# -----------
-
-# s is empty or opens with a space
 def lpr.at_gap(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -267,7 +241,6 @@ def lpr.at_gap(s: String) -> Bool:
     case SCon{c, t}:
       S.space(c)
 
-# what a closed word reads on to over the text R after it
 def lpr.cont(x: L.Closed, R: String, ns: List<&2, String>) -> L.Prefix:
   match x:
     case L.Next{ks, ps}:
@@ -275,7 +248,6 @@ def lpr.cont(x: L.Closed, R: String, ns: List<&2, String>) -> L.Prefix:
     case L.Stop{p}:
       p
 
-# a prefix read after the presets ks and the pairs ps
 def lpr.pre(ks: List<&2, Nat>, ps: List<&2, L.KV>, p: L.Prefix) -> L.Prefix:
   match p:
     case L.Read{a, b, r}:
@@ -283,7 +255,6 @@ def lpr.pre(ks: List<&2, Nat>, ps: List<&2, L.KV>, p: L.Prefix) -> L.Prefix:
     case L.Refused{w}:
       L.Refused{w}
 
-# the presets after a word of kind k
 def lpr.ks_after(k: L.Wd, ks: List<&2, Nat>) -> List<&2, Nat>:
   match k:
     case L.WPreset{i}:
@@ -334,7 +305,6 @@ def lpr.pre_p(ks: List<&2, Nat>, +ps: List<&2, L.KV>, +kv: L.KV, p: L.Prefix) ->
     case L.Refused{w}:
       {==}
 
-# a reading done stays done
 def lpr.fin(u: String, -p: L.Prefix, +ns: List<&2, String>) -> {L.go(u, L.Fin{p}, ns) == p : L.Prefix}:
   match u:
     case SNil{}:
@@ -342,7 +312,6 @@ def lpr.fin(u: String, -p: L.Prefix, +ns: List<&2, String>) -> {L.go(u, L.Fin{p}
     case SCon{c, t}:
       lpr.fin(t, p, ns)
 
-# spaces between words read nothing
 def lpr.gapskip(g: String, +x: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, +ns: List<&2, String>, h: {S.spaces(g) == True{} : Bool}) -> {L.go(String.append(g, x), L.Gap{ks, ps}, ns) == L.go(x, L.Gap{ks, ps}, ns) : L.Prefix}:
   match g:
     case SNil{}:
@@ -352,7 +321,6 @@ def lpr.gapskip(g: String, +x: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, 
       %lpr.sp_t(c, LB.lmb.and_l(S.space(c), S.spaces(u), h0)) : {L.go(String.append(u, x), L.step.gap(_, SCon{c, String.append(u, x)}, ks, ps), ns) == L.go(x, L.Gap{ks, ps}, ns) : L.Prefix}
       lpr.gapskip(u, x, ks, ps, ns, LB.lmb.and_r(S.space(c), S.spaces(u), h0))
 
-# trailing spaces end the reading
 def lpr.trail(t: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, +ns: List<&2, String>, h: {S.spaces(t) == True{} : Bool}) -> {L.go(t, L.Gap{ks, ps}, ns) == L.Read{ks, ps, ""} : L.Prefix}:
   match t:
     case SNil{}:
@@ -362,7 +330,6 @@ def lpr.trail(t: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, +ns: List<&2, 
       %lpr.sp_t(c, LB.lmb.and_l(S.space(c), S.spaces(u), h0)) : {L.go(u, L.step.gap(_, SCon{c, u}, ks, ps), ns) == L.Read{ks, ps, ""} : L.Prefix}
       lpr.trail(u, ks, ps, ns, LB.lmb.and_r(S.space(c), S.spaces(u), h0))
 
-# the chars of a word read nothing until it ends
 def lpr.inword(w: String, +R: String, +at: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, +ns: List<&2, String>, h: {S.dense(w) == True{} : Bool}) -> {L.go(String.append(w, R), L.In{at, ks, ps}, ns) == L.go(R, L.In{at, ks, ps}, ns) : L.Prefix}:
   match w:
     case SNil{}:
@@ -387,7 +354,6 @@ def lpr.cont_cons(x: L.Closed, +c: Char, +u: String, +ns: List<&2, String>, hc: 
     case L.Stop{+p}:
       lpr.fin(u, p, ns)
 
-# a word ends at a gap or at the end of the text
 def lpr.close_at(R: String, +at: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, +ns: List<&2, String>, h: {lpr.at_gap(R) == True{} : Bool}) -> {L.go(R, L.In{at, ks, ps}, ns) == lpr.cont(L.close(at, ns, ks, ps), R, ns) : L.Prefix}:
   match R:
     case SNil{}:
@@ -405,7 +371,6 @@ def lpr.word_end(y: String, hy: {lpr.at_gap(y) == True{} : Bool}) -> {L.word(y) 
       %lpr.sp_t(c, hy) : {L.word.at(_, c, u, L.word(u)) == L.Cut{SNil{}, SCon{c, u}} : L.Cut}
       {==}
 
-# the word of a text that is a word w then a gap or the end
 def lpr.word(w: String, +y: String, hw: {S.dense(w) == True{} : Bool}, hy: {lpr.at_gap(y) == True{} : Bool}) -> {L.word(String.append(w, y)) == L.Cut{w, y} : L.Cut}:
   match w:
     case SNil{}:
@@ -437,7 +402,6 @@ def lpr.at_gap_app(g: String, -y: String, h: {S.gap(g) == True{} : Bool}) -> {lp
     case SCon{+c, +u}:
       LB.lmb.and_l(S.space(c), S.spaces(u), h)
 
-# the text after a word of the message opens with a gap or is the end
 def lpr.at_spell(xs: List<&2, S.Item>, +t: String, hx: {S.items(xs) == True{} : Bool}, ht: {S.spaces(t) == True{} : Bool}) -> {lpr.at_gap(S.spell(xs, t)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -447,7 +411,6 @@ def lpr.at_spell(xs: List<&2, S.Item>, +t: String, hx: {S.items(xs) == True{} : 
         case S.Item{+g, +w}:
           lpr.at_gap_app(g, String.append(w, S.spell(rest, t)), LB.lmb.and_l(S.gap(g), Bool.and(S.solid(w), S.items(rest)), hx))
 
-# a word's kind decides how the reading goes on
 def lpr.step_kind(k: L.Wd, +w: String, +R: String, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, +ns: List<&2, String>, +t: String, +rest: List<&2, S.Item>, ih: {L.go(R, L.Gap{lpr.ks_after(k, ks), S.after(k, ps)}, ns) == lpr.pre(lpr.ks_after(k, ks), S.after(k, ps), S.prefix_of(rest, t, ns, S.after(k, ps))) : L.Prefix}) -> {lpr.cont(L.close.on(k, w, String.append(w, R), ks, ps), R, ns) == lpr.pre(ks, ps, S.prefix_of.at(k, w, R, S.prefix_of(rest, t, ns, S.after(k, ps)))) : L.Prefix}:
   match k:
     case L.WPreset{+i}:
@@ -461,8 +424,6 @@ def lpr.step_kind(k: L.Wd, +w: String, +R: String, +ks: List<&2, Nat>, +ps: List
       %lpr.app_nil(L.KV, ps) : {L.Read{List.append(&2, Nat, ks, Nil{}), _, String.append(w, R)} == L.Read{List.append(&2, Nat, ks, Nil{}), List.append(&2, L.KV, ps, Nil{}), String.append(w, R)} : L.Prefix}
       {==}
 
-# the reading of the words of a message, from the presets ks and pairs ps
-# on, is the spec's reading of them after ks and ps
 def lpr.main(xs: List<&2, S.Item>, +t: String, +ns: List<&2, String>, +ks: List<&2, Nat>, +ps: List<&2, L.KV>, hx: {S.items(xs) == True{} : Bool}, ht: {S.spaces(t) == True{} : Bool}) -> {L.go(S.spell(xs, t), L.Gap{ks, ps}, ns) == lpr.pre(ks, ps, S.prefix_of(xs, t, ns, ps)) : L.Prefix}:
   match xs:
     case Nil{}:
@@ -507,7 +468,6 @@ def lpr.bee(+b: Char, fb: Char, eb: {S.fold(b) == fb : Char}, h: {S.same(SCon{fb
       %Equal.sym(U32, q, 98, e) : {S.white(U32.to_nat(_)) == False{} : Bool}
       {==}
 
-# the chars of an opener are no spaces
 def lpr.opener_at(+a: Char, +b: Char, fa: Char, ea: {S.fold(a) == fa : Char}, +fb: Char, eb: {S.fold(b) == fb : Char}, h: {S.same(SCon{fa, SCon{fb, SNil{}}}, "/b") == True{} : Bool}) -> {S.dense(SCon{a, SCon{b, SNil{}}}) == True{} : Bool}:
   match fa:
     case Chr{+p}:

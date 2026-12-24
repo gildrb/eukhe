@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dash_access_host_only_spelled
-#
-# PROOF: an allowed `Host` reads as an authority; every text the code
-# reads as one is the writing of a well-formed authority (LA.dab.
-# split_inv, stage by stage: the forbidden chars, the ']' close, the last
-# ':' cut, the port's sign and digits).
-
 import Base
 import ../../bend/dash_access.bend as Ac
 import ../../laws/dash_access.bend as DashAccess

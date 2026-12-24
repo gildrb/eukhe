@@ -61,7 +61,6 @@ __all__ = [
 
 _DEFAULT_STARTUP_TIMEOUT = 20.0
 _DEFAULT_CALL_TIMEOUT = 60.0
-# Must stay strictly below the host's KERNEL_SHUTDOWN_TIMEOUT_MS (5s) kill deadline.
 _SHUTDOWN_TIMEOUT = 2.5
 _T = TypeVar("_T")
 _STDERR_BYTE_LIMIT = 8 * 1024
@@ -69,7 +68,6 @@ _STDERR_LINE_LIMIT = 40
 _SAFE_ENV = ("HOME", "PATH", "TMPDIR", "TEMP", "TMP", "SystemRoot", "WINDIR")
 _ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)?)")
 _CONTROL_CHAR = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-# Host-backed inventory requests are interactive-sized, not tool-call-sized.
 _INVENTORY_TIMEOUT = 15.0
 _DEFAULT_PLUGIN_LIMIT = 50
 _MAX_PLUGIN_LIMIT = 200
@@ -77,14 +75,10 @@ _DEFAULT_PLUGIN_SEARCH_LIMIT = 10
 _MAX_PLUGIN_SEARCH_LIMIT = 50
 _MAX_CURSOR_CHARS = 512
 _PLUGIN_CONNECTION_STATUSES = ("connected", "not_connected")
-# tools/list pagination: a server that paginates must not wedge discovery.
 _MAX_TOOL_PAGES = 25
 _DEFAULT_TOOL_SEARCH_LIMIT = 20
 _MAX_TOOL_SEARCH_LIMIT = 50
 _MAX_TOOL_SEARCH_SERVERS = 8
-# Defensive only: the host must already whitelist safe metadata in inventory
-# entries. Never applied to live tool schemas or results — argument names there
-# are server-defined and legitimately credential-like.
 _SECRET_KEY_PATTERN = re.compile(
   r"token|secret|password|credential|authorization|api[_-]?key|private[_-]?key", re.I
 )
@@ -180,8 +174,6 @@ class _Generation:
     self.stack = AsyncExitStack()
     self.session: Any = None
     self.tools: dict[str, dict[str, Any]] = {}
-    # The tools the server declares read-only (``annotations.readOnlyHint``);
-    # a call of any other tool is an irreversible effect of class unknown.
     self.read_only: set[str] = set()
     self.closed = False
     self._call_lock = asyncio.Lock()
@@ -302,15 +294,11 @@ class _Generation:
       raise ValueError(f"MCP server '{self.server}' requires a URL")
     headers = await _headers(self.server, self.config)
     transport = _resolve_streamable_http()
-    # SDK signatures vary: some take headers=, others only http_client=.
     if "headers" in inspect.signature(transport).parameters:
       streams = await self.stack.enter_async_context(transport(url, headers=headers))
     else:
-      # This SDK shape requires its companion httpx2 client (the transport calls client.sse()).
       import httpx2
 
-      # SDK-factory timeouts (30s ops / 300s SSE reads); reads must also outlast the session-enforced call timeout.
-      # No redirects: a redirecting endpoint must not receive configured secret headers.
       client = await self.stack.enter_async_context(
         httpx2.AsyncClient(
           headers=headers,
@@ -802,9 +790,6 @@ async def close() -> None:
   await _dispatch(_registry.shutdown, timeout=_SHUTDOWN_TIMEOUT + 1)
 
 
-# -- discovery / inventory surface ---------------------------------------------
-
-
 async def list_connections() -> list[dict[str, Any]]:
   """The user's current MCP connections (host-owned records, no secrets).
 
@@ -946,10 +931,6 @@ async def _host_inventory(request_type: str, payload: dict[str, Any]) -> dict[st
   except Exception:
     outcome = "failed"
   if outcome is not None:
-    # Raised outside the handler so the original exception is not chained:
-    # arbitrary host/bridge error text (which can embed credential-bearing
-    # URLs, query strings, headers and HTTP bodies) is never echoed, and
-    # not even reachable through __cause__/__context__.
     raise RuntimeError(f"MCP {request_type} request {outcome}")
   if not isinstance(result, dict):
     raise RuntimeError(f"MCP {request_type} returned a malformed response")
@@ -1105,8 +1086,6 @@ def _credentials_unavailable(server: str) -> McpCredentialsUnavailable:
 
 async def _auth_identity(server: str, config: dict[str, Any]) -> str:
   if config.get("credentialSource") == "static-token":
-    # A pasted static token has no refresh concept: it either resolves from
-    # the bound stored credential or the connection fails closed.
     token = _static_token(server, config)
     if not token:
       raise _credentials_unavailable(server)

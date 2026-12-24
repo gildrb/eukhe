@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_note_length
-# No reported limit computes to "the output limit"; a reported one is "the ",
-# its number, "-token output limit", moved in front of the rest of the text
-# (LARetryNote.rn.lim, associativity).
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote

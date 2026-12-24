@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_read_reads_the_owed_report
-# A watched child and an ended task compute; the newest submission is the
-# one read (LAR.pcr.read_at), fate by fate.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

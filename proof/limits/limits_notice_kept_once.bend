@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW limits_notice_kept_once
-#
-# PROOF: the labels told of after are a list made once (notice.once),
-# which holds no label twice whatever it came from (lto.once).
-
 import Base
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW account_entry_parses
-#
-# PROOF: the clock, the wait limit and the waits are the first three Nats;
-# the Nats of the marks read back as those marks (LA.acb.marks_back, by
-# induction on the marks).
-
 import Base
 import ../../bend/account.bend as Ac
 import ../../bend/ffi_account.bend as FAc

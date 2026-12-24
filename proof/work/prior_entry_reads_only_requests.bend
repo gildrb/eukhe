@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW prior_entry_reads_only_requests
-#
-# PROOF: each stage of the request's decoder answers Got only for the
-# spelling of what it read before the rest (wire_nat_exact,
-# wire_bool_exact), its numbers within the wire (wire_nat_decoded_fits):
-# pro.req. An answer that is no error comes from a request read whole,
-# nothing left (pro.main, pro.fin).
-
 import Base
 import ../../bend/ffi_work.bend as FW
 import ../../bend/progress.bend as Pr
@@ -18,7 +10,6 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_nat_exact.bend as PWireNatExact
 
-# the request of the last check m, then rest
 def pro.spell(m: Maybe<&2, Pr.Last>, rest: String) -> String:
   match m:
     case None{}:
@@ -37,7 +28,6 @@ def pro.spell_req(m: Maybe<&2, Pr.Last>) -> {pro.spell(m, "") == Work.pe_spell_r
         case Pr.Last{r, s, w}:
           {==}
 
-# what a decoded request says about the input s
 def pro.P(s: String, d: Wr.Dec<Maybe<&2, Pr.Last>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -92,7 +82,6 @@ def pro.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -
     case Wr.Bad{}:
       Unit{}
 
-# a decoded request is spelled, and its numbers fit
 def pro.req(+s: String) -> pro.P(s, FW.get_last(s)):
   pro.go(s, Wr.get_nat(s), {==})
 

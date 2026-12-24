@@ -18,8 +18,6 @@ pub(super) fn children(
   invalidated: &HashSet<String>,
   snapshots: &[Value],
 ) -> Vec<Value> {
-  // Index only the live roster. A newly live child's last persisted row
-  // fills a missing body; a live body always takes precedence.
   let mut live: HashMap<&str, Option<&Value>> = snapshots
     .iter()
     .map(|snapshot| (id(snapshot).unwrap_or_default(), None))
@@ -37,7 +35,6 @@ pub(super) fn children(
   for snapshot in snapshots {
     let id = id(snapshot).unwrap_or_default();
     if invalidated.contains(id) {
-      // A deletion that outran roster removal must not bring the row back.
       continue;
     }
     let body = cached
@@ -49,7 +46,6 @@ pub(super) fn children(
 
   if let Some(walk) = cached {
     let visible = |id: &str| !live.contains_key(id) && !invalidated.contains(id);
-    // A settled child keeps its last body until the walk files it on disk.
     children.extend(
       walk
         .live_nodes

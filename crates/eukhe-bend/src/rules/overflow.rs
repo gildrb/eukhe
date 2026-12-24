@@ -1,12 +1,10 @@
 use crate::wire::{read_bool, Writer, NAT_MAX};
 use crate::Entry;
 
-/// How a reply stopped, as the rule tells the cases apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
   Stop,
   Length,
-  /// A tool use or an abort.
   Other,
   Error,
 }
@@ -17,21 +15,17 @@ impl Stop {
   }
 }
 
-/// One finished reply, as the overflow rule reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reply<'a> {
   pub stop: Stop,
-  /// The error message; empty when there is none.
   pub message: &'a str,
   pub provider: &'a str,
-  /// The model's context window; 0 when unknown.
   pub window: u64,
   pub input: u64,
   pub cache_read: u64,
   pub output: u64,
 }
 
-/// Whether `reply` is a context overflow.
 #[must_use]
 pub fn is_overflow(reply: &Reply<'_>) -> bool {
   let mut request = Writer::new();
@@ -47,8 +41,6 @@ pub fn is_overflow(reply: &Reply<'_>) -> bool {
   Entry::Overflow.evaluate(&mut request, read_bool)
 }
 
-/// Whether a reply that stopped with `stop` and `output` tokens ended
-/// below the intended output limit `desired` (0: none).
 #[must_use]
 pub fn is_recoverable_length(stop: Stop, desired: u64, output: u64) -> bool {
   let mut request = Writer::new();
@@ -76,9 +68,6 @@ mod tests {
     })
   }
 
-  /// The verdict comes from the compiled core: a provider's overflow
-  /// text (in any case, a Kelvin sign for the k), a calm text, and
-  /// Cerebras' bodyless 400 only from Cerebras.
   #[test]
   fn the_core_decides_the_overflow() {
     assert_eq!(

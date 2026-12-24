@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_tab_completes_row
-#
-# PROOF of LAW command_tab_completes_row: the line q p answers through
-# the row of the selection at q (KR.kr_key); the place i holds e, a
-# child of q, so the row is e and Tab picks it (KR.kr_hit). key.tab on e
-# and cmd_tab agree: kids.any is cmd_has_kid, join is cmd_render, and
-# spaced is cmd_space_if.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -18,7 +10,6 @@ def tcr_spaced(b: Bool, l: List<&2, Nat>) -> {Cmd.spaced(b, l) == Command.cmd_sp
     case False{}:
       {==}
 
-# Tab on the row e is cmd_tab
 def tcr_pick(e: Cmd.Ent, +t: List<&2, Cmd.Ent>, line: List<&2, Nat>, p: List<&2, Nat>) -> {Cmd.key.pick(Cmd.Tab{}, e, t, line, p) == Command.cmd_tab(t, e) : Cmd.Out}:
   match e:
     case Cmd.Ent{+pp, a, r, f, +g}:

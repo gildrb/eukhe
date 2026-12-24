@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_width_ffi_exact
-# The entry reads every input as the spec's reader does (the flat
-# decoder agrees with the spec's front-to-back reading) and answers the
-# spec's layout (the model's widths and pads on a measured table are the
-# spec's).
-
 import Base
 import ../../bend/ffi_gateway_width.bend as FGw
 import ../../bend/gateway_width.bend as Gw
@@ -14,10 +8,6 @@ import ../base/list.bend as LList
 import ../base/nat.bend as LNat
 import ./base/pads.bend as LPads
 
-# The reader
-# ----------
-
-# the lists the end of the input reads to, with the items cur before it
 def gx.start(cur: List<&2, Nat>) -> Maybe<&2, List<&2, List<&2, Nat>>>:
   match cur:
     case Nil{}:
@@ -25,7 +15,6 @@ def gx.start(cur: List<&2, Nat>) -> Maybe<&2, List<&2, List<&2, Nat>>>:
     case c <> t:
       None{}
 
-# what a suffix that decodes to m reads to, with the items cur before it
 def gx.fin(cur: List<&2, Nat>, m: Maybe<&2, Fl.St>) -> Maybe<&2, List<&2, List<&2, Nat>>>:
   match m:
     case None{}:
@@ -114,9 +103,6 @@ def gx.read_ns(r: Wr.Dec<List<&2, Nat>>) -> {FGw.get_req.ns(r) == GatewayWidth.g
       gx.read_of(GatewayWidth.gw_sp_rows(ns, Nil{}), s)
     case Wr.Bad{}:
       {==}
-
-# The layout
-# ----------
 
 def gx.cell(r: List<&2, Nat>, +i: Nat) -> {Gw.get.w(FGw.cells(r), Gw.Display{}, i) == GatewayWidth.gw_sp_cell(r, i) : Nat}:
   match r:
@@ -207,9 +193,6 @@ def gx.reply(+rows: List<&2, List<&2, Nat>>) -> {FGw.put_lay(Gw.layout(FGw.table
   %Equal.sym(Nat, Gw.cols(FGw.table(rows)), GatewayWidth.gw_sp_cols(rows), gx.cols(rows)) : {FGw.put_ns(Gw.widths(_, Gw.Display{}, FGw.table(rows), 0n), FGw.put_ns(GatewayWidth.gw_sp_flat(GatewayWidth.gw_sp_pads_all(rows, Nat.sub(_, 1n), rows)), "")) == GatewayWidth.gw_sp_reply(rows) : String}
   %Equal.sym(List<&2, Nat>, Gw.widths(GatewayWidth.gw_sp_cols(rows), Gw.Display{}, FGw.table(rows), 0n), GatewayWidth.gw_sp_widths(GatewayWidth.gw_sp_cols(rows), rows, 0n), gx.widths(GatewayWidth.gw_sp_cols(rows), rows, 0n)) : {FGw.put_ns(_, FGw.put_ns(GatewayWidth.gw_sp_flat(GatewayWidth.gw_sp_pads_all(rows, Nat.sub(GatewayWidth.gw_sp_cols(rows), 1n), rows)), "")) == GatewayWidth.gw_sp_reply(rows) : String}
   {==}
-
-# The entry
-# ---------
 
 def gx.end(b: Bool, +rows: List<&2, List<&2, Nat>>) -> {FGw.reply(b, rows) == GatewayWidth.gw_sp.end(b, rows) : String}:
   match b:

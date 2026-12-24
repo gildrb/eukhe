@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_mfate
-#
-# PROOF: the presence tag reads back and is unknown, so the fate is Bad.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

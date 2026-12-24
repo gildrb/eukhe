@@ -43,8 +43,6 @@ async fn assert_turn_end(events: &mut mpsc::UnboundedReceiver<DaemonClientEvent>
   );
 }
 
-/// Minimal scripted supervisor used by client tests: hello on connect,
-/// canned responses keyed by command type.
 async fn spawn_mock_daemon(listener: UnixListener) {
   let (reader, mut writer) = greet(&listener).await.into_split();
   let mut lines = BufReader::new(reader).lines();
@@ -53,7 +51,6 @@ async fn spawn_mock_daemon(listener: UnixListener) {
     let id = envelope["id"].as_str().unwrap().to_string();
     let command_type = envelope["command"]["type"].as_str().unwrap();
     if command_type == "prompt" {
-      // Stream an event before the response, like the real worker.
       let event = json!({
           "type": "session_event",
           "activeSessionId": "s1",
@@ -106,7 +103,6 @@ async fn handshake_and_request_round_trip() {
   let data = client.request_ok(list_command()).await.unwrap();
   assert_eq!(data["ok"], true);
 
-  // A session event frames arrives out of band, ahead of its response.
   client
     .request_ok(DaemonCommand::Prompt {
       id: None,
@@ -163,7 +159,6 @@ async fn request_timeout_reports_socket() {
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("d.sock");
   let listener = UnixListener::bind(&socket).unwrap();
-  // A daemon that sends hello but never answers commands.
   tokio::spawn(async move {
     let _stream = greet(&listener).await;
     std::future::pending::<()>().await;
@@ -180,22 +175,16 @@ async fn request_timeout_reports_socket() {
   assert!(error
     .to_string()
     .contains(socket.display().to_string().as_str()));
-  // A transport failure is never a rejection.
   assert!(client.shared.pending.lock().unwrap().is_empty());
   client.close();
   assert!(!is_daemon_rejection(&error));
 }
 
-/// `request_ok_with_timeout` holds the caller's budget, not the command
-/// class default (a `prompt` defaults to the 30 s short route): a silent
-/// daemon times the request out at the caller's bound. An answered
-/// refusal surfaces as the typed rejection, like `request_ok`.
 #[tokio::test]
 async fn request_ok_with_timeout_holds_the_callers_budget_and_types_refusals() {
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("d.sock");
   let listener = UnixListener::bind(&socket).unwrap();
-  // A daemon that refuses `list` and never answers `prompt`.
   tokio::spawn(async move {
     let (reader, mut writer) = greet(&listener).await.into_split();
     let mut lines = BufReader::new(reader).lines();
@@ -252,8 +241,6 @@ async fn a_request_after_the_reader_died_refuses_instead_of_riding_the_budget() 
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("d.sock");
   let listener = UnixListener::bind(&socket).unwrap();
-  // A daemon that greets, then drops the socket: the client's reader
-  // task ends and its close-time failure pass runs.
   tokio::spawn(async move {
     drop(greet(&listener).await);
   });
@@ -306,19 +293,12 @@ fn failed_response_is_a_typed_rejection() {
     .expect("typed rejection");
   assert_eq!(rejection.command, "prompt");
   assert_eq!(rejection.message, "Prompt cannot be empty");
-  // The rendered message is byte-identical to the pre-typed string.
   assert_eq!(
     rejection.to_string(),
     "the daemon rejected the prompt request: Prompt cannot be empty"
   );
 }
 
-/// The cross-view layout handoff's live-sequence tracker keys the
-/// stash on the LATEST sequence the worker reported, so the
-/// session-event frame's `meta.sequence` must ride the parsed event
-/// (`view::handoff`): a turn during the run advances the tracker past
-/// the run's own attach value, and the post-turn sojourn re-entry
-/// matches the value the next attach reports.
 #[test]
 fn session_event_parses_the_meta_sequence_for_the_handoff_tracker() {
   let with_sequence = json!({
@@ -357,11 +337,6 @@ fn plain_errors_are_not_rejections() {
   assert!(!is_daemon_rejection(&error));
 }
 
-/// The session-addressed lanes' kernel-not-running refusal (the
-/// `/factory off` guard's definitive-zero class): the exact wire string
-/// classifies through the plain-message predicate, and no other refusal
-/// does -- the guard's zero read must not fire on an unknown-command or
-/// initializing refusal, which stay unreadable and fail closed.
 #[test]
 fn kernel_not_running_refusal_round_trips_the_wire() {
   let line = serde_json::from_str::<DaemonResponse>(
@@ -370,14 +345,12 @@ fn kernel_not_running_refusal_round_trips_the_wire() {
     .expect("refusal parses");
   let error = response_data_or_error("factory_activity", line).unwrap_err();
   assert!(is_kernel_not_running(&error));
-  // A refusal that merely embeds the phrase is not the class.
   let wrapped = serde_json::from_str::<DaemonResponse>(
         r#"{"type":"response","command":"factory_activity","success":false,"error":"the session reports: Kernel is not running for this lane"}"#,
     )
     .expect("unrelated refusal parses");
   let error = response_data_or_error("factory_activity", wrapped).unwrap_err();
   assert!(!is_kernel_not_running(&error));
-  // The adjacent unreadable classes never classify as the zero read.
   for message in [
     "Session is still initializing",
     "Unknown worker command: factory_activity",
@@ -389,7 +362,6 @@ fn kernel_not_running_refusal_round_trips_the_wire() {
     let error = response_data_or_error("factory_activity", unrelated).unwrap_err();
     assert!(!is_kernel_not_running(&error), "{message}");
   }
-  // A transport failure is not a refusal at all.
   let plain = anyhow!("the daemon connection is closed");
   assert!(!is_kernel_not_running(&plain));
 }
@@ -476,8 +448,6 @@ async fn dropping_a_request_releases_its_pending_slot_without_closing_the_connec
     let first: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
     received_tx.send(()).unwrap();
     release_rx.await.unwrap();
-    // A canceled request can still execute. Its late response must not
-    // resolve the next request or cause that command to be replayed.
     let second: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
     for envelope in [first, second] {
       let response = json!({
@@ -511,8 +481,6 @@ async fn dropping_a_request_releases_its_pending_slot_without_closing_the_connec
   peer.await.unwrap();
 }
 
-/// A scripted worker socket for the direct-link tests: hello frame,
-/// `peer_auth` acceptance, one attach response, then one streamed event.
 async fn spawn_mock_worker(listener: tokio::net::UnixListener) {
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -588,7 +556,6 @@ async fn spawn_mock_worker(listener: tokio::net::UnixListener) {
       writer.write_all(&frame).await.unwrap();
     }
     if attached {
-      // Stream one event, then wait for the client to close.
       let event = serde_json::json!({
           "type": "session_event",
           "activeSessionId": "s1",
@@ -622,8 +589,6 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
   let worker_listener = tokio::net::UnixListener::bind(&worker_socket).unwrap();
   tokio::spawn(async move { spawn_mock_worker(worker_listener).await });
 
-  // Scripted supervisor: advertises direct_peer_transport, answers the
-  // ticket request with a ticket for the mock worker socket.
   let ticket_socket = worker_socket.clone();
   let supervisor = tokio::spawn(async move {
     let (stream, _) = listener.accept().await.expect("supervisor accept");
@@ -689,8 +654,6 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
   assert!(client.upgrade_direct("s1").await.unwrap());
   assert_eq!(client.direct_session_id().as_deref(), Some("s1"));
 
-  // The attach travels over the direct link and its event streams
-  // from the worker socket through the same event channel.
   let data = client
     .request_ok(DaemonCommand::Attach {
       id: None,
@@ -707,8 +670,6 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
     .await
     .unwrap();
   assert_eq!(data["activeSessionId"], "s1");
-  // The link survives across requests: a second session-plane request
-  // still routes over the direct socket.
   let state = client
     .request_ok(DaemonCommand::GetState {
       id: None,
@@ -723,9 +684,6 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
   let _ = supervisor.await;
 }
 
-/// A worker socket for session `s2` that holds its answer to the first
-/// command after `peer_auth` until `release` fires, reporting the
-/// command's arrival on `received`.
 async fn spawn_held_worker(
   listener: UnixListener,
   received: oneshot::Sender<()>,
@@ -786,7 +744,6 @@ async fn spawn_held_worker(
     .write_all(&response(command_id, command_type, json!({ "id": "s2" })))
     .await
     .unwrap();
-  // Hold the link open until the client closes it.
   let _ = reader.read_frame().await;
 }
 
@@ -849,7 +806,6 @@ async fn direct_close_cancels_pending_and_sends_eof_with_link_and_client_clones_
   .expect("direct close terminates unanswered requests and the socket");
   assert!(!retained_link.is_alive());
   assert!(client.shared.pending.lock().unwrap().is_empty());
-  // Session teardown does not cancel the still-live supervisor transport.
   assert!(clone.request(list_command()).await.unwrap().success);
   client.close();
   tokio::time::timeout(Duration::from_secs(1), async {
@@ -927,8 +883,6 @@ async fn direct_request_cancellation_and_deadline_release_pending_without_replay
   assert!(request.await.unwrap_err().is_cancelled());
   assert!(client.shared.pending.lock().unwrap().is_empty());
   assert_eq!(client.direct_session_id().as_deref(), Some("s2"));
-  // Nothing answers either command. Expiring one response budget must
-  // neither retain its registration nor replay it through the supervisor.
   let error = client
     .request_with_timeout(state_command(), 10)
     .await
@@ -944,11 +898,6 @@ async fn direct_request_cancellation_and_deadline_release_pending_without_replay
   supervisor.await.unwrap();
 }
 
-/// A `/switch` replaces the direct link, and on a loaded box the replaced
-/// worker's socket reaches EOF only after the new link already carries a
-/// request. The replaced link's close-time sweep fails only its own
-/// requests: the live link's in-flight request resolves from its own
-/// worker instead of failing as "the session connection closed".
 #[tokio::test]
 async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -967,7 +916,6 @@ async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
     expires_at: "2999-01-01T00:00:00.000Z".to_string(),
   };
 
-  // The switched-away session's link, still open.
   let replaced_socket = dir.path().join("replaced.sock");
   let replaced_listener = UnixListener::bind(&replaced_socket).unwrap();
   tokio::spawn(spawn_mock_worker(replaced_listener));
@@ -980,8 +928,6 @@ async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
   .await
   .unwrap();
 
-  // The switched-to session's link serves the client; its worker holds
-  // the answer until the replaced link's sweep has run.
   let live_socket = dir.path().join("live.sock");
   let live_listener = UnixListener::bind(&live_socket).unwrap();
   let (received_tx, received_rx) = oneshot::channel();
@@ -1009,11 +955,7 @@ async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
   });
   received_rx.await.unwrap();
 
-  // The replaced worker's socket closes. Dropped without the switch's
-  // close mark, its reader reports the loss right after its sweep: the
-  // observable point the sweep is done.
   let replaced = Arc::new(replaced);
-  // A stale request's failed-send fallback must not close the new link.
   client.direct.drop_link(&replaced);
   drop(replaced);
   let lost = tokio::time::timeout(Duration::from_secs(5), replaced_events.recv())
@@ -1039,14 +981,10 @@ async fn dead_connection_fails_pending_requests_immediately() {
   let listener = UnixListener::bind(&socket).unwrap();
   let handle = tokio::spawn(async move {
     let writer = greet(&listener).await;
-    // Hold the accept open until the request is in flight, then
-    // close the socket (the supervisor process dies).
     tokio::time::sleep(Duration::from_millis(100)).await;
     drop(writer);
   });
   let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
-  // The default timeout is 30s; the failure must land in well under a
-  // second because the socket died, not because a timer fired.
   let started = std::time::Instant::now();
   let error = client.request_ok(list_command()).await.unwrap_err();
   assert!(started.elapsed() < Duration::from_secs(1));
@@ -1054,8 +992,6 @@ async fn dead_connection_fails_pending_requests_immediately() {
     error.to_string().contains("the daemon connection closed"),
     "unexpected error: {error}"
   );
-  // The dead-connection failure is transport, never a daemon
-  // refusal: the interactive loop must still exit on it.
   assert!(!is_daemon_rejection(&error));
   client.close();
   let _ = handle.await;
@@ -1074,20 +1010,11 @@ async fn without_capability_upgrade_is_a_no_op() {
   client.close();
 }
 
-/// The launcher's view of a greeting: the daemon's build is its
-/// `appVersion` and `runtime.buildId`, and it relates to this build by its
-/// id, else by the rank of its version; a hello without a build id and
-/// without another version has nothing to compare and reads as this build.
-/// Another protocol name or a non-JSON first line is a typed foreign
-/// holder — never a plain connect failure the launcher would read as
-/// "nothing listening".
 #[tokio::test]
 async fn greetings_classify_daemon_builds_and_foreign_daemons() {
   use crate::daemon_build::{relation, Build, Relation};
   const VERSION: &str = eukhe_build_info::VERSION;
   let pre_identity_build_id = format!("eukhe-daemon-rs-{VERSION}");
-  // A build compiled without a known commit reports the bare version
-  // itself: then the pre-identity daemon is indistinguishable from it.
   let pre_identity_outcome = if pre_identity_build_id == eukhe_build_info::DAEMON_BUILD_ID {
     Relation::Same
   } else {
@@ -1140,7 +1067,6 @@ async fn greetings_classify_daemon_builds_and_foreign_daemons() {
         .write_all(format!("{greeting}\n").as_bytes())
         .await
         .unwrap();
-      // Hold the connection until the client hangs up.
       let mut line = String::new();
       let _ = BufReader::new(reader).read_line(&mut line).await;
     });

@@ -1,27 +1,6 @@
-# ffi_notice: the stepper of the compiled Bend core for the kernel restore
-# notices a TUI view shows (crates/eukhe-tui/src/restore_notices.rs): its
-# state is the view's record of bend/notice.bend (the restore notices it
-# showed), kept in the Bend heap. Each step is one ask to `M.answer`; the
-# reply is its answer. The codec is the wire format of bend/wire.bend
-# (crates/eukhe-bend/WIRE.md):
-#
-#   open   nothing                                        reply: empty
-#   step   Ask                                            reply: Ans
-#   Ask    0, sid: String, Msg (shows) | 1, sid: String, List<Msg> (notes)
-#   Msg    0 (another role) | 1, kind: String, stamp: String (custom)
-#   Ans    Bool (shown) | empty (noted)
-#
-# A malformed ask, or one with input left over, answers the wire's error
-# form and keeps the record; an open with input opens the refused state,
-# which answers every step with the error form. laws/notice.bend
-# (notice_ffi_*) pins the entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./notice.bend as M
-
-# Decoders
-# --------
 
 def get_msg.custom(k: String, r: W.Dec<String>) -> W.Dec<M.Msg>:
   match r:
@@ -55,7 +34,6 @@ def get_msg.go(r: W.Dec<Nat>) -> W.Dec<M.Msg>:
     case W.Bad{}:
       W.Bad{}
 
-# a message
 def get_msg(s: String) -> W.Dec<M.Msg>:
   get_msg.go(W.get_nat(s))
 
@@ -105,14 +83,9 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<M.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the ask of a step
 def get_ask(s: String) -> W.Dec<M.Ask>:
   get_ask.go(W.get_nat(s))
 
-# Encoders
-# --------
-
-# the reply of a step
 def put_ans(a: M.Ans) -> String:
   match a:
     case M.Shown{b}:
@@ -120,10 +93,6 @@ def put_ans(a: M.Ans) -> String:
     case M.Noted{}:
       ""
 
-# The stepper
-# -----------
-
-# the view's record, or a refused open
 type St is Data:
   Live{rs: List<&2, M.Seen>}
   Shut{}
@@ -135,7 +104,6 @@ def open.go(done: Bool) -> St & String:
     case False{}:
       (Shut{}, W.err("notice: the open takes no input"))
 
-# open: an empty record (the view showed nothing yet)
 def open(input: String) -> St & String:
   open.go(W.end(input))
 
@@ -157,7 +125,6 @@ def step.ask(rs: List<&2, M.Seen>, r: W.Dec<M.Ask>) -> St & String:
     case W.Bad{}:
       (Live{rs}, W.err("notice: malformed ask"))
 
-# step: one ask of the view; the reply is its answer
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{rs}:

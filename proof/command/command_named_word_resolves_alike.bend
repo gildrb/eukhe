@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW command_named_word_resolves_alike
-#
-# PROOF of LAW command_named_word_resolves_alike: as
-# command_named_word_resolves, the canonical name walking onto the path
-# with its first entry e1 (nm_canon_hit); e and e1 have one path
-# (nm_first_path) and run and take text alike (nm_alike_run,
-# nm_alike_free), so the text after the word finishes alike
-# (nm_finish_alike).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

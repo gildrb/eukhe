@@ -1,30 +1,6 @@
-# ffi_tree: the stepper of the compiled Bend core for the session tree
-# (crates/eukhe-durable/src/tree/journal.rs): its state is the core of
-# bend/tree.bend (`M.St`: the live key map and the journal), kept in the
-# Bend heap. Each step is one question to `M.core.step`; the reply is its
-# answer. The codec is the wire format of bend/wire.bend:
-#
-#   open   List<Nat>: the halves of the key range, from the top   reply: empty
-#   step   Ask                                                    reply: Ans
-#   Ask    0, Rec (note) | 1, n: Nat (plan) | 2, n: Nat (snap)
-#   Rec    0, Op (do) | 1, List<Op> (rewind)
-#   Op     0, k: Nat, p: Nat, v: Nat (put) | 1, k: Nat (del)
-#   Ans    0 (kept) | 1 (took) | 2, List<Nat> (cut) | 3, List<Eff>
-#          (effects) | 4, List<Ent> (nodes)
-#   Eff    0, k (start) | 1, k (stop) | 2, k (restore)
-#   Ent    k: Nat, p: Nat, v: Nat
-#
-# A malformed input, or one with input left over, answers the wire's
-# error form; a step keeps the state then, and a malformed open opens the
-# refused state, which answers every step with the error form.
-# LAWS.bend (S1, tree_ffi_*) pins the codec and the entry.
-
 import Base
 import ./wire.bend as W
 import ./tree.bend as M
-
-# Encoders
-# --------
 
 def put_op(o: M.Op, rest: String) -> String:
   match o:
@@ -40,7 +16,6 @@ def put_rec(r: M.Rec, rest: String) -> String:
     case M.Rewind{ops}:
       W.put_nat(1n, W.put_list(~M.Op, ~put_op, ops, rest))
 
-# the request of a step (Rust writes it; the laws read it back)
 def put_ask(q: M.Ask, rest: String) -> String:
   match q:
     case M.Note{r}:
@@ -64,7 +39,6 @@ def put_ent(e: M.Ent, rest: String) -> String:
     case M.Ent{k, p, v}:
       W.put_nat(k, W.put_nat(p, W.put_nat(v, rest)))
 
-# the reply of a step
 def put_ans(a: M.Ans, rest: String) -> String:
   match a:
     case M.Kept{}:
@@ -77,9 +51,6 @@ def put_ans(a: M.Ans, rest: String) -> String:
       W.put_nat(3n, W.put_list(~M.Eff, ~put_eff, es, rest))
     case M.Nodes{es}:
       W.put_nat(4n, W.put_list(~M.Ent, ~put_ent, es, rest))
-
-# Decoders
-# --------
 
 def get_op.v(k: Nat, p: Nat, r: W.Dec<Nat>) -> W.Dec<M.Op>:
   match r:
@@ -208,14 +179,9 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<M.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request of a step
 def get_ask(s: String) -> W.Dec<M.Ask>:
   get_ask.go(W.get_nat(s))
 
-# The stepper
-# -----------
-
-# the core of the session tree, or a refused open
 type St is Data:
   Live{s: M.St}
   Shut{}
@@ -234,8 +200,6 @@ def open.go(r: W.Dec<List<&2, Nat>>) -> St & String:
     case W.Bad{}:
       (Shut{}, W.err("tree: malformed halves"))
 
-# open: an empty core whose key map splits its places at the halves of
-# the input
 def open(input: String) -> St & String:
   open.go(W.get_list(~Nat, ~W.get_nat, input))
 
@@ -257,7 +221,6 @@ def step.ask(s: M.St, r: W.Dec<M.Ask>) -> St & String:
     case W.Bad{}:
       (Live{s}, W.err("tree: malformed ask"))
 
-# step: one question to the core; the reply is its answer
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{s}:

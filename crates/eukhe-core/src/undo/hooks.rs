@@ -14,10 +14,8 @@ use crate::durable::autonomous::read_doc;
 use crate::durable::ran_effects::run_key;
 use crate::durable::{main_conversation_id, HostDeps};
 
-/// The extension's name.
 pub const UNDO_EXTENSION: &str = "eukhe.undo";
 
-/// The undo extension of a session that keeps snapshots.
 pub(crate) fn extension(deps: &Arc<HostDeps>, snapshots: &Arc<TurnSnapshots>) -> Arc<Extension> {
   prune_in_background(deps);
   let (begin, ready) = (Arc::clone(snapshots), Arc::clone(snapshots));
@@ -43,7 +41,6 @@ pub(crate) fn extension(deps: &Arc<HostDeps>, snapshots: &Arc<TurnSnapshots>) ->
       hook(
         &*TOOL_TASK,
         ToolHooks {
-          // A nested call runs inside a call that already waited.
           before_tool: Some(Arc::new(move |call, _, _| {
             let (ready, nested) = (Arc::clone(&ready), call.parent.is_some());
             async move {
@@ -62,9 +59,6 @@ pub(crate) fn extension(deps: &Arc<HostDeps>, snapshots: &Arc<TurnSnapshots>) ->
   })
 }
 
-/// The turn of the request `api` prepares (the run of the session's main
-/// conversation it belongs to) and the root run it starts; `None` for
-/// another conversation's request.
 async fn turn_of(api: &HookApi, cx: &Context) -> SessionResult<Option<(TurnKey, u64)>> {
   let conversation = api.conversation_id();
   if main_conversation_id(api, cx).await? != conversation {

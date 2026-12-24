@@ -21,7 +21,6 @@ fn worker_config(dir: &Path, script: Option<Value>) -> WorkerConfig {
   }
 }
 
-/// A created in-memory session on `dir` (cwd and agent dir under it).
 async fn created_worker(dir: &Path, script: Option<Value>) -> Arc<Worker> {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let worker = Arc::new(Worker::new(worker_config(dir, script), None));
@@ -36,7 +35,6 @@ fn faux_script(reasoning: bool) -> Value {
   json!({ "modelId": "faux-1", "reasoning": reasoning, "responses": ["ack"] })
 }
 
-/// A models.json fixture: one signed-in provider (`apiKey`) with `mock-1`.
 fn models_fixture(dir: &Path) {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   std::fs::write(
@@ -60,7 +58,6 @@ fn models_fixture(dir: &Path) {
   .expect("write models.json");
 }
 
-/// The user's own `~/.eukhe` files of the v0.10.61 reports.
 const USER_SETTINGS: &str =
   include_str!("../../../eukhe-core/tests/fixtures/user_home/settings.json");
 const USER_CONFIG: &str = include_str!("../../../eukhe-core/tests/fixtures/user_home/config.cfg");
@@ -85,9 +82,6 @@ async fn connection_state(worker: &Worker) -> Value {
   response.data.expect("connection state data")
 }
 
-/// The daemon model allowlist enforcement point: `set_model` refuses a
-/// resolvable model outside settings `allowedModels` loudly (never a
-/// fallback); an allowing allowlist (or none) switches.
 #[tokio::test]
 async fn set_model_refuses_models_outside_the_allowlist() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -109,8 +103,6 @@ async fn set_model_refuses_models_outside_the_allowlist() {
         ))
     );
 
-  // A matching glob opens the gate: the switch lands and answers the
-  // catalog model.
   write_settings(
     dir.path(),
     &json!({ "allowedModels": [format!("{provider}/*")] }),
@@ -119,8 +111,6 @@ async fn set_model_refuses_models_outside_the_allowlist() {
   assert!(response.success, "allowed switch: {response:?}");
   assert_eq!(response.data.expect("model")["id"], "faux-1");
 
-  // No allowlist configured: the gate is a no-op (TS parity), and the
-  // switch persists the settings default.
   std::fs::remove_file(dir.path().join("agent").join("settings.json")).expect("remove");
   let response = worker.dispatch("set_model", &set_model).await;
   assert!(response.success, "unrestricted switch: {response:?}");
@@ -132,12 +122,6 @@ async fn set_model_refuses_models_outside_the_allowlist() {
   assert_eq!(connection_state(&worker).await["model"]["id"], "faux-1");
 }
 
-/// Regression (v0.10.61: `/model --all anthropic/claude-fable-5` kept the
-/// memory compactor, compaction, phone gateway and titles models): over
-/// the user's files, `set_model` with `allRoles: true` switches the
-/// session and every LLM role runs on the model (each role's own global
-/// setting is gone from both files); speech and dictation keep their
-/// default.
 #[tokio::test]
 async fn set_model_with_all_roles_runs_every_llm_role_on_it() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -185,9 +169,6 @@ async fn set_model_with_all_roles_runs_every_llm_role_on_it() {
   );
 }
 
-/// The phone gateway's `/model N` (`save: gateway`) saves the gateway's
-/// model, not the chat default; its switch to its own model
-/// (`save: none`) saves nothing.
 #[tokio::test]
 async fn set_model_saves_where_the_switch_says() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -238,10 +219,6 @@ async fn set_model_saves_where_the_switch_says() {
   );
 }
 
-/// The `set_model` refusal for a catalog model whose provider is not
-/// signed in carries the typed `errorInfo` (the provider id), so a client
-/// offers the provider's sign-in flow; a genuinely absent model keeps the
-/// TS refusal without `errorInfo`; a signed-in provider's model switches.
 #[tokio::test]
 async fn set_model_refuses_an_unsigned_in_provider_with_the_typed_sign_in_error() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -311,9 +288,6 @@ async fn set_model_refuses_an_unsigned_in_provider_with_the_typed_sign_in_error(
   );
 }
 
-/// `set_thinking_level` on a reasoning model switches the level, persists
-/// the settings default, and rejects values outside the TS vocabulary; a
-/// model without reasoning clamps every request to `off`.
 #[tokio::test]
 async fn set_thinking_level_switches_clamps_and_persists() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -347,10 +321,6 @@ async fn set_thinking_level_switches_clamps_and_persists() {
   assert_eq!(connection_state(&plain).await["thinkingLevel"], "off");
 }
 
-/// Regression (v0.10.61: "Thinking level: max", then "the default thinking
-/// level is not saved as the default: … config.cfg also sets it"): over the
-/// user's files (config.cfg sets `defaultThinkingLevel xhigh`, settings.json
-/// `low`), the level set through the session sticks as the default.
 #[tokio::test]
 async fn set_thinking_level_with_the_users_files_saves_the_default() {
   let dir = tempfile::tempdir().expect("tempdir");

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_failed_poll_spends_try_and_time
-#
-# PROOF: by the tries left: none or one is unreachable; two or more spend
-# a try and the elapsed ms off the clock (LA.pc.spends).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child

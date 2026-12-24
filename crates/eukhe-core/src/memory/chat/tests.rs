@@ -24,7 +24,6 @@ fn part(l: u32, i: u64) -> Part {
   Part { l, i }
 }
 
-/// A message compresses its own text; a merge joins its built halves.
 #[test]
 fn a_node_is_built_from_its_message_or_its_halves() {
   let mut chat = chat_with(4);
@@ -73,8 +72,6 @@ fn zoom_opens_lines_and_messages() {
   }
 }
 
-/// A node's input is its message, labeled, or its two children joined by
-/// a newline.
 #[test]
 fn a_nodes_input_is_its_message_or_its_children() {
   let merge = Step::Merge {
@@ -113,9 +110,6 @@ fn node(l: u32, i: u64, text: &str) -> NodeRecord {
   }
 }
 
-/// A chat from before the merge batches were logged imports its saved
-/// view once: the view is the saved one, and the merges that build it are
-/// handed to the owner to log.
 #[test]
 fn an_old_chat_imports_its_saved_view_as_merges() {
   let mut problems = Vec::new();
@@ -144,9 +138,6 @@ fn an_old_chat_imports_its_saved_view_as_merges() {
   );
 }
 
-/// The view is the fold of the messages and the logged merge batches:
-/// the saved view (stale, missing, or broken) is only a cache, and a
-/// merge whose halves are not in the view is skipped.
 #[test]
 fn the_view_folds_from_the_logged_merges() {
   let nodes = || vec![node(0, 0, "a"), node(0, 1, "b"), node(1, 0, "ab")];
@@ -180,11 +171,6 @@ fn the_view_folds_from_the_logged_merges() {
   );
 }
 
-/// A restart keeps the live view (§3.2, §7.3), shrinking included: a
-/// batch that could not reach the floor goes on at the next message after
-/// a restart as it would have without one. Before the batch lines carried
-/// `open`, the reloaded view under its ceiling only appended, and the next
-/// message's batch differed from the live one.
 #[test]
 fn a_restart_keeps_a_shrinking_view_shrinking() {
   let budgets = Budgets {
@@ -207,8 +193,6 @@ fn a_restart_keeps_a_shrinking_view_shrinking() {
     build(&mut live, &mut nodes, 0, id);
   }
   build(&mut live, &mut nodes, 1, 0);
-  // Message 4 (a placeholder line) passes the ceiling; its batch merges
-  // 0+2 and stays over the floor.
   let (_, batch) = live.push_message(meta(Kind::User));
   records.extend(batch.map(|batch| batch.record()));
   build(&mut live, &mut nodes, 1, 1);
@@ -244,7 +228,6 @@ fn a_restart_keeps_a_shrinking_view_shrinking() {
     )
   );
   assert!(reloaded_next.is_some_and(|batch| batch.merged == vec![part(1, 1)]));
-  // A batch line from before `open` and `t` were logged still reads.
   assert_eq!(
     serde_json::from_str::<MergeRecord>(r#"{"merge":[[1,0]]}"#).unwrap(),
     MergeRecord::of(&[part(1, 0)])
@@ -255,10 +238,6 @@ fn a_restart_keeps_a_shrinking_view_shrinking() {
   );
 }
 
-/// The owner died between a message and its batch line (§3.2): the log's
-/// last batch is open and older than the last message. The planner runs
-/// that batch at the load, and it is the batch the live chat ran: the
-/// same merges, logged once, and the same view.
 #[test]
 fn a_missed_batch_runs_at_the_load_as_it_ran_live() {
   let budgets = Budgets {
@@ -283,7 +262,6 @@ fn a_missed_batch_runs_at_the_load_as_it_ran_live() {
   records.extend(batch.map(|batch| batch.record()));
   live.insert_node(part(1, 1), &text);
   nodes.push(node(1, 1, &text));
-  // Message 5's batch merges 2+2; its line never reaches the log.
   let missed = live
     .push_message(meta(Kind::User))
     .1

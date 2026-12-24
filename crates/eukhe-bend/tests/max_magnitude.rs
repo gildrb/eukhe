@@ -11,7 +11,6 @@ fn data_dir() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/max_magnitude")
 }
 
-/// The entries of `bend/core_entries.txt`: area name to id.
 fn entry_ids() -> BTreeMap<String, u32> {
   let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bend/core_entries.txt");
   let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -51,7 +50,6 @@ fn expand(raw: &str) -> String {
   out
 }
 
-/// Runs the steps of one area file in this process.
 fn run_area(path: &Path) {
   let area = path
     .file_stem()
@@ -106,8 +104,6 @@ fn run_area(path: &Path) {
   assert!(steps > 0, "{area}: no step");
 }
 
-/// The child: runs the area file the parent names (and nothing when run
-/// on its own).
 #[test]
 fn one_area() {
   if let Ok(path) = std::env::var(FILE_VAR) {
@@ -129,7 +125,6 @@ fn every_entry_answers_its_largest_inputs() {
     .iter()
     .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
     .collect();
-  // `echo` is the boundary's own self-test: its input is no request.
   let missing: Vec<&String> = ids
     .keys()
     .filter(|a| a.as_str() != "echo" && !covered.contains(a))

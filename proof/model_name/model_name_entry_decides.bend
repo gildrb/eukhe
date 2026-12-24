@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW model_name_entry_decides
-#
-# PROOF: the spelled request reads back whole (mne.req_rt), nothing is
-# left, and the answer is the spelled spec answer (mne.answer).
-
 import Base
 import ../../bend/ffi_model_name.bend as FM
 import ../../bend/wire.bend as Wr

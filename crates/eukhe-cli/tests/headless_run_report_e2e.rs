@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 mod eukhe;
 use eukhe::eukhe_command;
 
-/// A host on a loopback port that answers every request `200 OK`.
 fn host() -> u16 {
   let listener = TcpListener::bind("127.0.0.1:0").expect("the host");
   let port = listener.local_addr().expect("the host's port").port();
@@ -23,7 +22,6 @@ fn host() -> u16 {
   port
 }
 
-/// One `bash` call of `command`, then the answer.
 fn script(command: &str) -> Value {
   json!({ "responses": [
         { "content": [{ "type": "toolCall", "name": "bash", "id": "call-1",
@@ -89,7 +87,6 @@ fn the_run_report_goes_to_stderr_and_the_json_stream() {
     .iter()
     .rposition(|event| event["type"] == "agent_end")
     .expect("the run's agent_end");
-  // Each report with whether it follows the run's `agent_end`.
   let mut reports: Vec<(bool, Value)> = events
     .iter()
     .enumerate()

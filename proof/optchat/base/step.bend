@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of area optchat share: the model's step (its
-# fit, its message and build), what both views keep
-
 import Base
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/fit.bend as OFit
@@ -13,18 +10,6 @@ import ../../base/bool.bend as LBool
 import ../../base/logic/bool.bend as LLogicBool
 import ../../base/logic/logic.bend as LLogicLogic
 import ../../base/optchat.bend as LOptchat
-
-# ---- cover ----
-
-# proof_cover: the coverage laws of laws/optchat.bend (view_covers,
-# cview_covers, merge_is_one_pair, merge_covers). A merge replaces a
-# sibling pair by its parent, which
-# covers the same messages; a fit is a chain of merges; a message appends
-# the line of message T at T; so every event keeps both views tiling 0..T.
-
-# Logic
-# -----
-
 
 def cover.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -51,9 +36,6 @@ def cover.eq_of_is_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> 
     case 1n+p 1n+q:
       %cover.eq_of_is_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
-
-# Numbers
-# -------
 
 def cover.add_succ(a: Nat, -b: Nat) -> {1n+Nat.add(a, b) == Nat.add(a, 1n+b) : Nat}:
   match a:
@@ -88,9 +70,6 @@ def cover.add_double(s: Nat, +p: Nat) -> {Nat.add(Nat.add(s, p), p) == Nat.add(s
       %cover.add_double(q, p) : {1n+Nat.add(Nat.add(q, p), p) == 1n+_ : Nat}
       {==}
 
-# Bits
-# ----
-
 def cover.val_inc(b: List<&2, Bool>) -> {1n+OBits.Bits.val(b) == OBits.Bits.val(OBits.Bits.inc(b)) : Nat}:
   match b:
     case Nil{}:
@@ -101,7 +80,6 @@ def cover.val_inc(b: List<&2, Bool>) -> {1n+OBits.Bits.val(b) == OBits.Bits.val(
       %cover.val_inc(r) : {2n+Nat.double(OBits.Bits.val(r)) == Nat.double(_) : Nat}
       {==}
 
-# a node with low bit 0 starts where its parent does
 def cover.val_up(i: List<&2, Bool>, lowf: {Bool.not(OBits.Bits.low(i)) == True{} : Bool}) -> {OBits.Bits.val(i) == Nat.double(OBits.Bits.val(OBits.Bits.up(i))) : Nat}:
   match i:
     case Nil{}:
@@ -111,12 +89,8 @@ def cover.val_up(i: List<&2, Bool>, lowf: {Bool.not(OBits.Bits.low(i)) == True{}
     case True{} <> r:
       LLogicLogic.absurd({OBits.Bits.val(True{} <> r) == Nat.double(OBits.Bits.val(r)) : Nat}, lowf)
 
-# message t's line ends at t + 1
 def cover.leaf_end(+t: List<&2, Bool>) -> {Nat.add(OBits.Bits.val(t), ONode.Node.count(ONode.Node.leaf(t))) == OBits.Bits.val(OBits.Bits.inc(t)) : Nat}:
   Equal.trans(Nat, Nat.add(OBits.Bits.val(t), 1n), 1n+OBits.Bits.val(t), OBits.Bits.val(OBits.Bits.inc(t)), Equal.sym(Nat, 1n+OBits.Bits.val(t), Nat.add(OBits.Bits.val(t), 1n), cover.add_one(OBits.Bits.val(t))), cover.val_inc(t))
-
-# A merge
-# -------
 
 def cover.start_par(+la: Nat, +ia: List<&2, Bool>, -s: Nat, lowf: {Bool.not(OBits.Bits.low(ia)) == True{} : Bool}, st: {OBits.shl(la, OBits.Bits.val(ia)) == s : Nat}) -> {OBits.shl(1n+la, OBits.Bits.val(OBits.Bits.up(ia))) == s : Nat}:
   %cover.val_up(ia, lowf) : {OBits.shl(la, _) == s : Nat}
@@ -130,7 +104,6 @@ def cover.tail(+la: Nat, -lb: Nat, +s: Nat, -more: List<&2, ONode.Node>, -e: Nat
   %cover.sum(s, la, lb, leq) : S.Tiles(_, more, e)
   tt
 
-# sibling lines x, y tile like their parent
 def cover.pair(+x: ONode.Node, +y: ONode.Node, +s: Nat, -more: List<&2, ONode.Node>, -e: Nat, +sib: {ONode.Node.sib(x, y) == True{} : Bool}, tiles: S.Tiles(s, x <> y <> more, e)) -> S.Tiles(s, ONode.Node.parent(x) <> more, e):
   match x y:
     case ONode.Node{+la, +ia} ONode.Node{+lb, +ib}:
@@ -166,9 +139,6 @@ def cover.merged(+v: List<&2, ONode.Node>, +w: List<&2, ONode.Node>, +info: OInf
           %xz : S.Tiles(s, _ <> wr, e)
           (st, cover.merged(vr, wr, info, Nat.add(s, ONode.Node.count(x)), e, tt, m))
 
-# merge_is_one_pair
-# -----------------
-
 def cover.keep(+info: OInfo.Info, +x: ONode.Node, -vr: List<&2, ONode.Node>, -rec: List<&2, ONode.Node>, ih: Or({rec == vr : List<&2, ONode.Node>}, S.Merged(info, vr, rec))) -> Or({x <> rec == x <> vr : List<&2, ONode.Node>}, S.Merged(info, x <> vr, x <> rec)):
   match ih:
     case Inl{eq}:
@@ -196,9 +166,6 @@ def merge_is_one_pair(+info: OInfo.Info, +v: List<&2, ONode.Node>, +a: ONode.Nod
       Inl{{==}}
     case +x <> +rest:
       cover.one(info, a, x, rest, merge_is_one_pair(info, rest, a))
-
-# A fit
-# -----
 
 def cover.tiles_of(+info: OInfo.Info, +s: Nat, +v: List<&2, ONode.Node>, +w: List<&2, ONode.Node>, +e: Nat, tiles: S.Tiles(s, v, e), o: Or({w == v : List<&2, ONode.Node>}, S.Merged(info, v, w))) -> S.Tiles(s, w, e):
   match o:
@@ -239,10 +206,6 @@ def cover.fitc_if(over: Bool, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo
 def cover.fitc(+cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.Info, +cv: List<&2, ONode.Node>, +s: Nat, +e: Nat, tiles: S.Tiles(s, cv, e)) -> S.Tiles(s, OStep.fitc(cfg, t, info, cv), e):
   cover.fitc_if(OFit.over(OState.Cfg.ph(cfg), info, cv, OState.Cfg.cceil(cfg)), cfg, t, info, cv, s, e, tiles)
 
-# The chat
-# --------
-
-# both views tile the messages 0..T
 def cover.Inv(+s: OState.St) -> Type:
   S.Tiles(0n, OState.St.view(s), OBits.Bits.val(OState.St.t(s))) & S.Tiles(0n, OState.St.cview(s), OBits.Bits.val(OState.St.t(s)))
 
@@ -250,7 +213,6 @@ def cover.inv_view(-s: OState.St, inv: cover.Inv(s)) -> S.Tiles(0n, OState.St.vi
   (a, b) = inv
   a
 
-# message t's line goes after a view of 0..t
 def cover.app(+v: List<&2, ONode.Node>, +s: Nat, -e: Nat, +x: ONode.Node, -E: Nat, tiles: S.Tiles(s, v, e), st: {ONode.Node.start(x) == e : Nat}, ce: {Nat.add(e, ONode.Node.count(x)) == E : Nat}) -> S.Tiles(s, List.append(&2, ONode.Node, v, [x]), E):
   match v:
     case Nil{}:
@@ -275,7 +237,6 @@ def cover.dup.cons(-h: ONode.Node, -s: Nat, -t: List<&2, ONode.Node>, -e: Nat, s
   %sh : ({ONode.Node.start(h) == _ : Nat} & S.Tiles(Nat.add(s, ONode.Node.count(h)), t, e)) & ({ONode.Node.start(h) == _ : Nat} & S.Tiles(Nat.add(s, ONode.Node.count(h)), t, e))
   (({==}, a), ({==}, b))
 
-# a tiling, twice (Tiles is a Type, so it is not copied by +)
 def cover.dup(+v: List<&2, ONode.Node>, +s: Nat, -e: Nat, tiles: S.Tiles(s, v, e)) -> S.Tiles(s, v, e) & S.Tiles(s, v, e):
   match v:
     case Nil{}:
@@ -324,9 +285,6 @@ def cover.run(evs: List<&2, OState.Ev>, +cfg: OState.Cfg, +s: OState.St, inv: co
 def cover.all(+cfg: OState.Cfg, +evs: List<&2, OState.Ev>) -> cover.Inv(OStep.run(cfg, evs)):
   cover.run(evs, cfg, OState.St.empty(), ({==}, {==}))
 
-# The laws
-# --------
-
 def view_covers(+cfg: OState.Cfg, +evs: List<&2, OState.Ev>) -> S.Tiles(0n, S.view.of(cfg, evs), S.total.of(cfg, evs)):
   cover.inv_view(OStep.run(cfg, evs), cover.all(cfg, evs))
 
@@ -358,9 +316,6 @@ def pf.implies_true(p: Bool, -b: Bool, e: {b == True{} : Bool}) -> {OBits.Bool.i
     case True{}:
       e
 
-# Has: a heads an adjacent pair of v that merge.here takes
-# --------------------------------------------------------
-
 def pf.Has.at(+info: OInfo.Info, +a: ONode.Node, +x: ONode.Node, rest: List<&2, ONode.Node>, rec: Bool) -> Bool:
   match rest:
     case Nil{}:
@@ -382,7 +337,6 @@ def pf.has_at(+info: OInfo.Info, +a: ONode.Node, +x: ONode.Node, rest: List<&2, 
     case +y <> more:
       LBool.pf.or_r(Bool.and(ONode.Node.eq(x, a), OFit.mergeable(info, x, y)), rec, e)
 
-# v with p's lines before it, p reversed
 def pf.rapp(p: List<&2, ONode.Node>, v: List<&2, ONode.Node>) -> List<&2, ONode.Node>:
   match p:
     case Nil{}:
@@ -396,11 +350,6 @@ def pf.has_rapp(p: List<&2, ONode.Node>, +info: OInfo.Info, +a: ONode.Node, +v: 
       e
     case +h <> t:
       pf.has_rapp(t, info, a, h <> v, pf.has_at(info, a, h, v, pf.Has(info, v, a), e))
-
-# Best is sound
-# -------------
-# Cand(info, v, r): the candidate r, if any, heads a pair of v that
-# merges, and its parent is built
 
 def pf.Cand(+info: OInfo.Info, +v: List<&2, ONode.Node>, r: Maybe<&2, ONode.Node>) -> Type:
   match r:
@@ -474,9 +423,6 @@ def pf.snd_cons(-n: ONode.Node, r: List<&2, ONode.Node> & List<&2, ONode.Node>) 
   (ms, out) = r
   {==}
 
-# Built nodes stay built
-# ----------------------
-
 def pf.trie_mono(tr: OInfo.Trie, k: List<&2, Bool>, i: List<&2, Bool>, +sz: Nat, e: pf.IsSome(OInfo.Trie.get(k, tr))) -> pf.IsSome(OInfo.Trie.get(k, OInfo.Trie.set(i, tr, sz))):
   match tr:
     case OInfo.Tip{}:
@@ -537,9 +483,6 @@ def pf.built_set(info: OInfo.Info, n: ONode.Node, +sz: Nat, h: ONode.Node, e: {O
       match n h:
         case ONode.Node{+l, +i} ONode.Node{+lh, +ih}:
           pf.from_some(OInfo.Lvls.get(lh, OInfo.Lvls.set(l, ts, i, sz), ih), pf.lvls_mono(ts, lh, l, ih, i, sz, pf.to_some(OInfo.Lvls.get(lh, ts, ih), e)))
-
-# Summarized survives
-# -------------------
 
 def pf.summ_h(p: Bool, +info: OInfo.Info, +n: ONode.Node, +sz: Nat, +h: ONode.Node, e: {OBits.Bool.implies(p, OInfo.Info.built(info, h)) == True{} : Bool}) -> {OBits.Bool.implies(p, OInfo.Info.built(OInfo.Info.set(info, n, sz), h)) == True{} : Bool}:
   match p:
@@ -636,9 +579,6 @@ def pf.fcsumm.if(over: Bool, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.
 
 def pf.fitc_summ(+cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.Info, +cv: List<&2, ONode.Node>, s: S.Summarized(info, cv)) -> S.Summarized(info, OStep.fitc(cfg, t, info, cv)):
   pf.fcsumm.if(OFit.over(OState.Cfg.ph(cfg), info, cv, OState.Cfg.cceil(cfg)), cfg, t, info, cv, s)
-
-# The history
-# -----------
 
 def fit.pf.Inv(+s: OState.St) -> Type:
   (S.Summarized(OState.St.info(s), OState.St.view(s)) & S.Summarized(OState.St.info(s), OState.St.cview(s)))
@@ -741,7 +681,6 @@ def pa.cmp_nil_r(xs: List<&2, Bool>) -> {OBits.Cmp.of_zero(OBits.Bits.is_zero(xs
         case False{}:
           Equal.trans(Cmp, OBits.Cmp.of_zero(OBits.Bits.is_zero(t), GT{}), Nat.cmp(OBits.Bits.val(t), 0n), Nat.cmp(Nat.double(OBits.Bits.val(t)), 0n), pa.cmp_nil_r(t), Equal.sym(Cmp, Nat.cmp(Nat.double(OBits.Bits.val(t)), 0n), Nat.cmp(OBits.Bits.val(t), 0n), pa.cmp_dbl0(OBits.Bits.val(t))))
 
-# comparing two numbers by their higher bits, then the lowest
 def pa.cmp_bit(A: Nat, B: Nat, x: Bool, y: Bool) -> {OBits.Cmp.then(Nat.cmp(A, B), Bool.cmp(x, y)) == Nat.cmp(OBits.bit(x, Nat.double(A)), OBits.bit(y, Nat.double(B))) : Cmp}:
   match A B:
     case 0n 0n:
@@ -785,7 +724,6 @@ def pa.cmp_bit(A: Nat, B: Nat, x: Bool, y: Bool) -> {OBits.Cmp.then(Nat.cmp(A, B
         case True{} True{}:
           pa.cmp_bit(p, q, True{}, True{})
 
-# bit lists compare as their values
 def pa.cmp_val(xs: List<&2, Bool>, ys: List<&2, Bool>) -> {OBits.Bits.cmp(xs, ys) == Nat.cmp(OBits.Bits.val(xs), OBits.Bits.val(ys)) : Cmp}:
   match xs ys:
     case Nil{} ys:

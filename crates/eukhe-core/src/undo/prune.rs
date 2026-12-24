@@ -1,14 +1,7 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-/// Remove each session's snapshot directory under `dir` last changed
-/// before `now - keep_days`, but `keep`'s (the session that is running);
-/// the names of the ones removed.
-///
 /// # Errors
-///
-/// `dir` cannot be read, or a directory cannot be removed. A missing `dir`
-/// removes nothing.
 pub fn prune_snapshots(
   dir: &Path,
   keep_days: u64,

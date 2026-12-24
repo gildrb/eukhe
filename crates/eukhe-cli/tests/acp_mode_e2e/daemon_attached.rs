@@ -5,8 +5,6 @@ mod provider_mock;
 
 #[test]
 fn acp_daemon_attached_default_session_persists_and_resumes() {
-  // Without --no-session the daemon session is saved and resident: it
-  // survives the client's EOF, and --resume binds the same live worker.
   let home = tempfile::TempDir::new().unwrap();
   let home_path = home.path().to_path_buf();
   let socket = home_path.join("daemon.sock");
@@ -25,8 +23,6 @@ fn acp_daemon_attached_default_session_persists_and_resumes() {
   let sessions = live_sessions(&socket);
   assert_eq!(sessions.len(), 1, "{sessions:?}");
   let active_session_id = sessions[0]["activeSessionId"].clone();
-  // The durable storage is a directory (`<sessions>/<id>/`, pi-durable's
-  // layout); its main transcript holds the turn.
   let session_file = sessions[0]["sessionFile"]
     .as_str()
     .unwrap_or_else(|| panic!("a saved session: {sessions:?}"))
@@ -57,8 +53,6 @@ fn acp_daemon_attached_default_session_persists_and_resumes() {
   );
   assert_eq!(sessions[0]["activeSessionId"], active_session_id);
 
-  // A relative `--resume` selector resolves against the CLI's working
-  // directory: the agent dir here, not the stored session cwd.
   let file_name = std::path::Path::new(&session_file)
     .file_name()
     .and_then(std::ffi::OsStr::to_str)
@@ -133,8 +127,6 @@ fn acp_daemon_attached_resident_eof_mid_turn_cancels_the_prompt() {
     "a resident session survives EOF: {sessions:?}"
   );
   assert_eq!(sessions[0]["activeSessionId"], active_session_id);
-  // The durable storage is a directory: its main transcript holds the
-  // prompt and no answer.
   let saved = durable_store::read_transcript(std::path::Path::new(&session_dir)).message_texts();
   assert!(
     saved.iter().any(|text| text == "a slow question"),
@@ -146,9 +138,6 @@ fn acp_daemon_attached_resident_eof_mid_turn_cancels_the_prompt() {
   );
 }
 
-/// EOF while `session/new` is still running: the reader awaits the
-/// handler before it reads further, so the teardown at EOF releases the
-/// session it installs and the process exits.
 #[test]
 fn acp_daemon_attached_eof_during_session_new_exits() {
   let mut client = AcpChild::spawn(
@@ -167,8 +156,6 @@ fn acp_daemon_attached_eof_during_session_new_exits() {
   assert!(client.child.wait().expect("the ACP child exits").success());
 }
 
-/// `--no-session`: `session/close` ends the connection's owned session,
-/// and the next `session/new` opens a fresh daemon session.
 #[test]
 fn acp_daemon_attached_close_ends_the_owned_session_and_new_opens_a_fresh_one() {
   let mut client = AcpChild::spawn(
@@ -217,7 +204,6 @@ fn acp_daemon_attached_close_ends_the_owned_session_and_new_opens_a_fresh_one() 
     .iter()
     .find(|update| update["params"]["update"]["sessionUpdate"] == "agent_message_chunk")
     .expect("a message chunk");
-  // The event mapping restarts with the session, like TS.
   assert_eq!(chunk["params"]["update"]["messageId"], "eukhe-assistant-1");
   let sessions = live_sessions(&socket);
   assert_eq!(sessions.len(), 1, "{sessions:?}");
@@ -269,8 +255,6 @@ fn acp_daemon_attached_prompt_during_cancel_is_refused() {
     first_response["result"]["stopReason"], "cancelled",
     "the cancel settles the running turn: {first_response}"
   );
-  // The resend also resumes the queued-input admission the cancel
-  // suspended (TS sends `followUp` + `queueIfBusy: true`).
   let third = client.request(
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "the resend" }] }),
@@ -292,8 +276,6 @@ fn acp_daemon_attached_prompt_during_cancel_is_refused() {
 
 #[test]
 fn acp_daemon_attached_failed_turn_publishes_only_the_error_boundary() {
-  // A failed turn (here: the empty-prompt rejection) publishes one
-  // error boundary and no terminal-quiescence update (TS settle catch).
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "engine": "faux", "responses": [] }),
@@ -366,8 +348,6 @@ fn acp_daemon_attached_supervisor_loss_fails_the_prompt() {
     "session/prompt",
     &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "a slow question" }] }),
   );
-  // Readiness is the turn's own first streamed chunk: the prompt is
-  // provably in flight before the supervisor goes away.
   client.wait_update("agent_message_chunk", TIMEOUT);
   let probe = eukhe_types::platform::transport::connect_blocking(
     &socket,
@@ -415,7 +395,6 @@ fn acp_daemon_attached_image_only_prompt_reaches_the_session() {
     .as_str()
     .unwrap()
     .to_string();
-  // 1x1 PNG
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   let prompt = client.request(
     "session/prompt",
@@ -431,8 +410,6 @@ fn acp_daemon_attached_image_only_prompt_reaches_the_session() {
     prompt_response["result"]["stopReason"], "end_turn",
     "an image-only prompt runs a turn: {prompt_response}"
   );
-  // The stored user row carries the image: an empty text block first,
-  // then the images (TS `_buildPromptContent`).
   let list = daemon_request(&socket, "img-list", &json!({ "type": "list" }));
   let active_session_id = &list["data"]["sessions"][0]["activeSessionId"];
   let messages = daemon_request(
@@ -455,10 +432,6 @@ fn acp_daemon_attached_image_only_prompt_reaches_the_session() {
   );
 }
 
-/// B20 over ACP: a `/b` prompt runs under the limits its prefix asks (the
-/// daemon reads it, as for every client), the model gets what follows the
-/// prefix, and a prefix that does not read is refused by its word with
-/// nothing sent.
 #[test]
 fn acp_b_prefix_sets_the_runs_limits_and_sends_the_rest() {
   let mut client = AcpChild::spawn(
@@ -472,8 +445,6 @@ fn acp_b_prefix_sets_the_runs_limits_and_sends_the_rest() {
         &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "/b cost=abc reply" }] }),
     );
   let (refused, _) = client.wait_response(refused, TIMEOUT);
-  // A failed ACP turn is an internal error whose details carry the
-  // failure.
   assert!(
     refused["error"]["data"]["details"]
       .as_str()
@@ -525,14 +496,8 @@ fn acp_b_prefix_sets_the_runs_limits_and_sends_the_rest() {
   );
 }
 
-/// A `/b` prefix that does not read is refused by its word over ACP even
-/// when the run before ended short of budget: the refused prompt began no
-/// run, so the stop reason that run left on the session
-/// (`max_turn_requests`) is not its answer.
 #[test]
 fn acp_b_prefix_refusal_after_a_short_run_reports_its_word() {
-  // Two requests: the first asks for a tool, so the second, the last the
-  // limit admits, is the final answer and the run wraps up.
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "engine": "faux", "responses": [
@@ -609,7 +574,6 @@ fn acp_compact_command_publishes_the_compaction_meta_and_end_turn() {
   );
   assert_eq!(meta["phase"], "event");
 
-  // The turn settles normally: boundary, completion, terminal, end_turn.
   let boundary = updates.iter().any(|update| {
     let meta = &update["params"]["update"]["_meta"]["com.eukhe"];
     meta["phase"] == "responseBoundary" && meta["terminalQuiescenceExpected"] == true
@@ -718,8 +682,6 @@ fn acp_autonomous_token_limit_maps_to_max_tokens_stop_reason() {
 
 #[test]
 fn acp_autonomous_disabled_reports_end_turn_without_accounting() {
-  // Without autonomous flags the completion envelope carries no autonomous
-  // meta and the stop reason is end_turn.
   let script = json!({ "engine": "faux", "responses": ["an answer"] });
   let mut client = AcpChild::spawn(&["--mode", "acp", "--no-session"], &script);
   let init = client.request("initialize", &initialize_params());
@@ -773,7 +735,6 @@ fn acp_daemon_attached_reports_autonomous_accounting_and_limit_stop_reason() {
     .as_str()
     .unwrap()
     .to_string();
-  // Turn on the run with a two-request budget.
   let enable = client.request(
     "session/prompt",
     &json!({
@@ -783,15 +744,12 @@ fn acp_daemon_attached_reports_autonomous_accounting_and_limit_stop_reason() {
   );
   let (enable_response, updates) = client.wait_response(enable, Duration::from_mins(2));
   assert_eq!(enable_response["result"]["stopReason"], "end_turn");
-  // The enabled accounting is already visible on the command turn's
-  // completion envelope (the headless-completion status of the run).
   let enabled_meta = updates.iter().find_map(|update| {
     let meta = &update["params"]["update"]["_meta"]["com.eukhe"]["autonomous"];
     (!meta.is_null()).then(|| meta.clone())
   });
   let enabled_meta = enabled_meta.expect("the enabled run's accounting reached the surface");
   assert_eq!(enabled_meta["enabled"], true);
-  // Turning the run on gave it the intent check: clear it.
   let clear = client.request(
     "session/prompt",
     &json!({
@@ -801,7 +759,6 @@ fn acp_daemon_attached_reports_autonomous_accounting_and_limit_stop_reason() {
   );
   let (clear_response, _) = client.wait_response(clear, Duration::from_mins(2));
   assert_eq!(clear_response["result"]["stopReason"], "end_turn");
-  // The model turn: one continuation, then the budget stops the run.
   let prompt = client.request(
     "session/prompt",
     &json!({
@@ -836,15 +793,6 @@ fn acp_daemon_attached_reports_autonomous_accounting_and_limit_stop_reason() {
   drop(client);
 }
 
-/// The routing refusal reaches the client: a prompt whose images the
-/// session's model cannot serve (the session model takes no image input,
-/// and `modelRoles.all` names a text-only model) fails the turn at
-/// dispatch, and the daemon-attached resident answers the ACP client
-/// with the typed failure -- never silence (the captured defect: the
-/// client hung forever on the silent drop). The worker runs its OWN
-/// collection (no faux script): only a wrapped collection routes images
-/// at all, so the scripted-seam fixtures of this suite bypass the
-/// defect's path.
 #[test]
 fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
   let home = tempfile::TempDir::new().unwrap();
@@ -858,8 +806,6 @@ fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
     mock.models_json().to_string(),
   )
   .unwrap();
-  // The image role rides `modelRoles.all` to the same text-only model:
-  // an image turn is refused at routing, naming the setting.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({
@@ -883,7 +829,6 @@ fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
       "claude-mock",
     ],
   )
-  // No faux script: the worker opens its own (wrapped) collection.
   .env_remove("EUKHE_FAUX_SCRIPT")
   .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
   .spawn()
@@ -923,10 +868,6 @@ fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
   drop(client);
 }
 
-/// The same refusal on the LONG-LIVED daemon's resumed resident: the
-/// daemon (and its worker) outlived the first client's EOF, and a second
-/// client bound the live worker with `--resume`; its image prompt must
-/// answer the typed refusal too, never silence.
 #[test]
 fn acp_daemon_attached_routing_refusal_answers_on_a_resumed_resident() {
   let home = tempfile::TempDir::new().unwrap();
@@ -950,7 +891,6 @@ fn acp_daemon_attached_routing_refusal_answers_on_a_resumed_resident() {
     .to_string(),
   )
   .unwrap();
-  // A saved session: it stays resident past the first client's EOF.
   let child = daemon_attached_command(
     &home_path,
     &socket,
@@ -977,7 +917,6 @@ fn acp_daemon_attached_routing_refusal_answers_on_a_resumed_resident() {
     .unwrap()
     .to_string();
   assert_prompt_ends_turn(&mut first, &session_id, "plain text turn");
-  // The session file for the resume selector.
   let sessions = live_sessions(&socket);
   let session_file = sessions[0]["sessionFile"]
     .as_str()
@@ -988,10 +927,8 @@ fn acp_daemon_attached_routing_refusal_answers_on_a_resumed_resident() {
     .and_then(std::ffi::OsStr::to_str)
     .expect("a session file name")
     .to_string();
-  // The first client leaves; the resident worker stays.
   first.close_stdin();
   assert!(first.child.wait().expect("the ACP child exits").success());
-  // The second client binds the live worker and asks the image turn.
   let child = daemon_attached_command(
     &home_path,
     &socket,

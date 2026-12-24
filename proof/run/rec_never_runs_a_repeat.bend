@@ -1,19 +1,8 @@
-# eukhe: the proof of LAW rec_never_runs_a_repeat
-
 import Base
 import ../../bend/stop.bend as Stop
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as Run
 import ../base/logic/logic.bend as LLogicLogic
-
-# The rounds in a row (Rec.same) stay below max(repeat, 1): an invariant,
-# by induction on the replies. Calls run only when the rounds in a row
-# that they make stay below the repeat cap (and a round whose results
-# change starts a new row of 1, which is below the cap too, as the call
-# ran); every other reply keeps the count or clears it.
-
-# Numbers
-# -------
 
 def max_zero(n: Nat) -> {Nat.max(n, 0n) == n : Nat}:
   match n:
@@ -22,7 +11,6 @@ def max_zero(n: Nat) -> {Nat.max(n, 0n) == n : Nat}:
     case 1n+p:
       {==}
 
-# m < b, so m < max(b, 1)
 def below_max(m: Nat, b: Nat, e: {RnRecovery.below(m, b) == True{} : Bool}) -> {RnRecovery.below(m, Nat.max(b, 1n)) == True{} : Bool}:
   match m b:
     case 0n 0n:
@@ -40,7 +28,6 @@ def zero_below_max(b: Nat) -> {RnRecovery.below(0n, Nat.max(b, 1n)) == True{} : 
     case 1n+q:
       {==}
 
-# x < q, so 0 < q
 def one_below_q(x: Nat, q: Nat, e: {RnRecovery.below(x, q) == True{} : Bool}) -> {RnRecovery.below(0n, q) == True{} : Bool}:
   match x q:
     case 0n 0n:
@@ -50,7 +37,6 @@ def one_below_q(x: Nat, q: Nat, e: {RnRecovery.below(x, q) == True{} : Bool}) ->
     case x 1n+r:
       {==}
 
-# 0 < m and m < b, so 1 < max(b, 1)
 def one_below_max(m: Nat, +b: Nat, pos: {RnRecovery.below(0n, m) == True{} : Bool}, e: {RnRecovery.below(m, b) == True{} : Bool}) -> {RnRecovery.below(1n, Nat.max(b, 1n)) == True{} : Bool}:
   match m b:
     case 0n b:
@@ -68,16 +54,12 @@ def again_eq_pos(b: Bool, k: Nat) -> {RnRecovery.below(0n, RnRecovery.again.eq(b
     case False{}:
       {==}
 
-# a round makes at least one round in a row
 def again_pos(same: Nat, +last: Nat, +h: Nat) -> {RnRecovery.below(0n, RnRecovery.again(same, last, h)) == True{} : Bool}:
   match same:
     case 0n:
       {==}
     case 1n+k:
       again_eq_pos(Nat.is_eq(last, h), k)
-
-# No call runs a repeat
-# ---------------------
 
 def same_leak(u: Bool, -M: Nat, +k: RnRecovery.Rk, +row: Nat, +same: Nat, +last: Nat, ok: {RnRecovery.below(same, M) == True{} : Bool}) -> {RnRecovery.below(RnRecovery.Rec.same(RnRecovery.Dec.r(RnRecovery.rec.leak(u, RnRecovery.Rk.leaks(k, row), same, last, RnRecovery.Rec{k, row, same, last}))), M) == True{} : Bool}:
   match u:
@@ -93,7 +75,6 @@ def same_empty(u: Bool, -M: Nat, +k: RnRecovery.Rk, +row: Nat, +same: Nat, +last
     case False{}:
       ok
 
-# a length stop with no text keeps the row of rounds, on every rung
 def same_think(s: Bool, u: Bool, l: Bool, -M: Nat, +k: RnRecovery.Rk, +row: Nat, +same: Nat, +last: Nat, ok: {RnRecovery.below(same, M) == True{} : Bool}) -> {RnRecovery.below(RnRecovery.Rec.same(RnRecovery.Dec.r(RnRecovery.rec.think(s, u, l, RnRecovery.Rk.longs(k, row), same, last, RnRecovery.Rec{k, row, same, last}))), M) == True{} : Bool}:
   match s:
     case True{}:
@@ -109,7 +90,6 @@ def same_think(s: Bool, u: Bool, l: Bool, -M: Nat, +k: RnRecovery.Rk, +row: Nat,
             case False{}:
               ok
 
-# a round that ran: m < repeat, so whichever row it makes is below the cap
 def same_kept(kept: Bool, +m: Nat, +b: Nat, pos: {RnRecovery.below(0n, m) == True{} : Bool}, e: {RnRecovery.below(m, b) == True{} : Bool}) -> {RnRecovery.below(RnRecovery.ran.same(kept, m), Nat.max(b, 1n)) == True{} : Bool}:
   match kept:
     case True{}:

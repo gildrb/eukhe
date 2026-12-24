@@ -8,8 +8,6 @@ use crate::types::{
 use eukhe_chord::context::Context;
 use futures::future::BoxFuture;
 
-/// Test storage that intercepts selected operations. All others reach the
-/// same underlying store, including scans and publication reads.
 pub(crate) trait Intercept: Send + Sync {
   fn inner(&self) -> &dyn Storage;
 

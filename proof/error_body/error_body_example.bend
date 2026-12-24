@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW error_body_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../bend/ffi_error_body.bend as FEb

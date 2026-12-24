@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW replace_ffi_exact
-#
-# PROOF: the entry's decoder takes, stage by stage, the same branches on
-# the same wire primitives as the spec's reader (rpx.tag .. rpx.caller), so
-# it reads every input as the spec does. On a request with nothing after it
-# the entry's relation is the spec's: its ranks are rank_spec's
-# (replace_rank_reads_semver), its order rank_below (LA.rk.lt_spec), its
-# pick rel_spec.pick (LA.rk.rel_pick); its verdict verdict_spec
-# (PV.rk.verdict_put); each spelled as the spec spells it. The two error
-# texts are the spec's.
-
 import Base
 import ../../bend/ffi_replace.bend as FRp
 import ../../bend/replace.bend as Rp
@@ -73,7 +62,6 @@ def rpx.ver(cs: Wr.Dec<String>) -> {FRp.get_verdict(cs) == Replace.rp_read.clien
     case Wr.Bad{}:
       {==}
 
-# the entry's decoder reads as the spec's reader
 def rpx.tag(dn: Wr.Dec<Nat>) -> {FRp.get_req.of(dn) == Replace.rp_read.tag(dn) : Wr.Dec<FRp.Req>}:
   match dn:
     case Wr.Got{t, +s}:
@@ -87,7 +75,6 @@ def rpx.tag(dn: Wr.Dec<Nat>) -> {FRp.get_req.of(dn) == Replace.rp_read.tag(dn) :
     case Wr.Bad{}:
       {==}
 
-# the relation of two ranks equal to the spec's ranks is the spec's
 def rpx.pick(same: Bool, +rc: List<&2, Nat>, +rd: List<&2, Nat>, -sc: List<&2, Nat>, -sd: List<&2, Nat>, ec: {rc == sc : List<&2, Nat>}, ed: {rd == sd : List<&2, Nat>}) -> {Rp.rel.put(same, Rp.lt(rd, rc), Rp.lt(rc, rd)) == Replace.rel_spec.pick(same, Replace.rank_below(sd, sc), Replace.rank_below(sc, sd)) : Rp.Rel}:
   %ec : {Rp.rel.put(same, Rp.lt(rd, rc), Rp.lt(rc, rd)) == Replace.rel_spec.pick(same, Replace.rank_below(sd, _), Replace.rank_below(_, sd)) : Rp.Rel}
   %ed : {Rp.rel.put(same, Rp.lt(rd, rc), Rp.lt(rc, rd)) == Replace.rel_spec.pick(same, Replace.rank_below(_, rc), Replace.rank_below(rc, _)) : Rp.Rel}
@@ -95,7 +82,6 @@ def rpx.pick(same: Bool, +rc: List<&2, Nat>, +rd: List<&2, Nat>, -sc: List<&2, N
   %Equal.sym(Bool, Rp.lt(rc, rd), Replace.rank_below(rc, rd), LA.rk.lt_spec(rc, rd)) : {Rp.rel.put(same, Replace.rank_below(rd, rc), _) == Replace.rel_spec.pick(same, Replace.rank_below(rd, rc), Replace.rank_below(rc, rd)) : Rp.Rel}
   LA.rk.rel_pick(same, Replace.rank_below(rd, rc), Replace.rank_below(rc, rd))
 
-# the entry's relation is the spec's
 def rpx.relation(+c: String, +d: String, same: Bool) -> {FRp.relation(c, d, same) == Replace.rp_rel(c, d, same) : Rp.Rel}:
   rpx.pick(same, Rp.rank(c), Rp.rank(d), Replace.rank_spec(c), Replace.rank_spec(d), Replace.replace_rank_reads_semver(c), Replace.replace_rank_reads_semver(d))
 
@@ -125,7 +111,6 @@ def rpx.spell_verdict(v: Rp.Verdict) -> {FRp.put_verdict(v, "") == Replace.rp_sp
         case Rp.Other{}:
           {==}
 
-# the entry's reply to a whole request is the spec's
 def rpx.reply(q: FRp.Req) -> {FRp.answer(q) == Replace.rp_reply(q) : String}:
   match q:
     case FRp.ReqRelation{+c, +d, +same}:

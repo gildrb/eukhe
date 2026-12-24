@@ -5,39 +5,25 @@ use eukhe_types::loop_mode::{
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 
-/// How a turn of the loop settled. The user's interrupt is no outcome: it
-/// is [`LoopEvent::Abort`], the one event that pauses a loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnOutcome {
-  /// It ran to its end (a final answer).
   Ran,
-  /// It failed: its run failed, its submission was refused or consumed
-  /// locally, an abort that is not the user's interrupt cut it, or a
-  /// restart found it over without an answer.
   Errored,
 }
 
-/// What happened to the loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoopEvent {
-  /// `/loop` with its bound, its condition, its inline prompt and the
-  /// clock: it starts a loop, or ends the one that is on.
   Enter {
     limit: Option<LoopLimit>,
     condition: Option<LoopCondition>,
     prompt: Option<String>,
     now_ms: u64,
   },
-  /// `/loop --stop`.
   Stop,
-  /// The user's interrupt (Esc, the abort command); no other abort of a
-  /// run is one.
   Abort,
-  /// The user sent a prompt that starts a turn.
-  Prompt { text: String },
-  /// Iteration `iteration`'s turn settled. `blocked`: the session is
-  /// not idle (queued input, unsettled work). `funded`: the budget funds
-  /// one more turn.
+  Prompt {
+    text: String,
+  },
   Settled {
     iteration: u64,
     outcome: TurnOutcome,
@@ -45,7 +31,6 @@ pub enum LoopEvent {
     now_ms: u64,
     funded: bool,
   },
-  /// The condition command ran after iteration `iteration`.
   Judged {
     iteration: u64,
     evidence: LoopEvidence,
@@ -53,43 +38,26 @@ pub enum LoopEvent {
     now_ms: u64,
     funded: bool,
   },
-  /// The pending work is taken up again (a worker that started again
-  /// and read the state from storage).
   Restart,
 }
 
-/// What the caller does now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoopAct {
-  /// Nothing.
   Rest,
-  /// Start iteration `iteration` with `text`.
   Submit { iteration: u64, text: String },
-  /// The user's own prompt is iteration `iteration`.
   Adopt { iteration: u64 },
-  /// Run the condition command after iteration `iteration`.
   Judge { iteration: u64 },
-  /// Iteration `iteration`'s turn is the one in flight: continue it,
-  /// and send `text` only if it never was sent.
   Resume { iteration: u64, text: String },
-  /// The loop ended: tell why, once.
   Report(LoopEnd),
-  /// Ask again once the session is idle.
   Defer,
 }
 
-/// The request tags of the entry.
 const STEP: u32 = 0;
 const VERDICT: u32 = 1;
 const SAID: u32 = 2;
 const CLASSIFY: u32 = 3;
 
-/// The state after `event`, and what to do now.
-///
 /// # Errors
-///
-/// A number past the wire's bound (99 999 999 999 999), a text past its
-/// length bound, or a failed call to the compiled core.
 pub fn step(state: &LoopState, event: &LoopEvent) -> Result<(LoopState, LoopAct), Error> {
   let mut w = Writer::new();
   w.tag(STEP);
@@ -168,20 +136,13 @@ pub fn step(state: &LoopState, event: &LoopEvent) -> Result<(LoopState, LoopAct)
         text: r.str()?.to_owned(),
       },
       5 => LoopAct::Report(read_end(r)?),
-      // `tag_of` answers a tag below 7: this is 6.
       _ => LoopAct::Defer,
     };
     Ok((next, act))
   })
 }
 
-/// What `evidence` says of the stop condition of `condition`: a command's
-/// exit status (`Verdict`), a stated condition's ruling (`Said`).
-///
 /// # Errors
-///
-/// An exit status past the wire's bound, or a failed call to the compiled
-/// core.
 pub fn verdict(condition: &LoopCondition, evidence: LoopEvidence) -> Result<LoopVerdict, Error> {
   let mut w = Writer::new();
   w.tag(if condition.stated { SAID } else { VERDICT })
@@ -200,28 +161,16 @@ pub fn verdict(condition: &LoopCondition, evidence: LoopEvidence) -> Result<Loop
   })
 }
 
-/// How the text after `--until` (`until`) or `--while` reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConditionText<'a> {
-  /// The flag was `--until`.
   pub until: bool,
-  /// Its first shell word, quotes removed.
   pub word: &'a str,
-  /// The whole text after the flag.
   pub raw: &'a str,
-  /// Some part of the first word was quoted.
   pub quoted: bool,
-  /// The first word names an executable on PATH or a shell builtin.
   pub found: bool,
 }
 
-/// The condition `text` gives: a command (its first word) when that word
-/// was quoted or names an executable or a builtin; else the whole text, a
-/// stated condition.
-///
 /// # Errors
-///
-/// A text past the wire's bound, or a failed call to the compiled core.
 pub fn classify(text: &ConditionText<'_>) -> Result<LoopCondition, Error> {
   let mut w = Writer::new();
   w.tag(CLASSIFY)
@@ -268,7 +217,6 @@ fn read_condition(r: &mut Reader<'_>) -> Result<Option<LoopCondition>, WireError
       until: false,
       stated: false,
     }),
-    // `tag_of` answers a tag below 4: this is 3.
     _ => {
       let until = r.bool()?;
       Some(LoopCondition {
@@ -300,7 +248,6 @@ fn read_evidence(r: &mut Reader<'_>) -> Result<LoopEvidence, WireError> {
     3 => LoopEvidence::SpawnFailed,
     4 => LoopEvidence::Cancelled,
     5 => LoopEvidence::Ruled { met: r.bool()? },
-    // `tag_of` answers a tag below 7: this is 6.
     _ => LoopEvidence::Unruled,
   })
 }
@@ -348,7 +295,6 @@ fn read_state(r: &mut Reader<'_>) -> Result<LoopState, WireError> {
     2 => LoopPhase::Turn,
     3 => LoopPhase::Judging,
     4 => LoopPhase::Paused,
-    // `tag_of` answers a tag below 6: this is 5.
     _ => LoopPhase::Ended { end: read_end(r)? },
   };
   let iteration = r.nat()?;
@@ -405,10 +351,6 @@ mod tests {
     }
   }
 
-  /// The acts of one whole loop, each step through the compiled core
-  /// with the state the step before answered (the rule itself is pinned
-  /// by `laws/loop/`): start, a refuting check, a restart, a confirming
-  /// check, a late event.
   #[test]
   fn a_loop_runs_to_its_confirmed_end_in_the_core() {
     let events = [
@@ -503,9 +445,6 @@ mod tests {
     );
   }
 
-  /// Every state shape survives the wire: the Rust writer and reader
-  /// agree with the entry's reader and writer (a restart changes
-  /// nothing: `loop_restart_changes_nothing`).
   #[test]
   fn every_state_shape_survives_the_wire() {
     let phases = [
@@ -574,8 +513,6 @@ mod tests {
     }
   }
 
-  /// The verdict table comes from the compiled core
-  /// (`loop_verdict_table`).
   #[test]
   fn the_core_reads_exit_status_only() {
     use LoopVerdict::{Broken, Confirmed, Refuted, Unjudged};
@@ -605,10 +542,6 @@ mod tests {
     );
   }
 
-  /// A stated condition is decided by the judge's ruling only: an exit
-  /// status is no evidence about words, a judge that could not rule is a
-  /// broken check; and a ruling is no evidence about a command
-  /// (`loop_said_table`, `loop_command_ignores_rulings`).
   #[test]
   fn a_stated_condition_reads_the_judges_ruling_only() {
     use LoopVerdict::{Broken, Confirmed, Refuted, Unjudged};
@@ -637,9 +570,6 @@ mod tests {
     assert_eq!(read(command(false))[..3], [Broken, Broken, Broken]);
   }
 
-  /// The text after the flag is a command only when its first word was
-  /// quoted or names something the shell runs; else the whole text is a
-  /// stated condition (`loop_classify_table`).
   #[test]
   fn the_core_classifies_the_text_after_the_flag() {
     let text = "you should definitely be iterating on that skill";

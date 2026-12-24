@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_run_folds
-# The run of no event computes; a history and one more event: by induction
-# on the history, from the state after its first event (pr.snoc).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

@@ -1,13 +1,11 @@
 use std::ops::Bound::{self, Excluded, Included, Unbounded};
 use std::ops::RangeBounds;
 
-/// A `major.minor.patch` triple; an omitted component is 0.
 pub(super) type Revision = [u8; 3];
 
 type Interval = (Bound<Revision>, Bound<Revision>);
 type Comparison = fn(Revision) -> Interval;
 
-/// Parse each sign directly into its interval. Longer signs take precedence.
 const COMPARISONS: [(&str, Comparison); 5] = [
   (">=", |min| (Included(min), Unbounded)),
   (">", |min| (Excluded(min), Unbounded)),
@@ -16,13 +14,11 @@ const COMPARISONS: [(&str, Comparison); 5] = [
   ("=", |exact| (Included(exact), Included(exact))),
 ];
 
-/// A revision range: a conjunction of comparisons (`>=3.8`, `>=2.5 <4`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Range {
   terms: Vec<Interval>,
 }
 
-/// One component: one or more ASCII digits, at most 255.
 fn component(digits: &[u8]) -> Option<u8> {
   if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
     return None;
@@ -32,9 +28,6 @@ fn component(digits: &[u8]) -> Option<u8> {
   })
 }
 
-/// The revision at the start of `value` (which starts with a digit): up
-/// to three components, separated by `.` or by `-` with a digit after it.
-/// Digits that run into a letter are a size (`32b`), not a component.
 fn leading(mut value: &[u8]) -> Option<Revision> {
   let mut out = [0; 3];
   for (count, slot) in out.iter_mut().enumerate() {
@@ -56,9 +49,6 @@ fn leading(mut value: &[u8]) -> Option<Revision> {
   Some(out)
 }
 
-/// The revision that `id` names after `prefix`: the bare name (the
-/// lowercased id after its last `/`) starts with `prefix`, and the
-/// revision starts at the first digit after it. `None`: no revision.
 pub(super) fn of(id: &str, prefix: &str) -> Option<Revision> {
   let lower = id.trim().to_lowercase();
   let bare = lower.rsplit('/').next().unwrap_or_default();
@@ -75,24 +65,17 @@ fn operand(text: &str) -> Option<Revision> {
   Some(revision)
 }
 
-/// Why a revision range does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RevisionRangeError {
-  /// A term starts with none of `>=`, `>`, `<=`, `<`, `=`.
   #[error("`{term}` has no comparison")]
   NoComparison { term: String },
-  /// A term's operand is not one to three components of 0 to 255.
   #[error("`{term}` has no revision of 1 to 3 components")]
   BadOperand { term: String },
-  /// The range has no term.
   #[error("the range has no comparison")]
   Empty,
 }
 
 impl Range {
-  /// Parse a range: comparisons (`>=`, `>`, `<=`, `<`, `=`) with an
-  /// operand of one to three components separated by `.`, separated by
-  /// white space.
   pub(super) fn parse(text: &str) -> Result<Self, RevisionRangeError> {
     let terms = text
       .split_whitespace()
@@ -115,7 +98,6 @@ impl Range {
     Ok(Self { terms })
   }
 
-  /// Whether `revision` satisfies every comparison.
   pub(super) fn holds(&self, revision: Revision) -> bool {
     self.terms.iter().all(|term| term.contains(&revision))
   }
@@ -125,9 +107,6 @@ impl Range {
 mod tests {
   use super::{of, Range};
 
-  /// omp's extraction: the revision starts at the first digit after the
-  /// prefix, a size token is not a component, and a component past 255
-  /// ends the revision.
   #[test]
   fn a_revision_is_read_after_the_prefix_of_the_bare_name() {
     let ids = [

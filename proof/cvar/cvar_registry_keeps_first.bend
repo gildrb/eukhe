@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_registry_keeps_first
-# The registry of pre keeps none of d's id (LW.wh.reg_no_id: a kept
-# declaration is a good one of pre); declare then adds d last
-# (LW.wh.declare_free); what follows comes after d (LW.wh.reg), so the
-# lookup passes the kept ones and finds d (LW.wh.kf_fin).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

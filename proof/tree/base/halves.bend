@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: halves (the open's list of
-# Nats): a decoded list of Nats fits the wire, its count and every item
-# (each Nat read fits, wire_nat_decoded_fits).
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../laws/base.bend as LawsBase
@@ -9,7 +5,6 @@ import ../../../laws/wire.bend as Wire
 import ../../wire/base/spell.bend as LAWireSpell
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 
-# a decoded run of 1 + m Nats: its length and its items
 def th.GoP(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -71,7 +66,6 @@ def th.nf.start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of Nats fits the wire: its count and every item
 def th.nats_fit(+s: String, +xs: List<&2, Nat>, +r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}:
   %ed : th.NF(_)
   th.nf.start(s, Wr.get_nat(s), {==})

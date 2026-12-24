@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW glob_match_branches
-#
-# PROOF: a pattern's alternatives are its branches' alternatives one after
-# the other (alts), and a search over appended alternatives is the or of
-# the two searches (GS.gs.ol_app); a branch's search is sp_m (GS.gs.m).
-# The lone `**` is one star of any byte, which matches every byte text.
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems
@@ -24,7 +17,6 @@ def mbr.go(+o: GItems.Opts, xs: List<&2, List<&2, GParse.Tok>>, +bs: List<&2, U3
       %mbr.go(o, r, bs) : {Bool.or(ols, olr) == Bool.or(ols, _) : Bool}
       {==}
 
-# a star of any byte matches every byte text
 def mbr.star(bs: List<&2, U32>) -> {Glob.sp_lang(bs, [GItems.Star{GItems.BAny{}}]) == True{} : Bool}:
   match bs:
     case Nil{}:

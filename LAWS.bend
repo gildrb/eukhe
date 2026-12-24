@@ -1,7 +1,3 @@
-# eukhe: the laws. laws/<area>.bend holds the laws of one area (the bend/
-# module they call) and the spec helpers only they use; laws/base.bend the
-# spec helpers of two or more areas. PROOF.bend proves them all.
-
 import Base
 import ./laws/base.bend as LawsBase
 import ./laws/optchat.bend as Optchat

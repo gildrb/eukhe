@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW optchat_info_empty
-#
-# PROOF: the empty chat holds no level, and no level reads a size
-# (oq.lg_nil).
-
 import Base
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo

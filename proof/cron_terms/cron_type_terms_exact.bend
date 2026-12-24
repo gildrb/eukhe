@@ -1,17 +1,8 @@
-# eukhe: the proof of LAW cron_type_terms_exact
-# Each predicate both ways: by induction on the records, by cases on a
-# job, and, for the one-step predicates, part by part (the model's terms
-# are the laws' by induction: ctt.has_raw, ctt.has_job, ctt.status,
-# ct.has of cron_terms_exact).
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_terms.bend as CronTerms
 import ../base/terms.bend as LT
 import ./cron_terms_exact.bend as PCT
-
-# Bools
-# -----
 
 def ctt.and_in(a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
@@ -34,8 +25,6 @@ def ctt.imp_out(a: Bool, -b: Bool, h: {CronTerms.imp_spec(a, b) == True{} : Bool
     case False{}:
       LT.lt.absurd({b == True{} : Bool}, x)
 
-# an implication between the model's Bools a2, b2 is the laws' implication
-# between their specs a, b
 def ctt.imp_in2(a: Bool, -a2: Bool, -b: Bool, -b2: Bool, ea: {a2 == a : Bool}, eb: {b2 == b : Bool}, f: {a2 == True{} : Bool} -> {b2 == True{} : Bool}) -> {CronTerms.imp_spec(a, b) == True{} : Bool}:
   match a:
     case True{}:
@@ -64,9 +53,6 @@ def ctt.nil_out(xs: List<&2, Nat>, h: {CronTerms.is_nil_spec(xs) == True{} : Boo
       {==}
     case x <> t:
       LT.lt.absurd({(x <> t) == Nil{} : List<&2, Nat>}, h)
-
-# Fires
-# -----
 
 def ctt.owns_in(cl: Maybe<&2, Cr.Claim>, +o: Nat, h: Cr.Owns(cl, o)) -> {CronTerms.owns_spec(cl, o) == True{} : Bool}:
   match cl:
@@ -195,9 +181,6 @@ def ctt.fires_all_out(rs: List<&2, Cr.Rec>, +c: {CronTerms.fires_all_spec(rs) ==
         case Cr.Raw{x}:
           ctt.fires_all_out(t, c)
 
-# Ends
-# ----
-
 def ctt.ends_in(j: Cr.Job, e: Cr.Ends(j)) -> {CronTerms.ends_spec(j) == True{} : Bool}:
   match j:
     case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
@@ -254,9 +237,6 @@ def ctt.ends_all_out(rs: List<&2, Cr.Rec>, +c: {CronTerms.ends_all_spec(rs) == T
           (ctt.ends_out(j, LT.lt.and_l(CronTerms.ends_spec(j), CronTerms.ends_all_spec(t), c)), ctt.ends_all_out(t, LT.lt.and_r(CronTerms.ends_spec(j), CronTerms.ends_all_spec(t), c)))
         case Cr.Raw{x}:
           ctt.ends_all_out(t, c)
-
-# Stops
-# -----
 
 def ctt.trail(h: List<&2, Cr.Mark>) -> {Cr.trail(h) == CronTerms.trail_spec(h) : Nat}:
   match h:
@@ -329,9 +309,6 @@ def ctt.stops_all_out(rs: List<&2, Cr.Rec>, +c: {CronTerms.stops_all_spec(rs) ==
           (ctt.stops_out(j, LT.lt.and_l(CronTerms.stops_spec(j), CronTerms.stops_all_spec(t), c)), ctt.stops_all_out(t, LT.lt.and_r(CronTerms.stops_spec(j), CronTerms.stops_all_spec(t), c)))
         case Cr.Raw{x}:
           ctt.stops_all_out(t, c)
-
-# Keeps
-# -----
 
 def ctt.has_raw(+t: Nat, rs: List<&2, Cr.Rec>) -> {Cr.has_raw(t, rs) == CronTerms.has_raw_spec(t, rs) : Bool}:
   match rs:
@@ -409,9 +386,6 @@ def ctt.keeps_out(+t: Nat, +i: Nat, s: Cr.S, s2: Cr.S, +h: {CronTerms.keeps_spec
           +h4 = LT.lt.and_l(CronTerms.imp_spec(CronTerms.is_bad_spec(b, t), Bool.or(CronTerms.is_bad_spec(b2, t), CronTerms.has_spec(t, a2))), CronTerms.imp_spec(CronTerms.has_spec(t, a), CronTerms.has_spec(t, a2)), r3)
           +h5 = LT.lt.and_r(CronTerms.imp_spec(CronTerms.is_bad_spec(b, t), Bool.or(CronTerms.is_bad_spec(b2, t), CronTerms.has_spec(t, a2))), CronTerms.imp_spec(CronTerms.has_spec(t, a), CronTerms.has_spec(t, a2)), r3)
           (x => ctt.imp_out2(CronTerms.has_raw_spec(t, rs), Cr.has_raw(t, rs), CronTerms.has_raw_spec(t, rs2), Cr.has_raw(t, rs2), ctt.has_raw(t, rs), ctt.has_raw(t, rs2), h1, x), (x => ctt.imp_out2(CronTerms.has_job_spec(i, rs), Cr.has_job(i, rs), CronTerms.has_job_spec(i, rs2), Cr.has_job(i, rs2), ctt.has_job(i, rs), ctt.has_job(i, rs2), h2, x), (x => ctt.imp_out2(CronTerms.has_spec(t, rd), Cr.has(t, rd), CronTerms.has_spec(t, rd2), Cr.has(t, rd2), ctt.has(t, rd), ctt.has(t, rd2), h3, x), (x => ctt.aside_out(b2, t, a2, ctt.imp_out(CronTerms.is_bad_spec(b, t), Bool.or(CronTerms.is_bad_spec(b2, t), CronTerms.has_spec(t, a2)), h4, ctt.bad_in(b, t, x))), x => ctt.imp_out2(CronTerms.has_spec(t, a), Cr.has(t, a), CronTerms.has_spec(t, a2), Cr.has(t, a2), ctt.has(t, a), ctt.has(t, a2), h5, x)))))
-
-# StaysPaused
-# -----------
 
 def ctt.pick(b: Bool, st: Cr.Status, rest: Maybe<&2, Cr.Status>) -> {Cr.status_of.pick(b, st, rest) == CronTerms.status_spec.pick(b, st, rest) : Maybe<&2, Cr.Status>}:
   match b:
@@ -491,8 +465,6 @@ def ctt.paused_keep_out(+i: Nat, s: Cr.S, s2: Cr.S, h: {CronTerms.stays_paused_s
           %Equal.sym(Maybe<&2, Cr.Status>, Cr.status_of(i, rs), CronTerms.status_spec(i, rs), ctt.status(i, rs)) : ({_ == Some{Cr.Paused{}} : Maybe<&2, Cr.Status>} -> Or({Cr.status_of(i, rs2) == Some{Cr.Paused{}} : Maybe<&2, Cr.Status>}, {Cr.status_of(i, rs2) == None{} : Maybe<&2, Cr.Status>}))
           %Equal.sym(Maybe<&2, Cr.Status>, Cr.status_of(i, rs2), CronTerms.status_spec(i, rs2), ctt.status(i, rs2)) : ({CronTerms.status_spec(i, rs) == Some{Cr.Paused{}} : Maybe<&2, Cr.Status>} -> Or({_ == Some{Cr.Paused{}} : Maybe<&2, Cr.Status>}, {_ == None{} : Maybe<&2, Cr.Status>}))
           x => ctt.stay_out(CronTerms.status_spec(i, rs2), ctt.imp_out(CronTerms.paused_spec(CronTerms.status_spec(i, rs)), Bool.or(CronTerms.paused_spec(CronTerms.status_spec(i, rs2)), CronTerms.gone_spec(CronTerms.status_spec(i, rs2))), h, ctt.paused_in(CronTerms.status_spec(i, rs), x)))
-
-# CronTerms
 
 def CronTerms.cron_type_terms_exact(rs, t, i, s, s2):
   ((f => ctt.fires_all_in(rs, f), c => ctt.fires_all_out(rs, c)), ((e => ctt.ends_all_in(rs, e), c => ctt.ends_all_out(rs, c)), ((p => ctt.stops_all_in(rs, p), c => ctt.stops_all_out(rs, c)), ((k => ctt.keeps_in(t, i, s, s2, k), c => ctt.keeps_out(t, i, s, s2, c)), (k => ctt.paused_keep_in(i, s, s2, k), c => ctt.paused_keep_out(i, s, s2, c))))))

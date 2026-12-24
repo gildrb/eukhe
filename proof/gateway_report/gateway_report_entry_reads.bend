@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW gateway_report_entry_reads
-#
-# PROOF: tags and Bools compute; a text reads back by wire_str_round_trip
-# and a left text by gateway_answer's Maybe round trip (gar.maybe), so
-# each stage of the decoder hands the next one exactly the rest after its
-# field.
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/gateway_report.bend as Gr

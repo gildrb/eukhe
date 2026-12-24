@@ -19,7 +19,6 @@ use crate::types::{
   Storage, StorageWrite, TaskOptions, TaskOwnership,
 };
 
-/// `defineDoc` with a JSON literal initial value.
 macro_rules! doc {
     ($token:ident, $kind:literal, $init:literal $(, $fork:expr)?) => {
         match $token::define(
@@ -93,7 +92,6 @@ fn conversation_address(kind: &str, conversation_id: ConversationId) -> Document
   }
 }
 
-/// A present snapshot value (TS `toEqual({...})` against `snapshot`).
 #[allow(clippy::unnecessary_wraps)]
 fn value(text: &str) -> Option<Arc<JsonObject>> {
   Some(object(text))
@@ -630,7 +628,6 @@ async fn coalesces_a_typed_migration_and_override_into_the_copied_creation_base(
   let admitted = storage.admitted_commits().pop().unwrap();
   let creates = document_creates(&admitted);
   assert_eq!(creates.len(), 1);
-  // TS `kind: "base"` is the `DocumentBase` content type itself.
   let StorageWrite::DocumentCreate { content, .. } = creates[0] else {
     unreachable!()
   };
@@ -927,9 +924,6 @@ async fn rejects_current_and_as_of_source_writes_in_the_fork_transaction() {
   );
 }
 
-/// TS throws from `checkpointWhen` during pre-admission assembly; Rust's
-/// `CheckpointWhenFn` returns `bool` and cannot fail, so the commit fails
-/// with the same message after staging the copies and the `Failure` change.
 #[tokio::test]
 async fn rolls_every_copied_base_back_when_later_pre_admission_assembly_fails() {
   const COPIED: RewindableConversationDoc<JsonValue> = doc!(
@@ -1075,7 +1069,6 @@ async fn fails_the_session_on_a_rejected_fork_commit_which_leaves_no_effect() {
     }
     other => panic!("expected SessionFailed, got {other:?}"),
   }
-  // The failed Session closed its Storage; reopened, it holds nothing of the batch.
   assert!(matches!(
       session.closed().await,
       SessionEnd::Failed { error } if error.to_string() == "copy rejected"
@@ -1090,7 +1083,6 @@ async fn fails_the_session_on_a_rejected_fork_commit_which_leaves_no_effect() {
   );
 }
 
-/// A test failure with a fixed message.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct TestFailure(&'static str);
@@ -1166,8 +1158,6 @@ async fn retires_a_copied_document_and_can_recreate_the_address_in_the_fork_tran
   );
 }
 
-/// TS defines a dedicated `fork.scope.work` task; the shared `test.work`
-/// definition is equivalent here (the task only owns a document).
 #[tokio::test]
 async fn copies_only_conversation_documents_leaving_session_and_task_documents_in_their_original_scopes(
 ) {

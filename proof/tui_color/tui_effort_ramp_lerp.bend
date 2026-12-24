@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW tui_effort_ramp_lerp
-# ramp.go(1 + l, done) holds, at index k <= l, the rung with w = done + 1
-# + k rising and l - k falling (rex.go, by induction on k). For the whole
-# ramp (done 0, n = 1 + l, K = k + 1, m = l - k, so K + m = n) each
-# channel is the spec's weighted floor: rising (a <= b, d = b - a)
-# a (m) + b K = a n + K d, so floor(that / n) = a + floor(K d / n);
-# falling (d = a - b) a m + b K = b n + m d, so floor(that / n) =
-# b + floor(m d / n) (rl.e_up, rl.e_down, rl.div_add_mul).
-
 import Base
 import ../../bend/tui_color.bend as TC
 import ../../laws/tui_color.bend as TuiColor
@@ -15,10 +6,6 @@ import ../base/nat.bend as LNat
 import ./base.bend as LA
 import ./tui_color_ffi_band.bend as FB
 
-# Arithmetic
-# ----------
-
-# a (x + y) = a x + a y
 def rl.mul_add_l(+a: Nat, +x: Nat, +y: Nat) -> {Nat.mul(a, Nat.add(x, y)) == Nat.add(Nat.mul(a, x), Nat.mul(a, y)) : Nat}:
   %FB.fb.mul_comm(Nat.add(x, y), a) : {_ == Nat.add(Nat.mul(a, x), Nat.mul(a, y)) : Nat}
   %Equal.sym(Nat, Nat.mul(Nat.add(x, y), a), Nat.add(Nat.mul(x, a), Nat.mul(y, a)), LA.pu.mul_add_r(x, y, a)) : {_ == Nat.add(Nat.mul(a, x), Nat.mul(a, y)) : Nat}
@@ -26,7 +13,6 @@ def rl.mul_add_l(+a: Nat, +x: Nat, +y: Nat) -> {Nat.mul(a, Nat.add(x, y)) == Nat
   %FB.fb.mul_comm(a, y) : {Nat.add(Nat.mul(a, x), _) == Nat.add(Nat.mul(a, x), Nat.mul(a, y)) : Nat}
   {==}
 
-# 1 + b + x is not at most b
 def rl.not_le_succ(b: Nat, +x: Nat) -> {Nat.is_le(Nat.add(1n+b, x), b) == False{} : Bool}:
   match b:
     case 0n:
@@ -45,7 +31,6 @@ def rl.succ_inj(-a: Nat, -b: Nat, e: {1n+a == 1n+b : Nat}) -> {a == b : Nat}:
   %e : {a == rl.pred(_) : Nat}
   {==}
 
-# k + a = k + b gives a = b
 def rl.add_inj(k: Nat, -a: Nat, -b: Nat, e: {Nat.add(k, a) == Nat.add(k, b) : Nat}) -> {a == b : Nat}:
   match k:
     case 0n:
@@ -53,7 +38,6 @@ def rl.add_inj(k: Nat, -a: Nat, -b: Nat, e: {Nat.add(k, a) == Nat.add(k, b) : Na
     case 1n++p:
       rl.add_inj(p, a, b, rl.succ_inj(Nat.add(p, a), Nat.add(p, b), e))
 
-# q (1 + b) + r with r <= b fixes q
 def rl.qr_unique(q1: Nat, q2: Nat, +r1: Nat, +r2: Nat, +b: Nat, e: {Nat.add(Nat.mul(q1, 1n+b), r1) == Nat.add(Nat.mul(q2, 1n+b), r2) : Nat}, h1: {Nat.is_le(r1, b) == True{} : Bool}, h2: {Nat.is_le(r2, b) == True{} : Bool}) -> {q1 == q2 : Nat}:
   match q1 q2:
     case 0n 0n:
@@ -72,12 +56,10 @@ def rl.qr_unique(q1: Nat, q2: Nat, +r1: Nat, +r2: Nat, +b: Nat, e: {Nat.add(Nat.
       %rl.qr_unique(p1, p2, r1, r2, b, e3, h1, h2) : {1n+p1 == 1n+_ : Nat}
       {==}
 
-# n = q (1 + b) + r with r <= b: n / (1 + b) = q
 def rl.div_unique(+n: Nat, +b: Nat, +q: Nat, +r: Nat, e: {Nat.add(Nat.mul(q, 1n+b), r) == n : Nat}, h: {Nat.is_le(r, b) == True{} : Bool}) -> {Nat.div(n, 1n+b) == q : Nat}:
   +e2 = Equal.trans(Nat, Nat.add(Nat.mul(Nat.div(n, 1n+b), 1n+b), Nat.mod(n, 1n+b)), n, Nat.add(Nat.mul(q, 1n+b), r), LA.pu.div_eq(n, b), Equal.sym(Nat, Nat.add(Nat.mul(q, 1n+b), r), n, e))
   rl.qr_unique(Nat.div(n, 1n+b), q, Nat.mod(n, 1n+b), r, b, e2, LA.pu.mod_le(n, b), h)
 
-# c n + x = (c + x / n) n + x mod n
 def rl.dam_eq(+c: Nat, +x: Nat, +bp: Nat) -> {Nat.add(Nat.mul(Nat.add(c, Nat.div(x, 1n+bp)), 1n+bp), Nat.mod(x, 1n+bp)) == Nat.add(Nat.mul(c, 1n+bp), x) : Nat}:
   +n = {1n+bp : Nat}
   +q = Nat.div(x, n)
@@ -87,12 +69,9 @@ def rl.dam_eq(+c: Nat, +x: Nat, +bp: Nat) -> {Nat.add(Nat.mul(Nat.add(c, Nat.div
   %LA.pu.add_assoc(Nat.mul(c, n), Nat.mul(q, n), r) : {Nat.add(Nat.add(Nat.mul(c, n), Nat.mul(q, n)), r) == _ : Nat}
   {==}
 
-# (c n + x) / n = c + x / n, for n = 1 + bp
 def rl.div_add_mul(+c: Nat, +x: Nat, +bp: Nat) -> {Nat.div(Nat.add(Nat.mul(c, 1n+bp), x), 1n+bp) == Nat.add(c, Nat.div(x, 1n+bp)) : Nat}:
   rl.div_unique(Nat.add(Nat.mul(c, 1n+bp), x), bp, Nat.add(c, Nat.div(x, 1n+bp)), Nat.mod(x, 1n+bp), rl.dam_eq(c, x, bp), LA.pu.mod_le(x, bp))
 
-# a rising channel (a <= b, d = b - a; K = k + 1, m = l - k, n = l + 1):
-# a n + K d = a m + b K
 def rl.e_up(+a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == True{} : Bool}, +le: {Nat.is_le(k, l) == True{} : Bool})
   -> {Nat.add(Nat.mul(a, 1n+l), Nat.mul(1n+k, Nat.sub(b, a))) == Nat.add(Nat.mul(a, Nat.sub(l, k)), Nat.mul(b, 1n+k)) : Nat}:
   +K = {1n+k : Nat}
@@ -108,7 +87,6 @@ def rl.e_up(+a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == True{} 
   %FB.fb.mul_comm(K, d) : {Nat.add(Nat.mul(a, N), Nat.mul(K, d)) == Nat.add(Nat.mul(a, N), _) : Nat}
   {==}
 
-# a falling channel (b < a, d = a - b): b n + m d = a m + b K
 def rl.e_down(+a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == False{} : Bool}, +le: {Nat.is_le(k, l) == True{} : Bool})
   -> {Nat.add(Nat.mul(b, 1n+l), Nat.mul(Nat.sub(l, k), Nat.sub(a, b))) == Nat.add(Nat.mul(a, Nat.sub(l, k)), Nat.mul(b, 1n+k)) : Nat}:
   +K = {1n+k : Nat}
@@ -127,7 +105,6 @@ def rl.e_down(+a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == False
   %FB.fb.mul_comm(m, d) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(Nat.mul(b, N), _) : Nat}
   {==}
 
-# one channel of rung k + 1 of an (l + 1)-rung ramp is the spec's
 def rl.chan(u: Bool, +a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == u : Bool}, +le: {Nat.is_le(k, l) == True{} : Bool})
   -> {TC.chan.pick(u, a, b, 1n+k, Nat.sub(l, k), 1n+l) == TuiColor.lerp(a, b, 1n+k, 1n+l) : Nat}:
   match u:
@@ -146,7 +123,6 @@ def rl.chan(u: Bool, +a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) =
       %Equal.sym(Nat, Nat.div(Nat.add(Nat.mul(b, N), Nat.mul(m, d)), N), Nat.add(b, Nat.div(Nat.mul(m, d), N)), rl.div_add_mul(b, Nat.mul(m, d), l)) : {Nat.add(b, Nat.div(Nat.mul(m, d), N)) == _ : Nat}
       {==}
 
-# rung k + 1 of an (l + 1)-rung ramp is the spec's, channel by channel
 def rl.rung(+lo: TC.Px, +hi: TC.Px, +k: Nat, +l: Nat, +le: {Nat.is_le(k, l) == True{} : Bool}) -> {TC.rung(lo, hi, 1n+k, Nat.sub(l, k), 1n+l) == TuiColor.lerp_px(lo, hi, 1n+k, 1n+l) : TC.Px}:
   match lo hi:
     case TC.Px{+lr, +lg, +lb} TC.Px{+hr, +hg, +hb}:
@@ -158,8 +134,6 @@ def rl.rung(+lo: TC.Px, +hi: TC.Px, +k: Nat, +l: Nat, +le: {Nat.is_le(k, l) == T
       %rl.chan(Nat.is_le(lb, hb), lb, hb, k, l, {==}, le) : {TC.Px{TC.chan(lr, hr, K, m, N), TC.chan(lg, hg, K, m, N), TC.chan(lb, hb, K, m, N)} == TC.Px{TC.chan(lr, hr, K, m, N), TC.chan(lg, hg, K, m, N), _} : TC.Px}
       {==}
 
-# index k (at most l) of the rungs after the first done ones, 1 + l of
-# them to go
 def rex.go(+k: Nat, +l: Nat, +done: Nat, +lo: TC.Px, +hi: TC.Px, +n: Nat, +le: {Nat.is_le(k, l) == True{} : Bool})
   -> {List.get(&2, TC.Px, TC.ramp.go(1n+l, done, lo, hi, n), k) == Some{TC.rung(lo, hi, 1n+Nat.add(done, k), Nat.sub(l, k), n)} : Maybe<&2, TC.Px>}:
   match k:

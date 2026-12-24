@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_entry_answers
-#
-# PROOF: the spelled host reads back whole with nothing left (wire_str_round_trip), so the entry answers the model's verdict.
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../bend/ffi_mcp_url.bend as FMu

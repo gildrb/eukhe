@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_unknown_window_or_catalog_cut
-#
-# PROOF: an unknown window passes the window test at once, so a stop that can compact compacts; with a known window, an output at or past the catalog cap fails it (LR.str.bound_cut); a failed window test is no compaction (LR.str.no_shrink).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

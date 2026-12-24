@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tui_usage_band_fraction
-
 import Base
 import ../../bend/tui_color.bend as TC
 import ../../laws/tui_color.bend as TuiColor
@@ -26,11 +24,9 @@ def pu.cancel.pick(+b: Bool, +k: Nat, +x: Nat, +y: Nat, +eb: {Nat.is_le(x, y) ==
     case False{}:
       LA.pu.lt_not_le(Nat.mul(1n+k, y), Nat.mul(1n+k, x), pu.mul_lt_mono(k, y, x, LA.pu.not_le_lt(x, y, eb)))
 
-# a factor 1 + k on both sides of <= cancels
 def pu.cancel(+k: Nat, +x: Nat, +y: Nat) -> {Nat.is_le(Nat.mul(1n+k, x), Nat.mul(1n+k, y)) == Nat.is_le(x, y) : Bool}:
   pu.cancel.pick(Nat.is_le(x, y), k, x, y, {==})
 
-# a band is reached by the same fraction of any window
 def pu.reach_scale(+f: TC.Frac, +k: Nat, +t: Nat, +w: Nat) -> {TC.reached(f, Nat.mul(1n+k, t), Nat.mul(1n+k, w)) == TC.reached(f, t, w) : Bool}:
   match f:
     case TC.Frac{num, den}:

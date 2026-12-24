@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_key_distinct
-#
-# PROOF: the entry answers each spelled request with its key
-# (LE.oe.key_answers), so the two keys are equal; a key is the scope
-# spelled before the id spelled, and two spelled strings that are equal
-# spell the same string before the same rest (LE.oe.str_inj, twice).
-
 import Base
 import ../../bend/once.bend as O
 import ../../bend/ffi_once.bend as FO
@@ -17,7 +10,6 @@ def ok.fst(-b: String, -d: String, p: {b == d : String} & {"" == "" : String}) -
   (x, y) = p
   x
 
-# the ids of two equal keys with the same scope spelling
 def ok.ids(+b: String, +d: String, fb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}, fd: {LawsBase.wire_fits(String.length(d)) == True{} : Bool}, r: {Wr.put_str(b, "") == Wr.put_str(d, "") : String}) -> {b == d : String}:
   ok.fst(b, d, LE.oe.str_inj(b, d, "", "", fb, fd, r))
 

@@ -5,7 +5,6 @@ use super::{
   TRANSFER, UNIQ, XXD,
 };
 
-/// The values of named output options, separate or attached. `--` ends options.
 fn options<'a>(args: &'a [String], names: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
   let mut rest = args
     .iter()
@@ -29,8 +28,6 @@ fn options<'a>(args: &'a [String], names: &'a [&'a str]) -> impl Iterator<Item =
   })
 }
 
-/// `cp src dir` writes `dir/src`, not `src` or the whole of `dir`.
-/// A move also removes each source. A directory copied whole reserves its tree.
 fn transfer(cwd: &Path, name: &str, args: &[String], outputs: &mut Vec<PathBuf>) {
   let valued = if name == "install" { INSTALL } else { TRANSFER };
   let mut files: Vec<_> = operand_words(args, valued.words)
@@ -80,8 +77,6 @@ fn transfer(cwd: &Path, name: &str, args: &[String], outputs: &mut Vec<PathBuf>)
   }
 }
 
-/// Broad operations from a subdirectory can still rewrite the whole worktree.
-/// A linked worktree's `.git` is a file, not a directory.
 fn worktree(dir: &Path) -> PathBuf {
   let dir = eukhe_types::path_policy::real_path(dir);
   for ancestor in dir.ancestors() {
@@ -97,9 +92,6 @@ const RESTORE_PATHSPEC: &[&str] = &["-s", "--source", "--pathspec-from-file"];
 const CLEAN_PATHSPEC: &[&str] = &["-e", "--exclude"];
 const STASH_PATHSPEC: &[&str] = &["-m", "--message", "--pathspec-from-file"];
 
-/// Known worktree and index mutations. A revision or stash message is not
-/// a path. Reserve the worktree when Git chooses the files (including
-/// pathspecs whose interpretation needs the index), otherwise just the files.
 fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
   let Some((at, _)) = git::subcommand_at(words) else {
     return;
@@ -186,8 +178,6 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
   }
 }
 
-/// Reserve paths before any command rewrite. Keep the parsed `sed` call
-/// for classification, which also needs its scripts.
 pub(super) fn collect<'a>(
   cwd: &Path,
   words: &'a [String],

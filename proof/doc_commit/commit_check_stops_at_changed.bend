@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_check_stops_at_changed
-#
-# PROOF: n clear files move the check's index on by n (dcq.skip); the next file stops it there.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

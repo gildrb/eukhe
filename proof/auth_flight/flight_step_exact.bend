@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW flight_step_exact
-# Split on the event, then on the caller's leg and on what the step reads
-# (the store's freshness, the flight in flight, the fetch, the landed
-# outcome): both sides compute to the same state.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight

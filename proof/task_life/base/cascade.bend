@@ -1,7 +1,3 @@
-# eukhe: lemmas of area task_life about a cascade's rows, shared by its
-# laws: a reached live foreground task below an owner with intent takes
-# the owner's reason, merged into its own mark
-
 import Base
 import ../../../bend/task_life.bend as Tl
 import ../../../spec/durable/task_life.bend as Sp

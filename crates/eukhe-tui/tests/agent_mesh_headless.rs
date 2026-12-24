@@ -125,7 +125,6 @@ fn at_name_talks_to_an_agent_and_agents_lists_the_family() {
       wait("`- worker-2  idle                  depth 1  -"),
       HeadlessStep::Submit("@nobody hello".to_string()),
       wait("Error: No agent named @nobody in this session (/agents lists them)"),
-      // The draft stays in the editor.
       wait("@nobody hello"),
     ],
     width: 200,

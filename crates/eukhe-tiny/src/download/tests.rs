@@ -9,12 +9,9 @@ use crate::catalog::files_state;
 
 const MODEL_ID: &str = "test-model";
 
-/// One response of the mock server.
 struct Route {
   body: Vec<u8>,
-  /// The `Content-Length` it declares; more than `body` cuts it short.
   declared: usize,
-  /// Runs before the response goes out.
   before: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -28,8 +25,6 @@ impl Route {
   }
 }
 
-/// Serves `routes` by path on a loopback port (404 otherwise), one request
-/// per connection; returns the base URL.
 async fn serve(routes: HashMap<String, Route>) -> String {
   let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
   let base = format!("http://{}", listener.local_addr().unwrap());
@@ -65,7 +60,6 @@ async fn serve(routes: HashMap<String, Route>) -> String {
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
           }
         };
-        // The client may hang up first (it rejects an overlong body).
         if socket.write_all(&response).await.is_ok() {
           socket.shutdown().await.ok();
         }
@@ -81,18 +75,15 @@ fn sha256_hex(body: &[u8]) -> String {
 
 const CONFIG: &[u8] = br#"{"model_type":"test"}"#;
 const CONFIG_SHA256: &str = "69e683f430bd66f59c9ef0f4931624f59db5c3246a40a7c6ceffa4661a36d24c";
-/// Large enough to arrive in several chunks.
 static WEIGHTS: [u8; 300_000] = [7; 300_000];
 const WEIGHTS_SHA256: &str = "08f166476de183f7a1b2874d544d37912aaf8d19b92013e1aafe233ba231024a";
 const LEXICON: &[u8] = br#"{"hello":"h@lO"}"#;
 const LEXICON_SHA256: &str = "543fe368f34077947b05b7abae66b8a21abad1461b6f7dc796e16c2ea78ef779";
-/// The sha256 of none of the bodies.
 const OTHER_SHA256: &str = "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa";
 
 const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const REVISION_PATH: &str = "resolve/0123456789abcdef0123456789abcdef01234567";
 
-/// The test model: two model files (one in a subdir) and a dataset file.
 fn good_files() -> [ModelFile; 3] {
   [
     ModelFile {
@@ -139,7 +130,6 @@ fn good_routes() -> HashMap<String, Route> {
   ])
 }
 
-/// Every regular file under `dir`, relative, sorted, with its contents.
 fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
   fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -170,7 +160,6 @@ fn installed_tree() -> Vec<(String, Vec<u8>)> {
   ]
 }
 
-/// The top-level entries of the models dir (staging dirs included).
 fn models_entries(home: &TinyHome) -> Vec<String> {
   let mut names: Vec<String> = std::fs::read_dir(&home.models)
     .unwrap()
@@ -238,7 +227,6 @@ async fn good_download_installs_every_file_verified() {
     ])
   );
 
-  // Installed: skipped without a request (nothing listens on port 9).
   let again = fetch_quietly(&home, &files, "http://127.0.0.1:9")
     .await
     .unwrap();
@@ -271,8 +259,6 @@ async fn checksum_mismatch_installs_nothing() {
   assert_eq!(state(&home, &files), InstallState::Missing);
 }
 
-/// A staging dir that cannot be removed after a failed download leaves the
-/// download's own error as the result (the cleanup failure is logged).
 #[tokio::test]
 async fn a_failed_cleanup_keeps_the_download_error() {
   use std::os::unix::fs::PermissionsExt;
@@ -283,8 +269,6 @@ async fn a_failed_cleanup_keeps_the_download_error() {
   files[2].sha256 = OTHER_SHA256;
   let mut routes = good_routes();
   let models = home.models.clone();
-  // While the last file downloads, the models dir stops taking removals:
-  // the staging dir in it cannot go.
   routes.insert(
     format!("/datasets/test/lexicon/{REVISION_PATH}/us_gold.json"),
     Route {

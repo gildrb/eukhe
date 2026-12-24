@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_note_keeps_the_retries
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW aws_fips_first
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

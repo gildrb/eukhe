@@ -1,7 +1,6 @@
 use super::string_enum::string_enum;
 
 string_enum! {
-    /// APIs with a built-in implementation module.
     pub enum KnownApi {
         OpenAICompletions => "openai-completions",
         MistralConversations => "mistral-conversations",
@@ -16,18 +15,13 @@ string_enum! {
     }
 }
 
-/// TS `Api = KnownApi | (string & {})`: a known API, or any other wire
-/// string kept in [`Api::Other`] so it round-trips.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Api {
-  /// A built-in API.
   Known(KnownApi),
-  /// Any other wire string.
   Other(String),
 }
 
 impl Api {
-  /// The wire string.
   #[must_use]
   pub fn as_str(&self) -> &str {
     match self {
@@ -36,8 +30,6 @@ impl Api {
     }
   }
 
-  /// The API named by a wire string; unknown strings land in
-  /// [`Self::Other`](enum@Self::Other).
   #[must_use]
   pub fn parse(value: &str) -> Self {
     Self::from_word(value)
@@ -79,17 +71,14 @@ impl<'de> serde::Deserialize<'de> for Api {
 }
 
 string_enum! {
-    /// Image-generation APIs with a built-in implementation module.
     pub enum KnownImageApi {
         OpenRouterImages => "openrouter-images",
     }
 }
 
-/// TS `ImageApi = KnownImageApi | (string & {})`.
 pub type ImageApi = String;
 
 string_enum! {
-    /// Classifier APIs with a built-in implementation module.
     pub enum KnownClassifierApi {
         TypesafeSystemOne => "typesafe-system-one",
         CloudflareWorkersAISystemOne => "cloudflare-workers-ai-system-one",
@@ -98,11 +87,9 @@ string_enum! {
     }
 }
 
-/// TS `ClassifierApi = KnownClassifierApi | (string & {})`.
 pub type ClassifierApi = String;
 
 string_enum! {
-    /// Providers with a built-in catalog.
     pub enum KnownProvider {
         AmazonBedrock => "amazon-bedrock",
         AntLing => "ant-ling",
@@ -150,18 +137,13 @@ string_enum! {
     }
 }
 
-/// TS `ProviderId = KnownProvider | string`: a known provider, or any
-/// other wire string kept in [`ProviderId::Other`] so it round-trips.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ProviderId {
-  /// A provider with a built-in catalog.
   Known(KnownProvider),
-  /// Any other wire string.
   Other(String),
 }
 
 impl ProviderId {
-  /// The wire string.
   #[must_use]
   pub fn as_str(&self) -> &str {
     match self {
@@ -170,8 +152,6 @@ impl ProviderId {
     }
   }
 
-  /// The provider named by a wire string; unknown strings land in
-  /// [`Self::Other`](enum@Self::Other).
   #[must_use]
   pub fn parse(value: &str) -> Self {
     Self::from_word(value)

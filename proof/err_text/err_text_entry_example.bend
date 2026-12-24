@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW err_text_entry_example
-#
-# PROOF: the closed claim computes.
-
 import Base
 import ../../bend/err_text.bend as E
 import ../../bend/ffi_err_text.bend as FE

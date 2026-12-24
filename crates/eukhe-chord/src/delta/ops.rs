@@ -5,28 +5,20 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::json::{js_string, write_json, JsonNumber, JsonValue};
 
-/// Segments that reach the JS prototype chain. The tracker never emits them as
-/// path segments and every applier rejects them.
 pub const RESERVED_SEGMENTS: [&str; 3] = ["__proto__", "constructor", "prototype"];
 
-/// Whether `key` is one of [`RESERVED_SEGMENTS`].
 #[must_use]
 pub fn is_reserved_segment(key: &str) -> bool {
   RESERVED_SEGMENTS.contains(&key)
 }
 
-/// One path segment: an object key or a non-negative array index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Seg {
-  /// An object key (a JSON string segment).
   Key(Arc<str>),
-  /// An array index (a JSON number segment). On an object it names the key
-  /// `index.to_string()`.
   Index(usize),
 }
 
 impl Seg {
-  /// The key this segment names on an object.
   #[must_use]
   pub fn object_key(&self) -> Arc<str> {
     match self {
@@ -35,7 +27,6 @@ impl Seg {
     }
   }
 
-  /// The segment as a JSON value (string or number).
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     match self {
@@ -75,7 +66,6 @@ impl From<usize> for Seg {
 }
 
 impl fmt::Display for Seg {
-  /// JS `String(segment)`.
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Key(key) => formatter.write_str(key),
@@ -84,10 +74,8 @@ impl fmt::Display for Seg {
   }
 }
 
-/// A path from the root: object keys and array indices. Empty is the root.
 pub type Path = Vec<Seg>;
 
-/// `path` with `segment` appended: the path of a child of `path`.
 #[must_use]
 pub(crate) fn child_path(path: &[Seg], segment: Seg) -> Path {
   let mut next = Vec::with_capacity(path.len() + 1);
@@ -96,34 +84,19 @@ pub(crate) fn child_path(path: &[Seg], segment: Seg) -> Path {
   next
 }
 
-/// Render a path as `JSON.stringify(path)`.
 #[must_use]
 pub fn path_json(path: &[Seg]) -> JsonValue {
   JsonValue::Array(Arc::new(path.iter().map(Seg::to_json).collect()))
 }
 
-/// One decoded operation. On the wire and on disk it is the TS tuple
-/// (`["s", path, value]`, ...).
-///
-/// `r` is the only op that replaces the whole value; `s`/`d`/`a`/`t` need a
-/// non-empty path; `p` and `m` may target the root array.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-  /// `["r", value]`: replace the complete value.
   Replace(JsonValue),
-  /// `["s", path, value]`: set an object property or array element.
   Set(Path, JsonValue),
-  /// `["d", path]`: delete an object property or remove an array element.
   Delete(Path),
-  /// `["a", path, text]`: append to a string.
   Append(Path, String),
-  /// `["t", path, count]`: remove `count` UTF-16 code units from a string's
-  /// front.
   Truncate(Path, usize),
-  /// `["p", path, index, remove, items]`: splice an array.
   Splice(Path, usize, usize, Vec<JsonValue>),
-  /// `["m", path, permutation]`: reorder an array,
-  /// `new[i] = old[permutation[i]]`.
   Move(Path, Vec<usize>),
 }
 
@@ -136,7 +109,6 @@ impl Op {
     }
   }
 
-  /// The verb letter.
   #[must_use]
   pub fn verb(&self) -> &'static str {
     match self {
@@ -150,13 +122,11 @@ impl Op {
     }
   }
 
-  /// Whether this is `r` (`isReplace`).
   #[must_use]
   pub fn is_replace(&self) -> bool {
     matches!(self, Self::Replace(_))
   }
 
-  /// The op's path; empty for `r`.
   #[must_use]
   pub fn path(&self) -> &[Seg] {
     match self {
@@ -170,7 +140,6 @@ impl Op {
     }
   }
 
-  /// The op as its JSON tuple.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     let verb = JsonValue::from(self.verb());
@@ -194,13 +163,7 @@ impl Op {
     JsonValue::Array(Arc::new(items))
   }
 
-  /// Validate a decoded op tuple (`assertValidOp`) and build it. Integral
-  /// counts and indices beyond `usize` saturate (TS keeps them as doubles;
-  /// every applier clamps them the same way).
-  ///
   /// # Errors
-  ///
-  /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
   pub fn from_json(op: &JsonValue) -> Result<Self, DeltaError> {
     assert_valid_op(op)?;
     let items = op.as_array().unwrap_or_default();
@@ -228,14 +191,12 @@ fn permutation_json(permutation: &[usize]) -> JsonValue {
   ))
 }
 
-/// A validated non-negative integer as `usize`, saturating beyond the range.
 fn count(value: &JsonValue) -> usize {
   value
     .as_number()
     .map_or(0, |number| number.as_usize().unwrap_or(usize::MAX))
 }
 
-/// A validated path id as `u64`, saturating beyond the range.
 fn path_id(value: &JsonValue) -> u64 {
   value.as_u64().unwrap_or(u64::MAX)
 }
@@ -274,48 +235,31 @@ impl<'de> Deserialize<'de> for Op {
   }
 }
 
-/// The path slot of a [`WireOp`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum WirePath {
-  /// The path inline.
   Inline(Path),
-  /// An id defined by an earlier `["#", id, path]`.
   Id(u64),
-  /// The short form: reuse the previous op's path in this batch.
   Previous,
 }
 
-/// An operation as it crosses a boundary: paths may be interned ids or
-/// omitted when repeating the previous op's path, and `["#", id, path]`
-/// defines an id.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WireOp {
-  /// `["r", value]`.
   Replace(JsonValue),
-  /// `["s", ref, value]` or `["s", value]`.
   Set(WirePath, JsonValue),
-  /// `["d", ref]` or `["d"]`.
   Delete(WirePath),
-  /// `["a", ref, text]` or `["a", text]`.
   Append(WirePath, String),
-  /// `["t", ref, count]` or `["t", count]`.
   Truncate(WirePath, usize),
-  /// `["p", ref, index, remove, items]` or `["p", index, remove, items]`.
   Splice(WirePath, usize, usize, Vec<JsonValue>),
-  /// `["m", ref, permutation]` or `["m", permutation]`.
   Move(WirePath, Vec<usize>),
-  /// `["#", id, path]`.
   Define(u64, Path),
 }
 
 impl WireOp {
-  /// Whether this is `r`.
   #[must_use]
   pub fn is_replace(&self) -> bool {
     matches!(self, Self::Replace(_))
   }
 
-  /// The op as its JSON tuple.
   #[must_use]
   pub fn to_json(&self) -> JsonValue {
     fn with_ref(verb: &str, path: &WirePath, rest: Vec<JsonValue>) -> JsonValue {
@@ -350,11 +294,7 @@ impl WireOp {
     }
   }
 
-  /// Validate a wire op tuple (`assertValidWireOp`) and build it.
-  ///
   /// # Errors
-  ///
-  /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
   pub fn from_json(op: &JsonValue) -> Result<Self, DeltaError> {
     Ok(match wire_tuple(op)? {
       WireTuple::Replace(value) => Self::Replace(value.clone()),
@@ -376,8 +316,6 @@ fn id_json(id: u64) -> JsonValue {
   integral_json(id as f64)
 }
 
-/// A JS number as JSON. `NaN` and the infinities cannot be constructed, so
-/// the fallback never fires on well-formed documents.
 #[allow(clippy::cast_precision_loss)] // ids above 2^53 do not occur
 fn integral_json(value: f64) -> JsonValue {
   JsonValue::Number(JsonNumber::new(value).unwrap_or_default())
@@ -396,12 +334,9 @@ impl<'de> Deserialize<'de> for WireOp {
   }
 }
 
-/// A path segment that reaches the prototype chain or is not a non-negative
-/// integer index (`UnsafePathError`).
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[error("unsafe path segment: {}", js_string(.segment))]
 pub struct UnsafePathError {
-  /// The offending segment as it appeared.
   pub segment: JsonValue,
 }
 
@@ -413,20 +348,15 @@ impl UnsafePathError {
   }
 }
 
-/// What a [`PathError`] could not resolve.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UnresolvedPath {
-  /// A path.
   Path(Path),
-  /// An undefined path id.
   Id(u64),
 }
 
-/// A path that does not resolve in the target (`PathError`).
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[error("unresolvable path: {}", unresolved_json(.path))]
 pub struct PathError {
-  /// The path or id.
   pub path: UnresolvedPath,
 }
 
@@ -447,36 +377,25 @@ fn unresolved_json(path: &UnresolvedPath) -> String {
   out
 }
 
-/// Errors from validating, decoding, and applying operations.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum DeltaError {
-  /// A malformed op (TS `TypeError`), with the TS message.
   #[error("{0}")]
   Type(&'static str),
-  /// An unknown verb (TS `TypeError` `unknown op verb: …`).
   #[error("unknown op verb: {0}")]
   UnknownVerb(String),
-  /// An unsafe segment.
   #[error(transparent)]
   UnsafePath(#[from] UnsafePathError),
-  /// An unresolvable path.
   #[error(transparent)]
   Path(#[from] PathError),
 }
 
-/// Whether `value` is a JSON number that is integral and non-negative: the
-/// shape every path segment index, count, and path id must have.
 fn is_non_negative_integer(value: &JsonValue) -> bool {
   value
     .as_number()
     .is_some_and(JsonNumber::is_non_negative_integer)
 }
 
-/// Validate a path given as JSON (`assertSafePath`).
-///
 /// # Errors
-///
-/// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_safe_json_path(path: &[JsonValue]) -> Result<(), UnsafePathError> {
   let Some(segment) = path.iter().find(|segment| match segment {
     JsonValue::String(key) => is_reserved_segment(key),
@@ -490,11 +409,7 @@ pub fn assert_safe_json_path(path: &[JsonValue]) -> Result<(), UnsafePathError> 
   })
 }
 
-/// Reject reserved keys in a typed path (`assertSafePath`).
-///
 /// # Errors
-///
-/// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_safe_path(path: &[Seg]) -> Result<(), UnsafePathError> {
   let Some(segment) = path
     .iter()
@@ -516,7 +431,6 @@ fn assert_path_arg(path: &JsonValue, non_empty: bool) -> Result<(), DeltaError> 
   Ok(())
 }
 
-/// Check that `index_at(0..len)` yields every index in `0..len` exactly once.
 fn assert_bijection(
   len: usize,
   index_at: impl Fn(usize) -> Option<usize>,
@@ -549,8 +463,6 @@ fn unknown_verb(value: &JsonValue) -> DeltaError {
   DeltaError::UnknownVerb(js_string(value))
 }
 
-/// Validate the payload shared by typed and wire splice tuples: index, remove
-/// count, and item array.
 fn splice_items<'a>(
   index: &JsonValue,
   remove: &JsonValue,
@@ -565,19 +477,13 @@ fn splice_items<'a>(
   items.as_array().ok_or(DeltaError::Type("p items"))
 }
 
-/// The non-empty tuple every op starts with.
 fn op_tuple(op: &JsonValue) -> Result<&[JsonValue], DeltaError> {
   op.as_array()
     .filter(|items| !items.is_empty())
     .ok_or(DeltaError::Type("op is not a tuple"))
 }
 
-/// Verb, arity, and payload shape of a decoded op (`assertValidOp`): paths
-/// inline, no `#`, no short forms. Payloads are not inspected.
-///
 /// # Errors
-///
-/// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
   let items = op_tuple(op)?;
   match items[0].as_str() {
@@ -624,23 +530,16 @@ pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
       assert_path_arg(&items[1], false)?;
       assert_permutation(&items[2])?;
     }
-    // Silently skipping an unknown verb is how a newer producer's op vanishes.
     _ => return Err(unknown_verb(&items[0])),
   }
   Ok(())
 }
 
-/// The same for the wire grammar (`assertValidWireOp`): ids and short forms
-/// are legal.
-///
 /// # Errors
-///
-/// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_valid_wire_op(op: &JsonValue) -> Result<(), DeltaError> {
   wire_tuple(op).map(drop)
 }
 
-/// Validation borrows the payload. Only decoding materializes paths and values.
 enum WireTuple<'a> {
   Replace(&'a JsonValue),
   Define(&'a JsonValue, &'a JsonValue),
@@ -671,7 +570,6 @@ impl Reference<'_> {
 fn wire_tuple(op: &JsonValue) -> Result<WireTuple<'_>, DeltaError> {
   let items = op_tuple(op)?;
   let length = items.len();
-  // Arity decides whether a reference is present. Validate it before the payload.
   let wire_payload = |count: usize, arity_error| {
     if length == count + 1 {
       return Ok((Reference::Previous, &items[1..]));
@@ -739,8 +637,6 @@ fn wire_tuple(op: &JsonValue) -> Result<WireTuple<'_>, DeltaError> {
   })
 }
 
-/// Validate a typed op before applying it: what the tuple type cannot
-/// express (non-empty paths, safe keys, bijective permutations).
 pub(crate) fn validate_op(op: &Op) -> Result<(), DeltaError> {
   match op {
     Op::Replace(_) => Ok(()),

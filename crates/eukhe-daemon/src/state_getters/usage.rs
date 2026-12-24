@@ -6,13 +6,11 @@ use crate::types::{message_role, MessageRole};
 use eukhe_durable::harness::usage::{add_usage as add_ledger_usage, UsageState};
 use eukhe_types::pi_ai::Usage;
 
-/// The worker's model registry (auth storage + `models.json`).
 pub(crate) fn worker_model_registry(agent_dir: &std::path::Path) -> ModelRegistry {
   let auth = eukhe_core::auth::AuthStorage::create(agent_dir);
   ModelRegistry::create(auth, agent_dir.join("models.json"))
 }
 
-/// The TS `Usage` wire shape (the TS `emptyUsage`).
 pub(crate) fn empty_usage() -> Value {
   json!({
       "input": 0,
@@ -30,18 +28,10 @@ pub(crate) fn empty_usage() -> Value {
   })
 }
 
-/// The wire form of a durable `Usage` (the TS `Usage` shape: token
-/// counters, `totalTokens`, and the `cost` block).
 fn wire_usage(usage: &Usage) -> Value {
   serde_json::to_value(usage).unwrap_or_else(|_| empty_usage())
 }
 
-/// A conversation's own spend from its `pi.usage` ledger: every bucket
-/// summed (`ownUsage`), and the per-model breakdown (`ownUsageByModel`,
-/// first-seen order, keyed `provider/modelId`) when every spend names its
-/// model. Tool-result spend carries no model identity, so a ledger with
-/// tool usage omits the breakdown: buckets that cannot add up to the
-/// node's total are worse than none.
 pub(crate) fn ledger_usage(state: &UsageState) -> (Value, Option<Vec<Value>>) {
   let mut own = Usage::default();
   for usage in state.models.values().chain(state.tools.values()) {
@@ -63,8 +53,6 @@ pub(crate) fn ledger_usage(state: &UsageState) -> (Value, Option<Vec<Value>>) {
 const TOKENS: [&str; 5] = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"];
 const COSTS: [&str; 5] = ["input", "output", "cacheRead", "cacheWrite", "total"];
 
-/// The legacy wire starts with integer zero costs. After any charge or
-/// attribution it emits float costs, even when every amount is zero.
 #[derive(Clone, Copy, Default)]
 struct Charges {
   tokens: [u64; 5],
@@ -80,7 +68,6 @@ impl Charges {
     }
   }
 
-  // A non-finite intermediate cost was null on the wire and reads as zero.
   fn amounts(&self) -> [f64; 5] {
     self
       .costs
@@ -114,7 +101,6 @@ impl Charges {
   }
 }
 
-/// Add children to the root's core counters, preserving optional ledger fields.
 pub(super) fn tree_total(own: &Value, children: &[Value]) -> Value {
   let mut totals = children
     .iter()
@@ -144,8 +130,6 @@ fn billing_model<'a>(row: &'a Value, field: &str) -> Option<ModelKey<'a>> {
   (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
 }
 
-/// The branch pays for assistant and summary rows. Each row's serving model
-/// outranks the model-change timeline, seeded at the retained window boundary.
 pub(crate) fn branch_usage(
   branch: &[&SessionEntry],
   all_entries: &[SessionEntry],
@@ -168,7 +152,6 @@ pub(crate) fn branch_usage(
         if message_role(message) != Some(MessageRole::Assistant) {
           continue;
         }
-        // Even an unbilled assistant can be an attribution target.
         let target = targets.entry(entry.id.as_str()).or_insert(None);
         (message, "model", Some(target))
       }
@@ -203,7 +186,6 @@ pub(crate) fn branch_usage(
   }
 
   let mut own = total;
-  // A target without a billed row reduces only the combined pool.
   for entry in all_entries {
     if entry.type_ != EntryType::ChildUsageAttributed {
       continue;
@@ -233,8 +215,6 @@ pub(crate) fn branch_usage(
   }
 }
 
-/// Per-model subtraction clamps locally, unlike the branch-wide subtraction.
-/// Omit a breakdown that overstates spend; allow rounding in cost sums.
 fn reconciled(buckets: IndexMap<ModelKey<'_>, Charges>, own: &Charges) -> Option<Vec<Value>> {
   let mut summed = Charges::default();
   for bucket in buckets.values() {
@@ -293,8 +273,6 @@ mod usage_tests {
     assert_eq!(tree_total(&own, &[child]), expected);
   }
 
-  /// The own/total split (TS `computeOwnAndTotalUsage`): attributions
-  /// subtract from own usage only, matched by target across every entry.
   #[test]
   fn own_usage_subtracts_child_attributions() {
     let assistant = json!({
@@ -329,8 +307,6 @@ mod usage_tests {
     assert_eq!(total["input"], json!(100));
     assert_eq!(total["totalTokens"], json!(110));
     assert_eq!(own["input"], json!(20), "two attributions subtract twice");
-    // Subtraction clamps at zero instead of going negative (TS
-    // attribution-drift guard).
     let entries_more = vec![
       assistant_entry,
       attribution_entry.clone(),
@@ -345,12 +321,6 @@ mod usage_tests {
     assert_eq!(own["cost"]["total"].as_f64(), Some(0.0));
   }
 
-  /// A `branch_summary` row served by an auxiliary model (TS #2411)
-  /// bills on the model its entry records, not the branch timeline's
-  /// current model: the routed call billed at the auxiliary model's
-  /// rates, so its spend belongs to that model's bucket while the
-  /// buckets still reconcile with the plain own-usage fold (the
-  /// Macroscope wrong-bucket round).
   #[test]
   fn branch_summary_usage_bills_on_the_row_recorded_auxiliary_model() {
     let entries = vec![
@@ -384,20 +354,11 @@ mod usage_tests {
     assert_eq!(breakdown[0]["provider"], json!("openai"));
     assert_eq!(breakdown[0]["id"], json!("gpt-a"));
     assert_eq!(breakdown[0]["ownUsage"]["totalTokens"], json!(110));
-    // The auxiliary summary lands on the routed model's bucket, not
-    // the timeline's current model.
     assert_eq!(breakdown[1]["provider"], json!("anthropic"));
     assert_eq!(breakdown[1]["id"], json!("aux-opus-4"));
     assert_eq!(breakdown[1]["ownUsage"]["totalTokens"], json!(55));
   }
 
-  /// A windowed load (a reopened compacted session) seeds the timeline
-  /// with the retained-window boundary's model: retained usage rows
-  /// before the branch's first `model_change` still resolve a bucket and
-  /// the breakdown is served instead of omitted — the target case this
-  /// change exists for (the Bugbot windowed-omission round). The same
-  /// walk without a seed (a full-history foreign file without
-  /// `model_change` rows) keeps omitting the breakdown.
   #[test]
   fn window_seed_resolves_rows_before_the_first_model_change() {
     let entries = vec![
@@ -425,8 +386,6 @@ mod usage_tests {
     assert_eq!(seeded[0]["provider"], json!("openai"));
     assert_eq!(seeded[0]["id"], json!("gpt-a"));
     assert_eq!(seeded[0]["ownUsage"]["totalTokens"], json!(143));
-    // The unseeded walk keeps the foreign-file contract: a branch
-    // whose usage rows resolve to no model omits the breakdown.
     assert_eq!(branch_usage(&branch, &entries, None).by_model, None);
   }
 }

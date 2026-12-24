@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW adw_live_round_trip
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd
@@ -11,7 +9,6 @@ import ./base/wire.bend as LAWire
 import ./adw_lvs_round_trip.bend as PAdwLvsRoundTrip
 import ../../laws/admission/wire.bend as AdmissionWire
 
-# a list that fits reads back (turned around for rewriting)
 def paw.lvs(+xs: List<&2, Ad.Lv>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Ad.Lv, xs)), AdmissionWire.adw_lvs_fit(xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Ad.Lv, ~FAd.get_lv, Wr.put_list(~Ad.Lv, ~FAd.put_lv, xs, rest)) : Wr.Dec<List<&2, Ad.Lv>>}:
   Equal.sym(Wr.Dec<List<&2, Ad.Lv>>, Wr.get_list(~Ad.Lv, ~FAd.get_lv, Wr.put_list(~Ad.Lv, ~FAd.put_lv, xs, rest)), Wr.Got{xs, rest}, AdmissionWire.adw_lvs_round_trip(xs, rest, h))

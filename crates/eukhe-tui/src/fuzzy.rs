@@ -1,15 +1,12 @@
-/// One fuzzy match: `Some(score)` when the query matches (lower is better).
 #[must_use]
 pub fn fuzzy_match(query: &str, text: &str) -> Option<f64> {
   let text_lower: Vec<char> = text.to_lowercase().chars().collect();
   FuzzyQuery::new(query.to_lowercase().chars().collect()).score(&text_lower)
 }
 
-/// A lowercased query prepared once for matching many lowercased texts.
 #[derive(Debug)]
 pub(crate) struct FuzzyQuery {
   lower: Vec<char>,
-  /// The letter/digit-swapped retry (see [`swapped_groups`]).
   swapped: Option<Vec<char>>,
 }
 
@@ -19,25 +16,20 @@ impl FuzzyQuery {
     FuzzyQuery { lower, swapped }
   }
 
-  /// [`fuzzy_match`] against an already-lowercased text.
   pub(crate) fn score(&self, text_lower: &[char]) -> Option<f64> {
     let primary = match_query(&self.lower, text_lower);
     if primary.is_some() {
       return primary;
     }
-    // Letter/digit transpositions get a second chance (TS swaps the
-    // digit and letter groups and retries with a small penalty).
     let swapped = match_query(self.swapped.as_deref()?, text_lower)?;
     Some(swapped + 5.0)
   }
 
-  /// The lowercased query.
   pub(crate) fn chars(&self) -> &[char] {
     &self.lower
   }
 }
 
-/// The swapped query for `letters+digits` or `digits+letters` inputs.
 fn swapped_groups(query_lower: &[char]) -> Option<Vec<char>> {
   let letters: String = query_lower
     .iter()
@@ -47,7 +39,6 @@ fn swapped_groups(query_lower: &[char]) -> Option<Vec<char>> {
   if letters.is_empty() || digits.is_empty() || letters.len() + digits.len() != query_lower.len() {
     return None;
   }
-  // Letters-first input swaps to digits-first and vice versa.
   if query_lower[0].is_ascii_lowercase() {
     Some(format!("{digits}{letters}").chars().collect())
   } else {
@@ -55,8 +46,6 @@ fn swapped_groups(query_lower: &[char]) -> Option<Vec<char>> {
   }
 }
 
-/// Score one ordered-subsequence match (TS `matchQuery`). Consecutive
-/// matches and word boundaries score better; gaps score worse.
 fn match_query(query_lower: &[char], text_lower: &[char]) -> Option<f64> {
   if query_lower.is_empty() {
     return Some(0.0);
@@ -98,8 +87,6 @@ fn match_query(query_lower: &[char], text_lower: &[char]) -> Option<f64> {
   Some(score)
 }
 
-/// Filter items by fuzzy match quality against their text, best-first.
-/// Space-separated query tokens must all match; ties keep input order.
 pub fn fuzzy_filter<'s, T: Clone, S: AsRef<str>>(
   items: &'s [T],
   query: &str,
@@ -152,7 +139,6 @@ mod tests {
 
   #[test]
   fn swapped_digit_letter_groups_match() {
-    // `compact2` style queries: letters+digits swapped retry.
     assert!(fuzzy_match("model1", "model1").is_some());
     assert!(fuzzy_match("m1", "1m-model").is_some());
   }
@@ -162,12 +148,9 @@ mod tests {
     let items = vec!["settings", "session", "model"];
     let out = fuzzy_filter(&items, "sess", ToString::to_string);
     assert_eq!(out.first().copied(), Some("session"));
-    // Ties keep input order (stable sort).
     let tied = fuzzy_filter(&items, "se", ToString::to_string);
     assert_eq!(tied.first().copied(), Some("settings"));
-    // No query: all items in order.
     assert_eq!(fuzzy_filter(&items, "", ToString::to_string), items);
-    // Multi-token queries need every token to match.
     assert_eq!(fuzzy_filter(&items, "se zz", ToString::to_string).len(), 0);
   }
 

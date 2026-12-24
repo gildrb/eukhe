@@ -1,12 +1,10 @@
 use crate::keys::{Chord, Key, Modifier};
 
-/// One key transition with the modifier flags held during it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Press {
   pub(super) code: u16,
   pub(super) edge: Edge,
   pub(super) flags: u64,
-  /// The text the key types, when it types any.
   pub(super) text: Option<char>,
 }
 
@@ -18,10 +16,8 @@ pub(super) enum Edge {
 
 const RETURN: u16 = 36;
 const TAB: u16 = 48;
-/// The key whose code carries Unicode text it does not itself type.
 const UNICODE_CARRIER: u16 = 0;
 
-/// Map each modifier to its virtual key code and `kCGEventFlagMask*` flag.
 const fn modifier_mapping(modifier: Modifier) -> (u16, u64) {
   match modifier {
     Modifier::Ctrl => (59, 0x0004_0000),
@@ -31,12 +27,10 @@ const fn modifier_mapping(modifier: Modifier) -> (u16, u64) {
   }
 }
 
-/// Virtual codes of F1 through F20.
 const FUNCTION_CODES: [u16; 20] = [
   122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
 ];
 
-/// The ANSI keys that type these characters unshifted.
 const CHAR_CODES: &[(char, u16)] = &[
   ('a', 0),
   ('s', 1),
@@ -87,8 +81,6 @@ const CHAR_CODES: &[(char, u16)] = &[
   ('`', 50),
 ];
 
-/// A chord key's virtual code and the text it carries; `None` for a key
-/// macOS keyboards lack (F21 to F24).
 fn key_code(key: Key) -> Option<(u16, Option<char>)> {
   let code = match key {
     Key::Enter => RETURN,
@@ -125,12 +117,9 @@ fn key_code(key: Key) -> Option<(u16, Option<char>)> {
   Some((code, None))
 }
 
-/// Why a chord has no macOS keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NoKey;
 
-/// The presses of `chord`: modifiers down in order, the key down and up,
-/// then the modifiers up in reverse.
 pub(super) fn chord_presses(chord: Chord) -> Result<Vec<Press>, NoKey> {
   let key = chord
     .key
@@ -162,8 +151,6 @@ pub(super) fn chord_presses(chord: Chord) -> Result<Vec<Press>, NoKey> {
   }
   for index in (0..modifier_count).rev() {
     let code = presses[index].code;
-    // Before modifier `index` was pressed, its flags were those of the previous press (or zero),
-    // and no other keys appear in that prefix.
     let flags = index
       .checked_sub(1)
       .map_or(0, |previous| presses[previous].flags);
@@ -177,9 +164,6 @@ pub(super) fn chord_presses(chord: Chord) -> Result<Vec<Press>, NoKey> {
   Ok(presses)
 }
 
-/// The presses that type `text`: each character's Unicode text on virtual
-/// key 0, line breaks and tabs as their own keys, which web content reads
-/// by code.
 pub(super) fn text_presses(text: &str) -> Vec<Press> {
   let mut presses = Vec::with_capacity(text.len() * 2);
   let mut characters = text.chars().peekable();

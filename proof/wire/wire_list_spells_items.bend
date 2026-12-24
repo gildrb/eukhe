@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW wire_list_spells_items
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ./base/dec.bend as LAWireDec
 
-# the item loop answers the count of xs and the spec's items
 def wp_go(~A: Data, ~put: A -> String -> String, xs: List<&2, A>, rest: String) ->
   {Wr.put_list.go(~A, ~put, xs, rest) == (List.length(&2, A, xs), LawsBase.wire_put_items(~A, ~put, xs, rest)) : Nat & String}:
   match xs:

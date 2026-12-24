@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_slice_ends: a head span starts at 0, a tail span ends at the text's bytes, whatever the window
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW shape_first_leftmost
-#
-# PROOF: `first` of one shape is the spec's search from the text start
-# (shape_first_of), the walk sp_find.go over the places of the text in
-# order; its answer at char p is a reading at that place (LM.slm.got), and
-# the walk passes every place before p with no answer there (LM.slm.lm, by
-# induction on the text before the place, u).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

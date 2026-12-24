@@ -7,23 +7,15 @@ use anyhow::Result;
 
 use super::access::{current_uid, PeerRule, PeerRules, PeerVerdict, ServerVerdict};
 
-/// Whether eukhe's endpoints are socket files (`false` on Linux: abstract
-/// sockets named by their path).
 pub const ENDPOINTS_ARE_FILES: bool = cfg!(not(target_os = "linux"));
 
-/// A full-duplex stream between a client and a daemon endpoint.
-///
-/// `split` consumes the boxed stream into its owned halves; concrete socket
-/// types implement this, and callers hold only the erased halves.
 pub trait TransportStream: Send + Sync {
   fn split(self: Box<Self>) -> (Box<dyn AsyncReadHalf>, Box<dyn AsyncWriteHalf>);
 }
 
-/// Owned read half of a [`TransportStream`]; blanket-implemented.
 pub trait AsyncReadHalf: tokio::io::AsyncRead + Unpin + Send {}
 impl<T> AsyncReadHalf for T where T: tokio::io::AsyncRead + Unpin + Send {}
 
-/// Owned write half of a [`TransportStream`]; blanket-implemented.
 pub trait AsyncWriteHalf: tokio::io::AsyncWrite + Unpin + Send {}
 impl<T> AsyncWriteHalf for T where T: tokio::io::AsyncWrite + Unpin + Send {}
 
@@ -34,23 +26,16 @@ impl TransportStream for tokio::net::UnixStream {
   }
 }
 
-/// Future returned by [`TransportListener::accept`].
 pub type AcceptFuture<'a> =
   Pin<Box<dyn Future<Output = std::io::Result<Box<dyn TransportStream>>> + Send + 'a>>;
 
-/// A bound transport endpoint that hands out connected streams.
 pub trait TransportListener: Send + Sync {
-  /// Future-boxed so the trait stays dyn-compatible (RPITIT methods are not);
-  /// the future borrows the listener for the duration of the accept.
   fn accept(&self) -> AcceptFuture<'_>;
 }
 
-/// A bound socket whose accept applies a peer rule.
 struct PeerListener {
   listener: tokio::net::UnixListener,
   peers: PeerRule,
-  /// The pid record this listener wrote (abstract endpoints), removed
-  /// when it closes while it still names this process.
   record: Option<PathBuf>,
 }
 
@@ -64,11 +49,6 @@ impl Drop for PeerListener {
   }
 }
 
-/// Every accepted connection passes the listener's peer rule (the one
-/// [`bind_transport`] was given): a peer the rule drops (or one whose
-/// credentials cannot be read) is closed before a frame is read, with a
-/// warning, and the accept waits for the next peer. This one place covers
-/// the supervisor socket and every worker socket.
 impl TransportListener for PeerListener {
   fn accept(&self) -> AcceptFuture<'_> {
     Box::pin(async move {
@@ -96,17 +76,10 @@ impl TransportListener for PeerListener {
   }
 }
 
-/// The longest abstract socket name: `sun_path` (108 bytes) less the
-/// leading NUL that marks the name abstract.
 #[cfg(target_os = "linux")]
 const MAX_ABSTRACT_NAME: usize = 107;
 
-/// The abstract address of `path` in the form tokio and socket2 take: a
-/// NUL, then the path's bytes.
-///
 /// # Errors
-///
-/// The path is longer than an abstract name may be.
 #[cfg(target_os = "linux")]
 fn abstract_address(path: &Path) -> std::io::Result<PathBuf> {
   use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -126,7 +99,6 @@ fn abstract_address(path: &Path) -> std::io::Result<PathBuf> {
   Ok(PathBuf::from(std::ffi::OsString::from_vec(name)))
 }
 
-/// The abstract name of `path` as std takes it.
 #[cfg(target_os = "linux")]
 fn abstract_std_address(path: &Path) -> std::io::Result<std::os::unix::net::SocketAddr> {
   use std::os::linux::net::SocketAddrExt;
@@ -135,36 +107,21 @@ fn abstract_std_address(path: &Path) -> std::io::Result<std::os::unix::net::Sock
   std::os::unix::net::SocketAddr::from_abstract_name(&address.as_os_str().as_bytes()[1..])
 }
 
-/// `AF_UNIX` `sun_path` capacity less its terminating NUL: 108 bytes on
-/// Linux, 104 on macOS (`sys/un.h`).
 #[cfg(target_os = "linux")]
 const MAX_SUN_PATH: usize = 107;
 #[cfg(not(target_os = "linux"))]
 const MAX_SUN_PATH: usize = 103;
 
-/// A kernel-valid `AF_UNIX` address of a socket file for `bind`/`connect`.
-///
-/// Paths within the limit pass through unchanged. On Linux a longer path is
-/// re-anchored through an `O_PATH` descriptor on its parent directory
-/// (`/proc/self/fd/<fd>/<file name>`): the socket file stays at the
-/// original (deep) location while the address handed to the kernel stays
-/// short (an earlier release's daemon under a deep `TMPDIR`). Other
-/// platforms surface the natural path-length error.
 struct UnixSocketAddress {
   address: PathBuf,
-  /// Holds the directory descriptor open for the address lifetime; the
-  /// re-anchored `/proc/self/fd` path is valid only while this lives.
   _dir: Option<std::fs::File>,
 }
 
 impl UnixSocketAddress {
-  /// The effective address to hand to `bind`/`connect`.
   fn effective(&self) -> &Path {
     &self.address
   }
 
-  /// Resolve `path` into a kernel-valid `AF_UNIX` address, or fail with the
-  /// original path in the message.
   fn new(path: &Path) -> std::io::Result<Self> {
     if path.as_os_str().len() <= MAX_SUN_PATH {
       return Ok(Self {
@@ -186,13 +143,10 @@ impl UnixSocketAddress {
     }
   }
 
-  /// Re-anchor a too-long path through `/proc/self/fd/<dir fd>/<file name>`.
   #[cfg(target_os = "linux")]
   fn through_dir_fd(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
-    // `O_PATH` (Linux `asm-generic`): an fd that references the directory
-    // without read/write access; only `/proc/self/fd` traversal uses it.
     const O_PATH: i32 = 0o200_000;
     let (Some(name), Some(parent)) = (path.file_name(), path.parent()) else {
       return Err(too_long(path));
@@ -213,7 +167,6 @@ impl UnixSocketAddress {
   }
 }
 
-/// The error of a socket file path no address can name.
 fn too_long(path: &Path) -> std::io::Error {
   std::io::Error::new(
     std::io::ErrorKind::InvalidInput,
@@ -224,25 +177,16 @@ fn too_long(path: &Path) -> std::io::Error {
   )
 }
 
-/// The longest path [`bind_transport`] binds, in bytes: an abstract
-/// name's (Linux), else a socket file address's.
 #[cfg(target_os = "linux")]
 pub const ENDPOINT_NAME_LIMIT: usize = MAX_ABSTRACT_NAME;
 #[cfg(not(target_os = "linux"))]
 pub const ENDPOINT_NAME_LIMIT: usize = MAX_SUN_PATH;
 
-/// Whether `path` can name an endpoint [`bind_transport`] binds: an
-/// abstract name (Linux), else a socket file address.
 #[must_use]
 pub fn is_addressable(path: &Path) -> bool {
   path.as_os_str().len() <= ENDPOINT_NAME_LIMIT
 }
 
-/// The endpoint `path` names: `path` itself, or, when `path` is too long
-/// to name one and is a symbolic link, the short endpoint it links to.
-/// Eukhe binds the endpoint of such a path at a short path and links the
-/// long one to it (`eukhe_core::platform::endpoint`); every connect,
-/// probe and listing here goes through the link.
 #[must_use]
 pub fn endpoint_behind(path: &Path) -> std::borrow::Cow<'_, Path> {
   if is_addressable(path) {
@@ -253,21 +197,11 @@ pub fn endpoint_behind(path: &Path) -> std::borrow::Cow<'_, Path> {
       Some(parent) if target.is_relative() => parent.join(target),
       _ => target,
     }),
-    // Not a link (or gone): the path names itself.
     Err(_) => std::borrow::Cow::Borrowed(path),
   }
 }
 
-/// Bind a listening endpoint at `path` whose accept applies `peers` to
-/// each connected peer. An abstract endpoint (Linux) records this
-/// process's pid at [`record_path`] once bound; the record goes when the
-/// listener closes.
-///
 /// # Errors
-///
-/// Returns an error if `path` cannot name an endpoint, if binding the
-/// listener fails (another listener holds the name), or if the pid cannot
-/// be recorded.
 pub async fn bind_transport(path: &Path, peers: PeerRule) -> Result<Box<dyn TransportListener>> {
   let listener = bind_tokio(path)?;
   let record = (!ENDPOINTS_ARE_FILES).then(|| record_path(path));
@@ -278,14 +212,7 @@ pub async fn bind_transport(path: &Path, peers: PeerRule) -> Result<Box<dyn Tran
   }))
 }
 
-/// Bind the endpoint at `path` as a bare tokio listener, with no peer rule
-/// (a test's stand-in daemon); inside a tokio runtime. An abstract
-/// endpoint (Linux) records this process's pid at [`record_path`].
-///
 /// # Errors
-///
-/// `path` cannot name an endpoint, the bind fails, or the pid cannot be
-/// recorded.
 pub fn bind_tokio(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
   #[cfg(target_os = "linux")]
   {
@@ -299,14 +226,7 @@ pub fn bind_tokio(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
   }
 }
 
-/// Bind the endpoint at `path` as a bare blocking std listener, with no
-/// peer rule (a test's stand-in daemon). An abstract endpoint (Linux)
-/// records this process's pid at [`record_path`].
-///
 /// # Errors
-///
-/// `path` cannot name an endpoint, the bind fails, or the pid cannot be
-/// recorded.
 pub fn bind_std(path: &Path) -> std::io::Result<std::os::unix::net::UnixListener> {
   #[cfg(target_os = "linux")]
   {
@@ -320,9 +240,6 @@ pub fn bind_std(path: &Path) -> std::io::Result<std::os::unix::net::UnixListener
   }
 }
 
-/// Where the listener of the abstract endpoint `path` records its pid:
-/// `<file name>.pid` beside the path (in eukhe's run dir for its default
-/// endpoints, a dir only this user reaches).
 #[must_use]
 pub fn record_path(path: &Path) -> PathBuf {
   let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -330,8 +247,6 @@ pub fn record_path(path: &Path) -> PathBuf {
   path.with_file_name(name)
 }
 
-/// The pid recorded at `record`: 0 when none is (no file, not a regular
-/// file, or no pid in it).
 fn read_record(record: &Path) -> u32 {
   let is_file = std::fs::symlink_metadata(record).is_ok_and(|metadata| metadata.is_file());
   if !is_file {
@@ -343,8 +258,6 @@ fn read_record(record: &Path) -> u32 {
     .unwrap_or(0)
 }
 
-/// Record this process's pid for the endpoint `path`: a private file
-/// written whole beside the record, then renamed over it.
 #[cfg(target_os = "linux")]
 fn write_record(path: &Path) -> std::io::Result<()> {
   use std::io::Write;
@@ -364,20 +277,13 @@ fn write_record(path: &Path) -> std::io::Result<()> {
   std::fs::rename(&staged, &record)
 }
 
-/// Connect to the endpoint at `path` ([`endpoint_behind`]): its abstract
-/// socket (Linux), else a socket file there. No rule: the caller checks
-/// the peer, or is a test or a probe that sends nothing.
-///
 /// # Errors
-///
-/// Nothing listens at `path`, or the connect fails.
 pub async fn connect_tokio(path: &Path) -> std::io::Result<tokio::net::UnixStream> {
   connect_tokio_reached(&endpoint_behind(path))
     .await
     .map(|(stream, _)| stream)
 }
 
-/// [`connect_tokio`], and whether it reached an abstract socket.
 async fn connect_tokio_reached(path: &Path) -> std::io::Result<(tokio::net::UnixStream, bool)> {
   if !is_addressable(path) && !super::endpoints::is_socket_file(path) {
     return Err(unnameable(path));
@@ -397,10 +303,6 @@ async fn connect_tokio_reached(path: &Path) -> std::io::Result<(tokio::net::Unix
   Ok((stream, false))
 }
 
-/// The error of a connect at a path too long to name an endpoint with no
-/// socket file there and no link to a short one ([`endpoint_behind`]):
-/// nothing can listen at it, reported as a missing socket file is
-/// (`NotFound`).
 fn unnameable(path: &Path) -> std::io::Error {
   std::io::Error::new(
     std::io::ErrorKind::NotFound,
@@ -411,7 +313,6 @@ fn unnameable(path: &Path) -> std::io::Error {
   )
 }
 
-/// Permit the socket-file retry only when a file endpoint exists.
 #[cfg(target_os = "linux")]
 fn allow_socket_file_fallback(path: &Path, abstract_error: std::io::Error) -> std::io::Result<()> {
   if super::endpoints::is_socket_file(path) {
@@ -421,8 +322,6 @@ fn allow_socket_file_fallback(path: &Path, abstract_error: std::io::Error) -> st
   }
 }
 
-/// Convert an absent abstract listener's refusal to the socket-file
-/// equivalent: no endpoint exists.
 #[cfg(target_os = "linux")]
 fn no_endpoint(error: std::io::Error) -> std::io::Error {
   if error.kind() == std::io::ErrorKind::ConnectionRefused {
@@ -432,16 +331,11 @@ fn no_endpoint(error: std::io::Error) -> std::io::Error {
   }
 }
 
-/// [`connect_tokio`], blocking.
-///
 /// # Errors
-///
-/// Nothing listens at `path`, or the connect fails.
 pub fn connect_std(path: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
   connect_std_reached(&endpoint_behind(path)).map(|(stream, _)| stream)
 }
 
-/// [`connect_std`], and whether it reached an abstract socket.
 fn connect_std_reached(path: &Path) -> std::io::Result<(std::os::unix::net::UnixStream, bool)> {
   if !is_addressable(path) && !super::endpoints::is_socket_file(path) {
     return Err(unnameable(path));
@@ -461,7 +355,6 @@ fn connect_std_reached(path: &Path) -> std::io::Result<(std::os::unix::net::Unix
   Ok((stream, false))
 }
 
-/// The refusal of a listener whose uid the peer rule drops.
 fn foreign_listener(path: &Path, uid: u32) -> std::io::Error {
   std::io::Error::new(
     std::io::ErrorKind::PermissionDenied,
@@ -473,13 +366,9 @@ fn foreign_listener(path: &Path, uid: u32) -> std::io::Error {
   )
 }
 
-/// How long a client waits for the listener of an abstract endpoint to
-/// record its pid (it records once bound), and how often it looks again.
 const RECORD_WAIT: Duration = Duration::from_millis(500);
 const RECORD_POLL: Duration = Duration::from_millis(10);
 
-/// The refusal of the listener of the abstract endpoint `path` the server
-/// rule did not accept.
 fn server_refusal(
   path: &Path,
   verdict: ServerVerdict,
@@ -503,20 +392,15 @@ fn server_refusal(
   std::io::Error::new(std::io::ErrorKind::PermissionDenied, why)
 }
 
-/// The server rule's verdict on a listener of `uid` and `pid` at the
-/// abstract endpoint `path`, against the pid recorded now.
 fn server_verdict(path: &Path, rules: PeerRules, uid: u32, pid: u32) -> (ServerVerdict, u32) {
   let recorded = read_record(&record_path(path));
   ((rules.server)(uid, current_uid(), pid, recorded), recorded)
 }
 
-/// Whether to look at the record again: a listener that has just bound
-/// may not have recorded its pid yet.
 fn record_pending(verdict: ServerVerdict) -> bool {
   matches!(verdict, ServerVerdict::NoRecord | ServerVerdict::OtherPid)
 }
 
-/// Apply the socket-file peer rule to the listener's uid.
 fn check_peer(path: &Path, rules: PeerRules, uid: u32) -> std::io::Result<()> {
   match (rules.peer)(uid, current_uid()) {
     PeerVerdict::Accept => Ok(()),
@@ -524,9 +408,6 @@ fn check_peer(path: &Path, rules: PeerRules, uid: u32) -> std::io::Result<()> {
   }
 }
 
-/// Apply `rules` to the listener behind a connected stream: the server
-/// rule at an abstract endpoint (waiting up to [`RECORD_WAIT`] for its
-/// record), the peer rule at a socket file.
 async fn check_listener(
   path: &Path,
   rules: PeerRules,
@@ -550,7 +431,6 @@ async fn check_listener(
   }
 }
 
-/// [`check_listener`], blocking.
 fn check_listener_blocking(
   path: &Path,
   rules: PeerRules,
@@ -574,26 +454,13 @@ fn check_listener_blocking(
   }
 }
 
-/// Connect to the endpoint at `path` asynchronously; a listener `rules`
-/// do not accept is refused before a frame.
-///
 /// # Errors
-///
-/// Returns an error if nothing listens at `path`, the connect fails, the
-/// listener's credentials cannot be read, or `rules` refuse it.
 pub async fn connect_transport(path: &Path, rules: PeerRules) -> Result<Box<dyn TransportStream>> {
   let (stream, _pid) = connect_checked(path, rules).await?;
   Ok(Box::new(stream))
 }
 
-/// The pid of the process listening at the endpoint `path`, once `rules`
-/// accept it (0 where the platform does not report a listener's pid);
-/// `None` when nothing listens there.
-///
 /// # Errors
-///
-/// The connect fails other than for want of a listener, the listener's
-/// credentials cannot be read, or `rules` refuse it.
 pub async fn listener_pid(path: &Path, rules: PeerRules) -> std::io::Result<Option<u32>> {
   match connect_checked(path, rules).await {
     Ok((_stream, pid)) => Ok(Some(pid)),
@@ -609,9 +476,6 @@ pub async fn listener_pid(path: &Path, rules: PeerRules) -> std::io::Result<Opti
   }
 }
 
-/// Connect to the endpoint at `path` ([`endpoint_behind`]) and apply
-/// `rules` to its listener; the stream and the listener's pid (0 where the
-/// platform does not report it).
 async fn connect_checked(
   path: &Path,
   rules: PeerRules,
@@ -628,8 +492,6 @@ async fn connect_checked(
   Ok((stream, pid))
 }
 
-/// The uid and pid of the process at the other end of `stream` (the pid
-/// is 0 where the platform does not report it).
 fn std_peer_credentials(stream: &std::os::unix::net::UnixStream) -> std::io::Result<(u32, u32)> {
   #[cfg(any(target_os = "linux", target_os = "android"))]
   {
@@ -650,18 +512,6 @@ fn std_peer_credentials(stream: &std::os::unix::net::UnixStream) -> std::io::Res
   }
 }
 
-/// Definitive nonblocking refusal of the socket file at `path`, used by the
-/// exit cleanup before it unlinks the file. A saturated backlog can yield
-/// `EAGAIN` on Linux rather than a completed connect. Only
-/// `ConnectionRefused` permits unlink; all unknown outcomes fail closed.
-/// Reuse the transport's long-path re-anchor so deep socket paths retain
-/// their stale-cleanup behavior.
-///
-/// The refused verdict is definitive on Linux only: on macOS and the BSDs a
-/// saturated listen queue ALSO refuses the connect, so a live successor that
-/// filled its backlog is indistinguishable from a dead path by this probe.
-/// There the function never claims closure (the exit cleanup preserves the
-/// path; the next bind's stale-socket prepare cleans a file nothing serves).
 #[must_use]
 pub fn unix_listener_definitely_closed(path: &Path) -> bool {
   #[cfg(not(target_os = "linux"))]
@@ -691,23 +541,12 @@ pub fn unix_listener_definitely_closed(path: &Path) -> bool {
   }
 }
 
-/// A blocking full-duplex stream, for the CLI's one-shot command client.
 pub trait BlockingTransportStream:
   std::fmt::Debug + std::io::Read + std::io::Write + Send + Sync
 {
-  /// Duplicate the underlying handle so reads and writes can proceed on
-  /// separate owned halves.
-  ///
   /// # Errors
-  ///
-  /// Returns an error if the underlying handle cannot be duplicated.
   fn try_clone_box(&self) -> std::io::Result<Box<dyn BlockingTransportStream>>;
-  /// Deadline a pending read (poll granularity for deadline-driven waits).
-  ///
   /// # Errors
-  ///
-  /// Returns an error if setting the read deadline on the underlying
-  /// stream fails.
   fn set_read_timeout(&self, timeout: std::time::Duration) -> std::io::Result<()>;
 }
 
@@ -721,13 +560,7 @@ impl BlockingTransportStream for std::os::unix::net::UnixStream {
   }
 }
 
-/// Connect to the endpoint at `path` ([`endpoint_behind`]), blocking until
-/// connected; a listener `rules` do not accept is refused before a frame.
-///
 /// # Errors
-///
-/// Returns an error if nothing listens at `path`, the connect fails, the
-/// listener's credentials cannot be read, or `rules` refuse it.
 pub fn connect_blocking(
   path: &Path,
   rules: PeerRules,
@@ -744,13 +577,10 @@ pub fn connect_blocking(
 mod tests {
   use super::*;
 
-  /// These tests bind but never accept through the listener: its peer
-  /// rule never runs.
   fn never_accepts(_: u32, _: u32) -> PeerVerdict {
     PeerVerdict::Drop
   }
 
-  /// The rule of these tests: same uid only.
   fn same_uid(peer: u32, own: u32) -> PeerVerdict {
     if peer == own {
       PeerVerdict::Accept
@@ -759,8 +589,6 @@ mod tests {
     }
   }
 
-  /// The server rule of these tests (the compiled core's, which
-  /// eukhe-types does not link): this uid, a record, the recorded pid.
   fn recorded_own(peer: u32, own: u32, pid: u32, recorded: u32) -> ServerVerdict {
     if peer != own {
       ServerVerdict::OtherUid
@@ -777,22 +605,16 @@ mod tests {
     ServerVerdict::OtherUid
   }
 
-  /// This user's own listeners.
   const OWN: PeerRules = PeerRules {
     peer: same_uid,
     server: recorded_own,
   };
 
-  /// No listener.
   const NONE: PeerRules = PeerRules {
     peer: never_accepts,
     server: never_served,
   };
 
-  /// A directory whose full path length is exactly `target` bytes.
-  ///
-  /// The ambient `TMPDIR` can already be deep (this very harness keeps long
-  /// temp paths), so the base falls back to `/tmp` when needed to stay short.
   fn dir_of_exact_len(tag: &str, target: usize) -> PathBuf {
     let tag = format!("pa-transport-sun-path-{tag}-{}", std::process::id());
     let base = std::env::temp_dir().join(&tag);
@@ -805,7 +627,6 @@ mod tests {
     while dir.as_os_str().len() + 22 < target {
       dir = dir.join("d".repeat(20));
     }
-    // Pad one final component: appending adds a separator plus the name.
     let pad = target
       .checked_sub(dir.as_os_str().len() + 1)
       .expect("base must leave room for a file name");
@@ -815,9 +636,6 @@ mod tests {
     dir
   }
 
-  /// On Linux an endpoint is an abstract socket: no file appears at its
-  /// path, both connects reach it, and a second bind of the name fails.
-  /// Elsewhere it is a socket file.
   #[tokio::test]
   async fn an_endpoint_binds_by_its_path_and_both_connects_reach_it() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -842,7 +660,6 @@ mod tests {
     let _ = std::fs::remove_file(&socket);
   }
 
-  /// A client refuses a listener whose uid the rule drops, before a frame.
   #[tokio::test]
   async fn a_client_refuses_a_listener_the_rule_drops() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -858,8 +675,6 @@ mod tests {
     let _ = std::fs::remove_file(&socket);
   }
 
-  /// A socket file another program (or an earlier release) bound is
-  /// reached when no abstract socket of that name listens.
   #[tokio::test]
   async fn a_socket_file_is_reached_when_no_abstract_socket_listens() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -869,10 +684,6 @@ mod tests {
     assert!(connect_blocking(&socket, OWN).is_ok());
   }
 
-  /// An abstract endpoint's listener records its pid once bound and
-  /// takes the record away when it closes; a client accepts it only as
-  /// the recorded process: a listener with no record, or another pid on
-  /// record (a squatter of this uid), is refused, the error naming why.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn an_abstract_listener_is_accepted_only_as_the_recorded_process() {
@@ -886,7 +697,6 @@ mod tests {
     drop(listener);
     assert!(!record.exists());
 
-    // A squatter: the name bound without a record.
     let _squatter =
       tokio::net::UnixListener::bind(abstract_address(&socket).expect("name")).expect("bind");
     let error = connect_transport(&socket, OWN)
@@ -899,7 +709,6 @@ mod tests {
     );
     let error = connect_blocking(&socket, OWN).expect_err("refused");
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    // Another pid on record.
     std::fs::write(&record, format!("{}\n", std::process::id() + 1)).expect("record");
     let error = connect_transport(&socket, OWN)
       .await
@@ -911,13 +720,10 @@ mod tests {
         .contains("not by the Eukhe process recorded"),
       "{error}"
     );
-    // The squatter's own pid on record: it is this process.
     std::fs::write(&record, format!("{}\n", std::process::id())).expect("record");
     assert!(connect_transport(&socket, OWN).await.is_ok());
   }
 
-  /// A client waits for a listener that bound but has not recorded its
-  /// pid yet.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn a_client_waits_for_the_record_of_a_listener_that_just_bound() {
@@ -934,8 +740,6 @@ mod tests {
     recorder.await.expect("recorder");
   }
 
-  /// The `/proc/self/fd` re-anchor of a deep socket file exists on Linux
-  /// only.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn a_deep_socket_file_is_reached_through_its_dir() {
@@ -950,7 +754,6 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
   }
 
-  /// A path past the name limit errors clearly.
   #[tokio::test]
   async fn an_endpoint_path_past_the_limit_errors_clearly() {
     let dir = dir_of_exact_len("toolong", 120);

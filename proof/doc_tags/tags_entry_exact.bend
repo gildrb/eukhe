@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tags_entry_exact
-#
-# PROOF: the request decoder answers Got only for a spelled request whose
-# count fits (ptg.req: wire_nat_exact, wire_nat_decoded_fits and
-# wire_bool_exact, item by item); the entry answers a value only when
-# nothing is left after it.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_tags.bend as Dt

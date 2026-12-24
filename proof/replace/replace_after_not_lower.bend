@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW replace_after_not_lower: a daemon not below the
-# client is never Older, so every relation it can have (Same, Newer,
-# Other) keeps it, for every caller (ran.keep)
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

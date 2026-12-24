@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW facts_room_cut_only_for_answer
-#
-# PROOF: LA.fr.cut, peeling a and m together down to a = 0.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

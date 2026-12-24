@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW sel_drag_answers
-#
-# Every answer the code gives a drag is M.quiet or M.moved of its mode with
-# the last press forgotten; M.moved is the spec's sl_moved (LS.ls.moved),
-# and a press's two answers are each that form (sda.pick).
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection
 import ../../laws/selection/drag.bend as SelectionDrag
 import ./base.bend as LS
 
-# an answer kept as its mode and scroll step say
 def sda.Form(r: M.Res) -> Type:
   {r == Selection.sl_moved(Selection.sl_mode(r), Selection.sl_pan_of(r)) : M.Res}
 

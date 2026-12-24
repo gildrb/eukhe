@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fetch_least
-#
-# PROOF: x covers every range, so the last line any range needs, or maxb
-# + 1, is at most x (ds.top_or): min(top, maxb + 1) is at most x; and p +
-# 1 is at most x: so is their max, the fetch.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

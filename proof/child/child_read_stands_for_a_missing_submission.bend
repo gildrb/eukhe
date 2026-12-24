@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_read_stands_for_a_missing_submission
-# No submission: the read one stands alone. A newest submission of
-# another id (the premise): the read one stands before it.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW err_text_entry_unknown_rule
-#
-# PROOF: the rule tag 6 + n reads as itself when it fits and as Bad when
-# too long (ws_nat_read); both ways the rule is Bad, so the request is
-# malformed.
-
 import Base
 import ../../bend/err_text.bend as E
 import ../../bend/ffi_err_text.bend as FE

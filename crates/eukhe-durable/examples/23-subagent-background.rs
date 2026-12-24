@@ -1,10 +1,3 @@
-//! Persistent background subagents. One `subagent` tool lets the main agent start named subagents, message them
-//! (steer or follow up), stop them mid-answer, and list them. Subagents keep working while the main agent
-//! answers the user, and each answer is delivered back to the main agent as a new message once it arrives. Everything
-//! survives a restart: the example closes the Harness while a subagent works and reopens it.
-//! Uses `OpenAI` when `OPENAI_API_KEY` is set, and a scripted faux model otherwise.
-//! Run:
-//!   cargo run -p eukhe-durable --example 23-subagent-background
 use std::future::Future;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -56,7 +49,6 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 async fn main() -> Result<(), BoxError> {
   let args: Vec<String> = std::env::args().skip(1).collect();
   let key = std::env::var("OPENAI_API_KEY").ok();
-  // TS colors its transcript only when stdout is a terminal.
   let style = if std::io::stdout().is_terminal() {
     Style::Color
   } else {
@@ -65,14 +57,7 @@ async fn main() -> Result<(), BoxError> {
   run_styled(&mut std::io::stdout(), &args, key.as_deref(), style).await
 }
 
-/// Runs the example, writing what the TS example prints to `out` (without colors).
-///
-/// `openai_api_key` selects the `OpenAI` branch; the provider itself reads
-/// `OPENAI_API_KEY` from the environment, like TS `openaiProvider()`.
-///
 /// # Errors
-///
-/// Harness and storage failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   args: &[String],
@@ -81,14 +66,12 @@ pub async fn run(
   run_styled(out, args, openai_api_key, Style::Plain).await
 }
 
-/// [`run`] with ANSI colors when `style` is [`Style::Color`].
 async fn run_styled(
   out: &mut (dyn Write + Send),
   _args: &[String],
   openai_api_key: Option<&str>,
   style: Style,
 ) -> Result<(), BoxError> {
-  // Listeners print through a channel; this task writes its lines to `out` in order.
   let (print, mut lines) = unbounded_channel::<String>();
   let ui = Ui {
     print,
@@ -98,7 +81,6 @@ async fn run_styled(
   drain(out, &mut lines, background(ui, openai_api_key.is_some())).await
 }
 
-/// Writes every printed line to `out` while `work` runs, then the rest.
 async fn drain(
   out: &mut (dyn Write + Send),
   lines: &mut UnboundedReceiver<String>,
@@ -118,16 +100,10 @@ async fn drain(
   result
 }
 
-// ─── Product code ────────────────────────────────────────────────────────────
-
-// Each subagent is its own conversation with its own transcript, so it remembers earlier messages. The main
-// conversation keeps a small document that maps subagent names to their conversations. Documents are durable state
-// next to a transcript, changed in commits like entries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Subagent {
   conversation_id: ConversationId,
-  /// Answers already reported to the main agent: several messages can end in one answer, reported once.
   reported: Vec<EntryId>,
 }
 
@@ -141,7 +117,6 @@ fn subagents_initial() -> SubagentsState {
   SubagentsState::default()
 }
 
-/// `app.subagents`; a fork of the main conversation starts without subagents.
 static SUBAGENTS: ConversationDoc<SubagentsState> = match ConversationDoc::define(
   DocDefinition {
     kind: "app.subagents",
@@ -156,7 +131,6 @@ static SUBAGENTS: ConversationDoc<SubagentsState> = match ConversationDoc::defin
   Err(_) => panic!("invalid app.subagents definition"),
 };
 
-/// The Subagents document of a conversation, or the initial value.
 async fn subagents_of(
   reader: &(impl DocumentReaderExt + ?Sized),
   id: ConversationId,
@@ -168,11 +142,6 @@ async fn subagents_of(
   }
 }
 
-// Every task and conversation has an owner, and that decides what an abort or an idle wait reaches: aborting a task
-// aborts what it owns, and waiting for a conversation to be idle waits for its work. A subagent must outlive the main
-// agent's turns, so its conversation is owned by an anchor: a background task that finishes at once. A background task
-// is a boundary: the main agent's Esc and idle waits stop there, but `abort({ background: true })` still reaches past
-// it, so a host can stop everything.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 enum AnchorState {
@@ -216,10 +185,6 @@ fn aborted<S>() -> NextTaskState<S, ()> {
   }
 }
 
-// A reporter delivers one message to a subagent and reports the answer to the main agent. It is a background task
-// too, so the main agent's Esc and idle waits leave it alone. Tasks are durable: each phase ends with a saved
-// checkpoint, and after a restart the task continues from the last one. Request IDs make a repeated submission return
-// the first one, so the subagent gets the message once and the main agent gets the report once.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReporterInput {
@@ -253,7 +218,6 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
           .await
       },
     )
-    // Send the message, wait for its answer, and decide what to report.
     .phase("deliver", |reporter, runtime, task_context| async move {
       let ReporterInput {
         name,
@@ -261,8 +225,6 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
         message,
         follow_up,
       } = reporter.input;
-      // While the subagent is busy, a steer reaches it at its next step and a follow-up after its current
-      // answer.
       let subagent = runtime
         .conversation(conversation_id, &task_context)
         .await?
@@ -281,7 +243,6 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
       let submission = subagent.submit(request, &task_context).await?;
       let settled = submission.wait(&task_context).await?;
       let main_id = runtime.conversation_id();
-      // One commit decides the report and records the answer as delivered, so a restart does not decide again.
       runtime
         .commit(
           move |tx, _| async move {
@@ -290,13 +251,11 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
                 checkpoint: ReporterState::Report { report },
               })
             };
-            // `aborted`: stopped, or withdrawn while queued. Nothing to report.
             if let Some(reason) = settled.state.reason() {
               return Ok(next(
                 (reason != "aborted").then(|| format!("[subagent {name} failed: {reason}]")),
               ));
             }
-            // Always an answered input here.
             let Some(answer) = settled.state.answer() else {
               return Ok(next(None));
             };
@@ -332,9 +291,6 @@ static REPORTER: LazyLock<ReporterTask> = LazyLock::new(|| {
         )
         .await
     })
-    // Post the report as a follow-up input: it starts a turn when the main agent is idle, or waits for its current
-    // answer. If the user presses Esc while it waits in the main agent's queue, it is dropped with the other input;
-    // a report that arrives after Esc starts a new turn.
     .phase("report", |reporter, runtime, task_context| async move {
       if let ReporterState::Report {
         report: Some(report),
@@ -368,7 +324,6 @@ fn text_of(message: &AssistantMessage) -> String {
     .collect()
 }
 
-/// Both tasks belong to the main conversation and are background: its Esc and idle waits skip them.
 fn background_options(conversation_id: ConversationId) -> TaskOptions {
   TaskOptions {
     ownership: TaskOwnership::Conversation,
@@ -378,7 +333,6 @@ fn background_options(conversation_id: ConversationId) -> TaskOptions {
   }
 }
 
-/// The tool's reply; a UI can attach to the subagent's conversation through the call's details.
 fn reply(
   text: String,
   name: Option<&str>,
@@ -403,7 +357,6 @@ fn reply(
   })
 }
 
-/// Arguments of the `subagent` tool.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SubagentArgs {
@@ -440,7 +393,6 @@ async fn execute_subagent(
       let Some(found) = registry.agents.get(&each) else {
         continue;
       };
-      // A conversation is busy while it has a run: from an input until its final answer.
       let busy = api
         .snapshot(&LIVE_DOC, found.conversation_id, &call_context)
         .await?
@@ -464,7 +416,6 @@ async fn execute_subagent(
 
   if action == "stop" {
     if let Some(agent) = agent {
-      // Aborts the subagent's current answer and tools and drops its queued messages. It stays usable.
       api
         .conversation(agent.conversation_id, &call_context)
         .await?
@@ -482,7 +433,6 @@ async fn execute_subagent(
     return reply(format!("{action} needs a message."), Some(&name), None);
   };
 
-  // spawn and send: one commit starts a reporter for the message.
   let (main_id, task_id) = (api.conversation_id(), api.task_id());
   let committed_name = name.clone();
   let result = api
@@ -502,11 +452,9 @@ async fn execute_subagent(
               background_options(main_id),
             )
             .await?;
-          // Owned by a task of the main conversation: starts as a copy of the main agent.
           let child = tx
             .create_conversation(ConversationOwnership::Task { task_id: anchor })
             .await?;
-          // Subagents cannot start subagents, and know who they are.
           configure(
             &tx,
             child.id,
@@ -593,14 +541,10 @@ fn subagent_tool() -> Arc<ToolRegistration> {
             execute_subagent(args, api, call_context).await
         },
     );
-  // A call interrupted by a crash is not rerun: repeating `stop` could stop newer work. The model sees that the call
-  // was interrupted and can check with `status`.
   tool.replay = Some(ToolReplay::Unsafe);
   define_tool(tool)
 }
 
-// The task definitions come with the extension, so pending reporters resume after a restart once the host installs
-// it again.
 static SUBAGENT_TOOLS: LazyLock<Arc<Extension>> = LazyLock::new(|| {
   define_extension(Extension {
     tasks: vec![ANCHOR.erase(), REPORTER.erase()],
@@ -608,8 +552,6 @@ static SUBAGENT_TOOLS: LazyLock<Arc<Extension>> = LazyLock::new(|| {
     ..Extension::named("subagent-tools")
   })
 });
-
-// ─── Host setup ─────────────────────────────────────────────────────────────
 
 fn answer(text: &str) -> AssistantMessage {
   faux_assistant_message(
@@ -642,9 +584,7 @@ fn blocks_text(blocks: &[UserContentBlock]) -> String {
     .collect()
 }
 
-/// The main agent and the subagent share one scripted model, which answers each request by its last message.
 fn route(messages: &[Message]) -> AssistantMessage {
-  // System messages carry prompt changes; the request is about the message before them.
   let last = messages
     .iter()
     .rev()
@@ -658,11 +598,9 @@ fn route(messages: &[Message]) -> AssistantMessage {
     Some(Message::ToolResult(message)) => blocks_text(&message.content),
     Some(Message::System(_)) | None => String::new(),
   };
-  // The main agent repeats what the tool said.
   if matches!(last, Some(Message::ToolResult(_))) {
     return answer(&format!("OK. {text}"));
   }
-  // The main agent.
   if text.contains("Start a subagent") {
     return call(&[
       ("action", "spawn"),
@@ -693,7 +631,6 @@ fn route(messages: &[Message]) -> AssistantMessage {
   if text.contains("[subagent") {
     return answer("Noted.");
   }
-  // The subagent: short answers, and a long chapter walk-through that is stopped halfway.
   if text.contains("Summarize the plot") {
     return answer("A whale, a captain, an obsession.");
   }
@@ -738,17 +675,12 @@ async fn open(
   Ok((harness, root))
 }
 
-// ─── UI: the main conversation's transcript, as a user would see it ───
-
-/// Whether the transcript is printed with ANSI colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Style {
   Plain,
   Color,
 }
 
-/// What the transcript printed so far: the newest entry whose `message_end`
-/// it handled, and how many tool results it showed.
 #[derive(Debug, Clone, Copy, Default)]
 struct Progress {
   last_entry: Option<EntryId>,
@@ -759,7 +691,6 @@ struct Progress {
 struct Ui {
   print: UnboundedSender<String>,
   style: Style,
-  /// Shared by every stream the UI follows, across the restart.
   progress: Arc<watch::Sender<Progress>>,
 }
 
@@ -772,11 +703,9 @@ impl Ui {
   }
 
   fn line(&self, line: String) {
-    // The receiver lives until `run` returns.
     let _ = self.print.send(line);
   }
 
-  /// TS `/^\[subagent (\S+) ([^\]]*)\] ?(.*)$/s`: name, status, and rest of a subagent report.
   fn parse_report(text: &str) -> Option<(&str, &str, &str)> {
     let rest = text.strip_prefix("[subagent ")?;
     let name_end = rest.find(char::is_whitespace)?;
@@ -813,7 +742,6 @@ impl Ui {
           UserContent::Text(text) => text.clone(),
           UserContent::Blocks(blocks) => blocks_text(blocks),
         };
-        // Input is either the user or a subagent's report, which arrives whenever the subagent is done.
         match Self::parse_report(&text) {
           None => self.line(format!(
             "\n{} {}",
@@ -853,9 +781,7 @@ impl Ui {
     }
   }
 
-  /// Resolve once the transcript printed the `message_end` of `entry`.
   async fn printed(&self, entry: EntryId) {
-    // The sender lives in the UI, which outlives this wait.
     let _ = self
       .progress
       .subscribe()
@@ -863,7 +789,6 @@ impl Ui {
       .await;
   }
 
-  /// Resolve once the transcript showed more than `count` tool results.
   async fn tool_results_beyond(&self, count: usize) {
     let _ = self
       .progress
@@ -876,7 +801,6 @@ impl Ui {
     self.progress.borrow().tool_results
   }
 
-  /// Print the main conversation's messages as they are committed. Subagents work in their own conversations.
   async fn follow(&self, harness: &Harness, id: ConversationId) -> SessionResult<AgentEventStream> {
     let stream = watch_events(harness, id, &BACKGROUND_CONTEXT).await?;
     let ui = self.clone();
@@ -890,7 +814,6 @@ impl Ui {
   }
 }
 
-/// Say something to the main agent and wait for its answer.
 async fn say(root: &Conversation, text: &str) -> SessionResult<()> {
   let context = &*BACKGROUND_CONTEXT;
   root
@@ -910,7 +833,6 @@ async fn say(root: &Conversation, text: &str) -> SessionResult<()> {
   Ok(())
 }
 
-/// Wait until every message to a subagent was answered and reported, and the main agent has reacted.
 async fn settle(harness: &Harness, root: &Conversation, ui: &Ui) -> SessionResult<()> {
   let context = &*BACKGROUND_CONTEXT;
   let reporters = subagents_of(harness, root.id(), context).await?.reporters;
@@ -918,8 +840,6 @@ async fn settle(harness: &Harness, root: &Conversation, ui: &Ui) -> SessionResul
     harness.wait_for_task(id, context).await?;
   }
   root.wait_for_idle(context).await?;
-  // Event callbacks run after their commit; let the last ones print. TS waits 50 ms; this waits until the
-  // transcript printed the newest message entry.
   let newest = root
     .entries(ConversationEntryQuery::default(), 20, None, context)
     .await?
@@ -932,7 +852,6 @@ async fn settle(harness: &Harness, root: &Conversation, ui: &Ui) -> SessionResul
   Ok(())
 }
 
-/// Poll `check` for up to 10 seconds.
 async fn until<F, Fut>(mut check: F) -> SessionResult<()>
 where
   F: FnMut() -> Fut,
@@ -984,7 +903,6 @@ async fn background(ui: Ui, openai: bool) -> Result<(), BoxError> {
   if openai {
     models.set_provider(openai_provider());
   } else {
-    // It streams its answers at 50 tokens per second, like a slow real model.
     let faux = faux_provider(RegisterFauxProviderOptions {
       tokens_per_second: Some(50.0),
       ..RegisterFauxProviderOptions::default()
@@ -995,7 +913,6 @@ async fn background(ui: Ui, openai: bool) -> Result<(), BoxError> {
       model_id: "faux-1".to_owned(),
     };
     let step = FauxResponseStep::factory(|request, _, _, _| Ok(route(request.messages())));
-    // More responses than the script needs; each request takes the next one.
     faux.set_responses(vec![step; 40]);
   }
   let registry = create_registry();
@@ -1007,7 +924,6 @@ async fn background(ui: Ui, openai: bool) -> Result<(), BoxError> {
   let (mut harness, mut root) = open(directory.path(), &models, &registry, &model).await?;
   let mut streams = vec![ui.follow(&harness, root.id()).await?];
 
-  // The main agent answers at once; the subagent's answer is reported back when it arrives.
   say(
     &root,
     "Start a subagent named reader that summarizes Moby Dick.",
@@ -1015,7 +931,6 @@ async fn background(ui: Ui, openai: bool) -> Result<(), BoxError> {
   .await?;
   settle(&harness, &root, &ui).await?;
 
-  // A long request, stopped while the subagent is still answering.
   say(&root, "Ask reader to summarize every chapter.").await?;
   until(|| working(&harness, &root, "reader")).await?;
   say(&root, "Stop reader.").await?;
@@ -1024,7 +939,6 @@ async fn background(ui: Ui, openai: bool) -> Result<(), BoxError> {
   say(&root, "What are my subagents doing?").await?;
   settle(&harness, &root, &ui).await?;
 
-  // The process stops while the subagent works on a message; after the restart its answer still arrives.
   let before = reporter_count(&harness, &root).await?;
   let shown = ui.tool_results();
   root
@@ -1040,7 +954,6 @@ async fn background(ui: Ui, openai: bool) -> Result<(), BoxError> {
     )
     .await?;
   until(|| async { Ok(reporter_count(&harness, &root).await? > before) }).await?;
-  // TS polls every 10 ms, by which time the tool's result is committed and shown; wait for it here.
   ui.tool_results_beyond(shown).await;
   harness.close(context).await?;
   ui.line(ui.color(2, "\n  (process restarts)"));

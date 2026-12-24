@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW facts_fit_ceiling_is_the_cap
-#
-# PROOF: without a caller's cap both sides shrink mm through the window;
-# with one, the code's sum-avoiding ceiling is min(x + b, mm)
-# (LA.w2.cap_sum), which the cap shrinks the same way.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

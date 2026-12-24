@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_empty_cache_spawns_all
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow

@@ -17,27 +17,19 @@ use crate::scheduled_jobs::{job_is_live, job_wire, session_artifact_dir, wire_he
 use crate::session_store::read_session_info;
 use crate::supervisor::Supervisor;
 
-/// The catalog merge forwards (TS `forwardToWorker(worker, command, 5000)`).
 const CATALOG_FORWARD_TIMEOUT_MS: u64 = 5000;
 
-/// Why a scheduled add did not promote the owned worker.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PromoteError {
-  /// The cleared ownership did not persist.
   #[error("{source}")]
   Persist {
     #[source]
     source: anyhow::Error,
   },
-  /// Another client owns the session.
   #[error("Session is not owned by this client")]
   NotOwner,
 }
 
-/// One passive scheduled job: a job in the session-artifacts tree whose
-/// session has no live worker (TS `{ rootSessionFile, job, info }`; the
-/// root-session walk feeds the TS wake timers, which this port keeps out
-/// of the protocol arms).
 #[derive(Clone)]
 pub(crate) struct PassiveJob {
   pub(crate) job: AgentCronJob,
@@ -45,25 +37,11 @@ pub(crate) struct PassiveJob {
   canonical_session_file: String,
 }
 
-/// The supervisor-side passive scheduled-jobs snapshot the catalog READ
-/// paths serve (TS #2487 `passiveScheduledJobs`): the artifacts-tree scan
-/// runs once per generation instead of once per request, so N concurrent
-/// catalog requests share one scan instead of enqueuing N. Daemon-owned
-/// mutations drop it; a served snapshot older than
-/// [`PASSIVE_CATALOG_REFRESH_MS`] re-scans in the background
-/// (stale-while-revalidate: requests that arrive during the refresh keep
-/// answering from bounded-stale rows).
 pub(crate) struct PassiveCatalogSnapshot {
-  /// Every passive job the scan saw, before the active-status filter:
-  /// `include_inactive` callers filter per read, so one snapshot serves
-  /// both catalog spellings.
   pub(crate) rows: Vec<PassiveJob>,
-  /// When the scan completed.
   pub(crate) scanned_at: std::time::Instant,
 }
 
-/// How long a served passive snapshot may stay served before a background
-/// refresh re-scans (TS `PASSIVE_SCHEDULED_JOBS_REFRESH_MS`).
 const PASSIVE_CATALOG_REFRESH_MS: u64 = 5_000;
 
 impl PassiveCatalogSnapshot {
@@ -72,12 +50,10 @@ impl PassiveCatalogSnapshot {
   }
 }
 
-/// The default listing and passive management cut, before deduplication.
 fn listed_job(job: &AgentCronJob, include_inactive: bool) -> bool {
   include_inactive || job_is_live(job)
 }
 
-/// A worker's unfiltered catalog serves both listing and owner search.
 fn unfiltered_cron_list() -> DaemonCommand {
   DaemonCommand::CronList {
     id: None,
@@ -87,8 +63,6 @@ fn unfiltered_cron_list() -> DaemonCommand {
   }
 }
 
-/// Successful replies without a rows array are good empty snapshots.
-/// Consume the response so the worker's entire JSON tree need not be cloned.
 fn catalog_rows(mut data: Option<Value>, field: &str) -> Vec<Value> {
   let rows = data
     .as_mut()
@@ -121,9 +95,6 @@ fn catalog_success(command_id: &str, type_name: &str, data: Value) -> (Vec<Value
   local_reply(&response_success(Some(command_id), type_name, Some(data)))
 }
 
-/// TS `sortCronJobs`: by next run time, jobs without one last. The ISO
-/// timestamps share one format, so the string compare matches the TS
-/// epoch compare.
 fn sort_cron_jobs(jobs: &mut [AgentCronJob]) {
   fn key(job: &AgentCronJob) -> (bool, Option<&str>) {
     (job.next_run_at.is_none(), job.next_run_at.as_deref())
@@ -131,9 +102,6 @@ fn sort_cron_jobs(jobs: &mut [AgentCronJob]) {
   jobs.sort_by(|left, right| key(left).cmp(&key(right)));
 }
 
-/// Every scheduled job in the agent's session artifacts (per-session and
-/// per-child RLM partitions, two levels). `scheduled-jobs.json` is the only
-/// write path; this scan only reads it.
 pub(crate) fn scan_scheduled_jobs(agent_dir: &Path) -> Vec<AgentCronJob> {
   let artifacts_root = agent_dir.join("session-artifacts");
   let Ok(entries) = std::fs::read_dir(&artifacts_root) else {
@@ -148,8 +116,6 @@ pub(crate) fn scan_scheduled_jobs(agent_dir: &Path) -> Vec<AgentCronJob> {
   jobs
 }
 
-/// The `scheduled-jobs.json` files one level under an artifacts partition
-/// root entry (per-session and per-child partitions).
 fn scheduled_job_files(partition: &Path) -> Vec<PathBuf> {
   let mut paths = vec![partition.join("scheduled-jobs.json")];
   if let Ok(children) = std::fs::read_dir(partition) {
@@ -161,16 +127,6 @@ fn scheduled_job_files(partition: &Path) -> Vec<PathBuf> {
 }
 
 impl Supervisor {
-  /// The boot's dormant-scheduled-jobs report (the no-auto-resume
-  /// contract): scan `scheduled-jobs.json` for ACTIVE jobs that read as
-  /// DUE and whose session has no live worker — and report them, never
-  /// wake them. A daemon boot never creates a worker for a session the
-  /// user did not ask for: a schedule fires only while its session is
-  /// live (the worker's own in-process scheduler claims due jobs once the
-  /// user resumes the session), and the dormant rows stay surfaced by
-  /// the agents-view heartbeat catalog (`heartbeats_list`'s passive rows)
-  /// instead of auto-firing. Runs after the boot's adoption pass, so a
-  /// due job on an adopted live session is not reported.
   pub(crate) async fn report_dormant_scheduled_jobs(self: &Arc<Self>) {
     let jobs = scan_scheduled_jobs(&self.options.agent_dir);
     let now = crate::util::now_ms();
@@ -202,10 +158,6 @@ impl Supervisor {
     ));
   }
 
-  /// `collectPassiveScheduledJobs`: the scheduled jobs stored under the
-  /// session-artifacts tree whose session file still exists, is still
-  /// active, and has no live worker. Live workers own their jobs; the
-  /// supervisor only merges what no worker can list.
   async fn collect_passive_scheduled_jobs(&self, include_inactive: bool) -> Vec<PassiveJob> {
     let resident_files = self.registry.session_files().await;
     let agent_dir = self.options.agent_dir.clone();
@@ -223,16 +175,12 @@ impl Supervisor {
       .await
   }
 
-  /// Filesystem work stays in the blocking pool; ownership is classified
-  /// afterward, when workers registered during the scan are visible.
   fn scan_passive_candidates(agent_dir: &Path, include_inactive: bool) -> Vec<PassiveJob> {
     let mut out = Vec::new();
     for job in scan_scheduled_jobs(agent_dir) {
       if !listed_job(&job, include_inactive) {
         continue;
       }
-      // The session still exists: its storage directory, or a
-      // legacy file not imported yet.
       let session_file = Path::new(&job.session_file);
       if !session_file.exists() {
         continue;
@@ -273,11 +221,6 @@ impl Supervisor {
     out
   }
 
-  /// The passive rows a catalog READ serves (TS #2487
-  /// `catalogPassiveScheduledJobs`): the shared snapshot when present
-  /// (re-scanning in the background once past the refresh window), or
-  /// one shared in-flight scan when cold. Mutation arms keep the fresh
-  /// scan (TS `collectPassiveScheduledJobs` durable truth).
   pub(crate) async fn passive_catalog_rows(
     self: &Arc<Self>,
     include_inactive: bool,
@@ -296,9 +239,6 @@ impl Supervisor {
     rows
   }
 
-  /// The active-status filter over raw scan rows (TS
-  /// `activeScheduledJobs`): the default spelling keeps active and
-  /// paused rows, `include_inactive` keeps everything.
   fn filter_passive_rows_with(include_inactive: bool, rows: &[PassiveJob]) -> Vec<PassiveJob> {
     rows
       .iter()
@@ -307,17 +247,8 @@ impl Supervisor {
       .collect()
   }
 
-  /// The shared passive scan (TS `passiveScheduledJobsScan ??=`): one
-  /// scan at a time; callers that waited behind the first scan's gate
-  /// serve the snapshot it just stored instead of scanning again. The
-  /// scan claims the publish epoch when it starts (TS
-  /// `claimPassiveScheduledJobsEpoch`): it may store only while it still
-  /// owns the newest epoch, so a scan that raced an invalidation never
-  /// republishes its pre-mutation rows as a fresh snapshot.
   async fn shared_passive_scan(self: &Arc<Self>) -> Vec<PassiveJob> {
     let _gate = self.passive_scan_gate.lock().await;
-    // Double-check: the scan that finished while this caller waited on
-    // the gate refreshed the snapshot already.
     let still_fresh = self
       .passive_catalog
       .lock()
@@ -343,10 +274,6 @@ impl Supervisor {
     rows
   }
 
-  /// Kick the background stale-while-revalidate refresh (TS `??=`'s one
-  /// in-flight scan): a reader that arrives while a refresh is already
-  /// queued shares it instead of spawning another task; a failure only
-  /// logs, the next read retries.
   fn spawn_shared_passive_scan(self: &Arc<Self>) {
     if self.passive_scan_pending.swap(true, Ordering::SeqCst) {
       return;
@@ -360,16 +287,6 @@ impl Supervisor {
     });
   }
 
-  /// Warm the passive scheduled-jobs snapshot at daemon boot (the
-  /// input-latency lane): the first selector-less catalog read after boot
-  /// would otherwise run the whole session-artifacts scan inline — the
-  /// operator's 289-partition tree measured ~835ms inside the client's
-  /// open, past the interactive surface's dock fold — while the boot
-  /// itself has idle time before the first client arrives. The warmup is
-  /// the same shared scan a cold read runs (one scan, generation-stamped,
-  /// stored by the identical rules); every later invalidation, mutation,
-  /// and stale-while-revalidate refresh keeps its semantics. A client
-  /// that connects before the scan lands joins it exactly as today.
   pub(crate) fn spawn_passive_catalog_warmup(self: &Arc<Self>) {
     let supervisor = Arc::clone(self);
     tokio::spawn(async move {
@@ -377,11 +294,6 @@ impl Supervisor {
     });
   }
 
-  /// The boot warmup's adopt-pass ordering (serve's watch dance,
-  /// lifted here for the pin below): the warmup only starts once the
-  /// boot's adopt pass has settled the registry (or its signal sender
-  /// is gone — the fail-open path: a degraded boot keeps the
-  /// pre-warmup cold-read behavior, never a colder one).
   pub(crate) async fn wait_for_adoption_signal(signal: &mut tokio::sync::watch::Receiver<bool>) {
     loop {
       if *signal.borrow() {
@@ -393,21 +305,11 @@ impl Supervisor {
     }
   }
 
-  /// Invalidate the passive snapshot (TS #2487
-  /// `invalidatePassiveScheduledJobs`): claim the publish epoch so an
-  /// in-flight scan can no longer store, then drop the snapshot — every
-  /// daemon-owned scheduled-job mutation, the saved-session
-  /// delete/rename paths, and a worker-residency change call this, so
-  /// the next read rescans instead of serving pre-mutation rows.
   pub(crate) fn invalidate_passive_catalog(&self) {
     self.passive_catalog_epoch.fetch_add(1, Ordering::SeqCst);
     *self.passive_catalog.lock().unwrap() = None;
   }
 
-  /// A passive job's artifact store (TS `AgentCronJobStore
-  /// .forSessionArtifacts()` + `registerSessionArtifact`): the same
-  /// partitioned store the owning worker uses, so a passive mutation is
-  /// the durable write a woken worker would have made.
   fn passive_job_store(info: &crate::session_store::SessionInfo) -> AgentCronJobStore {
     let store = AgentCronJobStore::for_session_artifacts();
     if let Some(dir) = session_artifact_dir(&info.path, &info.id) {
@@ -416,14 +318,6 @@ impl Supervisor {
     store
   }
 
-  /// `broadcastHeartbeatsChanged` (TS #2487): every daemon-owned
-  /// scheduled-job mutation AND a worker-residency change lands here —
-  /// the passive snapshot drops (claiming its epoch) so the next read
-  /// rescans instead of serving pre-mutation rows, and every connected
-  /// client re-reads the catalog (the TS site writes the
-  /// `heartbeats_changed` frame to each client in its set, with no
-  /// scheduling-surface filter: a re-read that arrives on any
-  /// connection is what keeps a session-scoped catalog view fresh too).
   pub(crate) fn broadcast_heartbeats_changed(&self) {
     self.invalidate_passive_catalog();
     let _ = self.events.send((
@@ -432,8 +326,6 @@ impl Supervisor {
     ));
   }
 
-  /// Forward one command to a resident with the catalog timeout,
-  /// answering its response (TS `forwardToWorker(worker, command, 5000)`).
   pub(crate) async fn forward_with_catalog_timeout(
     &self,
     resident: &Arc<ResidentWorker>,
@@ -445,8 +337,6 @@ impl Supervisor {
       .await
   }
 
-  /// Selector-less `cron_list` (TS supervisor arm): merge every live
-  /// worker's jobs with the passive ones and answer the sorted catalog.
   pub(crate) async fn handle_cron_list_catalog(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -515,16 +405,6 @@ impl Supervisor {
     catalog_success(command_id, type_name, json!({ "jobs": jobs }))
   }
 
-  /// Selector-less `heartbeats_list` (TS supervisor arm): merge every
-  /// live worker's heartbeats with the passive heartbeat jobs; the
-  /// passive rows carry the saved session's name and first message.
-  ///
-  /// Each worker serves its last-good snapshot when it cannot answer a
-  /// fresh list (TS `worker.heartbeatSnapshot`): a busy turn must not
-  /// empty the merged catalog while the worker's scheduler keeps firing.
-  /// A worker with no usable snapshot fails the whole response (TS
-  /// `failed`), so the client keeps its own last catalog instead of
-  /// reading a partial merge as an emptied one.
   pub(crate) async fn handle_heartbeats_list_catalog(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -545,8 +425,6 @@ impl Supervisor {
         let response = self
           .forward_with_catalog_timeout(&resident, command, client_id)
           .await;
-        // TS `heartbeatsFromResponse`: a success without a rows array is
-        // an empty catalog (a good snapshot), not a failure.
         if response.success {
           catalog_rows(response.data, "heartbeats")
         } else {
@@ -600,9 +478,6 @@ impl Supervisor {
     catalog_success(command_id, type_name, json!({ "heartbeats": heartbeats }))
   }
 
-  /// `heartbeat_manage` (TS supervisor arm): a passive job is managed
-  /// against its durable store - no worker wake just to flip a status;
-  /// anything else resolves the live worker and forwards.
   pub(crate) async fn handle_heartbeat_manage_catalog(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -628,21 +503,15 @@ impl Supervisor {
         passive.job.id == *job_id && passive.job.active_session_id == *active_session_id
       });
     if let Some(passive) = passive {
-      // Recheck live ownership right before the shared-store write: a
-      // worker that registered after the passive scan owns its job.
       let owned_elsewhere = self
         .registry
         .owns_session_file_path(&passive.job.session_file, &passive.canonical_session_file)
         .await;
       if !owned_elsewhere {
         let store = Self::passive_job_store(&passive.info);
-        // A passive row that cannot be managed falls through to the
-        // live-worker route (TS: the same `if (heartbeat)` guard).
         if let Ok(Some(heartbeat)) = store.manage_heartbeat(
           active_session_id,
           job_id,
-          // The TS store treats any non-pause/non-stop action
-          // as resume.
           wire_heartbeat_action(action.as_str()).unwrap_or(HeartbeatManagementAction::Resume),
           crate::util::now_ms(),
         ) {
@@ -657,15 +526,11 @@ impl Supervisor {
         }
       }
     }
-    // No passive job managed: the live worker owns the heartbeat.
     self
       .route_client_command(command, client_id, attached, command_id, type_name, None)
       .await
   }
 
-  /// `cron_add` (TS supervisor arm): forward to the resolved worker and
-  /// promote the owned session when the command asks for it (TS
-  /// `promoteOwnedWorker` after a successful add).
   pub(crate) async fn handle_cron_add_catalog(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -679,8 +544,6 @@ impl Supervisor {
       .await
   }
 
-  /// `heartbeat_set` (TS supervisor arm): the same forward-plus-promote
-  /// path as `cron_add`.
   pub(crate) async fn handle_heartbeat_set_catalog(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -694,9 +557,6 @@ impl Supervisor {
       .await
   }
 
-  /// The shared `cron_add`/`heartbeat_set` supervisor path: resolve and
-  /// forward, then promote the owner when the command carried
-  /// `promoteOwnedSession` and the worker answered success.
   async fn route_scheduled_add(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -731,7 +591,7 @@ impl Supervisor {
     let selector = command.active_session_id().map_or_default(str::to_string);
     let promoted = match self.registry.resolve(&selector).await {
       Ok(resident) => self.promote_owned_worker(&resident, client_id).await,
-      Err(_) => Ok(()), // the worker it answered for is gone; nothing to promote
+      Err(_) => Ok(()),
     };
     if let Err(error) = promoted {
       return catalog_failure(command_id, type_name, &error.to_string());
@@ -739,8 +599,6 @@ impl Supervisor {
     outcome
   }
 
-  /// `promoteOwnedWorker` (TS supervisor helper): clear this client's
-  /// ownership, persist the descriptor, and stamp the promotion marker.
   pub(crate) async fn promote_owned_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -772,8 +630,6 @@ impl Supervisor {
         }
         Ok(())
       }
-      // An already-promoted session stays promoted; a foreign owner
-      // was never this client's to promote.
       None
         if descriptor
           .rest
@@ -787,10 +643,6 @@ impl Supervisor {
     }
   }
 
-  /// Selector-less `cron_cancel` (TS supervisor arm): find the live
-  /// worker that owns the job (by listing its catalog, inactive
-  /// included), else cancel the passive job in its durable store, else
-  /// answer the TS unknown-job error.
   pub(crate) async fn handle_cron_cancel_catalog(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -801,8 +653,6 @@ impl Supervisor {
     let DaemonCommand::CronCancel { job_id, .. } = command else {
       return catalog_failure(command_id, type_name, "invalid command");
     };
-    // The owner search lists each worker's catalog with the inactive
-    // cut open (TS forwards `{ type: "cron_list", includeInactive: true }`).
     let listing_command = unfiltered_cron_list();
     for resident in self.live_workers_in_creation_order().await {
       let listing = self
@@ -811,7 +661,6 @@ impl Supervisor {
       if !listing.success {
         continue;
       }
-      // Owner search only needs the id, even on an otherwise malformed row.
       let owns_job = catalog_rows(listing.data, "jobs")
         .iter()
         .any(|job| job.get("id").and_then(Value::as_str) == Some(job_id));
@@ -860,8 +709,6 @@ impl Supervisor {
 mod tests {
   use super::*;
 
-  /// A worker registering while the blocking artifact scan is in flight
-  /// owns its job before the passive path can write to the shared store.
   #[tokio::test(start_paused = true)]
   async fn a_worker_registered_during_the_scan_gets_its_heartbeat_manage() {
     use crate::registry::{ResidentWorker, WorkerReply};
@@ -1019,14 +866,6 @@ mod tests {
     );
   }
 
-  /// The passive-catalog warmup (the input-latency lane): the boot's
-  /// warm scan stores the snapshot with NO read anywhere, and the first
-  /// catalog read serves that stored snapshot instead of scanning the
-  /// artifacts tree inline. The second half is the discriminating
-  /// observable: after the warm snapshot lands, the fixture's
-  /// `scheduled-jobs.json` is deleted behind the daemon's back, and the
-  /// first read STILL answers the warm row — a read that scanned inline
-  /// at that moment would see the deleted fixture and answer nothing.
   #[tokio::test]
   async fn the_passive_catalog_warms_at_boot_and_the_first_read_serves_the_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -1086,12 +925,8 @@ mod tests {
       .expect("supervisor"),
     );
 
-    // The boot warmup (what `serve` spawns beside its other boot
-    // passes): the scan runs with no catalog read anywhere.
     supervisor.spawn_passive_catalog_warmup();
 
-    // The warm snapshot lands on its own: one row, the fixture's
-    // heartbeat. No `heartbeats_list`/`cron_list` was issued.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
       let warm_rows = supervisor
@@ -1121,14 +956,6 @@ mod tests {
     assert_eq!(rows[0].job.session_file, session_file.display().to_string());
   }
 
-  /// The boot warmup's adopt-pass ordering (the pre-bar review's race
-  /// finding): the warmup's scan consults the registry's live-worker
-  /// filter, so it must wait out the boot's adopt pass — a scan that
-  /// raced adoption would cache the just-adopted worker's artifacts as
-  /// a passive row and serve the stale row for the snapshot's refresh
-  /// window (adoption never invalidates the catalog). The pin: with the
-  /// adopt signal unfired the snapshot never lands; once the signal
-  /// fires, it does.
   #[tokio::test]
   async fn the_boot_warmup_waits_out_the_adopt_pass_before_scanning() {
     let dir = tempfile::tempdir().expect("temp dir");

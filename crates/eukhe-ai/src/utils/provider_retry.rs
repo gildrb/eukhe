@@ -13,24 +13,15 @@ use eukhe_types::calendar::checked_epoch_ms;
 
 const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
 
-/// Options of [`retry_provider_request`].
 #[derive(Debug, Clone, Default)]
 pub struct ProviderRetryOptions {
-  /// Retries after the first attempt. Default 0.
   pub max_retries: Option<u32>,
-  /// Cap on a server-requested delay; above it the request fails at once.
-  /// Default 60 000; 0 disables the cap.
   pub max_retry_delay_ms: Option<f64>,
   pub signal: Option<AbortSignal>,
-  /// HTTP statuses that fail at once although the default policy would retry them.
   pub no_retry_statuses: Vec<u16>,
 }
 
 impl ProviderRetryOptions {
-  /// The retry policy of one provider request: its abort signal, its retry
-  /// budget and delay cap. `default_max_retries` fills a request that sets
-  /// none (the classifier and capability dialects retry twice); no status
-  /// is exempt unless the caller adds it.
   #[must_use]
   pub fn of<M>(
     request: &crate::types::ProviderRequestOptions<M>,
@@ -45,8 +36,6 @@ impl ProviderRetryOptions {
   }
 }
 
-/// A provider SDK error (`status` and `headers` properties present, `status`
-/// undefined or a number, `headers` undefined or `Headers`).
 struct ProviderError<'a> {
   status: Option<f64>,
   headers: Option<&'a HeaderMap>,
@@ -139,20 +128,15 @@ fn server_delay_ms(headers: &HeaderMap) -> Option<f64> {
   delay.is_finite().then_some(delay)
 }
 
-/// The twelve English month spellings, in calendar order; a month's ordinal
-/// is its index plus one. Exact case: both header parsers accept only these
-/// spellings.
 const MONTHS: [&str; 12] = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Month spelling and clock acceptance differ across provider headers.
 fn month_number(name: &[u8]) -> Option<u8> {
   let name = std::str::from_utf8(name).ok()?;
   month_ordinal(name)
 }
 
-/// The calendar ordinal of an exact spelling from [`MONTHS`].
 pub(crate) fn month_ordinal(name: &str) -> Option<u8> {
   let position = MONTHS.iter().position(|month| *month == name)?;
   u8::try_from(position + 1).ok()
@@ -189,14 +173,12 @@ impl<'a> HttpDate<'a> {
     })
   }
 
-  /// Both cloud signing and OAuth require exactly six fields and literal GMT.
   pub(crate) fn gmt(value: &'a str) -> Option<Self> {
     let mut fields = value.split_whitespace();
     let date = Self::read_fields(&mut fields, |name| month_number(name.as_bytes()))?;
     (fields.next()? == "GMT" && fields.next().is_none()).then_some(date)
   }
 
-  /// Stream failures only require a zone field; trailing fields are ignored.
   pub(super) fn stream_header(value: &'a str) -> Option<Self> {
     let mut fields = value.split_whitespace();
     let date = Self::read_fields(&mut fields, folded_month)?;
@@ -222,8 +204,6 @@ fn clock_prefix(fields: &mut std::str::Split<'_, char>) -> Option<[i64; 3]> {
   ])
 }
 
-/// `Date.parse` of an HTTP-date (RFC 9110: IMF-fixdate, obsolete RFC 850,
-/// or asctime), the formats a `Retry-After` date takes, in Unix milliseconds.
 pub(crate) fn parse_http_date(text: &str) -> Option<f64> {
   let mut parts = [""; 6];
   let mut count = 0;
@@ -232,14 +212,12 @@ pub(crate) fn parse_http_date(text: &str) -> Option<f64> {
     count += 1;
   }
   let (day, month, year, time) = match &parts[..count] {
-    // IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`; asctime: `Sun Nov  6 08:49:37 1994`.
     [_, day, month, year, time, "GMT"] | [_, month, day, time, year] => (
       day.parse().ok()?,
       folded_month(month)?,
       year.parse::<i64>().ok()?,
       *time,
     ),
-    // RFC 850: `Sunday, 06-Nov-94 08:49:37 GMT`.
     [_, date, time, "GMT"] => {
       let mut fields = date.split('-');
       let day = fields.next()?.parse().ok()?;
@@ -280,7 +258,6 @@ fn create_abort_error() -> Thrown {
   ErrorObject::named("AbortError", "Request aborted").thrown()
 }
 
-/// Sleep `ms` (at least 0) unless `signal` aborts.
 async fn abortable_sleep(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Thrown> {
   let Some(signal) = signal else {
     tokio::time::sleep(timer_duration(ms)).await;
@@ -289,15 +266,7 @@ async fn abortable_sleep(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Th
   sleep(ms, signal).await.map_err(|_| create_abort_error())
 }
 
-/// Reproduce the retry behavior of the `OpenAI` and Anthropic SDKs with an
-/// interruptible backoff sleep (their built-in timers ignore the request
-/// signal, so callers run the SDK request with no retries and wrap it here).
-/// Server-requested delays above `max_retry_delay_ms` fail at once.
-///
 /// # Errors
-///
-/// The last request error; an `AbortError` ("Request aborted") when the
-/// signal aborts; the retry-delay cap error.
 pub async fn retry_provider_request<T, F, Fut>(
   mut request: F,
   options: &ProviderRetryOptions,
@@ -368,7 +337,6 @@ mod tests {
     .thrown()
   }
 
-  /// A request that fails with `errors` in order, then succeeds with "ok".
   fn request(
     errors: Vec<Thrown>,
     calls: Arc<AtomicU32>,

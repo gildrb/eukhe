@@ -1,61 +1,9 @@
-# eukhe: the laws of area work
-
 import Base
 import ../bend/ffi_work.bend as FW
 import ../bend/progress.bend as Pr
 import ../bend/wire.bend as Wr
 import ./base.bend as LawsBase
 
-# ---- the work ledger and the prior check (bend/ffi_work.bend, id 83) ----
-#
-# LAWS: the entry of the compiled Bend core for the session's work: a
-# stepper, the work ledger the host keeps per conversation
-# (crates/eukhe-core/src/durable/children/work.rs `WorkLedger`, read by the
-# subagent watch in eukhe-daemon worker/run_outcome.rs and by the
-# autonomous run's loop), and a call, the prior check the autonomous run's
-# progress check compares with (the check itself is
-# bend/ffi_progress.bend, laws/progress.bend). Rust writes the events and
-# requests and fingerprints bytes: a tool call's name and arguments, a
-# result's tool name, content and error flag, the key of a call id, a
-# progress note's text. The entry decides the rest. The events and
-# requests below are spelled from the primitives of bend/wire.bend, never
-# with the entry's own encoders; the replies as the Rust readers read them
-# (children/work.rs `send`, the autonomous run's `compared_call`). Every input is
-# free: any fingerprints, keys, ids, entries, views, pages, notes and
-# checks, in any order. The model is bend/progress.bend (`next`,
-# `compared`).
-#
-# W1: an act is a tool result with the call of its id that waited for it,
-#     or a progress note; text, thinking, user and system messages are no
-#     act, and a call is none until its result.
-# W2: a result's call is the newest call of its id among the blocks read
-#     since the ledger started, unless a result of that id came after that
-#     call (each call waits for one result).
-# W3: acts that differ in their call, in their result, or in having a call
-#     at all are different acts; two notes are the same act exactly when
-#     their fingerprints are, and a note is never a result's act.
-# W4: the work the ledger answers is the number of distinct acts it read
-#     since it started (`Pr.work` of their numbers `Pr.act`, `Pr.note`):
-#     the laws of the autonomous run's check and of the subagent watch in
-#     laws/progress.bend hold for it.
-# W5: a view that no longer holds the last entry read at its place starts
-#     the ledger over (the answer Again: the host sends the view from its
-#     start); else the ledger reads the view's entries from that place on,
-#     and counts them read. A page reads only the entries newer than the
-#     last entry read.
-# W6: the stepper reads exactly the events Rust spells and answers the
-#     ledger's answer; any other input answers exactly the error form
-#     "work: malformed event" and keeps the ledger; an open with input is
-#     refused, and a refused open answers every step with the error form.
-# W7: the autonomous run's check compares with the last check only when
-#     that one was of the same run; the call reads exactly the
-#     requests Rust spells, and answers exactly the error form "work:
-#     malformed request" to any other input.
-
-# Spec helpers: the prior check compared with (the call)
-# ------------------------------------------------------
-
-# the request Rust writes: the last check stored, if any
 def pe_spell_req(m: Maybe<&2, Pr.Last>) -> String:
   match m:
     case None{}:
@@ -65,10 +13,6 @@ def pe_spell_req(m: Maybe<&2, Pr.Last>) -> String:
         case Pr.Last{r, s, w}:
           Wr.put_nat(1n, Wr.put_bool(r, Wr.put_nat(s, Wr.put_nat(w, ""))))
 
-# the reply: the last check's stalls and work when it was of the same run,
-# else none (W7); spelled as the autonomous run's `compared_call` reads
-# it: Some (1,) then stalls and work, or None (0,) (the decision is W7's
-# sentence itself)
 def pe_answer(m: Maybe<&2, Pr.Last>) -> String:
   match m:
     case None{}:
@@ -91,9 +35,6 @@ def pe_fits(m: Maybe<&2, Pr.Last>) -> Bool:
         case Pr.Last{r, s, w}:
           Bool.and(LawsBase.wire_fits(s), LawsBase.wire_fits(w))
 
-# Spec helpers: the work ledger (the stepper)
-# -------------------------------------------
-
 def wk_pick(b: Bool, x: Maybe<&2, Nat>, y: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match b:
     case True{}:
@@ -101,8 +42,6 @@ def wk_pick(b: Bool, x: Maybe<&2, Nat>, y: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case False{}:
       y
 
-# the fingerprint of the call of key k that still waits after the blocks
-# past (newest first): the newest block of key k, when it is a call (W2)
 def wk_look(past: List<&2, Pr.Blk>, +k: Nat) -> Maybe<&2, Nat>:
   match past:
     case Nil{}:
@@ -122,8 +61,6 @@ def wk_look(past: List<&2, Pr.Blk>, +k: Nat) -> Maybe<&2, Nat>:
         case Pr.Sys{}:
           wk_look(t, k)
 
-# the act a block adds after the blocks past: a result's, with its call
-# (W1)
 def wk_new(+past: List<&2, Pr.Blk>, b: Pr.Blk) -> List<&2, Pr.Act>:
   match b:
     case Pr.Call{k, f}:
@@ -139,9 +76,6 @@ def wk_new(+past: List<&2, Pr.Blk>, b: Pr.Blk) -> List<&2, Pr.Act>:
     case Pr.Sys{}:
       Nil{}
 
-# the spec's ledger: every act since it started (oldest first, repeats
-# kept), the blocks read since then (newest first), the entries of the view
-# read since then, the last entry read
 type wk.S is Data:
   wk.S{acts: List<&2, Pr.Act>, past: List<&2, Pr.Blk>, read: Nat, last: Maybe<&2, Nat>}
 
@@ -160,7 +94,6 @@ def wk_blks(bs: List<&2, Pr.Blk>, st: wk.S) -> wk.S:
     case b <> t:
       wk_blks(t, wk_blk(st, b))
 
-# the blocks of the entries es, in order: each entry's blocks in turn
 def wk_flat(es: List<&2, Pr.Ent>) -> List<&2, Pr.Blk>:
   match es:
     case Nil{}:
@@ -170,7 +103,6 @@ def wk_flat(es: List<&2, Pr.Ent>) -> List<&2, Pr.Blk>:
         case Pr.Ent{i, bs}:
           List.append(&2, Pr.Blk, bs, wk_flat(t))
 
-# the id of the last entry of es; z when es is empty
 def wk_final(es: List<&2, Pr.Ent>, z: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match es:
     case Nil{}:
@@ -185,19 +117,14 @@ def wk_last(st: wk.S) -> Maybe<&2, Nat>:
     case wk.S{a, p, r, z}:
       z
 
-# the ledger st, its last entry read set to z
 def wk_mark(st: wk.S, z: Maybe<&2, Nat>) -> wk.S:
   match st:
     case wk.S{a, p, r, y}:
       wk.S{a, p, r, z}
 
-# the ledger after it read the entries es (W5): every block of them, in
-# order (one stream, not entry by entry); then the last of them is the
-# last entry read
 def wk_reads(+es: List<&2, Pr.Ent>, +st: wk.S) -> wk.S:
   wk_mark(wk_blks(wk_flat(es), st), wk_final(es, wk_last(st)))
 
-# an entry of id i comes after the last entry read
 def wk_after(z: Maybe<&2, Nat>, +i: Nat) -> Bool:
   match z:
     case None{}:
@@ -210,7 +137,6 @@ def wk_id(e: Pr.Ent) -> Nat:
     case Pr.Ent{i, bs}:
       i
 
-# every id of xs is below i
 def wk_below(xs: List<&2, Nat>, +i: Nat) -> Bool:
   match xs:
     case Nil{}:
@@ -225,10 +151,6 @@ def wk_fresh.at(b: Bool, e: Pr.Ent, rest: List<&2, Pr.Ent>) -> List<&2, Pr.Ent>:
     case False{}:
       rest
 
-# the entries of the page es a ledger whose last entry read is z reads
-# (W5): each entry newer than z and than every entry before it in the page
-# (ids: the ids of the entries of the page before es). For a page in id
-# order: the entries newer than the last entry read.
 def wk_fresh(es: List<&2, Pr.Ent>, +z: Maybe<&2, Nat>, +ids: List<&2, Nat>) -> List<&2, Pr.Ent>:
   match es:
     case Nil{}:
@@ -252,8 +174,6 @@ def wk_same(a: Maybe<&2, Nat>, b: Maybe<&2, Nat>) -> Bool:
         case Some{y}:
           Nat.is_eq(x, y)
 
-# the view still holds what the ledger read: it read nothing of the view,
-# or the view's entry at the place of the last one read is that entry (W5)
 def wk_holds(r: Nat, at: Maybe<&2, Nat>, z: Maybe<&2, Nat>) -> Bool:
   Bool.or(Nat.is_eq(r, 0n), wk_same(at, z))
 
@@ -264,8 +184,6 @@ def wk_spell_at(m: Maybe<&2, Nat>, rest: String) -> String:
     case Some{x}:
       Wr.put_nat(1n, Wr.put_nat(x, rest))
 
-# an answer of the ledger as Rust reads it (children/work.rs `send`: tag
-# 0, then work, read and the last entry as a Maybe; tag 1: Again)
 def wk_spell_out(o: Pr.Out) -> String:
   match o:
     case Pr.Read{w, r, z}:
@@ -273,7 +191,6 @@ def wk_spell_out(o: Pr.Out) -> String:
     case Pr.Again{}:
       Wr.put_nat(1n, "")
 
-# the number of an act (W3)
 def wk_num(x: Pr.Act) -> Nat:
   match x:
     case Pr.ARes{m, r}:
@@ -288,11 +205,6 @@ def wk_nums(xs: List<&2, Pr.Act>) -> List<&2, Nat>:
     case x <> t:
       wk_num(x) <> wk_nums(t)
 
-# the answer of the spec's ledger: its work is the number of distinct acts
-# among those it read (W4). `Pr.work` counts the distinct numbers it reads
-# (laws/progress.bend work_counts_new_acts, child_repeat_is_no_work), which
-# reads only equality of the numbers, and `Pr.act` / `Pr.note` are equal
-# exactly when the acts are (work_act_one, work_note_apart)
 def wk_done(st: wk.S) -> wk.S & String:
   match st:
     case wk.S{+a, p, +r, +z}:
@@ -303,8 +215,6 @@ def wk_seen(st: wk.S, n: Nat) -> wk.S:
     case wk.S{a, p, r, z}:
       wk.S{a, p, Nat.add(r, n), z}
 
-# a view that still holds what the ledger read is read whole, and its
-# entries counted read; else the ledger starts over and answers Again (W5)
 def wk_view(b: Bool, +es: List<&2, Pr.Ent>, st: wk.S) -> wk.S & String:
   match b:
     case True{}:
@@ -312,7 +222,6 @@ def wk_view(b: Bool, +es: List<&2, Pr.Ent>, st: wk.S) -> wk.S & String:
     case False{}:
       (wk_start(), wk_spell_out(Pr.Again{}))
 
-# the spec's ledger after the event e, and its reply
 def wk_next(st: wk.S, e: Pr.Ev) -> wk.S & String:
   match st:
     case wk.S{a, p, +r, +z}:
@@ -324,7 +233,6 @@ def wk_next(st: wk.S, e: Pr.Ev) -> wk.S & String:
         case Pr.Note{x}:
           wk_done(wk.S{List.append(&2, Pr.Act, a, [Pr.ANote{x}]), p, r, z})
 
-# the reply of r, then the spec's replies to evs from the state of r
 def wk_spec(evs: List<&2, Pr.Ev>, r: wk.S & String) -> List<&2, String>:
   match evs:
     case Nil{}:
@@ -333,9 +241,6 @@ def wk_spec(evs: List<&2, Pr.Ev>, r: wk.S & String) -> List<&2, String>:
     case e <> t:
       (st, out) = r
       out <> wk_spec(t, wk_next(st, e))
-
-# The wire of the ledger (spellers over the primitives of bend/wire.bend)
-# ------------------------------------------------------------------------
 
 def wk_spell_blk(b: Pr.Blk, rest: String) -> String:
   match b:
@@ -357,7 +262,6 @@ def wk_spell_ent(e: Pr.Ent, rest: String) -> String:
     case Pr.Ent{i, bs}:
       Wr.put_nat(i, Wr.put_list(~Pr.Blk, ~wk_spell_blk, bs, rest))
 
-# an event as Rust writes it
 def wk_spell_ev(e: Pr.Ev, rest: String) -> String:
   match e:
     case Pr.View{at, es}:
@@ -367,12 +271,10 @@ def wk_spell_ev(e: Pr.Ev, rest: String) -> String:
     case Pr.Note{x}:
       Wr.put_nat(2n, Wr.put_nat(x, rest))
 
-# the stepper's state and reply after an answer of the ledger
 def wk_spell_step(r: Pr.Led & Pr.Out) -> FW.St & String:
   (l, o) = r
   (FW.Live{l}, wk_spell_out(o))
 
-# the reply of a step
 def wk_reply(r: FW.St & String) -> String:
   (st, out) = r
   out
@@ -411,7 +313,6 @@ def wk_ents_fit(es: List<&2, Pr.Ent>) -> Bool:
     case e <> t:
       Bool.and(wk_ent_fits(e), wk_ents_fit(t))
 
-# every number, count and list length of an event fits the wire
 def wk_ev_fits(e: Pr.Ev) -> Bool:
   match e:
     case Pr.View{at, +es}:
@@ -428,8 +329,6 @@ def wk_evs_fit(evs: List<&2, Pr.Ev>) -> Bool:
     case e <> t:
       Bool.and(wk_ev_fits(e), wk_evs_fit(t))
 
-# the reply r, then the replies of the shipped stepper to the events evs
-# spelled on the wire, one step each from the state of r
 def wk_run(evs: List<&2, Pr.Ev>, r: FW.St & String) -> List<&2, String>:
   match evs:
     case Nil{}:
@@ -439,7 +338,6 @@ def wk_run(evs: List<&2, Pr.Ev>, r: FW.St & String) -> List<&2, String>:
       (st, out) = r
       out <> wk_run(t, FW.step(st, wk_spell_ev(e, "")))
 
-# the same over raw inputs
 def wk_feed(ins: List<&2, String>, r: FW.St & String) -> List<&2, String>:
   match ins:
     case Nil{}:
@@ -449,91 +347,46 @@ def wk_feed(ins: List<&2, String>, r: FW.St & String) -> List<&2, String>:
       (st, out) = r
       out <> wk_feed(t, FW.step(st, i))
 
-# Laws: the prior check compared with (the call)
-# ----------------------------------------------
-
-# LAW prior_entry_answers (W7): on every request Rust spells whose numbers fit the wire, the
-# call answers the last check's stalls and work exactly when it was of the
-# same run, else none
-# EXCLUDES: a prior of another run compared with, a prior dropped when the
-#   run matches, stalls and work swapped or misread
 law prior_entry_answers:
   for +m: Maybe<&2, Pr.Last>
   for h: {pe_fits(m) == True{} : Bool}
   {FW.ffi(pe_spell_req(m)) == pe_answer(m) : String}
 
-# LAW prior_entry_reads_only_requests (W7): a call answered other than
-# with the error form read exactly one request Rust spells whose numbers
-# fit the wire (its answer is then prior_entry_answers')
-# EXCLUDES: a decoder that accepts an unknown tag, a missing or extra
-#   field, a number past the wire or input left over, and answers a prior
-#   anyway (a default instead of the error form)
 law prior_entry_reads_only_requests:
   for +s: String
   for ok: {LawsBase.wire_opens_err(FW.ffi(s)) == False{} : Bool}
   exs m: Maybe<&2, Pr.Last>
   {(s, pe_fits(m)) == (pe_spell_req(m), True{}) : String & Bool}
 
-# LAW prior_entry_refuses_malformed (W7): a call answered with the error
-# form answers exactly 'E ' then "work: malformed request"
-# EXCLUDES: another error text
 law prior_entry_refuses_malformed:
   for +s: String
   for err: {LawsBase.wire_opens_err(FW.ffi(s)) == True{} : Bool}
   {FW.ffi(s) == Wr.err("work: malformed request") : String}
 
-# LAW prior_entry_example (W7): anchor: the requests of the grammar of
-# bend/ffi_work.bend (no Rust test produces these bytes): no last check;
-# one of the same run; another run; a request with a field too many;
-# input left over
-# EXCLUDES: request or reply tags in another order than the grammar's
 law prior_entry_example:
   {[FW.ffi("0,"), FW.ffi("1,T2,5,"), FW.ffi("1,F2,5,"), FW.ffi("1,TT2,5,"), FW.ffi("1,T2,5,x")] == ["0,", "1,2,5,", "0,", Wr.err("work: malformed request"), Wr.err("work: malformed request")] : List<&2, String>}
 
-# LAW prior_req_fits_example: witness: requests that fit the wire exist (prior_entry_answers
-# is not vacuous)
 law prior_req_fits_example:
   {[pe_fits(None{}), pe_fits(Some{Pr.Last{True{}, 2n, 5n}})] == [True{}, True{}] : List<&2, Bool>}
 
-# Laws: the work ledger (the stepper)
-# -----------------------------------
-
-# LAW work_entry_open (W6): the open with no input is a ledger that read nothing, and
-# replies nothing
-# EXCLUDES: a ledger that starts with work, waiting calls or entries read
 law work_entry_open:
   {FW.open("") == (FW.Live{Pr.Led{Nil{}, Nil{}, 0n, None{}}}, "") : FW.St & String}
 
-# LAW work_entry_open_refused (W6): an open with input is refused, with the error form
-# EXCLUDES: a default ledger for an open Rust never sends
 law work_entry_open_refused:
   for +s: String
   for h: {String.is_empty(s) == False{} : Bool}
   {FW.open(s) == (FW.Shut{}, Wr.err("work: the open takes no input")) : FW.St & String}
 
-# LAW work_entry_shut (W6): a refused open answers every step with the error form
-# EXCLUDES: a refused stepper that answers a count
 law work_entry_shut:
   for +s: String
   {FW.step(FW.Shut{}, s) == (FW.Shut{}, Wr.err("work: the open was refused")) : FW.St & String}
 
-# LAW work_entry_answers (W6): an event Rust spells, whose numbers fit the wire, steps the
-# ledger as the model steps it and answers the model's answer, spelled
-# EXCLUDES: a field misread (a key, a fingerprint, an id, a block's kind,
-#   the view's place, an entry of a list), an answer other than the
-#   model's, a ledger kept that the model changed or changed that it kept
 law work_entry_answers:
   for +l: Pr.Led
   for +e: Pr.Ev
   for h: {wk_ev_fits(e) == True{} : Bool}
   {FW.step(FW.Live{l}, wk_spell_ev(e, "")) == wk_spell_step(Pr.next(l, e)) : FW.St & String}
 
-# LAW work_entry_reads_only_events (W6): a step answered other than with
-# the error form read exactly one event Rust spells whose numbers fit the
-# wire (its step is then work_entry_answers')
-# EXCLUDES: a decoder that accepts an unknown tag (event, block, place), a
-#   missing or extra field, a list cut short, a number past the wire or
-#   input left over, and steps the ledger anyway
 law work_entry_reads_only_events:
   for +l: Pr.Led
   for +s: String
@@ -541,44 +394,17 @@ law work_entry_reads_only_events:
   exs e: Pr.Ev
   {(s, wk_ev_fits(e)) == (wk_spell_ev(e, ""), True{}) : String & Bool}
 
-# LAW work_entry_refused_keeps (W6): a step answered with the error form
-# keeps the ledger and answers exactly 'E ' then "work: malformed event"
-# EXCLUDES: a ledger changed or lost by a malformed event, another error
-#   text
 law work_entry_refused_keeps:
   for +l: Pr.Led
   for +s: String
   for err: {LawsBase.wire_opens_err(wk_reply(FW.step(FW.Live{l}, s))) == True{} : Bool}
   {FW.step(FW.Live{l}, s) == (FW.Live{l}, Wr.err("work: malformed event")) : FW.St & String}
 
-# LAW work_entry_history (W1, W2, W4, W5, W6): the shipped stepper, opened
-# with no input and fed any events Rust spells whose numbers fit the wire,
-# answers each what the spec ledger wk_spec answers. Its work is the
-# number of distinct acts read since it started (`Pr.work` of their
-# numbers), each act a result with the newest call of its id that waited
-# for it (a newest-first scan of the blocks read), or a note. A view that
-# still holds the last entry read at its place (it read none of the view,
-# or the view's entry there is that entry) is read whole: every block of
-# its entries as one stream, its entries counted read, its last entry the
-# last read; one that does not starts the ledger over and answers Again. A
-# page reads each entry newer than the last entry read before the page and
-# than every entry before it in the page, and counts none read.
-# EXCLUDES: a work count that counts a repeat, misses a new act, counts a
-#   call, text, thinking, user or system message, pairs a result with
-#   another call or with a call that already had its result, keeps the work
-#   of a replaced view, reads a view's entries again or counts them
-#   otherwise, or reads a page entry not newer than every entry read
-#   before it
 law work_entry_history:
   for +evs: List<&2, Pr.Ev>
   for h: {wk_evs_fit(evs) == True{} : Bool}
   {wk_run(evs, FW.open("")) == wk_spec(evs, (wk_start(), "")) : List<&2, String>}
 
-# LAW work_act_apart (W3): acts that differ in their result, in their call, or in having a
-# call at all are different acts
-# EXCLUDES: an act that ignores its call (two calls with the same result
-#   count once) or its result, a result with no call taken for one with
-#   a call
 law work_act_apart:
   for +m: Maybe<&2, Nat>
   for +c: Nat
@@ -587,12 +413,6 @@ law work_act_apart:
   for +x: Nat
   {Nat.is_eq(Pr.act(m, r), Pr.act(m, x)) == Nat.is_eq(r, x) : Bool} & {Nat.is_eq(Pr.act(Some{c}, r), Pr.act(Some{d}, r)) == Nat.is_eq(c, d) : Bool} & {Nat.is_eq(Pr.act(None{}, r), Pr.act(Some{c}, r)) == False{} : Bool}
 
-# LAW work_act_one (W3): two results are the same act exactly when they have the same call
-# (or both none) and the same result: the act joins both fingerprints
-# with no loss, whatever they are
-# EXCLUDES: two acts merged because their call and result differ together
-#   (an act that sums or otherwise mixes the two fingerprints), a call
-#   with a result taken for a result alone
 law work_act_one:
   for +a: Maybe<&2, Nat>
   for +b: Maybe<&2, Nat>
@@ -600,10 +420,6 @@ law work_act_one:
   for +y: Nat
   {Nat.is_eq(Pr.act(a, x), Pr.act(b, y)) == Bool.and(wk_same(a, b), Nat.is_eq(x, y)) : Bool}
 
-# LAW work_note_apart (W3): two notes are the same act exactly when their fingerprints are
-# equal, and a note is never the act of a result
-# EXCLUDES: notes merged with each other, a note counted as a result
-#   already read (or a result as a note)
 law work_note_apart:
   for +m: Maybe<&2, Nat>
   for +r: Nat
@@ -611,25 +427,11 @@ law work_note_apart:
   for +y: Nat
   {Nat.is_eq(Pr.note(x), Pr.note(y)) == Nat.is_eq(x, y) : Bool} & {Nat.is_eq(Pr.note(x), Pr.act(m, r)) == False{} : Bool}
 
-# LAW work_entry_example (W1-W6): anchor: the events Rust sends and the answers: a view with
-# a call, text and its result; a note twice; the view grown by the same
-# act under another call id; grown by a new act; the view replaced; the
-# view again from its start; a page with an old and a new entry; an
-# unknown tag; input left over
-# EXCLUDES: an entry that answers other bytes than the grammar's
 law work_entry_example:
   {wk_feed(["0,0,1,1,3,0,7,11,2,1,7,13,", "2,99,", "2,99,", "0,1,1,1,2,2,0,8,11,1,8,13,", "0,1,2,1,3,2,0,9,11,1,9,14,", "0,1,7,0,", "0,0,1,1,3,0,7,11,2,1,7,13,", "1,2,1,0,13,2,0,7,12,1,7,14,", "3,", "2,5,x"], FW.open("")) == ["", "0,1,1,1,1,", "0,2,1,1,1,", "0,2,1,1,1,", "0,2,2,1,2,", "0,3,3,1,3,", "1,", "0,1,1,1,1,", "0,2,1,1,13,", Wr.err("work: malformed event"), Wr.err("work: malformed event")] : List<&2, String>}
 
-# LAW work_spell_example (W6): anchor: the laws' event speller
-# wk_spell_ev spells the grammar's bytes of bend/ffi_work.bend (those
-# work_entry_example feeds the entry; no Rust test produces them): a view
-# of one entry (a call, text, its result), a page of one entry, a note
-# EXCLUDES: a laws-side speller that drifts from the grammar (field order,
-#   tags, counts)
 law work_spell_example:
   {[wk_spell_ev(Pr.View{None{}, [Pr.Ent{1n, [Pr.Call{7n, 11n}, Pr.Txt{}, Pr.Res{7n, 13n}]}]}, ""), wk_spell_ev(Pr.Page{[Pr.Ent{4n, [Pr.User{}, Pr.Sys{}, Pr.Think{}]}]}, ""), wk_spell_ev(Pr.Note{99n}, "")] == ["0,0,1,1,3,0,7,11,2,1,7,13,", "1,1,4,3,4,5,3,", "2,99,"] : List<&2, String>}
 
-# LAW work_ev_fits_example: witness: event sequences that fit the wire exist
-# (work_entry_answers and work_entry_history are not vacuous)
 law work_ev_fits_example:
   {wk_evs_fit([Pr.View{Some{1n}, [Pr.Ent{2n, [Pr.Call{7n, 11n}, Pr.Res{7n, 13n}]}]}, Pr.Page{Nil{}}, Pr.Note{99n}]) == True{} : Bool}

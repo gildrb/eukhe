@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cron_finish_idle
-# The premise takes the model's finish step through the arm of a job p
-# does not run (Cr.finish.run), which builds the job again.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron

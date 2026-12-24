@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_never_fails_early
-#
-# PROOF: the model's cap test is Nat's, so its rung test is the spec's rung_left; a rung that remains never quits.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../spec/harness/stop.bend as StSpec

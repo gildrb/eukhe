@@ -55,7 +55,6 @@ fn image_model(provider: &str, id: &str) -> ImageModel {
   serde_json::from_value(image_model_json(provider, id)).expect("image model")
 }
 
-/// `{ ...value, type }`.
 fn with_type(mut value: Value, model_type: &str) -> Value {
   value["type"] = json!(model_type);
   value
@@ -163,10 +162,6 @@ fn narrow_mixed_lists_with_is_model_type() {
   assert_eq!(of_type(ModelType::Classifier), Vec::<AnyModel>::new());
 }
 
-/// Rust deviation: `FetchModelsFn` returns typed `AnyModel`s, so a fetched
-/// model of an unknown type is unrepresentable after parsing. The fetch
-/// closure parses the provider's JSON with the same known-type filter the
-/// TS `withKnownModelTypes` applies (`ModelsStoreEntry` deserialization).
 #[tokio::test]
 async fn are_dropped_instead_of_failing_the_refresh() {
   let models_store = Arc::new(InMemoryModelsStore::new());

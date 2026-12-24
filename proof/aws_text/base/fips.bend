@@ -1,8 +1,3 @@
-# eukhe: lemmas of the aws_text proofs: R6 without_fips. Where no FIPS
-# part begins, the cut answers none (awf.cut_none); where one begins, the
-# longest cut that stands there is taken off (awf.cut_at); a cut found at
-# the start is the answer (awf.at_some).
-
 import Base
 import ../../../bend/model_name.bend as M
 import ../../../bend/aws_text.bend as A
@@ -18,11 +13,9 @@ def awf.none_m(m: Maybe<&2, String>, h: {M.got(m) == False{} : Bool}) -> {m == N
     case Some{r}:
       LA.mnb.absurd({Some{r} == None{} : Maybe<&2, String>}, h)
 
-# a prefix the spec refuses strips off as none
 def awf.strip_none(+p: String, +u: String, h: {ModelName.sp_pre(p, u) == False{} : Bool}) -> {M.strip(p, u) == None{} : Maybe<&2, String>}:
   awf.none_m(M.strip(p, u), Equal.trans(Bool, M.got(M.strip(p, u)), ModelName.sp_pre(p, u), False{}, LD.mnd.got_pre(p, u), h))
 
-# where no FIPS part begins, nothing is cut
 def awf.cut_none(+u: String, h: {AwsText.sp_begins(u) == False{} : Bool}) -> {A.fips.cut(u) == None{} : Maybe<&2, String>}:
   +hh = h
   +n1 = awf.strip_none("fips-", u, LA.mnb.or_fl(ModelName.sp_pre("fips-", u), ModelName.sp_pre("-fips", u), hh))
@@ -30,7 +23,6 @@ def awf.cut_none(+u: String, h: {AwsText.sp_begins(u) == False{} : Bool}) -> {A.
   %Equal.sym(Maybe<&2, String>, M.strip("fips-", u), None{}, n1) : {A.fips.first(_, u) == None{} : Maybe<&2, String>}
   n2
 
-# after `fips-`, with no `dkr-` or `prod-` standing, the rest is kept
 def awf.tail(+r: String, hk: {Bool.and(Bool.not(ModelName.sp_pre("dkr-", r)), Bool.not(ModelName.sp_pre("prod-", r))) == True{} : Bool}) -> {A.fips.tail(r) == r : String}:
   +hh = hk
   +d = LA.mnb.not_t(ModelName.sp_pre("dkr-", r), LA.mnb.and_l(Bool.not(ModelName.sp_pre("dkr-", r)), Bool.not(ModelName.sp_pre("prod-", r)), hh))
@@ -39,7 +31,6 @@ def awf.tail(+r: String, hk: {Bool.and(Bool.not(ModelName.sp_pre("dkr-", r)), Bo
   %Equal.sym(Maybe<&2, String>, M.strip("prod-", r), None{}, awf.strip_none("prod-", r, p)) : {A.fips.longer(None{}, u => A.fips.longer(_, v => r)) == r : String}
   {==}
 
-# the cut k at the start, the longest that stands there, leaves r
 def awf.cut_at(k: Nat, +r: String, hk: {AwsText.sp_cut_ok(k, r) == True{} : Bool}) -> {A.fips.cut(String.append(AwsText.sp_cut(k), r)) == Some{r} : Maybe<&2, String>}:
   match k:
     case 0n:
@@ -51,7 +42,6 @@ def awf.cut_at(k: Nat, +r: String, hk: {AwsText.sp_cut_ok(k, r) == True{} : Bool
     case 3n+j:
       {==}
 
-# a cut found at the start of s is the answer
 def awf.at_some(s: String, -r: String, e: {A.fips.cut(s) == Some{r} : Maybe<&2, String>}) -> {A.without_fips(s) == r : String}:
   match s:
     case SNil{}:
@@ -60,7 +50,6 @@ def awf.at_some(s: String, -r: String, e: {A.fips.cut(s) == Some{r} : Maybe<&2, 
       %Equal.sym(Maybe<&2, String>, A.fips.cut(SCon{x, t}), Some{r}, e) : {A.fips.at(_, x, u => A.without_fips(t)) == r : String}
       {==}
 
-# a text whose first char begins no FIPS part keeps it
 def awf.keep(+x: Char, +t: String, h: {AwsText.sp_begins(SCon{x, t}) == False{} : Bool}) -> {A.without_fips(SCon{x, t}) == SCon{x, A.without_fips(t)} : String}:
   %Equal.sym(Maybe<&2, String>, A.fips.cut(SCon{x, t}), None{}, awf.cut_none(SCon{x, t}, h)) : {A.fips.at(_, x, u => A.without_fips(t)) == SCon{x, A.without_fips(t)} : String}
   {==}

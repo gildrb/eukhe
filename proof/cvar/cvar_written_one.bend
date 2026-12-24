@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_written_one
-# The set's test is its cvar's flag and its validity in an agent layer;
-# the flag is the declaration's (wro.flag), the validity is the laws'
-# counting rule (LR.rs.valid), which is the verdict's (LV.ck.fine_at).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

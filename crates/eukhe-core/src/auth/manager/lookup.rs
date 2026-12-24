@@ -14,7 +14,6 @@ impl AuthStorage {
     provider_id: &str,
     include_fallback: bool,
   ) -> AuthApiKeyResult {
-    // 1. Runtime override.
     if let Some(candidate) = self.runtime_candidate(provider_id) {
       if !self.is_stale(provider_id, &candidate) {
         if let Some(api_key) = self.runtime_overrides.get(provider_id).cloned() {
@@ -31,7 +30,6 @@ impl AuthStorage {
     let env_key = self.env_credentials.api_key(provider_id);
     let env_candidate = self.environment_candidate(provider_id);
 
-    // 2. Stored credential.
     if let Some(credential) = self.data.credential(provider_id) {
       if let Some(candidate) = self.stored_candidate(provider_id) {
         if !self.is_stale(provider_id, &candidate) {
@@ -88,8 +86,6 @@ impl AuthStorage {
                   refresh_error: None,
                 };
               }
-              // Keep the credential for a later /login retry;
-              // discovery skips the provider.
               return AuthApiKeyResult {
                 refresh_error: Some(error),
                 ..AuthApiKeyResult::default()
@@ -108,7 +104,6 @@ impl AuthStorage {
       }
     }
 
-    // 3. Environment.
     if let (Some(api_key), Some(candidate)) = (env_key, env_candidate) {
       if !self.is_stale(provider_id, &candidate) {
         return AuthApiKeyResult {
@@ -120,7 +115,6 @@ impl AuthStorage {
       }
     }
 
-    // 4. Fallback resolver.
     if include_fallback {
       if let Some(candidate) = self.fallback_candidate(provider_id) {
         if !self.is_stale(provider_id, &candidate) {
@@ -147,36 +141,6 @@ impl AuthStorage {
       .api_key
   }
 
-  /// Refresh an expired OAuth credential, returning the new credential on
-  /// success and why the refresh failed otherwise (the caller reloads,
-  /// serves a peer's fresh credential, or surfaces the reason).
-  ///
-  /// The token fetch is a network round trip and never runs under the
-  /// document lock. The TS product runs the same refresh inside its
-  /// `withLockAsync` (its single-threaded runtime pays nothing for
-  /// holding the lock across the `await`); this engine is threaded, and
-  /// the port's [`FileAuthStorageBackend::with_lock`] spans the whole
-  /// critical section, so a fetch under the lock stalls every other
-  /// same-process auth read and write for the round trip. The refresh
-  /// runs as the document's flights (`auth::flight`) order it:
-  ///
-  /// 1. LOAD: the current document through the consolidated read arm
-  ///    (no document lock). A fresh credential serves.
-  /// 2. BOARD: the caller joins the provider's flight in flight and gets
-  ///    its outcome, or starts a flight and leads it. In-process callers
-  ///    therefore spend one token fetch per provider: the same
-  ///    serialization TS's single-threaded runtime gives its refresh.
-  /// 3. CHECK: the leader reads the document again. A flight that landed
-  ///    after this caller's load stored a fresh credential, and a second
-  ///    fetch would waste a single-use refresh token.
-  /// 4. FETCH: the OAuth integration's token call, outside every lock.
-  /// 5. STORE: the same locked read-modify-write the TS product runs,
-  ///    holding the lock only for the re-read, the insert and the atomic
-  ///    write. A peer that refreshed while this fetch ran keeps its
-  ///    fresher credential: this attempt writes nothing and serves the
-  ///    peer's.
-  /// 6. LAND: the flight ends, after the store, so a caller that loads
-  ///    after the end reads the stored credential.
   fn refresh_oauth(&mut self, provider_id: &str) -> Result<AuthCredential, RefreshError> {
     let outcome = self.storage.flights().refresh(
       provider_id,
@@ -194,9 +158,6 @@ impl AuthStorage {
   }
 }
 
-/// The provider's entry with its refreshed credential: the first account's
-/// (the one the lookup read) in place, the other accounts kept; an MCP
-/// server's entry is the credential itself.
 fn refreshed_entry(
   provider: &str,
   data: &AuthStorageData,
@@ -221,8 +182,6 @@ fn refreshed_entry(
   }
 }
 
-/// What a read of the auth document found under `provider`, at the clock
-/// of the read.
 fn read_of(
   provider: &str,
   content: Result<Option<String>, AuthFileError>,
@@ -248,14 +207,10 @@ fn read_of(
   }
 }
 
-/// The reads, the fetch and the write of one OAuth refresh: the auth
-/// document and the OAuth integration.
 struct DocumentRefresh<'a> {
   storage: &'a dyn AuthStorageBackend,
   oauth: &'a dyn OAuthIntegration,
   provider: &'a str,
-  /// The document the load read: the token fetch takes the refresh
-  /// token from it.
   loaded: AuthStorageData,
 }
 

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_str_decimal
-#
-# PROOF of LAW wire_str_decimal: put_str is put_nat of the length before
-# the chars (wr_put_str), put_nat is wire_dec (LAWireDec.wdec.nat), and the
-# proofs' append is Base's String.append (wsd_app).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -12,7 +6,6 @@ import ../base/wire.bend as LWire
 import ../base/logic/string.bend as LLogicString
 import ./base/dec.bend as LAWireDec
 
-# the proofs' append is String.append
 def wsd_app(a: String, -rest: String) -> {LLogicString.wr_app(a, rest) == String.append(a, rest) : String}:
   match a:
     case SNil{}:

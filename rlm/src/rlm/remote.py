@@ -34,7 +34,6 @@ _F = TypeVar("_F", bound=Callable[..., Any])
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 
-# (module, qualname) -> function: what a `call` request resolves.
 _registry: dict[tuple[str, str], Callable[..., Any]] = {}
 
 

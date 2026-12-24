@@ -10,25 +10,16 @@ use super::{ResidentWorker, RouteAdmission, Supervisor};
 use crate::timeouts::QUIESCE_ANSWER_MS;
 use crate::work_gate::{idle_shutdown_commits, QuiesceAnswer};
 
-/// The gate an idle shutdown holds while it decides.
 #[derive(Default)]
 pub(crate) struct ReplacementGate {
-  /// An idle shutdown is deciding.
   deciding: AtomicBool,
-  /// Worker launches in flight (each holds a [`LaunchTicket`]).
   launches: AtomicUsize,
-  /// Wakes the launches that wait for the decision.
   opened: Notify,
 }
 
 impl ReplacementGate {
-  /// Enter one worker launch (a create, a relaunch, an adoption); wait
-  /// while an idle shutdown decides. After the wait the caller checks
-  /// whether the supervisor is shutting down.
   pub(crate) async fn enter_launch(&self) -> LaunchTicket<'_> {
     loop {
-      // Register for the wake before the gate is read, so an open
-      // between the read and the wait is not missed.
       let opened = self.opened.notified();
       tokio::pin!(opened);
       opened.as_mut().enable();
@@ -41,15 +32,12 @@ impl ReplacementGate {
     }
   }
 
-  /// End the decision: the launches that waited go on.
   pub(crate) fn open(&self) {
     self.deciding.store(false, Ordering::SeqCst);
     self.opened.notify_waiters();
   }
 }
 
-/// One worker launch in flight; an idle shutdown that starts meanwhile is
-/// busy.
 pub(crate) struct LaunchTicket<'a> {
   gate: &'a ReplacementGate,
 }
@@ -60,24 +48,16 @@ impl Drop for LaunchTicket<'_> {
   }
 }
 
-/// The idle shutdown's decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleShutdown {
-  /// Every worker quiesced. The replacement gate stays closed: the
-  /// caller sets the shutdown gate and then opens it.
   Commit,
-  /// Some session has work: the workers were released and the gate is
-  /// open again.
   Busy,
 }
 
 impl Supervisor {
-  /// Phases 1 and 2 of the idle shutdown, and phase 3 when it does not
-  /// commit (see the module docs).
   pub(super) async fn decide_idle_shutdown(self: &Arc<Self>) -> IdleShutdown {
     let gate = &self.replacement_gate;
     if gate.deciding.swap(true, Ordering::SeqCst) {
-      // Another idle shutdown decides: this one does not wait for it.
       return IdleShutdown::Busy;
     }
     if gate.launches.load(Ordering::SeqCst) > 0 {
@@ -118,8 +98,6 @@ impl Supervisor {
         )
         .await
       {
-        // The worker's own hold opens its gate when the release
-        // does not reach it.
         self.log_line(&format!(
           "session worker {} release failed: {error:#}",
           resident.worker_id
@@ -131,9 +109,6 @@ impl Supervisor {
     IdleShutdown::Busy
   }
 
-  /// The answer of a worker that left its quiesce unanswered: busy only
-  /// with work recorded in the supervisor's roster (the rows the worker
-  /// last pushed).
   fn unanswered_quiesce(&self, resident: &ResidentWorker, error: &anyhow::Error) -> QuiesceAnswer {
     let recorded = self
       .roster
@@ -181,8 +156,6 @@ mod tests {
     )
   }
 
-  /// A registered resident with a live command channel: the receiver
-  /// gets every command routed to it.
   async fn faux_resident(
     supervisor: &Supervisor,
   ) -> (
@@ -216,9 +189,6 @@ mod tests {
     (resident, cmd_rx)
   }
 
-  /// A resident whose worker is faux: it answers `worker_quiesce` with a
-  /// real [`WorkGate`] over the session's `work`, answers every other
-  /// command with success, and records the command types it received.
   async fn faux_worker(supervisor: &Supervisor, work: Arc<Mutex<Work>>) -> Arc<Mutex<Vec<String>>> {
     let (resident, mut cmd_rx) = faux_resident(supervisor).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -254,8 +224,6 @@ mod tests {
     seen
   }
 
-  /// Send `shutdown { ifIdle: true }` through a real client connection
-  /// (`handle_client`) and answer the response.
   async fn idle_shutdown_over_the_wire(supervisor: &Arc<Supervisor>) -> DaemonResponse {
     let (server_side, client_side) = tokio::net::UnixStream::pair().expect("socket pair");
     {
@@ -287,17 +255,12 @@ mod tests {
     }
   }
 
-  /// F4: a run that started after the client last looked (between its
-  /// `list` and its shutdown) is never aborted. The supervisor itself
-  /// asks the worker, the worker answers busy, nothing stops, and the
-  /// worker's gate is released.
   #[tokio::test]
   async fn an_idle_shutdown_never_stops_a_run_that_started_after_the_client_looked() {
     let dir = tempfile::TempDir::new().expect("temp dir");
     let supervisor = supervisor(dir.path());
     let work = Arc::new(Mutex::new(Work::Idle));
     let seen = faux_worker(&supervisor, Arc::clone(&work)).await;
-    // The run starts after the client's look and before its shutdown.
     *work.lock().unwrap_or_else(PoisonError::into_inner) = Work::Ongoing;
     let response = idle_shutdown_over_the_wire(&supervisor).await;
     assert_eq!(
@@ -318,10 +281,6 @@ mod tests {
     );
   }
 
-  /// When every worker is idle, the idle shutdown commits: every worker
-  /// was asked once and none was released (their gates stay closed for
-  /// the stop). The decision is driven directly: the stop pass itself is
-  /// the plain shutdown's, and a faux worker has no process to stop.
   #[tokio::test]
   async fn an_idle_shutdown_of_idle_workers_commits() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -337,8 +296,6 @@ mod tests {
     );
   }
 
-  /// A worker launch in flight (its create replay may resume a run)
-  /// makes the idle shutdown busy; once it ended, the shutdown commits.
   #[tokio::test]
   async fn a_launch_in_flight_makes_an_idle_shutdown_busy() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -352,9 +309,6 @@ mod tests {
     );
   }
 
-  /// A hung worker (it takes its commands and never answers) holds no
-  /// work unless its last pushed roster rows report some: with none
-  /// recorded the idle shutdown commits; with a turn recorded it is busy.
   #[tokio::test(start_paused = true)]
   async fn a_hung_worker_is_busy_only_with_recorded_work() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -393,8 +347,6 @@ mod tests {
     assert_eq!(supervisor.decide_idle_shutdown().await, IdleShutdown::Busy);
   }
 
-  /// A worker that is not connected (stuck starting) holds no work
-  /// either: the idle shutdown commits.
   #[tokio::test(start_paused = true)]
   async fn a_worker_not_connected_holds_no_work() {
     let dir = tempfile::TempDir::new().expect("temp dir");

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_refused_open_refuses_all: a refused open opens the refused state (bound_open_refuses), which answers every event before it reads it and stays refused
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

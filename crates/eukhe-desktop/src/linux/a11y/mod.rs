@@ -31,23 +31,14 @@ use crate::types::{DeliveryMode, Focus, MenuPress, Pid, Window};
 
 pub(super) use menus::{menu_items, menu_press};
 
-/// How long an application gets to answer one request: libatspi gives 800
-/// ms; a text edit in an office suite can take 2 s.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
-/// Most children one read of an element takes; the rest are counted.
 const MAX_CHILDREN_READ: u32 = 4096;
-/// Most actions read of one element: the count comes from the app.
 const MAX_ACTIONS: i32 = 256;
-/// Most characters of text a read returns.
 const MAX_TEXT: i32 = 65_536;
-/// Bounds on the searches below a window: focus, top-level owner.
 const SEARCH_NODES: usize = 4096;
 const SEARCH_DEPTH: usize = 64;
-/// The path AT-SPI uses for "no object".
 const NULL_PATH: &str = "/org/a11y/atspi/null";
 
-/// An AT-SPI element: the unique bus name of its application and its object
-/// path, equal for the same live element.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AxHandle {
   bus: UniqueName<'static>,
@@ -55,7 +46,6 @@ pub(crate) struct AxHandle {
 }
 
 impl AxHandle {
-  /// `None` for the null object and objects without a bus name.
   fn of(object: &ObjectRefOwned) -> Option<Self> {
     let bus = object.name()?;
     let path = object.path();
@@ -66,11 +56,8 @@ impl AxHandle {
   }
 }
 
-/// Why a bus request failed, sorted at the edge.
 enum BusFailure {
-  /// The element or its application is gone.
   Gone,
-  /// The application did not answer within [`REPLY_TIMEOUT`].
   Silent,
   Other(Detail),
 }
@@ -103,7 +90,6 @@ impl From<zbus::Error> for BusFailure {
 }
 
 impl From<BusFailure> for Error {
-  /// A failed read sent nothing.
   fn from(failure: BusFailure) -> Self {
     Self::Refused(match failure {
       BusFailure::Gone => Refusal::Vanished,
@@ -125,15 +111,12 @@ fn refused(detail: impl Into<Detail>) -> Error {
   })
 }
 
-/// The accessibility bus, or why it could not be reached.
 pub(super) enum Bus {
   Connected(A11y),
   Missing(Detail),
 }
 
 impl Bus {
-  /// Connects to the bus at `x_address` (the X root's `AT_SPI_BUS`) or
-  /// the one the session bus names.
   pub(super) fn connect(x_address: Option<&str>) -> Self {
     match A11y::connect(x_address) {
       Ok(a11y) => Self::Connected(a11y),
@@ -154,27 +137,19 @@ impl Bus {
   }
 }
 
-/// One element's top-level frame: its window title and process.
 pub(super) struct Frame {
   pub(super) pid: Pid,
   pub(super) title: String,
 }
 
-/// Whether an element's toolkit reports which element holds its window's
-/// keyboard, and whether this one does.
 pub(super) enum KeyFocus {
-  /// GTK 3 reports `Focused` only for its window's focus widget.
   Reported(Focus),
-  /// Another toolkit, named or not.
   Unreported(String),
 }
 
-/// How text went into an element through its editable-text interface.
 pub(super) enum TextRoute {
   Inserted,
-  /// The element has no editable text.
   Absent,
-  /// It has, but refused the insert.
   Declined,
 }
 
@@ -196,8 +171,6 @@ impl A11y {
     Ok(Self { conn })
   }
 
-  /// A proxy for `handle`'s element; it holds its own copy of the name and
-  /// path (shared strings), so it outlives the borrow of `handle`.
   fn proxy<'a, P>(&'a self, handle: &AxHandle) -> zbus::Result<P>
   where
     P: zbus::proxy::Defaults + From<zbus::Proxy<'a>>,
@@ -213,8 +186,6 @@ impl A11y {
     read(self.proxy(handle))
   }
 
-  /// The applications the AT-SPI registry lists. The registry is a
-  /// service, not an element: its failures never read as a vanished one.
   fn applications(&self) -> Result<Vec<AxHandle>, Error> {
     let unanswered =
       |error: zbus::Error| refused(format!("the AT-SPI registry did not answer: {error}"));
@@ -234,8 +205,6 @@ impl A11y {
     )
   }
 
-  /// The process owning `bus`, which the bus daemon knows without asking
-  /// the application.
   fn pid_of(&self, bus: &UniqueName<'_>) -> Result<Pid, Error> {
     let daemon = read(zbus::blocking::fdo::DBusProxy::new(&self.conn))?;
     daemon
@@ -244,8 +213,6 @@ impl A11y {
       .map_err(|error| ffi::failure(error.into()).into())
   }
 
-  /// `app`'s top-level windows: frames, dialogs and windows, and file
-  /// choosers and alerts hung straight off the application.
   fn frames(&self, app: &AxHandle) -> Result<Vec<AxHandle>, Error> {
     let children = read(self.accessible(app)?.get_children())?;
     Ok(
@@ -263,8 +230,6 @@ impl A11y {
     )
   }
 
-  /// The frame showing `window`: an application of the window's process
-  /// with one frame of its title, or of its title and place.
   pub(super) fn window_root(&self, window: &Window) -> Result<AxHandle, Error> {
     let pid = window.pid.ok_or_else(|| {
       refused("the window names no process, so its accessibility tree is unknown")
@@ -316,7 +281,6 @@ impl A11y {
     })
   }
 
-  /// One element, and at most `children` of its children when asked.
   pub(super) fn read_node(
     &self,
     handle: &AxHandle,
@@ -336,7 +300,6 @@ impl A11y {
     let description = ffi::state(proxy.description());
     let interfaces = ffi::state(proxy.get_interfaces());
     let count = ffi::state(proxy.child_count()).map(|count| u32::try_from(count).unwrap_or(0));
-    // An element whose interfaces cannot be read is asked on each.
     let has = |interface| interfaces.is_none_or(|set: InterfaceSet| set.contains(interface));
     let value = if has(Interface::Text) {
       self.text(handle).ok()
@@ -394,7 +357,6 @@ impl A11y {
       .collect()
   }
 
-  /// The element's text, at most [`MAX_TEXT`] characters.
   pub(super) fn text(&self, handle: &AxHandle) -> Result<String, Error> {
     let text: TextProxyBlocking<'_> = read(self.proxy(handle))?;
     let count = read(text.character_count())?.clamp(0, MAX_TEXT);
@@ -421,7 +383,6 @@ impl A11y {
     }
   }
 
-  /// The element holding keyboard focus at or below `root`.
   pub(super) fn focused_within(&self, root: &AxHandle) -> Option<AxHandle> {
     let mut pending = vec![(root.clone(), 0usize)];
     let mut visited = 0usize;
@@ -470,8 +431,6 @@ impl A11y {
     }
   }
 
-  /// Runs the element's activation: a press refuses, in the background, a
-  /// control whose press opens a menu.
   pub(super) fn press(&self, handle: &AxHandle, delivery: &Delivery<'_>) -> Result<(), Error> {
     let proxy = self.accessible(handle)?;
     let role = read(proxy.get_role())?;
@@ -502,8 +461,6 @@ impl A11y {
     )
   }
 
-  /// Writes `value` as the element's text, or as its number, and reads it
-  /// back.
   pub(super) fn set_value(
     &self,
     handle: &AxHandle,
@@ -543,7 +500,6 @@ impl A11y {
         .set_current_value(number)
         .map_err(|error| ffi::after_request(ffi::failure(error)))?;
       let actual = control.current_value().ok().map(|actual| {
-        // A toolkit storing `float` reads 0.3 back as 0.30000001192092896.
         if (actual - number).abs() <= number.abs().max(1.0) * f64::from(f32::EPSILON) {
           value.to_owned()
         } else {
@@ -558,8 +514,6 @@ impl A11y {
     Err(refused("the element has no editable text or value"))
   }
 
-  /// Inserts `text` at the element's caret through its editable-text
-  /// interface: no keys, no focus.
   pub(super) fn insert_text(
     &self,
     handle: &AxHandle,
@@ -588,7 +542,6 @@ impl A11y {
       })
   }
 
-  /// Moves keyboard focus to the element; may raise its window.
   pub(super) fn grab_focus(&self, handle: &AxHandle) -> Result<(), Error> {
     let component: ComponentProxyBlocking<'_> = read(self.proxy(handle))?;
     component
@@ -620,8 +573,6 @@ impl A11y {
     }
   }
 
-  /// The top-level frame holding `handle`, followed by parent links, and
-  /// its process.
   pub(super) fn frame_of(&self, handle: &AxHandle) -> Result<Frame, Error> {
     let mut current = handle.clone();
     for _ in 0..SEARCH_DEPTH {
@@ -710,21 +661,17 @@ impl A11y {
   }
 }
 
-/// Whether a frame's bounds match the native window's.
 fn same_place(bounds: ElementBounds, window: &Window) -> bool {
   let near = |a: f64, b: i32| (a - f64::from(b)).abs() < 1.0;
   near(bounds.x, window.bounds.x) && near(bounds.y, window.bounds.y)
 }
 
-/// What a top-level role check knows about the element's parent.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Parent {
   Application,
   Other,
 }
 
-/// Frames, dialogs and windows anywhere; file choosers and alerts only as a
-/// child of the application.
 fn top_level(role: atspi::Role, parent: Parent) -> bool {
   let anywhere = matches!(
     role,
@@ -734,14 +681,10 @@ fn top_level(role: atspi::Role, parent: Parent) -> bool {
   anywhere || child && parent == Parent::Application
 }
 
-/// A combo box, a GTK menu item holding a submenu, or a control that says
-/// it has a popup.
 fn opens_menu(role: atspi::Role, states: StateSet) -> bool {
   matches!(role, atspi::Role::ComboBox | atspi::Role::Menu) || states.contains(State::HasPopup)
 }
 
-/// Whether a press of the role may fall back on `check`/`uncheck`, the only
-/// activation Chromium gives toggles.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Toggle {
   Yes,
@@ -761,8 +704,6 @@ fn toggles(role: atspi::Role) -> Toggle {
   .unwrap_or(Toggle::No)
 }
 
-/// Machine names that activate an element: GTK (`click`, `activate`), Qt
-/// (`Toggle`), Chromium (`click`, `open`, `jump`, `doDefault`), ATK bridges.
 const ACTIVATIONS: [&str; 9] = [
   "press",
   "click",
@@ -775,8 +716,6 @@ const ACTIVATIONS: [&str; 9] = [
   "dodefault",
 ];
 
-/// Whether `name` is `safe`, ignoring case and the spaces, hyphens and
-/// underscores toolkits spell action names with.
 fn folds_to(name: &str, safe: &str) -> bool {
   name
     .bytes()
@@ -785,8 +724,6 @@ fn folds_to(name: &str, safe: &str) -> bool {
     .eq(safe.bytes())
 }
 
-/// The action a press runs: an activation, else `select` (a GTK colour
-/// swatch lists `select` before `activate`), else a toggle's check.
 fn activation<S: AsRef<str>>(names: &[S], toggle: Toggle) -> Option<i32> {
   let position = |safe: &[&str]| {
     names
@@ -805,7 +742,6 @@ fn activation<S: AsRef<str>>(names: &[S], toggle: Toggle) -> Option<i32> {
   i32::try_from(index).ok()
 }
 
-/// At most `limit` children: all at once when they fit, else one by one.
 fn children_of(
   proxy: &AccessibleProxyBlocking<'_>,
   count: Option<u32>,
@@ -827,7 +763,6 @@ fn children_of(
   )
 }
 
-/// What one read of an element answered; `None` where a request failed.
 struct Read {
   native_role: Option<String>,
   title: Option<String>,
@@ -880,8 +815,6 @@ fn props(read: Read) -> AxProps {
     value: read.value,
     description: read.description.filter(|text| !text.is_empty()),
     role_name: None,
-    // GTK4 marks an enabled control only `Sensitive`; toolkits drop both
-    // from a greyed-out one.
     availability: if has_any(&[State::Enabled, State::Sensitive]) {
       Availability::Enabled
     } else {

@@ -17,7 +17,6 @@ fn openrouter_anthropic() -> Model {
   }))
 }
 
-/// System prompt, one `read` tool, and one user message with `blocks`.
 fn marked_context(blocks: &JsonValue) -> TranscriptContext {
   context(json!({
       "systemPrompt": "System prompt",
@@ -34,8 +33,6 @@ fn marked_context(blocks: &JsonValue) -> TranscriptContext {
   }))
 }
 
-/// A user turn, a same-model assistant answer with `content`, then the user
-/// turn that continues it.
 fn assistant_context(content: &JsonValue) -> TranscriptContext {
   context(json!({
       "messages": [
@@ -101,7 +98,6 @@ async fn marked_user_text_blocks_carry_cache_control() {
         ],
     })
   );
-  // Two marks used: the system and tool marks still fit the budget of four.
   assert_eq!(
     message_with_role(&payload, "system"),
     &json!({

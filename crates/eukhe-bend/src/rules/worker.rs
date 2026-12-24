@@ -1,22 +1,17 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 
-/// Whether the worker tree runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseMode {
   Run,
   Paused,
 }
 
-/// The pause state of a worker tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PauseState {
   pub mode: PauseMode,
-  /// The boundary held while paused (the id its gate named).
   pub parked: Option<u64>,
-  /// The messages kept while paused, in arrival order.
   pub kept: Vec<u64>,
-  /// The tool calls that started and did not end.
   pub inflight: u64,
 }
 
@@ -32,7 +27,6 @@ impl Default for PauseState {
   }
 }
 
-/// What a run is about to start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateKind {
   Request,
@@ -40,46 +34,26 @@ pub enum GateKind {
   Spawn,
 }
 
-/// What happened to the worker tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseEvent {
   Pause,
   Resume,
-  /// The run is about to start a boundary; `id` names it.
-  Gate {
-    kind: GateKind,
-    id: u64,
-  },
-  /// A tool call that started ended.
+  Gate { kind: GateKind, id: u64 },
   Done,
-  /// A message reached the session; `wakes`: a user message or a forward
-  /// from main (it wakes a paused tree), else a report or a note.
-  Msg {
-    id: u64,
-    wakes: bool,
-  },
-  /// The run ended.
+  Msg { id: u64, wakes: bool },
   End,
 }
 
-/// The answer to an event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PauseVerdict {
-  /// Start the boundary.
   Go,
-  /// Wait at the boundary.
   Hold,
-  /// These kept messages go to the run now, in order.
   Release(Vec<u64>),
-  /// The message waits.
   Kept,
-  /// The message goes as it would without the pause.
   Pass,
-  /// Noted.
   Ack,
 }
 
-/// What main hands on: the new cursor, the seqs handed on, and the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForwardPick {
   pub cursor: u64,
@@ -87,16 +61,10 @@ pub struct ForwardPick {
   pub body: String,
 }
 
-/// The request tags of the entry.
 const STEP: u32 = 0;
 const FORWARD: u32 = 1;
 
-/// The state after `event`, and the answer to it.
-///
 /// # Errors
-///
-/// A number past the wire's bound (99 999 999 999 999), or a failed call to
-/// the compiled core.
 pub fn pause_step(
   state: &PauseState,
   event: PauseEvent,
@@ -120,20 +88,13 @@ pub fn pause_step(
       2 => PauseVerdict::Release(r.list(Reader::nat)?),
       3 => PauseVerdict::Kept,
       4 => PauseVerdict::Pass,
-      // `tag_of` answers a tag below 6: this is 5.
       _ => PauseVerdict::Ack,
     };
     Ok((next, verdict))
   })
 }
 
-/// Main's user `messages` (seq, text, in transcript order) past `cursor`,
-/// handed on with main's `note`.
-///
 /// # Errors
-///
-/// A number or text past the wire's bounds, or a failed call to the
-/// compiled core.
 pub fn forward_pick(
   cursor: u64,
   messages: &[(u64, &str)],
@@ -203,8 +164,6 @@ mod tests {
     }
   }
 
-  /// One call per event against the whole answer of the compiled core
-  /// (the rule itself is pinned by `laws/worker.bend`).
   #[test]
   fn each_event_steps_in_the_core() {
     let steps = [
@@ -268,7 +227,6 @@ mod tests {
     );
   }
 
-  /// Main hands on the messages past its cursor, verbatim, then its note.
   #[test]
   fn the_core_picks_what_to_forward() {
     assert_eq!(

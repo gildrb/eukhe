@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW dash_token_spec
-#
-# PROOF: the code's token is the spec's (hx.token: digit by digit, then
-# the count); the rest of the choice has the same form on both sides.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash

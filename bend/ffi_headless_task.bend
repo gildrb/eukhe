@@ -1,28 +1,8 @@
-# ffi_headless_task: the entry of the compiled Bend core that decides
-# whether the exit of a headless run stands for its task
-# (bend/headless_task.bend; Rust: eukhe-bend rules/headless.rs `task`).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  the exit's cause as ffi_headless_exit replies it (0 answered
-#            .. 10 budget unanswered; 3 run failed is followed by its
-#            reason), whether the run acted (a Bool), then the judge's
-#            reading of the final answer: 0 not asked | 1 no work left |
-#            2 work left | 3 no verdict
-#   reply    the code (Nat), then the task: 0 the exit stands |
-#            1 incomplete | 2 unjudged | 3 ask the judge
-#
-# Malformed input, or input left after the request, answers
-# `E headless_task: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./headless_exit.bend as Hx
 import ./ffi_headless_exit.bend as FHx
 import ./headless_task.bend as Ht
-
-# Requests
-# --------
 
 def get_cause.failed(d: W.Dec<Hx.Reason>) -> W.Dec<Hx.Cause>:
   match d:
@@ -100,12 +80,8 @@ def get_facts.cause(d: W.Dec<Hx.Cause>) -> W.Dec<Ht.Facts>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_facts(s: String) -> W.Dec<Ht.Facts>:
   get_facts.cause(get_cause(W.get_nat(s)))
-
-# Replies
-# -------
 
 def put_task(t: Ht.Task, rest: String) -> String:
   match t:
@@ -118,7 +94,6 @@ def put_task(t: Ht.Task, rest: String) -> String:
     case Ht.Ask{}:
       W.put_nat(3n, rest)
 
-# the spelling of a task's exit: its code, then the task
 def put_verdict(v: Ht.Verdict, rest: String) -> String:
   match v:
     case Ht.Verdict{n, t}:
@@ -138,6 +113,5 @@ def ffi.got(r: W.Dec<Ht.Facts>) -> String:
     case W.Bad{}:
       W.err("headless_task: malformed request")
 
-# the entry: decode the facts, answer the task's exit
 def ffi(input: String) -> String:
   ffi.got(get_facts(input))

@@ -2,13 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::text_shapes::TextShape;
 
-/// The marker shape. Its discriminant is its global shape id (100 plus its
-/// index in `bend/image_marker_shapes.bend` `table`; `laws/image_marker_shapes.bend`);
-/// above it, the regex it replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 enum ImageMarkerShape {
-  /// `\[image #(\d+)\]`
   Marker = 100,
 }
 
@@ -18,12 +14,10 @@ impl TextShape for ImageMarkerShape {
   }
 }
 
-/// The marker text inserted into the editor for pasted image `id`.
 pub fn format_image_marker(id: u64) -> String {
   format!("[image #{id}]")
 }
 
-/// Marker ids that appear in `text`, in order of appearance.
 pub fn image_marker_ids(text: &str) -> Vec<u64> {
   ImageMarkerShape::Marker
     .captures_iter(text)
@@ -38,9 +32,6 @@ pub fn image_marker_ids(text: &str) -> Vec<u64> {
     .collect()
 }
 
-/// Images from `pending` whose marker still appears in `text`, in paste
-/// order (the map's insertion order). Each image is returned at most once
-/// even if its marker is duplicated in the text.
 pub fn collect_marked_images<'a, T>(
   pending: &'a BTreeMap<u64, T>,
   text: &str,
@@ -56,10 +47,6 @@ pub fn collect_marked_images<'a, T>(
     .collect()
 }
 
-/// Evict oldest entries (insertion order) from `images` until the total of
-/// `size_of` is within `max_bytes`. Ids in `keep` are never evicted, so an
-/// image whose marker is still live retains its bytes even if that holds
-/// the total above the cap.
 pub fn evict_images_to_budget<T>(
   images: &mut BTreeMap<u64, T>,
   size_of: impl Fn(&T) -> usize,
@@ -88,7 +75,6 @@ mod tests {
       vec![1, 2, 1]
     );
     assert_eq!(image_marker_ids("no markers").len(), 0);
-    // Non-numeric and unsafe-integer ids are not markers.
     assert_eq!(image_marker_ids("[image #x] [image #1.5]").len(), 0);
   }
 
@@ -112,7 +98,6 @@ mod tests {
     let mut keep = BTreeSet::new();
     keep.insert(3);
     evict_images_to_budget(&mut images, |v| *v, 250, &keep);
-    // 300 > 250: oldest (1) evicts; 2 and 3 stay (3 is kept, 200 <= 250).
     assert_eq!(images.keys().copied().collect::<Vec<_>>(), vec![2, 3]);
   }
 

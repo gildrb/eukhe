@@ -14,7 +14,6 @@ const TOUCHED: [&str; 7] = [
   "ANTHROPIC_API_KEY",
 ];
 
-/// Holds the env lock and restores the original values on drop.
 struct EnvGuard {
   original: Vec<(&'static str, Option<String>)>,
   _lock: MutexGuard<'static, ()>,

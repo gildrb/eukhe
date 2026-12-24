@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW proto_oks_one
-#
-# PROOF: by cases on the frame's acceptance (poo.go), then evaluation.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

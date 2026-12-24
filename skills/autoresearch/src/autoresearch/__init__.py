@@ -39,8 +39,6 @@ def _text(name: str, value: Any, *, optional: bool = False) -> None:
 
 
 def _decimal(value: str | None) -> Decimal | None:
-  # decimal loads at the first comparison: the kernel pre-imports this
-  # skill in every session.
   from decimal import Decimal, InvalidOperation
 
   if value is None:

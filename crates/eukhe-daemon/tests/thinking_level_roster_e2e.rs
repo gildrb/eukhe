@@ -29,10 +29,6 @@ mod supervisor;
 use supervisor::process::Daemon;
 use supervisor::spawn_supervisor;
 
-/// The client the agents view stands in for: a roster subscriber that keeps
-/// every `roster_update` push (a push read while awaiting a command
-/// response must not be dropped — the push and the response race, and
-/// either order is valid).
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -73,8 +69,6 @@ impl Client {
     }
   }
 
-  /// One buffered line, if one arrived inside the short window (None on
-  /// the read timeout): the quiet-window assertions poll with it.
   fn try_read_line(&mut self) -> Option<Value> {
     let mut line = String::new();
     self
@@ -108,8 +102,6 @@ impl Client {
       .unwrap_or_else(|error| panic!("write command {id}: {error}"));
   }
 
-  /// The response for one command id; `roster_update` pushes read on the
-  /// way are parked in the buffer instead of dropped.
   fn request(&mut self, id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_mins(2);
     loop {
@@ -125,9 +117,6 @@ impl Client {
     }
   }
 
-  /// The first `roster_update` push whose changed entries satisfy
-  /// `accept` — buffered or live (the frame the subscribed agents view
-  /// renders).
   fn next_roster_update<F>(&mut self, accept: F) -> Value
   where
     F: Fn(&Value) -> bool,
@@ -135,8 +124,6 @@ impl Client {
     if let Some(index) = self.roster_updates.iter().position(&accept) {
       return self.roster_updates.remove(index);
     }
-    // Poll (not block in read_line): the deadline assertion is the
-    // repro's failure message, so it must fire inside this loop.
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
       assert!(
@@ -154,11 +141,6 @@ impl Client {
     }
   }
 
-  /// Drain buffered and live `roster_update` pushes until the socket
-  /// stays quiet for the window: the create's `SessionCreated`
-  /// re-registration refreshes the roster row with the persisted session
-  /// id (a benign idempotent push that can land any time after the
-  /// create), so a quiet-window measurement drains it first.
   fn drain_roster_pushes(&mut self, quiet: Duration) {
     self.roster_updates.clear();
     let mut last_line = Instant::now();
@@ -172,8 +154,6 @@ impl Client {
     }
   }
 
-  /// The `roster_update` pushes that arrive inside the window (any
-  /// buffered push counts as an in-window arrival too).
   fn roster_pushes_within(&mut self, window: Duration) -> Vec<Value> {
     let mut seen = Vec::new();
     seen.append(&mut self.roster_updates);
@@ -282,8 +262,6 @@ fn setup(name: &str) -> Harness {
 }
 
 impl Harness {
-  /// The parent's session file (the child create's parentSessionPath):
-  /// its durable storage `<sessions>/<id>/`, which holds `main.jsonl`.
   fn session_file(&self) -> PathBuf {
     std::fs::read_dir(&self.session_dir)
       .expect("read session dir")
@@ -294,18 +272,12 @@ impl Harness {
   }
 }
 
-/// The spawn-child / raise / watch-the-roster repro: the raise must reach
-/// the roster entries the agents view renders, for a spawned subagent and
-/// the top-level session both — and a model switch that clamps the level
-/// flushes the roster too (TS flushes `set_model` explicitly).
 #[test]
 fn thinking_level_changes_reach_the_roster_push() {
   let mut harness = setup("thinking-roster");
   let parent_id = harness.session_id.clone();
   let session_file = harness.session_file();
 
-  // Spawn a subagent at low thinking (the spawn create carries the level
-  // into the child's summary, so the roster snapshot starts at low).
   let child_dir = harness.agent_dir.join("subagents");
   std::fs::create_dir_all(&child_dir).expect("child dir");
   harness.client.send_command(
@@ -348,7 +320,6 @@ fn thinking_level_changes_reach_the_roster_push() {
     .expect("child active session id")
     .to_string();
 
-  // Probe: a plain child read answers before the switch (routing sanity).
   harness.client.send_command(
     "gs-child",
     &json!({ "type": "get_state", "activeSessionId": child_id }),
@@ -356,7 +327,6 @@ fn thinking_level_changes_reach_the_roster_push() {
   let probed = harness.client.request("gs-child");
   assert_eq!(probed["success"], true, "child get_state failed: {probed}");
 
-  // Subscribe: the snapshot carries both rows at low.
   harness
     .client
     .send_command("rs", &json!({ "type": "roster_subscribe" }));
@@ -416,7 +386,6 @@ fn thinking_level_changes_reach_the_roster_push() {
     "the raised child stays idle in the roster push: {update}"
   );
 
-  // The top-level raise rides the same push path.
   harness.client.send_command(
     "stl-parent",
     &json!({ "type": "set_thinking_level", "activeSessionId": parent_id, "level": "high" }),
@@ -482,7 +451,6 @@ fn thinking_level_changes_reach_the_roster_push() {
   );
 }
 
-/// The stored `pi.agent` choices of the durable session `storage` as JSON.
 fn persisted_agent(storage: &Path) -> Value {
   let transcript = tokio::runtime::Builder::new_current_thread()
     .enable_all()
@@ -496,8 +464,6 @@ fn persisted_agent(storage: &Path) -> Value {
   serde_json::to_value(&transcript.agent).expect("agent JSON")
 }
 
-/// An unchanged request answers success without a roster push: the flush
-/// is the effective-change trigger, not the command itself.
 #[test]
 fn unchanged_thinking_level_answers_without_a_roster_push() {
   let mut harness = setup("thinking-roster-quiet");
@@ -516,7 +482,6 @@ fn unchanged_thinking_level_answers_without_a_roster_push() {
     .client
     .drain_roster_pushes(Duration::from_millis(600));
 
-  // low again: no change, success, and no push inside the quiet window.
   harness.client.send_command(
     "stl-same",
     &json!({ "type": "set_thinking_level", "activeSessionId": parent_id, "level": "low" }),

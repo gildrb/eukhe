@@ -7,9 +7,6 @@ use crate::types::{
   ThinkingTokenBudgetField,
 };
 
-/// TS `ResolvedOpenAICompletionsCompat`: every setting resolved except the
-/// ones TS keeps optional. The routing preferences are read from
-/// `model.compat` directly where they are applied, as in TS.
 #[derive(Debug, Clone, PartialEq)]
 // Mirrors the TS compat record field by field; each flag is an independent setting.
 #[allow(clippy::struct_excessive_bools)]
@@ -20,8 +17,6 @@ pub(crate) struct ResolvedCompat {
   pub(crate) supports_usage_in_streaming: bool,
   pub(crate) supports_finish_reason: bool,
   pub(crate) max_tokens_field: MaxTokensField,
-  /// The host takes an output cap up to the model's max; else at most
-  /// 64000.
   pub(crate) clamp_output_to_model_max: bool,
   pub(crate) requires_tool_result_name: bool,
   pub(crate) requires_assistant_after_tool_result: bool,
@@ -31,16 +26,11 @@ pub(crate) struct ResolvedCompat {
   pub(crate) chat_template_kwargs: IndexMap<String, ChatTemplateKwargValue>,
   pub(crate) chat_template_args: IndexMap<String, ChatTemplateKwargValue>,
   pub(crate) zai_tool_stream: bool,
-  /// `thinking.keep` sent with an enabled `deepseek`-format `thinking`.
   pub(crate) thinking_keep: Option<String>,
-  /// How thinking off turns reasoning off in the `openai` format; `None`:
-  /// the off or lowest offered `reasoning_effort`.
   pub(crate) reasoning_disable_mode: Option<ReasoningDisableMode>,
   pub(crate) supports_thinking_token_budget: Option<bool>,
   pub(crate) thinking_token_budget_field: Option<ThinkingTokenBudgetField>,
   pub(crate) supports_strict_mode: bool,
-  /// The quirks rulebook's `strict_cap`: at most this many strict tools
-  /// per request.
   pub(crate) strict_cap: Option<u32>,
   pub(crate) supports_openai_grammar_tools: bool,
   pub(crate) supports_mid_convo_system_messages: Option<bool>,
@@ -50,12 +40,9 @@ pub(crate) struct ResolvedCompat {
   pub(crate) session_affinity_format: SessionAffinityFormat,
   pub(crate) supports_long_cache_retention: bool,
   pub(crate) vllm_priority: Option<f64>,
-  /// The quirks rulebook's `prompt_progress` (a capability lookup):
-  /// request `return_progress` and read the `prompt_progress` chunks.
   pub(crate) supports_prompt_progress: bool,
 }
 
-/// The model's explicit `openai-completions` compat block.
 pub(crate) fn model_compat(model: &Model) -> Option<&OpenAICompletionsCompat> {
   model
     .compat
@@ -63,13 +50,6 @@ pub(crate) fn model_compat(model: &Model) -> Option<&OpenAICompletionsCompat> {
     .and_then(ModelCompat::as_openai_completions)
 }
 
-/// eukhe addition: whether a reasoning model is a Qwen-family model (the
-/// quirks rulebook's `qwen_chat_template`: `qwen3*`, `qwq`, ...) on a custom
-/// provider with no explicit `thinkingFormat`, i.e. a self-hosted server
-/// (llama.cpp, vLLM, `SGLang`) rendering the Qwen chat template. That
-/// template thinks unless `chat_template_kwargs.enable_thinking` is
-/// `false`, so `off` must be sent explicitly. Built-in providers keep their
-/// catalog formats; set `compat.thinkingFormat` to opt a custom model out.
 pub(crate) fn is_custom_qwen_template_model(model: &Model) -> bool {
   if !model.reasoning
     || matches!(model.provider, ProviderId::Known(_))
@@ -80,7 +60,6 @@ pub(crate) fn is_custom_qwen_template_model(model: &Model) -> bool {
   Quirks::of(model).qwen_chat_template().unwrap_or(false)
 }
 
-/// Whether `model`'s id starts with one of `prefixes`.
 pub(crate) fn id_has_prefix(model: &Model, prefixes: Option<&[String]>) -> bool {
   prefixes.is_some_and(|prefixes| {
     prefixes
@@ -89,13 +68,6 @@ pub(crate) fn id_has_prefix(model: &Model, prefixes: Option<&[String]>) -> bool 
   })
 }
 
-/// The settings the quirks rulebook gives the model's host (provider id,
-/// else base URL); a setting no rule gives takes the standard
-/// OpenAI-compatible default. Used as the base when `model.compat` is not
-/// set; explicit entries override. The `developer` role is no such
-/// default: only a host the rulebook names takes it (the `OpenAI` host
-/// and the `OpenRouter` prefixes), so a self-hosted server on any address
-/// gets its system prompt as `system`.
 pub(crate) fn detect_compat(model: &Model) -> ResolvedCompat {
   let quirks = Quirks::of(model);
   let session_affinity_format = quirks
@@ -126,7 +98,6 @@ pub(crate) fn detect_compat(model: &Model) -> ResolvedCompat {
     reasoning_disable_mode: None,
     supports_thinking_token_budget: Some(false),
     thinking_token_budget_field: None,
-    // OpenAI compatibility alone does not imply strict JSON-schema tool support.
     supports_strict_mode: quirks.strict_tools().unwrap_or(false),
     strict_cap: quirks.strict_cap(),
     supports_openai_grammar_tools: false,
@@ -144,8 +115,6 @@ pub(crate) fn detect_compat(model: &Model) -> ResolvedCompat {
   }
 }
 
-/// Resolved compatibility settings: auto-detected, then overridden by the
-/// explicit `model.compat`.
 pub(crate) fn get_compat(model: &Model) -> ResolvedCompat {
   let detected = detect_compat(model);
   let Some(compat) = model_compat(model) else {

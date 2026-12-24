@@ -9,8 +9,6 @@
 
 use std::path::{Path, PathBuf};
 
-// Internal ported modules are crate-private: the only public API is the
-// runtime boundary below.
 pub(crate) mod args;
 pub(crate) mod budget_command;
 pub(crate) mod chat_command;
@@ -64,22 +62,16 @@ pub(crate) mod update_command;
 pub(crate) mod usage_command;
 pub(crate) mod workspace_command;
 
-/// The runtime boundary: everything a mode-runner crate implements to plug
-/// into the `eukhe` binary, plus the entry point that drives it.
 pub use mode::{AppMode, MissingSubsystem, RunOptions, Runtime, UnavailableRuntime};
 pub(crate) mod piped_stdin;
 pub mod print_runtime;
 pub mod util_time;
 pub use print_runtime::PrintRuntime;
 
-/// Daemon wiring shared by the interactive runtime and the integration
-/// tests: spawn/probe the supervisor on a socket, and map `--daemon-socket`.
 pub use interactive_mode::{
   ensure_daemon_running, ensure_daemon_running_with, resolve_socket_path,
 };
 
-/// Entry point shared by the binary and the integration tests. Returns the
-/// process exit code.
 pub fn main_with_runtime(args: &[String], runtime: &dyn mode::Runtime) -> i32 {
   main_impl(args, runtime).unwrap_or_else(|error| {
     eprintln!("Error: {error}");
@@ -87,8 +79,6 @@ pub fn main_with_runtime(args: &[String], runtime: &dyn mode::Runtime) -> i32 {
   })
 }
 
-/// Why the CLI stopped before (or instead of) a mode runner; printed once
-/// as `Error: <error>` with exit 1.
 #[derive(Debug, thiserror::Error)]
 enum CliError {
   #[error("attach requires an interactive terminal")]
@@ -105,11 +95,8 @@ enum CliError {
   FileArgsInProtocolMode,
   #[error("--fork cannot be combined with {}", .0.join(", "))]
   ForkConflict(Vec<&'static str>),
-  /// The process working directory cannot be read.
   #[error("{0}")]
   CurrentDir(#[source] std::io::Error),
-  /// `--cwd` names a directory the process cannot enter (the Node.js
-  /// `chdir` message of the TS product).
   #[error("Cannot use cwd {}: {}", .to.display(), node_style_error(.source, "chdir", .from, .to))]
   Chdir {
     from: PathBuf,
@@ -125,7 +112,6 @@ enum CliError {
   PromptFile(#[from] mode::PromptFileError),
   #[error("this invocation needs {}, which is not linked into the binary yet", .0.subsystem_name())]
   Missing(#[source] mode::MissingSubsystem),
-  /// The daemon worker's tokio runtime did not start.
   #[error("{0}")]
   WorkerRuntime(#[source] std::io::Error),
   #[error("{0:#}")]
@@ -133,8 +119,6 @@ enum CliError {
 }
 
 impl CliError {
-  /// The exit class: the terminal refusals, flag-shape and cwd errors are
-  /// usage or missing-input failures (2); everything else is operational.
   fn exit_code(&self) -> i32 {
     match self {
       Self::AttachNeedsTerminal
@@ -165,20 +149,14 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     std::env::set_var(crate::config::ENV_OFFLINE, "1");
   }
 
-  // The shared tiny-model worker the tiny client spawns (hidden: never a
-  // public command): `eukhe tiny-worker <model> --backend onnx ...`.
   if args.first().map(String::as_str) == Some("tiny-worker") {
     return Ok(tiny_command::run_tiny_worker(&args[1..]));
   }
 
-  // The build `/restart` starts reads this build's identity (hidden:
-  // never a public flag).
   if args.first().map(String::as_str) == Some(update_command::BUILD_IDENTITY_FLAG) {
     return Ok(update_command::print_build_identity());
   }
 
-  // Public command routing: help requests, removed commands, management
-  // commands, and the model/session rewrites.
   let public_command = public_command::handle_public_command(args);
   if public_command.handled {
     return Ok(public_command.exit_code.unwrap_or(0));
@@ -272,7 +250,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     }
   }
 
-  // cwd: chdir before anything cwd-bound runs.
   parsed.cwd.as_ref().map_or(Ok(()), |cwd| {
     let cwd = crate::config::expand_tilde_path(cwd);
     let from = std::env::current_dir().map_err(CliError::CurrentDir)?;
@@ -323,7 +300,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         processed.images,
       ),
       Err(error) => {
-        // TS prints the failure through chalk on stderr and exits.
         eprintln!("{}", error.message);
         return Ok(1);
       }
@@ -365,8 +341,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   runtime.run(&options).map_err(CliError::Missing)
 }
 
-/// Run the daemon session-worker runtime (the process the supervisor spawns
-/// for each live session).
 fn run_worker_mode() -> Result<i32, CliError> {
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(eukhe_daemon::worker::WORKER_RUNTIME_THREADS)
@@ -379,8 +353,6 @@ fn run_worker_mode() -> Result<i32, CliError> {
   Ok(0)
 }
 
-/// Format an io error the way Node.js prints it for the same syscall, so the
-/// `Error: Cannot use cwd <dir>: <message>` text matches the TS product.
 fn node_style_error(error: &std::io::Error, syscall: &str, from: &Path, to: &Path) -> String {
   let (from, to) = (from.display(), to.display());
   match error.kind() {

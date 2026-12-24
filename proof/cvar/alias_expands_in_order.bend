@@ -1,10 +1,7 @@
-# eukhe: the proof of LAW alias_expands_in_order
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
 
-# reversing a concatenation: the second, reversed onto the first reversed
 def pv.rev_app(z: List<&2, Cv.Cmd>, +y: List<&2, Cv.Cmd>, +p: List<&2, Cv.Cmd>) -> {Cv.rev(List.append(&2, Cv.Cmd, z, y), p) == Cv.rev(y, Cv.rev(z, p)) : List<&2, Cv.Cmd>}:
   match z:
     case Nil{}:
@@ -12,7 +9,6 @@ def pv.rev_app(z: List<&2, Cv.Cmd>, +y: List<&2, Cv.Cmd>, +p: List<&2, Cv.Cmd>) 
     case +x <> rest:
       pv.rev_app(rest, y, x <> p)
 
-# appending is associative
 def pv.app_assoc(xs: List<&2, Cv.Cmd>, +ys: List<&2, Cv.Cmd>, +zs: List<&2, Cv.Cmd>) -> {List.append(&2, Cv.Cmd, List.append(&2, Cv.Cmd, xs, ys), zs) == List.append(&2, Cv.Cmd, xs, List.append(&2, Cv.Cmd, ys, zs)) : List<&2, Cv.Cmd>}:
   match xs:
     case Nil{}:
@@ -21,7 +17,6 @@ def pv.app_assoc(xs: List<&2, Cv.Cmd>, +ys: List<&2, Cv.Cmd>, +zs: List<&2, Cv.C
       %pv.app_assoc(r, ys, zs) : {h <> List.append(&2, Cv.Cmd, List.append(&2, Cv.Cmd, r, ys), zs) == h <> _ : List<&2, Cv.Cmd>}
       {==}
 
-# reversing onto q is reversing, then q
 def pv.rev_out(y: List<&2, Cv.Cmd>, +q: List<&2, Cv.Cmd>) -> {Cv.rev(y, q) == List.append(&2, Cv.Cmd, Cv.rev(y, Nil{}), q) : List<&2, Cv.Cmd>}:
   match y:
     case Nil{}:
@@ -34,10 +29,6 @@ def pv.rev_out(y: List<&2, Cv.Cmd>, +q: List<&2, Cv.Cmd>) -> {Cv.rev(y, q) == Li
       %Equal.sym(List<&2, Cv.Cmd>, List.append(&2, Cv.Cmd, List.append(&2, Cv.Cmd, r, [x]), q), List.append(&2, Cv.Cmd, r, x <> q), pv.app_assoc(r, [x], q)) : {Cv.rev(rest, x <> q) == _ : List<&2, Cv.Cmd>}
       a
 
-# Expansion
-# ---------
-
-# an expansion that failed stays failed
 def pv.go_cycle(d: Nat, xs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, +m: Nat) -> {Cv.expand.go(d, xs, as, Cv.Cycle{m}) == Cv.Cycle{m} : Cv.Exp}:
   match d:
     case 0n:
@@ -100,10 +91,6 @@ def pv.go_unknown(d: Nat, xs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, +m: Nat
             case Cv.CGone{n}:
               {==}
 
-# In order
-# --------
-
-# an expansion of cs ++ more goes on from the expansion of cs
 def pv.go_app(d: Nat, cs: List<&2, Cv.Cmd>, +more: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, acc: Cv.Exp) -> {Cv.expand.go(d, List.append(&2, Cv.Cmd, cs, more), as, acc) == Cv.expand.go(d, more, as, Cv.expand.go(d, cs, as, acc)) : Cv.Exp}:
   match d:
     case 0n:
@@ -183,7 +170,6 @@ def pv.go_app(d: Nat, cs: List<&2, Cv.Cmd>, +more: List<&2, Cv.Cmd>, +as: List<&
                 case Cv.Unknown{+m}:
                   Equal.sym(Cv.Exp, Cv.expand.go(1n+e, more, as, Cv.Unknown{m}), Cv.Unknown{m}, pv.go_unknown(1n+e, more, as, m))
 
-# the commands gathered of an expansion, with out after them
 def pv.shift(e: Cv.Exp, +out: List<&2, Cv.Cmd>) -> Cv.Exp:
   match e:
     case Cv.Flat{y}:
@@ -193,8 +179,6 @@ def pv.shift(e: Cv.Exp, +out: List<&2, Cv.Cmd>) -> Cv.Exp:
     case Cv.Unknown{m}:
       Cv.Unknown{m}
 
-# an expansion onto an accumulator with out under it is the expansion
-# with out under its result
 def pv.go_shift(d: Nat, xs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, a: Cv.Exp, +out: List<&2, Cv.Cmd>) -> {Cv.expand.go(d, xs, as, pv.shift(a, out)) == pv.shift(Cv.expand.go(d, xs, as, a), out) : Cv.Exp}:
   match d:
     case 0n:
@@ -276,7 +260,6 @@ def pv.go_shift(d: Nat, xs: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>, a: Cv.Exp
                 case Cv.Unknown{m}:
                   {==}
 
-# fin of the rest's expansion with the first's commands under it
 def pv.fin_shift(m: Cv.Exp, +y: List<&2, Cv.Cmd>) -> {Cv.fin(pv.shift(m, y)) == Cvar.cvar_cat(Cv.Flat{Cv.rev(y, Nil{})}, Cv.fin(m)) : Cv.Exp}:
   match m:
     case Cv.Flat{+z}:
@@ -287,7 +270,6 @@ def pv.fin_shift(m: Cv.Exp, +y: List<&2, Cv.Cmd>) -> {Cv.fin(pv.shift(m, y)) == 
     case Cv.Unknown{m}:
       {==}
 
-# the expansion of the rest after the first's, put in order
 def pv.in_order(c: Cv.Exp, +d: Nat, +more: List<&2, Cv.Cmd>, +as: List<&2, Cv.Alias>) -> {Cv.fin(Cv.expand.go(d, more, as, c)) == Cvar.cvar_cat(Cv.fin(c), Cv.fin(Cv.expand.go(d, more, as, Cv.Flat{Nil{}}))) : Cv.Exp}:
   match c:
     case Cv.Flat{+y}:

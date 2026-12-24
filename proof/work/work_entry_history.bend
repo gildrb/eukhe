@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW work_entry_history
-# The spec's ledger, mapped onto the model's state (its acts to their
-# distinct acts, its blocks to the calls that wait after them), moves as
-# the model moves at every event, with the same reply (wh.next); the
-# entry runs the model on every spelled event (work_entry_answers). The
-# spec reads a view's entries as one stream of blocks and marks the last
-# entry after (wh.reads); its page keeps the entries newer than the last
-# entry read before the page and every entry before them, which is the
-# model's running last entry, the largest of those (wh.fresh, wh.newer_mx).
-
 import Base
 import ../../laws/work.bend as Work
 import ../../bend/ffi_work.bend as FW
@@ -17,10 +7,6 @@ import ../base/logic/nat.bend as LLogicNat
 import ./base.bend as LWork
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
-
-# The spec's ledger as the model's: the distinct acts of its acts, the
-# calls that wait after its blocks
-# ----------------------------------------------------------------------
 
 def wh.canon(past: List<&2, Pr.Blk>) -> List<&2, Pr.Pend>:
   match past:
@@ -41,7 +27,6 @@ def wh.canon(past: List<&2, Pr.Blk>) -> List<&2, Pr.Pend>:
         case Pr.Sys{}:
           wh.canon(t)
 
-# the distinct acts after reading xs, on top of s, as the model keeps them
 def wh.led(xs: List<&2, Pr.Act>, +s: List<&2, Pr.Act>) -> List<&2, Pr.Act>:
   match xs:
     case Nil{}:
@@ -58,9 +43,6 @@ def wh.lift(x: Work.wk.S & String) -> FW.St & String:
   (s, o) = x
   (FW.Live{wh.abs(s)}, o)
 
-# Lists
-# -----
-
 def wh.app_nil(a: List<&2, Pr.Act>) -> {List.append(&2, Pr.Act, a, Nil{}) == a : List<&2, Pr.Act>}:
   match a:
     case Nil{}:
@@ -68,7 +50,6 @@ def wh.app_nil(a: List<&2, Pr.Act>) -> {List.append(&2, Pr.Act, a, Nil{}) == a :
     case h <> t:
       Equal.cong(List<&2, Pr.Act>, List<&2, Pr.Act>, y => h <> y, List.append(&2, Pr.Act, t, Nil{}), t, wh.app_nil(t))
 
-# reading one more act adds it to the distinct acts
 def wh.snoc(a: List<&2, Pr.Act>, +y: Pr.Act, +s: List<&2, Pr.Act>) -> {wh.led(List.append(&2, Pr.Act, a, [y]), s) == Pr.put(wh.led(a, s), y) : List<&2, Pr.Act>}:
   match a:
     case Nil{}:
@@ -76,14 +57,9 @@ def wh.snoc(a: List<&2, Pr.Act>, +y: Pr.Act, +s: List<&2, Pr.Act>) -> {wh.led(Li
     case +h <> t:
       wh.snoc(t, y, Pr.put(s, h))
 
-# The count: the model's distinct acts are the distinct numbers of the
-# spec's acts (an act's number is the act: LWork.wt.num)
-# ----------------------------------------------------------------------
-
 def wh.or2(+a1: Bool, +a2: Bool, +b1: Bool, +b2: Bool, e1: {a1 == a2 : Bool}, e2: {b1 == b2 : Bool}) -> {Bool.or(a1, b1) == Bool.or(a2, b2) : Bool}:
   Equal.trans(Bool, Bool.or(a1, b1), Bool.or(a2, b1), Bool.or(a2, b2), Equal.cong(Bool, Bool, v => Bool.or(v, b1), a1, a2, e1), Equal.cong(Bool, Bool, v => Bool.or(a2, v), b1, b2, e2))
 
-# an act is held exactly when its number is
 def wh.mem(+x: Pr.Act, s: List<&2, Pr.Act>) -> {Pr.mem(Work.wk_num(x), Work.wk_nums(s)) == Pr.has(x, s) : Bool}:
   match s:
     case Nil{}:
@@ -98,13 +74,11 @@ def wh.put_at(b: Bool, +x: Pr.Act, +s: List<&2, Pr.Act>) -> {Work.wk_nums(Pr.put
     case False{}:
       {==}
 
-# adding an act adds its number
 def wh.put(+s: List<&2, Pr.Act>, +x: Pr.Act) -> {Work.wk_nums(Pr.put(s, x)) == Pr.add(Work.wk_nums(s), Work.wk_num(x)) : List<&2, Nat>}:
   +ns = Work.wk_nums(s)
   +nx = Work.wk_num(x)
   Equal.trans(List<&2, Nat>, Work.wk_nums(Pr.put.at(Pr.has(x, s), x, s)), Pr.add.put(Pr.has(x, s), nx, ns), Pr.add.put(Pr.mem(nx, ns), nx, ns), wh.put_at(Pr.has(x, s), x, s), Equal.cong(Bool, List<&2, Nat>, v => Pr.add.put(v, nx, ns), Pr.has(x, s), Pr.mem(nx, ns), Equal.sym(Bool, Pr.mem(nx, ns), Pr.has(x, s), wh.mem(x, s))))
 
-# the model's distinct acts, numbered, are the distinct numbers
 def wh.ledn(xs: List<&2, Pr.Act>, +s: List<&2, Pr.Act>) -> {Work.wk_nums(wh.led(xs, s)) == Pr.ledger(Work.wk_nums(xs), Work.wk_nums(s)) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -120,13 +94,9 @@ def wh.len(xs: List<&2, Pr.Act>) -> {List.length(&2, Nat, Work.wk_nums(xs)) == L
     case h <> +t:
       Equal.cong(Nat, Nat, n => 1n+n, List.length(&2, Nat, Work.wk_nums(t)), List.length(&2, Pr.Act, t), wh.len(t))
 
-# the spec's work is the model's count
 def wh.count(+a: List<&2, Pr.Act>) -> {Pr.work(Work.wk_nums(a)) == List.length(&2, Pr.Act, wh.led(a, Nil{})) : Nat}:
   +l = wh.led(a, Nil{})
   Equal.trans(Nat, List.length(&2, Nat, Pr.ledger(Work.wk_nums(a), Nil{})), List.length(&2, Nat, Work.wk_nums(l)), List.length(&2, Pr.Act, l), Equal.cong(List<&2, Nat>, Nat, v => List.length(&2, Nat, v), Pr.ledger(Work.wk_nums(a), Nil{}), Work.wk_nums(l), Equal.sym(List<&2, Nat>, Work.wk_nums(l), Pr.ledger(Work.wk_nums(a), Nil{}), wh.ledn(a, Nil{}))), wh.len(l))
-
-# Waiting calls
-# -------------
 
 def wh.pick_none(c: Bool) -> {Work.wk_pick(c, None{}, None{}) == None{} : Maybe<&2, Nat>}:
   match c:
@@ -149,7 +119,6 @@ def wh.pick_call(c: Bool, f: Nat, y: Maybe<&2, Nat>) -> {Work.wk_pick(c, Some{f}
     case False{}:
       {==}
 
-# a waiting call of key i, i not j, stays after the calls of key j go
 def wh.del_miss(d: Bool, +i: Nat, +j: Nat, +k: Nat, g: Nat, y: Maybe<&2, Nat>, eij: {Nat.is_eq(i, j) == False{} : Bool}, ejk: {Nat.is_eq(j, k) == d : Bool}) -> {Work.wk_pick(d, None{}, Pr.pend.hit(Nat.is_eq(i, k), g, y)) == Pr.pend.hit(Nat.is_eq(i, k), g, Work.wk_pick(d, None{}, y)) : Maybe<&2, Nat>}:
   match d:
     case True{}:
@@ -169,8 +138,6 @@ def wh.del_at(c: Bool, +i: Nat, +j: Nat, +k: Nat, +g: Nat, +t: List<&2, Pr.Pend>
       %ih : {Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.hit(Nat.is_eq(i, k), g, Pr.pend.get(t, k))) == Pr.pend.hit(Nat.is_eq(i, k), g, _) : Maybe<&2, Nat>}
       wh.del_miss(Nat.is_eq(j, k), i, j, k, g, Pr.pend.get(t, k), eij, {==})
 
-# after the calls of key j go, a call of key k waits when k is not j and
-# it waited before
 def wh.del_get(cs: List<&2, Pr.Pend>, +j: Nat, +k: Nat) -> {Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.get(cs, k)) == Pr.pend.get(Pr.pend.del(cs, j), k) : Maybe<&2, Nat>}:
   match cs:
     case Nil{}:
@@ -180,7 +147,6 @@ def wh.del_get(cs: List<&2, Pr.Pend>, +j: Nat, +k: Nat) -> {Work.wk_pick(Nat.is_
         case Pr.Pend{+i, g}:
           wh.del_at(Nat.is_eq(i, j), i, j, k, g, t, {==}, wh.del_get(t, j, k))
 
-# the spec's waiting call of key k is the model's
 def wh.look(p: List<&2, Pr.Blk>, +k: Nat) -> {Work.wk_look(p, k) == Pr.pend.get(wh.canon(p), k) : Maybe<&2, Nat>}:
   match p:
     case Nil{}:
@@ -203,9 +169,6 @@ def wh.look(p: List<&2, Pr.Blk>, +k: Nat) -> {Work.wk_look(p, k) == Pr.pend.get(
           wh.look(t, k)
         case Pr.Sys{}:
           wh.look(t, k)
-
-# Blocks, entries, pages
-# ----------------------
 
 def wh.nil_led(a: List<&2, Pr.Act>, c: List<&2, Pr.Pend>, r: Nat, z: Maybe<&2, Nat>) -> {Pr.Led{wh.led(List.append(&2, Pr.Act, a, Nil{}), Nil{}), c, r, z} == Pr.Led{wh.led(a, Nil{}), c, r, z} : Pr.Led}:
   Equal.cong(List<&2, Pr.Act>, Pr.Led, y => Pr.Led{wh.led(y, Nil{}), c, r, z}, List.append(&2, Pr.Act, a, Nil{}), a, wh.app_nil(a))
@@ -237,15 +200,11 @@ def wh.blks(bs: List<&2, Pr.Blk>, +st: Work.wk.S) -> {wh.abs(Work.wk_blks(bs, st
       %wh.blk(st, b) : {wh.abs(Work.wk_blks(t, Work.wk_blk(st, b))) == Pr.Led.blks(t, _) : Pr.Led}
       wh.blks(t, Work.wk_blk(st, b))
 
-# Reading entries: one stream of blocks, then the last entry
-# ----------------------------------------------------------
-
 def wh.mark_blk(st: Work.wk.S, +b: Pr.Blk, z: Maybe<&2, Nat>) -> {Work.wk_blk(Work.wk_mark(st, z), b) == Work.wk_mark(Work.wk_blk(st, b), z) : Work.wk.S}:
   match st:
     case Work.wk.S{a, p, r, y}:
       {==}
 
-# blocks never move the last entry read
 def wh.mark_blks(bs: List<&2, Pr.Blk>, +st: Work.wk.S, +z: Maybe<&2, Nat>) -> {Work.wk_blks(bs, Work.wk_mark(st, z)) == Work.wk_mark(Work.wk_blks(bs, st), z) : Work.wk.S}:
   match bs:
     case Nil{}:
@@ -288,7 +247,6 @@ def wh.reads_nil(st: Work.wk.S) -> {wh.abs(Work.wk_reads(Nil{}, st)) == wh.abs(s
     case Work.wk.S{a, p, r, z}:
       {==}
 
-# an entry first: its blocks, it the last entry read, then the rest
 def wh.reads_cons(+i: Nat, +bs: List<&2, Pr.Blk>, +t: List<&2, Pr.Ent>, +st: Work.wk.S) -> {Work.wk_reads(Pr.Ent{i, bs} <> t, st) == Work.wk_reads(t, Work.wk_blks(bs, Work.wk_mark(st, Some{i}))) : Work.wk.S}:
   +x = Work.wk_blks(bs, Work.wk_mark(st, Some{i}))
   +ab = List.append(&2, Pr.Blk, bs, Work.wk_flat(t))
@@ -316,8 +274,6 @@ def wh.reads_ent(+i: Nat, +bs: List<&2, Pr.Blk>, +t: List<&2, Pr.Ent>, st: Work.
       Equal.trans(Pr.Led, wh.abs(Work.wk_reads(Pr.Ent{i, bs} <> t, s0)), wh.abs(Work.wk_reads(t, x)), Pr.Led.ents(t, Pr.Led.blks(bs, wh.abs(s1))), eab,
         Equal.trans(Pr.Led, wh.abs(Work.wk_reads(t, x)), Pr.Led.ents(t, wh.abs(x)), Pr.Led.ents(t, Pr.Led.blks(bs, wh.abs(s1))), ih, ecd))
 
-# reading entries moves the model as the spec reads their blocks as one
-# stream
 def wh.reads(es: List<&2, Pr.Ent>, +st: Work.wk.S) -> {wh.abs(Work.wk_reads(es, st)) == Pr.Led.ents(es, wh.abs(st)) : Pr.Led}:
   match es:
     case Nil{}:
@@ -327,9 +283,6 @@ def wh.reads(es: List<&2, Pr.Ent>, +st: Work.wk.S) -> {wh.abs(Work.wk_reads(es, 
         case Pr.Ent{+i, +bs}:
           wh.reads_ent(i, bs, t, st, wh.reads(t, Work.wk_blks(bs, Work.wk_mark(st, Some{i}))))
 
-# Pages: the newest of the last entry read and the entries before
-# ---------------------------------------------------------------
-
 def wh.mx1.pick(b: Bool, x: Nat, y: Nat) -> Maybe<&2, Nat>:
   match b:
     case True{}:
@@ -337,7 +290,6 @@ def wh.mx1.pick(b: Bool, x: Nat, y: Nat) -> Maybe<&2, Nat>:
     case False{}:
       Some{y}
 
-# the larger of the id m (when there is one) and x
 def wh.mx1(m: Maybe<&2, Nat>, +x: Nat) -> Maybe<&2, Nat>:
   match m:
     case None{}:
@@ -345,7 +297,6 @@ def wh.mx1(m: Maybe<&2, Nat>, +x: Nat) -> Maybe<&2, Nat>:
     case Some{+y}:
       wh.mx1.pick(Nat.is_lt(y, x), x, y)
 
-# the largest of z and the ids
 def wh.mx(ids: List<&2, Nat>, z: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match ids:
     case Nil{}:
@@ -379,7 +330,6 @@ def wh.and3(a: Bool, b: Bool, x: Bool) -> {Bool.and(Bool.and(a, b), x) == Bool.a
     case False{} False{} False{}:
       {==}
 
-# not a < b: b <= a
 def wh.nlt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -391,7 +341,6 @@ def wh.nlt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is
     case 1n+p 1n+q:
       wh.nlt_le(p, q, h)
 
-# y < x: x < i exactly when y < i and x < i
 def wh.n1t(+y: Nat, +x: Nat, +i: Nat, d: Bool, ed: {Nat.is_lt(x, i) == d : Bool}, yx: {Nat.is_lt(y, x) == True{} : Bool}) -> {d == Bool.and(Nat.is_lt(y, i), d) : Bool}:
   match d:
     case True{}:
@@ -401,7 +350,6 @@ def wh.n1t(+y: Nat, +x: Nat, +i: Nat, d: Bool, ed: {Nat.is_lt(x, i) == d : Bool}
     case False{}:
       Equal.sym(Bool, Bool.and(Nat.is_lt(y, i), False{}), False{}, wh.and_f(Nat.is_lt(y, i)))
 
-# x <= y: y < i exactly when y < i and x < i
 def wh.n1f(+y: Nat, +x: Nat, +i: Nat, e: Bool, ee: {Nat.is_lt(y, i) == e : Bool}, yx: {Nat.is_lt(y, x) == False{} : Bool}) -> {e == Bool.and(e, Nat.is_lt(x, i)) : Bool}:
   match e:
     case True{}:
@@ -418,7 +366,6 @@ def wh.n1(c: Bool, +y: Nat, +x: Nat, +i: Nat, ec: {Nat.is_lt(y, x) == c : Bool})
     case False{}:
       wh.n1f(y, x, i, Nat.is_lt(y, i), {==}, ec)
 
-# an id is newer than the larger of m and x exactly when newer than both
 def wh.newer_mx1(m: Maybe<&2, Nat>, +x: Nat, +i: Nat) -> {Pr.newer(wh.mx1(m, x), i) == Bool.and(Pr.newer(m, i), Nat.is_lt(x, i)) : Bool}:
   match m:
     case None{}:
@@ -433,8 +380,6 @@ def wh.newer_after(+z0: Maybe<&2, Nat>, +i: Nat) -> {Pr.newer(z0, i) == Bool.and
     case Some{+x}:
       Equal.sym(Bool, Bool.and(Nat.is_lt(x, i), True{}), Nat.is_lt(x, i), LWork.wt.and_true(Nat.is_lt(x, i)))
 
-# an id is newer than the largest of z0 and the ids exactly when it is
-# newer than z0 and above every id: the spec's page test is the model's
 def wh.newer_mx(ids: List<&2, Nat>, +z0: Maybe<&2, Nat>, +i: Nat) -> {Pr.newer(wh.mx(ids, z0), i) == Bool.and(Work.wk_after(z0, i), Work.wk_below(ids, i)) : Bool}:
   match ids:
     case Nil{}:
@@ -490,14 +435,11 @@ def wh.blks_lastL(bs: List<&2, Pr.Blk>, +l: Pr.Led) -> {Pr.Led.last(Pr.Led.blks(
     case +b <> +t:
       Equal.trans(Maybe<&2, Nat>, Pr.Led.last(Pr.Led.blks(t, Pr.Led.blk(l, b))), Pr.Led.last(Pr.Led.blk(l, b)), Pr.Led.last(l), wh.blks_lastL(t, Pr.Led.blk(l, b)), wh.blk_lastL(l, b))
 
-# an entry read is the last entry read
 def wh.ent_last(l: Pr.Led, +i: Nat, +bs: List<&2, Pr.Blk>) -> {Pr.Led.last(Pr.Led.ent(l, Pr.Ent{i, bs})) == Some{i} : Maybe<&2, Nat>}:
   match l:
     case Pr.Led{s, c, r, z}:
       wh.blks_lastL(bs, Pr.Led{s, c, r, Some{i}})
 
-# the spec's entries of a page from one entry whose test is b: that entry,
-# then F, read from l, as the model reads F after its step at that entry
 def wh.fresh.s2(b: Bool, e: Pr.Ent, F: List<&2, Pr.Ent>, l: Pr.Led) -> {Pr.Led.ents(Work.wk_fresh.at(b, e, F), l) == Pr.Led.ents(F, Pr.Led.page.at(b, l, e)) : Pr.Led}:
   match b:
     case True{}:
@@ -505,8 +447,6 @@ def wh.fresh.s2(b: Bool, e: Pr.Ent, F: List<&2, Pr.Ent>, l: Pr.Led) -> {Pr.Led.e
     case False{}:
       {==}
 
-# after that step, the model's last entry read is the largest of z0, the
-# ids and the entry's id
 def wh.fresh.s3(b: Bool, +i: Nat, +bs: List<&2, Pr.Blk>, +l: Pr.Led, +z0: Maybe<&2, Nat>, +ids: List<&2, Nat>,
   +inv: {Pr.Led.last(l) == wh.mx(ids, z0) : Maybe<&2, Nat>}, en: {Pr.newer(Pr.Led.last(l), i) == b : Bool}) ->
   {Pr.Led.last(Pr.Led.page.at(b, l, Pr.Ent{i, bs})) == wh.mx(i <> ids, z0) : Maybe<&2, Nat>}:
@@ -520,8 +460,6 @@ def wh.fresh.s3(b: Bool, +i: Nat, +bs: List<&2, Pr.Blk>, +l: Pr.Led, +z0: Maybe<
       +hf = Equal.trans(Bool, Pr.newer(m, i), Pr.newer(Pr.Led.last(l), i), False{}, Equal.cong(Maybe<&2, Nat>, Bool, v => Pr.newer(v, i), m, Pr.Led.last(l), Equal.sym(Maybe<&2, Nat>, Pr.Led.last(l), m, inv)), en)
       Equal.trans(Maybe<&2, Nat>, Pr.Led.last(l), m, wh.mx1(m, i), inv, Equal.sym(Maybe<&2, Nat>, wh.mx1(m, i), m, wh.mx1_old(m, i, hf)))
 
-# the model's page, from a ledger whose last entry read is the largest of
-# z0 and the ids, reads the entries the spec keeps
 def wh.fresh(es: List<&2, Pr.Ent>, +l: Pr.Led, +z0: Maybe<&2, Nat>, +ids: List<&2, Nat>, +inv: {Pr.Led.last(l) == wh.mx(ids, z0) : Maybe<&2, Nat>}) -> {Pr.Led.page(es, l) == Pr.Led.ents(Work.wk_fresh(es, z0, ids), l) : Pr.Led}:
   match es:
     case Nil{}:
@@ -540,9 +478,6 @@ def wh.fresh(es: List<&2, Pr.Ent>, +l: Pr.Led, +z0: Maybe<&2, Nat>, +ids: List<&
             Equal.cong(Pr.Led, Pr.Led, v => Pr.Led.page(t, v), Pr.Led.page.at(Pr.newer(Pr.Led.last(l), i), l, E), L2, s1),
             Equal.trans(Pr.Led, Pr.Led.page(t, L2), Pr.Led.ents(F, L2), Pr.Led.ents(Work.wk_fresh.at(c, E, F), l), wh.fresh(t, L2, z0, i <> ids, s3),
               Equal.sym(Pr.Led, Pr.Led.ents(Work.wk_fresh.at(c, E, F), l), Pr.Led.ents(F, L2), wh.fresh.s2(c, E, F, l))))
-
-# Events
-# ------
 
 def wh.done(s: Work.wk.S) -> {wh.lift(Work.wk_done(s)) == Work.wk_spell_step(Pr.Led.done(wh.abs(s))) : FW.St & String}:
   match s:
@@ -584,8 +519,6 @@ def wh.view(b: Bool, +es: List<&2, Pr.Ent>, +st: Work.wk.S) -> {wh.lift(Work.wk_
     case False{}:
       {==}
 
-# one event moves the spec's ledger as it moves the model's, with the
-# same reply
 def wh.next(st: Work.wk.S, e: Pr.Ev) -> {wh.lift(Work.wk_next(st, e)) == Work.wk_spell_step(Pr.next(wh.abs(st), e)) : FW.St & String}:
   match st:
     case Work.wk.S{+a, +p, +r, +z}:
@@ -603,9 +536,6 @@ def wh.next(st: Work.wk.S, e: Pr.Ev) -> {wh.lift(Work.wk_next(st, e)) == Work.wk
         case Pr.Note{+x}:
           %wh.snoc(a, Pr.ANote{x}, Nil{}) : {wh.lift(Work.wk_done(Work.wk.S{List.append(&2, Pr.Act, a, [Pr.ANote{x}]), p, r, z})) == Work.wk_spell_step(Pr.Led.done(Pr.Led{_, wh.canon(p), r, z})) : FW.St & String}
           wh.done(Work.wk.S{List.append(&2, Pr.Act, a, [Pr.ANote{x}]), p, r, z})
-
-# The history
-# -----------
 
 def wh.run(evs: List<&2, Pr.Ev>, r: Work.wk.S & String, h: {Work.wk_evs_fit(evs) == True{} : Bool}) -> {Work.wk_run(evs, wh.lift(r)) == Work.wk_spec(evs, r) : List<&2, String>}:
   match evs:

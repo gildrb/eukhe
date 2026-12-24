@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW privacy_ip_entry_spec
-#
-# PROOF: the entry decodes the list of strings with the same wire
-# decoder the laws' reader uses; its pairing is the laws' (pes.pairs) and
-# its answers are the laws' (pen.answers), so each decoded input, whole
-# or not, answers as the laws' reader says (pes.got).
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../bend/ffi_privacy.bend as FP
@@ -19,7 +12,6 @@ def pes.cons(c: FP.Cand, m: Maybe<&2, List<&2, FP.Cand>>) -> {FP.pairs.cons(c, m
     case Some{cs}:
       {==}
 
-# the entry pairs strings as the laws do
 def pes.pairs(xs: List<&2, String>) -> {FP.pairs(xs) == PrivacyEntry.read_pairs(xs) : Maybe<&2, List<&2, FP.Cand>>}:
   match xs:
     case Nil{}:
@@ -48,7 +40,6 @@ def pes.end(e: Bool, +xs: List<&2, String>) -> {FP.ffi.end(e, FP.pairs(xs)) == P
     case False{}:
       {==}
 
-# every decoded input answers as the laws' reader says
 def pes.got(d: Wr.Dec<List<&2, String>>) -> {FP.ffi.got(d) == PrivacyEntry.call_reply(PrivacyEntry.read_cands.whole(d)) : String}:
   match d:
     case Wr.Got{+xs, +s}:

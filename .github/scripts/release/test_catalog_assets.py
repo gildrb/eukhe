@@ -38,8 +38,6 @@ VERIFIER = SCRIPTS_DIR / "verify_release.py"
 PACKER = REPO / ".github" / "scripts" / "package_release.py"
 
 HOST_TARGET = "x86_64-unknown-linux-gnu"
-# Archives carry the platform alias (eukhe-<version>-<platform>.tar.gz, the
-# asset name eukhe-release.yml publishes and nix/release.json records).
 HOST_ARCHIVE_PLATFORM = TARGET_ALIASES[HOST_TARGET]
 
 
@@ -57,7 +55,6 @@ def run_cli(script, args, env_extra=None, cwd=None):
   )
 
 
-# A one-pin hash-locked runtime requirements file (the assembler's gate).
 FIXTURE_RUNTIME_LOCK = "dill==0.4.1 \\\n    --hash=sha256:" + "a" * 64 + "\n"
 
 
@@ -77,7 +74,6 @@ class SyntheticRepo:
     (runtime / "pyproject.toml").write_text("[project]\nname='rlm'\n")
     (runtime / "requirements-kernel.txt").write_text(FIXTURE_RUNTIME_LOCK)
     (runtime / "src").mkdir()
-    # The exe-adjacent kernel runtime tree package_release.py stages.
     kernel = root / "rlm"
     (kernel / "src" / "rlm").mkdir(parents=True)
     (kernel / "pyproject.toml").write_text("[project]\nname='rlm'\n")
@@ -148,7 +144,6 @@ class ValidationGates(unittest.TestCase):
       self.assertGreaterEqual(
         facts["models"]["transportTuples"], bundle_catalog.MIN_MODEL_TRANSPORT_TUPLES
       )
-      # The verify command (no small-fixture waiver) agrees.
       verify = run_cli(BUNDLER, ["verify", "--out", str(out)])
       self.assertEqual(verify.returncode, 0, verify.stderr)
       self.assertEqual(json.loads(verify.stdout)["models"], facts["models"])
@@ -159,7 +154,6 @@ class ValidationGates(unittest.TestCase):
     self.assertEqual(models["schemaVersion"], 1)
     seen_tuples = set()
     for model in models["models"]:
-      # Strict model schema (spec §1.1): no headers, bounded fields.
       self.assertNotIn("headers", model)
       for field in ("id", "name"):
         self.assertTrue(1 <= len(model[field]) <= 1024)
@@ -196,15 +190,12 @@ class ValidationGates(unittest.TestCase):
         json.dumps({"schemaVersion": 1, "models": []})
       )
       with self.assertRaises(SystemExit):
-        bundle_catalog.validate_bundled_model_catalog(
-          out / "models.bundled.json"
-        )  # 0 tuples < 20
+        bundle_catalog.validate_bundled_model_catalog(out / "models.bundled.json")
       small = {
         "schemaVersion": 1,
         "models": [json.loads(bundle_catalog.models_body())["models"][0]],
       }
       (out / "models.bundled.json").write_text(json.dumps(small))
-      # The small-fixture waiver skips the minimum-count gate only.
       bundle_catalog.validate_bundled_model_catalog(
         out / "models.bundled.json", allow_small_fixture=True
       )
@@ -213,7 +204,6 @@ class ValidationGates(unittest.TestCase):
         bundle_catalog.validate_bundled_model_catalog(
           out / "models.bundled.json", allow_small_fixture=True
         )
-      # A missing asset fails the dir gate with an actionable message.
       with (
         contextlib.redirect_stderr(io.StringIO()) as captured,
         self.assertRaises(SystemExit),
@@ -287,7 +277,6 @@ class PackerGates(unittest.TestCase):
     result = self.repo.assemble(out, catalog_assets=None)
     self.assertNotEqual(result.returncode, 0)
     self.assertIn("missing bundled catalog assets", result.stderr)
-    # Nothing was packed: no archive, no manifest.
     self.assertFalse((out / f"eukhe-9.9.9-{HOST_ARCHIVE_PLATFORM}.tar.gz").exists())
     self.assertFalse((out / "manifest.json").exists())
 
@@ -364,7 +353,6 @@ class PackerGates(unittest.TestCase):
       result = self.repo.assemble(self.tmp / f"dist-{label}", catalog_assets=bad)
       self.assertNotEqual(result.returncode, 0, label)
       self.assertIn("Invalid bundled", result.stderr, label)
-    # Under-minimum counts fail even with a well-formed envelope.
     small = self.tmp / "assets-small"
     small.mkdir()
     (small / "models.bundled.json").write_text(
@@ -373,7 +361,6 @@ class PackerGates(unittest.TestCase):
     result = self.repo.assemble(self.tmp / "dist-small", catalog_assets=small)
     self.assertNotEqual(result.returncode, 0)
     self.assertIn("transport tuples", result.stderr)
-    # A missing asset fails too.
     empty = self.tmp / "assets-empty"
     empty.mkdir()
     result = self.repo.assemble(self.tmp / "dist-empty", catalog_assets=empty)
@@ -390,13 +377,10 @@ class PackerGates(unittest.TestCase):
     with tarfile.open(archive) as tar:
       names = tar.getnames()
       self.assertIn("models.bundled.json", names)
-      # The staged asset is byte-identical to the generated one.
       member = tar.extractfile("models.bundled.json")
       self.assertEqual(
         member.read(), (self.assets / "models.bundled.json").read_bytes()
       )
-    # The full end-to-end verifier (payload shape, checksums, manifest,
-    # extracted catalog assets, livecheck) passes on the synthetic tree.
     verify = run_cli(
       VERIFIER, ["--dist-dir", str(out), "--version", "9.9.9", "--target", HOST_TARGET]
     )
@@ -437,8 +421,6 @@ class PackerGates(unittest.TestCase):
       for binary in manifest["binaries"]:
         binary["sha256"] = digest
       (case_dir / "manifest.json").write_text(json.dumps(manifest))
-      # The scratch dir is tmp_root/eukhe-verify-*, so the `..`
-      # member would resolve to tmp_root/escaped.
       tmp_root = case_dir / "tmp"
       tmp_root.mkdir()
       checked = run_cli(
@@ -480,8 +462,6 @@ class PackerGates(unittest.TestCase):
     self.assertEqual(archives[0], archives[1])
 
   def test_kernel_packer_gates_the_same_assets(self):
-    # package_release.py (the exe-adjacent kernel packaging) fails without
-    # assets and ships them beside the binary when they are valid.
     args = [
       "--root",
       str(self.repo.root),

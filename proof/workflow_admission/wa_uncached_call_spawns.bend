@@ -1,5 +1,3 @@
-# eukhe: proof of WA3 for arbitrary earlier rows without an answer.
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Old

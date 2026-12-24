@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW stream_failure_shown
-#
-# PROOF: by induction on the line and the allowance together: the code keeps a
-# char per char allowed and marks the first char past it (LA.sfb.shown_go).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

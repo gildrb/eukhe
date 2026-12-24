@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW job_kept_held_same
-# The check of a held slot asks the same id and the same flag.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

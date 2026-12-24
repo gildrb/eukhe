@@ -48,7 +48,6 @@ use crate::types::{
   TaskRecord, TaskState, TaskStatus,
 };
 
-/// TS `waitUntil`: 500 polls of 5 ms.
 const WAIT_UNTIL_MS: u64 = 2_500;
 
 fn json(text: &str) -> JsonValue {
@@ -59,18 +58,15 @@ fn memory() -> Arc<dyn Storage> {
   Arc::new(MemoryStorage::new())
 }
 
-/// Outcome a held task commits once its gate opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ending {
   Completed,
   Failed,
 }
 
-/// The TS module-level `gates` and `runs` maps.
 #[derive(Clone, Default)]
 struct Gates {
   gates: Arc<Mutex<HashMap<String, Deferred<Ending>>>>,
-  /// How often each named task started its run phase.
   runs: Arc<Mutex<HashMap<String, usize>>>,
 }
 
@@ -104,7 +100,6 @@ impl Gates {
   }
 }
 
-/// Input of [`hold_task`] (TS `{ name: string; slowAbort?: boolean }`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HoldInput {
@@ -129,7 +124,6 @@ impl HoldInput {
   }
 }
 
-/// TS `{ phase: "hold" }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "lowercase")]
 enum HoldStep {
@@ -138,13 +132,11 @@ enum HoldStep {
 
 type HoldTask = Task<HoldInput, HoldStep, (), ()>;
 
-/// Input of [`waiter_task`] (TS `{ on: TaskId[] }`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct WaiterInput {
   on: Vec<TaskId>,
 }
 
-/// TS `{ phase: "wait" } | { phase: "done" }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "lowercase")]
 enum WaiterStep {
@@ -163,18 +155,6 @@ fn aborted_state<S>() -> NextTaskState<S, ()> {
   }
 }
 
-/// A task that holds until its named gate opens or it is aborted. With
-/// `slow_abort`, its abort handler first waits for the gate `abort.<name>`.
-///
-/// Unlike TS, the slow abort handler also ends when its invocation is
-/// signalled (close seals the scheduler). TS reserves the abort invocation
-/// on the Session line with a synchronous `node:sqlite`, so in the tests
-/// that abort and then close it never starts before close; the native
-/// JSONL storage answers through async file I/O, so the reservation may win
-/// that race, and close would then join a handler blocked on a gate the
-/// test opens only after reopening. Ending on the signal writes nothing (a
-/// closing scheduler ends the invocation without a write), so the durable
-/// state equals the TS one either way.
 fn hold_task(gates: &Gates) -> HoldTask {
   let (run_gates, abort_gates) = (gates.clone(), gates.clone());
   define_task(
@@ -230,8 +210,6 @@ fn hold_task(gates: &Gates) -> HoldTask {
   )
 }
 
-/// Waits on the tasks in its input, then completes; its abort handler ends
-/// it `aborted`.
 fn waiter_task() -> WaiterTask {
   define_task(
     TaskDefinition::<WaiterInput, WaiterStep, (), ()>::new(
@@ -274,7 +252,6 @@ fn waiter_task() -> WaiterTask {
   )
 }
 
-/// Never registered: aborting it can only orphan it.
 fn unregistered_task() -> HoldTask {
   define_task(
     TaskDefinition::<HoldInput, HoldStep, (), ()>::new(
@@ -287,7 +264,6 @@ fn unregistered_task() -> HoldTask {
   )
 }
 
-/// Per-test gates and the task definitions that read them.
 struct World {
   gates: Gates,
   hold: HoldTask,
@@ -305,7 +281,6 @@ impl World {
     }
   }
 
-  /// TS `open(name, ending)`.
   fn open(&self, name: &str, ending: Ending) {
     self.gates.gate(name).resolve(ending);
   }
@@ -337,7 +312,6 @@ struct Tree {
   inner: TaskId,
 }
 
-/// Options of [`owned_child`].
 #[derive(Clone, Copy, Default)]
 struct TreeOptions {
   background: bool,
@@ -345,8 +319,6 @@ struct TreeOptions {
   slow_owner: bool,
 }
 
-/// In `parent`, stage task `owner` and a conversation it owns holding task
-/// `inner`, in one commit.
 async fn owned_child(world: &World, parent: &Conversation, name: &str, tree: TreeOptions) -> Tree {
   let hold = world.hold.clone();
   let name = name.to_owned();
@@ -382,8 +354,6 @@ async fn owned_child(world: &World, parent: &Conversation, name: &str, tree: Tre
     .expect("stage the owned child")
 }
 
-/// A faux response held until cancellation; `reached` resolves when the
-/// request is sent. TS also returns `release`, which no test here calls.
 struct Gated {
   step: FauxResponseStep,
   reached: Deferred,
@@ -409,8 +379,6 @@ fn gated(message: AssistantMessage) -> Gated {
   Gated { step, reached }
 }
 
-/// Mark a conversation busy with `task` standing in for its run, so
-/// submissions queue.
 async fn busy(conversation: &Conversation, task: TaskId) {
   let id = conversation.id();
   conversation
@@ -445,7 +413,6 @@ async fn abort_requested(harness: &Harness, id: TaskId) -> bool {
     .abort_requested
 }
 
-/// TS `(await harness.waitForTask(id, context)).state.outcome.status`.
 async fn outcome_of(harness: &Harness, id: TaskId) -> TaskOutcomeStatus {
   harness
     .wait_for_task(id, context())
@@ -455,7 +422,6 @@ async fn outcome_of(harness: &Harness, id: TaskId) -> TaskOutcomeStatus {
     .status()
 }
 
-/// TS `waitUntil` over a task's status.
 async fn until_status(harness: &Harness, id: TaskId, expected: TaskStatus) {
   wait_for(
     || async move { status(harness, id).await.status() == expected },
@@ -464,7 +430,6 @@ async fn until_status(harness: &Harness, id: TaskId, expected: TaskStatus) {
   .await;
 }
 
-/// TS `waitUntil` over a task's abort mark.
 async fn until_abort_requested(harness: &Harness, id: TaskId) {
   wait_for(
     || async move { abort_requested(harness, id).await },
@@ -484,7 +449,6 @@ async fn submission_record(harness: &Harness, id: SubmissionId) -> SubmissionRec
     .expect("read the submission")
 }
 
-/// A Harness over the [`World`]'s tasks, its root, and its reports.
 struct Opened {
   harness: Harness,
   root: Conversation,
@@ -512,8 +476,6 @@ async fn open_harness(world: &World, storage: Arc<dyn Storage>) -> Opened {
   }
 }
 
-/// Storage that fails, once, a commit that marks the task in `mark` with
-/// `disk gone` (TS `Failing` and the patched `storage.commit`).
 struct RejectMark {
   inner: Arc<dyn Storage>,
   mark: Arc<Mutex<Option<TaskId>>>,

@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW wait_arrival_wins
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws
 import ./base.bend as LA
-
-# The first exit wins
-# -------------------
 
 def pw.arrive(pre: List<&2, Wt.Sig>, +post: List<&2, Wt.Sig>, +l: Maybe<&2, Nat>, calm: {WaitLaws.ww_exits(LA.pw.up(l), pre) == False{} : Bool}) -> {Wt.go(List.append(&2, Wt.Sig, pre, Wt.Arrive{} <> post), Wt.Open{l}) == [Wt.Arrived{}] : List<&2, Wt.End>}:
   match pre:

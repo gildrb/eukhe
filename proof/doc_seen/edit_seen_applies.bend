@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW edit_seen_applies
-
 import Base
 import ../../laws/doc_seen.bend as DocSeen
 import ./base.bend as LA

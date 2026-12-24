@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW path_secret_wins
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
-
-# 2. The class
-# ------------
 
 def pp.secret_res(+pol: Pp.Pol, r: Pp.Res, hit: {Pp.any_under(Pp.Pol.secret(pol), Pp.Res.at(r)) == True{} : Bool}) -> {Pp.class_res(pol, r) == Pp.Secret{} : Pp.Cls}:
   match r:

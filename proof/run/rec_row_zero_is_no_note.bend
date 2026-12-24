@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW rec_row_zero_is_no_note
-#
-# PROOF: a row of 0 counts no note of any recovery, as no note does; the
-# record a help is read from then differs only in the note's recovery,
-# which no help reads (rz.*: by cases on the recovery's tests). By cases on
-# the stuck reply and the note.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/decision.bend as RnDecision
