@@ -22,6 +22,7 @@ filegroup(
         "//crates/eukhe-docs:source_files",
         "//crates/eukhe-durable:source_files",
         "//crates/eukhe-gateway:source_files",
+        "//crates/eukhe-jj:source_files",
         "//crates/eukhe-models:source_files",
         "//crates/eukhe-sdk:source_files",
         "//crates/eukhe-shell:source_files",
