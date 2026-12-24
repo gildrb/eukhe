@@ -170,7 +170,7 @@ impl Models {
         })
       }),
       allow_network,
-      force: if allow_network { force } else { None },
+      force,
       signal: signal.clone(),
     })
     .await

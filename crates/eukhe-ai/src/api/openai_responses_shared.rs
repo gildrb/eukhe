@@ -307,9 +307,10 @@ pub fn convert_responses_messages(
 
   let mut msg_index: usize = 0;
   for (source_index, msg) in transformed_messages.iter().enumerate() {
-    let is_leading_system_message = source_index == 0 && matches!(msg, Message::System(_));
+    let mut is_leading_system_message = false;
     match msg {
       Message::System(system) => {
+        is_leading_system_message = source_index == 0;
         let text = if is_leading_system_message {
           if !include_initial_system_message {
             continue;

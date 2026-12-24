@@ -26,21 +26,12 @@ enum CloudflareAuthKind {
 /// gateway id from the environment.
 async fn resolve_value(
   name: &str,
+  from_credential: impl FnOnce(&ApiKeyCredential) -> Option<String>,
   ctx: &Arc<dyn AuthContext>,
   credential: Option<&ApiKeyCredential>,
   signal: &AbortSignal,
 ) -> Result<Option<String>, Thrown> {
-  let from_credential = credential.and_then(|credential| {
-    if name == CLOUDFLARE_API_KEY {
-      credential.key.clone()
-    } else {
-      credential
-        .env
-        .as_ref()
-        .and_then(|env| env.get(name))
-        .cloned()
-    }
-  });
+  let from_credential = credential.and_then(from_credential);
   if from_credential.is_some() {
     return Ok(from_credential);
   }
@@ -66,11 +57,44 @@ async fn resolve_cloudflare_env(
   credential: Option<&ApiKeyCredential>,
   signal: &AbortSignal,
 ) -> Result<Option<ResolvedCloudflareEnv>, Thrown> {
-  let api_key = resolve_value(CLOUDFLARE_API_KEY, ctx, credential, signal).await?;
-  let account_id = resolve_value(CLOUDFLARE_ACCOUNT_ID, ctx, credential, signal).await?;
+  let api_key = resolve_value(
+    CLOUDFLARE_API_KEY,
+    |credential| credential.key.clone(),
+    ctx,
+    credential,
+    signal,
+  )
+  .await?;
+  let account_id = resolve_value(
+    CLOUDFLARE_ACCOUNT_ID,
+    |credential| {
+      credential
+        .env
+        .as_ref()
+        .and_then(|env| env.get(CLOUDFLARE_ACCOUNT_ID))
+        .cloned()
+    },
+    ctx,
+    credential,
+    signal,
+  )
+  .await?;
   let gateway_id = match kind {
     CloudflareAuthKind::AiGateway => {
-      resolve_value(CLOUDFLARE_GATEWAY_ID, ctx, credential, signal).await?
+      resolve_value(
+        CLOUDFLARE_GATEWAY_ID,
+        |credential| {
+          credential
+            .env
+            .as_ref()
+            .and_then(|env| env.get(CLOUDFLARE_GATEWAY_ID))
+            .cloned()
+        },
+        ctx,
+        credential,
+        signal,
+      )
+      .await?
     }
     CloudflareAuthKind::WorkersAi => None,
   };

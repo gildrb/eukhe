@@ -329,8 +329,8 @@ pub(super) fn build_params(
   let reasoning_effort = reasoning_effort_of(api);
   if model.reasoning {
     let quirks = Quirks::of(model);
-    if let Some(effort) = reasoning_effort {
-      insert_reasoning(model, api, effort, &mut params);
+    if let Some((effort, explicit)) = reasoning_effort {
+      insert_reasoning(model, api, effort, explicit, &mut params);
     } else if api.disable_reasoning {
       insert_reasoning_off(model, &mut params);
     }
@@ -340,7 +340,9 @@ pub(super) fn build_params(
   }
 
   // Last so model and request sampling parameters override named request fields.
-  let sampling_level = reasoning_effort.map_or(ModelThinkingLevel::Off, ModelThinkingLevel::from);
+  let sampling_level = reasoning_effort.map_or(ModelThinkingLevel::Off, |(effort, _)| {
+    ModelThinkingLevel::from(effort)
+  });
   if let Some(sampling_params) = resolve_sampling_params(
     model,
     sampling_level,
@@ -355,14 +357,17 @@ pub(super) fn build_params(
 }
 
 /// `options.reasoningEffort ?? (options.reasoningSummary ? "medium" : undefined)`.
-fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<ThinkingLevel> {
-  api.reasoning_effort.or_else(|| {
-    api
-      .reasoning_summary
-      .as_deref()
-      .filter(|summary| !summary.is_empty())
-      .map(|_| ThinkingLevel::Medium)
-  })
+fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<(ThinkingLevel, bool)> {
+  api
+    .reasoning_effort
+    .map(|effort| (effort, true))
+    .or_else(|| {
+      api
+        .reasoning_summary
+        .as_deref()
+        .filter(|summary| !summary.is_empty())
+        .map(|_| (ThinkingLevel::Medium, false))
+    })
 }
 
 /// The `reasoning` (and `include`) of a request with a reasoning effort.
@@ -372,14 +377,16 @@ fn insert_reasoning(
   model: &Model,
   api: &OpenAIResponsesOptions,
   effort: ThinkingLevel,
+  explicit: bool,
   params: &mut JsonObject,
 ) {
-  let effort = match api.reasoning_effort {
-    Some(requested) => thinking_level_map(model)
-      .and_then(|map| map.get(&ModelThinkingLevel::from(requested)))
+  let effort = if explicit {
+    thinking_level_map(model)
+      .and_then(|map| map.get(&ModelThinkingLevel::from(effort)))
       .and_then(Clone::clone)
-      .unwrap_or_else(|| requested.as_str().to_owned()),
-    None => effort.as_str().to_owned(),
+      .unwrap_or_else(|| effort.as_str().to_owned())
+  } else {
+    effort.as_str().to_owned()
   };
   let reasoning = if model_facts::flag(Quirks::of(model).reasoning_summary(), true) {
     let summary = api

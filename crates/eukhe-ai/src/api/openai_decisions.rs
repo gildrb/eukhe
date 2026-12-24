@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
   ClassifierAnswer, ClassifierContext, ClassifierModel, ClassifierQuestion, ClassifierResult,
-  ClassifierStopReason, IndexMap, JsonObject, JsonValue,
+  IndexMap, JsonObject, JsonValue,
 };
 use serde_json::json;
 
 use super::classifier_shared::{
-  self, aborted, as_record, empty_result, error, http_error_status, join_url,
+  self, as_record, empty_result, error, fail_with_message, http_error_status, join_url,
   parse_classifier_usage, post_classifier_request, required_number, trim_trailing_slashes,
   AnswerFormat,
 };
@@ -191,12 +191,7 @@ pub async fn classify(
   let mut output = empty_result(&model);
   if let Err(error) = run(&model, &context, &options, &mut output).await {
     output.answers = IndexMap::new();
-    output.stop_reason = if aborted(&options) {
-      ClassifierStopReason::Aborted
-    } else {
-      ClassifierStopReason::Error
-    };
-    output.error_message = Some(error_message(&error));
+    fail_with_message(&mut output, &options, error_message(&error));
   }
   output
 }
