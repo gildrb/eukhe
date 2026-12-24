@@ -969,14 +969,7 @@ impl FacetKernel {
       let state = lock(&self.inner.state);
       ordered_by(&state.activation_order, &candidates)
     };
-    let activation = async {
-      activate_records(&candidate_order).await?;
-      for candidate in &candidate_order {
-        self.validate_replacement_provisions(&lock(&candidate.provisions))?;
-      }
-      Ok::<(), ChordError>(())
-    }
-    .await;
+    let activation = activate_records(&candidate_order).await;
     if let Err(error) = activation {
       return Err(
         self

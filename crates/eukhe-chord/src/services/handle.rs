@@ -134,10 +134,7 @@ impl ServiceView {
 }
 
 fn is_method(object: &dyn RemoteServiceObject, name: &str) -> bool {
-  object
-    .members()
-    .iter()
-    .any(|(candidate, member)| candidate == name && matches!(member, ServiceMember::Method))
+  matches!(object_member(object, name), Some(ServiceMember::Method))
 }
 
 /// A consumer's handle to one service: a remote facade or a guarded view.

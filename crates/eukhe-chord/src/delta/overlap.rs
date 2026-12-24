@@ -44,7 +44,8 @@ pub fn overlap_with(a: &str, b: &str, scan: usize, probe: usize, max_candidates:
   let b_units: Vec<u16> = b.encode_utf16().take(needed).collect();
   // A long head first (few candidates, catches large overlaps), then one
   // unit, which finds any overlap at the cost of more candidates.
-  for head_length in [probe.min(b_units.len()), 1] {
+  let long = probe.min(b_units.len());
+  for head_length in std::iter::once(long).chain((long != 1).then_some(1)) {
     let head = &b_units[..head_length];
     // A zero-length probe includes the empty suffix as its final candidate.
     let mut candidates = (0..=tail.len())
@@ -53,9 +54,6 @@ pub fn overlap_with(a: &str, b: &str, scan: usize, probe: usize, max_candidates:
       .take(max_candidates);
     if let Some(shared) = candidates.find(|suffix| b_units.starts_with(suffix)) {
       return shared.len();
-    }
-    if head_length == 1 {
-      break;
     }
   }
   0

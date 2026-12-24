@@ -47,11 +47,11 @@ impl ContextState {
 
   /// The item a held entry reads as (`publicSortValue` / `getArrayIndex`).
   pub(super) fn entry_item(&mut self, node: NodeId, kind: PieceKind, source_index: usize) -> Item {
-    let value = self.entry_value_at(node, kind, source_index);
+    let (value, overridden) = self.entry_value_and_override(node, kind, source_index);
     if !value.is_container() {
       return Item::Value(value);
     }
-    let placement = kind != PieceKind::Base || self.has_entry_override_at(node, kind, source_index);
+    let placement = kind != PieceKind::Base || overridden;
     Item::Node(self.create_node(value, Slot::Entry(node, kind, source_index), placement))
   }
 
