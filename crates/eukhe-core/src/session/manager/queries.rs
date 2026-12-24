@@ -63,24 +63,29 @@ impl SessionManager {
     &self.file_entries
   }
 
+  fn has_entry<'a>(
+    &'a self,
+    in_window: impl FnOnce(&super::window::WindowedSessionStore) -> bool,
+    mut entries: impl Iterator<Item = &'a FileEntry>,
+    on_entry: impl Fn(&FileEntry) -> bool,
+  ) -> bool {
+    self.window.as_ref().is_some_and(in_window) || entries.any(on_entry)
+  }
+
   pub fn has_thinking_level(&self) -> bool {
-    self
-      .window
-      .as_ref()
-      .is_some_and(super::window::WindowedSessionStore::has_thinking_level)
-      || self
-        .active_branch_entries()
-        .any(|entry| matches!(entry, FileEntry::ThinkingLevelChange { .. }))
+    self.has_entry(
+      super::window::WindowedSessionStore::has_thinking_level,
+      self.active_branch_entries(),
+      |entry| matches!(entry, FileEntry::ThinkingLevelChange { .. }),
+    )
   }
 
   pub fn has_service_tier(&self) -> bool {
-    self
-      .window
-      .as_ref()
-      .is_some_and(super::window::WindowedSessionStore::has_service_tier)
-      || self
-        .active_branch_entries()
-        .any(|entry| matches!(entry, FileEntry::ServiceTierChange { .. }))
+    self.has_entry(
+      super::window::WindowedSessionStore::has_service_tier,
+      self.active_branch_entries(),
+      |entry| matches!(entry, FileEntry::ServiceTierChange { .. }),
+    )
   }
 
   fn active_branch_entries(&self) -> impl Iterator<Item = &FileEntry> {
@@ -120,11 +125,11 @@ impl SessionManager {
   }
 
   pub fn has_non_bootstrap_entries(&self) -> bool {
-    self
-      .window
-      .as_ref()
-      .is_some_and(super::window::WindowedSessionStore::has_non_bootstrap_entries)
-      || self.file_entries.iter().any(crate::session::non_bootstrap)
+    self.has_entry(
+      super::window::WindowedSessionStore::has_non_bootstrap_entries,
+      self.file_entries.iter(),
+      crate::session::non_bootstrap,
+    )
   }
 
   #[cfg(test)]

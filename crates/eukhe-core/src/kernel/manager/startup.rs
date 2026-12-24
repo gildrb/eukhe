@@ -386,9 +386,6 @@ impl Inner {
           g.state = KernelState::Shutdown;
         }
         live_kernels::remove(self);
-        if let Some(tx) = lock(&self.guarded).ready_tx.take() {
-          let _ = tx.send(Err(anyhow!("spawn error: {error}")));
-        }
         self.cleanup_resources(Signal::Term);
         return Err(anyhow!("failed to spawn kernel {program}: {error}"));
       }

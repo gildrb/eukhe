@@ -26,7 +26,7 @@ pub struct BrowseSummary {
 /// be written.
 pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseSummary> {
   let (store, chat, problems, live) = load(dir).await?;
-  let parts = live.as_ref().unwrap_or_else(|| chat.view()).parts();
+  let parts = chat_view(&chat, live.as_ref()).parts();
   let row = |html: &mut String, part: Part, text: &str| {
     let (first, last) = chat.dates(part);
     let span = if first == last {
@@ -150,7 +150,7 @@ pub struct ReadView {
 /// Returns an error when the chat files cannot be read.
 pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
   let (_, chat, _, live) = load(dir).await?;
-  let view = live.as_ref().unwrap_or_else(|| chat.view());
+  let view = chat_view(&chat, live.as_ref());
   Ok(ReadView {
     text: view.render(chat.nodes()),
     messages: chat.total(),
@@ -160,6 +160,10 @@ pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
     unsummarized: chat.total() - view.first_unbuilt(chat.total(), chat.nodes()),
     live: live.is_some(),
   })
+}
+
+fn chat_view<'a>(chat: &'a Chat, live: Option<&'a View>) -> &'a View {
+  live.unwrap_or_else(|| chat.view())
 }
 
 /// The chat files and the saved view, read without taking ownership: the

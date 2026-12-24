@@ -135,6 +135,17 @@ pub fn provider_retry_exhausted_text(attempts: u32, final_error: &str) -> String
   }
 }
 
+/// The retry episode row text: recovered line on success, exhausted line
+/// otherwise.
+#[must_use]
+pub fn provider_retry_outcome_text(success: bool, attempts: u32, error: &str) -> String {
+  if success {
+    provider_retry_recovered_text(attempts, error)
+  } else {
+    provider_retry_exhausted_text(attempts, error)
+  }
+}
+
 /// The durable disclosure row of one provider-retry episode (see
 /// [`PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE`]): `content` carries the row text
 /// the chat renders, `details` the structured verdict.
@@ -144,11 +155,7 @@ pub fn create_provider_retry_outcome_message(
   attempts: u32,
   error: &str,
 ) -> eukhe_types::session::CustomMessage {
-  let content = if success {
-    provider_retry_recovered_text(attempts, error)
-  } else {
-    provider_retry_exhausted_text(attempts, error)
-  };
+  let content = provider_retry_outcome_text(success, attempts, error);
   eukhe_types::session::CustomMessage {
     custom_type: PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE.to_string(),
     content: UserContent::Text(content),

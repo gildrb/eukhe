@@ -243,11 +243,7 @@ pub fn finalize_branch_summary(
   let mut summary = format!("{BRANCH_SUMMARY_PREAMBLE}{response_text}");
   summary.push_str(&format_file_operations(&read_files, &modified_files));
   BranchSummaryResult {
-    summary: Some(if summary.is_empty() {
-      "No summary generated".to_string()
-    } else {
-      summary
-    }),
+    summary: Some(summary),
     read_files,
     modified_files,
     aborted: false,

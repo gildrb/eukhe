@@ -194,17 +194,7 @@ async fn fork_into(
       main,
     }),
     Err(error) => {
-      if tokio::fs::try_exists(&staging).await.unwrap_or(true) {
-        let _ = tokio::fs::remove_dir_all(&staging)
-          .await
-          .inspect_err(|cleanup| {
-            tracing::warn!(
-                staging = %staging.display(),
-                error = %cleanup,
-                "failed to remove the staging directory of a failed fork"
-            );
-          });
-      }
+      super::staging::remove_failed_staging(&staging, "fork").await;
       Err(error)
     }
   }

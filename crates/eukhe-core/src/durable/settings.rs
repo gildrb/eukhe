@@ -60,15 +60,29 @@ struct Notices {
 }
 
 impl Notices {
+  /// Queue `errors` for the session's settings-error row, each distinct
+  /// error once; `true` when one was new.
+  fn report<I>(&mut self, errors: I, owned: impl Fn(I::Item) -> SettingsError) -> bool
+  where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<SettingsError>,
+  {
+    let before = self.unshown.len();
+    for error in errors {
+      let borrowed: &SettingsError = std::borrow::Borrow::borrow(&error);
+      let key = (borrowed.scope, borrowed.message.clone());
+      if self.queued.insert(key) {
+        self.unshown.push(owned(error));
+      }
+    }
+    self.unshown.len() > before
+  }
+
   /// Queue the errors and the unnamed retired settings of `manager` not
   /// queued before; `true` when one is new.
   fn note(&mut self, manager: &SettingsManager) -> bool {
     let before = (self.unshown.len(), self.retired.len());
-    for error in manager.errors() {
-      if self.queued.insert((error.scope, error.message.clone())) {
-        self.unshown.push(error.clone());
-      }
-    }
+    self.report(manager.errors().iter(), SettingsError::clone);
     for setting in manager.unnamed_retired() {
       if self.retired_queued.insert(setting) {
         self.retired.push(setting);
@@ -311,17 +325,7 @@ impl EukheSettings {
   /// saved, an entry of a settings file that cannot be used).
   pub fn report(&self, errors: impl IntoIterator<Item = SettingsError>) {
     let mut guard = self.lock();
-    let before = guard.notices.unshown.len();
-    for error in errors {
-      if guard
-        .notices
-        .queued
-        .insert((error.scope, error.message.clone()))
-      {
-        guard.notices.unshown.push(error);
-      }
-    }
-    if guard.notices.unshown.len() > before {
+    if guard.notices.report(errors, |error| error) {
       self.unshown_ready.notify_one();
     }
   }

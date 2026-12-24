@@ -19,9 +19,7 @@ use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent};
 use futures::FutureExt;
 
 use super::{custom_entry_draft, v1_doc, Checkpoint, HostDeps, OpenedSession, ServiceStop};
-use crate::durable::messages::{
-  provider_retry_exhausted_text, provider_retry_recovered_text, PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
-};
+use crate::durable::messages::{provider_retry_outcome_text, PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE};
 use crate::durable::models::provider::final_error_of;
 
 pub use crate::durable::OutcomesState;
@@ -355,11 +353,7 @@ async fn record_row(
   provider: &str,
   cx: &Context,
 ) -> anyhow::Result<()> {
-  let content = if row.success {
-    provider_retry_recovered_text(row.attempts, &row.error)
-  } else {
-    provider_retry_exhausted_text(row.attempts, &row.error)
-  };
+  let content = provider_retry_outcome_text(row.success, row.attempts, &row.error);
   let draft_entry = custom_entry_draft(
     PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
     UserContent::Text(content),

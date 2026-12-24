@@ -146,15 +146,7 @@ pub async fn import_legacy_session(
   };
   if let Err(error) = written {
     // A failed final sync already moved the staging directory into place.
-    if tokio::fs::try_exists(&staging).await.unwrap_or(true) {
-      if let Err(cleanup) = tokio::fs::remove_dir_all(&staging).await {
-        tracing::warn!(
-            staging = %staging.display(),
-            error = %cleanup,
-            "failed to remove the staging directory of a failed session import"
-        );
-      }
-    }
+    super::staging::remove_failed_staging(&staging, "session import").await;
     return Err(error);
   }
   Ok(report)

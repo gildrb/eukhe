@@ -59,6 +59,20 @@ fn lock_path(staging: &Path) -> PathBuf {
   PathBuf::from(name)
 }
 
+/// Remove a failed operation's staging directory, if it is still there;
+/// a failed removal is logged, never replacing the caller's error.
+pub(crate) async fn remove_failed_staging(staging: &Path, what: &str) {
+  if tokio::fs::try_exists(staging).await.unwrap_or(true) {
+    if let Err(cleanup) = tokio::fs::remove_dir_all(staging).await {
+      tracing::warn!(
+        staging = %staging.display(),
+        error = %cleanup,
+        "failed to remove the staging directory of a failed {what}"
+      );
+    }
+  }
+}
+
 /// The held lock of a staging directory: while it lives, no sweep takes
 /// the directory. Drop removes the lock file and then releases the lock.
 #[derive(Debug)]
