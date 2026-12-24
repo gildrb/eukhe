@@ -589,7 +589,8 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
 /// skill in, the per-service linear/notion pair out (TS removed theirs when
 /// the generic MCP surface landed) — plus this fork's `autoresearch`,
 /// `directors`, `factory` and `subagents` (the `rlm.*` subagent API the
-/// core layer no longer carries).
+/// core layer no longer carries), plus `jj-workspaces` (the `eukhe workspace`
+/// checkouts).
 const TS_PACKAGED_SKILL_SET: &[&str] = &[
   "agent-message",
   "agent-observe",
@@ -598,6 +599,7 @@ const TS_PACKAGED_SKILL_SET: &[&str] = &[
   "compact",
   "directors",
   "factory",
+  "jj-workspaces",
   "mcp",
   "refine",
   "rlm-heartbeat",

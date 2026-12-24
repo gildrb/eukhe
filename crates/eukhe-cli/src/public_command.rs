@@ -427,6 +427,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
     "usage" => crate::usage_command::run_usage_command(rest),
     "undo" => crate::undo_command::run_undo_command(crate::undo_command::Which::Undo, rest),
     "diff" => crate::undo_command::run_undo_command(crate::undo_command::Which::Diff, rest),
+    "workspace" => crate::workspace_command::run_workspace_command(rest),
     "chat" => crate::chat_command::run_chat_command(rest),
     "gateway" => crate::gateway_command::run_gateway_command(rest),
     "dashboard" => crate::dashboard_command::run_dashboard_command(rest),

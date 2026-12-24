@@ -16,6 +16,7 @@ eukhe_rust_library(
         "//crates/eukhe-dashboard:eukhe_dashboard",
         "//crates/eukhe-tiny:eukhe_tiny",
         "//crates/eukhe-tiny-onnx:eukhe_tiny_onnx",
+        "//crates/eukhe-jj:eukhe_jj",
         "//crates/eukhe-durable:eukhe_durable",
         "//crates/eukhe-ai:eukhe_ai",
         "//crates/eukhe-chord:eukhe_chord",

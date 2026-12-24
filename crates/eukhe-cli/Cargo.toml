@@ -22,6 +22,9 @@ eukhe-dashboard = { path = "../eukhe-dashboard" }
 # and the hidden `tiny-worker` entry (the ONNX engine, run-time dlopen).
 eukhe-tiny = { path = "../eukhe-tiny" }
 eukhe-tiny-onnx = { path = "../eukhe-tiny-onnx" }
+# `eukhe workspace`: jj-lib workspaces (one checkout per agent), snapshotted on
+# demand, merged without blocking, undone in one operation.
+eukhe-jj = { path = "../eukhe-jj" }
 # The durable agent session the print/json/rpc modes run on (submissions,
 # event streams, faux-script models, chord contexts).
 eukhe-durable = { workspace = true }
