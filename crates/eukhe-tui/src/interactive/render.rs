@@ -347,29 +347,33 @@ impl Renderer {
       return Ok(());
     };
     let mode = view.screen_mode;
-    let mut paint = crate::app::Paint::Changed;
-    if *shown != Some(mode) {
-      let mut out = std::io::stdout().lock();
-      let (width, height) = terminal::size()?;
-      match mode {
-        ScreenMode::Fullscreen => {
+    let changed = *shown != Some(mode);
+    match mode {
+      ScreenMode::Inline => {
+        if changed {
+          let mut out = std::io::stdout().lock();
+          let (width, height) = terminal::size()?;
+          if crate::screen_mode::leave_alt_screen(&mut out) {
+            *term = crate::inline_term::InlineTerminal::new(width, height);
+          }
+          *shown = Some(mode);
+        }
+        crate::app::draw(term, view)
+      }
+      ScreenMode::Fullscreen => {
+        let mut paint = crate::app::Paint::Changed;
+        if changed {
+          let mut out = std::io::stdout().lock();
+          let _size = terminal::size()?;
           if *shown == Some(ScreenMode::Inline) {
             term.clear_live(&mut out)?;
           }
           crate::screen_mode::enter_alt_screen(&mut out)?;
+          *shown = Some(mode);
           paint = crate::app::Paint::Full;
         }
-        ScreenMode::Inline => {
-          if crate::screen_mode::leave_alt_screen(&mut out) {
-            *term = crate::inline_term::InlineTerminal::new(width, height);
-          }
-        }
+        crate::app::draw_fullscreen(term, view, paint)
       }
-      *shown = Some(mode);
-    }
-    match mode {
-      ScreenMode::Inline => crate::app::draw(term, view),
-      ScreenMode::Fullscreen => crate::app::draw_fullscreen(term, view, paint),
     }
   }
 

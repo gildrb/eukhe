@@ -608,9 +608,8 @@ pub(crate) struct SessionUi {
   /// installed by the interactive loop after `open`).
   pub(crate) exit_guard: crate::exit_guard::ExitGuard,
   /// The armed double-Escape action (TS `escapeRepeatAction`): "tree" or
-  /// "clear", taken by the second press inside the 500ms window.
-  escape_repeat_action: Option<&'static str>,
-  escape_repeat_until: Option<Instant>,
+  /// "clear" and its deadline, taken by the second press inside the 500ms window.
+  escape_repeat: Option<(&'static str, Instant)>,
   /// Whether the double-Escape tree shortcut already fired for this input
   /// chain (the operator's 2026-09-29 Esc-overflow ruling: the repeat-opened
   /// tree's dismissal must not re-enter the open cycle -- the empty state's

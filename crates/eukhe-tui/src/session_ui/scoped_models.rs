@@ -88,7 +88,7 @@ impl SessionUi {
     view: &'a mut AgentView,
   ) -> Pin<Box<impl Future<Output = ()> + 'a>> {
     Box::pin(async move {
-      if self.model_refresh_due(false) {
+      if self.model_refresh_due() {
         self.spawn_model_catalog_refresh();
       }
       let state = self.connection_state(view).await;

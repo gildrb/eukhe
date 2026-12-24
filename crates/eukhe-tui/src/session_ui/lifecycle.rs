@@ -192,8 +192,7 @@ impl SessionUi {
       pending_rebind: None,
       reconnection_failed: None,
       exit_guard: crate::exit_guard::ExitGuard::new(),
-      escape_repeat_action: None,
-      escape_repeat_until: None,
+      escape_repeat: None,
       escape_tree_shortcut_spent: false,
       user_bash_running: false,
       user_bash_card: None,
@@ -376,31 +375,28 @@ impl SessionUi {
     };
     let data = attached;
     let mut attach = attach_data_from_response(data)?;
-    let state = Some(&attach.snapshot.state);
+    let state = &attach.snapshot.state;
     let resync_bash = ResyncBash {
       was_running: self.user_bash_running,
       snap_running: state
-        .and_then(|state| state.get("isBashRunning"))
+        .get("isBashRunning")
         .and_then(Value::as_bool)
         .unwrap_or(false),
       snap_streaming: state
-        .and_then(|state| state.get("isStreaming"))
+        .get("isStreaming")
         .and_then(Value::as_bool)
         .unwrap_or(false),
     };
     self.user_bash_running = resync_bash.snap_running;
     self.resync_bash = Some(resync_bash);
-    if let Some(notice) = state
-      .and_then(|state| state.get("kernelUnavailable"))
-      .and_then(Value::as_str)
-    {
+    if let Some(notice) = state.get("kernelUnavailable").and_then(Value::as_str) {
       if eukhe_types::platform::agent_dir()
         .is_none_or(|dir| eukhe_types::kernel_notice::first_showing(&dir))
       {
         self.kernel_notice = Some(notice.to_string());
       }
     }
-    let session_id = crate::snapshot::state_session_id(&attach.snapshot.state);
+    let session_id = crate::snapshot::state_session_id(state);
     attach
       .snapshot
       .messages
@@ -439,9 +435,7 @@ impl SessionUi {
     self.daemon_closing_notice = None;
     self.session_name.clone_from(&reconstructed.session_name);
     self.service_tier.clone_from(&reconstructed.service_tier);
-    self.session_file = attach
-      .snapshot
-      .state
+    self.session_file = state
       .get("sessionFile")
       .and_then(Value::as_str)
       .filter(|file| !file.is_empty())
@@ -463,20 +457,19 @@ impl SessionUi {
       DockFold::Held => {}
     }
     self.spawn_command_catalog_refresh();
+    self.activity_group = crate::chrome::ActivityGroup::Subagents;
     match dock_fold {
-      DockFold::FirstFrame | DockFold::Fresh => {
-        self.bash_activities = serde_json::json!({"activities": []});
-        self.factory_graph = serde_json::json!({"runs": []});
-        self.workflow_lane.runs.clear();
+      DockFold::FirstFrame => {
+        self.clear_dock_snapshot();
+        self.fetch_bash_activities().await;
+      }
+      DockFold::Fresh => {
+        self.clear_dock_snapshot();
+        self.spawn_bash_activity_refresh();
       }
       // The held dock keeps its registry for the same reason it
       // keeps the heartbeat catalog above.
-      DockFold::Held => {}
-    }
-    self.activity_group = crate::chrome::ActivityGroup::Subagents;
-    match dock_fold {
-      DockFold::FirstFrame => self.fetch_bash_activities().await,
-      DockFold::Fresh | DockFold::Held => self.spawn_bash_activity_refresh(),
+      DockFold::Held => self.spawn_bash_activity_refresh(),
     }
     self.spawn_factory_refresh();
     self.spawn_workflow_refresh();
@@ -748,6 +741,12 @@ impl SessionUi {
       .await;
       client.close();
     });
+  }
+
+  fn clear_dock_snapshot(&mut self) {
+    self.bash_activities = serde_json::json!({"activities": []});
+    self.factory_graph = serde_json::json!({"runs": []});
+    self.workflow_lane.runs.clear();
   }
 
   pub(crate) async fn detach_for_exit(&self) {

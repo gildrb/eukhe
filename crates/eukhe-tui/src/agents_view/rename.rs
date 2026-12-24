@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{ActionUpdate, AgentsViewMode, Composer, DaemonClient, UiInput};
+use super::{ActionUpdate, AgentsViewMode, AgentsViewRow, Composer, DaemonClient, UiInput};
 use crate::agents_view_forest::{RowKind, SessionTarget};
 use crate::editor::Editor;
 use eukhe_client::daemon_client::CommandFailed;
@@ -38,11 +38,14 @@ impl From<SessionTarget<'_>> for RenameTarget {
 }
 
 impl AgentsViewMode {
-  pub(super) fn rename_target(&self) -> Option<(SessionTarget<'_>, &str)> {
-    let row = self
+  fn rename_row(&self) -> Option<&AgentsViewRow> {
+    self
       .rows
       .get(self.selected)
-      .filter(|row| matches!(row.kind, RowKind::Agent | RowKind::Subagent))?;
+      .filter(|row| matches!(row.kind, RowKind::Agent | RowKind::Subagent))
+  }
+
+  fn rename_target_of(row: &AgentsViewRow) -> Option<(SessionTarget<'_>, &str)> {
     let target = SessionTarget::from_summary(&row.summary)?;
     Some((
       target,
@@ -54,17 +57,18 @@ impl AgentsViewMode {
     ))
   }
 
+  pub(super) fn rename_target(&self) -> Option<(SessionTarget<'_>, &str)> {
+    self.rename_row().and_then(Self::rename_target_of)
+  }
+
   pub(super) fn enter_rename_mode(&mut self) {
-    let Some((target, name)) = self.rename_target() else {
+    let Some(row) = self.rename_row() else {
+      return;
+    };
+    let Some((target, name)) = Self::rename_target_of(row) else {
       // An agent or subagent row with neither target reports (TS
       // :1876-1878); any other selection stays silent (:1871).
-      if self
-        .rows
-        .get(self.selected)
-        .is_some_and(|row| matches!(row.kind, RowKind::Agent | RowKind::Subagent))
-      {
-        self.set_status("This session cannot be renamed");
-      }
+      self.set_status("This session cannot be renamed");
       return;
     };
     let mut editor = Editor::new();

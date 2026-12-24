@@ -19,9 +19,8 @@ impl SessionUi {
   }
 
   fn take_escape_repeat_action(&mut self) -> Option<&'static str> {
-    let action = self.escape_repeat_action.take();
-    let until = self.escape_repeat_until.take()?;
-    action.filter(|_| Instant::now() < until)
+    let (action, until) = self.escape_repeat.take()?;
+    (Instant::now() < until).then_some(action)
   }
 
   fn arm_escape_repeat(&mut self, action: &'static str) {
@@ -30,8 +29,7 @@ impl SessionUi {
     } else {
       ESCAPE_REPEAT_WINDOW_MS
     };
-    self.escape_repeat_action = Some(action);
-    self.escape_repeat_until = Some(Instant::now() + window);
+    self.escape_repeat = Some((action, Instant::now() + window));
   }
 
   pub(super) fn ctrl_c_hint_visible(&self) -> bool {
@@ -405,8 +403,7 @@ impl SessionUi {
         return Ok(());
       }
       if view.side_pane.is_some() {
-        self.escape_repeat_action = None;
-        self.escape_repeat_until = None;
+        self.escape_repeat = None;
         self.clear_side_question(true, view);
         return Ok(());
       }

@@ -1,10 +1,9 @@
 use super::{
-  streaming_tray_hint, AgentView, ChatEntry, CurrentModel, CycleDirection, DaemonCommand, Duration,
-  Map, ModelPicker, ModelPickerOptions, ModelSelectionApplied, SessionUi, SetModelOutcome,
-  StatusKind, SwitchScope, UI_REQUEST_TIMEOUT_MS,
+  streaming_tray_hint, AgentView, CurrentModel, CycleDirection, DaemonCommand, Duration, Map,
+  ModelPicker, ModelPickerOptions, ModelSelectionApplied, SessionUi, SetModelOutcome, SwitchScope,
+  UI_REQUEST_TIMEOUT_MS,
 };
 use crate::client_settings::{all_roles_note, ModelRoleSource};
-use crate::glyphs::WARN;
 use crate::model_hub::{local_choice_items, HubTarget, ModelHub, ModelHubAction, RoleRow};
 use eukhe_types::ai::{CatalogModel, ModelInput, ModelThinkingLevel};
 use eukhe_types::model_roles::{ModelRole, ModelRoleGroup};
@@ -72,7 +71,7 @@ impl SessionUi {
     if let Some(target) = target {
       self.open_role_models(target, view).await;
     }
-    if self.model_refresh_due(false) {
+    if self.model_refresh_due() {
       self.spawn_model_catalog_refresh();
     }
     self.dirty = true;
@@ -405,12 +404,11 @@ impl SessionUi {
     });
   }
 
-  pub(crate) fn model_refresh_due(&self, force: bool) -> bool {
-    force
-      || match self.models_fetched_at {
-        None => true,
-        Some(fetched) => fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL,
-      }
+  pub(crate) fn model_refresh_due(&self) -> bool {
+    match self.models_fetched_at {
+      None => true,
+      Some(fetched) => fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL,
+    }
   }
 
   pub(crate) fn apply_model_catalog(&mut self, update: ModelCatalogUpdate, view: &mut AgentView) {
@@ -519,11 +517,7 @@ impl SessionUi {
           return SetModelOutcome::NeedsSignIn;
         }
         // TS `showError`: the ! Error row with the error tone.
-        view.push_entry(ChatEntry::Status {
-          text: format!("{WARN} Error: {error:#}"),
-          kind: StatusKind::Error,
-        });
-        self.dirty = true;
+        self.error_row(&format!("{error:#}"), view);
         SetModelOutcome::Failed
       }
     }
@@ -588,11 +582,7 @@ impl SessionUi {
       Ok(_) => self.show_thinking_level(level, view).await,
       Err(error) => {
         // TS `showError`: the ! Error row with the error tone.
-        view.push_entry(ChatEntry::Status {
-          text: format!("{WARN} Error: {error:#}"),
-          kind: StatusKind::Error,
-        });
-        self.dirty = true;
+        self.error_row(&format!("{error:#}"), view);
       }
     }
   }

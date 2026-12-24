@@ -82,21 +82,23 @@ impl AgentView {
         && shape.show_images == self.show_images
         && shape.code_block_indent == self.code_block_indent
     };
+    let held = self
+      .fullscreen_shape
+      .as_ref()
+      .filter(|shape| layout_holds(shape));
     // The theme compares by generation first: an unchanged theme costs
     // one integer compare, a re-resolved one its tables.
-    let start = match &self.fullscreen_shape {
-      None => FrameStart::First,
-      Some(shape) if self.viewport.stale || !layout_holds(shape) || shape.theme != self.theme => {
-        FrameStart::Reshaped
+    let start = match (&self.fullscreen_shape, held) {
+      (None, _) => FrameStart::First,
+      (Some(_), Some(shape)) if !self.viewport.stale && shape.theme == self.theme => {
+        FrameStart::Continue
       }
-      Some(_) => FrameStart::Continue,
+      (Some(_), _) => FrameStart::Reshaped,
     };
     self.viewport.stale = false;
     // The shape is rebuilt only when something in it changed.
-    let current = self.fullscreen_shape.as_ref().is_some_and(|shape| {
-      layout_holds(shape) && shape.theme.generation() == self.theme.generation()
-    });
-    if !current {
+    let rebuild = held.is_none_or(|shape| shape.theme.generation() != self.theme.generation());
+    if rebuild {
       self.fullscreen_shape = Some(RenderShape {
         width,
         detail: self.detail,

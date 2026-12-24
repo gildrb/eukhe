@@ -561,10 +561,6 @@ impl SessionUi {
         stream_event,
         output_tokens,
       } => {
-        // A next attempt's message: the retry wait is over.
-        if matches!(stream_event, Some(eukhe_types::daemon::StreamUpdate::Start)) {
-          self.retry_popped_attempt = None;
-        }
         self.apply_assistant_message(
           &message,
           streaming,
@@ -756,7 +752,8 @@ impl SessionUi {
           super::terminal::RunStop::Ended
         };
         self.end_open_message(view);
-        if self.run_open && self.run_rounds == 0 {
+        let first_round = self.run_open && self.run_rounds == 0;
+        if first_round {
           self.turn_ends_seen += 1;
         }
         if self.run_open && self.run_awaits_turn && !self.turn_error_shown {
@@ -768,7 +765,7 @@ impl SessionUi {
           } else {
             crate::snapshot::no_reply_row()
           };
-          if self.run_rounds == 0 {
+          if first_round {
             self.carried_rows.push(row.clone());
           }
           view.push_entry(row);
@@ -921,13 +918,16 @@ impl SessionUi {
     output_tokens: Option<u64>,
     view: &mut AgentView,
   ) {
+    let starts_message = matches!(stream_event, Some(eukhe_types::daemon::StreamUpdate::Start));
+    if starts_message {
+      self.retry_popped_attempt = None;
+    }
     if let Some(event) = stream_event {
       Self::track_stream_activity(event, view);
     }
     let (blocks, tool_calls) = assistant_message_parts(message);
     // A message_start always opens a new streaming message (the engine
     // emits one per provider call); later frames update it in place.
-    let starts_message = matches!(stream_event, Some(eukhe_types::daemon::StreamUpdate::Start));
     let usage_output = message.usage.output;
     if streaming {
       if starts_message {
@@ -996,13 +996,14 @@ impl SessionUi {
       }
     }
     for (id, name, args) in &tool_calls {
-      if !self.aborted_tools.contains(id) {
+      let aborted = self.aborted_tools.contains(id);
+      if !aborted {
         crate::snapshot::apply_streamed_tool_card(view, id, name, args);
       }
       if starts_message {
         self.aborted_tools.remove(id);
       }
-      if streaming && !starts_message && !self.aborted_tools.contains(id) {
+      if streaming && !starts_message && !aborted {
         self.pending_tools.insert(id.clone());
       }
     }
