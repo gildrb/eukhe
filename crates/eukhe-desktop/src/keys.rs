@@ -54,6 +54,14 @@ impl Modifiers {
     Self(self.0 | modifier.bit())
   }
 
+  fn with_unique(self, modifier: Modifier) -> Result<Self, KeyError> {
+    if self.contains(modifier) {
+      Err(KeyError::DuplicateModifier { modifier })
+    } else {
+      Ok(self.with(modifier))
+    }
+  }
+
   /// The held modifiers in press order: ctrl, alt, shift, meta.
   pub fn iter(self) -> impl Iterator<Item = Modifier> {
     Modifier::ALL
@@ -72,13 +80,7 @@ impl<'de> Deserialize<'de> for Modifiers {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     let list = Vec::<Modifier>::deserialize(deserializer)?;
     list.into_iter().try_fold(Self::NONE, |held, modifier| {
-      if held.contains(modifier) {
-        Err(serde::de::Error::custom(KeyError::DuplicateModifier {
-          modifier,
-        }))
-      } else {
-        Ok(held.with(modifier))
-      }
+      held.with_unique(modifier).map_err(serde::de::Error::custom)
     })
   }
 }
@@ -231,11 +233,8 @@ impl FromStr for Chord {
 impl Chord {
   fn add(self, part: Part) -> Result<Self, KeyError> {
     match (part, self.key) {
-      (Part::Modifier(modifier), _) if self.modifiers.contains(modifier) => {
-        Err(KeyError::DuplicateModifier { modifier })
-      }
       (Part::Modifier(modifier), key) => Ok(Self {
-        modifiers: self.modifiers.with(modifier),
+        modifiers: self.modifiers.with_unique(modifier)?,
         key,
       }),
       (Part::Key(key), None) => Ok(Self {

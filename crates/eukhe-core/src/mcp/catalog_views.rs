@@ -319,7 +319,7 @@ pub fn reserved_mcp_ownership(
     return ReservedOwnership::Disabled;
   }
   let canonical = service.transport.endpoint() == Some(url.as_str())
-    && config_uses_oauth(config)
+    && config.uses_oauth()
     && bearer_token_env_var.is_none()
     && headers
       .as_ref()
@@ -332,16 +332,6 @@ pub fn reserved_mcp_ownership(
                 .to_string(),
         )
   }
-}
-
-fn config_uses_oauth(config: &McpServerConfig) -> bool {
-  matches!(
-    config,
-    McpServerConfig::Http {
-      oauth: Some(true),
-      ..
-    }
-  )
 }
 
 /// Resolved login eligibility for one connection (TS `mcpLoginEligibility`,

@@ -59,6 +59,12 @@ pub enum Activation {
   Activate,
 }
 
+impl Activation {
+  pub(crate) fn activates(self) -> bool {
+    matches!(self, Self::Activate)
+  }
+}
+
 /// How a file, folder or URL target opens.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "with", rename_all = "snake_case")]
@@ -280,14 +286,14 @@ pub(crate) fn open(request: &OpenRequest) -> Result<Opened, Error> {
       platform::open_application(&app, request.activation)
     }
     Route::Document => {
-      let app = match &request.document {
-        DocumentRoute::App { app } => Some(application(&apps, app)?),
-        DocumentRoute::Default | DocumentRoute::Reveal => None,
-      };
-      let how = match (&request.document, &app) {
-        (DocumentRoute::Reveal, _) => Document::Reveal,
-        (DocumentRoute::App { .. }, Some(app)) => Document::In(app),
-        (DocumentRoute::Default | DocumentRoute::App { .. }, _) => Document::Default,
+      let app;
+      let how = match &request.document {
+        DocumentRoute::Reveal => Document::Reveal,
+        DocumentRoute::Default => Document::Default,
+        DocumentRoute::App { app: name } => {
+          app = application(&apps, name)?;
+          Document::In(&app)
+        }
       };
       platform::open_document(&request.target, &how, request.activation)
     }

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::rules::config;
 use serde::{Deserialize, Serialize};
@@ -75,12 +74,6 @@ enum DiskRead {
   Parsed(HashMap<String, McpConnectionRecord>),
   /// The file exists but this build cannot use it. Nothing may write it.
   Broken(String),
-}
-
-fn now_ms() -> u64 {
-  SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map_or_default(|since| since.as_millis() as u64)
 }
 
 /// A structurally valid record (matching the TS `sanitizeRecord` checks).
@@ -327,7 +320,7 @@ pub fn new_pending_record(
   label: &str,
   endpoint: &str,
 ) -> McpConnectionRecord {
-  let now = now_ms();
+  let now = super::now_ms();
   McpConnectionRecord {
     connection_id: connection_id.to_string(),
     service_id: service_id.to_string(),

@@ -8,7 +8,7 @@ use super::catalog_plugin_views::{
 };
 use super::catalog_schema::{AuthStrategy, SetupStatus};
 use super::catalog_status_views::SnapshotCredentials;
-use super::catalog_views::{is_pasteable_token_service, mcp_login_eligibility};
+use super::catalog_views::{is_pasteable_token_service, mcp_credential_key, mcp_login_eligibility};
 use super::connection_store::{
   new_pending_record, McpConnectionRecord, McpConnectionStatus as RecordStatus, McpConnectionStore,
 };
@@ -18,7 +18,7 @@ use super::service_catalog::{
   McpServiceDescriptor,
 };
 use super::McpServerConfig;
-use super::{McpManager, ResolvedIntegration};
+use super::{now_ms, McpManager, ResolvedIntegration};
 use crate::auth::types::AuthCredential;
 
 /// The paste-install outcome for the view.
@@ -191,12 +191,6 @@ impl McpManager {
   }
 }
 
-fn now_ms() -> u64 {
-  std::time::SystemTime::now()
-    .duration_since(std::time::UNIX_EPOCH)
-    .map_or_default(|since| since.as_millis() as u64)
-}
-
 fn expand_tilde(path: &str) -> PathBuf {
   if path == "~" {
     return std::env::var("HOME").map_or_else(|_| PathBuf::from("~"), PathBuf::from);
@@ -209,6 +203,47 @@ fn expand_tilde(path: &str) -> PathBuf {
   PathBuf::from(path)
 }
 
+fn catalog_integration(
+  service: &McpServiceDescriptor,
+  connection_id: &str,
+  label: String,
+  record: Option<&McpConnectionRecord>,
+) -> ResolvedIntegration {
+  let uses_oauth = matches!(
+    service.auth_strategy,
+    AuthStrategy::Oauth | AuthStrategy::Unknown
+  );
+  let eligibility = mcp_login_eligibility(
+    connection_id,
+    Some(service),
+    None,
+    None,
+    record,
+    None,
+    false,
+    false,
+  );
+  let config_url = if eligibility.repair && record.is_some() {
+    eligibility
+      .endpoint
+      .expect("repair eligibility carries an endpoint")
+  } else {
+    service.transport.endpoint().expect("checked").to_string()
+  };
+  ResolvedIntegration {
+    server: connection_id.to_string(),
+    label,
+    config: http_config(&config_url, uses_oauth),
+    uses_oauth,
+    user_declared: false,
+    catalog_service_id: Some(service.service_id.clone()),
+    static_token_eligible: is_pasteable_token_service(service),
+    credential_free_eligible: service.auth_strategy == AuthStrategy::None
+      && service.setup.status == SetupStatus::Ready,
+    blocked_reason: None,
+  }
+}
+
 /// The TS `resolveIntegrations` catalog path: every HTTP catalog service is
 /// an integration whose config URL is the REPAIR endpoint (an installed
 /// record or bound credential) when one exists — the endpoint pin — and the
@@ -216,51 +251,16 @@ fn expand_tilde(path: &str) -> PathBuf {
 impl McpManager {
   pub(crate) fn resolve_integrations_over_catalog(&mut self) {
     self.resolve_service_catalog();
-    let credentials = SnapshotCredentials::empty();
     let records = self.records_by_id();
     let mut integrations: HashMap<String, ResolvedIntegration> = HashMap::new();
-    for service in self.service_catalog.descriptors.clone() {
+    for service in &self.service_catalog.descriptors {
       if service.transport.endpoint().is_none() {
         continue;
       }
-      let uses_oauth = matches!(
-        service.auth_strategy,
-        AuthStrategy::Oauth | AuthStrategy::Unknown
-      );
       let record = records.get(&service.service_id);
-      let credential = credentials.get(&format!("mcp:{}", service.service_id));
-      let eligibility = mcp_login_eligibility(
-        &service.service_id,
-        Some(&service),
-        None,
-        None,
-        record,
-        credential,
-        false,
-        false,
-      );
-      let static_token = is_pasteable_token_service(&service);
-      let config_url = if eligibility.repair && record.is_some() {
-        eligibility
-          .endpoint
-          .expect("repair eligibility carries an endpoint")
-      } else {
-        service.transport.endpoint().expect("checked").to_string()
-      };
       integrations.insert(
         service.service_id.clone(),
-        ResolvedIntegration {
-          server: service.service_id.clone(),
-          label: service.label.clone(),
-          config: http_config(&config_url, uses_oauth),
-          uses_oauth,
-          user_declared: false,
-          catalog_service_id: Some(service.service_id.clone()),
-          static_token_eligible: static_token,
-          credential_free_eligible: service.auth_strategy == AuthStrategy::None
-            && service.setup.status == SetupStatus::Ready,
-          blocked_reason: None,
-        },
+        catalog_integration(service, &service.service_id, service.label.clone(), record),
       );
     }
     // Per-account connections (`acme-2`): each record of a catalog
@@ -283,42 +283,14 @@ impl McpManager {
       if integrations.contains_key(&record.connection_id) {
         continue;
       }
-      let uses_oauth = matches!(
-        service.auth_strategy,
-        AuthStrategy::Oauth | AuthStrategy::Unknown
-      );
-      let credential = credentials.get(&format!("mcp:{}", record.connection_id));
-      let eligibility = mcp_login_eligibility(
-        &record.connection_id,
-        Some(service),
-        None,
-        None,
-        Some(record),
-        credential,
-        false,
-        false,
-      );
-      // The per-account config pins to the record endpoint when the
-      // credential proves it, else the catalog URL.
-      let config_url = eligibility
-        .repair
-        .then(|| eligibility.endpoint.clone())
-        .flatten()
-        .unwrap_or_else(|| service.transport.endpoint().expect("checked").to_string());
       integrations.insert(
         record.connection_id.clone(),
-        ResolvedIntegration {
-          server: record.connection_id.clone(),
-          label: format!("{} ({})", service.label, record.connection_id),
-          config: http_config(&config_url, uses_oauth),
-          uses_oauth,
-          user_declared: false,
-          catalog_service_id: Some(service.service_id.clone()),
-          static_token_eligible: is_pasteable_token_service(service),
-          credential_free_eligible: service.auth_strategy == AuthStrategy::None
-            && service.setup.status == SetupStatus::Ready,
-          blocked_reason: None,
-        },
+        catalog_integration(
+          service,
+          &record.connection_id,
+          format!("{} ({})", service.label, record.connection_id),
+          Some(record),
+        ),
       );
     }
     let user_servers = (self.get_user_servers)().unwrap_or_default();
@@ -358,7 +330,7 @@ impl McpManager {
         ResolvedIntegration {
           server: server.clone(),
           label: server.clone(),
-          uses_oauth: super::uses_oauth(&config),
+          uses_oauth: config.uses_oauth(),
           user_declared: true,
           config,
           catalog_service_id: None,
@@ -479,7 +451,7 @@ pub async fn install_static_token(
   }
   // The credential: bound to exactly this endpoint (the pin), stored under
   // `mcp:<server>`. Setup field ids are metadata, never env vars.
-  let provider_id = format!("mcp:{}", inputs.server);
+  let provider_id = mcp_credential_key(&inputs.server);
   {
     let mut auth = inputs.auth_storage.lock().await;
     auth
@@ -571,7 +543,7 @@ pub async fn remove_mcp_connection(
   handles: &McpConnectionHandles,
   server: &str,
 ) -> Result<(), McpConnectionError> {
-  let provider_id = format!("mcp:{server}");
+  let provider_id = mcp_credential_key(server);
   handles
     .auth_storage
     .lock()

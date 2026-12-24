@@ -18,7 +18,7 @@ use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::super::{v1_doc, Checkpoint, HostCall, HostCallHandler};
+use super::super::{v1_doc, Checkpoint, HostCall, HostCallHandler, HostDeps};
 use super::host::{optional, SESSION_ENDED};
 use super::{background, RlmRuntime};
 
@@ -68,7 +68,7 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) -> bool {
   }
   // TS `_autoRefineAllowedForSession`: a top-level session with a local
   // harness state directory (under its durable storage).
-  let refine_allowed = deps.role.is_root() && refine_harness_dir(runtime).is_some();
+  let refine_allowed = refine_harness_dir(deps).is_some();
   if refine_allowed {
     let weak = Arc::downgrade(runtime);
     deps
@@ -81,9 +81,13 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) -> bool {
   refine_allowed
 }
 
-/// The session's local harness state directory.
-pub(super) fn refine_harness_dir(runtime: &RlmRuntime) -> Option<std::path::PathBuf> {
-  crate::refinement::get_local_harness_state_dir(runtime.deps.storage_dir.as_deref())
+/// The local harness state directory of a top-level session.
+pub(crate) fn refine_harness_dir(deps: &HostDeps) -> Option<std::path::PathBuf> {
+  deps
+    .role
+    .is_root()
+    .then(|| crate::refinement::get_local_harness_state_dir(deps.storage_dir.as_deref()))
+    .flatten()
 }
 
 /// Unlike handlers acquired on first poll, a boundary request pins the

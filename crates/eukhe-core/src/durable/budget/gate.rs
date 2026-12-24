@@ -164,12 +164,8 @@ pub(super) fn offers(
 ) -> (BudgetAmounts, Vec<u64>, Vec<BudgetAmounts>) {
   let mut caps = vec![want_cap];
   let mut smallest = want_cap;
-  while smallest / 2 >= MIN_CAP {
-    smallest /= 2;
-    caps.push(smallest);
-  }
-  if smallest > MIN_CAP {
-    smallest = MIN_CAP;
+  while smallest > MIN_CAP {
+    smallest = (smallest / 2).max(MIN_CAP);
     caps.push(smallest);
   }
   let keep = facts.final_need(input, smallest);

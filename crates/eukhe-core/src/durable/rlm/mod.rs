@@ -16,6 +16,7 @@ pub mod state_restore_notice;
 mod tool;
 mod wait;
 
+pub(crate) use boundary::refine_harness_dir;
 pub(super) use host::optional;
 pub(crate) use kernels::session_env;
 pub(crate) use tool::{aborted, call_aborted, with_diagnostics};

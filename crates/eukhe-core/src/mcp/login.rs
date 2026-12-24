@@ -27,7 +27,7 @@ impl McpLoginContext {
   /// storage failed to load beforehand, or when saving the credential
   /// fails.
   pub async fn run(self, ui: &dyn McpLoginUi, http: &dyn OAuthHttp) -> Result<AuthCredential> {
-    let provider_id = format!("mcp:{}", self.server);
+    let provider_id = super::catalog_views::mcp_credential_key(&self.server);
     let credential = mcp_login(http, &self.config, ui).await?;
     let mut auth = self.auth_storage.lock().await;
     auth

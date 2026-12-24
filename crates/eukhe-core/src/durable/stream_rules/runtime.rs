@@ -145,14 +145,11 @@ impl Active {
       return Ok(None);
     };
     let matched = self.rules.iter().filter_map(|rule| {
-      outputs
-        .iter()
-        .find(|output| rule.matches_regex(output))
-        .and_then(|output| {
-          rule
-            .regex_hit(&output.content)
-            .map(|pattern| (rule, first, pattern))
-        })
+      outputs.iter().find_map(|output| {
+        rule
+          .regex_trigger(output)
+          .map(|pattern| (rule, first, pattern))
+      })
     });
     self.feedback(Feedback::Interrupt, matched)
   }
@@ -331,10 +328,9 @@ fn completed(active: Arc<Active>) -> ReviewResponse {
             .iter()
             .filter(|rule| rule.question.is_none())
             .filter_map(|rule| {
-              let output = complete.iter().find(|output| rule.matches(output))?;
-              // A judge-less rule fires on its triggers or on structural patterns; a
-              // structural match has no regex to name, so the origin carries the weight.
-              Some((rule, output, rule.regex_hit(&output.content).unwrap_or("*")))
+              complete
+                .iter()
+                .find_map(|output| rule.trigger(output).map(|trigger| (rule, output, trigger)))
             }),
         )
       })

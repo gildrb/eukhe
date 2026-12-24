@@ -33,6 +33,7 @@ pub struct SnapshotCredentials {
 }
 
 impl SnapshotCredentials {
+  #[cfg(test)]
   pub fn empty() -> Self {
     Self {
       credentials: HashMap::new(),

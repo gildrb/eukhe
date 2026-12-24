@@ -573,12 +573,13 @@ pub(crate) fn open_application(app: &Application, activation: Activation) -> Res
   } else {
     launch(&entry, executable.as_deref(), activation)?
   };
-  let window = match activation {
-    Activation::Background => None,
-    Activation::Activate => Some(super::x11::activate_process(
+  let window = if activation.activates() {
+    Some(super::x11::activate_process(
       Some(launched),
       executable.as_deref(),
-    )?),
+    )?)
+  } else {
+    None
   };
   Ok(Opened {
     application: entry.application(&processes()),
@@ -614,11 +615,8 @@ fn launch(
   if let Some(directory) = &entry.working_directory {
     command.current_dir(directory);
   }
-  match activation {
-    Activation::Background => {
-      command.env("DESKTOP_STARTUP_ID", background_startup_id());
-    }
-    Activation::Activate => {}
+  if !activation.activates() {
+    command.env("DESKTOP_STARTUP_ID", background_startup_id());
   }
   let mut child = command.spawn().map_err(|error| EntryError::Spawn {
     path: entry.path.clone(),

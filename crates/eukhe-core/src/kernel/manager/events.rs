@@ -19,16 +19,17 @@ impl Inner {
           };
           let activity_id = obj.get("id").and_then(Value::as_str).unwrap_or_default();
           let pid = obj.get("pid").and_then(Value::as_i64).unwrap_or_default();
-          let active = obj.get("active").and_then(Value::as_bool);
+          let Some(active) = obj.get("active").and_then(Value::as_bool) else {
+            return;
+          };
           if activity_id.len() == 32
             && activity_id.chars().all(|c| c.is_ascii_hexdigit())
             && pid > 0
-            && matches!(active, Some(true | false))
           {
             let mut settled = false;
             {
               let mut g = lock(&self.guarded);
-              if active == Some(true) {
+              if active {
                 g.background_bash_handles
                   .entry(activity_id.to_string())
                   .or_insert(pid as i32);

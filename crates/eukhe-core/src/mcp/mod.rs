@@ -163,6 +163,16 @@ impl McpServerConfig {
       }
     }
   }
+
+  pub(crate) fn uses_oauth(&self) -> bool {
+    matches!(
+      self,
+      McpServerConfig::Http {
+        oauth: Some(true),
+        ..
+      }
+    )
+  }
 }
 
 /// `{ "env": "<name>" }` stdio env reference.
@@ -302,18 +312,10 @@ pub struct McpManager {
   acp_owner_id: std::sync::Mutex<Option<String>>,
 }
 
-fn provider_id(server: &str) -> String {
-  format!("mcp:{server}")
-}
-
-fn uses_oauth(config: &McpServerConfig) -> bool {
-  matches!(
-    config,
-    McpServerConfig::Http {
-      oauth: Some(true),
-      ..
-    }
-  )
+pub(crate) fn now_ms() -> u64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or_default(|since| since.as_millis() as u64)
 }
 
 impl McpManager {
@@ -459,7 +461,7 @@ impl McpManager {
     };
     let all = self.auth_storage_blocking_snapshot();
     let credential = all
-      .get(&provider_id(&integration.server))
+      .get(&catalog_views::mcp_credential_key(&integration.server))
       .and_then(|value| {
         <crate::auth::types::AuthCredential as serde::Deserialize>::deserialize(value).ok()
       });
@@ -631,7 +633,7 @@ impl McpManager {
           }
           let mut store = auth.lock().await;
           store.reload();
-          let key = store.get_api_key(&provider_id(server));
+          let key = store.get_api_key(&catalog_views::mcp_credential_key(server));
           drop(store);
           key.ok_or_else(|| anyhow::anyhow!("Could not refresh credentials for {server}"))?;
           Ok(json!({}))

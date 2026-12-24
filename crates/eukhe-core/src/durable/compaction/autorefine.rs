@@ -66,10 +66,10 @@ fn lock(state: &AutoRefineState) -> std::sync::MutexGuard<'_, Inner> {
 /// Only a top-level session with a local harness state directory runs
 /// auto-refinement (the old `_autoRefineAllowedForSession`).
 fn review_dir(deps: &HostDeps, gates: &AutoRefineGates) -> Option<std::path::PathBuf> {
-  if !deps.role.is_root() || !gates.enabled || !gates.compact {
+  if !gates.enabled || !gates.compact {
     return None;
   }
-  crate::refinement::get_local_harness_state_dir(deps.storage_dir.as_deref())
+  crate::durable::rlm::refine_harness_dir(deps)
 }
 
 fn gates(deps: &HostDeps) -> AutoRefineGates {
