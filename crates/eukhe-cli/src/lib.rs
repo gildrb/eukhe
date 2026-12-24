@@ -71,6 +71,7 @@ pub(crate) mod sessions_table_format;
 pub(crate) mod shell_completion;
 pub(crate) mod styling;
 pub(crate) mod subscription_login;
+pub(crate) mod tern_handoff;
 pub(crate) mod tiny_command;
 pub(crate) mod tiny_models_command;
 pub(crate) mod undo_command;
@@ -263,6 +264,29 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     ) && !parsed.file_args.is_empty()
     {
         return Err(CliError::FileArgsInProtocolMode);
+    }
+
+    // Inside a Tern pane, a plain interactive start runs the native frontend
+    // (`eukhe-tern`) instead of the terminal UI, as omp's TUI switches to its
+    // native renderer. The frontend passes the same arguments to `eukhe --mode
+    // rpc`; its own handshake falls back to the terminal UI if Tern is not
+    // drawing surfaces. Starts with a prompt or `@file` stay on the terminal
+    // UI, which owns the initial-message path; the agents view and bare
+    // `--resume` stay there too.
+    if app_mode == mode::AppMode::Interactive
+        && !public_command.explicit_agents_view
+        && public_command.attach_agent.is_none()
+        && !parsed.resume_bare
+        && parsed.list_models.is_none()
+        && parsed.messages.is_empty()
+        && parsed.file_args.is_empty()
+        && !crate::config::is_truthy_env_flag(
+            std::env::var(crate::config::ENV_STARTUP_BENCHMARK).ok().as_deref(),
+        )
+    {
+        if let Some(code) = tern_handoff::handoff(&args) {
+            return Ok(code);
+        }
     }
 
     // Daemon worker processes start with the worker role env var set (TS
