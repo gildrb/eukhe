@@ -120,7 +120,10 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
   }
   let flags = args.iter().take_while(|arg| *arg != "--");
   let has = |option: &str| flags.clone().any(|arg| arg == option);
-  if has("--help") || has("-h") || has("--dry-run") {
+  if flags
+    .clone()
+    .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
+  {
     return;
   }
   let sub = sub.as_str();

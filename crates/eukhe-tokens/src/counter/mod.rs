@@ -283,11 +283,10 @@ impl Tokenizer {
       .reader
       .as_ref()
       .is_none_or(|reader| reader.reads_natively(turn));
-    let responses_items = native
-      && self
-        .reader
-        .as_ref()
-        .is_some_and(Reader::replays_responses_items);
+    let responses_items = self
+      .reader
+      .as_ref()
+      .is_some_and(Reader::replays_responses_items);
     let signatures_priced = self.thinking_replay == ThinkingReplayTokens::Signature;
     let mut measure = Measure::default();
     let mut signed_reasoning = false;

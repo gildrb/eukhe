@@ -101,9 +101,9 @@ fn operands_or<'a>(operands: &'a [&'a str], default: &'a [&'a str]) -> &'a [&'a 
 /// accepts `-e PATTERN` and `--color`; unsupported flags defer the whole
 /// operation to the external command before any I/O.
 fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
-  let allowed = match syntax {
-    Syntax::Short(letters) => letters,
-    Syntax::Grep => "ivnclqsrRFEwxhH",
+  let (allowed, grep) = match syntax {
+    Syntax::Short(letters) => (letters, false),
+    Syntax::Grep => ("ivnclqsrRFEwxhH", true),
   };
   let mut parsed = Options::default();
   let mut rest = args.iter().map(String::as_str);
@@ -116,14 +116,19 @@ fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
       parsed.operands.push(arg);
       continue;
     };
-    if matches!(syntax, Syntax::Grep) && flags == "e" {
-      parsed.patterns.push(rest.next()?);
-    } else if !(matches!(syntax, Syntax::Grep) && flags.starts_with("-color")) {
-      if !flags.chars().all(|flag| allowed.contains(flag)) {
-        return None;
+    if grep {
+      if flags == "e" {
+        parsed.patterns.push(rest.next()?);
+        continue;
       }
-      parsed.set.push_str(flags);
+      if flags.starts_with("-color") {
+        continue;
+      }
     }
+    if !flags.chars().all(|flag| allowed.contains(flag)) {
+      return None;
+    }
+    parsed.set.push_str(flags);
   }
   Some(parsed)
 }

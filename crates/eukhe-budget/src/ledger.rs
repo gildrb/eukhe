@@ -1019,10 +1019,8 @@ impl Ledger {
       free: limits_amounts(&lent.limits).with(BudgetDimension::Time, 0),
       ..Account::default()
     };
-    let Some(locked) = Locked::open(&self.path(), OpenMode::Existing)? else {
-      return Ok(Some(untouched()));
-    };
-    let Some(state) = locked.state() else {
+    let locked = Locked::open(&self.path(), OpenMode::Existing)?;
+    let Some(state) = locked.as_ref().and_then(Locked::state) else {
       return Ok(Some(untouched()));
     };
     match standing(state) {
