@@ -276,6 +276,7 @@ fn records_known_direct_provider_image_request_limits() {
     let flash = limits("google", "gemini-2.5-flash");
     assert_eq!(flash["maxRequestBytes"], 20 * 1024 * 1024);
     assert_eq!(flash["images"]["maxPerRequest"], 3600);
+    assert_eq!(limits("zai", "glm-5.3-flash")["images"]["maxPerRequest"], 8);
 }
 
 #[test]
