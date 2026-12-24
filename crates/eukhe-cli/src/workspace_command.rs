@@ -53,16 +53,26 @@ fn parse_add(args: &[String]) -> std::result::Result<WorkspaceCommand, Workspace
   let mut destination = None;
   let mut rest = args.iter();
   while let Some(arg) = rest.next() {
-    match arg.as_str() {
-      "--path" => {
-        let value = rest.next().ok_or(WorkspaceUsageError::MissingPath)?;
-        destination = Some(PathBuf::from(value));
+    let path_value = match arg.as_str() {
+      "--path" => Some(
+        rest
+          .next()
+          .ok_or(WorkspaceUsageError::MissingPath)?
+          .as_str(),
+      ),
+      option => option.strip_prefix("--path="),
+    };
+    if let Some(value) = path_value {
+      if value.is_empty() {
+        return Err(WorkspaceUsageError::MissingPath);
       }
-      option if option.starts_with('-') => {
-        return Err(WorkspaceUsageError::UnknownOption(option.to_owned()));
-      }
-      operand if name.is_none() => name = Some(operand.to_owned()),
-      extra => return Err(WorkspaceUsageError::Extra(extra.to_owned())),
+      destination = Some(PathBuf::from(value));
+    } else if arg.starts_with('-') {
+      return Err(WorkspaceUsageError::UnknownOption(arg.clone()));
+    } else if name.is_none() {
+      name = Some(arg.clone());
+    } else {
+      return Err(WorkspaceUsageError::Extra(arg.clone()));
     }
   }
   let name = name.ok_or(WorkspaceUsageError::MissingName { command: "add" })?;
@@ -171,12 +181,21 @@ async fn execute(cwd: PathBuf, command: WorkspaceCommand) -> Result<()> {
     }
     WorkspaceCommand::Undo => {
       let undone = jj::undo(&cwd).await?;
-      println!(
+      let mut message = format!(
         "undid {} (restored {}); updated {}",
         undone.undone,
         undone.restored,
         undone.workspaces.join(", ")
       );
+      if !undone.kept.is_empty() {
+        message.push_str("; kept local edits in ");
+        message.push_str(&undone.kept.join(", "));
+      }
+      if !undone.removed.is_empty() {
+        message.push_str("; removed ");
+        message.push_str(&undone.removed.join(", "));
+      }
+      println!("{message}");
     }
     WorkspaceCommand::Remove { name } => match jj::remove(&cwd, &name).await?.path {
       Some(path) => println!("removed {name} at {}", path.display()),
@@ -205,6 +224,13 @@ mod tests {
     );
     assert_eq!(
       parse(&args(&["add", "agent", "--path", "../agent-dir"])),
+      Ok(WorkspaceCommand::Add {
+        name: "agent".to_owned(),
+        destination: Some("../agent-dir".into()),
+      })
+    );
+    assert_eq!(
+      parse(&args(&["add", "agent", "--path=../agent-dir"])),
       Ok(WorkspaceCommand::Add {
         name: "agent".to_owned(),
         destination: Some("../agent-dir".into()),

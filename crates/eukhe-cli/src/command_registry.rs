@@ -527,7 +527,8 @@ of the current directory.",
 one from the current files (uncommitted edits included); `add`, `status` and `merge` snapshot the \
 working copy into its commit, so there is no commit step; `merge` merges another workspace's \
 changes into this one without blocking (conflicting files keep both sides with conflict markers); \
-`undo` restores the previous operation and checks every workspace out at it; `remove` forgets a \
+`undo` restores the previous operation and checks every clean workspace out at it \
+(unsaved edits stay); `remove` forgets a \
 workspace and deletes its directory. `list` shows the recorded working-copy commit. The first add \
 initializes a jj repo at the repository root, colocated with git when the root has a .git \
 directory (adding .jj/ to its exclude file).",
