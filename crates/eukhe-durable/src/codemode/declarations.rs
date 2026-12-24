@@ -236,12 +236,11 @@ fn first_array<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Optio
 
 fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
   let object = match schema {
-    Value::Bool(true) => return "unknown".to_owned(),
     Value::Bool(false) => return "never".to_owned(),
-    Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-      return "unknown".to_owned();
-    }
     Value::Object(object) => object,
+    Value::Bool(true) | Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+      return "unknown".to_owned()
+    }
   };
   if let Some(Value::String(reference)) = object.get("$ref") {
     if context.resolving.contains(reference) || context.expansions >= MAX_REF_EXPANSIONS {

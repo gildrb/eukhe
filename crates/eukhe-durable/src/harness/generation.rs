@@ -718,10 +718,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   reason = "one TS phase, kept whole to read against it"
 )]
 async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
-  let mut started = task.checkpoint.clone();
-  if let GenerationCheckpoint::Request { sends, .. } = &mut started {
-    *sends = sends.saturating_add(1);
-  }
   let GenerationCheckpoint::Request {
     attempt,
     compacted,
@@ -773,9 +769,19 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   let provider_session = ensure_provider_session_id(&runtime, &cx).await?;
   let key =
     key.unwrap_or_else(|| resend::key(&provider_session, runtime.task_id().erase(), attempt));
-  if let GenerationCheckpoint::Request { key: recorded, .. } = &mut started {
-    *recorded = Some(key.clone());
-  }
+  let started = GenerationCheckpoint::Request {
+    attempt,
+    compacted,
+    model: reference.clone(),
+    thinking_level,
+    stream_options: stream_options.clone(),
+    cutoff,
+    forced,
+    note: note.clone(),
+    streams,
+    sends: sends.saturating_add(1),
+    key: Some(key.clone()),
+  };
   let conversation_id = runtime.conversation_id();
   runtime
     .commit(
@@ -1075,43 +1081,35 @@ async fn tools(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
 
 async fn abort(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let checkpoint = task.checkpoint;
-  if let GenerationCheckpoint::Poll { model, handle, .. } = &checkpoint {
-    cancel_job(&runtime, model, handle).await?;
-  }
-  let conversation_id = runtime.conversation_id();
-  // Runs after the round's tool tasks are terminal; calls never started get
-  // `aborted` results (spec §8.5).
-  let unstarted = match &checkpoint {
+  let (unstarted, cut) = match &checkpoint {
+    GenerationCheckpoint::Poll { model, handle, .. } => {
+      cancel_job(&runtime, model, handle).await?;
+      (Vec::new(), None)
+    }
     GenerationCheckpoint::Tools {
       assistant, pending, ..
-    } => read_calls(&runtime, *assistant, pending, &cx).await?,
-    GenerationCheckpoint::Prepare { .. }
-    | GenerationCheckpoint::Request { .. }
-    | GenerationCheckpoint::Retry { .. }
-    | GenerationCheckpoint::Poll { .. } => Vec::new(),
-  };
-  // A request a dead process sent and no reply answered ends unknown
-  // when its run is stopped (spec O4): the stop notes it.
-  let cut = match &checkpoint {
+    } => (read_calls(&runtime, *assistant, pending, &cx).await?, None),
     GenerationCheckpoint::Request {
       attempt,
       sends,
       model,
       key,
       ..
-    } if task.abort_reason == Some(TaskAbortReason::Restart) => resend::cut_by_stop(
-      &runtime,
-      *attempt,
-      &format!("{}/{}", model.provider, model.model_id),
-      key.as_deref(),
-      *sends,
-    )?,
+    } if task.abort_reason == Some(TaskAbortReason::Restart) => (
+      Vec::new(),
+      resend::cut_by_stop(
+        &runtime,
+        *attempt,
+        &format!("{}/{}", model.provider, model.model_id),
+        key.as_deref(),
+        *sends,
+      )?,
+    ),
     GenerationCheckpoint::Prepare { .. }
     | GenerationCheckpoint::Request { .. }
-    | GenerationCheckpoint::Retry { .. }
-    | GenerationCheckpoint::Poll { .. }
-    | GenerationCheckpoint::Tools { .. } => None,
+    | GenerationCheckpoint::Retry { .. } => (Vec::new(), None),
   };
+  let conversation_id = runtime.conversation_id();
   let commit_runtime = runtime.clone();
   runtime
     .commit(

@@ -399,15 +399,6 @@ pub fn tool_slot(live: &Draft, task_id: TaskId) -> SessionResult<Option<Draft>> 
   Ok(None)
 }
 
-/// Whether a slot draft is a nested call's (TS `"parentTaskId" in slot`).
-///
-/// # Errors
-///
-/// A tracker failure.
-pub fn is_nested_slot(slot: &Draft) -> SessionResult<bool> {
-  Ok(slot.get("parentTaskId")?.is_some())
-}
-
 /// Mark a slot done and clear its running output; the caller sets a
 /// model-issued call's result `entry`, or a nested call's `summary`. Neither
 /// is set when the task faulted or was orphaned.

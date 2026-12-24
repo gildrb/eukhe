@@ -457,25 +457,22 @@ pub async fn admit_submission(
   let mut boundary = if busy {
     None
   } else {
-    Some(prepare_boundary(tx, conversation_id, queue_modes).await?)
+    let prepared = prepare_boundary(tx, conversation_id, queue_modes).await?;
+    if prepared.is_empty()? {
+      return admit_idle(
+        tx,
+        conversation_id,
+        draft,
+        request_id,
+        now,
+        &prepared,
+        &live,
+        generation,
+      )
+      .await;
+    }
+    Some(prepared)
   };
-  let idle = match &boundary {
-    Some(prepared) if prepared.is_empty()? => boundary.take(),
-    Some(_) | None => None,
-  };
-  if let Some(boundary) = idle {
-    return admit_idle(
-      tx,
-      conversation_id,
-      draft,
-      request_id,
-      now,
-      &boundary,
-      &live,
-      generation,
-    )
-    .await;
-  }
   let state = match &draft {
     SubmissionDraft::Input(_) => SubmissionState::Input(InputSubmission::Queued),
     SubmissionDraft::Write(_) => SubmissionState::Write(WriteSubmission::Queued),
