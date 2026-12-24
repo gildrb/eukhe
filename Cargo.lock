@@ -1035,6 +1035,7 @@ dependencies = [
  "eukhe-desktop",
  "eukhe-docs",
  "eukhe-durable",
+ "eukhe-jj",
  "eukhe-models",
  "eukhe-shell",
  "eukhe-theme",

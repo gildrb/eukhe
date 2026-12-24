@@ -161,6 +161,47 @@ async fn add_refuses_a_destination_inside_a_recorded_workspace() {
 }
 
 #[tokio::test]
+async fn init_and_track_all_import_ignored_files_and_add_a_child_workspace() {
+  let tmp = tempfile::tempdir().unwrap();
+  let seed = tmp.path().join("seed");
+  fs::create_dir_all(&seed).unwrap();
+  write(&seed, "a.txt", "a0");
+  write(&seed, ".gitignore", "target/\nsecret.txt\n");
+  write(&seed, "secret.txt", "kept");
+  write(&seed, "target/out", "built");
+  jj::init(&seed).await.unwrap();
+  // A second init of the same root is refused.
+  assert!(jj::init(&seed).await.is_err());
+  jj::track_all(&seed).await.unwrap();
+  let child = tmp.path().join("child");
+  let added = jj::add(&seed, "child", Some(&child)).await.unwrap();
+  assert_eq!(added.path, child);
+  // The checkout holds every seeded file, the ignored ones included.
+  assert_eq!(
+    fs::read_to_string(child.join("secret.txt")).unwrap(),
+    "kept"
+  );
+  assert_eq!(fs::read_to_string(child.join("a.txt")).unwrap(), "a0");
+  assert!(child.join(".jj").is_dir());
+  assert_eq!(
+    jj::status(&child).await.unwrap().changes,
+    Vec::<PathBuf>::new()
+  );
+  // An edit to a tracked-when-ignored file is a change; a new ignored file
+  // stays untracked and out of the changes.
+  write(&child, "secret.txt", "changed");
+  write(&child, "target/new", "output");
+  write(&child, "b.txt", "new");
+  assert_eq!(
+    jj::status(&child).await.unwrap().changes,
+    vec![PathBuf::from("b.txt"), PathBuf::from("secret.txt")]
+  );
+  // The seed workspace keeps its files: the checkout is a copy.
+  assert_eq!(fs::read_to_string(seed.join("a.txt")).unwrap(), "a0");
+  assert_eq!(fs::read_to_string(seed.join("secret.txt")).unwrap(), "kept");
+}
+
+#[tokio::test]
 async fn remove_forgets_and_deletes_the_workspace() {
   let (_tmp, root) = repo();
   let added = jj::add(&root, "agent", None).await.unwrap();

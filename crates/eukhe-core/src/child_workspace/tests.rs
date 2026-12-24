@@ -123,8 +123,9 @@ async fn a_workspace_copies_tracked_and_untracked_files_but_not_ignored_ones() {
       snapshot(&workspace.tree()),
       report.files,
       report.cloned + report.copied,
+      workspace.tree().join(".jj").is_dir(),
     ),
-    (expected.clone(), expected, 3, 6)
+    (expected.clone(), expected, 3, 3, true)
   );
   // A second create keeps the copy the child already changed.
   write(&workspace.tree(), "b.txt", "changed");
@@ -132,6 +133,34 @@ async fn a_workspace_copies_tracked_and_untracked_files_but_not_ignored_ones() {
   assert_eq!(
     fs::read_to_string(workspace.tree().join("b.txt")).unwrap(),
     "changed"
+  );
+}
+
+#[tokio::test]
+async fn a_childs_copy_is_a_jj_workspace_that_ignores_build_output() {
+  let dir = tempfile::tempdir().unwrap();
+  let parent = dir.path().join("parent");
+  write(&parent, ".gitignore", "target/\n");
+  write(&parent, "a.txt", "a0");
+  write(&parent, "target/out", "built");
+  write(&parent, "secret.txt", "s0");
+  git(&parent, &["init", "-q"]);
+  git(&parent, &["add", ".gitignore", "a.txt"]);
+  // A tracked file matching .gitignore still seeds the child (git lists
+  // tracked files whatever .gitignore says).
+  git(&parent, &["add", "-f", "secret.txt"]);
+  let workspace = ChildWorkspace::at(dir.path().join("ws"));
+  workspace.create(&parent, &[]).await.unwrap();
+  let tree = workspace.tree();
+  assert!(tree.join(".jj").is_dir());
+  assert_eq!(fs::read_to_string(tree.join("secret.txt")).unwrap(), "s0");
+  write(&tree, "a.txt", "a-child");
+  write(&tree, "new.txt", "n-child");
+  write(&tree, "secret.txt", "s-child");
+  write(&tree, "target/fresh", "build output");
+  assert_eq!(
+    workspace.changed().await.unwrap(),
+    paths(&["a.txt", "new.txt", "secret.txt"])
   );
 }
 

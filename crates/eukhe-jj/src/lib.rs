@@ -19,7 +19,7 @@ use jj_lib::default_backend_factories::{
   default_workspace_loader_factory,
 };
 use jj_lib::gitignore::GitIgnoreFile;
-use jj_lib::matchers::{EverythingMatcher, NothingMatcher};
+use jj_lib::matchers::{EverythingMatcher, Matcher, NothingMatcher};
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::View;
@@ -106,13 +106,26 @@ fn settings() -> anyhow::Result<UserSettings> {
   )?)
 }
 
-/// Track every non-ignored file (jj's snapshot rules), with no size cap.
-fn snapshot_options() -> SnapshotOptions<'static> {
+/// Which files a snapshot takes in: the ones `.gitignore` does not ignore,
+/// or every file (importing a plain directory).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tracking {
+  Ignored,
+  All,
+}
+
+/// Track every non-ignored file (jj's snapshot rules), with no size cap;
+/// [`Tracking::All`] tracks ignored and large files too.
+fn snapshot_options(tracking: Tracking) -> SnapshotOptions<'static> {
+  let force: &'static dyn Matcher = match tracking {
+    Tracking::Ignored => &NothingMatcher,
+    Tracking::All => &EverythingMatcher,
+  };
   SnapshotOptions {
     base_ignores: GitIgnoreFile::empty(),
     progress: None,
     start_tracking_matcher: &EverythingMatcher,
-    force_tracking_matcher: &NothingMatcher,
+    force_tracking_matcher: force,
     max_new_file_size: u64::MAX,
   }
 }
@@ -343,6 +356,7 @@ async fn snapshot(
   workspace: &mut Workspace,
   repo: &Arc<ReadonlyRepo>,
   name: &WorkspaceName,
+  tracking: Tracking,
 ) -> anyhow::Result<Arc<ReadonlyRepo>> {
   let mut repo = repo.clone();
   loop {
@@ -363,7 +377,10 @@ async fn snapshot(
       WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation => {
         // Another operation moved this workspace's commit: keep the working
         // copy's edits on top of that commit instead of discarding them.
-        let (tree, _stats) = locked.locked_wc().snapshot(&snapshot_options()).await?;
+        let (tree, _stats) = locked
+          .locked_wc()
+          .snapshot(&snapshot_options(tracking))
+          .await?;
         if tree.tree_ids_and_labels() == wc_commit.tree().tree_ids_and_labels() {
           locked.locked_wc().reset(&wc_commit).await?;
           locked.finish(repo.op_id().clone()).await?;
@@ -387,7 +404,10 @@ async fn snapshot(
         return Ok(next);
       }
     }
-    let (tree, _stats) = locked.locked_wc().snapshot(&snapshot_options()).await?;
+    let (tree, _stats) = locked
+      .locked_wc()
+      .snapshot(&snapshot_options(tracking))
+      .await?;
     if tree.tree_ids_and_labels() == wc_commit.tree().tree_ids_and_labels() {
       locked.finish(repo.op_id().clone()).await?;
       return Ok(repo);
@@ -496,6 +516,47 @@ async fn check_out_all(
   Ok(updated)
 }
 
+/// Initialize a private jj repository with an internal Git backend whose
+/// default workspace is the checkout at `root`. Like `jj git init --git-repo=`,
+/// `root` must not hold a jj repository yet; files already in `root` are
+/// imported by [`track_all`].
+///
+/// # Errors
+/// `root` already holds `.jj`, or jj fails to initialize the repository.
+pub async fn init(root: &Path) -> anyhow::Result<()> {
+  if root.join(".jj").exists() {
+    bail!("{} already holds a jj repository", root.display());
+  }
+  std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
+  Workspace::init_internal_git(
+    &settings()?,
+    root,
+    WorkspaceName::DEFAULT,
+    gix::hash::Kind::Sha1,
+  )
+  .await
+  .with_context(|| format!("initializing a jj repository in {}", root.display()))?;
+  Ok(())
+}
+
+/// Snapshot the workspace at or above `cwd` into its working-copy commit
+/// tracking every file, ignored and large ones too: imports a plain
+/// directory that [`init`] made a repository into the first commit. The
+/// ordinary snapshot of [`add`], [`status`] and [`merge`] keeps ignoring
+/// `.gitignore`d files.
+///
+/// # Errors
+/// `cwd` is not inside a jj workspace, or a jj step fails.
+pub async fn track_all(cwd: &Path) -> anyhow::Result<()> {
+  let settings = settings()?;
+  let root = workspace_root_of(cwd)
+    .with_context(|| format!("{} is not inside a jj workspace", cwd.display()))?;
+  let (mut workspace, repo) = open(&root, &settings).await?;
+  let name = name_of(&workspace);
+  snapshot(&mut workspace, &repo, &name, Tracking::All).await?;
+  Ok(())
+}
+
 /// Create a workspace at `destination` (default: `<repo>-<name>` beside the
 /// repository root) whose files start from the current workspace's state,
 /// uncommitted edits included. Initializes a jj repo at the workspace root
@@ -523,7 +584,7 @@ pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::
     None => default_destination(&root, &name)?,
   };
   reject_workspace_overlap(&repo, &dest)?;
-  repo = snapshot(&mut workspace, &repo, &current).await?;
+  repo = snapshot(&mut workspace, &repo, &current, Tracking::Ignored).await?;
   let base_id = repo
     .view()
     .get_wc_commit_id(&current)
@@ -594,7 +655,7 @@ pub async fn status(cwd: &Path) -> anyhow::Result<Status> {
     .with_context(|| format!("{} is not inside a jj workspace", cwd.display()))?;
   let (mut workspace, repo) = open(&root, &settings).await?;
   let name = name_of(&workspace);
-  let repo = snapshot(&mut workspace, &repo, &name).await?;
+  let repo = snapshot(&mut workspace, &repo, &name, Tracking::Ignored).await?;
   let id = repo
     .view()
     .get_wc_commit_id(&name)
@@ -635,11 +696,11 @@ pub async fn merge(cwd: &Path, source: &str) -> anyhow::Result<Merged> {
     .workspace_store()
     .get_workspace_path(&source_key)?
     .with_context(|| format!("no directory is recorded for workspace {source:?}"))?;
-  snapshot(&mut target_ws, &repo, &target).await?;
+  snapshot(&mut target_ws, &repo, &target, Tracking::Ignored).await?;
   let (mut source_ws, repo) = open(&source_path, &settings)
     .await
     .with_context(|| format!("opening workspace {source:?} at {}", source_path.display()))?;
-  let repo = snapshot(&mut source_ws, &repo, &source_key).await?;
+  let repo = snapshot(&mut source_ws, &repo, &source_key, Tracking::Ignored).await?;
   let target_id = repo
     .view()
     .get_wc_commit_id(&target)

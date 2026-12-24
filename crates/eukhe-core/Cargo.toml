@@ -39,6 +39,9 @@ eukhe-budget.workspace = true
 # S9 local tiny models: the role resolution, the worker client, the
 # title/judge/translate prompts (`tiny` module).
 eukhe-tiny = { path = "../eukhe-tiny" }
+# Isolated child workspaces: one private jj workspace per subagent, seeded
+# from the parent's files and snapshotted on demand (`child_workspace`).
+eukhe-jj = { path = "../eukhe-jj" }
 base64 = "0.22"
 fancy-regex = "0.14"
 libc = "0.2"
