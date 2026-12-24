@@ -43,6 +43,7 @@ const BUILT_IN_PROVIDER_DISPLAY_NAMES: &[(&str, &str)] = &[
   ("opencode-go", "OpenCode Go"),
   ("openai", "OpenAI"),
   ("openrouter", "OpenRouter"),
+  ("stencil", "Stencil"),
   ("vercel-ai-gateway", "Vercel AI Gateway"),
   ("xai", "xAI (Grok)"),
   ("zai", "ZAI"),

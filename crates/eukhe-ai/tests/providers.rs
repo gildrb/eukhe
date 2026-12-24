@@ -32,6 +32,7 @@ use eukhe_ai::providers::faux::{
   FauxResponseStep, RegisterFauxProviderOptions,
 };
 use eukhe_ai::providers::google_vertex::google_vertex_provider;
+use eukhe_ai::providers::stencil::stencil_provider;
 use eukhe_ai::types::{
   DeferredCancelOptions, DeferredFetchOptions, DeferredRequest, DeferredWindow, ProviderEnv,
   SimpleStreamOptions,
@@ -519,6 +520,41 @@ async fn preserves_anthropic_oauth_token_precedence_over_the_api_key() {
     .expect("configured");
   assert_eq!(result.auth.api_key.as_deref(), Some("oauth-token"));
   assert_eq!(result.source.as_deref(), Some("ANTHROPIC_OAUTH_TOKEN"));
+}
+
+#[tokio::test]
+async fn stencil_resolves_its_key_as_a_bearer_header() {
+  let cases = [
+    (
+      &[
+        ("OMP_API_KEY", "omp-key"),
+        ("STENCIL_API_KEY", "stencil-key"),
+      ][..],
+      "omp-key",
+      "OMP_API_KEY",
+    ),
+    (
+      &[("STENCIL_API_KEY", "stencil-key")][..],
+      "stencil-key",
+      "STENCIL_API_KEY",
+    ),
+  ];
+  for (env, key, source) in cases {
+    let models = models_with_env(env, &[]);
+    models.set_provider(stencil_provider());
+    assert_eq!(
+      auth_json(
+        models
+          .get_auth("stencil", AuthResolutionOverrides::default())
+          .await
+          .expect("auth")
+      ),
+      serde_json::json!({
+          "auth": { "apiKey": key, "headers": { "Authorization": format!("Bearer {key}") } },
+          "source": source,
+      })
+    );
+  }
 }
 
 #[tokio::test]

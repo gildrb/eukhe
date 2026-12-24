@@ -113,6 +113,7 @@ string_enum! {
         Azure => "azure",
         OpenAICodex => "openai-codex",
         Radius => "radius",
+        Stencil => "stencil",
         Typesafe => "typesafe",
         Nvidia => "nvidia",
         Deepseek => "deepseek",

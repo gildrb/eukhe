@@ -33,6 +33,7 @@ use super::qwen_token_plan_cn::qwen_token_plan_cn_provider;
 use super::qwen_token_plan_individual::qwen_token_plan_individual_provider;
 pub use super::radius::radius_provider;
 use super::radius::RadiusProviderOptions;
+use super::stencil::stencil_provider;
 use super::together::together_provider;
 use super::typesafe::typesafe_provider;
 use super::vercel_ai_gateway::vercel_ai_gateway_provider;
@@ -166,6 +167,7 @@ pub fn builtin_providers() -> Vec<Provider> {
     qwen_token_plan_cn_provider(),
     qwen_token_plan_individual_provider(),
     radius_provider(RadiusProviderOptions::default()),
+    stencil_provider(),
     together_provider(),
     typesafe_provider(),
     vercel_ai_gateway_provider(),

@@ -120,6 +120,7 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
     ("meta", 5),
     ("opencode", 29),
     ("opencode-go", 6),
+    ("stencil", 6),
     ("xai", 4),
   ];
   let expected: BTreeMap<_, _> = changed

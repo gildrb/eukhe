@@ -72,6 +72,8 @@ pub mod qwen_token_plan_models;
 pub mod radius;
 pub mod radius_config;
 pub mod radius_models;
+pub mod stencil;
+pub mod stencil_models;
 pub mod together;
 pub mod together_models;
 pub mod typesafe;

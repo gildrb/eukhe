@@ -13,8 +13,8 @@ use crate::providers::{
   huggingface_models, kimi_coding_models, meta_models, minimax_cn_models, minimax_models,
   mistral_models, moonshotai_cn_models, moonshotai_models, nvidia_models, openai_codex_models,
   openai_models, opencode_go_models, opencode_models, openrouter_models, qwen_token_plan_cn_models,
-  qwen_token_plan_individual_models, qwen_token_plan_models, radius_models, together_models,
-  typesafe_models, vercel_ai_gateway_models, xai_models, xiaomi_models,
+  qwen_token_plan_individual_models, qwen_token_plan_models, radius_models, stencil_models,
+  together_models, typesafe_models, vercel_ai_gateway_models, xai_models, xiaomi_models,
   xiaomi_token_plan_ams_models, xiaomi_token_plan_cn_models, xiaomi_token_plan_sgp_models,
   zai_coding_cn_models, zai_models,
 };
@@ -82,6 +82,7 @@ pub static MODELS: LazyLock<IndexMap<&'static str, &'static ChatModelCatalog>> =
         &*qwen_token_plan_individual_models::QWEN_TOKEN_PLAN_INDIVIDUAL_MODELS,
       ),
       ("radius", &*radius_models::RADIUS_MODELS),
+      ("stencil", &*stencil_models::STENCIL_MODELS),
       ("together", &*together_models::TOGETHER_MODELS),
       ("typesafe", &*typesafe_models::TYPESAFE_MODELS),
       (
@@ -185,6 +186,7 @@ pub static IMAGE_MODELS: LazyLock<IndexMap<&'static str, &'static ImageModelCata
         &*qwen_token_plan_individual_models::QWEN_TOKEN_PLAN_INDIVIDUAL_IMAGE_MODELS,
       ),
       ("radius", &*radius_models::RADIUS_IMAGE_MODELS),
+      ("stencil", &*stencil_models::STENCIL_IMAGE_MODELS),
       ("together", &*together_models::TOGETHER_IMAGE_MODELS),
       ("typesafe", &*typesafe_models::TYPESAFE_IMAGE_MODELS),
       (
@@ -297,6 +299,7 @@ pub static CLASSIFIER_MODELS: LazyLock<IndexMap<&'static str, &'static Classifie
         &*qwen_token_plan_individual_models::QWEN_TOKEN_PLAN_INDIVIDUAL_CLASSIFIER_MODELS,
       ),
       ("radius", &*radius_models::RADIUS_CLASSIFIER_MODELS),
+      ("stencil", &*stencil_models::STENCIL_CLASSIFIER_MODELS),
       ("together", &*together_models::TOGETHER_CLASSIFIER_MODELS),
       ("typesafe", &*typesafe_models::TYPESAFE_CLASSIFIER_MODELS),
       (
