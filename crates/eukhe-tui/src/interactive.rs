@@ -184,7 +184,7 @@ pub struct InteractiveOptions {
   /// Inline or fullscreen (`terminal.fullscreen`), resolved by the
   /// composition root; `/settings` can switch it while the chat runs.
   pub screen_mode: crate::screen_mode::ScreenMode,
-  /// The chat's layout: the studio layout (`--rex`) mounts fullscreen
+  /// The chat's layout: the studio layout (`--studio`) mounts fullscreen
   /// whatever `terminal.fullscreen` says.
   pub layout: crate::studio::Layout,
   pub theme: String,
@@ -375,7 +375,7 @@ pub struct InteractiveOutcome {
 
 /// Inputs consumed by the UI loop. Terminal keys arrive one event at a time;
 /// headless steps arrive as whole submissions.
-enum UiInput {
+pub(crate) enum UiInput {
   Key(KeyEvent),
   Paste(String),
   Submit(String),

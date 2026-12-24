@@ -84,7 +84,7 @@ const GLOBAL_BOOLEAN_FLAGS: [&str; 13] = [
   "--autonomous",
   "--verbose",
   "--offline",
-  "--rex",
+  "--studio",
 ];
 
 /// True when parseArgs consumes the token after `args[index]` as part of the

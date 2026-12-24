@@ -20,7 +20,7 @@ fn run_options(dir: &Path) -> RunOptions {
     initial_images: Vec::new(),
     verbose: false,
     offline: false,
-    rex: false,
+    studio: false,
     agents_view_requested: false,
     attach_agent: None,
   }

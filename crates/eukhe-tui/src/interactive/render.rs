@@ -185,6 +185,7 @@ pub(super) async fn hand_terminal_to_requests(
     shown,
     ui_tx,
     exit_guard,
+    ..
   } = renderer
   else {
     let _ = session.take_external_editor_request();
@@ -413,7 +414,8 @@ impl Renderer {
     match mode {
       ScreenMode::Inline => crate::app::draw(term, view),
       ScreenMode::Fullscreen => crate::app::draw_fullscreen(term, view, paint),
-    }
+    }?;
+    Ok(())
   }
 
   /// Paint a session frame or capture it as plain text (headless assertions).

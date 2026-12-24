@@ -254,12 +254,34 @@ impl AgentView {
   /// `showConfigurationMenu`/`showSelector` replace the editor
   /// container).
   pub(super) fn compose_dock(&mut self, width: usize) -> (Vec<Line>, bool) {
+    let kb = self.editor.keybindings().clone();
+    match self.compose_overlay(width, self.terminal_rows(), &kb) {
+      // The replacement surfaces swap only the editor part of the
+      // dock; the `/speed` footer stays the dock's last row under
+      // them (TS `footerSlot` renders while `showSelector`/the
+      // pickers own the frame).
+      Some(mut dock) => {
+        dock.extend(self.speed_footer(width));
+        (dock, false)
+      }
+      None => (self.render_dock(width), true),
+    }
+  }
+
+  /// The open docked picker, panel or selector's rows at `width`
+  /// columns and `dock_height` rows: the assembly the chat mounts over
+  /// the editor dock, or the selector surface. `None` when the composer
+  /// owns the dock.
+  pub(super) fn compose_overlay(
+    &mut self,
+    width: usize,
+    dock_height: u16,
+    kb: &crate::keybindings::KeybindingsManager,
+  ) -> Option<Vec<Line>> {
     // The read-only info panel's CURRENT row budget (a terminal resize
     // re-budgets an open panel every frame, never a stale open-time
     // value): read before the panel borrow below.
-    let dock_height = self.terminal_rows();
     let info_viewport_rows = crate::session_ui::picker_viewport_rows(dock_height);
-    let kb = self.editor.keybindings();
     let picker_dock: Option<Vec<Line>> = if let Some(hub) = self.model_hub.as_mut() {
       Some(hub.render(&self.theme, width, kb))
     } else if let Some(selector) = &self.scoped_models {
@@ -311,16 +333,14 @@ impl AgentView {
     } else {
       picker_dock
     };
-    match selector_dock {
-      // The replacement surfaces swap only the editor part of the
-      // dock; the `/speed` footer stays the dock's last row under
-      // them (TS `footerSlot` renders while `showSelector`/the
-      // pickers own the frame).
-      Some(mut dock) => {
-        dock.extend(self.speed_footer(width));
-        (dock, false)
-      }
-      None => (self.render_dock(width), true),
-    }
+    selector_dock
+  }
+
+  /// The active overlay's rows at `width` x `viewport_rows` for a
+  /// fixed-geometry surface; mutates the panel's viewport the same way
+  /// the docked frame does.
+  pub fn render_overlay_rows(&mut self, width: usize, viewport_rows: usize) -> Option<Vec<Line>> {
+    let kb = self.editor.keybindings().clone();
+    self.compose_overlay(width, viewport_rows.min(usize::from(u16::MAX)) as u16, &kb)
   }
 }
