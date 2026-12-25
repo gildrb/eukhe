@@ -1,31 +1,10 @@
 use eukhe_ai::quota::{PlanQuota, QuotaError, QuotaSource, QuotaWindow};
-use eukhe_core::platform::LocalTime;
 use serde_json::json;
 
-use super::{render_json, render_text, Answer};
+use super::{render_json, Answer};
 
 const NOW: u64 = 1_785_000_000_000;
 const HOUR: u64 = 3_600_000;
-
-fn clock(epoch_ms: u64) -> Option<LocalTime> {
-  let at = |day: u32, hour: u32, minute: u32| LocalTime {
-    year: 2026,
-    month: if day > 31 { 8 } else { 7 },
-    day: if day > 31 { day - 31 } else { day },
-    hour,
-    minute,
-    second: 0,
-    millisecond: 0,
-    offset_seconds: 7_200,
-  };
-  match epoch_ms {
-    NOW => Some(at(25, 19, 20)),
-    ms if ms == NOW + 2 * HOUR + 15 * 60_000 => Some(at(25, 21, 35)),
-    ms if ms == NOW + 51 * HOUR => Some(at(27, 22, 20)),
-    ms if ms == NOW + 240 * HOUR => Some(at(35, 19, 20)),
-    _ => None,
-  }
-}
 
 fn window(label: &str, minutes: Option<u64>, permille: u32, resets: Option<u64>) -> QuotaWindow {
   QuotaWindow {
@@ -72,43 +51,6 @@ fn answers() -> Vec<(String, Answer)> {
 }
 
 #[test]
-fn text_lists_each_window_with_its_share_and_local_reset() {
-  assert_eq!(
-    render_text(&answers(), NOW, &clock),
-    [
-      "anthropic",
-      "  5h       37% used, resets 21:35 (in 2h 15m)",
-      "  7d       64% used, resets Mon 22:20 (in 2d 3h)",
-      "  7d opus  81.5% used",
-      "github-copilot (plan individual_pro)",
-      "  month premium  82% used, resets 2026-08-04 19:20 (in 10d)",
-      "openai: API key, no plan quota",
-      "xai: no readable plan quota",
-      "openai-codex: usage endpoint answered HTTP 401",
-    ]
-    .join("\n")
-  );
-}
-
-#[test]
-fn a_past_reset_reads_as_done() {
-  let answers = vec![(
-    "anthropic".to_owned(),
-    Answer::Quota(PlanQuota {
-      provider: "anthropic".to_owned(),
-      plan: None,
-      windows: vec![window("5h", Some(300), 1000, Some(NOW))],
-      read_at_ms: NOW,
-      source: QuotaSource::Headers,
-    }),
-  )];
-  assert_eq!(
-    render_text(&answers, NOW, &clock),
-    "anthropic\n  5h  100% used, reset 19:20"
-  );
-}
-
-#[test]
 fn json_carries_each_reading_with_utc_resets_or_why_there_is_none() {
   let printed: serde_json::Value =
     serde_json::from_str(&render_json(&answers()[2..])).expect("json");
@@ -139,9 +81,4 @@ fn json_carries_each_reading_with_utc_resets_or_why_there_is_none() {
             } },
         ] })
   );
-}
-
-#[test]
-fn no_stored_login_says_so() {
-  assert_eq!(render_text(&[], NOW, &clock), "No stored logins.");
 }

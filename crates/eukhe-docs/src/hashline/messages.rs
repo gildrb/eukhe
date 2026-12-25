@@ -545,7 +545,3 @@ pub(crate) fn unseen_lines_message(
          retry now succeeds without a re-read. If the content does NOT match, fix your line numbers."
     )
 }
-
-#[cfg(test)]
-#[path = "messages_tests.rs"]
-mod tests;

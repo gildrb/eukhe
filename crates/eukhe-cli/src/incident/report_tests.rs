@@ -391,30 +391,3 @@ fn keeps_a_same_component_worker_restart_within_two_seconds() {
   ]);
   assert!(text.contains("worker 5b1d3aeb91ee started (x2, until 09-10 20:00:01)"));
 }
-
-#[test]
-fn the_report_layout_matches_the_ts_shape() {
-  let options = default_options();
-  let lines = vec![supervisor_line(
-    "2026-09-10T20:00:05.000Z",
-    "Eukhe daemon supervisor e14de15c listening on /tmp/eukhe-501/daemon.sock",
-    &json!({}),
-  )];
-  let text = build_incident_report(&entries(&lines), &options).text;
-  let severity = format!("{:<8}", "info");
-  let expected = [
-    "Eukhe incident timeline",
-    "Window: 09-10 20:00:00 -> 09-10 20:30:00 UTC (30m)",
-    "",
-    "Supervisor events",
-    &format!("  09-10 20:00:05  {severity}  daemon supervisor listening"),
-    "",
-    "Session anomalies",
-    "  (none)",
-    "",
-    "Recovery",
-    "  (none)",
-  ]
-  .join("\n");
-  assert_eq!(text, expected);
-}

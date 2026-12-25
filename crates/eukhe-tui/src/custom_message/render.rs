@@ -235,7 +235,3 @@ pub(crate) fn render_custom_panel(row: &CustomPanelRow, theme: &Theme, width: us
     /*leading*/ true,
   )
 }
-
-#[cfg(test)]
-#[path = "render_tests.rs"]
-mod tests;

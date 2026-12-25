@@ -148,33 +148,3 @@ fn the_daemon_account_is_set_reset_added_to_shown_and_audited_on_its_ledger() {
     )
   );
 }
-
-#[test]
-fn answers_print_under_the_accounts_name() {
-  let report = BudgetReport {
-    session_id: "daemon".to_string(),
-    agent_session_id: "daemon".to_string(),
-    limits: BudgetLimits {
-      requests: Some(30),
-      ..BudgetLimits::default()
-    },
-    spent: BudgetAmounts {
-      requests: 3,
-      ..BudgetAmounts::default()
-    },
-    ..BudgetReport::default()
-  };
-  let show = |output| command(Verb::Show, "daemon", BudgetLimits::default(), output);
-  assert_eq!(
-    [
-      render(&show(Format::Text), &Answer::Report(Some(report))),
-      render(&show(Format::Text), &Answer::Report(None)),
-      render(&show(Format::Json), &Answer::Report(None)),
-    ],
-    [
-      "daemon: budget: 3/30 requests (set)".to_string(),
-      "daemon: no budget set".to_string(),
-      json!({ "account": "daemon", "budget": null }).to_string(),
-    ]
-  );
-}

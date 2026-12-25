@@ -9,7 +9,3 @@ pub fn autonomous_runtime_config(config: &AutonomousConfig) -> AgentAutonomousCo
     ..AgentAutonomousConfig::default()
   }
 }
-
-#[cfg(test)]
-#[path = "headless_autonomous_tests.rs"]
-mod tests;

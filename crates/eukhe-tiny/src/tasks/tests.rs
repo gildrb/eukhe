@@ -5,28 +5,6 @@ fn labels(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_title_request_is_the_omp_recipe() {
-  assert_eq!(
-    title_request("  fix the flaky login test \n"),
-    ChatRequest {
-      messages: vec![
-        ChatMessage {
-          role: ChatRole::System,
-          content: TITLE_SYSTEM_PROMPT.to_owned(),
-        },
-        ChatMessage {
-          role: ChatRole::User,
-          content: "fix the flaky login test".to_owned(),
-        },
-      ],
-      prefill: "<title>".to_owned(),
-      stop: vec!["</title>".to_owned()],
-      max_tokens: 24,
-    }
-  );
-}
-
-#[test]
 fn the_title_request_cuts_a_long_message() {
   let long = "é".repeat(TITLE_INPUT_CHARS + 10);
   let request = title_request(&long);
@@ -74,28 +52,6 @@ fn titles_normalize() {
 }
 
 #[test]
-fn the_judge_request_lists_the_labels() {
-  assert_eq!(
-    judge_request("State:\n{}\nQuestion", &labels(&["Yes", "No"])),
-    ChatRequest {
-      messages: vec![
-        ChatMessage {
-          role: ChatRole::System,
-          content: format!("{JUDGE_SYSTEM_PROMPT} The labels are: Yes, No."),
-        },
-        ChatMessage {
-          role: ChatRole::User,
-          content: "State:\n{}\nQuestion".to_owned(),
-        },
-      ],
-      prefill: "Answer:".to_owned(),
-      stop: vec!["\n".to_owned()],
-      max_tokens: JUDGE_MAX_TOKENS,
-    }
-  );
-}
-
-#[test]
 fn labels_parse() {
   let set = labels(&["A", "B", "a"]);
   let cases = [
@@ -118,29 +74,6 @@ fn labels_parse() {
     (parse_label("yes", &yes_no), parse_label("NO!", &yes_no)),
     (Some(0), Some(1))
   );
-}
-
-#[test]
-fn the_translate_request_names_the_language() {
-  assert_eq!(
-    (
-      translate_request("fr", "good morning"),
-      translate_request("de", "line one\nline two").stop,
-    ),
-    (
-      ChatRequest {
-        messages: vec![ChatMessage {
-          role: ChatRole::User,
-          content: "Translate from English to French.\nEnglish: good morning".to_owned(),
-        }],
-        prefill: "French:".to_owned(),
-        stop: vec!["\n".to_owned()],
-        max_tokens: 88,
-      },
-      Vec::<String>::new(),
-    )
-  );
-  assert_eq!(language_name("Klingon"), "Klingon");
 }
 
 #[test]

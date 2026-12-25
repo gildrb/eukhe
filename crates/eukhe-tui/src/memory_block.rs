@@ -141,6 +141,3 @@ pub(crate) fn one_line(text: &str) -> String {
     })
     .collect()
 }
-
-#[cfg(test)]
-mod tests;

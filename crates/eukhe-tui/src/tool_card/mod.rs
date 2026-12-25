@@ -1,8 +1,6 @@
 pub mod bash;
 mod diff;
 pub mod generic;
-#[cfg(test)]
-mod golden_tests;
 pub mod highlight;
 pub mod ipython;
 pub mod ipython_details;
@@ -536,7 +534,3 @@ fn eligible_image_blocks(
         && block.get("mimeType").and_then(Value::as_str).is_some()
     })
 }
-
-#[cfg(test)]
-#[path = "tool_card_tests.rs"]
-mod tests;

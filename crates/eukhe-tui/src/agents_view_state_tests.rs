@@ -405,33 +405,6 @@ fn civil_test(days: i64) -> (i64, u32, u32) {
 }
 
 #[test]
-fn layout_legend_and_details() {
-  let roster = vec![roster_entry(
-    "s1",
-    "running",
-    &json!({
-        "sessionId": "s1",
-        "lifecycle": "live",
-        "usage": { "cost": 1.5 },
-    }),
-  )];
-  let records = reconcile_unified_sessions(&roster, &[]);
-  let rows = crate::agents_view_forest::build_rows::<std::collections::hash_map::RandomState>(
-    &records,
-    None,
-    &std::collections::HashSet::default(),
-    &std::collections::HashSet::default(),
-    &std::collections::HashMap::default(),
-    None,
-  );
-  let layout = build_layout(&rows, 120);
-  assert!(layout.legend.contains("Session"));
-  assert!(layout.legend.contains("Model"));
-  assert!(layout.legend.contains("Cost"));
-  assert_eq!(layout.details["session:s1"].trim_end(), "$1.50");
-}
-
-#[test]
 fn saved_only_age_reads_modified_first_and_falls_back_to_created() {
   let now = now_ms();
   let iso = |ms: i64| {

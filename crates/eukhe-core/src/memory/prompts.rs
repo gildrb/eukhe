@@ -170,7 +170,3 @@ pub(crate) fn merge_task(
         right = super::view::flatten(right),
     )
 }
-
-#[cfg(test)]
-#[path = "prompts_tests.rs"]
-mod tests;

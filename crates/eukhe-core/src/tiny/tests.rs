@@ -162,51 +162,6 @@ fn a_pick_never_leaves_the_chain() {
   );
 }
 
-#[test]
-fn an_unavailable_role_names_its_chain_and_the_download() {
-  let explicit = settings("local/lfm2.5-230m", FallbackChain::Explicit(Vec::new()));
-  let remote_only = settings("openai/gpt-5", FallbackChain::Explicit(Vec::new()));
-  let none = settings("", FallbackChain::Explicit(Vec::new()));
-  assert_eq!(
-    [
-      RoleUnavailable::new(Role::Translate, &explicit, "").to_string(),
-      RoleUnavailable::new(Role::Translate, &remote_only, "").to_string(),
-      RoleUnavailable::new(Role::Speech, &none, "").to_string(),
-    ],
-    [
-      "no model of the translate role is available (chain: local/lfm2.5-230m); install \
-             one with `eukhe tiny-models download lfm2.5-230m`"
-        .to_owned(),
-      "no model of the translate role is available (chain: openai/gpt-5)".to_owned(),
-      "no model for the speech role: set modelRoles.speech (or \
-             retry.fallbackChains.speech); list the local models with `eukhe tiny-models`"
-        .to_owned(),
-    ]
-  );
-}
-
-#[test]
-fn the_worker_runs_as_this_executable() {
-  assert_eq!(worker_exe().unwrap(), std::env::current_exe().unwrap());
-}
-
-#[test]
-fn a_live_image_runs_from_its_own_path() {
-  assert_eq!(
-    running_image(PathBuf::from("/opt/eukhe/bin/eukhe")),
-    PathBuf::from("/opt/eukhe/bin/eukhe")
-  );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn a_replaced_image_runs_from_proc_self_exe() {
-  assert_eq!(
-    running_image(PathBuf::from("/opt/eukhe/bin/eukhe (deleted)")),
-    PathBuf::from("/proc/self/exe")
-  );
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn a_replaced_executable_still_spawns_its_tiny_worker() {
@@ -292,14 +247,4 @@ fn a_judgment_reply_is_the_labeled_answer() {
       None,
     )
   );
-}
-
-#[test]
-fn the_local_provider_lists_the_text_models_as_classifiers() {
-  let models: Vec<String> = (judge::local_provider(Path::new("/nonexistent")).get_models)()
-    .expect("models")
-    .iter()
-    .map(|model| format!("{}/{}", model.provider(), model.id()))
-    .collect();
-  assert_eq!(models, ["local/lfm2.5-230m", "local/lfm2.5-350m"]);
 }

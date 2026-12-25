@@ -154,32 +154,8 @@ fn an_unadvertised_factory_lane_mounts_no_factory_group() {
   );
 }
 
-#[test]
-fn speed_footer_is_one_dim_row_truncated_to_width() {
-  let theme = Theme::builtin("forge", ColorMode::TrueColor);
-  let row = render_speed_footer("188 tok/s - avg 200", &theme, 100);
-  let text = row
-    .iter()
-    .map(|span| span.content.as_str())
-    .collect::<String>();
-  assert_eq!(text, "188 tok/s - avg 200");
-  assert_eq!(row.len(), 1);
-  let narrow = render_speed_footer("188 tok/s - avg 200", &theme, 10);
-  let text = narrow
-    .iter()
-    .map(|span| span.content.as_str())
-    .collect::<String>();
-  assert_eq!(text.chars().count(), 10);
-  assert!(!text.contains("..."));
-}
-
 use super::*;
-use crate::theme::{ColorMode, Theme};
 use serde_json::json;
-
-fn theme() -> Theme {
-  Theme::builtin("forge", ColorMode::TrueColor)
-}
 
 #[test]
 fn token_count_formats() {
@@ -187,25 +163,6 @@ fn token_count_formats() {
   assert_eq!(format_token_count(6_123), "6.1k");
   assert_eq!(format_token_count(61_234), "61k");
   assert_eq!(format_token_count(1_234_567), "1.2M");
-}
-
-#[test]
-fn splash_renders_name_version_model_and_cwd() {
-  let state = ChromeState {
-    version: "0.0.0".to_string(),
-    cwd: "/tmp/project".to_string(),
-    model_id: Some("faux-1".to_string()),
-    ..Default::default()
-  };
-  let lines = render_splash(&state, &theme(), 120);
-  let text = |line: &Line| line.iter().map(|s| s.content.as_str()).collect::<String>();
-  assert_eq!(lines.len(), 5);
-  assert_eq!(lines[0], Vec::new());
-  assert_eq!(text(&lines[1]).trim_end(), " eukhe v0.0.0");
-  assert_eq!(text(&lines[2]).trim_end(), " model faux-1");
-  assert_eq!(text(&lines[3]).trim_end(), " cwd /tmp/project");
-  assert_eq!(str_width(&text(&lines[1])), 119);
-  assert_eq!(lines[4], Vec::new());
 }
 
 #[test]

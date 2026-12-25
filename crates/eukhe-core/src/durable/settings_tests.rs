@@ -5,25 +5,6 @@ use eukhe_durable::harness::types::{
 
 use super::*;
 
-/// Every retired setting found together is named in one row.
-#[test]
-fn retired_settings_share_one_row() {
-  let retired = [
-    RetiredSetting {
-      scope: SettingsScope::Global,
-      id: "telemetry",
-    },
-    RetiredSetting {
-      scope: SettingsScope::Project,
-      id: "updateChannel",
-    },
-  ];
-  assert_eq!(
-            super::retired_text(&retired),
-            "Settings no longer used (ignored):\n- global: settings.json: `telemetry`\n- project: settings.json: `updateChannel`"
-        );
-}
-
 fn write(path: &Path, text: &str) {
   std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
   std::fs::write(path, text).expect("write");

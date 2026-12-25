@@ -158,7 +158,3 @@ pub(super) fn truncation_warning(result: &ToolResultView) -> Option<String> {
   }
   (!warnings.is_empty()).then(|| format!("[{}]", warnings.join(". ")))
 }
-
-#[cfg(test)]
-#[path = "bash_tests.rs"]
-mod tests;

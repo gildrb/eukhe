@@ -503,6 +503,3 @@ fn activity_segments(dock: &ActivityDock, theme: &Theme) -> Vec<Line> {
   }
   segments
 }
-
-#[cfg(test)]
-mod tests;

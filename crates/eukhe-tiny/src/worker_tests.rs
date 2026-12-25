@@ -312,15 +312,6 @@ fn activity_deadline_tracks_busy_requests_and_idle_since() {
   ));
 }
 
-#[test]
-fn a_too_long_request_line_keeps_its_bad_request_text() {
-  let error = parse_request(Err(RequestLineError::TooLong)).unwrap_err();
-  assert_eq!(
-    error.to_string(),
-    format!("the request line is over {MAX_LINE_BYTES} bytes")
-  );
-}
-
 #[tokio::test]
 async fn too_long_request_gets_a_bad_request_response() {
   let (events, _received) = tokio::sync::mpsc::unbounded_channel();

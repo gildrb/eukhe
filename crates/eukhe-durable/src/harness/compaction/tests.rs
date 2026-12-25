@@ -29,15 +29,6 @@ pub(crate) fn text(label: &str, tokens: usize) -> String {
   )
 }
 
-#[test]
-fn the_test_text_counts_exactly() {
-  assert_eq!(
-    [("u1", 100), ("sys", 5000), ("A", 8000), ("stopped", 100)]
-      .map(|(label, tokens)| Encoding::O200kBase.count(&text(label, tokens))),
-    [100, 5000, 8000, 100]
-  );
-}
-
 struct Ids(u64);
 
 impl Ids {

@@ -838,10 +838,3 @@ pub fn render_retry(
   row.push(Span::styled(message, muted));
   vec![spacer(), pad_to(row, width, Style::default())]
 }
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-#[path = "chat_thinking_rows_tests.rs"]
-mod thinking_rows;

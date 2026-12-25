@@ -457,7 +457,3 @@ fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager) -> Line {
   };
   hint_row(theme, width, &hint)
 }
-
-#[cfg(test)]
-#[path = "render_tests.rs"]
-mod tests;

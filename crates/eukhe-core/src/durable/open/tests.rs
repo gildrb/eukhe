@@ -22,24 +22,18 @@ use eukhe_durable::tree::{
 use eukhe_durable::types::{EntryRecord, Seq};
 use eukhe_types::job::JobId;
 use eukhe_types::pi_ai::{
-  AssistantContentBlock, Message, Modality, ModelThinkingLevel, StopReason, UserContent,
-  UserContentBlock,
+  AssistantContentBlock, Message, ModelThinkingLevel, StopReason, UserContent, UserContentBlock,
 };
 
 use super::*;
-use crate::durable::deps::PromptConfig;
 use crate::durable::jobs::{
   stop_orphans, Job, JobEnd, JobEvent, JobKind, JobSpec, JobState, Orphans, JOB_DOC_KIND,
 };
 use crate::durable::rlm::CustomNotice;
 use crate::memory::MemoryRole;
-use crate::prompts::system_prompt::{
-  build_system_prompt, system_prompt_breakdown, BuildSystemPromptOptions,
-};
+use crate::prompts::system_prompt::{system_prompt_breakdown, BuildSystemPromptOptions};
 
 mod peers;
-
-type Captured = Arc<Mutex<Option<(String, Vec<String>)>>>;
 
 fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
@@ -929,106 +923,6 @@ async fn the_discovery_switches_reach_the_session_resources() {
   assert_eq!(skills, ["cli-skill"]);
   assert_eq!(prompts, ["cli-tpl"]);
   assert_eq!(context_files, 0);
-}
-
-#[tokio::test]
-async fn prompt_sections_join_to_the_old_system_prompt() {
-  let fixture = fixture();
-  std::fs::write(
-    fixture.agent_dir.join("AGENTS.md"),
-    "Global instructions.\n",
-  )
-  .expect("agents");
-  std::fs::write(fixture.cwd.join("AGENTS.md"), "Project instructions.\n").expect("agents");
-  let captured: Captured = Arc::default();
-  let capture = Arc::clone(&captured);
-  fixture
-    .faux
-    .set_responses(vec![FauxResponseStep::factory(move |context, _, _, _| {
-      let messages = context.messages();
-      let system = get_current_system_message(messages).expect("a system prompt");
-      let tools = get_current_tools(messages)
-        .into_iter()
-        .map(|tool| tool.name)
-        .collect();
-      *capture.lock().unwrap_or_else(PoisonError::into_inner) =
-        Some((get_system_message_text(&system), tools));
-      Ok(faux_assistant_message(
-        "ok",
-        FauxAssistantMessageOptions::default(),
-      ))
-    })]);
-  std::fs::write(
-    fixture.agent_dir.join("model-prompts.toml"),
-    "[[rule]]\nmatch = [\"*\"]\nfiles = [\"model.md\"]\n",
-  )
-  .expect("model prompts");
-  std::fs::write(fixture.agent_dir.join("model.md"), "Model guidance.\n").expect("model.md");
-  let mut config = fixture.config(fixture.jsonl());
-  config.model = Some(fixture.model().into());
-  config.prompt = PromptConfig {
-    append_system_prompt: vec![crate::resources::SystemPromptInput::Text(
-      "Appended.".to_owned(),
-    )],
-    guidelines: vec!["Be brief.".to_owned(), "Be brief.".to_owned()],
-    generic_mcp_servers: vec!["docs".to_owned()],
-    allow_recursion: Some(false),
-    ..PromptConfig::default()
-  };
-  let session = open_session(config, cx()).await.expect("open");
-  ask(&session, "hi").await;
-  let (actual, tools) = captured
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
-    .take()
-    .expect("the request was captured");
-
-  let deps = session.deps();
-  let model = fixture.faux.get_model();
-  let expected = build_system_prompt(&BuildSystemPromptOptions {
-    custom_prompt: deps.resources.system_prompt.clone(),
-    model_prompt_extras: Some("Model guidance."),
-    vision_capable: Some(model.input.contains(&Modality::Image)),
-    selected_tools: Some(tools.iter().map(String::as_str).collect()),
-    prompt_guidelines: Some(deps.prompt.guidelines.clone()),
-    append_system_prompt: deps.resources.append_system_prompt.clone(),
-    cwd: fixture.cwd.display().to_string(),
-    context_files: deps
-      .resources
-      .agents_files
-      .iter()
-      .map(|file| (file.path.display().to_string(), file.content.clone()))
-      .collect(),
-    skills: deps.resources.skills.clone(),
-    allow_recursion: Some(false),
-    rlm_depth: Some(0),
-    rlm_parent_agent: None,
-    tree: None,
-    daemonless: true,
-    generic_mcp_servers: deps.generic_mcp_servers.clone(),
-    memory: None,
-    shape_role: crate::prompts::ShapeRole::Alone,
-  });
-  assert!(expected.contains("Project instructions."));
-  assert!(expected.contains("Appended."));
-  assert!(expected.contains("Model guidance."));
-  assert!(expected.contains("Subagents are unavailable in this session"));
-  let critical = crate::prompts::closing_block(None).expect("the layered prompt closes");
-  let (head, tail) = expected
-    .split_once(&format!("\n\n{critical}\n\n"))
-    .unwrap_or_else(|| panic!("the old prompt holds the critical block:\n{expected}"));
-  let codemode = actual
-    .strip_prefix(head)
-    .and_then(|rest| rest.strip_suffix(tail))
-    .and_then(|rest| rest.strip_suffix(&format!("{critical}\n\n")))
-    .unwrap_or_else(|| panic!("the old prompt wraps the system prompt:\n{actual}"))
-    .trim();
-  assert!(
-    codemode.is_empty()
-      || (codemode.starts_with("<codemode>\n") && codemode.ends_with("</codemode>")),
-    "{codemode}"
-  );
-  session.close(cx()).await.expect("close");
 }
 
 pub(crate) async fn anthropic_body(

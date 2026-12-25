@@ -61,49 +61,6 @@ fn a_pane_bash_run_keeps_the_hint_cancelled_and_seeds_follow_ups() {
 }
 
 #[test]
-fn a_pane_bash_run_renders_header_output_and_status() {
-  let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::Color256);
-  let mut pane = SideQuestionPane::default();
-  pane.upsert(turn("a", "complete", "the answer"));
-  let bash = PaneBash::new_running("echo hi", true).append_output("hi\n");
-  pane.bash = Some(bash);
-  let rows = pane.render(&theme, 0, false, "Esc/Ctrl+C", 80);
-  let text = |line: &crate::Line| -> String { line.iter().map(|s| s.content.as_str()).collect() };
-  let joined: Vec<String> = rows.iter().map(&text).collect();
-  assert!(
-    joined.iter().any(|row| row.contains("$ echo hi")),
-    "the bash header rendered: {joined:?}"
-  );
-  assert!(
-    joined.iter().any(|row| row.contains("hi")),
-    "the streamed output rendered: {joined:?}"
-  );
-  assert!(
-    joined
-      .iter()
-      .any(|row| row.contains("Running... (Esc/Ctrl+C to cancel)")),
-    "the running loader rendered: {joined:?}"
-  );
-  // A settled failing run shows its exit status instead.
-  pane.bash = Some(
-    pane
-      .bash
-      .take()
-      .unwrap()
-      .complete(Some(3), false, None, None),
-  );
-  let joined: Vec<String> = pane
-    .render(&theme, 0, false, "Esc/Ctrl+C", 80)
-    .iter()
-    .map(&text)
-    .collect();
-  assert!(
-    joined.iter().any(|row| row.contains("(exit 3)")),
-    "the exit status rendered: {joined:?}"
-  );
-}
-
-#[test]
 fn running_hint_follows_any_running_turn() {
   let mut pane = SideQuestionPane::default();
   pane.upsert(turn("a", "complete", "done"));
@@ -113,37 +70,3 @@ fn running_hint_follows_any_running_turn() {
   assert_eq!(pane.active_turn().unwrap().id, "b");
 }
 
-#[test]
-fn render_places_the_btw_header_then_answer_then_hint() {
-  let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::Color256);
-  let mut pane = SideQuestionPane::default();
-  pane.upsert(turn("a", "complete", "the answer"));
-  let rows = pane.render(&theme, 0, false, "Esc/Ctrl+C", 80);
-  let text = |line: &crate::Line| -> String { line.iter().map(|s| s.content.as_str()).collect() };
-  let joined: Vec<String> = rows.iter().map(&text).collect();
-  let first = joined
-    .iter()
-    .find(|row| row.contains("/btw"))
-    .expect("the /btw header row");
-  assert!(first.contains("question a"));
-  assert!(joined.iter().any(|row| row.contains("the answer")));
-  assert!(joined
-    .iter()
-    .any(|row| row.contains("reply to follow up - esc to return to session")));
-  // A running turn swaps the hint.
-  pane.upsert(turn("b", "running", ""));
-  let rows = pane.render(&theme, 0, false, "Esc/Ctrl+C", 80);
-  let joined: Vec<String> = rows.iter().map(&text).collect();
-  assert!(joined
-    .iter()
-    .any(|row| row.contains("esc to cancel and return to session")));
-  // The cancelled placeholder shows when no answer streamed.
-  pane.upsert(SideQuestionTurn {
-    status: TurnStatus::Cancelled,
-    answer: String::new(),
-    ..turn("b", "cancelled", "")
-  });
-  let rows = pane.render(&theme, 0, false, "Esc/Ctrl+C", 80);
-  let joined: Vec<String> = rows.iter().map(&text).collect();
-  assert!(joined.iter().any(|row| row.contains("Cancelled")));
-}

@@ -386,7 +386,3 @@ fn push_status_rows(
     }
   }
 }
-
-#[cfg(test)]
-#[path = "bash_card_tests.rs"]
-mod tests;

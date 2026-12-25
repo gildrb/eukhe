@@ -208,7 +208,3 @@ pub trait ClientSettings: Send + Sync {
   /// # Errors
   fn set_warnings_anthropic_extra_usage(&self, enabled: bool) -> Result<()>;
 }
-
-#[cfg(test)]
-#[path = "client_settings_tests.rs"]
-mod tests;

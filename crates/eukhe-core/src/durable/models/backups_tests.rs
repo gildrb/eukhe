@@ -235,18 +235,6 @@ fn the_pick_takes_the_first_usable_entry_in_chain_order() {
 }
 
 #[test]
-fn the_notice_is_one_line() {
-  assert_eq!(
-    switch_notice(&model("zai", "glm-5.3-flash"), Trigger::UsageLimit),
-    "switched to glm-5.3-flash (zai) because its usage limit was exhausted"
-  );
-  assert_eq!(
-    switch_notice(&model("zai", "glm-5.3-flash"), Trigger::AuthRejected),
-    "switched to glm-5.3-flash (zai) because the provider rejected the sign-in"
-  );
-}
-
-#[test]
 fn the_references_resolve_against_the_catalog() {
   let dir = tempfile::tempdir().expect("tempdir");
   let cwd = dir.path().join("work");

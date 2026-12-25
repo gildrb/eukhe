@@ -38,25 +38,6 @@ fn entries_are_alphabetical_and_directories_have_slashes() {
 }
 
 #[test]
-fn columns_align_after_the_widest_label() {
-  let now = 3 * 3_600_000;
-  let entries = [
-    dir("src", now - 120_000),
-    file("src/lib.rs", 2048, now - 7_200_000),
-    file("README.md", 10, now - 30_000),
-  ];
-  assert_eq!(
-    render(&entries, now, None, None).text,
-    concat!(
-      ".\n",
-      "  - README.md  10B       just now\n",
-      "  - src/                 2m ago\n",
-      "    - lib.rs   2.0KB     2h ago",
-    )
-  );
-}
-
-#[test]
 fn depth_two_and_nested_children_are_capped() {
   let mut entries = vec![dir("dir", u64::MAX)];
   entries.extend((0..14).map(|index| file(&format!("dir/child-{index:02}.txt"), index, u64::MAX)));

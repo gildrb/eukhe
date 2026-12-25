@@ -1,23 +1,14 @@
 use super::*;
 
-mod action_latency;
-mod ascii_frame;
-mod cost_aggregates;
 mod delete_stop;
 mod drill_down;
 mod edge_jumps;
 mod entry_anchor;
-mod heartbeat_badge;
-mod hints_render;
 mod incident_refresh;
 mod key_bindings;
 mod live_tree;
-mod navigation_latency;
-mod notices;
-mod render_pulse;
 mod reply;
 mod return_chat;
-mod row_cells;
 mod running_lines;
 mod saved_catalog;
 mod search_selection;

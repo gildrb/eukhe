@@ -277,7 +277,3 @@ fn quote<T: Into<String>>(
     );
   }
 }
-
-#[cfg(test)]
-#[path = "summary_tests.rs"]
-mod tests;

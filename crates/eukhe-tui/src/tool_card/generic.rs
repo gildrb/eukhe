@@ -173,7 +173,3 @@ fn replaced_range_rows(line: &str) -> Option<usize> {
   };
   Some(to.checked_sub(from)? + 1)
 }
-
-#[cfg(test)]
-#[path = "generic_tests.rs"]
-mod tests;

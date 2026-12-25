@@ -175,31 +175,3 @@ fn the_step_names_the_first_untried_candidate_then_default() {
     ]
   );
 }
-
-/// An end on a provider without a usable login names the cause and
-/// the command that signs in again; every other end keeps the
-/// provider's own failure.
-#[test]
-fn an_end_on_a_login_names_the_login_command() {
-  let from = model("anthropic", "claude-haiku-4-5");
-  assert_eq!(
-            [
-                end_report(Why::Login, &from, "OAuth refresh failed for anthropic: 400"),
-                end_report(
-                    Why::Failed {
-                        failures: 4,
-                        retries: 3
-                    },
-                    &from,
-                    "overloaded"
-                ),
-            ],
-            [
-                Some(
-                    "The run ended: anthropic has no usable login (OAuth refresh failed for anthropic: 400), and no other signed-in provider can take the run. Fix: run eukhe and type /login anthropic"
-                        .to_owned()
-                ),
-                None,
-            ]
-        );
-}

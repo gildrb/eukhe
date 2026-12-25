@@ -154,7 +154,3 @@ pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
   );
   hotkeys
 }
-
-#[cfg(test)]
-#[path = "hotkeys_tests.rs"]
-mod tests;

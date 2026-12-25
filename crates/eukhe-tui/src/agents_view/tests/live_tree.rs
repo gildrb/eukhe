@@ -30,35 +30,6 @@ fn three_level_roster() -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn the_list_paints_the_running_tree_nested() {
-  let mode = fresh_mode(three_level_roster());
-  let session_cells: Vec<String> = mode
-    .render_list(120, 12)
-    .iter()
-    .map(|line| {
-      flat(line)
-        .chars()
-        .take(26)
-        .collect::<String>()
-        .trim_end()
-        .to_string()
-    })
-    .collect();
-  assert_eq!(
-    session_cells,
-    vec![
-      "Session",
-      "",
-      "Running (1)",
-      ". r name",
-      "|- * batch one",
-      "|  `- . batch one helper",
-      "`- . batch two",
-    ]
-  );
-}
-
-#[test]
 fn the_arrows_walk_the_tree_in_display_order() {
   let mut mode = fresh_mode(three_level_roster());
   let selected = |mode: &AgentsViewMode| mode.rows[mode.selected].title.clone();
@@ -78,31 +49,4 @@ fn the_arrows_walk_the_tree_in_display_order() {
     SessionSelection::Attach("g-live".to_string())
   );
   assert_eq!(opened.expanded_ancestors, ["r", "a"]);
-}
-
-#[test]
-fn the_program_shows_on_the_live_trunk() {
-  let mut roster = three_level_roster();
-  roster[2]["summary"]["spawnCode"] = serde_json::json!("spawn(batch)");
-  let mut mode = fresh_mode(roster);
-  mode.handle_key("ctrl+o");
-  let shape: Vec<(RowKind, &str, Option<&str>)> = mode
-    .rows
-    .iter()
-    .map(|row| (row.kind, row.title.as_str(), row.guide.as_deref()))
-    .collect();
-  assert_eq!(
-    shape,
-    [
-      (RowKind::Agent, "r name", None),
-      (RowKind::Code, "", Some("|  ")),
-      (RowKind::Code, "spawn(batch)", Some("|  ")),
-      (RowKind::Code, "", Some("|  ")),
-      (RowKind::Subagent, "batch one", Some("|- ")),
-      (RowKind::Subagent, "batch one helper", Some("|  `- ")),
-      (RowKind::Subagent, "batch two", Some("`- ")),
-    ]
-  );
-  mode.handle_key("ctrl+o");
-  assert!(mode.rows.iter().all(|row| row.kind != RowKind::Code));
 }

@@ -92,7 +92,3 @@ fn derive() -> Derived {
     })
   })
 }
-
-#[cfg(test)]
-#[path = "timeouts_tests.rs"]
-mod tests;

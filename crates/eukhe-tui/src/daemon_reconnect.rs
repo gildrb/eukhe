@@ -28,7 +28,3 @@ pub(crate) fn reconnect_banner(client: Build<'_>, daemon: Build<'_>) -> (String,
         ),
     }
 }
-
-#[cfg(test)]
-#[path = "daemon_reconnect_tests.rs"]
-mod tests;

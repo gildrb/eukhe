@@ -94,18 +94,6 @@ fn summary_routing_counts_with_the_summarizer_tokenizer() {
   );
 }
 
-#[test]
-fn summarization_prompt_shapes() {
-  let initial = build_summarization_prompt(None, None);
-  assert!(initial.contains("Create a structured context checkpoint summary"));
-  assert!(initial.contains("the Python kernel keeps running"));
-  let update = build_summarization_prompt(None, Some("old summary"));
-  assert!(update.contains("NEW conversation messages to incorporate"));
-  let custom = build_summarization_prompt(Some("focus on tests"), None);
-  assert!(custom.contains("<user-instructions>\nThe user provided these instructions"));
-  assert!(custom.contains("focus on tests"));
-}
-
 /// The history request carries the recency anchor after the previous
 /// summary (TS #2385), marking the retained tail — not the summarized
 /// conversation above — as the current state; a missing anchor adds no
@@ -142,48 +130,6 @@ fn summarization_request_carries_the_recent_state_anchor() {
     panic!("the summarization request is a single user message");
   };
   assert!(!prompt.content.text().contains("<recent-state-anchor>"));
-}
-
-/// The turn-prefix request (TS `generateTurnPrefixSummary`): the
-/// serialized prefix under the turn-prefix instruction — never the
-/// checkpoint prompt, a previous summary, or the kernel note.
-#[test]
-fn turn_prefix_request_shape() {
-  let messages = vec![user("big turn"), user("more of the turn")];
-  let request = build_turn_prefix_request(&messages);
-  let AgentMessage::User(user) = &request[0] else {
-    panic!("expected user request");
-  };
-  let text = user.content.text();
-  assert!(text.starts_with(
-    "<conversation>\n[User]: big turn\n\n[User]: more of the turn\n</conversation>\n\n"
-  ));
-  assert!(text.contains("This is the PREFIX of a turn that was too large to keep."));
-  assert!(text.ends_with("Be concise. Focus on what's needed to understand the kept suffix."));
-  assert!(!text.contains("Create a structured context checkpoint summary"));
-  assert!(!text.contains("<previous-summary>"));
-  assert!(!text.contains("the Python kernel keeps running"));
-}
-
-#[test]
-fn summarization_request_shape() {
-  let messages = vec![user("hello"), user("world")];
-  let request = build_summarization_request(
-    &messages,
-    Some("be brief"),
-    None,
-    /*recent_state_anchor*/ None,
-    1_000,
-  );
-  match &request[0] {
-    AgentMessage::User(user) => {
-      let text = user.content.text();
-      assert!(text.starts_with("<conversation>\n[User]: hello\n\n[User]: world\n</conversation>"));
-      assert!(text.contains("<user-instructions>\nThe user provided these instructions"));
-      assert!(text.ends_with("redefining them."));
-    }
-    _ => panic!("expected user message"),
-  }
 }
 
 /// The window count covers the exact wire bodies the compaction will

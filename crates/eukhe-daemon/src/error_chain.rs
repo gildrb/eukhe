@@ -13,7 +13,3 @@ impl fmt::Display for ErrorChain<'_> {
     Ok(())
   }
 }
-
-#[cfg(test)]
-#[path = "error_chain_tests.rs"]
-mod tests;

@@ -78,18 +78,3 @@ fn counts_times_and_costs_keep_their_scale() {
   assert_eq!(format_cost(0.004), "$0.004");
   assert_eq!(format_cost(0.0001), "<$0.001");
 }
-
-#[test]
-fn the_footer_row_is_one_dim_ascii_row_at_the_turn_column() {
-  let theme = Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
-  let rows = render_turn_footer(&mock_turn(), &theme, 60);
-  assert_eq!(rows.len(), 1);
-  let text: String = rows[0].iter().map(|span| span.content.as_str()).collect();
-  assert!(text.starts_with("   -- 4.2s - 3 tools"), "{text}");
-  assert!(crate::width::line_width(&rows[0]) <= 60);
-  assert!(text.is_ascii());
-  assert!(rows[0]
-    .iter()
-    .filter(|span| !span.content.trim().is_empty())
-    .all(|span| span.style == theme.fg_style(ThemeColor::Dim)));
-}

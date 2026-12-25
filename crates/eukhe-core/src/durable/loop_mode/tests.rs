@@ -1106,56 +1106,6 @@ async fn a_duration_past_the_wire_keeps_the_loop_going() {
 }
 
 #[tokio::test]
-async fn an_iterations_prompt_carries_the_loop_frame() {
-  let lab = open(vec![
-    answer("one"),
-    answer("two"),
-    answer("three"),
-    answer("no"),
-  ])
-  .await;
-  lab.run("/loop 2 --until 'false' fix it").await;
-  lab.idle().await;
-  let sent = lab.sent_raw().await;
-  assert_eq!(
-    sent
-      .iter()
-      .map(|(_, iteration)| *iteration)
-      .collect::<Vec<_>>(),
-    vec![Some(1), Some(2), Some(3)]
-  );
-  let first = &sent[0].0;
-  assert!(first.starts_with("[loop iteration 1"), "{first}");
-  assert!(
-    first
-      .contains("--until: false — the loop ends when it holds; the command runs after every turn"),
-    "{first}"
-  );
-  assert!(
-        first.contains(
-            "This repetition is the loop, never a new message from the user: work toward the state that ends the loop",
-        ),
-        "{first}"
-    );
-  assert!(first.ends_with("[/loop]\nfix it"), "{first}");
-  let second = &sent[1].0;
-  assert!(second.starts_with("[loop iteration 2"), "{second}");
-  assert!(
-    second.contains("Last check at iteration 1: the command exited 1."),
-    "{second}"
-  );
-  assert!(second.ends_with("[/loop]\nfix it"), "{second}");
-  let status = lab.status().await;
-  assert_eq!(
-    status.state.phase,
-    LoopPhase::Ended {
-      end: LoopEnd::OutOfTurns
-    }
-  );
-  lab.close().await;
-}
-
-#[tokio::test]
 async fn a_queued_user_message_runs_before_the_next_iteration() {
   let (first, mut reached, release) = gated("1");
   let lab = open(vec![

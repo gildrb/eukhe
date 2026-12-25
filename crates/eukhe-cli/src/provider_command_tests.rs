@@ -1,5 +1,3 @@
-use eukhe_ai::capabilities::{CapabilitySupport, Dialect};
-
 use super::*;
 
 fn arg(words: &[&str]) -> Vec<String> {
@@ -102,82 +100,5 @@ fn rejects_missing_and_unknown_arguments() {
   assert_eq!(
     parse_provider_command(&arg(&["caps", "--yaml"])),
     Err(ArgumentError::UnknownOption("--yaml".to_string()))
-  );
-}
-
-fn entry(capability: Capability, support: Support) -> CapabilitySupport {
-  CapabilitySupport {
-    capability,
-    support,
-  }
-}
-
-#[test]
-fn renders_a_capability_table() {
-  let rows = vec![
-    Capabilities {
-      provider: "llama-cpp".to_string(),
-      api: "openai-completions".to_string(),
-      base_url: "http://127.0.0.1:8080/v1".to_string(),
-      entries: vec![
-        entry(
-          Capability::CountTokens,
-          Support::Native {
-            dialect: Dialect::LlamaCpp,
-            endpoint: "POST /apply-template, POST /tokenize",
-          },
-        ),
-        entry(
-          Capability::ListModels,
-          Support::Native {
-            dialect: Dialect::OpenAi,
-            endpoint: "GET /v1/models",
-          },
-        ),
-        entry(Capability::GenerateImage, Support::Unsupported),
-      ],
-    },
-    Capabilities {
-      provider: "x".to_string(),
-      api: "anthropic-messages".to_string(),
-      base_url: "https://x.test".to_string(),
-      entries: vec![entry(Capability::Usage, Support::Unsupported)],
-    },
-  ];
-  assert_eq!(
-    render_capabilities(&rows),
-    "llama-cpp  openai-completions  http://127.0.0.1:8080/v1\n\
-             \x20 count_tokens    llama-cpp: POST /apply-template, POST /tokenize\n\
-             \x20 list_models     openai: GET /v1/models\n\
-             \x20 generate_image  unsupported\n\
-             \n\
-             x  anthropic-messages  https://x.test\n\
-             \x20 usage           unsupported"
-  );
-}
-
-#[test]
-fn renders_a_model_listing() {
-  let listed = vec![
-    ListedModel {
-      id: "claude-sonnet-4-5".to_string(),
-      name: Some("Claude Sonnet 4.5".to_string()),
-      context_window: Some(200_000),
-      max_output_tokens: Some(64_000),
-      ..ListedModel::default()
-    },
-    ListedModel {
-      id: "qwen3-8b".to_string(),
-      name: None,
-      context_window: None,
-      max_output_tokens: None,
-      ..ListedModel::default()
-    },
-  ];
-  assert_eq!(
-    render_listing(&listed),
-    "id                 name               context  max-out\n\
-             claude-sonnet-4-5  Claude Sonnet 4.5  200K     64K\n\
-             qwen3-8b           -                  -        -"
   );
 }

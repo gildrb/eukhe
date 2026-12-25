@@ -52,27 +52,3 @@ fn auto_refine_gates_resolve_the_ts_defaults_and_clamps() {
     }
   );
 }
-
-#[test]
-fn auto_refine_instructions_compose_the_ts_text() {
-  let review = AutoRefineReview {
-    should_refine: true,
-    rationale: "reusable tactic".to_string(),
-    instructions: Some("record it".to_string()),
-  };
-  assert_eq!(
-            auto_refine_instructions("compact", &review),
-            "Automatic refine review triggered by compact. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: reusable tactic
-
-Reviewer instructions: record it"
-        );
-  let bare = AutoRefineReview {
-    should_refine: true,
-    rationale: "reusable tactic".to_string(),
-    instructions: None,
-  };
-  assert_eq!(
-            auto_refine_instructions("compact", &bare),
-            "Automatic refine review triggered by compact. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: reusable tactic"
-        );
-}

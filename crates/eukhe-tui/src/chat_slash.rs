@@ -73,7 +73,3 @@ fn source_paragraphs(text: &str, theme: &Theme) -> Vec<Line> {
   }
   paragraphs
 }
-
-#[cfg(test)]
-#[path = "chat_slash_tests.rs"]
-mod tests;

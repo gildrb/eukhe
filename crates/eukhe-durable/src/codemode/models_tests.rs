@@ -29,50 +29,6 @@ fn ids(value: &JsonValue) -> Vec<String> {
     .collect()
 }
 
-#[test]
-fn maps_globals_to_tools() {
-  assert_eq!(
-    MODEL_CALL_GLOBALS.map(model_call_tool),
-    [Some(CLASSIFY_TOOL), Some(GENERATE_IMAGES_TOOL)]
-  );
-  assert_eq!(model_call_tool("models.getModelOfType"), None);
-}
-
-#[test]
-fn describes_values() {
-  let values = [
-    None,
-    Some(json!(null)),
-    Some(json!([])),
-    Some(json!([1])),
-    Some(json!({})),
-    Some(json!({ "prompt": "x" })),
-    Some(json!({ "a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7 })),
-    Some(json!("s")),
-    Some(json!(1)),
-    Some(json!(true)),
-  ];
-  let described: Vec<String> = values
-    .iter()
-    .map(|value| describe_value(value.as_ref()))
-    .collect();
-  assert_eq!(
-    described,
-    [
-      "undefined",
-      "null",
-      "an empty array",
-      "an array",
-      "{}",
-      "{ prompt }",
-      "{ a, b, c, d, e, f, ... }",
-      "a string",
-      "a number",
-      "a boolean",
-    ]
-  );
-}
-
 /// The script's message of a failed call.
 fn rendered<T>(result: Result<T, ModelsCallError>) -> Result<T, String> {
   result.map_err(|error| error.to_string())

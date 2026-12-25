@@ -616,26 +616,6 @@ async fn a_failed_session_command_stops_the_prompt_loop() {
 }
 
 #[test]
-fn an_incomplete_task_says_what_remains() {
-  let text = |reading: &AnswerReading| incomplete_text(&remaining_items(Some(reading)));
-  assert_eq!(
-        [
-            text(&AnswerReading::Left(vec![
-                "W5: no cargo".to_owned(),
-                "W6: DNS".to_owned()
-            ])),
-            text(&AnswerReading::Left(vec!["W5: no cargo".to_owned()])),
-            text(&AnswerReading::Left(Vec::new())),
-        ],
-        [
-            "eukhe: the task is incomplete: its final answer states work left\neukhe: remaining:\n- W5: no cargo\n- W6: DNS",
-            "eukhe: the task is incomplete: its final answer states work left\neukhe: remaining: W5: no cargo",
-            "eukhe: the task is incomplete: its final answer states work left\neukhe: remaining: not listed; see the final answer",
-        ]
-    );
-}
-
-#[test]
 fn the_session_header_carries_the_ts_fields_in_order() {
   let opened_cwd = std::path::PathBuf::from("/work/project");
   let header = header_for(

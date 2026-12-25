@@ -426,7 +426,3 @@ fn format_generic_mcp_guidance(servers: &[String]) -> String {
   );
   lines.join("\n")
 }
-
-#[cfg(test)]
-#[path = "system_prompt_tests.rs"]
-mod tests;

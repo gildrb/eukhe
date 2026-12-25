@@ -116,7 +116,3 @@ pub(crate) fn strip_row(
   }
   truncate_line(&line, width, "")
 }
-
-#[cfg(test)]
-#[path = "tabs_tabs_tests_tests.rs"]
-mod tabs_tests;

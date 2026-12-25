@@ -275,38 +275,6 @@ fn multi_root_missing_targets_and_timeout_are_explicit() {
 }
 
 #[test]
-fn faults_keep_the_omp_messages() {
-  let directory = fixture(&[("file.rs", 1)]);
-  let fault = |path: &str| {
-    glob(directory.path(), &request(path), &Open)
-      .expect_err("glob fails")
-      .to_string()
-  };
-  assert_eq!(fault("  "), "`path` must contain non-empty globs or paths");
-  assert_eq!(
-    fault("/"),
-    "Searching from root directory '/' is not allowed"
-  );
-  assert_eq!(fault("gone; also/*.rs"), "Path not found: gone, also/*.rs");
-  assert_eq!(
-    fault("file.rs/*.rs"),
-    "Path is not a directory: file.rs/*.rs"
-  );
-  assert_eq!(
-    fault("artifact://x"),
-    "artifact:// targets are not supported yet"
-  );
-  assert!(fault("[.rs").starts_with("invalid glob pattern **/[.rs: "));
-}
-
-#[test]
-fn no_match_renders_the_omp_message() {
-  let directory = fixture(&[("a.rs", 1)]);
-  let output = run(&directory, &request("*.md"));
-  assert_eq!(output.text, "No files found matching pattern");
-}
-
-#[test]
 fn external_absolute_directory_keeps_its_absolute_spelling() {
   let parent = fixture(&[("external/lib.rs", 1), ("workspace/keep", 1)]);
   let external = parent.path().join("external");

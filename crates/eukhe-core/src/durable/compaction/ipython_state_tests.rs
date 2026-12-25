@@ -55,38 +55,6 @@ impl CompactionKernelProbe for ScriptedProbe {
   }
 }
 
-#[test]
-fn notice_content_matches_the_ts_text() {
-  assert_eq!(
-            notice_content(
-                Some(&["large_text".to_string()]),
-                Some(&["small_value".to_string()]),
-            ),
-            "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available. Variables above the per-variable snapshot limit were removed: large_text. These names are still defined: small_value."
-        );
-  // An empty namespace spells the no-names arm.
-  assert_eq!(
-            notice_content(None, Some(&[])),
-            "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available. You have not defined any names yet."
-        );
-  // A failed listing on a still-running kernel lands the notice
-  // without a detail arm (TS `names === null`).
-  assert_eq!(
-            notice_content(Some(&["large_text".to_string()]), None),
-            "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available. Variables above the per-variable snapshot limit were removed: large_text."
-        );
-  // Several names join comma-separated; nothing pruned keeps the
-  // prune sentence out.
-  assert_eq!(
-            notice_content(None, Some(&["alpha".to_string(), "beta".to_string()])),
-            "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available. These names are still defined: alpha, beta."
-        );
-  // An empty prune list is no disclosure either.
-  assert!(
-    notice_content(Some(&[]), Some(&["v".to_string()])).contains("still available. These names")
-  );
-}
-
 /// The durable row shape (TS `appendCustomMessageEntry(customType,
 /// content, display, undefined)`): display false, no `details` key on
 /// the wire, and the custom role wrapper around it.

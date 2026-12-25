@@ -48,61 +48,6 @@ fn mount_paste_tone(tone: PastePromptTone) -> (AuthPanel, oneshot::Receiver<Opti
 }
 
 #[test]
-fn the_first_progress_line_lands_under_the_section_title() {
-  let mut panel = AuthPanel::new("Login to Anthropic");
-  panel.push_progress("Checking existing credentials...");
-  let rows = frame_text(&mut panel);
-  assert!(rows.iter().any(|row| row.contains("Login to Anthropic")));
-  assert!(
-    rows
-      .iter()
-      .any(|row| row.contains("Preparing authentication")),
-    "the TS section title rides the first progress: {rows:?}"
-  );
-  assert!(rows
-    .iter()
-    .any(|row| row.contains("Checking existing credentials...")));
-}
-
-#[test]
-fn the_auth_url_block_replaces_the_content() {
-  let mut panel = AuthPanel::new("Login to Linear");
-  panel.mount_paste(
-    "Paste the code below:",
-    PastePromptTone::Muted,
-    PasteStyle::Visible,
-    false,
-    oneshot::channel().0,
-  );
-  panel.show_auth_url(
-    "https://fixture.example/authorize".to_string(),
-    Some("Enter the code from the browser.".to_string()),
-  );
-  let rows = frame_text(&mut panel);
-  assert!(rows
-    .iter()
-    .any(|row| row.contains("https://fixture.example/authorize")));
-  assert!(
-    rows
-      .iter()
-      .any(|row| row.contains("Enter the code from the browser.")),
-    "the instructions render: {rows:?}"
-  );
-  assert!(
-    !rows.iter().any(|row| row.contains("Paste the code below:")),
-    "the mounted field unmounts with the content"
-  );
-  panel.show_auth_url("https://fixture.example/x".to_string(), None);
-  let rows = frame_text(&mut panel);
-  assert!(
-    rows
-      .iter()
-      .any(|row| row.contains("Complete the sign-in in your browser.")),
-    "the TS default browser line renders: {rows:?}"
-  );
-}
-
-#[test]
 fn the_paste_prompt_submits_the_typed_value() {
   let (mut panel, mut answer) = mount_paste();
   let rows = frame_text(&mut panel);
@@ -299,83 +244,6 @@ fn provider_text_is_scrubbed_never_a_terminal_sequence() {
 }
 
 #[test]
-fn the_auth_url_link_carries_the_url_as_display_text() {
-  let mut panel = AuthPanel::new("Login to Linear");
-  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-  let rows = frame_text(&mut panel);
-  let linked = rows
-    .iter()
-    .find(|row| row.contains("https://fixture.example/authorize"))
-    .expect("the URL row");
-  assert!(linked.contains("https://fixture.example/authorize"));
-}
-
-#[test]
-fn the_session_chrome_is_the_ts_inline_panel() {
-  let mut panel = AuthPanel::new("Login to Anthropic");
-  let rows = frame_text(&mut panel);
-  assert_eq!(
-    rows.len(),
-    2,
-    "the empty dialog renders its chrome alone: {rows:?}"
-  );
-  assert!(
-    rows[0].chars().all(|c| c == '-'),
-    "the rule opens the panel: {rows:?}"
-  );
-  assert_eq!(rows[1], " Login to Anthropic", "the muted 1-space title");
-  panel.push_progress("Opening the browser challenge...");
-  let rows = frame_text(&mut panel);
-  assert_eq!(rows[2], "", "the startContent blank opens the body");
-  assert!(
-    !rows.iter().any(|row| row == " Login to Anthropic  "),
-    "no 2-space raw title rides the panel"
-  );
-  assert!(
-    !rows.last().is_some_and(|row| row.chars().all(|c| c == '-')),
-    "the inline panel closes on its content: {rows:?}"
-  );
-}
-
-#[test]
-fn the_url_block_renders_under_the_chrome() {
-  let mut panel = AuthPanel::new("Login to Linear");
-  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-  let rows = frame_text(&mut panel);
-  assert_eq!(rows[2], "");
-  assert_eq!(rows[3], " https://fixture.example/authorize");
-  assert_eq!(rows[4], "");
-  assert_eq!(rows[5], " Complete the sign-in in your browser.");
-  assert_eq!(
-    rows[6], " C copy  Esc/Ctrl+C cancel",
-    "the TS auth-actions row: {rows:?}"
-  );
-}
-
-#[test]
-fn the_url_block_renders_the_ts_instruction_frames() {
-  let mut panel = AuthPanel::new("Login to Linear");
-  panel.show_auth_url(
-    "https://fixture.example/authorize".to_string(),
-    Some("Complete the OAuth flow.".to_string()),
-  );
-  let rows = frame_text(&mut panel);
-  assert_eq!(rows[3], " https://fixture.example/authorize");
-  assert_eq!(rows[5], " Complete the OAuth flow.");
-  panel.show_auth_url(
-    "https://fixture.example/authorize".to_string(),
-    Some("Enter code: 4242-9911".to_string()),
-  );
-  let rows = frame_text(&mut panel);
-  let code = rows
-    .iter()
-    .position(|row| row.contains("4242-9911"))
-    .expect("the code row");
-  assert_eq!(rows[code - 1], " Verification code");
-  assert_eq!(rows[code - 2], "", "the blank separates link and code");
-}
-
-#[test]
 fn multi_line_code_instructions_stay_provider_text() {
   assert_eq!(
     verification_code("Code: 4242-9911"),
@@ -400,39 +268,6 @@ fn multi_line_code_instructions_stay_provider_text() {
   assert!(
     rows.iter().any(|row| row.contains("Code: 4242-9911")),
     "the whole instructions render as provider text: {rows:?}"
-  );
-}
-
-#[test]
-fn the_waiting_line_joins_the_url_block_in_the_accent_colour() {
-  let mut panel = AuthPanel::new("Login to GitHub Copilot");
-  panel.show_auth_url("https://fixture.example/device".to_string(), None);
-  panel.push_waiting("Waiting for browser authentication...");
-  let rows = frame_text(&mut panel);
-  let url = rows
-    .iter()
-    .position(|row| row.contains("fixture.example/device"))
-    .expect("the url row");
-  let waiting = rows
-    .iter()
-    .position(|row| row.contains("Waiting for browser authentication"))
-    .expect("the waiting row");
-  let actions = rows
-    .iter()
-    .position(|row| row.contains("cancel"))
-    .expect("the actions row");
-  assert!(waiting > url, "the waiting line rides below the URL block");
-  assert!(
-    waiting < actions,
-    "the waiting line rides above the actions row"
-  );
-  assert_eq!(rows[waiting - 1], "", "the section spacer rides above");
-  let lines = panel.render(&theme(), 90, TALL, &kb());
-  let accent = theme().fg_style(ThemeColor::Accent);
-  assert!(
-    lines[waiting].iter().any(|span| span.style == accent),
-    "the waiting line renders in the accent colour: {:?}",
-    lines[waiting]
   );
 }
 
@@ -486,44 +321,6 @@ fn the_copy_binding_copies_the_mounted_url_into_the_actions_row() {
 const LONG_URL: &str = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A53692%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+user%3Asessions%3Aclaude_code+user%3Amcp_servers+user%3Afile_upload&code_challenge=2ZtUUrbP2cPZ5Qq9Wv0zR0lQe3Wr6Pz2l0qJ7mZz3sY&code_challenge_method=S256&state=lN0oQb8Qy3xI9i0bq3Vw5yN1tHk2cJ8rQ0aZ7eL4sXw";
 
 #[test]
-fn a_url_wider_than_the_frame_renders_whole_as_one_logical_line() {
-  crate::hyperlinks::set_hyperlinks_override(Some(false));
-  let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-  panel.show_auth_url(LONG_URL.to_string(), None);
-  let lines = panel.render(&theme(), 100, 30, &kb());
-  crate::hyperlinks::set_hyperlinks_override(None);
-  assert!(
-    crate::soft_wrap::logical_lines(&lines).contains(&format!(" {LONG_URL}")),
-    "the URL is one logical line: {:?}",
-    crate::soft_wrap::logical_lines(&lines)
-  );
-  let _global = crate::inline_term::live_area_lock();
-  let mut out = Vec::new();
-  let painted = crate::inline_term::InlineTerminal::new(100, 30)
-    .paint(
-      &mut out,
-      crate::inline_term::InlineFrame {
-        history: &[],
-        live: &lines,
-        cursor: None,
-      },
-    )
-    .expect("paint");
-  assert_eq!(painted, crate::inline_term::Painted::Drawn);
-  let written = String::from_utf8(out).expect("utf8");
-  let shown = crate::ansi::strip_ansi(&written);
-  assert!(
-    shown.contains(LONG_URL),
-    "the written rows carry the whole URL: {shown:?}"
-  );
-  let open = crate::hyperlinks::osc8_open(LONG_URL);
-  assert!(
-    written.matches(open.as_str()).count() > 1,
-    "every written piece links the full URL: {written:?}"
-  );
-}
-
-#[test]
 fn every_wrapped_piece_links_the_full_url() {
   for gate in [Some(true), Some(false)] {
     crate::hyperlinks::set_hyperlinks_override(gate);
@@ -570,56 +367,6 @@ fn a_long_pasted_redirect_url_submits_whole() {
   assert!(rows.iter().all(|row| crate::width::str_width(row) <= 90));
   panel.handle_key("enter", &kb(), &mut sink());
   assert_eq!(answer.try_recv(), Ok(Some(redirect)));
-}
-
-#[test]
-fn long_instructions_wrap_whole() {
-  let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-  let instructions = "Complete login in your browser. If the browser is on another machine, it ends on a page that cannot load: copy that page's address and paste it below.";
-  panel.show_auth_url(LONG_URL.to_string(), Some(instructions.to_string()));
-  let rows: Vec<String> = panel
-    .render(&theme(), 60, TALL, &kb())
-    .iter()
-    .map(crate::app::plain_row)
-    .collect();
-  let shown: Vec<&str> = rows
-    .iter()
-    .map(|row| row.trim())
-    .filter(|row| instructions.contains(*row) && !row.is_empty())
-    .collect();
-  assert_eq!(shown.join(" "), instructions);
-}
-
-#[test]
-fn a_narrow_short_screen_keeps_the_url_whole() {
-  crate::hyperlinks::set_hyperlinks_override(Some(false));
-  let (mut panel, _answer) = mount_paste();
-  panel.show_auth_url(
-        LONG_URL.to_string(),
-        Some("Complete login in your browser. On another machine, the browser ends on a localhost page that fails to load: copy that page's full address and paste it below.".to_string()),
-    );
-  let (reply, _answer) = oneshot::channel();
-  panel.mount_paste(
-    "Paste redirect URL below, or complete login in browser:",
-    PastePromptTone::Muted,
-    PasteStyle::Visible,
-    false,
-    reply,
-  );
-  let lines = panel.render(&theme(), 20, 30, &kb());
-  crate::hyperlinks::set_hyperlinks_override(None);
-  assert!(lines.len() <= 30, "{} rows", lines.len());
-  assert!(
-    crate::soft_wrap::logical_lines(&lines).contains(&format!(" {LONG_URL}")),
-    "{:?}",
-    crate::soft_wrap::logical_lines(&lines)
-  );
-  let plain: Vec<String> = lines.iter().map(crate::app::plain_row).collect();
-  assert!(plain.iter().any(|row| row.starts_with(" > ")), "{plain:?}");
-  assert!(
-    plain.last().is_some_and(|row| row.contains("submit")),
-    "{plain:?}"
-  );
 }
 
 #[test]

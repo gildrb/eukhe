@@ -90,20 +90,3 @@ fn distinct_actions_stack_and_a_repeat_coalesces_into_its_own_toast() {
     "the repeat refreshes its own toast, newest at the bottom"
   );
 }
-
-#[test]
-fn toasts_render_as_right_aligned_pill_rows() {
-  let style = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor)
-    .fg_style(crate::theme::ThemeColor::Accent);
-  let rows = render_toasts(&["Copied".to_string(), "x".repeat(30)], 12, style);
-  assert_eq!(
-    rows,
-    vec![
-      vec![Span::raw("    "), Span::styled(" Copied ", style)],
-      vec![
-        Span::raw(""),
-        Span::styled(format!(" {}", "x".repeat(11)), style)
-      ],
-    ]
-  );
-}

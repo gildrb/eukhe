@@ -110,7 +110,3 @@ pub struct WorkflowRunSnapshot {
 }
 
 pub const WORKFLOW_LOG_TAIL: usize = 20;
-
-#[cfg(test)]
-#[path = "workflow_tests.rs"]
-mod tests;

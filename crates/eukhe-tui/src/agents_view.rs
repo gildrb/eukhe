@@ -33,8 +33,6 @@ mod data_input;
 mod open_incident;
 
 mod render;
-#[cfg(test)]
-use render::cell;
 use render::{Leave, Renderer};
 
 mod delete;

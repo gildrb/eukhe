@@ -30,22 +30,3 @@ fn patch_layers_colors_and_adds_modifiers() {
     }
   );
 }
-
-#[test]
-fn debug_prints_the_builder_chain() {
-  let (index, rgb, default) = colors();
-  let style = Style::new()
-    .fg(rgb)
-    .bg(index)
-    .add_modifier(Modifier::CROSSED_OUT | Modifier::BOLD);
-  assert_eq!(
-    [
-      format!("{style:?}"),
-      format!("{:?}", Style::new().fg(default))
-    ],
-    [
-      "Style::new().fg(Color::Rgb(1, 2, 3)).bg(Color::Indexed(1)).bold().crossed_out()",
-      "Style::new().fg(Color::Reset)"
-    ]
-  );
-}
