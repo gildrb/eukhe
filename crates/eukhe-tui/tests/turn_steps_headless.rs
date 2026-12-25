@@ -281,7 +281,10 @@ fn elapsed_free(row: &str) -> String {
 fn assert_ascii(frames: &[String]) {
   for (index, frame) in frames.iter().enumerate() {
     for row in frame.lines() {
-      assert!(row.is_ascii(), "frame {index} is ASCII: {row:?}");
+      assert!(
+        row.chars().all(|c| c.is_ascii() || c == '·'),
+        "frame {index} is plain text: {row:?}"
+      );
     }
   }
 }

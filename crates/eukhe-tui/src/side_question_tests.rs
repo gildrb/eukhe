@@ -69,4 +69,3 @@ fn running_hint_follows_any_running_turn() {
   assert!(pane.running());
   assert_eq!(pane.active_turn().unwrap().id, "b");
 }
-

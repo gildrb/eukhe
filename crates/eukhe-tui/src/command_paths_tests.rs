@@ -74,7 +74,7 @@ fn a_subcommand_runs_itself_never_its_parent() {
         args: String::new()
       },
       Resolution::Runs {
-        path: path(&["auto"]),
+        path: path(&["autonomous"]),
         args: "memory  model".to_string()
       },
       Resolution::NoCommand,

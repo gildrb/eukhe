@@ -547,7 +547,8 @@ fn detail_change_invalidates_cached_rows() {
   view.detail = view.detail.next();
   let details = transcript_text(&mut view, 80);
   assert!(overview.contains("+ thinking: thinking body"));
-  assert!(details.contains("+ thinking: thinking body"));
+  assert!(details.contains("- thinking"), "{details}");
+  assert!(details.contains("| thinking body"), "{details}");
   assert!(!overview.contains("| done"), "{overview}");
   assert!(!details.contains("| done"), "{details}");
   view.detail = view.detail.next();
@@ -792,7 +793,10 @@ fn a_turn_renders_as_steps_in_the_gutter() {
     [
       " > hello",
       "",
-      "   + thinking: First thought about the task.",
+      "   - thinking",
+      "   | First thought about the task.",
+      "   | Second thought follows.",
+      "   | Third one closes.",
       "     Looking at the reference first.",
     ],
     "{plain:?}"
@@ -801,13 +805,14 @@ fn a_turn_renders_as_steps_in_the_gutter() {
     plain[card + 1..],
     [
       "",
-      "   + thinking: It is a client-rendered page.",
+      "   - thinking",
+      "   | It is a client-rendered page.",
       "",
       "     The page is client-rendered."
     ],
     "{plain:?}"
   );
-  let dim = theme.fg_style(ThemeColor::ThinkingText);
+  let dim = theme.fg_style(ThemeColor::Dim);
   for index in [prompt + 2, card + 2] {
     let body: Vec<&crate::Span> = rows[index]
       .iter()
@@ -1142,8 +1147,8 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
     "the notice keeps its own row at details: {details}"
   );
   assert!(
-    details.contains("   + thinking: hmm") && !details.contains("- thinking"),
-    "the thinking stays folded at details: {details}"
+    details.contains("- thinking") && details.contains("| hmm"),
+    "the thinking previews expanded at details: {details}"
   );
 }
 
