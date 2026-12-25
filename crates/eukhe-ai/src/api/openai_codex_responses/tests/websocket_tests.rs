@@ -8,7 +8,7 @@ use futures::StreamExt;
 use reqwest::header::HeaderMap;
 use serde_json::json;
 
-use super::super::events::CodexStream;
+use super::super::events::{CodexStream, StartMark, WebSocketMark};
 use super::super::session_cache::{process_websocket_stream, WebSocketRequest};
 use super::super::websocket::WebSocketEvent;
 use super::super::{
@@ -723,12 +723,12 @@ async fn dropping_a_parked_websocket_stream_releases_its_cached_acquisition() {
   let event_stream = AssistantMessageEventStream::new();
   let grammar = IndexMap::new();
   let mut output = crate::api::pending_message(&model, Api::parse("openai-codex-responses"));
-  let mut codex_stream = CodexStream {
+  let codex_stream = CodexStream {
     model: &model,
     options: &options,
     grammar: &grammar,
     stream: &event_stream,
-    started: false,
+    start: StartMark::Pending,
   };
   let body = json!({ "input": [], "store": false });
   let headers = HeaderMap::new();
@@ -740,11 +740,11 @@ async fn dropping_a_parked_websocket_stream_releases_its_cached_acquisition() {
     cache_session_id: Some(session_id),
     account_id: "acc_test",
   };
-  let mut websocket_started = false;
+  let mut websocket_started = WebSocketMark::BeforeStart;
   let mut process = Box::pin(process_websocket_stream(
     &request,
     &mut output,
-    &mut codex_stream,
+    codex_stream,
     &mut websocket_started,
   ));
   tokio::select! {

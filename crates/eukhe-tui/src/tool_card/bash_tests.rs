@@ -10,16 +10,21 @@ fn done_card(script: &str, output: &str, details: Value) -> ToolCallCard {
     id: "toolu_1".into(),
     name: "bash".into(),
     args: json!({ "script": script }),
-    started: true,
-    started_at: Some(start),
-    ended_at: Some(start + Duration::from_millis(120)),
-    result: Some(ToolResultView {
-      content: vec![json!({ "type": "text", "text": output })],
-      details,
-      is_error: false,
-    }),
-    result_partial: false,
-    aborted: false,
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: Some(start),
+      ended_at: start + Duration::from_millis(120),
+      result: ToolResultView {
+        content: vec![json!({ "type": "text", "text": output })],
+        details,
+        is_error: false,
+      },
+    },
+  }
+}
+
+fn set_error(card: &mut ToolCallCard) {
+  if let crate::tool_card::ToolRun::Settled { result, .. } = &mut card.run {
+    result.is_error = true;
   }
 }
 
@@ -75,10 +80,15 @@ fn a_failed_call_shows_its_output_at_the_default_detail() {
             "error[E0425]: cannot find function `greet2` in this scope\n --> src/main.rs:9:5\nerror: could not compile `demo` (bin \"demo\") due to 1 previous error",
             json!({}),
         );
-  card.ended_at = card
-    .started_at
-    .map(|start| start + Duration::from_millis(1));
-  card.result.as_mut().expect("result").is_error = true;
+  if let crate::tool_card::ToolRun::Settled {
+    started_at,
+    ended_at,
+    result,
+  } = &mut card.run
+  {
+    *ended_at = started_at.expect("started") + Duration::from_millis(1);
+    result.is_error = true;
+  }
   let rows = render(&card, 0, Detail::Overview, &theme(), 100, true);
   assert_eq!(
     flat(&rows),
@@ -104,7 +114,7 @@ fn a_refused_step_names_the_refusal() {
             "[stopped at step 1 (write): `rm -rf /` and the steps after it did not run: the user denied it. Do not try it again unless the user asks for it.]",
             json!({ "version": "bash@1", "steps": [], "end": { "kind": "refused", "step": 1, "command": "rm -rf /", "effects": ["write"], "refusal": "denied" } }),
         );
-  card.result.as_mut().expect("result").is_error = true;
+  set_error(&mut card);
   assert_eq!(
             flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
             vec![
@@ -119,7 +129,7 @@ fn a_refused_step_names_the_refusal() {
 #[test]
 fn an_error_result_without_an_end_shows_its_text() {
   let mut card = done_card("ls", "bash needs a `script` string", json!({}));
-  card.result.as_mut().expect("result").is_error = true;
+  set_error(&mut card);
   assert_eq!(
     flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
     vec![
@@ -153,7 +163,7 @@ fn the_expanded_detail_shows_an_echoed_command_once() {
     "$ cat missing.txt\ncat: missing.txt: No such file or directory\n[step 0 exited 1]",
     finished(1),
   );
-  card.result.as_mut().expect("result").is_error = true;
+  set_error(&mut card);
   assert_eq!(
     flat(&render(&card, 0, Detail::All, &theme(), 100, true)),
     vec![
@@ -222,23 +232,28 @@ fn a_running_card_is_one_row_with_the_working_icon_and_no_duration() {
     id: "t".into(),
     name: "bash".into(),
     args: json!({ "script": "sleep 1" }),
-    started: true,
-    started_at: Some(Instant::now()),
-    result: Some(ToolResultView::default()),
-    result_partial: true,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Streaming {
+      started_at: Some(Instant::now()),
+      result: ToolResultView::default(),
+    },
   };
   let rows = flat(&render(&card, 3, Detail::Overview, &theme(), 120, true));
   assert_eq!(rows, vec!["   o  bash  sleep 1"]);
   // Settling the same card turns the row into the settled row.
+  let started_at = match &card.run {
+    crate::tool_card::ToolRun::Streaming { started_at, .. } => *started_at,
+    _ => unreachable!("a streaming card"),
+  };
   let settled = ToolCallCard {
-    ended_at: Some(card.started_at.expect("started") + Duration::from_millis(1000)),
-    result: Some(ToolResultView {
-      content: vec![json!({ "type": "text", "text": "$ sleep 1" })],
-      details: finished(0),
-      is_error: false,
-    }),
-    result_partial: false,
+    run: crate::tool_card::ToolRun::Settled {
+      started_at,
+      ended_at: started_at.expect("started") + Duration::from_millis(1000),
+      result: ToolResultView {
+        content: vec![json!({ "type": "text", "text": "$ sleep 1" })],
+        details: finished(0),
+        is_error: false,
+      },
+    },
     ..card
   };
   assert_eq!(
@@ -253,8 +268,7 @@ fn invalid_and_missing_script_shapes() {
     id: "t".into(),
     name: "bash".into(),
     args: json!({ "script": 5 }),
-    started: false,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Queued,
   };
   assert_eq!(
     flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
@@ -264,8 +278,7 @@ fn invalid_and_missing_script_shapes() {
     id: "t".into(),
     name: "bash".into(),
     args: json!({ "script": "" }),
-    started: false,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Queued,
   };
   assert_eq!(
     flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
@@ -276,8 +289,7 @@ fn invalid_and_missing_script_shapes() {
     id: "t".into(),
     name: "bash".into(),
     args: json!({ "command": "ls" }),
-    started: false,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Queued,
   };
   assert_eq!(
     flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),

@@ -27,7 +27,7 @@ impl Worker {
     let pending_jobs =
       children.count + runs.count + kernel_background_jobs(hosted.deps(), main.id());
     let job_progress = kernel_job_progress(hosted.deps(), main.id()).await;
-    let mut state = {
+    let (state, progress, answer, paused) = {
       let mut core = lock_core(&self.core);
       let busy = core.is_busy() || core.is_compacting() || queued_inputs(&core) > 0;
       let work = work_progress(&mut core);
@@ -39,29 +39,54 @@ impl Worker {
         | RlmChildRunState::Idle { .. }
         | RlmChildRunState::Failed { .. } => None,
       };
-      RlmChildOutcome {
+      (
         state,
-        progress: Some(
+        Some(
           work
             .wrapping_add(children.progress)
             .wrapping_add(runs.progress)
             .wrapping_add(job_progress),
         ),
         answer,
-        paused: hosted.deps().run_pause.view().paused,
+        hosted.deps().run_pause.view().paused,
+      )
+    };
+    let outcome = match state {
+      RlmChildRunState::Running => RlmChildOutcome::Running { progress, paused },
+      RlmChildRunState::Idle { pending_jobs } => RlmChildOutcome::Idle {
+        pending_jobs,
+        progress,
+        paused,
+      },
+      RlmChildRunState::Answered { answer_preview } => RlmChildOutcome::Answered {
+        answer_preview,
+        progress,
+        answer,
+        paused,
         acceptance: None,
         items: None,
-      }
+      },
+      RlmChildRunState::Failed { failure, error } => RlmChildOutcome::Failed {
+        failure,
+        error,
+        progress,
+        paused,
+        acceptance: None,
+        items: None,
+      },
     };
-    if matches!(
-      state.state,
-      RlmChildRunState::Answered { .. } | RlmChildRunState::Failed { .. }
+    let outcome = if matches!(
+      &outcome,
+      RlmChildOutcome::Answered { .. } | RlmChildOutcome::Failed { .. }
     ) {
       let acceptance = acceptance_state(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
-      state.acceptance = RlmChildVerdict::of(&acceptance);
-      state.items = items_account(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
-    }
-    Ok(Some(serde_json::to_value(&state)?))
+      let verdict = RlmChildVerdict::of(&acceptance);
+      let items = items_account(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
+      outcome.settle(verdict, items)
+    } else {
+      outcome
+    };
+    Ok(Some(serde_json::to_value(&outcome)?))
   }
 }
 

@@ -101,7 +101,10 @@ async fn admit_prompt_matches_the_ts_refusal_order() {
   );
 
   let mut cancelling = state(Some(hosted_session()));
-  cancelling.session.as_mut().unwrap().cancelling = true;
+  cancelling.session.as_mut().unwrap().turn = TurnState::Cancelling {
+    admission_id: None,
+    cancel_task: None,
+  };
   let cancelling = Arc::new(Mutex::new(cancelling));
   assert_eq!(
     admit_prompt(&json!({ "sessionId": "acp-1" }), &cancelling)
@@ -112,13 +115,12 @@ async fn admit_prompt_matches_the_ts_refusal_order() {
   );
 
   let mut failed = state(Some(hosted_session()));
-  failed.session.as_mut().unwrap().stop_failure = Some(Arc::new(DaemonCommandError::Refused {
-    message: Some("boom".to_string()),
-  }));
-  failed.session.as_mut().unwrap().turn = Some(ActiveTurn {
-    admission_id: "prompt-admission:1".to_string(),
-    cancelled: false,
-  });
+  failed.session.as_mut().unwrap().turn = TurnState::StopFailed {
+    error: Arc::new(DaemonCommandError::Refused {
+      message: Some("boom".to_string()),
+    }),
+    admission_id: Some("prompt-admission:1".to_string()),
+  };
   let failed = Arc::new(Mutex::new(failed));
   assert_eq!(
     admit_prompt(&json!({ "sessionId": "acp-1" }), &failed)
@@ -145,47 +147,58 @@ async fn admit_prompt_matches_the_ts_refusal_order() {
 #[test]
 fn arm_cancel_arms_a_running_turn_a_stop_retry_or_nothing() {
   let mut running = state(Some(hosted_session()));
-  running.session.as_mut().unwrap().turn = Some(ActiveTurn {
+  running.session.as_mut().unwrap().turn = TurnState::Running {
     admission_id: "prompt-admission:1".to_string(),
-    cancelled: false,
-  });
+  };
   let CancelOrder::Armed(stop) = arm_cancel_locked("acp-1", &mut running) else {
     panic!("a running turn arms its stop");
   };
   assert_eq!(stop.admission_id.as_deref(), Some("prompt-admission:1"));
-  let turn = running.session.as_ref().unwrap().turn.as_ref().unwrap();
-  assert!(turn.cancelled);
-  assert!(running.session.as_ref().unwrap().cancelling);
-  assert!(running.session.as_ref().unwrap().cancel_task.is_some());
+  assert!(matches!(
+    &running.session.as_ref().unwrap().turn,
+    TurnState::Cancelling {
+      admission_id: Some(admission_id),
+      cancel_task: Some(_),
+    } if admission_id == "prompt-admission:1"
+  ));
 
   let mut idle = state(Some(hosted_session()));
   assert!(matches!(
     arm_cancel_locked("acp-1", &mut idle),
     CancelOrder::None
   ));
-  assert!(idle.session.as_ref().unwrap().turn.is_none());
+  assert!(matches!(
+    idle.session.as_ref().unwrap().turn,
+    TurnState::Idle
+  ));
 
   let mut failed = state(Some(hosted_session()));
-  failed.session.as_mut().unwrap().stop_failure = Some(Arc::new(DaemonCommandError::Refused {
-    message: Some("boom".to_string()),
-  }));
+  failed.session.as_mut().unwrap().turn = TurnState::StopFailed {
+    error: Arc::new(DaemonCommandError::Refused {
+      message: Some("boom".to_string()),
+    }),
+    admission_id: None,
+  };
   let CancelOrder::Armed(stop) = arm_cancel_locked("acp-1", &mut failed) else {
     panic!("a stop failure arms the retry");
   };
   assert!(stop.admission_id.is_none());
-  assert!(failed.session.as_ref().unwrap().turn.is_none());
-  assert!(failed.session.as_ref().unwrap().cancelling);
-  assert!(failed.session.as_ref().unwrap().cancel_task.is_some());
+  assert!(matches!(
+    &failed.session.as_ref().unwrap().turn,
+    TurnState::Cancelling {
+      admission_id: None,
+      cancel_task: Some(_),
+    }
+  ));
 }
 
 #[test]
 fn a_cancel_while_a_stop_runs_never_arms_a_second_stop() {
   let mut stopping = state(Some(hosted_session()));
-  stopping.session.as_mut().unwrap().cancelling = true;
-  stopping.session.as_mut().unwrap().turn = Some(ActiveTurn {
-    admission_id: "prompt-admission:1".to_string(),
-    cancelled: true,
-  });
+  stopping.session.as_mut().unwrap().turn = TurnState::Cancelling {
+    admission_id: Some("prompt-admission:1".to_string()),
+    cancel_task: None,
+  };
   assert!(matches!(
     arm_cancel_locked("acp-1", &mut stopping),
     CancelOrder::None

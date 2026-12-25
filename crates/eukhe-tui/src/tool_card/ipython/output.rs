@@ -12,7 +12,7 @@ pub(super) struct CellOutput {
 
 impl CellOutput {
   pub(super) fn new(cell: &Cell<'_>) -> Self {
-    let text = cell.card.result.as_ref().map_or_default(|result| {
+    let text = cell.card.result().map_or_default(|result| {
       result
         .content
         .iter()
@@ -37,8 +37,8 @@ impl CellOutput {
     let card = cell.card;
     let details = &cell.details;
     let image_count = card
-      .result
-      .iter()
+      .result()
+      .into_iter()
       .flat_map(|result| &result.content)
       .filter(|block| block["type"].as_str() == Some("image"))
       .count();
@@ -79,11 +79,11 @@ impl CellOutput {
     };
     if let Some((text, role)) = output {
       section(text, role);
-    } else if card.result_partial {
+    } else if card.result_is_partial() {
       section("waiting for output...", ThemeColor::Muted);
     } else if error.is_none()
       && details.sent_agent_messages.is_empty()
-      && card.started
+      && card.started()
       && image_count == 0
     {
       section("no output", ThemeColor::Muted);

@@ -358,7 +358,7 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
           timeout_ms: 5_000,
         })
         .await;
-      match observation.map(|observation| observation.state) {
+      match observation.map(|observation| observation.state.run_state()) {
         Ok(RlmChildRunState::Answered { answer_preview }) => {
           assert_eq!(
             answer_preview.as_deref(),

@@ -13,9 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::assign::{assign_in_tx, Assignment};
 use super::depth::read_max_depth_override;
 use super::notice::rlm_child_label;
-use super::registry::{
-  child_identity, tx_children, tx_put_row, ChildRow, ChildStatus, ChildrenState,
-};
+use super::registry::{child_identity, tx_children, tx_put_row, ChildRow, ChildRun, ChildrenState};
 use super::requests::now_ms;
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn, CHILD_TASK_KIND};
 use super::Children;
@@ -483,17 +481,15 @@ async fn apply_plan(
         session_name: name.clone(),
         label: rlm_child_label(&input.prompt),
         started_at: now_ms(),
-        status: ChildStatus::Spawning,
+        run: ChildRun::Spawning {
+          acceptance: None,
+          error: None,
+        },
         active_session_id: None,
         session_dir: None,
         model: None,
-        answer_preview: None,
-        error: None,
-        failure: None,
         replied_since_task: false,
         deletion: None,
-        settled: false,
-        read: false,
         report_submission: None,
         usage: None,
         progress: None,
@@ -503,9 +499,7 @@ async fn apply_plan(
         answer: None,
         task: None,
         worker: true,
-        acceptance: None,
         patch: None,
-        stopped: None,
       };
       tx_put_row(tx, conversation_id, &row).await?;
       children.children.insert(task_id.to_string(), row);

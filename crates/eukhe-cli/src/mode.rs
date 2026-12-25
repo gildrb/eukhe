@@ -4,7 +4,7 @@ use eukhe_core::durable::SessionHost;
 use eukhe_core::resources::SystemPromptInput;
 use eukhe_types::acceptance::{AcceptanceSeed, CheckSpec};
 
-use crate::args::{Args, AutonomousConfig, Mode};
+use crate::args::{Args, AutonomousConfig, Mode, Resume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
@@ -115,8 +115,8 @@ pub struct RuntimeConfig {
 #[allow(clippy::struct_excessive_bools)] // the selection's flag set is the deliberate client-side surface
 pub struct SessionOptions {
   pub continue_recent: bool,
-  pub resume_bare: bool,
-  pub resume: Option<String>,
+  /// `--resume`'s state: absent, bare, or a selector.
+  pub resume: Resume,
   pub fork: Option<String>,
   pub no_session: bool,
   pub session_dir: Option<PathBuf>,

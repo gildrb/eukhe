@@ -196,7 +196,7 @@ async fn spawn_settled_child(children: &SupervisorChildSessions) -> RlmChildSess
       })
       .await
       .expect("wait for the child");
-    match observation.state {
+    match observation.state.run_state() {
       RlmChildRunState::Answered { .. } => return child,
       RlmChildRunState::Failed { failure, error } => {
         panic!("the child failed ({failure}): {error}")

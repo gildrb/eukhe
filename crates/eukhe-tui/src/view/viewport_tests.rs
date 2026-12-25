@@ -290,14 +290,13 @@ fn running_bash(output: &str) -> ChatEntry {
     id: "call-1".to_string(),
     name: crate::tool_card::ToolName::Bash,
     args: serde_json::json!({ "command": "make test" }),
-    started: true,
-    started_at: Some(std::time::Instant::now()),
-    result: Some(crate::chat::ToolResultView {
-      content: vec![serde_json::json!({ "type": "text", "text": output })],
-      ..Default::default()
-    }),
-    result_partial: true,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Streaming {
+      started_at: Some(std::time::Instant::now()),
+      result: crate::chat::ToolResultView {
+        content: vec![serde_json::json!({ "type": "text", "text": output })],
+        ..Default::default()
+      },
+    },
   }))
 }
 

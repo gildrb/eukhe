@@ -23,21 +23,25 @@ fn worker_row(name: &str, task_id: u64, available: bool) -> ChildRow {
     session_name: name.to_owned(),
     label: name.to_owned(),
     started_at: 0.0,
-    status: if available {
-      ChildStatus::Done
+    run: if available {
+      ChildRun::Done {
+        answer_preview: None,
+        acceptance: None,
+        error: None,
+        settled: true,
+        read: false,
+      }
     } else {
-      ChildStatus::Running
+      ChildRun::Running {
+        acceptance: None,
+        stopped: None,
+      }
     },
     active_session_id: None,
     session_dir: None,
     model: None,
-    answer_preview: None,
-    error: None,
-    failure: None,
     replied_since_task: false,
     deletion: None,
-    settled: available,
-    read: false,
     report_submission: None,
     usage: None,
     progress: None,
@@ -47,9 +51,7 @@ fn worker_row(name: &str, task_id: u64, available: bool) -> ChildRow {
     answer: None,
     task: None,
     worker: true,
-    acceptance: None,
     patch: None,
-    stopped: None,
   }
 }
 

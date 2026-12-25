@@ -38,14 +38,14 @@ async fn stream(model: &Model, deltas: &[JsonValue], finish_reason: &str) -> Str
   )
   .await;
   let mut encoder = AssistantMessageFrameEncoder::new();
-  let frames: Vec<_> = events
-    .iter()
-    .filter_map(|event| {
-      encoder
-        .encode(event)
-        .expect("the stream follows the frame protocol")
-    })
-    .collect();
+  let mut frames = Vec::new();
+  for event in &events {
+    let (frame, next) = encoder
+      .encode(event)
+      .expect("the stream follows the frame protocol");
+    encoder = next;
+    frames.extend(frame);
+  }
   let replayed = reduce_assistant_message_frames(&frames)
     .expect("the frames replay")
     .expect("a start frame");

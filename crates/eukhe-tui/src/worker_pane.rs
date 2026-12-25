@@ -298,16 +298,15 @@ impl WorkerPane {
           let ChatEntry::Tool(card) = entry else {
             return None;
           };
-          (card.id == tool_call_id && !card.aborted).then_some((index, card))
+          (card.id == tool_call_id && !card.is_aborted()).then_some((index, card))
         })
     else {
       return;
     };
-    card.result = Some(ToolResultView::new(card.name.as_str(), result, is_error));
-    card.result_partial = partial;
-    if !partial {
-      card.ended_at = Some(std::time::Instant::now());
-    }
+    let result = ToolResultView::new(card.name.as_str(), result, is_error);
+    let now = std::time::Instant::now();
+    let taken = std::mem::take(&mut **card);
+    **card = taken.apply_result(result, partial, now);
     self.view.mark_entry_stale(index);
   }
 

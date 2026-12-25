@@ -93,7 +93,7 @@ async fn rename_child(
     if row.delete_requested() {
       return Err(SessionError::error(NOT_OWN_FAMILY));
     }
-    if row.status == ChildStatus::Spawning {
+    if row.status() == ChildStatus::Spawning {
       return Err(SessionError::error(format!(
         "RLM child \"{target}\" is still starting; rename it after rlm.spawn returns"
       )));

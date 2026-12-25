@@ -108,20 +108,37 @@ fn answer(shared: &Shared, id: &str, command: &Value) -> crate::protocol::Daemon
         .unwrap_or_else(|| RlmChildRunState::Answered {
           answer_preview: Some("the child final answer".to_owned()),
         });
+      let outcome = match state {
+        RlmChildRunState::Running => RlmChildOutcome::Running {
+          progress: Some(7),
+          paused: false,
+        },
+        RlmChildRunState::Idle { pending_jobs } => RlmChildOutcome::Idle {
+          pending_jobs,
+          progress: Some(7),
+          paused: false,
+        },
+        RlmChildRunState::Answered { answer_preview } => RlmChildOutcome::Answered {
+          answer_preview,
+          progress: Some(7),
+          answer: None,
+          paused: false,
+          acceptance: None,
+          items: None,
+        },
+        RlmChildRunState::Failed { failure, error } => RlmChildOutcome::Failed {
+          failure,
+          error,
+          progress: Some(7),
+          paused: false,
+          acceptance: None,
+          items: None,
+        },
+      };
       response_success(
         Some(id),
         command_type,
-        Some(
-          serde_json::to_value(RlmChildOutcome {
-            state,
-            progress: Some(7),
-            answer: None,
-            paused: false,
-            acceptance: None,
-            items: None,
-          })
-          .unwrap(),
-        ),
+        Some(serde_json::to_value(outcome).unwrap()),
       )
     }
     "get_session_stats" => response_success(
@@ -305,7 +322,7 @@ async fn keyed_calls_run_once_and_a_settled_child_reports() {
     .await
     .unwrap();
   assert_eq!(
-    observed.state,
+    observed.state.run_state(),
     RlmChildRunState::Answered {
       answer_preview: Some("the child final answer".to_owned()),
     }
@@ -371,7 +388,7 @@ async fn a_resumed_watch_fails_a_child_whose_run_was_interrupted() {
   let sessions = host(&shared, dir.path()).await;
   let observed = sessions.wait_settled(resumed_wait()).await.unwrap();
   assert_eq!(
-    observed.state,
+    observed.state.run_state(),
     RlmChildRunState::Failed {
       failure: ChildFailure::Interrupted,
       error: super::INTERRUPTED_ERROR.to_owned(),
@@ -397,7 +414,7 @@ async fn a_resumed_watch_leaves_an_unhosted_interrupted_child_passive() {
   let sessions = host(&shared, dir.path()).await;
   let observed = sessions.wait_settled(resumed_wait()).await.unwrap();
   assert_eq!(
-    observed.state,
+    observed.state.run_state(),
     RlmChildRunState::Failed {
       failure: ChildFailure::Interrupted,
       error: super::INTERRUPTED_ERROR.to_owned(),
@@ -419,7 +436,7 @@ async fn a_resumed_watch_settles_a_completed_child() {
   let sessions = host(&shared, dir.path()).await;
   let observed = sessions.wait_settled(resumed_wait()).await.unwrap();
   assert_eq!(
-    observed.state,
+    observed.state.run_state(),
     RlmChildRunState::Answered {
       answer_preview: Some("the child final answer".to_owned()),
     }
@@ -435,7 +452,10 @@ async fn an_idle_child_with_a_pending_job_is_not_settled() {
   sessions.spawn(spawn_request()).await.unwrap();
   write_child_display(dir.path(), "running");
   let observed = sessions.wait_settled(resumed_wait()).await.unwrap();
-  assert_eq!(observed.state, RlmChildRunState::Idle { pending_jobs: 1 });
+  assert_eq!(
+    observed.state.run_state(),
+    RlmChildRunState::Idle { pending_jobs: 1 }
+  );
   let display = crate::rlm_ledger::read_rlm_subagent_display(
     &dir
       .path()
@@ -462,7 +482,7 @@ async fn a_child_run_ended_by_a_provider_error_settles_failed() {
   sessions.spawn(spawn_request()).await.unwrap();
   write_child_display(dir.path(), "running");
   let observed = sessions.wait_settled(resumed_wait()).await.unwrap();
-  assert_eq!(observed.state, failed);
+  assert_eq!(observed.state.run_state(), failed);
   let display = crate::rlm_ledger::read_rlm_subagent_display(
     &dir
       .path()
@@ -496,7 +516,7 @@ async fn a_child_whose_worker_is_gone_settles_failed() {
   let sessions = host(&shared, dir.path()).await;
   let observed = sessions.wait_settled(resumed_wait()).await.unwrap();
   assert_eq!(
-    observed.state,
+    observed.state.run_state(),
     RlmChildRunState::Failed {
       failure: ChildFailure::WorkerExited,
       error: super::WORKER_EXITED_ERROR.to_owned(),

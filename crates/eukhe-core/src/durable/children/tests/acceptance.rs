@@ -6,13 +6,9 @@ fn a_run_outcome_without_progress_decodes() {
     serde_json::from_value(json!({ "state": "running" })).unwrap();
   assert_eq!(
     outcome,
-    crate::durable::children::host::RlmChildOutcome {
-      state: crate::durable::children::host::RlmChildRunState::Running,
+    crate::durable::children::host::RlmChildOutcome::Running {
       progress: None,
-      answer: None,
       paused: false,
-      acceptance: None,
-      items: None,
     }
   );
 }
@@ -371,7 +367,7 @@ async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
   eventually(|| async {
     row_of(&opened.harness, task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();

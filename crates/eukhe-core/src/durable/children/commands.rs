@@ -26,7 +26,7 @@ pub async fn delete_inactive_child(
   let state = read_children(harness, conversation_id, cx).await?;
   match state.select(target, "subagent")? {
     None => return Ok(DeleteChildOutcome::NotFound),
-    Some(row) if !row.settled => return Ok(DeleteChildOutcome::Running),
+    Some(row) if !row.settled() => return Ok(DeleteChildOutcome::Running),
     Some(_) => {}
   }
   let result = delete_child_row(harness, host, conversation_id, target, cx).await?;
@@ -42,7 +42,7 @@ pub async fn cancel_tree(
   let state = read_children(harness, conversation_id, cx).await?;
   let running = state
     .live()
-    .filter(|row| !row.worker && !row.status.is_terminal());
+    .filter(|row| !row.worker && !row.status().is_terminal());
   for row in running {
     harness.abort_task(row.live_task(), cx).await?;
   }
@@ -61,9 +61,9 @@ impl RlmChildRecord {
   fn of(row: &ChildRow, now: f64) -> Self {
     Self {
       entry: entry(row, None, now),
-      run_status: row.status.collect_status(),
+      run_status: row.run.collect_status(),
       model: row.model.clone(),
-      settled: row.settled,
+      settled: row.settled(),
     }
   }
 }
@@ -104,7 +104,10 @@ pub async fn cancel_child(
   cx: &Context,
 ) -> anyhow::Result<Option<RlmSubagentEntry>> {
   let state = read_children(harness, conversation_id, cx).await?;
-  let Some(row) = state.select(target, "subagent")?.filter(|row| !row.settled) else {
+  let Some(row) = state
+    .select(target, "subagent")?
+    .filter(|row| !row.settled())
+  else {
     return Ok(None);
   };
   abort_tasks(harness, &[row.live_task()], cx).await?;
@@ -124,7 +127,7 @@ pub async fn mark_child_replied(
     let Some(mut row) = state
       .children
       .into_values()
-      .filter(|row| !row.is_deleted() && !row.settled)
+      .filter(|row| !row.is_deleted() && !row.settled())
       .find(|row| sender_ids.iter().any(|id| row.matches_id(id)))
     else {
       return Ok(false);

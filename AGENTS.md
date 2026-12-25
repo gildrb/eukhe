@@ -65,6 +65,7 @@ The user's attention is eukhe's one scarce input: a question per action caps the
 Functional: data types first, then small pure passes from data to new data. The Bend core already works this way; the Rust around it follows.
 
 - States: enum variants with only their own fields; no boolean, string or int states.
+- State machines: one enum with mutually exclusive variants, each carrying only its own fields. A transition consumes the old state and returns the next state (or an error), so no caller can construct or observe a combination the lifecycle forbids. Bool flags, `Option` fields or a status plus side fields whose combinations runtime checks only exclude are the bug.
 - Matches on own types list every variant; no `_`.
 - Short functions named for what they compute; only a central dispatch match runs long.
 - Return new values; mutate only locals; no `&mut` context, RefCell, global or mutable field shared across calls; IO, time, randomness only at the edges.

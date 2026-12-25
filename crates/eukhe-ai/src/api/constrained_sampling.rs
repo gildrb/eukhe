@@ -266,10 +266,14 @@ pub struct GrammarConstrainedSampling {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GrammarToolInputJsonBuffer {
-  pub input: String,
-  pub started: bool,
-  pub closed: bool,
+pub enum GrammarToolInputJson {
+  /// No expanded input has been emitted yet.
+  #[default]
+  Empty,
+  /// The JSON object is open; `input` is the expanded input so far.
+  Open { input: String },
+  /// The JSON object is closed; `input` is its final input.
+  Closed { input: String },
 }
 
 /// # Errors
@@ -294,49 +298,65 @@ pub enum GrammarInputClose {
   KeepOpen,
 }
 
-/// # Errors
-pub fn append_grammar_tool_input_json_delta(
-  buffer: &mut GrammarToolInputJsonBuffer,
-  input_property: &str,
-  next_input: &str,
-  close: GrammarInputClose,
-) -> Result<Option<String>, ConstrainedSamplingError> {
-  let close = close == GrammarInputClose::Close;
-  if buffer.closed {
-    if close && next_input == buffer.input {
-      return Ok(None);
+impl GrammarToolInputJson {
+  /// Extend the synthesized `{"<property>":"<input>"}` JSON by the growth of
+  /// `next_input`; returns the next state and the JSON delta, `None` when
+  /// nothing changed.
+  ///
+  /// # Errors
+  ///
+  /// When the input changed after closing or did not grow monotonically.
+  pub fn append(
+    self,
+    input_property: &str,
+    next_input: &str,
+    close: GrammarInputClose,
+  ) -> Result<(Self, Option<String>), ConstrainedSamplingError> {
+    let close = matches!(close, GrammarInputClose::Close);
+    let (input, started) = match self {
+      Self::Closed { input } => {
+        if close && next_input == input {
+          return Ok((Self::Closed { input }, None));
+        }
+        return Err(ConstrainedSamplingError::Invalid(format!(
+          "grammar tool input for property \"{input_property}\" changed after it was closed"
+        )));
+      }
+      Self::Empty => (String::new(), false),
+      Self::Open { input } => (input, true),
+    };
+    let Some(input_delta) = next_input.strip_prefix(input.as_str()) else {
+      return Err(ConstrainedSamplingError::Invalid(format!(
+        "grammar tool input for property \"{input_property}\" changed non-monotonically"
+      )));
+    };
+    if !close && input_delta.is_empty() {
+      let state = if started {
+        Self::Open { input }
+      } else {
+        Self::Empty
+      };
+      return Ok((state, None));
     }
-    return Err(ConstrainedSamplingError::Invalid(format!(
-      "grammar tool input for property \"{input_property}\" changed after it was closed"
-    )));
-  }
-  let Some(input_delta) = next_input.strip_prefix(buffer.input.as_str()) else {
-    return Err(ConstrainedSamplingError::Invalid(format!(
-      "grammar tool input for property \"{input_property}\" changed non-monotonically"
-    )));
-  };
-  if !close && input_delta.is_empty() {
-    return Ok(None);
-  }
 
-  let mut delta = String::new();
-  if !buffer.started {
-    delta.push('{');
-    delta.push_str(&json_stringify(&JsonValue::String(
-      input_property.to_owned(),
-    )));
-    delta.push_str(":\"");
-    buffer.started = true;
+    let mut delta = String::new();
+    if !started {
+      delta.push('{');
+      delta.push_str(&json_stringify(&JsonValue::String(
+        input_property.to_owned(),
+      )));
+      delta.push_str(":\"");
+    }
+    let quoted = json_stringify(&JsonValue::String(input_delta.to_owned()));
+    delta.push_str(&quoted[1..quoted.len() - 1]);
+    let input = next_input.to_owned();
+    if close {
+      delta.push_str("\"}");
+      Ok((Self::Closed { input }, Some(delta)))
+    } else {
+      Ok((Self::Open { input }, Some(delta)))
+    }
   }
-  let quoted = json_stringify(&JsonValue::String(input_delta.to_owned()));
-  delta.push_str(&quoted[1..quoted.len() - 1]);
-  next_input.clone_into(&mut buffer.input);
-
-  if close {
-    delta.push_str("\"}");
-    buffer.closed = true;
-  }
-  Ok(Some(delta))
 }
 
 fn infer_grammar_input_property(tool: &Tool) -> Result<String, GrammarInputError> {

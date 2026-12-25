@@ -106,7 +106,7 @@ async fn a_child_with_items_left_hands_back_stopped_with_them() {
   )
   .await;
   assert_eq!(
-    (row.status, row.stopped),
+    (row.status(), row.run.stopped().cloned()),
     (
       ChildStatus::Stopped,
       Some(Stopped {
@@ -172,7 +172,10 @@ async fn a_child_that_did_every_item_settles_done() {
     account(&[("S2", ItemMark::Done), ("M1", ItemMark::Done)]),
   )
   .await;
-  assert_eq!((row.status, row.stopped), (ChildStatus::Done, None));
+  assert_eq!(
+    (row.status(), row.run.stopped().cloned()),
+    (ChildStatus::Done, None)
+  );
   assert_eq!(
     user_texts(&opened.root, "[child-").await,
     Vec::<String>::new()
@@ -274,7 +277,7 @@ async fn an_abort_during_the_checks_keeps_a_stopped_child_stopped() {
     .unwrap();
   let row = row_of(&opened.harness, left.task_id).await.unwrap();
   assert_eq!(
-    (row.status, row.stopped),
+    (row.status(), row.run.stopped().cloned()),
     (
       ChildStatus::Stopped,
       Some(Stopped {
@@ -315,7 +318,7 @@ async fn a_help_leaf_with_items_left_hands_back_stopped() {
   setup.faux.append_responses(vec![answer("noted")]);
   let row = hand_back(&opened, &host, &leaf, account(&[("R1", ItemMark::Done)])).await;
   assert_eq!(
-    (row.status, row.stopped),
+    (row.status(), row.run.stopped().cloned()),
     (
       ChildStatus::Stopped,
       Some(Stopped {

@@ -583,7 +583,7 @@ impl SessionUi {
     self.sync_effect_completions(view);
     for entry in &view.chat {
       if let ChatEntry::Tool(card) = entry {
-        if card.result.is_none() || card.result_partial {
+        if card.result().is_none() || card.result_is_partial() {
           self.pending_tools.insert(card.id.clone());
         }
       }
@@ -619,13 +619,15 @@ impl SessionUi {
                 |entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id),
               ) {
                 if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
-                  card.set_complete(None, false, None, None);
+                  let taken = std::mem::take(&mut **card);
+                  **card = taken.complete(None, false, None, None);
                 }
                 view.mark_entry_stale(index);
               } else if let Some(card) =
                 view.pending_bash.iter_mut().find(|card| card.id == card_id)
               {
-                card.set_complete(None, false, None, None);
+                let taken = std::mem::take(card);
+                *card = taken.complete(None, false, None, None);
               }
               if !resync.snap_streaming {
                 Self::flush_pending_bash(view);
@@ -633,8 +635,8 @@ impl SessionUi {
             }
             if self.side_bash.take().is_some() {
               if let Some(pane) = view.side_pane.as_mut() {
-                if let Some(bash) = pane.bash.as_mut() {
-                  bash.running = false;
+                if let Some(bash) = pane.bash.take() {
+                  pane.bash = Some(bash.complete(None, false, None, None));
                 }
               }
             }

@@ -35,7 +35,7 @@ impl ChildrenState {
   }
 
   fn unsettled(&self) -> impl Iterator<Item = &ChildRow> {
-    self.children.values().filter(|row| !row.settled)
+    self.children.values().filter(|row| !row.settled())
   }
 
   pub(super) fn select(&self, target: &str, kind: &str) -> anyhow::Result<Option<&ChildRow>> {
@@ -87,11 +87,473 @@ impl ChildStatus {
   }
 }
 
+/// One run's lifecycle state, carrying only the fields that state has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+  tag = "status",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
+)]
+pub(crate) enum ChildRun {
+  /// Admitted; the host has not created the session yet.
+  Spawning {
+    /// The acceptance verdict the child's checks start at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance: Option<RlmChildVerdict>,
+    /// The delete or rollback reason, when one was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+  },
+  /// Running its task.
+  Running {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance: Option<RlmChildVerdict>,
+    /// A writer's stopped report recorded before the hand-back finishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<Stopped>,
+  },
+  /// Answered with its work list finished.
+  Done {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance: Option<RlmChildVerdict>,
+    /// The delete or cancel reason, when one was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(default)]
+    settled: bool,
+    #[serde(default)]
+    read: bool,
+  },
+  /// Answered with items of its work list left.
+  Stopped {
+    stopped: Stopped,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance: Option<RlmChildVerdict>,
+    /// The delete or cancel reason, when one was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(default)]
+    settled: bool,
+    #[serde(default)]
+    read: bool,
+  },
+  /// The run failed.
+  Error {
+    failure: ChildFailure,
+    error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance: Option<RlmChildVerdict>,
+    #[serde(default)]
+    settled: bool,
+    #[serde(default)]
+    read: bool,
+  },
+  /// Cancelled (by the user or a delete).
+  Cancelled {
+    error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance: Option<RlmChildVerdict>,
+    #[serde(default)]
+    settled: bool,
+    #[serde(default)]
+    read: bool,
+  },
+}
+
+impl ChildRun {
+  /// The coarse status name.
+  pub(crate) fn status(&self) -> ChildStatus {
+    match self {
+      Self::Spawning { .. } => ChildStatus::Spawning,
+      Self::Running { .. } => ChildStatus::Running,
+      Self::Done { .. } => ChildStatus::Done,
+      Self::Stopped { .. } => ChildStatus::Stopped,
+      Self::Error { .. } => ChildStatus::Error,
+      Self::Cancelled { .. } => ChildStatus::Cancelled,
+    }
+  }
+
+  pub(super) fn is_terminal(&self) -> bool {
+    self.status().is_terminal()
+  }
+
+  pub(crate) fn collect_status(&self) -> &'static str {
+    self.status().collect_status()
+  }
+
+  pub(crate) fn roster_status(&self) -> &'static str {
+    self.status().roster_status()
+  }
+
+  pub(super) fn settled(&self) -> bool {
+    match self {
+      Self::Done { settled, .. }
+      | Self::Stopped { settled, .. }
+      | Self::Error { settled, .. }
+      | Self::Cancelled { settled, .. } => *settled,
+      Self::Spawning { .. } | Self::Running { .. } => false,
+    }
+  }
+
+  pub(super) fn read(&self) -> bool {
+    match self {
+      Self::Done { read, .. }
+      | Self::Stopped { read, .. }
+      | Self::Error { read, .. }
+      | Self::Cancelled { read, .. } => *read,
+      Self::Spawning { .. } | Self::Running { .. } => false,
+    }
+  }
+
+  pub(crate) fn answer_preview(&self) -> Option<&str> {
+    match self {
+      Self::Done { answer_preview, .. } | Self::Stopped { answer_preview, .. } => {
+        answer_preview.as_deref()
+      }
+      Self::Spawning { .. }
+      | Self::Running { .. }
+      | Self::Error { .. }
+      | Self::Cancelled { .. } => None,
+    }
+  }
+
+  pub(crate) fn error(&self) -> Option<&str> {
+    match self {
+      Self::Spawning { error, .. } | Self::Done { error, .. } | Self::Stopped { error, .. } => {
+        error.as_deref()
+      }
+      Self::Error { error, .. } | Self::Cancelled { error, .. } => Some(error.as_str()),
+      Self::Running { .. } => None,
+    }
+  }
+
+  pub(crate) fn failure(&self) -> Option<ChildFailure> {
+    match self {
+      Self::Error { failure, .. } => Some(*failure),
+      Self::Spawning { .. }
+      | Self::Running { .. }
+      | Self::Done { .. }
+      | Self::Stopped { .. }
+      | Self::Cancelled { .. } => None,
+    }
+  }
+
+  pub(crate) fn stopped(&self) -> Option<&Stopped> {
+    match self {
+      Self::Stopped { stopped, .. } => Some(stopped),
+      Self::Running { stopped, .. } => stopped.as_ref(),
+      Self::Spawning { .. } | Self::Done { .. } | Self::Error { .. } | Self::Cancelled { .. } => {
+        None
+      }
+    }
+  }
+
+  pub(crate) fn acceptance(&self) -> Option<&RlmChildVerdict> {
+    match self {
+      Self::Spawning { acceptance, .. }
+      | Self::Running { acceptance, .. }
+      | Self::Done { acceptance, .. }
+      | Self::Stopped { acceptance, .. }
+      | Self::Error { acceptance, .. }
+      | Self::Cancelled { acceptance, .. } => acceptance.as_ref(),
+    }
+  }
+
+  /// A new task starts on this child: fresh running state.
+  fn begin_task() -> Self {
+    Self::Running {
+      acceptance: None,
+      stopped: None,
+    }
+  }
+
+  /// The hosted session exists: spawning has finished.
+  fn start(self) -> Self {
+    match self {
+      Self::Spawning { acceptance, .. } => Self::Running {
+        acceptance,
+        stopped: None,
+      },
+      other => other,
+    }
+  }
+
+  /// The run failed with `failure`.
+  fn failed(
+    self,
+    failure: ChildFailure,
+    error: String,
+    acceptance: Option<RlmChildVerdict>,
+    settled: bool,
+  ) -> Self {
+    let acceptance = acceptance.or_else(|| self.acceptance().cloned());
+    Self::Error {
+      failure,
+      error,
+      acceptance,
+      settled,
+      read: false,
+    }
+  }
+
+  /// The run answered, with `stopped` when items were left.
+  fn answered(
+    self,
+    answer_preview: Option<String>,
+    acceptance: Option<RlmChildVerdict>,
+    stopped: Option<Stopped>,
+  ) -> Self {
+    let acceptance = acceptance.or_else(|| self.acceptance().cloned());
+    match stopped {
+      Some(stopped) => Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error: None,
+        settled: false,
+        read: false,
+      },
+      None => Self::Done {
+        answer_preview,
+        acceptance,
+        error: None,
+        settled: false,
+        read: false,
+      },
+    }
+  }
+
+  /// Record a stopped report while the hand-back is still running.
+  fn note_stopped(self, stopped: Option<Stopped>) -> Self {
+    match self {
+      Self::Running { acceptance, .. } => Self::Running {
+        acceptance,
+        stopped,
+      },
+      other => other,
+    }
+  }
+
+  /// The hand-back integrated before an abort cut the run.
+  fn integrated(self) -> Self {
+    match self {
+      Self::Running {
+        acceptance,
+        stopped,
+      } => match stopped {
+        Some(stopped) => Self::Stopped {
+          stopped,
+          answer_preview: None,
+          acceptance,
+          error: None,
+          settled: false,
+          read: false,
+        },
+        None => Self::Done {
+          answer_preview: None,
+          acceptance,
+          error: None,
+          settled: false,
+          read: false,
+        },
+      },
+      Self::Spawning { acceptance, .. } => Self::Done {
+        answer_preview: None,
+        acceptance,
+        error: None,
+        settled: false,
+        read: false,
+      },
+      other => other,
+    }
+  }
+
+  /// The report was admitted: the row is settled.
+  fn settle(self) -> Self {
+    self.with_settled(true)
+  }
+
+  fn with_settled(self, settled: bool) -> Self {
+    match self {
+      Self::Done {
+        answer_preview,
+        acceptance,
+        error,
+        read,
+        settled: _,
+      } => Self::Done {
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read,
+      },
+      Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error,
+        read,
+        settled: _,
+      } => Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read,
+      },
+      Self::Error {
+        failure,
+        error,
+        acceptance,
+        read,
+        settled: _,
+      } => Self::Error {
+        failure,
+        error,
+        acceptance,
+        settled,
+        read,
+      },
+      Self::Cancelled {
+        error,
+        acceptance,
+        read,
+        settled: _,
+      } => Self::Cancelled {
+        error,
+        acceptance,
+        settled,
+        read,
+      },
+      other @ (Self::Spawning { .. } | Self::Running { .. }) => other,
+    }
+  }
+
+  /// The parent read this settled child's outcome.
+  fn mark_read(self) -> Self {
+    match self {
+      Self::Done {
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read: _,
+      } => Self::Done {
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read: true,
+      },
+      Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read: _,
+      } => Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read: true,
+      },
+      Self::Error {
+        failure,
+        error,
+        acceptance,
+        settled,
+        read: _,
+      } => Self::Error {
+        failure,
+        error,
+        acceptance,
+        settled,
+        read: true,
+      },
+      Self::Cancelled {
+        error,
+        acceptance,
+        settled,
+        read: _,
+      } => Self::Cancelled {
+        error,
+        acceptance,
+        settled,
+        read: true,
+      },
+      other @ (Self::Spawning { .. } | Self::Running { .. }) => other,
+    }
+  }
+
+  /// Cancel a non-terminal run with `error`.
+  fn cancelled(self, error: String) -> Self {
+    match self {
+      Self::Spawning { acceptance, .. } | Self::Running { acceptance, .. } => Self::Cancelled {
+        error,
+        acceptance,
+        settled: false,
+        read: false,
+      },
+      other => other,
+    }
+  }
+
+  /// Record the delete reason where the state carries one.
+  fn mark_deleted(self, reason: &str) -> Self {
+    let record = |error: Option<String>| Some(error.unwrap_or_else(|| reason.to_owned()));
+    match self {
+      Self::Spawning { error, acceptance } => Self::Spawning {
+        acceptance,
+        error: record(error),
+      },
+      Self::Done {
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read,
+      } => Self::Done {
+        answer_preview,
+        acceptance,
+        error: record(error),
+        settled,
+        read,
+      },
+      Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error,
+        settled,
+        read,
+      } => Self::Stopped {
+        stopped,
+        answer_preview,
+        acceptance,
+        error: record(error),
+        settled,
+        read,
+      },
+      other => other,
+    }
+  }
+}
+
+/// One child of the conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(
   clippy::struct_excessive_bools,
-  reason = "the persisted row's independent flags (replied, settled, read, worker), each its own field on the wire"
+  reason = "the persisted row's independent flags (replied, worker), each its own field on the wire"
 )]
 pub(crate) struct ChildRow {
   pub(crate) task_id: u64,
@@ -100,27 +562,20 @@ pub(crate) struct ChildRow {
   pub(crate) session_name: String,
   pub(crate) label: String,
   pub(crate) started_at: f64,
-  pub(crate) status: ChildStatus,
+  #[serde(flatten)]
+  pub(crate) run: ChildRun,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) active_session_id: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) session_dir: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) model: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) answer_preview: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) error: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) failure: Option<ChildFailure>,
   #[serde(default)]
   pub(crate) replied_since_task: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) deletion: Option<ChildDeletion>,
-  #[serde(default)]
-  pub(crate) settled: bool,
-  #[serde(default)]
-  pub(crate) read: bool,
+  /// The report's submission to the parent's inbox while it may be
+  /// queued: a read withdraws it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) report_submission: Option<SubmissionId>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,12 +594,10 @@ pub(crate) struct ChildRow {
   pub(crate) task: Option<u64>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) worker: bool,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) acceptance: Option<RlmChildVerdict>,
+  /// A writing node that failed or was cancelled: its partial patch over
+  /// its units, measured and not applied (its workspace keeps the work).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) patch: Option<eukhe_bend::rules::agent_tree::Patch>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) stopped: Option<Stopped>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,8 +652,31 @@ impl HandbackOutcome {
 const CHECKS_CUT: &str = "an abort stopped the checks after the integration";
 
 impl ChildRow {
+  fn transition(&mut self, apply: impl FnOnce(ChildRun) -> ChildRun) {
+    let run = std::mem::replace(
+      &mut self.run,
+      ChildRun::Running {
+        acceptance: None,
+        stopped: None,
+      },
+    );
+    self.run = apply(run);
+  }
+
+  pub(crate) fn status(&self) -> ChildStatus {
+    self.run.status()
+  }
+
+  pub(crate) fn settled(&self) -> bool {
+    self.run.settled()
+  }
+
+  pub(crate) fn read(&self) -> bool {
+    self.run.read()
+  }
+
   pub(super) fn idle(&self) -> bool {
-    self.settled && self.status.is_terminal()
+    self.run.settled() && self.run.is_terminal()
   }
 
   pub(super) fn available(&self) -> bool {
@@ -208,12 +684,63 @@ impl ChildRow {
   }
 
   pub(super) fn unread_result(&self) -> bool {
-    self.status.is_terminal() && !self.read
+    self.run.is_terminal() && !self.run.read()
   }
 
   pub(super) fn mark_deleted(&mut self, reason: &str) {
     self.deletion = Some(ChildDeletion::Deleted);
-    self.error.get_or_insert_with(|| reason.to_owned());
+    self.transition(|run| run.mark_deleted(reason));
+  }
+
+  pub(super) fn settle(&mut self) {
+    self.transition(ChildRun::settle);
+  }
+
+  pub(super) fn with_settled(&mut self, settled: bool) {
+    self.transition(|run| run.with_settled(settled));
+  }
+
+  pub(super) fn mark_read(&mut self) {
+    self.transition(ChildRun::mark_read);
+  }
+
+  pub(super) fn cancelled(&mut self, error: String) {
+    self.transition(|run| run.cancelled(error));
+  }
+
+  pub(super) fn started(&mut self) {
+    self.transition(ChildRun::start);
+  }
+
+  pub(super) fn begin_task(&mut self) {
+    self.transition(|_run| ChildRun::begin_task());
+  }
+
+  pub(super) fn failed(
+    &mut self,
+    failure: ChildFailure,
+    error: String,
+    acceptance: Option<RlmChildVerdict>,
+    settled: bool,
+  ) {
+    self.transition(|run| run.failed(failure, error, acceptance, settled));
+  }
+
+  pub(super) fn answered(
+    &mut self,
+    answer_preview: Option<String>,
+    acceptance: Option<RlmChildVerdict>,
+    stopped: Option<Stopped>,
+  ) {
+    self.transition(|run| run.answered(answer_preview, acceptance, stopped));
+  }
+
+  pub(super) fn note_stopped(&mut self, stopped: Option<Stopped>) {
+    self.transition(|run| run.note_stopped(stopped));
+  }
+
+  pub(super) fn integrated(&mut self) {
+    self.transition(ChildRun::integrated);
   }
 
   pub(crate) fn matches(&self, target: &str) -> bool {
@@ -346,8 +873,8 @@ pub(crate) async fn children_verdicts(
     state
       .live()
       .filter_map(|row| {
-        let verdict = row.acceptance.as_ref()?;
-        let ended = if row.status.is_terminal() {
+        let verdict = row.run.acceptance()?;
+        let ended = if row.run.is_terminal() {
           ""
         } else {
           "; it has not ended yet"

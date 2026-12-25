@@ -33,10 +33,9 @@ fn frame(
   encoder: &mut AssistantMessageFrameEncoder,
   event: &AssistantMessageEvent,
 ) -> AssistantMessageFrame {
-  encoder
-    .encode(event)
-    .unwrap()
-    .unwrap_or_else(|| panic!("Expected {} event to produce a frame", event.type_name()))
+  let (frame, next) = std::mem::take(encoder).encode(event).unwrap();
+  *encoder = next;
+  frame.unwrap_or_else(|| panic!("Expected {} event to produce a frame", event.type_name()))
 }
 
 fn text(text: &str) -> AssistantContentBlock {
@@ -269,10 +268,12 @@ fn reconciles_queued_text_events_against_one_advanced_live_partial_without_dupli
     });
   }
   let mut encoder = AssistantMessageFrameEncoder::new();
-  let frames: Vec<AssistantMessageFrame> = events
-    .iter()
-    .filter_map(|event| encoder.encode(event).unwrap())
-    .collect();
+  let mut frames: Vec<AssistantMessageFrame> = Vec::new();
+  for event in &events {
+    let (frame, next) = encoder.encode(event).unwrap();
+    encoder = next;
+    frames.extend(frame);
+  }
   assert_eq!(
     frames
       .iter()
@@ -310,11 +311,11 @@ fn trims_only_the_covered_prefix_when_a_start_snapshot_lands_inside_a_delta() {
     delta: delta.into(),
     partial: partial.clone().into(),
   };
-  assert_eq!(encoder.encode(&delta("He")).unwrap(), None);
-  let remainder = encoder
-    .encode(&delta("llo"))
-    .unwrap()
-    .expect("Expected uncovered text delta");
+  let (frame, next) = encoder.encode(&delta("He")).unwrap();
+  assert_eq!(frame, None);
+  encoder = next;
+  let (remainder, _) = encoder.encode(&delta("llo")).unwrap();
+  let remainder = remainder.expect("Expected uncovered text delta");
   assert_eq!(
     remainder,
     AssistantMessageFrame::TextDelta {
@@ -353,10 +354,12 @@ fn checkpoints_queued_tool_json_without_replaying_covered_deltas() {
     },
   ];
   let mut encoder = AssistantMessageFrameEncoder::new();
-  let frames: Vec<AssistantMessageFrame> = events
-    .iter()
-    .filter_map(|event| encoder.encode(event).unwrap())
-    .collect();
+  let mut frames: Vec<AssistantMessageFrame> = Vec::new();
+  for event in &events {
+    let (frame, next) = encoder.encode(event).unwrap();
+    encoder = next;
+    frames.extend(frame);
+  }
   assert_eq!(
     frames
       .iter()
@@ -503,7 +506,8 @@ fn accepts_a_pre_generation_error_but_rejects_success_or_updates_before_start() 
         reason: ErrorReason::Error,
         error: failed,
       })
-      .unwrap(),
+      .unwrap()
+      .0,
     None
   );
   let completed = AssistantMessage {
@@ -811,11 +815,13 @@ fn snapshots_mutable_event_data_and_keeps_reduction_pure() {
 #[test]
 fn omits_terminal_events_because_settlement_is_separate() {
   let mut completed = AssistantMessageFrameEncoder::new();
-  completed
+  let (start, next) = completed
     .encode(&AssistantMessageEvent::Start {
       partial: seed().into(),
     })
     .unwrap();
+  assert!(start.is_some());
+  completed = next;
   let message = AssistantMessage {
     stop_reason: StopReason::Stop,
     ..seed()
@@ -826,7 +832,8 @@ fn omits_terminal_events_because_settlement_is_separate() {
         reason: DoneReason::Stop,
         message,
       })
-      .unwrap(),
+      .unwrap()
+      .0,
     None
   );
   let failed = AssistantMessage {
@@ -840,7 +847,8 @@ fn omits_terminal_events_because_settlement_is_separate() {
         reason: ErrorReason::Error,
         error: failed,
       })
-      .unwrap(),
+      .unwrap()
+      .0,
     None
   );
 }
@@ -907,11 +915,12 @@ fn rejects_frames_before_start_wrong_block_kinds_duplicate_ends_and_index_gaps()
 #[test]
 fn rejects_conversion_events_whose_content_index_points_to_the_wrong_block_kind() {
   let mut encoder = AssistantMessageFrameEncoder::new();
-  encoder
+  let (_, next) = encoder
     .encode(&AssistantMessageEvent::Start {
       partial: seed().into(),
     })
     .unwrap();
+  encoder = next;
   let error = encoder
     .encode(&AssistantMessageEvent::TextStart {
       content_index: 0,

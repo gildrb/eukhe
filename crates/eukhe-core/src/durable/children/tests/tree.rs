@@ -486,7 +486,10 @@ async fn a_failed_split_child_runs_again_once_then_reports_its_failure() {
   host.settle(&left.session_id, failed(), None);
   let redo = format!("rlm:{}:redo", left.task_id);
   eventually(|| async { host.prompt_keys().contains(&redo) }).await;
-  let running = row_of(&opened.harness, left.task_id).await.unwrap().status;
+  let running = row_of(&opened.harness, left.task_id)
+    .await
+    .unwrap()
+    .status();
   host.settle(&left.session_id, RlmChildRunState::Running, None);
   setup.faux.append_responses(vec![answer("noted")]);
   host.settle(&left.session_id, failed(), None);
@@ -500,7 +503,7 @@ async fn a_failed_split_child_runs_again_once_then_reports_its_failure() {
   assert_eq!(
     (
       running,
-      row.status,
+      row.status(),
       row.patch,
       host
         .prompt_keys()
@@ -544,8 +547,14 @@ async fn an_abort_of_the_turn_cancels_every_child_of_the_subtree() {
   let mut expected = vec![left.session_id.clone(), right.session_id.clone()];
   expected.sort();
   let statuses = [
-    row_of(&opened.harness, left.task_id).await.unwrap().status,
-    row_of(&opened.harness, right.task_id).await.unwrap().status,
+    row_of(&opened.harness, left.task_id)
+      .await
+      .unwrap()
+      .status(),
+    row_of(&opened.harness, right.task_id)
+      .await
+      .unwrap()
+      .status(),
   ];
   assert_eq!(
     (cancelled, statuses),

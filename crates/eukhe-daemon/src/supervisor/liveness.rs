@@ -28,7 +28,7 @@ impl Supervisor {
           && start_id.as_deref().is_none_or(|expected| {
             crate::lease::get_process_start_id(pid).is_none_or(|current| current == expected)
           });
-        let stopped = resident.route_state().retired
+        let stopped = resident.route_state().is_retired()
           || resident.intentional_stop.load(Ordering::SeqCst)
           || self.shutting_down.load(Ordering::SeqCst);
         match (alive, stopped) {

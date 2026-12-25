@@ -329,8 +329,7 @@ impl AgentView {
         id,
         name: crate::tool_card::ToolName::from(name),
         args: serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null),
-        started: false,
-        ..Default::default()
+        run: crate::tool_card::ToolRun::Queued,
       })),
       TranscriptItem::ToolResult {
         tool_call_id,
@@ -350,15 +349,14 @@ impl AgentView {
           is_error,
         };
         let pending = self.chat.iter_mut().enumerate().rev().find(|(_, entry)| {
-                matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id && card.result.is_none())
+                matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id && card.result().is_none())
             });
         if let Some((index, ChatEntry::Tool(card))) = pending {
-          card.started = true;
+          // The matched card's result settles IN PLACE.
           let now = std::time::Instant::now();
-          card.started_at = Some(now);
-          card.ended_at = Some(now);
-          card.result = Some(result());
-          card.result_partial = false;
+          let result_view = result();
+          let taken = std::mem::take(&mut **card);
+          **card = taken.start(now).apply_result(result_view, false, now);
           self.mark_entry_stale(index);
           return;
         }
@@ -367,9 +365,11 @@ impl AgentView {
           id: tool_call_id,
           name: crate::tool_card::ToolName::from(tool_name),
           args: serde_json::Value::Null,
-          started: true,
-          result: Some(view),
-          ..Default::default()
+          run: crate::tool_card::ToolRun::Settled {
+            started_at: None,
+            ended_at: std::time::Instant::now(),
+            result: view,
+          },
         }))
       }
       TranscriptItem::BashExecution {
@@ -381,9 +381,9 @@ impl AgentView {
         artifact,
         excluded,
       } => {
-        let mut card = crate::bash_card::BashExecutionCard::settled(&command, excluded);
-        card.append_output(&output);
-        card.set_complete(exit_code, cancelled, omitted, artifact);
+        let card = crate::bash_card::BashExecutionCard::new_running("", &command, excluded)
+          .append_output(&output)
+          .complete(exit_code, cancelled, omitted, artifact);
         ChatEntry::BashExecution(Box::new(card))
       }
       TranscriptItem::ModelChange { model_id, .. } => ChatEntry::Status {

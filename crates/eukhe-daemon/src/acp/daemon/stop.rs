@@ -8,6 +8,7 @@ use super::error::DaemonCommandError;
 use super::sessions::Connection;
 use super::{
   fetch_rlm_children, jsonrpc, producer, CancelOrder, CancelStop, DaemonAcpState, DaemonLink,
+  TurnState,
 };
 
 pub(super) async fn cancel_order(
@@ -30,20 +31,16 @@ pub(super) fn arm_cancel_locked(session_id: &str, guard: &mut DaemonAcpState) ->
   let Some(hosted) = guard.hosted_mut(session_id) else {
     return CancelOrder::None;
   };
-  if hosted.cancelling {
-    return CancelOrder::None;
-  }
-  let admission_id = match hosted.turn.as_mut() {
-    Some(turn) => {
-      turn.cancelled = true;
-      Some(turn.admission_id.clone())
-    }
-    None if hosted.stop_failure.is_none() => return CancelOrder::None,
-    None => None,
-  };
   let (done_tx, done_rx) = tokio::sync::watch::channel(false);
-  hosted.cancel_task = Some(done_rx);
-  hosted.cancelling = true;
+  let state = std::mem::replace(&mut hosted.turn, TurnState::Idle);
+  let (next, admission_id) = match state.arm_cancel(done_rx) {
+    Ok(armed) => armed,
+    Err(state) => {
+      hosted.turn = state;
+      return CancelOrder::None;
+    }
+  };
+  hosted.turn = next;
   let stop = CancelStop {
     acp_session_id: hosted.acp_session_id.clone(),
     daemon_session_id: hosted.daemon_active_session_id.clone(),
@@ -83,19 +80,15 @@ pub(super) async fn run_cancel_stop(
   {
     let mut guard = state.lock().await;
     if let Some(hosted) = guard.hosted_mut(&stop.acp_session_id) {
-      hosted.cancelling = false;
-      hosted.cancel_task = None;
-      match &outcome {
-        Ok(lease) => {
-          if hosted.input_pause_id.as_deref() == Some(&lease.pause_id) {
-            hosted.input_pause_id = None;
-          }
-          if hosted.input_pause_key.as_deref() == Some(&lease.lease_key) {
-            hosted.input_pause_key = None;
-          }
-          hosted.stop_failure = None;
+      let state = std::mem::replace(&mut hosted.turn, TurnState::Idle);
+      hosted.turn = state.stopped(outcome.as_ref().err().map(Arc::clone));
+      if let Ok(lease) = &outcome {
+        if hosted.input_pause_id.as_deref() == Some(&lease.pause_id) {
+          hosted.input_pause_id = None;
         }
-        Err(error) => hosted.stop_failure = Some(Arc::clone(error)),
+        if hosted.input_pause_key.as_deref() == Some(&lease.lease_key) {
+          hosted.input_pause_key = None;
+        }
       }
     }
   }
@@ -254,7 +247,7 @@ pub(super) async fn handle_session_close(
     let guard = state.lock().await;
     guard
       .hosted(&session_id)
-      .and_then(|hosted| hosted.cancel_task.clone())
+      .and_then(|hosted| hosted.turn.cancel_watch())
   };
   if let Some(mut cancel_task) = cancel_task {
     let _ = cancel_task.changed().await;
@@ -267,11 +260,9 @@ pub(super) async fn handle_session_close(
       let _ = close_done.send(true);
       return;
     };
-    hosted.cancelling = true;
-    let admission_id = hosted.turn.as_mut().map(|turn| {
-      turn.cancelled = true;
-      turn.admission_id.clone()
-    });
+    let state = std::mem::replace(&mut hosted.turn, TurnState::Idle);
+    let (next, admission_id) = state.closing();
+    hosted.turn = next;
     let closing = (
       hosted.daemon_active_session_id.clone(),
       Arc::clone(&hosted.config),
@@ -304,10 +295,8 @@ pub(super) async fn handle_session_close(
   {
     let mut guard = state.lock().await;
     if let Some(hosted) = guard.hosted_mut(&session_id) {
-      hosted.cancelling = false;
-      if let Err(error) = &close_result {
-        hosted.stop_failure = Some(Arc::clone(error));
-      }
+      let state = std::mem::replace(&mut hosted.turn, TurnState::Idle);
+      hosted.turn = state.stopped(close_result.as_ref().err().map(Arc::clone));
     }
     guard.session_close_done = None;
   }
@@ -336,8 +325,8 @@ pub(super) async fn teardown(
     return;
   };
   let daemon = hosted.daemon_session();
-  if let Some(turn) = hosted.turn.as_ref() {
-    cancel_owned_admission(link, &daemon.active_session_id, &turn.admission_id).await;
+  if let Some(admission_id) = hosted.turn.held_admission().map(str::to_owned) {
+    cancel_owned_admission(link, &daemon.active_session_id, &admission_id).await;
   }
   if let Some(pause_id) = hosted.input_pause_id.as_ref() {
     let _ = release_session_input_pause(link, &daemon.active_session_id, pause_id).await;

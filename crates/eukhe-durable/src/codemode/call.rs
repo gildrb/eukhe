@@ -402,14 +402,114 @@ pub(super) async fn execute(
       rerun,
     } => (start, journal, rerun),
   };
-  let call = CodemodeCall::new(options, api, cx, tokenizer, start, journal, rerun);
+  let attempt = if rerun {
+    Attempt::Rerun
+  } else {
+    Attempt::First
+  };
+  let call = CodemodeCall::new(options, api, cx, tokenizer, start, journal, attempt);
   call.execute(&parsed.code).await
 }
 
-#[expect(
-  clippy::struct_excessive_bools,
-  reason = "the flags mirror upstream code mode's independent per-call state"
-)]
+/// Whether this call is the first attempt or a rerun of an earlier one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+  First,
+  Rerun,
+}
+
+/// Whether this call aborted the run's VM.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunAbort {
+  NotAborted,
+  Aborted,
+}
+
+/// Whether a journal commit of finished calls and counts is in flight.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PumpCommit {
+  Idle,
+  InFlight,
+}
+
+/// Which terminal phase the call is in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Terminal {
+  No,
+  Ended,
+  Failed,
+}
+
+/// The replay position and results waiting to be delivered.
+struct Replay {
+  /// Replayed entries delivered so far.
+  next_replayed: usize,
+  /// Results of journaled calls, ready to deliver in journal order.
+  ready: HashMap<u64, CodemodeOutcome>,
+}
+
+impl Replay {
+  fn new() -> Self {
+    Self {
+      next_replayed: 0,
+      ready: HashMap::new(),
+    }
+  }
+}
+
+/// What a replayed call does with the journal.
+enum ReplayAction {
+  Gate(Gated),
+  Diverge(String),
+}
+
+/// The script call's lifecycle.
+enum CallPhase {
+  /// The fingerprint gate is not open: actions wait in `pending`, calls
+  /// wait in `held`, and `replay` carries the journal progress.
+  Gated {
+    pending: Vec<Gated>,
+    replay: Replay,
+    held: Vec<CodemodeHostCall>,
+  },
+  /// The gate is open and the journal is replayed in order.
+  Replaying {
+    replay: Replay,
+    held: Vec<CodemodeHostCall>,
+  },
+  /// The gate is open and the journal is delivered; held calls wait for
+  /// their earlier-attempt keys to be checked before live calls launch.
+  Releasing { held: Vec<CodemodeHostCall> },
+  /// Live calls may launch once their issued count is committed.
+  Live { waiting: Vec<CodemodeHostCall> },
+  /// The call decided its outcome (divergence, mismatch, fingerprint).
+  Ended { result: ToolExecutionResult },
+  /// The call failed.
+  Failed { error: SessionError },
+}
+
+impl CallPhase {
+  /// The initial phase: the fingerprint gate is closed.
+  fn gated() -> Self {
+    Self::Gated {
+      pending: Vec::new(),
+      replay: Replay::new(),
+      held: Vec::new(),
+    }
+  }
+
+  fn terminal(&self) -> Terminal {
+    match self {
+      Self::Ended { .. } => Terminal::Ended,
+      Self::Failed { .. } => Terminal::Failed,
+      Self::Gated { .. } | Self::Replaying { .. } | Self::Releasing { .. } | Self::Live { .. } => {
+        Terminal::No
+      }
+    }
+  }
+}
+
+/// The state of one execution.
 struct CodemodeCall {
   options: Arc<CodemodeToolOptions>,
   api: Arc<dyn ToolExecutionApi>,
@@ -419,27 +519,25 @@ struct CodemodeCall {
   replayed: Vec<JournalEntry>,
   replay_index: HashMap<u64, usize>,
   journal_length: u64,
-  next_replayed: usize,
-  replaying: bool,
-  rerun: bool,
-  released: bool,
+  /// Whether an earlier attempt ran this call: its nested call keys may
+  /// already exist.
+  attempt: Attempt,
+  /// The count an earlier attempt recorded after the script's first run.
   first_issued: Option<u64>,
   durable_issued: u64,
-  waiting: Vec<CodemodeHostCall>,
-  ready: HashMap<u64, CodemodeOutcome>,
-  held: Vec<CodemodeHostCall>,
+  /// Live: finished calls waiting for their journal commit.
   queue: Vec<Finished>,
   acks: BTreeMap<u64, u64>,
-  committing: bool,
-  ended: Option<ToolExecutionResult>,
-  failure: Option<SessionError>,
-  aborted_run: bool,
+  pump_commit: PumpCommit,
+  /// Whether this call aborted the run (TS `controller.signal.aborted`).
+  aborted: RunAbort,
+  /// Set with a terminal phase and when the run finishes: what work in
+  /// flight checks before a paid model call.
   stopped_flag: Arc<AtomicBool>,
   model_slots: Arc<Semaphore>,
   generated_images: u64,
   rows: BTreeMap<u64, CodemodeNestedCall>,
-  gate_open: bool,
-  gated: Vec<Gated>,
+  phase: CallPhase,
   run: Option<CodemodeRunHandle>,
   commits: FuturesUnordered<BoxFuture<'static, Work>>,
   calls: FuturesUnordered<BoxFuture<'static, CallCompletion>>,
@@ -453,7 +551,7 @@ impl CodemodeCall {
     tokenizer: Arc<Tokenizer>,
     start: CodemodeStart,
     journal: CodemodeJournal,
-    rerun: bool,
+    attempt: Attempt,
   ) -> Self {
     let replay_index = journal
       .entries
@@ -474,28 +572,19 @@ impl CodemodeCall {
       start: Arc::new(start),
       replay_index,
       journal_length: journal.entries.len() as u64,
-      next_replayed: 0,
-      replaying: !journal.entries.is_empty(),
+      attempt,
       first_issued: journal.first_issued,
-      rerun,
-      released: false,
       durable_issued,
       replayed: journal.entries,
-      waiting: Vec::new(),
-      ready: HashMap::new(),
-      held: Vec::new(),
       queue: Vec::new(),
       acks: BTreeMap::new(),
-      committing: false,
-      ended: None,
-      failure: None,
-      aborted_run: false,
+      pump_commit: PumpCommit::Idle,
+      aborted: RunAbort::NotAborted,
       stopped_flag: Arc::new(AtomicBool::new(false)),
       model_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_MODEL_CALLS)),
       generated_images: 0,
       rows: BTreeMap::new(),
-      gate_open: false,
-      gated: Vec::new(),
+      phase: CallPhase::gated(),
       run: None,
       commits: FuturesUnordered::new(),
       calls: FuturesUnordered::new(),
@@ -506,12 +595,65 @@ impl CodemodeCall {
     self.run.as_ref().expect("the run started")
   }
 
-  fn stopped(&self) -> bool {
-    self.ended.is_some()
-      || self.failure.is_some()
-      || self.run.as_ref().is_some_and(CodemodeRunHandle::finished)
+  fn take_phase(&mut self) -> CallPhase {
+    std::mem::replace(&mut self.phase, CallPhase::gated())
   }
 
+  fn started_row(&mut self, call: &CodemodeHostCall) {
+    self
+      .rows
+      .entry(call.id)
+      .or_insert_with(|| CodemodeNestedCall {
+        id: call.id,
+        name: script_tool_name(&call.name).to_owned(),
+        args: cut(&json_text(call.args.as_ref()), ARGS_PREVIEW_CHARS),
+        status: CodemodeCallStatus::Running,
+        duration_ms: None,
+        error: None,
+      });
+  }
+
+  fn with_details(&self, result: ToolExecutionResult) -> ToolExecutionResult {
+    ToolExecutionResult {
+      details: Some(to_json(&details_of(&self.rows)).unwrap_or_else(|_| JsonValue::object())),
+      ..result
+    }
+  }
+
+  fn replay_action(
+    &self,
+    call: &CodemodeHostCall,
+    index: usize,
+    replay: &mut Replay,
+  ) -> ReplayAction {
+    let Some(global) = self
+      .replayed
+      .get(index)
+      .and_then(|entry| entry.global.as_ref())
+    else {
+      if call.target != CodemodeCallTarget::Tool {
+        return ReplayAction::Diverge(format!(
+          "call {} is {}, but was a tool call",
+          call.id,
+          describe_call(call)
+        ));
+      }
+      return ReplayAction::Gate(Gated::CallReplayed(call.clone()));
+    };
+    if call.target != CodemodeCallTarget::Global
+      || call.name != global.name
+      || call.args != global.args
+    {
+      return ReplayAction::Diverge(format!(
+        "call {} is {}, but was a call to {}",
+        call.id,
+        describe_call(call),
+        global.name
+      ));
+    }
+    replay.ready.insert(call.id, global.outcome.clone());
+    ReplayAction::Gate(Gated::DeliverReplayed)
+  }
   async fn execute(mut self, code: &str) -> SessionResult<ToolExecutionResult> {
     if self.start.version != CODEMODE_MODULE_VERSION {
       let message = format!(
@@ -557,12 +699,13 @@ impl CodemodeCall {
       .start(code, options)
       .map_err(|error| SessionError::error(error.to_string()))?;
     self.run = Some(run.handle());
-    let result = self.drive(&mut run).await;
+    let (call, result) = self.drive(&mut run).await;
+    self = call;
     self.stopped_flag.store(true, Ordering::SeqCst);
     self.calls = FuturesUnordered::new();
     while let Some(work) = self.commits.next().await {
       if let (WorkAction::Decided { .. }, Err(error)) = (work.action, work.result) {
-        self.fail(error);
+        self = self.fail(error);
       }
     }
     let Some(result) = result else {
@@ -570,166 +713,156 @@ impl CodemodeCall {
         "The code mode sandbox ended without a result",
       ));
     };
-    if let Some(failure) = self.failure.take() {
-      return Err(failure);
-    }
-    if let Some(ended) = self.ended.take() {
-      return Ok(ended);
-    }
-    if let Some(reason) = abort_reason(&self.cx) {
-      return Err(SessionError::Aborted(reason));
-    }
-    if let CodemodeEnding::Failed(error) = &result.ending {
-      if error.kind == CodemodeErrorKind::Aborted && !self.aborted_run {
-        if let Some(signal) = self.cx.abort_signal() {
-          return Err(SessionError::Aborted(signal.cancelled().await));
-        }
-        return Err(SessionError::error(
-          "The code mode sandbox was closed while the script ran",
-        ));
-      }
-    }
-    if let Some(during) = result.during.filter(|_| self.rerun) {
-      let seq = result_index(during.seq);
-      let continued = self.recorded_issued(during.seq).is_some()
-        || (seq == 0 && !self.replayed.is_empty())
-        || self
-          .replayed
-          .get(seq..)
-          .is_some_and(|later| later.iter().any(|entry| entry.id > during.issued));
-      if continued {
-        let message = format!(
-          "it ended after result {}, where it went on before.",
-          during.seq
-        );
-        return self.decide(divergence(&message)).await;
-      }
-    }
-    self.complete(result).await
+    self.finish(result).await
   }
 
-  async fn drive(&mut self, run: &mut CodemodeRun) -> Option<CodemodeResult> {
+  /// Process the run's events and the call's work until the run finishes.
+  async fn drive(mut self, run: &mut CodemodeRun) -> (Self, Option<CodemodeResult>) {
+    enum Driving {
+      Event(Option<CodemodeRunEvent>),
+      Work(Work),
+      CallDone(Box<CallCompletion>),
+      Abort(String),
+    }
     let mut abort = self
       .cx
       .abort_signal()
       .map(|signal| async move { signal.cancelled().await }.boxed());
     loop {
-      tokio::select! {
-          event = run.next_event() => match event? {
-              CodemodeRunEvent::Started { fingerprint } => self.on_started(fingerprint),
-              CodemodeRunEvent::Call(call) => self.on_call(call),
-              CodemodeRunEvent::Idle { seq, issued } => self.on_idle(seq, issued),
-              CodemodeRunEvent::Finished(result) => return Some(result),
-          },
-          Some(work) = self.commits.next() => self.on_work(work),
-          Some(completion) = self.calls.next() => self.finish_call(completion),
+      let step = tokio::select! {
+          event = run.next_event() => Driving::Event(event),
+          Some(work) = self.commits.next() => Driving::Work(work),
+          Some(completion) = self.calls.next() => Driving::CallDone(Box::new(completion)),
           reason = async { abort.as_mut().expect("guarded").await }, if abort.is_some() => {
-              abort = None;
-              self.abort_run(reason.to_string());
+              Driving::Abort(reason.to_string())
           }
+      };
+      match step {
+        Driving::Event(Some(CodemodeRunEvent::Started { fingerprint })) => {
+          self = self.on_started(fingerprint);
+        }
+        Driving::Event(Some(CodemodeRunEvent::Call(call))) => {
+          self = self.on_call(call);
+        }
+        Driving::Event(Some(CodemodeRunEvent::Idle { seq, issued })) => {
+          self = self.on_idle(seq, issued);
+        }
+        Driving::Event(Some(CodemodeRunEvent::Finished(result))) => {
+          return (self, Some(result));
+        }
+        Driving::Event(None) => return (self, None),
+        Driving::Work(work) => self = self.on_work(work),
+        Driving::CallDone(completion) => self = self.finish_call(*completion),
+        Driving::Abort(reason) => {
+          abort = None;
+          self = self.abort_run(reason);
+        }
+      }
+    }
+  }
+
+  fn abort_run(mut self, message: String) -> Self {
+    self.aborted = RunAbort::Aborted;
+    self.stopped_flag.store(true, Ordering::SeqCst);
+    if let Some(run) = &self.run {
+      run.abort(message);
+    }
+    self
+  }
+
+  fn fail(mut self, error: SessionError) -> Self {
+    match self.phase.terminal() {
+      Terminal::Failed => self,
+      Terminal::Ended => self.abort_run(error.to_string()),
+      Terminal::No => {
+        let message = error.to_string();
+        self.phase = CallPhase::Failed { error };
+        self.abort_run(message)
       }
     }
   }
 
-  fn abort_run(&mut self, message: String) {
-    self.aborted_run = true;
-    self.stopped_flag.store(true, Ordering::SeqCst);
-    self.run().abort(message);
-  }
-
-  fn fail(&mut self, error: SessionError) {
-    if self.failure.is_some() {
-      return;
-    }
-    let message = error.to_string();
-    self.failure = Some(error);
-    self.abort_run(message);
-  }
-
-  fn diverge(&mut self, message: &str) {
-    if self.ended.is_some() || self.failure.is_some() {
-      return;
-    }
-    let result = self.with_details(divergence(message));
-    self.end(result, message.to_owned());
-  }
-
-  fn end(&mut self, result: ToolExecutionResult, abort: String) {
-    self.ended = Some(result.clone());
-    self.stopped_flag.store(true, Ordering::SeqCst);
-    let stored = self.store_decided(result);
-    self.commits.push(
-      async move {
-        Work {
-          result: stored.await,
-          action: WorkAction::Decided { abort },
-        }
+  /// End the call with `message`: store it as the outcome, then stop the
+  /// VM with an error the script cannot catch.
+  fn diverge(self, message: &str) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => self,
+      Terminal::No => {
+        let result = self.with_details(divergence(message));
+        self.end(result, message.to_owned())
       }
-      .boxed(),
-    );
-  }
-
-  fn with_details(&self, result: ToolExecutionResult) -> ToolExecutionResult {
-    ToolExecutionResult {
-      details: Some(to_json(&self.details()).unwrap_or_else(|_| JsonValue::object())),
-      ..result
     }
   }
 
-  fn store_decided(&self, result: ToolExecutionResult) -> BoxFuture<'static, SessionResult<()>> {
-    let task_id = self.api.task_id();
-    self.api.commit(
-      move |tx| async move {
-        let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
-        if run.get("result")?.is_none() {
-          run.set("result", to_json(&result)?)?;
-        }
-        Ok(())
-      },
-      &self.cx,
-    )
+  /// Decide `result` as the outcome: store it, then stop the VM with
+  /// `abort`.
+  fn end(mut self, result: ToolExecutionResult, abort: String) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => self,
+      Terminal::No => {
+        self.stopped_flag.store(true, Ordering::SeqCst);
+        let stored = store_decided(&self.api, &self.cx, result.clone());
+        self.commits.push(
+          async move {
+            Work {
+              result: stored.await,
+              action: WorkAction::Decided { abort },
+            }
+          }
+          .boxed(),
+        );
+        self.phase = CallPhase::Ended { result };
+        self
+      }
+    }
   }
 
+  /// Store an outcome the call decided before or without a VM; returns it.
   async fn decide(self, decided: ToolExecutionResult) -> SessionResult<ToolExecutionResult> {
-    let result = self.with_details(decided);
-    self.store_decided(result.clone()).await?;
-    Ok(result)
+    decide_outcome(&self.api, &self.cx, &self.rows, decided).await
   }
 
-  fn on_work(&mut self, work: Work) {
+  fn on_work(self, work: Work) -> Self {
     if let Err(error) = work.result {
-      self.fail(error);
-      return;
+      return self.fail(error);
     }
     match work.action {
       WorkAction::Fingerprint => self.open_gate(),
-      WorkAction::Decided { abort } => {
-        if !self.aborted_run {
-          self.abort_run(abort);
-        }
-      }
+      WorkAction::Decided { abort } => match self.aborted {
+        RunAbort::NotAborted => self.abort_run(abort),
+        RunAbort::Aborted => self,
+      },
       WorkAction::Released { calls, other } => self.apply_release(calls, other),
       WorkAction::Pumped { batch, issued } => self.apply_pumped(batch, issued),
     }
   }
 
-  fn apply_release(&mut self, calls: Vec<CodemodeHostCall>, other: Option<(usize, String)>) {
-    if self.stopped() {
-      return;
+  /// Apply a held-calls check: a call another attempt made under a key
+  /// diverges; none found releases the held calls.
+  fn apply_release(self, calls: Vec<CodemodeHostCall>, other: Option<(usize, String)>) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => return self,
+      Terminal::No => {}
+    }
+    if self.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+      return self;
     }
     let Some((index, other)) = other else {
-      self.finish_release(calls);
-      return;
+      return self.finish_release(calls);
     };
-    let call = &calls[index];
+    let Some(call) = calls.get(index) else {
+      return self;
+    };
     self.diverge(&format!(
       "call {} is {}, but was {other}",
       call.id,
       describe_call(call)
-    ));
+    ))
   }
 
-  fn apply_pumped(&mut self, batch: Vec<Finished>, issued: u64) {
+  /// Apply a journal commit: count its calls, deliver its results, and
+  /// launch what the counts cover.
+  fn apply_pumped(mut self, batch: Vec<Finished>, issued: u64) -> Self {
     self.durable_issued = self.durable_issued.max(issued);
     for item in batch {
       self.journal_length += 1;
@@ -737,16 +870,17 @@ impl CodemodeCall {
         .run()
         .deliver(self.journal_length, item.at, item.id, &item.outcome)
       {
-        self.fail(SessionError::error(error.to_string()));
-        return;
+        let error = SessionError::error(error.to_string());
+        return self.fail(error);
       }
     }
-    self.launch_covered();
-    self.committing = false;
-    self.pump();
+    self = self.launch_covered();
+    self.pump_commit = PumpCommit::Idle;
+    self.pump()
   }
 
-  fn finish_call(&mut self, CallCompletion { call, at, done }: CallCompletion) {
+  fn finish_call(mut self, completion: CallCompletion) -> Self {
+    let CallCompletion { call, at, done } = completion;
     let done = match done {
       Ok(done) => done,
       Err(error) => return self.call_failed(&call, error),
@@ -762,37 +896,77 @@ impl CodemodeCall {
         outcome: done.outcome.clone(),
       }),
     };
-    if let Some(at) = at {
-      self.queue.push(Finished {
-        id: call.id,
-        at,
-        outcome: done.outcome,
-        global,
-      });
-      self.pump();
-    } else {
-      self.ready.insert(call.id, done.outcome);
-      self.deliver_replayed();
+    match at {
+      Some(at) => {
+        self.queue.push(Finished {
+          id: call.id,
+          at,
+          outcome: done.outcome,
+          global,
+        });
+        self.pump()
+      }
+      None => match self.take_phase() {
+        CallPhase::Replaying { mut replay, held } => {
+          replay.ready.insert(call.id, done.outcome);
+          self.phase = CallPhase::Replaying { replay, held };
+          self.deliver_replayed()
+        }
+        CallPhase::Gated {
+          pending,
+          replay,
+          held,
+        } => {
+          self.phase = CallPhase::Gated {
+            pending,
+            replay,
+            held,
+          };
+          self
+        }
+        CallPhase::Releasing { held } => {
+          self.phase = CallPhase::Releasing { held };
+          self
+        }
+        CallPhase::Live { waiting } => {
+          self.phase = CallPhase::Live { waiting };
+          self
+        }
+        CallPhase::Ended { result } => {
+          self.phase = CallPhase::Ended { result };
+          self
+        }
+        CallPhase::Failed { error } => {
+          self.phase = CallPhase::Failed { error };
+          self
+        }
+      },
     }
   }
 
-  fn call_failed(&mut self, call: &CodemodeHostCall, error: SessionError) {
-    if self.stopped() {
-      return;
+  /// A call's work failed: an abort fails the call; anything else is a key
+  /// an earlier attempt admitted with another tool or other arguments.
+  fn call_failed(self, call: &CodemodeHostCall, error: SessionError) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => return self,
+      Terminal::No => {}
+    }
+    if self.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+      return self;
     }
     if self.cx.aborted() {
-      self.fail(error);
+      self.fail(error)
     } else {
       self.diverge(&format!(
         "call {} is {}: {error}",
         call.id,
         describe_call(call)
-      ));
+      ))
     }
   }
 
-  fn on_started(&mut self, fingerprint: String) {
-    let Some(recorded) = &self.start.fingerprint else {
+  fn on_started(self, fingerprint: String) -> Self {
+    let Some(recorded) = self.start.fingerprint.clone() else {
       let task_id = self.api.task_id();
       let committed = self.api.commit(
         move |tx| async move {
@@ -815,51 +989,104 @@ impl CodemodeCall {
         }
         .boxed(),
       );
-      return;
+      return self;
     };
     if self
       .options
       .sandbox
-      .accepts_fingerprint(recorded, &fingerprint)
+      .accepts_fingerprint(&recorded, &fingerprint)
     {
-      self.open_gate();
+      self.open_gate()
     } else {
-      self.end(
-        self.with_details(error_result(format!(
-          "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."
-        ))),
-        "Sandbox fingerprint changed".to_owned(),
-      );
+      let result = self.with_details(error_result(format!(
+        "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."
+      )));
+      self.end(result, "Sandbox fingerprint changed".to_owned())
     }
   }
 
-  fn open_gate(&mut self) {
-    self.gate_open = true;
-    if self.replaying {
-      self.deliver_replayed();
-    } else if !self.rerun {
-      self.release();
-    }
-    for action in std::mem::take(&mut self.gated) {
-      self.perform(action);
+  fn open_gate(self) -> Self {
+    let mut call = self;
+    match call.take_phase() {
+      CallPhase::Gated {
+        pending,
+        replay,
+        held,
+      } => {
+        if call.replayed.is_empty() {
+          call.phase = CallPhase::Releasing { held };
+          if call.attempt == Attempt::First {
+            call = call.release();
+          }
+        } else {
+          call.phase = CallPhase::Replaying { replay, held };
+          call = call.deliver_replayed();
+        }
+        for action in pending {
+          call = call.perform(action);
+        }
+        call
+      }
+      CallPhase::Replaying { replay, held } => {
+        call.phase = CallPhase::Replaying { replay, held };
+        call
+      }
+      CallPhase::Releasing { held } => {
+        call.phase = CallPhase::Releasing { held };
+        call
+      }
+      CallPhase::Live { waiting } => {
+        call.phase = CallPhase::Live { waiting };
+        call
+      }
+      CallPhase::Ended { result } => {
+        call.phase = CallPhase::Ended { result };
+        call
+      }
+      CallPhase::Failed { error } => {
+        call.phase = CallPhase::Failed { error };
+        call
+      }
     }
   }
 
-  fn gate(&mut self, action: Gated) {
-    if self.gate_open {
-      self.perform(action);
-    } else {
-      self.gated.push(action);
+  fn gate(self, action: Gated) -> Self {
+    let mut call = self;
+    match call.take_phase() {
+      CallPhase::Gated {
+        mut pending,
+        replay,
+        held,
+      } => {
+        pending.push(action);
+        call.phase = CallPhase::Gated {
+          pending,
+          replay,
+          held,
+        };
+        call
+      }
+      phase @ (CallPhase::Replaying { .. }
+      | CallPhase::Releasing { .. }
+      | CallPhase::Live { .. }) => {
+        call.phase = phase;
+        call.perform(action)
+      }
+      phase @ (CallPhase::Ended { .. } | CallPhase::Failed { .. }) => {
+        call.phase = phase;
+        call
+      }
     }
   }
 
-  fn perform(&mut self, action: Gated) {
+  fn perform(self, action: Gated) -> Self {
     match action {
       Gated::DeliverReplayed => self.deliver_replayed(),
       Gated::Release => self.release(),
       Gated::CallReplayed(call) => {
-        let running = self.call_tool(&call);
-        self.calls.push(
+        let state = self;
+        let running = state.call_tool(&call);
+        state.calls.push(
           async move {
             CallCompletion {
               call,
@@ -869,96 +1096,168 @@ impl CodemodeCall {
           }
           .boxed(),
         );
+        state
       }
     }
   }
 
-  fn on_call(&mut self, made: CodemodeHostCall) {
-    if self.stopped() {
-      return;
+  fn on_call(self, made: CodemodeHostCall) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => return self,
+      Terminal::No => {}
     }
-    let call = as_tool_call(made);
-    if call.target == CodemodeCallTarget::Tool {
-      self.started_row(&call);
+    if self.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+      return self;
     }
-    let index = self
-      .replaying
-      .then(|| self.replay_index.get(&call.id).copied())
-      .flatten();
-    let Some(index) = index else {
-      if self.released {
-        self.waiting.push(call);
-        self.launch_covered();
-      } else {
-        self.held.push(call);
+    let mut call = self;
+    let made = as_tool_call(made);
+    if made.target == CodemodeCallTarget::Tool {
+      call.started_row(&made);
+    }
+    match call.take_phase() {
+      CallPhase::Gated {
+        pending,
+        mut replay,
+        mut held,
+      } => {
+        let index = if call.replayed.is_empty() {
+          None
+        } else {
+          call.replay_index.get(&made.id).copied()
+        };
+        let Some(index) = index else {
+          held.push(made);
+          call.phase = CallPhase::Gated {
+            pending,
+            replay,
+            held,
+          };
+          return call;
+        };
+        match call.replay_action(&made, index, &mut replay) {
+          ReplayAction::Gate(action) => {
+            call.phase = CallPhase::Gated {
+              pending,
+              replay,
+              held,
+            };
+            call.gate(action)
+          }
+          ReplayAction::Diverge(message) => {
+            call.phase = CallPhase::Gated {
+              pending,
+              replay,
+              held,
+            };
+            call.diverge(&message)
+          }
+        }
       }
-      return;
-    };
-    if let Some(global) = &self.replayed[index].global {
-      if call.target != CodemodeCallTarget::Global
-        || call.name != global.name
-        || call.args != global.args
-      {
-        self.diverge(&format!(
-          "call {} is {}, but was a call to {}",
-          call.id,
-          describe_call(&call),
-          global.name
-        ));
-        return;
+      CallPhase::Replaying {
+        mut replay,
+        mut held,
+      } => {
+        let Some(index) = call.replay_index.get(&made.id).copied() else {
+          held.push(made);
+          call.phase = CallPhase::Replaying { replay, held };
+          return call;
+        };
+        match call.replay_action(&made, index, &mut replay) {
+          ReplayAction::Gate(action) => {
+            call.phase = CallPhase::Replaying { replay, held };
+            call.gate(action)
+          }
+          ReplayAction::Diverge(message) => {
+            call.phase = CallPhase::Replaying { replay, held };
+            call.diverge(&message)
+          }
+        }
       }
-      self.ready.insert(call.id, global.outcome.clone());
-      self.gate(Gated::DeliverReplayed);
-      return;
+      CallPhase::Releasing { mut held } => {
+        held.push(made);
+        call.phase = CallPhase::Releasing { held };
+        call
+      }
+      CallPhase::Live { mut waiting } => {
+        waiting.push(made);
+        call.phase = CallPhase::Live { waiting };
+        call.launch_covered()
+      }
+      phase @ (CallPhase::Ended { .. } | CallPhase::Failed { .. }) => {
+        call.phase = phase;
+        call
+      }
     }
-    if call.target != CodemodeCallTarget::Tool {
-      self.diverge(&format!(
-        "call {} is {}, but was a tool call",
-        call.id,
-        describe_call(&call)
-      ));
-      return;
-    }
-    self.gate(Gated::CallReplayed(call));
   }
 
-  fn deliver_replayed(&mut self) {
-    while let Some(entry) = self
-      .replayed
-      .get(self.next_replayed)
-      .filter(|_| !self.stopped())
-    {
-      // Only an issued call can have a ready result.
-      let (id, at) = (entry.id, entry.at);
-      let Some(outcome) = self.ready.remove(&id) else {
-        return;
-      };
-      self.next_replayed += 1;
-      let seq = self.next_replayed as u64;
-      if let Err(error) = self.run().deliver(seq, at, id, &outcome) {
-        self.fail(SessionError::error(error.to_string()));
-        return;
+  /// Replay: deliver journaled results in journal order, each once the VM
+  /// has issued its call.
+  fn deliver_replayed(self) -> Self {
+    let mut call = self;
+    match call.take_phase() {
+      CallPhase::Replaying { mut replay, held } => {
+        loop {
+          if call.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+            break;
+          }
+          let Some((id, at)) = call
+            .replayed
+            .get(replay.next_replayed)
+            .map(|entry| (entry.id, entry.at))
+          else {
+            break;
+          };
+          let Some(outcome) = replay.ready.remove(&id) else {
+            break;
+          };
+          replay.next_replayed += 1;
+          let seq = replay.next_replayed as u64;
+          let delivered = match &call.run {
+            Some(run) => run.deliver(seq, at, id, &outcome),
+            None => break,
+          };
+          if let Err(error) = delivered {
+            call.phase = CallPhase::Replaying { replay, held };
+            return call.fail(SessionError::error(error.to_string()));
+          }
+        }
+        call.phase = CallPhase::Replaying { replay, held };
+        call
+      }
+      CallPhase::Gated {
+        pending,
+        replay,
+        held,
+      } => {
+        call.phase = CallPhase::Gated {
+          pending,
+          replay,
+          held,
+        };
+        call
+      }
+      phase @ (CallPhase::Releasing { .. }
+      | CallPhase::Live { .. }
+      | CallPhase::Ended { .. }
+      | CallPhase::Failed { .. }) => {
+        call.phase = phase;
+        call
       }
     }
   }
 
-  fn recorded_issued(&self, seq: u64) -> Option<u64> {
-    if seq == 0 {
-      self.first_issued
-    } else {
-      self.replayed.get(result_index(seq - 1))?.issued_after
+  #[allow(clippy::too_many_lines)] // One ordered idle-acknowledge transition table across every phase.
+  fn on_idle(self, seq: u64, issued: u64) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => return self,
+      Terminal::No => {}
     }
-  }
-
-  fn on_idle(&mut self, seq: u64, issued: u64) {
-    if self.stopped() {
-      return;
+    if self.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+      return self;
     }
-    // A count an earlier attempt recorded must match; a missing one is
-    // recorded now.
-    if let Some(recorded) = self
-      .rerun
-      .then(|| self.recorded_issued(seq))
+    let mut call = self;
+    if let Some(recorded) = (call.attempt == Attempt::Rerun)
+      .then(|| recorded_issued(&call.replayed, call.first_issued, seq))
       .flatten()
       .filter(|recorded| *recorded != issued)
     {
@@ -967,50 +1266,145 @@ impl CodemodeCall {
       } else {
         format!("after result {seq} it had made {issued} calls, where it had made {recorded}")
       };
-      self.diverge(&message);
-      return;
+      return call.diverge(&message);
     }
-    self.acks.insert(seq, issued);
-    if !self.replaying {
-      if seq == 0 && self.rerun {
-        self.gate(Gated::Release);
+    call.acks.insert(seq, issued);
+    match call.take_phase() {
+      CallPhase::Gated {
+        pending,
+        replay,
+        held,
+      } => {
+        if call.replayed.is_empty() {
+          call.phase = CallPhase::Gated {
+            pending,
+            replay,
+            held,
+          };
+          if seq == 0 && call.attempt == Attempt::Rerun {
+            call = call.gate(Gated::Release);
+          }
+          if seq == call.journal_length {
+            call = call.pump();
+          }
+          return call;
+        }
+        if seq != replay.next_replayed as u64 {
+          call.phase = CallPhase::Gated {
+            pending,
+            replay,
+            held,
+          };
+          return call;
+        }
+        let Some(next_id) = call
+          .replayed
+          .get(replay.next_replayed)
+          .map(|entry| entry.id)
+        else {
+          call.phase = CallPhase::Gated {
+            pending,
+            replay,
+            held,
+          };
+          return call;
+        };
+        call.phase = CallPhase::Gated {
+          pending,
+          replay,
+          held,
+        };
+        if next_id > issued {
+          let message = format!("it waits without making call {next_id}, which it made before");
+          return call.diverge(&message);
+        }
+        call
       }
-      if seq == self.journal_length {
-        self.pump();
+      CallPhase::Replaying { replay, held } => {
+        if seq != replay.next_replayed as u64 {
+          call.phase = CallPhase::Replaying { replay, held };
+          return call;
+        }
+        let Some(next_id) = call
+          .replayed
+          .get(replay.next_replayed)
+          .map(|entry| entry.id)
+        else {
+          // Caught up: the VM processed everything delivered and waits.
+          call.phase = CallPhase::Releasing { held };
+          call = call.pump();
+          call = call.gate(Gated::Release);
+          return call;
+        };
+        call.phase = CallPhase::Replaying { replay, held };
+        if next_id > issued {
+          let message = format!("it waits without making call {next_id}, which it made before");
+          return call.diverge(&message);
+        }
+        call
       }
-      return;
-    }
-    if seq != self.next_replayed as u64 {
-      return;
-    }
-    let Some(next) = self.replayed.get(self.next_replayed) else {
-      // The last replayed result is acknowledged: continue live, admitting
-      // the calls the journal did not have once their count is committed.
-      self.replaying = false;
-      self.pump();
-      self.gate(Gated::Release);
-      return;
-    };
-    if next.id > issued {
-      let message = format!(
-        "it waits without making call {}, which it made before",
-        next.id
-      );
-      self.diverge(&message);
+      phase @ (CallPhase::Releasing { .. } | CallPhase::Live { .. }) => {
+        call.phase = phase;
+        if seq == 0 && call.attempt == Attempt::Rerun {
+          call = call.gate(Gated::Release);
+        }
+        if seq == call.journal_length {
+          call = call.pump();
+        }
+        call
+      }
+      phase @ (CallPhase::Ended { .. } | CallPhase::Failed { .. }) => {
+        call.phase = phase;
+        call
+      }
     }
   }
 
-  fn release(&mut self) {
-    if self.stopped() {
-      return;
+  /// Let the held calls launch, and later live calls, each once its issued
+  /// count is committed. On a rerun, an earlier attempt may have admitted
+  /// some of them under their keys, as other calls: all held calls are
+  /// checked first, and a divergence launches none.
+  fn release(self) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => return self,
+      Terminal::No => {}
     }
-    let calls: Vec<CodemodeHostCall> = std::mem::take(&mut self.held);
-    if !self.rerun {
-      self.finish_release(calls);
-      return;
+    if self.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+      return self;
     }
-    let (api, cx) = (Arc::clone(&self.api), self.cx.clone());
-    self.commits.push(
+    let mut call = self;
+    match call.take_phase() {
+      CallPhase::Releasing { held } => match call.attempt {
+        Attempt::First => {
+          call.phase = CallPhase::Releasing { held: Vec::new() };
+          call.finish_release(held)
+        }
+        Attempt::Rerun => {
+          call.phase = CallPhase::Releasing { held: Vec::new() };
+          call.start_release_check(held)
+        }
+      },
+      CallPhase::Live { waiting } => {
+        call.phase = CallPhase::Live { waiting };
+        match call.attempt {
+          Attempt::First => call.launch_covered(),
+          Attempt::Rerun => call.start_release_check(Vec::new()),
+        }
+      }
+      phase @ (CallPhase::Gated { .. }
+      | CallPhase::Replaying { .. }
+      | CallPhase::Ended { .. }
+      | CallPhase::Failed { .. }) => {
+        call.phase = phase;
+        call
+      }
+    }
+  }
+
+  fn start_release_check(self, calls: Vec<CodemodeHostCall>) -> Self {
+    let call = self;
+    let (api, cx) = (Arc::clone(&call.api), call.cx.clone());
+    call.commits.push(
       async move {
         let checked = check_held(&api, &calls, &cx).await;
         let (result, other) =
@@ -1022,26 +1416,79 @@ impl CodemodeCall {
       }
       .boxed(),
     );
+    call
   }
 
-  fn finish_release(&mut self, calls: Vec<CodemodeHostCall>) {
-    self.released = true;
-    self.waiting.extend(calls);
-    self.waiting.append(&mut self.held);
-    self.launch_covered();
-  }
-
-  fn launch_covered(&mut self) {
-    if !self.released || self.stopped() {
-      return;
+  fn finish_release(self, calls: Vec<CodemodeHostCall>) -> Self {
+    let mut call = self;
+    match call.take_phase() {
+      CallPhase::Releasing { mut held } => {
+        let mut waiting = calls;
+        waiting.append(&mut held);
+        call.phase = CallPhase::Live { waiting };
+        call.launch_covered()
+      }
+      CallPhase::Live { mut waiting } => {
+        waiting.extend(calls);
+        call.phase = CallPhase::Live { waiting };
+        call.launch_covered()
+      }
+      phase @ (CallPhase::Gated { .. }
+      | CallPhase::Replaying { .. }
+      | CallPhase::Ended { .. }
+      | CallPhase::Failed { .. }) => {
+        call.phase = phase;
+        call
+      }
     }
-    let durable = self.durable_issued;
-    let (covered, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
-      .into_iter()
-      .partition(|call| call.id <= durable);
-    self.waiting = waiting;
-    for call in covered {
-      self.launch(call);
+  }
+
+  /// Launch the waiting calls whose issued count is committed.
+  fn launch_covered(self) -> Self {
+    let mut call = self;
+    match call.take_phase() {
+      CallPhase::Live { waiting } => {
+        if call.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+          call.phase = CallPhase::Live { waiting };
+          return call;
+        }
+        let durable = call.durable_issued;
+        let (covered, waiting): (Vec<_>, Vec<_>) =
+          waiting.into_iter().partition(|call| call.id <= durable);
+        call.phase = CallPhase::Live { waiting };
+        for pending in covered {
+          call.launch(pending);
+        }
+        call
+      }
+      CallPhase::Gated {
+        pending,
+        replay,
+        held,
+      } => {
+        call.phase = CallPhase::Gated {
+          pending,
+          replay,
+          held,
+        };
+        call
+      }
+      CallPhase::Replaying { replay, held } => {
+        call.phase = CallPhase::Replaying { replay, held };
+        call
+      }
+      CallPhase::Releasing { held } => {
+        call.phase = CallPhase::Releasing { held };
+        call
+      }
+      CallPhase::Ended { result } => {
+        call.phase = CallPhase::Ended { result };
+        call
+      }
+      CallPhase::Failed { error } => {
+        call.phase = CallPhase::Failed { error };
+        call
+      }
     }
   }
 
@@ -1143,20 +1590,8 @@ impl CodemodeCall {
     async move { global_result(&cx, running.await) }.boxed()
   }
 
-  fn started_row(&mut self, call: &CodemodeHostCall) {
-    self
-      .rows
-      .entry(call.id)
-      .or_insert_with(|| CodemodeNestedCall {
-        id: call.id,
-        name: script_tool_name(&call.name).to_owned(),
-        args: cut(&json_text(call.args.as_ref()), ARGS_PREVIEW_CHARS),
-        status: CodemodeCallStatus::Running,
-        duration_ms: None,
-        error: None,
-      });
-  }
-
+  /// A tool call ended: its row gets its status, duration, and error (an
+  /// error result is an error row, also when the script got its value).
   fn finish_tool(&mut self, id: u64, done: &CallDone) {
     let Some(row) = self.rows.get_mut(&id) else {
       return;
@@ -1184,35 +1619,27 @@ impl CodemodeCall {
     }
   }
 
-  fn details(&self) -> CodemodeToolDetails {
-    CodemodeToolDetails {
-      calls: self
-        .rows
-        .values()
-        .map(|row| match row.status {
-          CodemodeCallStatus::Running => CodemodeNestedCall {
-            status: CodemodeCallStatus::Cancelled,
-            ..row.clone()
-          },
-          CodemodeCallStatus::Ok | CodemodeCallStatus::Error | CodemodeCallStatus::Cancelled => {
-            row.clone()
-          }
-        })
-        .collect(),
-      full_output_path: None,
+  /// Journal finished calls and acknowledged counts in one commit, then
+  /// deliver the calls and launch the calls the counts cover; one commit in
+  /// flight at a time, so what arrives meanwhile goes into the next.
+  fn pump(self) -> Self {
+    match self.phase.terminal() {
+      Terminal::Ended | Terminal::Failed => return self,
+      Terminal::No => {}
     }
-  }
-
-  fn pump(&mut self) {
-    if self.committing || self.stopped() {
-      return;
+    if self.run.as_ref().is_some_and(CodemodeRunHandle::finished) {
+      return self;
+    }
+    if self.pump_commit == PumpCommit::InFlight {
+      return self;
     }
     if self.queue.is_empty() && self.acks.is_empty() {
-      return;
+      return self;
     }
-    self.committing = true;
-    let mut batch = std::mem::take(&mut self.queue);
-    let counts = std::mem::take(&mut self.acks);
+    let mut call = self;
+    call.pump_commit = PumpCommit::InFlight;
+    let mut batch = std::mem::take(&mut call.queue);
+    let counts = std::mem::take(&mut call.acks);
     let issued = counts.values().copied().max().unwrap_or_default();
     let entries: Vec<JournalEntry> = batch
       .iter_mut()
@@ -1223,8 +1650,8 @@ impl CodemodeCall {
         global: item.global.take(),
       })
       .collect();
-    let task_id = self.api.task_id();
-    let committed = self.api.commit(
+    let task_id = call.api.task_id();
+    let committed = call.api.commit(
       move |tx| async move {
         let journal = tx.doc(&CODEMODE_JOURNAL_DOC, task_id).await?;
         let list = journal.child("entries")?;
@@ -1249,9 +1676,9 @@ impl CodemodeCall {
         }
         Ok(())
       },
-      &self.cx,
+      &call.cx,
     );
-    self.commits.push(
+    call.commits.push(
       async move {
         Work {
           result: committed.await,
@@ -1260,74 +1687,205 @@ impl CodemodeCall {
       }
       .boxed(),
     );
+    call
   }
 
-  async fn complete(self, result: CodemodeResult) -> SessionResult<ToolExecutionResult> {
-    let details = self.details();
-    let files = RunFiles {
-      api: Arc::clone(&self.api),
-      env: self.api.env(),
-      cx: self.cx.clone(),
-      directory: OnceCell::new(),
-    };
-    let formatted = format_result(
-      &result,
-      FormatOptions {
-        generated_images: self.generated_images,
-        wall_ms: now_ms() - self.start.started_at,
-        max_output_tokens: self.start.max_output_tokens,
-        calls: &details.calls,
-        limits: OUTPUT_LIMITS,
-        tokenizer: Arc::clone(&self.tokenizer),
-      },
-      &files,
-    )
-    .await;
-    let details = CodemodeToolDetails {
-      full_output_path: formatted.full_output_path,
-      ..details
-    };
-    let (is_error, writes) = match result.ending {
-      CodemodeEnding::Completed { store_writes, .. } => (false, Some(store_writes)),
-      CodemodeEnding::Failed(_) => (true, None),
-    };
-    let tool = ToolExecutionResult {
-      output: Some(formatted.content),
-      is_error: Some(is_error),
-      details: Some(to_json(&details)?),
-      ..ToolExecutionResult::default()
-    };
-    let task_id = self.api.task_id();
-    let conversation_id = self.api.conversation_id();
-    self
-      .api
-      .commit(
-        move |tx| async move {
-          let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
-          if let Some(stored) = run.get("result")? {
-            return Ok(from_json(&stored.to_value()?)?);
-          }
-          run.set("result", to_json(&tool)?)?;
-          if let Some(writes) =
-            writes.filter(|writes| !writes.set.is_empty() || !writes.delete.is_empty())
-          {
-            let store = tx.doc(&CODEMODE_STORE_DOC, conversation_id).await?;
-            let values = store.child("values")?;
-            for key in &writes.delete {
-              values.delete(key.as_str())?;
-            }
-            for (key, value) in writes.set {
-              values.set(key, value)?;
-            }
-          }
-          Ok(tool)
-        },
-        &self.cx,
-      )
-      .await
+  /// The script's own outcome, stored with its store writes in one
+  /// transaction.
+  async fn finish(self, result: CodemodeResult) -> SessionResult<ToolExecutionResult> {
+    let CodemodeCall {
+      api,
+      cx,
+      tokenizer,
+      start,
+      replayed,
+      attempt,
+      first_issued,
+      aborted,
+      generated_images,
+      rows,
+      phase,
+      ..
+    } = self;
+    match phase {
+      CallPhase::Failed { error } => return Err(error),
+      CallPhase::Ended { result } => return Ok(result),
+      CallPhase::Gated { .. }
+      | CallPhase::Replaying { .. }
+      | CallPhase::Releasing { .. }
+      | CallPhase::Live { .. } => {}
+    }
+    if let Some(reason) = abort_reason(&cx) {
+      return Err(SessionError::Aborted(reason));
+    }
+    if let CodemodeEnding::Failed(error) = &result.ending {
+      if error.kind == CodemodeErrorKind::Aborted && aborted == RunAbort::NotAborted {
+        if let Some(signal) = cx.abort_signal() {
+          return Err(SessionError::Aborted(signal.cancelled().await));
+        }
+        return Err(SessionError::error(
+          "The code mode sandbox was closed while the script ran",
+        ));
+      }
+    }
+    // A replay that ends where the live run went on is a divergence.
+    if let Some(during) = result.during.filter(|_| attempt == Attempt::Rerun) {
+      let seq = result_index(during.seq);
+      let continued = recorded_issued(&replayed, first_issued, during.seq).is_some()
+        || (seq == 0 && !replayed.is_empty())
+        || replayed
+          .get(seq..)
+          .is_some_and(|later| later.iter().any(|entry| entry.id > during.issued));
+      if continued {
+        let message = format!(
+          "it ended after result {}, where it went on before.",
+          during.seq
+        );
+        return decide_outcome(&api, &cx, &rows, divergence(&message)).await;
+      }
+    }
+    complete_script(api, cx, tokenizer, start, generated_images, rows, result).await
   }
 }
 
+/// The rows in call order; calls still running when the script ended
+/// were cancelled.
+fn details_of(rows: &BTreeMap<u64, CodemodeNestedCall>) -> CodemodeToolDetails {
+  CodemodeToolDetails {
+    calls: rows
+      .values()
+      .map(|row| match row.status {
+        CodemodeCallStatus::Running => CodemodeNestedCall {
+          status: CodemodeCallStatus::Cancelled,
+          ..row.clone()
+        },
+        CodemodeCallStatus::Ok | CodemodeCallStatus::Error | CodemodeCallStatus::Cancelled => {
+          row.clone()
+        }
+      })
+      .collect(),
+    full_output_path: None,
+  }
+}
+
+/// Result zero is the first run; subsequent counts live on their entries.
+fn recorded_issued(replayed: &[JournalEntry], first_issued: Option<u64>, seq: u64) -> Option<u64> {
+  if seq == 0 {
+    first_issued
+  } else {
+    replayed.get(result_index(seq - 1))?.issued_after
+  }
+}
+
+/// Store a decided outcome unless one is stored.
+fn store_decided(
+  api: &Arc<dyn ToolExecutionApi>,
+  cx: &Context,
+  result: ToolExecutionResult,
+) -> BoxFuture<'static, SessionResult<()>> {
+  let task_id = api.task_id();
+  api.commit(
+    move |tx| async move {
+      let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
+      if run.get("result")?.is_none() {
+        run.set("result", to_json(&result)?)?;
+      }
+      Ok(())
+    },
+    cx,
+  )
+}
+
+/// Store an outcome the call decided and return it with the call's rows.
+async fn decide_outcome(
+  api: &Arc<dyn ToolExecutionApi>,
+  cx: &Context,
+  rows: &BTreeMap<u64, CodemodeNestedCall>,
+  decided: ToolExecutionResult,
+) -> SessionResult<ToolExecutionResult> {
+  let result = ToolExecutionResult {
+    details: Some(to_json(&details_of(rows)).unwrap_or_else(|_| JsonValue::object())),
+    ..decided
+  };
+  store_decided(api, cx, result.clone()).await?;
+  Ok(result)
+}
+
+/// The script's own outcome, stored with its store writes in one
+/// transaction.
+async fn complete_script(
+  api: Arc<dyn ToolExecutionApi>,
+  cx: Context,
+  tokenizer: Arc<Tokenizer>,
+  start: Arc<CodemodeStart>,
+  generated_images: u64,
+  rows: BTreeMap<u64, CodemodeNestedCall>,
+  result: CodemodeResult,
+) -> SessionResult<ToolExecutionResult> {
+  let details = details_of(&rows);
+  let files = RunFiles {
+    api: Arc::clone(&api),
+    env: api.env(),
+    cx: cx.clone(),
+    directory: OnceCell::new(),
+  };
+  let formatted = format_result(
+    &result,
+    FormatOptions {
+      generated_images,
+      wall_ms: now_ms() - start.started_at,
+      max_output_tokens: start.max_output_tokens,
+      calls: &details.calls,
+      limits: OUTPUT_LIMITS,
+      tokenizer: Arc::clone(&tokenizer),
+    },
+    &files,
+  )
+  .await;
+  let details = CodemodeToolDetails {
+    full_output_path: formatted.full_output_path,
+    ..details
+  };
+  let (is_error, writes) = match result.ending {
+    CodemodeEnding::Completed { store_writes, .. } => (false, Some(store_writes)),
+    CodemodeEnding::Failed(_) => (true, None),
+  };
+  let tool = ToolExecutionResult {
+    output: Some(formatted.content),
+    is_error: Some(is_error),
+    details: Some(to_json(&details)?),
+    ..ToolExecutionResult::default()
+  };
+  let task_id = api.task_id();
+  let conversation_id = api.conversation_id();
+  api
+    .commit(
+      move |tx| async move {
+        let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
+        if let Some(stored) = run.get("result")? {
+          return Ok(from_json(&stored.to_value()?)?);
+        }
+        run.set("result", to_json(&tool)?)?;
+        if let Some(writes) =
+          writes.filter(|writes| !writes.set.is_empty() || !writes.delete.is_empty())
+        {
+          let store = tx.doc(&CODEMODE_STORE_DOC, conversation_id).await?;
+          let values = store.child("values")?;
+          for key in &writes.delete {
+            values.delete(key.as_str())?;
+          }
+          for (key, value) in writes.set {
+            values.set(key, value)?;
+          }
+        }
+        Ok(tool)
+      },
+      &cx,
+    )
+    .await
+}
+
+/// A catalog or host global rejects in the script unless the call was aborted.
 fn global_result(
   cx: &Context,
   result: Result<Option<JsonValue>, impl std::fmt::Display>,

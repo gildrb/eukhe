@@ -24,21 +24,214 @@ pub struct ToolCallCard {
   pub id: String,
   pub name: ToolName,
   pub args: Value,
-  pub started: bool,
-  pub started_at: Option<Instant>,
-  pub ended_at: Option<Instant>,
-  pub result: Option<ToolResultView>,
-  pub result_partial: bool,
-  pub aborted: bool,
+  pub run: ToolRun,
+}
+
+/// A tool call's execution lifecycle: each state carries only the fields
+/// that state defines.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ToolRun {
+  /// No execution start seen and no result frame (replayed cards infer
+  /// the start from the result).
+  #[default]
+  Queued,
+  /// `tool_execution_start` seen (live only; drives `Took`/`Elapsed`).
+  Running { started_at: Option<Instant> },
+  /// A partial streaming result frame landed.
+  Streaming {
+    started_at: Option<Instant>,
+    result: ToolResultView,
+  },
+  /// The final result landed (replay sets start and end together).
+  Settled {
+    started_at: Option<Instant>,
+    ended_at: Instant,
+    result: ToolResultView,
+  },
+  /// The run's failed final frame (an abort or a provider error) settled
+  /// this still-pending card with the run's error text; the tool's late
+  /// result frames are dropped (TS `resetPendingToolState` removed the
+  /// component from the pending map the same way).
+  Aborted {
+    started_at: Option<Instant>,
+    ended_at: Instant,
+    result: ToolResultView,
+  },
 }
 
 impl ToolCallCard {
+  /// Consuming transition: the execution started.
+  #[must_use]
+  pub fn start(mut self, now: Instant) -> Self {
+    self.run = match self.run {
+      ToolRun::Queued | ToolRun::Running { .. } => ToolRun::Running {
+        started_at: Some(now),
+      },
+      ToolRun::Streaming { result, .. } => ToolRun::Streaming {
+        started_at: Some(now),
+        result,
+      },
+      ToolRun::Settled {
+        ended_at, result, ..
+      } => ToolRun::Settled {
+        started_at: Some(now),
+        ended_at,
+        result,
+      },
+      ToolRun::Aborted {
+        ended_at, result, ..
+      } => ToolRun::Aborted {
+        started_at: Some(now),
+        ended_at,
+        result,
+      },
+    };
+    self
+  }
+
+  /// Consuming transition: a partial or final result frame landed. Late
+  /// partial frames on a settled run are dropped; aborted runs drop
+  /// every late frame.
+  #[must_use]
+  pub fn apply_result(mut self, result: ToolResultView, partial: bool, now: Instant) -> Self {
+    self.run = match (self.run, partial) {
+      (ToolRun::Queued, true) => ToolRun::Streaming {
+        started_at: None,
+        result,
+      },
+      (ToolRun::Queued, false) => ToolRun::Settled {
+        started_at: None,
+        ended_at: now,
+        result,
+      },
+      (ToolRun::Running { started_at } | ToolRun::Streaming { started_at, .. }, true) => {
+        ToolRun::Streaming { started_at, result }
+      }
+      (
+        ToolRun::Running { started_at }
+        | ToolRun::Streaming { started_at, .. }
+        | ToolRun::Settled { started_at, .. },
+        false,
+      ) => ToolRun::Settled {
+        started_at,
+        ended_at: now,
+        result,
+      },
+      (
+        ToolRun::Settled {
+          started_at,
+          ended_at,
+          result: previous,
+        },
+        true,
+      ) => ToolRun::Settled {
+        started_at,
+        ended_at,
+        result: previous,
+      },
+      (
+        ToolRun::Aborted {
+          started_at,
+          ended_at,
+          result: previous,
+        },
+        true | false,
+      ) => ToolRun::Aborted {
+        started_at,
+        ended_at,
+        result: previous,
+      },
+    };
+    self
+  }
+
+  /// Consuming transition: the run's failed final frame (an abort or a
+  /// provider error) settled the card with the run's error text.
+  #[must_use]
+  pub fn abort(mut self, message: &str, now: Instant) -> Self {
+    let result = ToolResultView {
+      content: vec![serde_json::json!({ "type": "text", "text": message })],
+      details: Value::Null,
+      is_error: true,
+    };
+    self.run = match self.run {
+      ToolRun::Queued => ToolRun::Aborted {
+        started_at: None,
+        ended_at: now,
+        result,
+      },
+      ToolRun::Running { started_at }
+      | ToolRun::Streaming { started_at, .. }
+      | ToolRun::Settled { started_at, .. }
+      | ToolRun::Aborted { started_at, .. } => ToolRun::Aborted {
+        started_at,
+        ended_at: now,
+        result,
+      },
+    };
+    self
+  }
+
+  /// The result so far (partial or final), `None` until the first result frame.
+  #[must_use]
+  pub fn result(&self) -> Option<&ToolResultView> {
+    match &self.run {
+      ToolRun::Queued | ToolRun::Running { .. } => None,
+      ToolRun::Streaming { result, .. }
+      | ToolRun::Settled { result, .. }
+      | ToolRun::Aborted { result, .. } => Some(result),
+    }
+  }
+
+  /// The final result, `None` while queued, running or streaming.
   fn final_result(&self) -> Option<&ToolResultView> {
-    self.result.as_ref().filter(|_| !self.result_partial)
+    match &self.run {
+      ToolRun::Settled { result, .. } | ToolRun::Aborted { result, .. } => Some(result),
+      ToolRun::Queued | ToolRun::Running { .. } | ToolRun::Streaming { .. } => None,
+    }
+  }
+
+  /// Whether the result is a partial streaming frame.
+  #[must_use]
+  pub fn result_is_partial(&self) -> bool {
+    match &self.run {
+      ToolRun::Streaming { .. } => true,
+      ToolRun::Queued
+      | ToolRun::Running { .. }
+      | ToolRun::Settled { .. }
+      | ToolRun::Aborted { .. } => false,
+    }
+  }
+
+  /// Whether the execution started (the start event, or a terminal result).
+  #[must_use]
+  pub fn started(&self) -> bool {
+    match &self.run {
+      ToolRun::Queued => false,
+      ToolRun::Running { .. } | ToolRun::Settled { .. } | ToolRun::Aborted { .. } => true,
+      ToolRun::Streaming { started_at, .. } => started_at.is_some(),
+    }
+  }
+
+  /// Whether a failed final frame aborted the card.
+  #[must_use]
+  pub fn is_aborted(&self) -> bool {
+    match &self.run {
+      ToolRun::Aborted { .. } => true,
+      ToolRun::Queued
+      | ToolRun::Running { .. }
+      | ToolRun::Streaming { .. }
+      | ToolRun::Settled { .. } => false,
+    }
   }
 
   fn wire_error(&self) -> bool {
-    self.result.as_ref().is_some_and(|result| result.is_error)
+    match &self.run {
+      ToolRun::Queued | ToolRun::Running { .. } => false,
+      ToolRun::Streaming { result, .. }
+      | ToolRun::Settled { result, .. }
+      | ToolRun::Aborted { result, .. } => result.is_error,
+    }
   }
 }
 
@@ -234,14 +427,25 @@ pub(crate) fn marks_failed(card: &ToolCallCard) -> bool {
 }
 
 pub(crate) fn panel_status(card: &ToolCallCard) -> Status {
-  if card.wire_error() {
-    Status::Error
-  } else if card.final_result().is_some() {
-    Status::Done
-  } else if card.started {
-    Status::Running
-  } else {
-    Status::Queued
+  match &card.run {
+    ToolRun::Queued => Status::Queued,
+    ToolRun::Running { .. } => Status::Running,
+    ToolRun::Streaming { started_at, result } => {
+      if result.is_error {
+        Status::Error
+      } else if started_at.is_some() {
+        Status::Running
+      } else {
+        Status::Queued
+      }
+    }
+    ToolRun::Settled { result, .. } | ToolRun::Aborted { result, .. } => {
+      if result.is_error {
+        Status::Error
+      } else {
+        Status::Done
+      }
+    }
   }
 }
 

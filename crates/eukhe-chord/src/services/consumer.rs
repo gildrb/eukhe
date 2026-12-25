@@ -368,21 +368,189 @@ impl ServiceFacade {
   }
 }
 
+type Subscription = Arc<dyn ServiceSubscription>;
+
+/// One start's install outcome.
+enum Install<P> {
+  /// The subscription is part of the phase; an older one may need closing.
+  Current(P, Option<Subscription>),
+  /// The phase moved on; the subscription must be closed.
+  Stale(P, Subscription),
+}
+
 struct SingletonBinding {
   facade: ServiceFacade,
-  state: Mutex<SingletonState>,
+  state: Mutex<SingletonPhase>,
 }
 
-struct SingletonState {
-  subscription: Option<Arc<dyn ServiceSubscription>>,
-  starting: Option<Task>,
-  active: bool,
-  revision: u64,
+/// A singleton binding's lifecycle.
+enum SingletonPhase {
+  /// Open at `revision`; no start task and no subscription.
+  Unbound { revision: u64 },
+  /// Open at `revision`; `task` starts it (or closes the prior subscription).
+  Starting { revision: u64, task: Task },
+  /// Open at `revision`; `task` attached `subscription` and finishes setup.
+  Attaching {
+    revision: u64,
+    task: Task,
+    subscription: Subscription,
+  },
+  /// Open at `revision`; `subscription` is active.
+  Bound {
+    revision: u64,
+    subscription: Subscription,
+  },
+  /// Disposed.
+  Closed,
 }
 
-impl SingletonState {
+fn transition_singleton<T>(
+  state: &Mutex<SingletonPhase>,
+  apply: impl FnOnce(SingletonPhase) -> (SingletonPhase, T),
+) -> T {
+  let mut guard = lock(state);
+  let phase = std::mem::replace(&mut *guard, SingletonPhase::Closed);
+  let (next, output) = apply(phase);
+  *guard = next;
+  output
+}
+
+impl SingletonPhase {
+  fn revision(&self) -> Option<u64> {
+    match self {
+      Self::Unbound { revision }
+      | Self::Starting { revision, .. }
+      | Self::Attaching { revision, .. }
+      | Self::Bound { revision, .. } => Some(*revision),
+      Self::Closed => None,
+    }
+  }
+
+  /// Whether this binding still serves handles.
+  fn is_active(&self) -> bool {
+    match self {
+      Self::Unbound { .. }
+      | Self::Starting { .. }
+      | Self::Attaching { .. }
+      | Self::Bound { .. } => true,
+      Self::Closed => false,
+    }
+  }
+
+  /// Whether this start's revision is active and current.
   fn is_current(&self, revision: u64) -> bool {
-    self.active && self.revision == revision
+    match self {
+      Self::Unbound { revision: current }
+      | Self::Starting {
+        revision: current, ..
+      }
+      | Self::Attaching {
+        revision: current, ..
+      }
+      | Self::Bound {
+        revision: current, ..
+      } => *current == revision,
+      Self::Closed => false,
+    }
+  }
+
+  /// Begin a rebind to `revision`: take the old subscription to close.
+  fn rebind(self, revision: u64) -> (Self, Option<Subscription>) {
+    match self {
+      Self::Closed => (Self::Closed, None),
+      Self::Unbound { .. } | Self::Starting { .. } => (Self::Unbound { revision }, None),
+      Self::Attaching { subscription, .. } | Self::Bound { subscription, .. } => {
+        (Self::Unbound { revision }, Some(subscription))
+      }
+    }
+  }
+
+  /// Attach the task spawned for `revision`.
+  fn attach_task(self, revision: u64, task: Task) -> Self {
+    match self {
+      Self::Unbound { revision: current } if current == revision => {
+        Self::Starting { revision, task }
+      }
+      other => other,
+    }
+  }
+
+  /// Install the transport subscription at `revision`.
+  fn install(self, revision: u64, subscription: Subscription) -> Install<Self> {
+    match self {
+      Self::Starting {
+        revision: current,
+        task,
+      } if current == revision => Install::Current(
+        Self::Attaching {
+          revision,
+          task,
+          subscription,
+        },
+        None,
+      ),
+      Self::Attaching {
+        revision: current,
+        task,
+        subscription: old,
+      } if current == revision => Install::Current(
+        Self::Attaching {
+          revision,
+          task,
+          subscription,
+        },
+        Some(old),
+      ),
+      Self::Bound {
+        revision: current,
+        subscription: old,
+      } if current == revision => Install::Current(
+        Self::Bound {
+          revision,
+          subscription,
+        },
+        Some(old),
+      ),
+      Self::Unbound { revision: current } if current == revision => {
+        Install::Stale(Self::Unbound { revision: current }, subscription)
+      }
+      other => Install::Stale(other, subscription),
+    }
+  }
+
+  /// Setup finished: drop the task and keep the active subscription.
+  fn finish_start(self) -> Self {
+    match self {
+      Self::Attaching {
+        revision,
+        task: _,
+        subscription,
+      } => Self::Bound {
+        revision,
+        subscription,
+      },
+      other => other,
+    }
+  }
+
+  /// Dispose: drop the phase and hand back resources to settle.
+  fn close(self) -> (Self, Option<Task>, Option<Subscription>) {
+    match self {
+      Self::Closed | Self::Unbound { .. } => (Self::Closed, None, None),
+      Self::Starting { task, .. } => (Self::Closed, Some(task), None),
+      Self::Attaching {
+        task, subscription, ..
+      } => (Self::Closed, Some(task), Some(subscription)),
+      Self::Bound { subscription, .. } => (Self::Closed, None, Some(subscription)),
+    }
+  }
+
+  /// The start task to await, while it is still attached.
+  fn task(&self) -> Option<Task> {
+    match self {
+      Self::Starting { task, .. } | Self::Attaching { task, .. } => Some(task.clone()),
+      Self::Unbound { .. } | Self::Bound { .. } | Self::Closed => None,
+    }
   }
 }
 
@@ -482,20 +650,207 @@ struct KeyedBinding {
   assert_access: AccessGuard,
   owner: Weak<BindingInner>,
   instances: InstanceDirectory<KeyedInstance>,
-  state: Mutex<KeyedState>,
+  state: Mutex<KeyedPhase>,
 }
 
-struct KeyedState {
-  subscription: Option<Arc<dyn ServiceSubscription>>,
-  starting: Option<Task>,
-  closed: bool,
-  bound: bool,
-  revision: u64,
+/// A keyed binding's lifecycle.
+enum KeyedPhase {
+  /// Open, unbound at `revision`.
+  Unbound { revision: u64 },
+  /// Open, bound at `revision`, with no start task or subscription.
+  BoundIdle { revision: u64 },
+  /// Open, bound at `revision`, starting with `task`.
+  Starting { revision: u64, task: Task },
+  /// Open, bound at `revision`; `task` attached `subscription` and finishes setup.
+  Attaching {
+    revision: u64,
+    task: Task,
+    subscription: Subscription,
+  },
+  /// Open, bound at `revision`; `subscription` is active.
+  Bound {
+    revision: u64,
+    subscription: Subscription,
+  },
+  /// Closed.
+  Closed,
 }
 
-impl KeyedState {
+fn transition_keyed<T>(
+  state: &Mutex<KeyedPhase>,
+  apply: impl FnOnce(KeyedPhase) -> (KeyedPhase, T),
+) -> T {
+  let mut guard = lock(state);
+  let phase = std::mem::replace(&mut *guard, KeyedPhase::Closed);
+  let (next, output) = apply(phase);
+  *guard = next;
+  output
+}
+
+impl KeyedPhase {
+  fn revision(&self) -> Option<u64> {
+    match self {
+      Self::Unbound { revision }
+      | Self::BoundIdle { revision }
+      | Self::Starting { revision, .. }
+      | Self::Attaching { revision, .. }
+      | Self::Bound { revision, .. } => Some(*revision),
+      Self::Closed => None,
+    }
+  }
+
+  fn is_open(&self) -> bool {
+    match self {
+      Self::Unbound { .. }
+      | Self::BoundIdle { .. }
+      | Self::Starting { .. }
+      | Self::Attaching { .. }
+      | Self::Bound { .. } => true,
+      Self::Closed => false,
+    }
+  }
+
+  /// Whether this binding is open, at `revision`, and bound as `bound`.
   fn is_current(&self, revision: u64, bound: bool) -> bool {
-    !self.closed && self.revision == revision && self.bound == bound
+    match self {
+      Self::Closed => false,
+      Self::Unbound { revision: current } => !bound && *current == revision,
+      Self::BoundIdle { revision: current }
+      | Self::Starting {
+        revision: current, ..
+      }
+      | Self::Attaching {
+        revision: current, ..
+      }
+      | Self::Bound {
+        revision: current, ..
+      } => bound && *current == revision,
+    }
+  }
+
+  /// Whether a new start should begin, and at which revision.
+  fn idle_start(&self) -> Option<u64> {
+    match self {
+      Self::BoundIdle { revision } => Some(*revision),
+      Self::Unbound { .. }
+      | Self::Starting { .. }
+      | Self::Attaching { .. }
+      | Self::Bound { .. }
+      | Self::Closed => None,
+    }
+  }
+
+  /// Rebind to `bound` at `revision`: take the old resources to settle.
+  fn rebind(self, bound: bool, revision: u64) -> (Self, Option<Task>, Option<Subscription>) {
+    let next = if bound {
+      Self::BoundIdle { revision }
+    } else {
+      Self::Unbound { revision }
+    };
+    match self {
+      Self::Closed => (Self::Closed, None, None),
+      Self::Unbound { .. } | Self::BoundIdle { .. } => (next, None, None),
+      Self::Starting { task, .. } => (next, Some(task), None),
+      Self::Attaching {
+        task, subscription, ..
+      } => (next, Some(task), Some(subscription)),
+      Self::Bound { subscription, .. } => (next, None, Some(subscription)),
+    }
+  }
+
+  /// Attach the task spawned for `revision`.
+  fn attach_task(self, revision: u64, task: Task) -> Self {
+    match self {
+      Self::BoundIdle { revision: current } if current == revision => {
+        Self::Starting { revision, task }
+      }
+      Self::Starting {
+        revision: current, ..
+      } if current == revision => Self::Starting { revision, task },
+      other => other,
+    }
+  }
+
+  /// Install the transport subscription at `revision`.
+  fn install(self, revision: u64, subscription: Subscription) -> Install<Self> {
+    match self {
+      Self::Starting {
+        revision: current,
+        task,
+      } if current == revision => Install::Current(
+        Self::Attaching {
+          revision,
+          task,
+          subscription,
+        },
+        None,
+      ),
+      Self::Attaching {
+        revision: current,
+        task,
+        subscription: old,
+      } if current == revision => Install::Current(
+        Self::Attaching {
+          revision,
+          task,
+          subscription,
+        },
+        Some(old),
+      ),
+      Self::Bound {
+        revision: current,
+        subscription: old,
+      } if current == revision => Install::Current(
+        Self::Bound {
+          revision,
+          subscription,
+        },
+        Some(old),
+      ),
+      Self::BoundIdle { revision: current } if current == revision => Install::Current(
+        Self::Bound {
+          revision,
+          subscription,
+        },
+        None,
+      ),
+      other => Install::Stale(other, subscription),
+    }
+  }
+
+  /// Setup finished: drop the task and keep the active subscription.
+  fn finish_start(self) -> Self {
+    match self {
+      Self::Attaching {
+        revision,
+        task: _,
+        subscription,
+      } => Self::Bound {
+        revision,
+        subscription,
+      },
+      other => other,
+    }
+  }
+
+  /// Close: drop the phase and hand back resources to settle.
+  fn close(self) -> (Self, Option<Task>, Option<Subscription>) {
+    match self {
+      Self::Closed | Self::Unbound { .. } | Self::BoundIdle { .. } => (Self::Closed, None, None),
+      Self::Starting { task, .. } => (Self::Closed, Some(task), None),
+      Self::Attaching {
+        task, subscription, ..
+      } => (Self::Closed, Some(task), Some(subscription)),
+      Self::Bound { subscription, .. } => (Self::Closed, None, Some(subscription)),
+    }
+  }
+
+  /// The start task to await, while it is still attached.
+  fn task(&self) -> Option<Task> {
+    match self {
+      Self::Starting { task, .. } | Self::Attaching { task, .. } => Some(task.clone()),
+      Self::Unbound { .. } | Self::BoundIdle { .. } | Self::Bound { .. } | Self::Closed => None,
+    }
   }
 }
 
@@ -508,7 +863,7 @@ impl KeyedBinding {
   }
 
   fn observe(self: &Arc<Self>, handler: ServiceObserver) -> Result<Disposer, ChordError> {
-    if lock(&self.state).closed {
+    if !lock(&self.state).is_open() {
       return Err(ChordError::error("Remote keyed service binding is closed"));
     }
     let observation = Observation::default();
@@ -525,13 +880,12 @@ impl KeyedBinding {
       },
     );
     let stop = self.instances.observe(Arc::new(wrapper))?;
-    let start = {
-      let state = lock(&self.state);
-      (state.bound && state.starting.is_none()).then_some(state.revision)
-    };
+    let start = lock(&self.state).idle_start();
     if let Some(revision) = start {
       let starting = spawn_eager(Arc::clone(self).start(revision));
-      lock(&self.state).starting = Some(starting.clone());
+      transition_keyed(&self.state, |phase| {
+        (phase.attach_task(revision, starting.clone()), ())
+      });
       let binding = Arc::downgrade(self);
       spawn_detached(async move {
         if let Err(error) = starting.await {
@@ -583,16 +937,21 @@ impl KeyedBinding {
   }
 
   async fn rebind(self: Arc<Self>, bound: bool, context: Context) -> Result<(), ChordError> {
-    let revision = {
-      let mut state = lock(&self.state);
-      if state.closed {
-        return Ok(());
-      }
-      state.bound = bound;
-      state.revision += 1;
-      state.revision
+    let (starting, subscription, revision) =
+      transition_keyed(&self.state, |phase| match phase.revision() {
+        None => (KeyedPhase::Closed, (None, None, None)),
+        Some(current) => {
+          let revision = current + 1;
+          let (next, task, subscription) = phase.rebind(bound, revision);
+          (next, (task, subscription, Some(revision)))
+        }
+      });
+    let Some(revision) = revision else {
+      return Ok(());
     };
-    self.reset(&context, WaitForStarting::No).await?;
+    self
+      .reset(&context, WaitForStarting::No, starting, subscription)
+      .await?;
     {
       let state = lock(&self.state);
       if !state.is_current(revision, bound) {
@@ -601,7 +960,9 @@ impl KeyedBinding {
     }
     if bound && self.instances.observer_count() > 0 {
       let starting = spawn_eager(Arc::clone(&self).start(revision));
-      lock(&self.state).starting = Some(starting.clone());
+      transition_keyed(&self.state, |phase| {
+        (phase.attach_task(revision, starting.clone()), ())
+      });
       starting.await?;
     }
     Ok(())
@@ -609,31 +970,35 @@ impl KeyedBinding {
 
   fn ready(&self) -> Task {
     lock(&self.state)
-      .starting
-      .clone()
+      .task()
       .unwrap_or_else(|| ready_task(Ok(())))
   }
 
   async fn close(self: Arc<Self>, context: Context) -> Result<(), ChordError> {
-    {
-      let mut state = lock(&self.state);
-      if state.closed {
-        return Ok(());
+    let Some((starting, subscription)) = transition_keyed(&self.state, |phase| match phase {
+      KeyedPhase::Closed => (KeyedPhase::Closed, None),
+      open => {
+        let (next, task, subscription) = open.close();
+        (next, Some((task, subscription)))
       }
-      state.closed = true;
-      state.revision += 1;
-    }
-    self.reset(&context, WaitForStarting::Yes).await?;
+    }) else {
+      return Ok(());
+    };
+    self
+      .reset(&context, WaitForStarting::Yes, starting, subscription)
+      .await?;
     self.instances.dispose();
     Ok(())
   }
 
-  async fn reset(&self, context: &Context, wait: WaitForStarting) -> Result<(), ChordError> {
+  async fn reset(
+    &self,
+    context: &Context,
+    wait: WaitForStarting,
+    starting: Option<Task>,
+    subscription: Option<Subscription>,
+  ) -> Result<(), ChordError> {
     self.instances.reset();
-    let (starting, subscription) = {
-      let mut state = lock(&self.state);
-      (state.starting.take(), state.subscription.take())
-    };
     let starting = async move {
       if let (WaitForStarting::Yes, Some(starting)) = (wait, starting) {
         drop(starting.await);
@@ -661,7 +1026,7 @@ impl KeyedBinding {
           ServiceMode::Keyed,
           Arc::new(move |update, context| {
             if let Some(binding) = listener_binding.upgrade() {
-              if lock(&binding.state).revision == revision {
+              if lock(&binding.state).revision() == Some(revision) {
                 binding.update(update, context);
               }
             }
@@ -679,7 +1044,9 @@ impl KeyedBinding {
     if stale {
       return subscription.close(&BACKGROUND_CONTEXT).await;
     }
-    lock(&self.state).subscription = Some(Arc::clone(&subscription));
+    if !install_keyed(&self.state, revision, &subscription) {
+      return subscription.close(&BACKGROUND_CONTEXT).await;
+    }
     let snapshot = subscription.snapshot();
     if !snapshot_matches(snapshot, self.service.id(), ServiceMode::Keyed) {
       return Err(ChordError::error(format!(
@@ -691,11 +1058,13 @@ impl KeyedBinding {
       self.spawn(instance, &service_delivery_context())?;
     }
     subscription.activate()?;
-    self.instances.ready()
+    self.instances.ready()?;
+    transition_keyed(&self.state, |phase| (phase.finish_start(), ()));
+    Ok(())
   }
 
   fn update(self: &Arc<Self>, update: ServiceProviderUpdate, context: &Context) {
-    if lock(&self.state).closed {
+    if !lock(&self.state).is_open() {
       return;
     }
     if let Err(error) = self.apply(update, context) {
@@ -780,7 +1149,7 @@ impl KeyedBinding {
         *lock(&instance_active)
           && binding
             .upgrade()
-            .is_some_and(|binding| !lock(&binding.state).closed)
+            .is_some_and(|binding| lock(&binding.state).is_open())
       }),
       Arc::clone(&self.assert_access),
       Arc::clone(&self.report),
@@ -983,7 +1352,7 @@ impl RemoteServiceBinding {
             Arc::new(move || {
               let active = weak
                 .upgrade()
-                .is_some_and(|binding| lock(&binding.state).active);
+                .is_some_and(|binding| lock(&binding.state).is_active());
               active
                 && binding_inner.upgrade().is_some_and(|inner| {
                   let state = lock(&inner.state);
@@ -993,12 +1362,7 @@ impl RemoteServiceBinding {
             inner.handle_access(),
             Arc::clone(&inner.report),
           ),
-          state: Mutex::new(SingletonState {
-            subscription: None,
-            starting: None,
-            active: true,
-            revision: 0,
-          }),
+          state: Mutex::new(SingletonPhase::Unbound { revision: 0 }),
         }
       });
       state
@@ -1015,7 +1379,9 @@ impl RemoteServiceBinding {
         Arc::clone(&binding),
         revision,
       ));
-      lock(&binding.state).starting = Some(starting.clone());
+      transition_singleton(&binding.state, |phase| {
+        (phase.attach_task(revision, starting.clone()), ())
+      });
       let weak_binding = Arc::downgrade(&binding);
       let weak_inner = Arc::downgrade(inner);
       spawn_detached(async move {
@@ -1062,12 +1428,10 @@ impl RemoteServiceBinding {
           assert_access: inner.handle_access(),
           owner: Arc::downgrade(inner),
           instances: InstanceDirectory::new(Readiness::Pending, Arc::clone(&inner.report)),
-          state: Mutex::new(KeyedState {
-            subscription: None,
-            starting: None,
-            closed: false,
-            bound: state.bound,
-            revision: 0,
+          state: Mutex::new(if state.bound {
+            KeyedPhase::BoundIdle { revision: 0 }
+          } else {
+            KeyedPhase::Unbound { revision: 0 }
           }),
         });
         state
@@ -1094,8 +1458,8 @@ impl RemoteServiceBinding {
           state.assert_live()?;
           let mut starts = vec![state.binding_transition.clone()];
           for binding in state.singletons.values() {
-            if let Some(starting) = &lock(&binding.state).starting {
-              starts.push(starting.clone());
+            if let Some(starting) = lock(&binding.state).task() {
+              starts.push(starting);
             }
           }
           for binding in state.keyed.values() {
@@ -1139,10 +1503,17 @@ impl RemoteServiceBinding {
       };
       let mut transitions = Vec::new();
       for (service_id, binding) in singletons {
-        let (subscription, revision) = {
-          let mut state = lock(&binding.state);
-          state.revision += 1;
-          (state.subscription.take(), state.revision)
+        let (subscription, revision) =
+          transition_singleton(&binding.state, |phase| match phase.revision() {
+            None => (SingletonPhase::Closed, (None, None)),
+            Some(current) => {
+              let revision = current + 1;
+              let (next, subscription) = phase.rebind(revision);
+              (next, (subscription, Some(revision)))
+            }
+          });
+        let Some(revision) = revision else {
+          continue;
         };
         binding.facade.clear();
         let starting = spawn_eager({
@@ -1160,7 +1531,9 @@ impl RemoteServiceBinding {
             Ok(())
           }
         });
-        lock(&binding.state).starting = Some(starting.clone());
+        transition_singleton(&binding.state, |phase| {
+          (phase.attach_task(revision, starting.clone()), ())
+        });
         transitions.push(starting);
       }
       for binding in keyed {
@@ -1198,11 +1571,10 @@ impl RemoteServiceBinding {
       };
       let mut closes: Vec<BoxFuture<'static, Result<(), ChordError>>> = Vec::new();
       for binding in singletons {
-        let (starting, subscription) = {
-          let mut state = lock(&binding.state);
-          state.active = false;
-          (state.starting.clone(), state.subscription.clone())
-        };
+        let (starting, subscription) = transition_singleton(&binding.state, |phase| {
+          let (next, task, subscription) = phase.close();
+          (next, (task, subscription))
+        });
         binding.facade.clear();
         if let Some(starting) = starting {
           closes.push(starting.map(|_ignored| Ok(())).boxed());
@@ -1294,7 +1666,9 @@ async fn start_singleton(
   if stale {
     return subscription.close(&BACKGROUND_CONTEXT).await;
   }
-  lock(&binding.state).subscription = Some(Arc::clone(&subscription));
+  if !install_singleton(&binding.state, revision, &subscription) {
+    return subscription.close(&BACKGROUND_CONTEXT).await;
+  }
   let snapshot = subscription.snapshot();
   if !snapshot_matches(snapshot, &service_id, ServiceMode::Singleton)
     || snapshot.instances.len() != 1
@@ -1306,7 +1680,31 @@ async fn start_singleton(
   binding
     .facade
     .install(&snapshot.instances[0], &service_delivery_context())?;
-  subscription.activate()
+  subscription.activate()?;
+  transition_singleton(&binding.state, |phase| (phase.finish_start(), ()));
+  Ok(())
+}
+
+fn install_singleton(
+  state: &Mutex<SingletonPhase>,
+  revision: u64,
+  subscription: &Subscription,
+) -> bool {
+  transition_singleton(state, |phase| {
+    match phase.install(revision, Arc::clone(subscription)) {
+      Install::Current(next, _replaced) => (next, true),
+      Install::Stale(next, _stale) => (next, false),
+    }
+  })
+}
+
+fn install_keyed(state: &Mutex<KeyedPhase>, revision: u64, subscription: &Subscription) -> bool {
+  transition_keyed(state, |phase| {
+    match phase.install(revision, Arc::clone(subscription)) {
+      Install::Current(next, _replaced) => (next, true),
+      Install::Stale(next, _stale) => (next, false),
+    }
+  })
 }
 
 fn apply_singleton_update(

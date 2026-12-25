@@ -218,14 +218,35 @@ async fn worker_peer_ticket_auth_and_self_target() {
 
 #[test]
 fn worker_states_match_ts_names() {
+  use crate::registry::RoutePhase;
   use DaemonWorkerLifecycle as L;
-  assert_eq!(effective_worker_state(true, L::Ready, true), "stopping");
-  assert_eq!(effective_worker_state(true, L::Failed, false), "failed");
-  assert_eq!(effective_worker_state(false, L::Ready, false), "recovering");
-  assert_eq!(effective_worker_state(true, L::Ready, false), "ready");
-  assert_eq!(effective_worker_state(true, L::Starting, false), "starting");
+  let connected = RoutePhase::Connected {
+    session_ready: true,
+  };
+  let disconnected = RoutePhase::Disconnected;
   assert_eq!(
-    effective_worker_state(false, L::Recovering, false),
+    effective_worker_state(connected, L::Ready, true),
+    "stopping"
+  );
+  assert_eq!(
+    effective_worker_state(connected, L::Failed, false),
+    "failed"
+  );
+  assert_eq!(
+    effective_worker_state(disconnected, L::Ready, false),
     "recovering"
+  );
+  assert_eq!(effective_worker_state(connected, L::Ready, false), "ready");
+  assert_eq!(
+    effective_worker_state(connected, L::Starting, false),
+    "starting"
+  );
+  assert_eq!(
+    effective_worker_state(disconnected, L::Recovering, false),
+    "recovering"
+  );
+  assert_eq!(
+    effective_worker_state(RoutePhase::Retired, L::Ready, false),
+    "stopping"
   );
 }

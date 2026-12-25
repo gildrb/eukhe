@@ -48,11 +48,11 @@ use super::registry::{read_children, ChildRow, ChildStatus, CHILD_USAGE_KEY};
 use super::task::{report_request_id, CHILD_TASK_KIND};
 use super::work_list::{ItemAccount, ItemMark};
 use super::{
-  mark_child_replied, Children, ChildrenConfig, RlmChildCancelRequest, RlmChildCommandRequest,
-  RlmChildDeleteRequest, RlmChildHandbackRequest, RlmChildListing, RlmChildObservation,
-  RlmChildPauseRequest, RlmChildPromptRequest, RlmChildRunState, RlmChildSession,
-  RlmChildSpawnRequest, RlmChildVerdict, RlmChildWaitRequest, RlmHostFuture, RlmRenameRequest,
-  RlmRenameTarget, RlmSubagentHost, RunPause,
+  mark_child_replied, ChildRun, Children, ChildrenConfig, RlmChildCancelRequest,
+  RlmChildCommandRequest, RlmChildDeleteRequest, RlmChildHandbackRequest, RlmChildListing,
+  RlmChildObservation, RlmChildOutcome, RlmChildPauseRequest, RlmChildPromptRequest,
+  RlmChildRunState, RlmChildSession, RlmChildSpawnRequest, RlmChildVerdict, RlmChildWaitRequest,
+  RlmHostFuture, RlmRenameRequest, RlmRenameTarget, RlmSubagentHost, RunPause,
 };
 use super::{HandbackChecks, RlmChildCheckRequest, RlmChildHandback};
 use crate::child_workspace::{CheckRun, ScopedHandback};
@@ -112,6 +112,40 @@ struct FakeHost {
   state: Mutex<FakeState>,
   changed: tokio::sync::watch::Sender<u64>,
   checks_open: tokio::sync::watch::Sender<bool>,
+}
+
+fn outcome_of(
+  state: RlmChildRunState,
+  progress: Option<u64>,
+  answer: Option<String>,
+  paused: bool,
+  acceptance: Option<RlmChildVerdict>,
+  items: Option<ItemAccount>,
+) -> RlmChildOutcome {
+  match state {
+    RlmChildRunState::Running => RlmChildOutcome::Running { progress, paused },
+    RlmChildRunState::Idle { pending_jobs } => RlmChildOutcome::Idle {
+      pending_jobs,
+      progress,
+      paused,
+    },
+    RlmChildRunState::Answered { answer_preview } => RlmChildOutcome::Answered {
+      answer_preview,
+      progress,
+      answer,
+      paused,
+      acceptance,
+      items,
+    },
+    RlmChildRunState::Failed { failure, error } => RlmChildOutcome::Failed {
+      failure,
+      error,
+      progress,
+      paused,
+      acceptance,
+      items,
+    },
+  }
 }
 
 impl FakeHost {
@@ -209,14 +243,13 @@ impl RlmSubagentHost for FakeHost {
                 }
                 *token
               });
+              let answer = fake.answers.get(&request.session_id).cloned();
+              let paused = fake.paused.contains(&request.session_id);
+              let acceptance = fake.verdicts.get(&request.session_id).cloned();
+              let items = fake.items.get(&request.session_id).cloned();
               return Ok(RlmChildObservation {
-                state,
+                state: outcome_of(state, progress, answer, paused, acceptance, items),
                 usage: fake.usage.get(&request.session_id).copied(),
-                progress,
-                answer: fake.answers.get(&request.session_id).cloned(),
-                paused: fake.paused.contains(&request.session_id),
-                acceptance: fake.verdicts.get(&request.session_id).cloned(),
-                items: fake.items.get(&request.session_id).cloned(),
               });
             }
           }
@@ -229,13 +262,11 @@ impl RlmSubagentHost for FakeHost {
       tokio::time::timeout(budget, wait)
         .await
         .unwrap_or(Ok(RlmChildObservation {
-          state: RlmChildRunState::Running,
+          state: RlmChildOutcome::Running {
+            progress: None,
+            paused: false,
+          },
           usage: None,
-          progress: None,
-          answer: None,
-          paused: false,
-          acceptance: None,
-          items: None,
         }))
     })
   }
@@ -823,7 +854,7 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   let row = spawn_child(&first, &setup).await;
   let task_id = row.task_id;
   assert_eq!(host.spawn_keys(), [format!("rlm:{task_id}:spawn")]);
-  assert_eq!(row.status, ChildStatus::Running);
+  assert_eq!(row.status(), ChildStatus::Running);
   assert_eq!(
     row.session_dir.as_deref(),
     Some(&*format!("/children/{}", row.rlm_child_id))
@@ -918,8 +949,8 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   second.root.wait_for_idle(cx()).await.unwrap();
   assert_eq!(user_texts(&second.root, "[child-exited").await, [report]);
   let row = row_of(&second.harness, task_id).await.unwrap();
-  assert!(row.settled);
-  assert_eq!(row.status, ChildStatus::Done);
+  assert!(row.settled());
+  assert_eq!(row.status(), ChildStatus::Done);
   assert!(
     row.answer.is_none(),
     "full results stay outside roster rows"
@@ -1069,10 +1100,14 @@ async fn a_child_that_replied_settles_without_a_notice() {
   assert_eq!(
     row_of(&opened.harness, row.task_id).await.unwrap(),
     ChildRow {
-      status: ChildStatus::Done,
-      answer_preview: Some("done".to_owned()),
+      run: ChildRun::Done {
+        answer_preview: Some("done".to_owned()),
+        acceptance: row.run.acceptance().cloned(),
+        error: None,
+        settled: true,
+        read: row.read(),
+      },
       replied_since_task: true,
-      settled: true,
       ..row.clone()
     }
   );
@@ -1275,8 +1310,11 @@ async fn an_idle_child_with_a_pending_job_keeps_its_task_running() {
   })
   .await;
   let watched = row_of(&opened.harness, row.task_id).await.unwrap();
-  assert_eq!(watched.status, ChildStatus::Running);
-  assert!(!watched.settled, "an idle child with a pending job settled");
+  assert_eq!(watched.status(), ChildStatus::Running);
+  assert!(
+    !watched.settled(),
+    "an idle child with a pending job settled"
+  );
   assert_eq!(
     user_texts(&opened.root, "[child-").await,
     Vec::<String>::new()
@@ -1330,8 +1368,8 @@ async fn a_child_run_ended_by_a_provider_error_reports_a_typed_failure() {
     .unwrap();
   opened.root.wait_for_idle(cx()).await.unwrap();
   let failed = row_of(&opened.harness, row.task_id).await.unwrap();
-  assert_eq!(failed.status, ChildStatus::Error);
-  assert_eq!(failed.error.as_deref(), Some(error));
+  assert_eq!(failed.status(), ChildStatus::Error);
+  assert_eq!(failed.run.error(), Some(error));
   assert_eq!(
         user_texts(&opened.root, "[child-").await,
         vec![format!(
@@ -1529,7 +1567,7 @@ async fn delete_inactive_child_refuses_a_running_child_and_deletes_a_settled_one
   eventually(|| async {
     row_of(&opened.harness, task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   let deleted = super::delete_inactive_child(

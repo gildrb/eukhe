@@ -54,7 +54,7 @@ impl Supervisor {
   fn probes(&self, resident: &Arc<ResidentWorker>, epoch: u64) -> bool {
     resident.connection_is_current(epoch)
       && !self.is_stopping(resident)
-      && !resident.route_state().retired
+      && !resident.route_state().is_retired()
   }
 
   async fn ping(&self, resident: &Arc<ResidentWorker>, wait_ms: u64) -> Ping {

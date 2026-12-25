@@ -81,8 +81,8 @@ pub struct Args {
   pub append_system_prompt: Vec<SystemPromptInput>,
   pub thinking: Option<ModelThinkingLevel>,
   pub continue_: bool,
-  pub resume_bare: bool,
-  pub resume: Option<String>,
+  /// `--resume`'s three-way state: absent, bare, or with a selector.
+  pub resume: Resume,
   pub help: bool,
   pub version: bool,
   pub mode: Option<Mode>,
@@ -124,17 +124,46 @@ pub struct Args {
   pub diagnostics: Vec<Diagnostic>,
 }
 
-impl Args {
-  pub fn has_resume(&self) -> bool {
-    self.resume_bare || self.resume.is_some()
+/// The `--resume` flag: absent, bare, or with a selector.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Resume {
+  #[default]
+  Absent,
+  Bare,
+  Selector(String),
+}
+
+impl Resume {
+  /// The state a `--resume` selector names: empty is the bare flag.
+  #[must_use]
+  pub fn from_selector(selector: &str) -> Self {
+    if selector.is_empty() {
+      Self::Bare
+    } else {
+      Self::Selector(selector.to_owned())
+    }
   }
 
-  fn set_resume(&mut self, selector: &str) {
-    if selector.is_empty() {
-      self.resume_bare = true;
-    } else {
-      self.resume = Some(selector.to_owned());
+  /// Whether `--resume` appeared, with or without a selector.
+  #[must_use]
+  pub fn is_present(&self) -> bool {
+    match self {
+      Self::Absent => false,
+      Self::Bare | Self::Selector(_) => true,
     }
+  }
+}
+
+impl Args {
+  pub fn has_resume(&self) -> bool {
+    self.resume.is_present()
+  }
+
+  /// Set `--resume`, consuming the old args.
+  #[must_use]
+  pub fn with_resume(mut self, selector: &str) -> Self {
+    self.resume = Resume::from_selector(selector);
+    self
   }
 }
 
@@ -390,7 +419,7 @@ pub fn parse_args(args: &[String]) -> Args {
         let selector = tokens
           .next_if(|next| is_selector(next))
           .map_or("", String::as_str);
-        result.set_resume(selector);
+        result = result.with_resume(selector);
       }
       "--system-prompt" => {
         result.system_prompt = Some(SystemPromptInput::Text(require_value!(arg).to_owned()));
@@ -592,7 +621,7 @@ pub fn parse_args(args: &[String]) -> Args {
         }
       }
       _ if arg.starts_with("--resume=") => {
-        result.set_resume(&arg["--resume=".len()..]);
+        result = result.with_resume(&arg["--resume=".len()..]);
       }
       _ if arg.starts_with("--export=") => {
         result.diagnostics.push(Diagnostic::error(

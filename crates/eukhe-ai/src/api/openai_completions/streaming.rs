@@ -8,9 +8,7 @@ use crate::types::IndexMap;
 use super::convert::{
   append_openai_reasoning_detail, is_openai_reasoning_detail, reasoning_signature, REASONING_FIELDS,
 };
-use crate::api::constrained_sampling::{
-  append_grammar_tool_input_json_delta, GrammarInputClose, GrammarToolInputJsonBuffer,
-};
+use crate::api::constrained_sampling::{GrammarInputClose, GrammarToolInputJson};
 use crate::models::calculate_cost;
 use crate::types::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonValue, Model, Partial,
@@ -26,7 +24,7 @@ use self::leaked_thinking::{LeakedThinkingScanner, Scanned};
 #[derive(Debug, Clone)]
 struct CustomInput {
   property: String,
-  json_buffer: GrammarToolInputJsonBuffer,
+  json_buffer: GrammarToolInputJson,
 }
 
 impl CustomInput {
@@ -42,9 +40,11 @@ impl CustomInput {
       .and_then(JsonValue::as_str)
       .unwrap_or_default();
     let next = format!("{current}{input}");
-    let delta =
-      append_grammar_tool_input_json_delta(&mut self.json_buffer, &self.property, &next, close)
-        .map_err(thrown)?;
+    let buffer = std::mem::take(&mut self.json_buffer);
+    let (buffer, delta) = buffer
+      .append(&self.property, &next, close)
+      .map_err(thrown)?;
+    self.json_buffer = buffer;
     call.arguments.clear();
     call
       .arguments
@@ -384,7 +384,7 @@ impl<'a> StreamState<'a> {
         .insert(property.clone(), JsonValue::String(String::new()));
       scratch.custom_input = Some(CustomInput {
         property,
-        json_buffer: GrammarToolInputJsonBuffer::default(),
+        json_buffer: GrammarToolInputJson::default(),
       });
       scratch.partial_args.clear();
     }

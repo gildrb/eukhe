@@ -25,18 +25,20 @@ fn a_forward_card_shows_the_users_words_and_the_note_at_every_detail() {
     id: "c1".to_string(),
     name: crate::tool_card::ToolName::WorkerForward,
     args: json!({"kind": "redirect", "note": "stop the refactor"}),
-    started: true,
-    result: Some(ToolResultView {
-      content: vec![json!({"type": "text", "text": "forwarded"})],
-      details: json!({
-          "deliveryKind": "redirect",
-          "userMessages": ["actually, keep the old API"],
-          "note": "stop the refactor",
-          "worker": "worker",
-      }),
-      is_error: false,
-    }),
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: None,
+      ended_at: std::time::Instant::now(),
+      result: ToolResultView {
+        content: vec![json!({"type": "text", "text": "forwarded"})],
+        details: json!({
+            "deliveryKind": "redirect",
+            "userMessages": ["actually, keep the old API"],
+            "note": "stop the refactor",
+            "worker": "worker",
+        }),
+        is_error: false,
+      },
+    },
   };
   let rows = text(&card);
   assert_eq!(rows.len(), 4, "{rows:?}");

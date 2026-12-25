@@ -9,9 +9,7 @@ use eukhe_types::pi_ai::TextSignaturePhase;
 
 use super::tags::{EventType, ItemType, PartType};
 use super::{GrammarToolInputProperties, JsonObject};
-use crate::api::constrained_sampling::{
-  append_grammar_tool_input_json_delta, GrammarInputClose, GrammarToolInputJsonBuffer,
-};
+use crate::api::constrained_sampling::{GrammarInputClose, GrammarToolInputJson};
 use crate::models::{apply_service_tier_pricing, calculate_cost};
 use crate::types::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonValue, Model,
@@ -102,7 +100,7 @@ fn join_parts(
 #[derive(Debug, Clone)]
 struct CustomInput {
   property: String,
-  json_buffer: GrammarToolInputJsonBuffer,
+  json_buffer: GrammarToolInputJson,
 }
 
 impl CustomInput {
@@ -120,8 +118,9 @@ impl CustomInput {
     input: String,
     close: GrammarInputClose,
   ) -> Result<Option<String>, Thrown> {
-    let delta =
-      append_grammar_tool_input_json_delta(&mut self.json_buffer, &self.property, &input, close)?;
+    let buffer = std::mem::take(&mut self.json_buffer);
+    let (buffer, delta) = buffer.append(&self.property, &input, close)?;
+    self.json_buffer = buffer;
     block
       .arguments
       .insert(self.property.clone(), JsonValue::String(input));
@@ -260,7 +259,7 @@ impl<'a> Processor<'a> {
           arguments.insert(property.clone(), input);
           ToolScratch::Custom(CustomInput {
             property,
-            json_buffer: GrammarToolInputJsonBuffer::default(),
+            json_buffer: GrammarToolInputJson::default(),
           })
         } else {
           let partial = item

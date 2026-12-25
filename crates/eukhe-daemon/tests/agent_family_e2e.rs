@@ -221,7 +221,7 @@ async fn spawn_settled_child(
       })
       .await
       .expect("wait for the child");
-    match observation.state {
+    match observation.state.run_state() {
       RlmChildRunState::Answered { .. } => return child,
       RlmChildRunState::Failed { failure, error } => panic!(
         "child {name} spawn turn failed ({failure}): {error}; daemon log tail: {}",

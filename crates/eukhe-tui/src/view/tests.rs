@@ -3,7 +3,7 @@ use crate::chat::{AssistantMessage, MessageBlock};
 use crate::keybindings::HOST_ALT_LABEL;
 use crate::style::Modifier;
 use crate::theme::{ColorMode, Theme, ThemeBg, ThemeColor};
-use crate::tool_card::{ToolCallCard, ToolResultView};
+use crate::tool_card::{ToolCallCard, ToolResultView, ToolRun};
 use crate::width::str_width;
 use crate::Line;
 
@@ -23,20 +23,20 @@ fn view_with(entries: Vec<ChatEntry>) -> AgentView {
 }
 
 fn settled_tool_card(id: &str) -> ChatEntry {
+  let now = std::time::Instant::now();
   ChatEntry::Tool(Box::new(ToolCallCard {
     id: id.to_string(),
     name: crate::tool_card::ToolName::Bash,
     args: serde_json::json!({"script": "echo done"}),
-    started: true,
-    started_at: Some(std::time::Instant::now()),
-    ended_at: Some(std::time::Instant::now()),
-    result: Some(ToolResultView {
-      content: vec![serde_json::json!({"type": "text", "text": "done"})],
-      details: serde_json::Value::Null,
-      is_error: false,
-    }),
-    result_partial: false,
-    aborted: false,
+    run: ToolRun::Settled {
+      started_at: Some(now),
+      ended_at: now,
+      result: ToolResultView {
+        content: vec![serde_json::json!({"type": "text", "text": "done"})],
+        details: serde_json::Value::Null,
+        is_error: false,
+      },
+    },
   }))
 }
 
@@ -507,12 +507,9 @@ fn running_card_is_not_cached_and_settled_card_is() {
     id: "call_r".to_string(),
     name: crate::tool_card::ToolName::Bash,
     args: serde_json::json!({"script": "sleep 1"}),
-    started: true,
-    started_at: Some(std::time::Instant::now()),
-    ended_at: None,
-    result: None,
-    result_partial: false,
-    aborted: false,
+    run: ToolRun::Running {
+      started_at: Some(std::time::Instant::now()),
+    },
   }));
   let mut view = view_with(vec![running, settled_tool_card("call_d")]);
   view.pulse_frame = 0;
@@ -875,19 +872,11 @@ fn thinking_after_an_agent_message_opens_a_step() {
 fn thinking_after_a_bash_card_opens_a_step() {
   let mut view = view_with(vec![
     user_row(),
-    ChatEntry::BashExecution(Box::new(crate::bash_card::BashExecutionCard {
-      id: "b1".to_string(),
-      command: "echo hi".to_string(),
-      excluded: false,
-      output: "hi".to_string(),
-      running: false,
-      exit_code: Some(0),
-      cancelled: false,
-      error_message: None,
-      omitted: None,
-      artifact: None,
-      suppress_leading_space: false,
-    })),
+    ChatEntry::BashExecution(Box::new(
+      crate::bash_card::BashExecutionCard::new_running("b1", "echo hi", false)
+        .append_output("hi")
+        .complete(Some(0), false, None, None),
+    )),
     thinking_tool_assistant(),
     settled_tool_card("c1"),
   ]);
@@ -1168,12 +1157,9 @@ fn a_running_card_updates_between_frames() {
     id: "run_r".to_string(),
     name: crate::tool_card::ToolName::Bash,
     args: serde_json::json!({"script": "sleep 1"}),
-    started: true,
-    started_at: Some(std::time::Instant::now()),
-    ended_at: None,
-    result: None,
-    result_partial: false,
-    ..Default::default()
+    run: ToolRun::Running {
+      started_at: Some(std::time::Instant::now()),
+    },
   })));
   view.pulse_frame = 0;
   let frame0 = transcript_text(&mut view, 80);
@@ -1200,9 +1186,9 @@ fn streamed_cards_render_their_own_rows_immediately() {
       id: id.to_string(),
       name: crate::tool_card::ToolName::Bash,
       args: serde_json::json!({"script": "ls"}),
-      started: true,
-      started_at: Some(std::time::Instant::now()),
-      ..Default::default()
+      run: ToolRun::Running {
+        started_at: Some(std::time::Instant::now()),
+      },
     }))
   };
   let mut view = view_with(Vec::new());
@@ -1239,21 +1225,26 @@ fn a_landing_result_with_receipts_settles_the_card() {
     id: "cell".to_string(),
     name: crate::tool_card::ToolName::Python,
     args: serde_json::json!({"code": "print(1)"}),
-    started: true,
-    started_at: Some(std::time::Instant::now()),
-    ..Default::default()
+    run: ToolRun::Running {
+      started_at: Some(std::time::Instant::now()),
+    },
   })));
   let index = view.chat.len() - 1;
   if let Some(ChatEntry::Tool(card)) = view.chat.get_mut(index) {
-    card.result = Some(ToolResultView {
-      content: vec![serde_json::json!({"type": "text", "text": "done"})],
-      details: serde_json::json!({
-          "sentAgentMessages": [
-              { "id": "m1", "message": "a", "deliveryStatus": "delivered", "receiverRole": "parent" }
-          ]
-      }),
-      is_error: false,
-    });
+    let taken = std::mem::take(&mut **card);
+    **card = taken.apply_result(
+      ToolResultView {
+        content: vec![serde_json::json!({"type": "text", "text": "done"})],
+        details: serde_json::json!({
+            "sentAgentMessages": [
+                { "id": "m1", "message": "a", "deliveryStatus": "delivered", "receiverRole": "parent" }
+            ]
+        }),
+        is_error: false,
+      },
+      false,
+      std::time::Instant::now(),
+    );
   }
   view.mark_entry_stale(index);
   let text = transcript_text(&mut view, 80);
@@ -1362,17 +1353,17 @@ fn a_running_turn_names_the_jobs_it_runs_or_waits_on() {
     id: "call-1".to_string(),
     name: crate::tool_card::ToolName::Python,
     args: serde_json::json!({ "code": "jobs.wait()" }),
-    started: true,
-    result: Some(ToolResultView {
-      content: Vec::new(),
-      details: serde_json::json!({
-          "status": "waiting",
-          "job": { "id": "cell-1", "label": "train model", "startedAtMs": started_at_ms },
-      }),
-      is_error: false,
-    }),
-    result_partial: true,
-    ..ToolCallCard::default()
+    run: ToolRun::Streaming {
+      started_at: Some(std::time::Instant::now()),
+      result: ToolResultView {
+        content: Vec::new(),
+        details: serde_json::json!({
+            "status": "waiting",
+            "job": { "id": "cell-1", "label": "train model", "startedAtMs": started_at_ms },
+        }),
+        is_error: false,
+      },
+    },
   })));
   assert_eq!(
     rows(&view),

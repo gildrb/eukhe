@@ -48,103 +48,150 @@ fn extract_codex_event_error(event: &JsonValue) -> Thrown {
   codex_api_error(format!("Codex error: {detail}"), code.map(str::to_owned))
 }
 
+/// Whether the stream's start event has been emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartMark {
+  Pending,
+  Emitted,
+}
+
+impl StartMark {
+  /// Emit the start event on first use; later calls leave it emitted.
+  fn emit(self, stream: &AssistantMessageEventStream, output: &AssistantMessage) -> Self {
+    match self {
+      Self::Pending => {
+        stream.push_partial(output, |partial| AssistantMessageEvent::Start { partial });
+        Self::Emitted
+      }
+      Self::Emitted => Self::Emitted,
+    }
+  }
+}
+
+/// Whether one WebSocket attempt emitted the stream's start event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebSocketMark {
+  BeforeStart,
+  Started,
+}
+
+impl WebSocketMark {
+  pub(crate) fn started(self) -> bool {
+    matches!(self, Self::Started)
+  }
+
+  /// Accept one WebSocket event: the attempt has started.
+  fn accept_event(self) -> Self {
+    match self {
+      Self::BeforeStart | Self::Started => Self::Started,
+    }
+  }
+}
+
+/// Both transports feed the same Responses processor. `start` is once per
+/// request, while the first accepted event belongs to one WebSocket attempt.
 pub(super) struct CodexStream<'a> {
   pub model: &'a Model,
   pub options: &'a CodexOptions,
   pub grammar: &'a GrammarToolInputProperties,
   pub stream: &'a AssistantMessageEventStream,
-  pub started: bool,
+  pub start: StartMark,
 }
 
 impl CodexStream<'_> {
-  pub(super) fn emit_start(&mut self, output: &AssistantMessage) {
-    if !self.started {
-      self.started = true;
-      self
-        .stream
-        .push_partial(output, |partial| AssistantMessageEvent::Start { partial });
-    }
+  pub(super) fn emit_start(self, output: &AssistantMessage) -> Self {
+    let start = self.start.emit(self.stream, output);
+    Self { start, ..self }
   }
 
   pub(super) async fn process(
-    &mut self,
+    mut self,
     mut source: EventSource,
     output: &mut AssistantMessage,
-    mut websocket_started: Option<&mut bool>,
-  ) -> Result<(), Thrown> {
-    let credential = self
-      .options
-      .stream
-      .request
-      .api_key
-      .as_deref()
-      .map(CredentialId::of);
-    let options = responses_stream_options(self.options, self.grammar);
-    let mut processor = Processor::new(output, self.stream, self.model, &options);
-    while let Some(event) = source.next().await {
-      let mut event = event?;
-      if let Some(callback) = &self.options.stream.on_provider_stream_event {
-        callback(&event, self.model)
-          .await
-          .map_err(|error| provider_stream_event_callback_error(&error))?;
-      }
-      let Some(tag) = event
-        .get("type")
-        .and_then(JsonValue::as_str)
-        .filter(|tag| !tag.is_empty())
-      else {
-        continue;
-      };
-      let event_type = parse_tag(tag);
-      if event_type == Some(EventType::Error) {
-        return Err(extract_codex_event_error(&event));
-      }
-      if event_type == Some(EventType::Failed) {
-        let error = event
-          .get("response")
-          .and_then(|response| response.get("error"));
-        let code = error
-          .and_then(|error| error.get("code"))
-          .and_then(JsonValue::as_str)
-          .map(str::to_owned);
-        let message = error
-          .and_then(|error| error.get("message"))
-          .and_then(JsonValue::as_str)
-          .filter(|message| !message.is_empty())
-          .unwrap_or("Codex response failed");
-        return Err(codex_api_error(message.to_owned(), code));
-      }
-      if event_type == Some(EventType::CodexRateLimits) {
-        if let Some(credential) = &credential {
-          crate::quota::record_codex_frame(self.model.provider.as_str(), credential, &event);
+    mut websocket_started: Option<&mut WebSocketMark>,
+  ) -> (Self, Result<(), Thrown>) {
+    let result = async {
+      let credential = self
+        .options
+        .stream
+        .request
+        .api_key
+        .as_deref()
+        .map(CredentialId::of);
+      let options = responses_stream_options(self.options, self.grammar);
+      let mut processor = Processor::new(output, self.stream, self.model, &options);
+      while let Some(event) = source.next().await {
+        let mut event = event?;
+        if let Some(callback) = &self.options.stream.on_provider_stream_event {
+          // Keep callback failures out of the WebSocket retry and SSE fallback path.
+          callback(&event, self.model)
+            .await
+            .map_err(|error| provider_stream_event_callback_error(&error))?;
         }
-      }
-      if let Some(started) = websocket_started.take() {
-        *started = true;
-        self.emit_start(processor.output);
-      }
-      if matches!(
-        event_type,
-        Some(EventType::Done | EventType::Completed | EventType::Incomplete)
-      ) {
-        if let Some(JsonValue::Object(response)) = event.get_mut("response") {
-          if let Some(end_turn) = response.get("end_turn").and_then(JsonValue::as_bool) {
-            processor.output.end_turn = Some(end_turn);
-          }
-          if !response
-            .get("status")
+        let Some(tag) = event
+          .get("type")
+          .and_then(JsonValue::as_str)
+          .filter(|tag| !tag.is_empty())
+        else {
+          continue;
+        };
+        let event_type = parse_tag(tag);
+        if event_type == Some(EventType::Error) {
+          return Err(extract_codex_event_error(&event));
+        }
+        if event_type == Some(EventType::Failed) {
+          let error = event
+            .get("response")
+            .and_then(|response| response.get("error"));
+          let code = error
+            .and_then(|error| error.get("code"))
             .and_then(JsonValue::as_str)
-            .is_some_and(|status| CODEX_RESPONSE_STATUSES.contains(&status))
-          {
-            response.shift_remove("status");
+            .map(str::to_owned);
+          let message = error
+            .and_then(|error| error.get("message"))
+            .and_then(JsonValue::as_str)
+            .filter(|message| !message.is_empty())
+            .unwrap_or("Codex response failed");
+          return Err(codex_api_error(message.to_owned(), code));
+        }
+        if event_type == Some(EventType::CodexRateLimits) {
+          if let Some(credential) = &credential {
+            crate::quota::record_codex_frame(self.model.provider.as_str(), credential, &event);
           }
         }
-        processor.handle_event(Some(EventType::Completed), &event)?;
-        break;
+        if let Some(started) = websocket_started.take() {
+          let next = (*started).accept_event();
+          *started = next;
+          let current = self.start;
+          self.start = current.emit(self.stream, processor.output);
+        }
+        if matches!(
+          event_type,
+          Some(EventType::Done | EventType::Completed | EventType::Incomplete)
+        ) {
+          // Unknown statuses are absent on this backend. Record end_turn
+          // even if the terminal frame fails finalization.
+          if let Some(JsonValue::Object(response)) = event.get_mut("response") {
+            if let Some(end_turn) = response.get("end_turn").and_then(JsonValue::as_bool) {
+              processor.output.end_turn = Some(end_turn);
+            }
+            if !response
+              .get("status")
+              .and_then(JsonValue::as_str)
+              .is_some_and(|status| CODEX_RESPONSE_STATUSES.contains(&status))
+            {
+              response.shift_remove("status");
+            }
+          }
+          processor.handle_event(Some(EventType::Completed), &event)?;
+          break;
+        }
+        processor.handle_event(event_type, &event)?;
       }
-      processor.handle_event(event_type, &event)?;
+      processor.finish()
     }
-    processor.finish()
+    .await;
+    (self, result)
   }
 }
 

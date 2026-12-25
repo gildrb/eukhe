@@ -93,22 +93,281 @@ impl ProviderInstance {
 
 type MemberKey = (Option<ServiceInstanceAddress>, String);
 
-#[allow(
-  clippy::struct_excessive_bools,
-  reason = "the four independent TS subscriber flags"
-)]
-struct SubscriberState {
-  buffer: VecDeque<(ServiceProviderUpdate, Context)>,
-  snapshot_sequences: HashMap<MemberKey, u64>,
-  active: bool,
-  draining: bool,
-  terminated: bool,
-  closed: bool,
+type SubscriberBuffer = VecDeque<(ServiceProviderUpdate, Context)>;
+type SnapshotSequences = HashMap<MemberKey, u64>;
+
+/// One provider subscriber's lifecycle.
+enum SubscriberPhase {
+  /// Subscribed, not yet activated.
+  Inactive {
+    buffer: SubscriberBuffer,
+    snapshot_sequences: SnapshotSequences,
+  },
+  /// Disposed before activation: activation delivers the buffer, then closes.
+  Terminating {
+    buffer: SubscriberBuffer,
+    snapshot_sequences: SnapshotSequences,
+  },
+  /// Activated: updates deliver as they arrive.
+  Active {
+    buffer: SubscriberBuffer,
+    snapshot_sequences: SnapshotSequences,
+  },
+  /// A drain is running; close after its last update when requested.
+  Draining {
+    buffer: SubscriberBuffer,
+    snapshot_sequences: SnapshotSequences,
+    close_after_drain: bool,
+  },
+  /// Closed: no further updates.
+  Closed,
 }
 
 struct ProviderSubscriber {
   listener: ServiceUpdateListener,
-  state: Mutex<SubscriberState>,
+  state: Mutex<SubscriberPhase>,
+}
+
+/// Apply `transition` to a subscriber's phase under its lock.
+fn transition<T>(
+  subscriber: &ProviderSubscriber,
+  apply: impl FnOnce(SubscriberPhase) -> (SubscriberPhase, T),
+) -> T {
+  let mut state = lock(&subscriber.state);
+  let phase = std::mem::replace(&mut *state, SubscriberPhase::Closed);
+  let (next, output) = apply(phase);
+  *state = next;
+  output
+}
+
+fn push_update(
+  buffer: &mut SubscriberBuffer,
+  snapshot_sequences: &mut SnapshotSequences,
+  registration: &ServiceRegistration,
+  update: &ServiceProviderUpdate,
+  context: &Context,
+) {
+  if update_covered_by_snapshot(snapshot_sequences, update) {
+    return;
+  }
+  if buffer.len() == BUFFER_LIMIT {
+    let snapshot = snapshot_registration(registration);
+    buffer.clear();
+    snapshot_sequences.clear();
+    record_snapshot_sequences(snapshot_sequences, &snapshot.instances);
+    buffer.push_back((ServiceProviderUpdate::Reset { snapshot }, context.clone()));
+  } else {
+    buffer.push_back((update.clone(), context.clone()));
+  }
+}
+
+impl SubscriberPhase {
+  /// Activate delivery: the first call claims a drain.
+  fn activate(self) -> (Self, bool) {
+    match self {
+      Self::Inactive {
+        buffer,
+        snapshot_sequences,
+      } => (
+        Self::Draining {
+          buffer,
+          snapshot_sequences,
+          close_after_drain: false,
+        },
+        true,
+      ),
+      Self::Terminating {
+        buffer,
+        snapshot_sequences,
+      } => (
+        Self::Draining {
+          buffer,
+          snapshot_sequences,
+          close_after_drain: true,
+        },
+        true,
+      ),
+      Self::Active { .. } | Self::Draining { .. } | Self::Closed => (self, false),
+    }
+  }
+
+  /// Start delivering an active subscriber's buffer: only `Active` claims.
+  fn start_drain(self) -> (Self, bool) {
+    match self {
+      Self::Active {
+        buffer,
+        snapshot_sequences,
+      } => (
+        Self::Draining {
+          buffer,
+          snapshot_sequences,
+          close_after_drain: false,
+        },
+        true,
+      ),
+      other => (other, false),
+    }
+  }
+
+  /// Pop the next buffered update of a drain.
+  fn next_queued(self) -> (Self, Option<(ServiceProviderUpdate, Context)>) {
+    match self {
+      Self::Draining {
+        mut buffer,
+        snapshot_sequences,
+        close_after_drain,
+      } => {
+        let entry = buffer.pop_front();
+        (
+          Self::Draining {
+            buffer,
+            snapshot_sequences,
+            close_after_drain,
+          },
+          entry,
+        )
+      }
+      other => (other, None),
+    }
+  }
+
+  /// End a drain: back to `Active`, or closed after a dispose.
+  fn finish_drain(self) -> Self {
+    match self {
+      Self::Draining {
+        buffer,
+        snapshot_sequences,
+        close_after_drain,
+      } => {
+        if close_after_drain {
+          Self::Closed
+        } else {
+          Self::Active {
+            buffer,
+            snapshot_sequences,
+          }
+        }
+      }
+      other => other,
+    }
+  }
+
+  /// Queue `update` for a subscriber that is not closed.
+  fn enqueue(
+    self,
+    registration: &ServiceRegistration,
+    update: &ServiceProviderUpdate,
+    context: &Context,
+  ) -> Self {
+    match self {
+      Self::Closed => Self::Closed,
+      Self::Inactive {
+        mut buffer,
+        mut snapshot_sequences,
+      } => {
+        push_update(
+          &mut buffer,
+          &mut snapshot_sequences,
+          registration,
+          update,
+          context,
+        );
+        Self::Inactive {
+          buffer,
+          snapshot_sequences,
+        }
+      }
+      Self::Terminating {
+        mut buffer,
+        mut snapshot_sequences,
+      } => {
+        push_update(
+          &mut buffer,
+          &mut snapshot_sequences,
+          registration,
+          update,
+          context,
+        );
+        Self::Terminating {
+          buffer,
+          snapshot_sequences,
+        }
+      }
+      Self::Active {
+        mut buffer,
+        mut snapshot_sequences,
+      } => {
+        push_update(
+          &mut buffer,
+          &mut snapshot_sequences,
+          registration,
+          update,
+          context,
+        );
+        Self::Active {
+          buffer,
+          snapshot_sequences,
+        }
+      }
+      Self::Draining {
+        mut buffer,
+        mut snapshot_sequences,
+        close_after_drain,
+      } => {
+        push_update(
+          &mut buffer,
+          &mut snapshot_sequences,
+          registration,
+          update,
+          context,
+        );
+        Self::Draining {
+          buffer,
+          snapshot_sequences,
+          close_after_drain,
+        }
+      }
+    }
+  }
+
+  /// Close now: answers whether this call changed the phase.
+  fn close(self) -> (Self, bool) {
+    match self {
+      Self::Closed => (Self::Closed, false),
+      Self::Inactive { .. }
+      | Self::Terminating { .. }
+      | Self::Active { .. }
+      | Self::Draining { .. } => (Self::Closed, true),
+    }
+  }
+
+  /// Dispose the provider: close an active subscriber now, drain the final
+  /// updates of every other subscriber before closing.
+  fn dispose(self) -> Self {
+    match self {
+      Self::Inactive {
+        buffer,
+        snapshot_sequences,
+      }
+      | Self::Terminating {
+        buffer,
+        snapshot_sequences,
+      } => Self::Terminating {
+        buffer,
+        snapshot_sequences,
+      },
+      Self::Active { .. } | Self::Closed => Self::Closed,
+      Self::Draining {
+        buffer,
+        snapshot_sequences,
+        close_after_drain: _,
+      } => Self::Draining {
+        buffer,
+        snapshot_sequences,
+        close_after_drain: true,
+      },
+    }
+  }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -545,13 +804,9 @@ impl RemoteServiceProvider {
     record_snapshot_sequences(&mut snapshot_sequences, &snapshot.instances);
     let subscriber = Arc::new(ProviderSubscriber {
       listener,
-      state: Mutex::new(SubscriberState {
+      state: Mutex::new(SubscriberPhase::Inactive {
         buffer: VecDeque::new(),
         snapshot_sequences,
-        active: false,
-        draining: false,
-        terminated: false,
-        closed: false,
       }),
     });
     registration.subscribers.push(Arc::clone(&subscriber));
@@ -593,13 +848,7 @@ impl RemoteServiceProvider {
         collect_delivery(&mut errors, enqueue(&registration, &update, None));
       }
       for subscriber in registration.subscribers.drain(..) {
-        let mut state = lock(&subscriber.state);
-        if state.active && !state.draining {
-          state.closed = true;
-          state.buffer.clear();
-        } else {
-          state.terminated = true;
-        }
+        transition(&subscriber, |phase| (phase.dispose(), ()));
       }
     }
     collected(errors, "Failed to dispose remote service provider")
@@ -714,24 +963,9 @@ fn enqueue(
   }
   let delivery_context = context.cloned().unwrap_or_else(service_delivery_context);
   for subscriber in &subscribers {
-    let mut state = lock(&subscriber.state);
-    if state.closed || update_covered_by_snapshot(&mut state.snapshot_sequences, update) {
-      continue;
-    }
-    if state.buffer.len() == BUFFER_LIMIT {
-      let snapshot = snapshot_registration(registration);
-      state.buffer.clear();
-      state.snapshot_sequences.clear();
-      record_snapshot_sequences(&mut state.snapshot_sequences, &snapshot.instances);
-      state.buffer.push_back((
-        ServiceProviderUpdate::Reset { snapshot },
-        delivery_context.clone(),
-      ));
-    } else {
-      state
-        .buffer
-        .push_back((update.clone(), delivery_context.clone()));
-    }
+    transition(subscriber, |phase| {
+      (phase.enqueue(registration, update, &delivery_context), ())
+    });
   }
   PendingDelivery {
     service_id: registration.service_id.clone(),
@@ -740,23 +974,17 @@ fn enqueue(
 }
 
 fn drain_subscriber(subscriber: &ProviderSubscriber) -> Vec<ChordError> {
-  {
-    let mut state = lock(&subscriber.state);
-    if !state.active || state.closed || state.draining {
-      return Vec::new();
-    }
-    state.draining = true;
+  let claimed = transition(subscriber, SubscriberPhase::start_drain);
+  if !claimed {
+    return Vec::new();
   }
+  finish_drain(subscriber)
+}
+
+fn finish_drain(subscriber: &ProviderSubscriber) -> Vec<ChordError> {
   let mut errors = Vec::new();
   loop {
-    let entry = {
-      let mut state = lock(&subscriber.state);
-      if state.closed {
-        None
-      } else {
-        state.buffer.pop_front()
-      }
-    };
+    let entry = transition(subscriber, SubscriberPhase::next_queued);
     let Some((update, context)) = entry else {
       break;
     };
@@ -764,11 +992,7 @@ fn drain_subscriber(subscriber: &ProviderSubscriber) -> Vec<ChordError> {
       errors.push(error);
     }
   }
-  let mut state = lock(&subscriber.state);
-  state.draining = false;
-  if state.terminated {
-    state.closed = true;
-  }
+  transition(subscriber, |phase| (phase.finish_drain(), ()));
   errors
 }
 
@@ -787,27 +1011,19 @@ impl ProviderSubscription {
 
   /// # Errors
   pub fn activate(&self) -> Result<(), ChordError> {
-    {
-      let mut state = lock(&self.subscriber.state);
-      if state.closed || state.active {
-        return Ok(());
-      }
-      state.active = true;
-    }
-    collected(
-      drain_subscriber(&self.subscriber),
-      "Failed to activate remote service subscription",
-    )
+    let claimed = transition(&self.subscriber, SubscriberPhase::activate);
+    let errors = if claimed {
+      finish_drain(&self.subscriber)
+    } else {
+      Vec::new()
+    };
+    collected(errors, "Failed to activate remote service subscription")
   }
 
   pub fn close(&self) {
-    {
-      let mut state = lock(&self.subscriber.state);
-      if state.closed {
-        return;
-      }
-      state.closed = true;
-      state.buffer.clear();
+    let closed_now = transition(&self.subscriber, SubscriberPhase::close);
+    if !closed_now {
+      return;
     }
     if let Some(provider) = self.provider.upgrade() {
       let mut state = lock(&provider.state);

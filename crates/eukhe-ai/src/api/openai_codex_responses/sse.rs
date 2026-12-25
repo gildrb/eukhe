@@ -103,7 +103,7 @@ enum Attempt {
 pub(crate) async fn process_sse(
   request: SseRequest<'_>,
   output: &mut AssistantMessage,
-  stream: &mut CodexStream<'_>,
+  stream: CodexStream<'_>,
 ) -> Result<(), Thrown> {
   let SseRequest {
     mut headers,
@@ -166,17 +166,18 @@ pub(crate) async fn process_sse(
     }
     attempt += 1;
   };
-  stream.emit_start(output);
+  let stream = stream.emit_start(output);
   let body = response
     .bytes_stream()
     .map(|chunk| chunk.map_err(|error| fetch_error(&error)));
-  stream
+  let (_, result) = stream
     .process(
       parse_sse(body, signal.cloned()),
       output,
       /*websocket_started*/ None,
     )
-    .await
+    .await;
+  result
 }
 
 #[allow(clippy::too_many_arguments)] // Mirrors the TS closure scope of the loop body.

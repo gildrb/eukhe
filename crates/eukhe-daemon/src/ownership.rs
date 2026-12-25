@@ -120,7 +120,7 @@ impl Supervisor {
       .intentional_stop
       .store(false, std::sync::atomic::Ordering::SeqCst);
     resident.restart_budget.lock().await.clear();
-    let connected = resident.route_state().connected;
+    let connected = resident.route_state().is_connected();
     if connected {
       let mut descriptor = resident.descriptor.lock().await;
       descriptor.lifecycle = DaemonWorkerLifecycle::Ready;

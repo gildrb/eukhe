@@ -45,10 +45,14 @@ async fn a_silent_child_settles_its_row_without_a_report() {
     ChildRow {
       label: "scan api".to_owned(),
       phase: Some("Scan".to_owned()),
-      status: ChildStatus::Done,
-      answer_preview: Some("the full…".to_owned()),
+      run: ChildRun::Done {
+        answer_preview: Some("the full…".to_owned()),
+        acceptance: row.run.acceptance().cloned(),
+        error: None,
+        settled: true,
+        read: row.read(),
+      },
       answer: None,
-      settled: true,
       ..row.clone()
     }
   );
@@ -106,7 +110,11 @@ async fn a_failed_silent_child_posts_no_report() {
   opened.root.wait_for_idle(cx()).await.unwrap();
   let settled = row_of(&opened.harness, row.task_id).await.unwrap();
   assert_eq!(
-    (settled.status, settled.error, settled.settled),
+    (
+      settled.status(),
+      settled.run.error().map(str::to_owned),
+      settled.settled()
+    ),
     (ChildStatus::Error, Some("boom".to_owned()), true)
   );
   assert_eq!(
@@ -188,7 +196,7 @@ async fn legacy_full_answers_migrate_without_promoting_previews_to_results() {
           &tx,
           ROOT_CONVERSATION_ID,
           TaskId::from_number(task_id),
-          |row| row.read = true,
+          super::super::registry::ChildRow::mark_read,
         )
         .await?;
         Ok(())

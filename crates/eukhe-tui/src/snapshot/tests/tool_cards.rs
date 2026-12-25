@@ -1,4 +1,5 @@
 use super::*;
+use crate::tool_card::ToolRun;
 
 #[test]
 fn unnamed_streamed_tool_call_renders_code_once_named() {
@@ -57,12 +58,17 @@ fn failed_frame_sweep_settles_pending_tool_cards() {
     "the sweep records the settled ids"
   );
   let card = card_of(&view).expect("the streamed card");
-  assert!(card.aborted, "the settled card flags the abort");
-  let result = card.result.as_ref().expect("the settle result");
+  let ToolRun::Aborted {
+    started_at,
+    ended_at: _,
+    result,
+  } = &card.run
+  else {
+    panic!("the settled card flags the abort");
+  };
+  assert!(started_at.is_some(), "the abort keeps the start stamp");
   assert!(result.is_error, "the settle result is an error");
   assert_eq!(result.text_output(false), "Operation aborted - 3s");
-  assert!(!card.result_partial, "the settle result is final");
-  assert!(card.ended_at.is_some(), "the settle stamps the card ended");
 }
 
 #[test]
@@ -92,22 +98,35 @@ fn reused_id_after_abort_re_arms_as_a_fresh_card() {
   );
   let cards = cards_of(&view);
   assert_eq!(cards.len(), 2, "two cards: {cards:?}");
-  assert!(cards[0].aborted, "the old card keeps its abort");
+  assert!(
+    matches!(&cards[0].run, ToolRun::Aborted { .. }),
+    "the old card keeps its abort"
+  );
   assert_eq!(
     cards[0]
-      .result
-      .as_ref()
+      .result()
       .expect("the settle result")
       .text_output(false),
     "Operation aborted - 3s"
   );
-  assert!(!cards[1].aborted, "the new card starts fresh");
-  assert_eq!(cards[1].result, None, "the new card has no result");
+  assert!(
+    matches!(&cards[1].run, ToolRun::Queued),
+    "the new card starts fresh"
+  );
+  assert!(cards[1].result().is_none(), "the new card has no result");
   assert_eq!(cards[1].args.get("command"), Some(&json!("echo ready")));
   apply_tool_execution_start(&mut view, "call-1", "bash", Value::Null);
   let cards = cards_of(&view);
   assert_eq!(cards[0], settled[0], "the settled card is untouched");
-  assert!(cards[1].started, "the fresh card runs");
+  assert!(
+    matches!(
+      &cards[1].run,
+      ToolRun::Running {
+        started_at: Some(_)
+      }
+    ),
+    "the fresh card runs"
+  );
 }
 
 #[test]
@@ -145,18 +164,19 @@ fn sweep_settles_the_re_armed_card_not_the_settled_one() {
   assert_eq!(cards.len(), 2, "two cards: {cards:?}");
   assert_eq!(
     cards[0]
-      .result
-      .as_ref()
+      .result()
       .expect("the first settle")
       .text_output(false),
     "Operation aborted - 3s",
     "the older card keeps its own sweep result"
   );
-  assert!(cards[1].aborted, "the re-armed card settled");
+  assert!(
+    matches!(&cards[1].run, ToolRun::Aborted { .. }),
+    "the re-armed card settled"
+  );
   assert_eq!(
     cards[1]
-      .result
-      .as_ref()
+      .result()
       .expect("the second settle")
       .text_output(false),
     "Aborted after 1 retry attempt - 8s"
@@ -195,7 +215,15 @@ fn tool_execution_start_reports_the_tool_name() {
   );
   let card = card_of(&view).expect("the start event finds the card");
   assert_eq!(card.name, crate::tool_card::ToolName::Python);
-  assert!(card.started, "the start event marks execution started");
+  assert!(
+    matches!(
+      &card.run,
+      ToolRun::Running {
+        started_at: Some(_)
+      }
+    ),
+    "the start event marks execution started"
+  );
 
   let mut fresh = test_view();
   apply_tool_execution_start(
@@ -234,7 +262,7 @@ fn an_unmatched_replay_result_keeps_its_standalone_card() {
       assert_eq!(card.id, "orphan");
       assert_eq!(card.name, crate::tool_card::ToolName::Bash);
       assert!(
-        card.result.is_some(),
+        card.result().is_some(),
         "the orphan keeps its own result card"
       );
     }
@@ -263,7 +291,10 @@ fn a_bulk_replay_never_drops_an_orphan_result() {
     ChatEntry::Tool(card) => {
       assert_eq!(card.id, "orphan");
       assert_eq!(card.name, crate::tool_card::ToolName::Bash);
-      assert!(card.result.is_some(), "the bulk orphan keeps its own card");
+      assert!(
+        card.result().is_some(),
+        "the bulk orphan keeps its own card"
+      );
     }
     other => panic!("the orphan is a card: {other:?}"),
   }
@@ -305,8 +336,8 @@ fn a_bulk_replay_settles_the_last_pending_card_for_a_reused_id() {
     })
     .collect();
   assert_eq!(cards.len(), 2, "two cards for the reused id: {chat:?}");
-  assert!(cards[0].result.is_none(), "the first stays pending");
-  let settled = cards[1].result.as_ref().expect("the LAST card settled");
+  assert!(cards[0].result().is_none(), "the first stays pending");
+  let settled = cards[1].result().expect("the LAST card settled");
   assert_eq!(
     settled.content,
     vec![json!({ "type": "text", "text": "the second run" })]
@@ -359,8 +390,7 @@ fn an_interleaved_replay_pairs_results_in_arrival_order() {
   assert_eq!(cards.len(), 2, "two cards: {chat:?}");
   assert_eq!(
     cards[0]
-      .result
-      .as_ref()
+      .result()
       .and_then(|result| result.content.first())
       .and_then(|block| block.get("text"))
       .and_then(Value::as_str),
@@ -369,8 +399,7 @@ fn an_interleaved_replay_pairs_results_in_arrival_order() {
   );
   assert_eq!(
     cards[1]
-      .result
-      .as_ref()
+      .result()
       .and_then(|result| result.content.first())
       .and_then(|block| block.get("text"))
       .and_then(Value::as_str),
@@ -403,7 +432,7 @@ fn an_orphan_result_keeps_its_wire_position() {
   ]);
   assert_eq!(chat.len(), 3, "the orphan card sits between: {chat:?}");
   match &chat[1] {
-    ChatEntry::Tool(card) => assert!(card.result.is_some()),
+    ChatEntry::Tool(card) => assert!(card.result().is_some()),
     other => panic!("the orphan sits at its wire position: {other:?}"),
   }
   assert!(matches!(&chat[2], ChatEntry::User { text } if text == "after"));
@@ -459,8 +488,7 @@ fn a_leftover_settle_keeps_its_own_orphan_card() {
   );
   assert_eq!(
     cards[0]
-      .result
-      .as_ref()
+      .result()
       .and_then(|result| result.content.first())
       .and_then(|block| block.get("text"))
       .and_then(Value::as_str),
@@ -470,27 +498,26 @@ fn a_leftover_settle_keeps_its_own_orphan_card() {
   let leftover = cards[1];
   assert_eq!(leftover.id, "dup");
   assert!(
-    leftover.result.is_some(),
+    leftover.result().is_some(),
     "the leftover keeps its own orphan card"
   );
   assert_eq!(
     leftover
-      .result
-      .as_ref()
+      .result()
       .and_then(|result| result.content.first())
       .and_then(|block| block.get("text"))
       .and_then(Value::as_str),
     Some("the leftover")
   );
   let second_call = chat.iter().rev().find_map(|entry| match entry {
-    ChatEntry::Tool(card) if card.result.is_none() => Some(card.as_ref()),
+    ChatEntry::Tool(card) if card.result().is_none() => Some(card.as_ref()),
     _ => None,
   });
   let Some(second) = second_call else {
     panic!("the second call: {chat:?}")
   };
   assert!(
-    second.result.is_none(),
+    second.result().is_none(),
     "the later invocation stays pending"
   );
 }

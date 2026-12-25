@@ -35,7 +35,7 @@ impl NativeBody<'_> {
         ""
       }
     };
-    let result = card.result.as_ref();
+    let result = card.result();
     if detail.tool_output_expanded() {
       let warning = match self {
         Self::Bash { script, .. } => {

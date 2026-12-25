@@ -25,8 +25,9 @@ use serde::{Deserialize, Serialize};
 
 use super::host::{
   ChildMessageKind, HandbackChecks, RlmChildCancelRequest, RlmChildCheckRequest, RlmChildHandback,
-  RlmChildHandbackRequest, RlmChildIdentity, RlmChildObservation, RlmChildPromptRequest,
-  RlmChildRunState, RlmChildSpawnRequest, RlmChildVerdict, RlmChildWaitRequest, RlmSubagentHost,
+  RlmChildHandbackRequest, RlmChildIdentity, RlmChildObservation, RlmChildOutcome,
+  RlmChildPromptRequest, RlmChildSpawnRequest, RlmChildVerdict, RlmChildWaitRequest,
+  RlmSubagentHost,
 };
 use super::notice::{ChildReport, DELETED_BY_PARENT};
 use super::registry::{
@@ -551,7 +552,7 @@ async fn spawn(
         match spawned {
           Ok(session) => {
             tx_update_row(&tx, conversation_id, task_id, |row| {
-              row.status = ChildStatus::Running;
+              row.started();
               row.active_session_id = Some(session.active_session_id);
               row.session_name = session.session_name;
               row.session_dir = Some(session.session_dir);
@@ -680,10 +681,14 @@ async fn prompt(
         };
         let error = format!("{error:#}");
         let row = tx_update_row(&tx, conversation_id, row_id, |row| {
-          row.status = ChildStatus::Error;
-          row.error = Some(error.clone());
-          row.failure = Some(ChildFailure::Undelivered);
-          row.settled = !report.is_inbox();
+          // A silent child's end goes to its caller through its
+          // row, never to the inbox.
+          row.failed(
+            ChildFailure::Undelivered,
+            error.clone(),
+            None,
+            !report.is_inbox(),
+          );
         })
         .await?;
         tx_settle(
@@ -703,7 +708,7 @@ async fn prompt(
             acceptance: None,
           })
         } else {
-          completed(row.status)
+          completed(row.status())
         }))
       },
       &cx,
@@ -794,29 +799,25 @@ fn watched_next(
   };
   let report = match (seen, why) {
         (Seen::Answered { answer_preview, acceptance, work }, None | Some(Report::Completed)) => {
-            row.answer_preview.clone_from(&answer_preview);
-            keep_acceptance(row, acceptance.as_ref());
+            let pending_stopped = match &work {
+                HandBack::Finished => None,
+                HandBack::Stopped(stopped) => Some(stopped.clone()),
+            };
+            row.answered(answer_preview.clone(), acceptance.clone(), pending_stopped);
             match work {
-                HandBack::Finished => {
-                    row.status = ChildStatus::Done;
-                    ChildReport::CompletedWithoutReply {
-                        session_name: row.session_name.clone(),
-                        last_assistant_text_preview: answer_preview,
-                        handback: row.handback.clone(),
-                        acceptance,
-                    }
-                }
-                HandBack::Stopped(stopped) => {
-                    row.status = ChildStatus::Stopped;
-                    row.stopped = Some(stopped.clone());
-                    ChildReport::Stopped {
-                        session_name: row.session_name.clone(),
-                        stopped,
-                        last_assistant_text_preview: answer_preview,
-                        handback: row.handback.clone(),
-                        acceptance,
-                    }
-                }
+                HandBack::Finished => ChildReport::CompletedWithoutReply {
+                    session_name: row.session_name.clone(),
+                    last_assistant_text_preview: answer_preview,
+                    handback: row.handback.clone(),
+                    acceptance,
+                },
+                HandBack::Stopped(stopped) => ChildReport::Stopped {
+                    session_name: row.session_name.clone(),
+                    stopped,
+                    last_assistant_text_preview: answer_preview,
+                    handback: row.handback.clone(),
+                    acceptance,
+                },
             }
         }
         (Seen::Failed { failure, error, acceptance }, Some(Report::Failed)) => {
@@ -848,27 +849,21 @@ fn watched_next(
   Ok(if reports {
     report_next(report)
   } else {
-    row.settled = true;
-    completed(row.status)
+    row.settle();
+    completed(row.status())
   })
 }
 
-fn keep_acceptance(row: &mut ChildRow, acceptance: Option<&RlmChildVerdict>) {
-  if let Some(acceptance) = acceptance {
-    row.acceptance = Some(acceptance.clone());
-  }
-}
-
+/// The row of a child the watch ends as failed with `failure`, and the
+/// report of it; `acceptance` is the verdict on the child's final state
+/// its harness read, when it read one.
 fn watch_failed(
   row: &mut ChildRow,
   failure: ChildFailure,
   error: String,
   acceptance: Option<RlmChildVerdict>,
 ) -> ChildReport {
-  row.status = ChildStatus::Error;
-  row.error = Some(error.clone());
-  row.failure = Some(failure);
-  keep_acceptance(row, acceptance.as_ref());
+  row.failed(failure, error.clone(), acceptance.clone(), false);
   ChildReport::Failed {
     session_name: row.session_name.clone(),
     failure: Some(failure),
@@ -918,7 +913,7 @@ async fn watch(
   let report = task.input.report;
   let elapsed = if observed
     .as_ref()
-    .is_ok_and(|observation| observation.paused)
+    .is_ok_and(|observation| observation.state.paused())
   {
     0.0
   } else {
@@ -926,20 +921,29 @@ async fn watch(
   };
   let call = move |obs| verdict(vigil, stall.as_secs_f64() * 1000.0, elapsed, obs, report);
   let (usage, progress, answer, seen, called) = match observed {
-    Ok(RlmChildObservation {
-      state,
-      usage,
-      progress,
-      answer,
-      paused: _,
-      acceptance,
-      items,
-    }) => {
+    Ok(RlmChildObservation { state, usage }) => {
+      let progress = match &state {
+        RlmChildOutcome::Running { progress, .. }
+        | RlmChildOutcome::Idle { progress, .. }
+        | RlmChildOutcome::Answered { progress, .. }
+        | RlmChildOutcome::Failed { progress, .. } => *progress,
+      };
+      let answer = match &state {
+        RlmChildOutcome::Answered { answer, .. } => answer.clone(),
+        RlmChildOutcome::Running { .. }
+        | RlmChildOutcome::Idle { .. }
+        | RlmChildOutcome::Failed { .. } => None,
+      };
       let (seen, called) = match state {
-        RlmChildRunState::Running | RlmChildRunState::Idle { .. } => {
+        RlmChildOutcome::Running { .. } | RlmChildOutcome::Idle { .. } => {
           (Seen::Unsettled, Some(call(Obs::Busy { progress })))
         }
-        RlmChildRunState::Answered { answer_preview } => (
+        RlmChildOutcome::Answered {
+          answer_preview,
+          acceptance,
+          items,
+          ..
+        } => (
           Seen::Answered {
             answer_preview,
             acceptance,
@@ -947,7 +951,12 @@ async fn watch(
           },
           None,
         ),
-        RlmChildRunState::Failed { failure, error } => (
+        RlmChildOutcome::Failed {
+          failure,
+          error,
+          acceptance,
+          ..
+        } => (
           Seen::Failed {
             failure,
             error,
@@ -1075,7 +1084,7 @@ async fn watch(
         let stopped = stopped.cloned();
         commit_row(&runtime, task.conversation_id, row_id, &cx, move |row| {
           row.handback = Some(outcome);
-          row.stopped = stopped;
+          row.note_stopped(stopped);
         })
         .await?;
         let request = RlmChildCheckRequest {
@@ -1295,7 +1304,7 @@ async fn report(
       .await?
       .children
       .get(&task_id.to_string())
-      .is_some_and(|row| row.read);
+      .is_some_and(ChildRow::read);
     if read {
       fate = Some(match fate {
         None | Some(Fate::Withdrawn | Fate::Read) => Fate::Read,
@@ -1336,7 +1345,7 @@ async fn report(
         let submission = submitted?;
         let id = submission.id();
         commit_row(&runtime, conversation_id, task_id, &cx, move |row| {
-          row.settled = true;
+          row.settle();
           row.report_submission = Some(id);
         })
         .await?;
@@ -1361,11 +1370,11 @@ async fn report(
           }));
         }
         let row = tx_update_row(&tx, conversation_id, task_id, |row| {
-          row.settled = true;
+          row.settle();
           row.report_submission = None;
         })
         .await?;
-        let status = row.status;
+        let status = row.status();
         dispatch_settled_worker(&tx, conversation_id, &row, worker_task.as_ref(), &closing).await?;
         Ok(Some(completed(status)))
       },
@@ -1382,7 +1391,7 @@ async fn abort(
 ) -> SessionResult<()> {
   let (row_id, task_id) = task_ids(&task);
   let row = require_row(&runtime, task.conversation_id, row_id, &cx).await?;
-  let running = !row.status.is_terminal();
+  let running = !row.status().is_terminal();
   let prompt_admissible = !matches!(task.checkpoint, ChildCheckpoint::Spawn);
   let deleted = row.delete_requested();
   if running && prompt_admissible && !deleted {
@@ -1478,33 +1487,27 @@ async fn abort(
           )
           .await?;
         }
+        let settled = reporter.is_none();
         let row = tx_update_row(&tx, conversation_id, row_id, |row| {
           match integrated {
             Some(handback) => {
-              row.status = if row.stopped.is_some() {
-                ChildStatus::Stopped
-              } else {
-                ChildStatus::Done
-              };
+              row.integrated();
               row.handback = Some(HandbackOutcome::Done {
                 handback: Box::new(handback),
               });
             }
             None => {
-              if !row.status.is_terminal() {
-                row.status = ChildStatus::Cancelled;
-                row.error = Some(reason.to_owned());
-              }
+              row.cancelled(reason.to_owned());
             }
           }
           if patch.is_some() {
             row.patch = patch;
           }
           row.reporter = reporter.map(TaskId::get);
-          row.settled = row.reporter.is_none();
+          row.with_settled(settled);
         })
         .await?;
-        let status = row.status;
+        let status = row.status();
         dispatch_settled_worker(&tx, conversation_id, &row, worker_task.as_ref(), &closing).await?;
         Ok(Some(NextTaskState::Terminal {
           outcome: TaskOutcome::Aborted {

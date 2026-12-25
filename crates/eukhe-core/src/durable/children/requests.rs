@@ -269,7 +269,7 @@ pub(super) fn entry(
   listing: Option<&RlmChildListing>,
   now: f64,
 ) -> RlmSubagentEntry {
-  let running = !row.status.is_terminal();
+  let running = !row.run.is_terminal();
   let activity = running.then(|| RlmSubagentActivity {
     kind: listing
       .and_then(|listing| listing.activity)
@@ -282,11 +282,11 @@ pub(super) fn entry(
     session_id: Some(row.session_id.clone()),
     session_name: row.session_name.clone(),
     session_dir: row.session_dir.clone().unwrap_or_default(),
-    status: row.status.roster_status(),
+    status: row.run.roster_status(),
     activity,
     tool_use_count: listing.and_then(|listing| listing.tool_use_count),
     duration_ms: Some(whole_ms(now - row.started_at)),
-    answer_preview: row.answer_preview.clone(),
+    answer_preview: row.run.answer_preview().map(str::to_owned),
     replied_since_task: None,
     progress_note: listing.and_then(|listing| listing.progress_note.clone()),
     label: (!row.label.is_empty()).then(|| row.label.clone()),
@@ -297,7 +297,7 @@ pub(super) fn entry(
     ),
     activity_stale_ms: None,
     handback: row.handback.as_ref().map(HandbackOutcome::text),
-    items_left: row.stopped.as_ref().map(Stopped::summary),
+    items_left: row.run.stopped().map(Stopped::summary),
   }
 }
 
@@ -352,7 +352,7 @@ pub(super) async fn delete_child_row(
     return Err(::core::convert::Into::into(missing(target, "subagent")));
   };
   let task_id = row.task_id();
-  if !row.settled {
+  if !row.settled() {
     commit(harness, conversation_id, move |tx| async move {
       tx_update_row(&tx, conversation_id, task_id, |row| {
         row.deletion = Some(ChildDeletion::Requested);
@@ -405,13 +405,13 @@ fn collect_result(row: &ChildRow, now: f64) -> RlmChildResult {
     (
       "cancelled",
       true,
-      Some(row.error.as_deref().unwrap_or(DELETED_BY_PARENT)),
+      Some(row.run.error().unwrap_or(DELETED_BY_PARENT)),
     )
   } else {
     (
-      row.status.collect_status(),
-      row.status.is_terminal(),
-      row.error.as_deref(),
+      row.run.collect_status(),
+      row.run.is_terminal(),
+      row.run.error(),
     )
   };
   RlmChildResult {
@@ -420,14 +420,14 @@ fn collect_result(row: &ChildRow, now: f64) -> RlmChildResult {
     session_dir: row.session_dir.clone(),
     status,
     settled,
-    answer_preview: row.answer_preview.clone(),
+    answer_preview: row.run.answer_preview().map(str::to_owned),
     error: error.map(str::to_owned),
     duration_ms: Some(whole_ms(now - row.started_at)),
     tool_use_count: None,
     replied_since_task: None,
     handback: row.handback.as_ref().map(HandbackOutcome::text),
-    acceptance: row.acceptance.as_ref().map(RlmChildVerdict::summary),
-    items_left: row.stopped.as_ref().map(Stopped::summary),
+    acceptance: row.run.acceptance().map(RlmChildVerdict::summary),
+    items_left: row.run.stopped().map(Stopped::summary),
   }
 }
 
@@ -538,7 +538,7 @@ async fn mark_read<'a>(
   let queued = commit(harness, conversation_id, move |tx| async move {
     let mut queued = Vec::new();
     for task_id in task_ids {
-      let row = tx_update_row(&tx, conversation_id, task_id, |row| row.read = true).await?;
+      let row = tx_update_row(&tx, conversation_id, task_id, ChildRow::mark_read).await?;
       queued.extend(row.report_submission);
     }
     Ok(queued)
@@ -594,7 +594,7 @@ async fn wait_for_verdicts(
       let mut arrived: u64 = 0;
       for task_id in task_ids {
         let row = row_of(&state, *task_id);
-        let running = row.is_some_and(|row| !row.status.is_terminal());
+        let running = row.is_some_and(|row| !row.status().is_terminal());
         let live = row.map_or(*task_id, ChildRow::live_task);
         let ended = harness
           .get_task(live, &cx())
@@ -711,7 +711,7 @@ async fn cancel_waited(
   let running: Vec<TaskId> = task_ids
     .iter()
     .filter_map(|task_id| row_of(&state, *task_id))
-    .filter(|row| !row.settled && !row.status.is_terminal())
+    .filter(|row| !row.settled() && !row.status().is_terminal())
     .map(ChildRow::live_task)
     .collect();
   Ok(abort_tasks(harness, &running, &cx()).await?)
@@ -747,12 +747,12 @@ async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value
     .and_then(HandbackOutcome::integrated)
     .map(|result| &result.handback);
   Ok(json!({
-      "status": row.status.collect_status(),
-      "settled": row.status.is_terminal(),
+      "status": row.run.collect_status(),
+      "settled": row.run.is_terminal(),
       "sessionId": row.session_id,
       "answer": answer,
-      "error": row.error,
-      "failure": row.failure,
+      "error": row.run.error(),
+      "failure": row.run.failure(),
       "scopedHandback": scoped,
       "patch": row.patch,
   }))

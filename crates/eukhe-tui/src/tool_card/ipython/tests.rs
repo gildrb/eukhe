@@ -7,23 +7,35 @@ fn theme() -> Theme {
 }
 
 fn cell_card(code: &str, details: Value, is_error: bool, partial: bool) -> ToolCallCard {
+  let result = super::super::ToolResultView {
+    content: vec![],
+    details,
+    is_error,
+  };
+  let run = if partial {
+    crate::tool_card::ToolRun::Streaming {
+      started_at: None,
+      result,
+    }
+  } else {
+    crate::tool_card::ToolRun::Settled {
+      started_at: None,
+      ended_at: std::time::Instant::now(),
+      result,
+    }
+  };
   ToolCallCard {
     id: "toolu_1".into(),
     name: "python".into(),
     args: json!({ "code": code }),
-    started: true,
-    result: Some(super::super::ToolResultView {
-      content: vec![],
-      details,
-      is_error,
-    }),
-    result_partial: partial,
-    ..Default::default()
+    run,
   }
 }
 
 fn with_text(mut card: ToolCallCard, text: &str) -> ToolCallCard {
-  if let Some(result) = card.result.as_mut() {
+  if let crate::tool_card::ToolRun::Streaming { result, .. }
+  | crate::tool_card::ToolRun::Settled { result, .. } = &mut card.run
+  {
     result.content = vec![json!({ "type": "text", "text": text })];
   }
   card
@@ -351,7 +363,11 @@ fn the_summary_line_names_the_cells_job() {
     })
   );
   let settled = ToolCallCard {
-    result_partial: false,
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: None,
+      ended_at: std::time::Instant::now(),
+      result: waiting.result().cloned().unwrap_or_default(),
+    },
     ..waiting
   };
   assert_eq!(waited_job(&settled), None);
@@ -368,14 +384,15 @@ fn image_cell_card() -> ToolCallCard {
     id: "toolu_1".into(),
     name: "python".into(),
     args: json!({ "code": "display(img)" }),
-    started: true,
-    result: Some(super::super::ToolResultView {
-      content: vec![json!({ "type": "image", "data": png, "mimeType": "image/png" })],
-      details: json!({ "status": "ok", "durationMs": 3 }),
-      is_error: false,
-    }),
-    result_partial: false,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: None,
+      ended_at: std::time::Instant::now(),
+      result: super::super::ToolResultView {
+        content: vec![json!({ "type": "image", "data": png, "mimeType": "image/png" })],
+        details: json!({ "status": "ok", "durationMs": 3 }),
+        is_error: false,
+      },
+    },
   }
 }
 

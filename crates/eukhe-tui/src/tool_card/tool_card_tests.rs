@@ -165,23 +165,38 @@ fn non_string_data_blocks_render_no_rows() {
 
 #[test]
 fn panel_status_settles_on_error_even_while_partial() {
+  let now = std::time::Instant::now();
   let mut card = ToolCallCard {
     name: "bash".into(),
-    started: true,
     ..Default::default()
   };
-  card.result = Some(ToolResultView {
-    is_error: true,
-    ..Default::default()
-  });
-  card.result_partial = true;
+  card.run = crate::tool_card::ToolRun::Streaming {
+    started_at: Some(now),
+    result: ToolResultView {
+      is_error: true,
+      ..Default::default()
+    },
+  };
   assert_eq!(panel_status(&card), Status::Error);
-  card.result_partial = false;
+  card.run = crate::tool_card::ToolRun::Settled {
+    started_at: Some(now),
+    ended_at: now,
+    result: ToolResultView {
+      is_error: true,
+      ..Default::default()
+    },
+  };
   assert_eq!(panel_status(&card), Status::Error);
-  card.result = Some(ToolResultView::default());
+  card.run = crate::tool_card::ToolRun::Settled {
+    started_at: Some(now),
+    ended_at: now,
+    result: ToolResultView::default(),
+  };
   assert_eq!(panel_status(&card), Status::Done);
-  card.result = None;
+  card.run = crate::tool_card::ToolRun::Running {
+    started_at: Some(now),
+  };
   assert_eq!(panel_status(&card), Status::Running);
-  card.started = false;
+  card.run = crate::tool_card::ToolRun::Queued;
   assert_eq!(panel_status(&card), Status::Queued);
 }

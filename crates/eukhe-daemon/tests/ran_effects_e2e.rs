@@ -220,7 +220,7 @@ async fn a_subagent_effect_lands_in_the_root_ledger_naming_the_subagent() {
       })
       .await
       .expect("wait for the subagent");
-    match observation.state {
+    match observation.state.run_state() {
       RlmChildRunState::Running | RlmChildRunState::Idle { .. } => {
         assert!(Instant::now() < deadline, "the subagent never settled");
       }

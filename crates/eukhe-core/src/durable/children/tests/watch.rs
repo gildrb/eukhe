@@ -29,7 +29,7 @@ async fn reported(opened: &Opened, row: &ChildRow) -> ChildRow {
   eventually(|| async {
     row_of(&opened.harness, row.task_id)
       .await
-      .is_some_and(|row| row.status == ChildStatus::Error)
+      .is_some_and(|row| row.status() == ChildStatus::Error)
   })
   .await;
   opened
@@ -54,7 +54,7 @@ async fn a_hung_child_is_stopped_and_reported_stalled() {
 
   let stalled = reported(&opened, &row).await;
   let error = "RLM child showed no progress for 600 s and was stopped";
-  assert_eq!(stalled.error.as_deref(), Some(error));
+  assert_eq!(stalled.run.error(), Some(error));
   assert_eq!(stalled.progress, Some(7));
   assert_eq!(
     user_texts(&opened.root, "[child-").await,
@@ -91,7 +91,7 @@ async fn failing_polls_report_the_child_unreachable() {
     "RLM child could not be reached in {CHILD_POLL_FAILURES} polls in a row and was stopped: \
          Session worker is overloaded; retry later"
   );
-  assert_eq!(unreachable.error.as_deref(), Some(&*error));
+  assert_eq!(unreachable.run.error(), Some(&*error));
   assert_eq!(
     user_texts(&opened.root, "[child-").await,
     [format!(
@@ -123,7 +123,7 @@ async fn a_progressing_child_outlives_the_stall_budget() {
   eventually(|| async { lock(&host.state).polls >= 40 }).await;
   let watched = row_of(&opened.harness, row.task_id).await.unwrap();
   assert_eq!(
-    (watched.status, watched.error),
+    (watched.status(), watched.run.error().map(str::to_owned)),
     (ChildStatus::Running, None)
   );
   assert_eq!(
@@ -172,7 +172,7 @@ async fn a_paused_child_is_not_stalled() {
   eventually(|| async { lock(&host.state).polls >= 40 }).await;
   let watched = row_of(&opened.harness, row.task_id).await.unwrap();
   assert_eq!(
-    (watched.status, watched.error),
+    (watched.status(), watched.run.error().map(str::to_owned)),
     (ChildStatus::Running, None)
   );
   assert_eq!(cancel_keys(&host).len(), 0);
@@ -267,10 +267,13 @@ async fn a_reopened_parent_polls_its_child_at_once() {
   assert_eq!(
     interrupted,
     ChildRow {
-      status: ChildStatus::Error,
-      error: Some(error.to_owned()),
-      failure: Some(ChildFailure::Interrupted),
-      settled: true,
+      run: ChildRun::Error {
+        failure: ChildFailure::Interrupted,
+        error: error.to_owned(),
+        acceptance: row.run.acceptance().cloned(),
+        settled: true,
+        read: row.read(),
+      },
       ..row.clone()
     }
   );

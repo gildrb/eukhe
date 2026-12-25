@@ -224,15 +224,15 @@ const RUN_STATES: [(ChildStatus, WorkerRunState); 6] = [
 
 /// Where a worker row stands, `paused` when main paused the tree.
 fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
-  if paused && !row.status.is_terminal() {
+  if paused && !row.status().is_terminal() {
     return WorkerRunState::Paused;
   }
-  if !row.settled {
+  if !row.settled() {
     return WorkerRunState::Running;
   }
   RUN_STATES
     .iter()
-    .find(|(status, _)| *status == row.status)
+    .find(|(status, _)| *status == row.status())
     .map_or(WorkerRunState::Running, |(_, state)| *state)
 }
 
@@ -378,7 +378,7 @@ async fn pause_rows(
   rows: impl Iterator<Item = &ChildRow>,
   action: PauseAction,
 ) -> anyhow::Result<()> {
-  for row in rows.filter(|row| !row.settled) {
+  for row in rows.filter(|row| !row.settled()) {
     host
       .pause(RlmChildPauseRequest {
         session_id: row.session_id.clone(),
@@ -655,8 +655,8 @@ async fn status_call(
           "name": row.session_name,
           "state": run_state(row, paused),
           "task": row.label,
-          "lastAnswer": row.answer_preview,
-          "error": row.error,
+          "lastAnswer": row.run.answer_preview(),
+          "error": row.run.error(),
           "queued": queued_for(&row.session_name),
       })
     })

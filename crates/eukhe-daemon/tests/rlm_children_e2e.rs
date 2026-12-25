@@ -293,7 +293,7 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
       })
       .await
       .expect("wait settled");
-    match observation.state {
+    match observation.state.run_state() {
       RlmChildRunState::Running | RlmChildRunState::Idle { .. } => {
         assert!(Instant::now() < deadline, "child never settled");
       }

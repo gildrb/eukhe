@@ -21,7 +21,7 @@ use crate::utils::transcript::normalize_context;
 use crate::utils::wire_type::wire_type;
 
 use super::clock_ms;
-use super::events::{CodexStream, EventSource};
+use super::events::{CodexStream, EventSource, WebSocketMark};
 use super::websocket::{
   close_websocket_silently, connect_websocket, is_websocket_reusable, parse_websocket,
   WebSocketLike,
@@ -477,15 +477,17 @@ pub(crate) struct WebSocketRequest<'a> {
   pub account_id: &'a str,
 }
 
-pub(crate) async fn process_websocket_stream(
+/// TS `processWebSocketStream`. A WebSocket attempt starts at the first
+/// event handed to the Responses processor.
+pub(crate) async fn process_websocket_stream<'a>(
   request: &WebSocketRequest<'_>,
   output: &mut AssistantMessage,
-  stream: &mut CodexStream<'_>,
-  websocket_started: &mut bool,
-) -> Result<(), Thrown> {
+  stream: CodexStream<'a>,
+  websocket_started: &mut WebSocketMark,
+) -> (CodexStream<'a>, Result<(), Thrown>) {
   let options = stream.options;
   let signal = options.stream.request.signal.as_ref();
-  let acquired = acquire_websocket(
+  let acquired = match acquire_websocket(
     &ConnectParams {
       url: request.url,
       headers: request.headers,
@@ -496,7 +498,11 @@ pub(crate) async fn process_websocket_stream(
     request.cache_session_id,
     request.account_id,
   )
-  .await?;
+  .await
+  {
+    Ok(acquired) => acquired,
+    Err(error) => return (stream, Err(error)),
+  };
   let use_cached_context = matches!(
     options.stream.transport,
     Some(Transport::WebsocketCached | Transport::Auto)
@@ -542,13 +548,13 @@ pub(crate) async fn process_websocket_stream(
     });
   }
 
-  let mut result = match websocket_events(&acquired, &request_body, signal.cloned()) {
+  let (stream, mut result) = match websocket_events(&acquired, &request_body, signal.cloned()) {
     Ok(events) => {
       stream
         .process(events, output, Some(websocket_started))
         .await
     }
-    Err(error) => Err(error),
+    Err(error) => (stream, Err(error)),
   };
   if result.is_ok() && !signal.is_some_and(AbortSignal::aborted) {
     if let (Release::Cached { entry, .. }, true, Some(response_id)) = (
@@ -577,7 +583,7 @@ pub(crate) async fn process_websocket_stream(
     false
   };
   acquired.release(keep);
-  result
+  (stream, result)
 }
 
 fn websocket_events(

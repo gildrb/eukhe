@@ -200,10 +200,9 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
           .explicit_agents_view
           .then_some(CliError::AgentsNeedsTerminal)
       })
-      .or_else(|| {
-        parsed
-          .resume_bare
-          .then_some(CliError::BareResumeNeedsTerminal)
+      .or_else(|| match parsed.resume {
+        args::Resume::Bare => Some(CliError::BareResumeNeedsTerminal),
+        args::Resume::Absent | args::Resume::Selector(_) => None,
       });
     if let Some(refusal) = refusal {
       return Err(refusal);
@@ -318,7 +317,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     config,
     session: mode::SessionOptions {
       continue_recent: parsed.continue_,
-      resume_bare: parsed.resume_bare,
       resume: parsed.resume,
       fork: parsed.fork,
       no_session: parsed.no_session,

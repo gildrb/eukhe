@@ -33,12 +33,130 @@ struct StateDelivery {
   delivery: ReplicatedStateDelivery,
 }
 
-#[derive(Default)]
-struct SubscriberQueue {
-  pending: VecDeque<StateDelivery>,
-  running: bool,
-  started: bool,
-  closed: bool,
+/// One subscriber's delivery queue lifecycle.
+enum QueueState {
+  /// No drain started yet: an overflow keeps the first hydration frame.
+  Hydrating { pending: VecDeque<StateDelivery> },
+  /// A drain ran before and is not running now.
+  Idle { pending: VecDeque<StateDelivery> },
+  /// A drain is running; `started` once it popped its first frame.
+  Draining {
+    pending: VecDeque<StateDelivery>,
+    started: bool,
+  },
+  /// Closed: no further deliveries.
+  Closed,
+}
+
+/// What a drain popped from its queue.
+enum Popped {
+  Frame(QueueState, StateDelivery),
+  Empty(QueueState),
+}
+
+fn push_pending(pending: &mut VecDeque<StateDelivery>, started: bool, frame: StateDelivery) {
+  if pending.len() == PENDING_LIMIT {
+    // A cold replica can queue updates reentrantly before this
+    // subscriber's first hydration starts.
+    let hydration = if started { None } else { pending.pop_front() };
+    pending.clear();
+    if let Some(hydration) = hydration {
+      pending.push_back(hydration);
+    }
+  }
+  pending.push_back(frame);
+}
+
+impl QueueState {
+  /// Queue one frame; closed queues drop it.
+  fn push(self, frame: StateDelivery) -> Self {
+    match self {
+      Self::Closed => Self::Closed,
+      Self::Hydrating { mut pending } => {
+        push_pending(&mut pending, false, frame);
+        Self::Hydrating { pending }
+      }
+      Self::Idle { mut pending } => {
+        push_pending(&mut pending, true, frame);
+        Self::Idle { pending }
+      }
+      Self::Draining {
+        mut pending,
+        started,
+      } => {
+        push_pending(&mut pending, started, frame);
+        Self::Draining { pending, started }
+      }
+    }
+  }
+
+  /// Claim the drain loop: only a non-running, open queue starts one.
+  fn begin_drain(self) -> (Self, bool) {
+    match self {
+      Self::Hydrating { pending } => (
+        Self::Draining {
+          pending,
+          started: false,
+        },
+        true,
+      ),
+      Self::Idle { pending } => (
+        Self::Draining {
+          pending,
+          started: true,
+        },
+        true,
+      ),
+      Self::Draining { .. } | Self::Closed => (self, false),
+    }
+  }
+
+  /// Pop the next queued frame of a running drain.
+  fn pop(self) -> Popped {
+    match self {
+      Self::Draining {
+        mut pending,
+        started: _,
+      } => {
+        if let Some(frame) = pending.pop_front() {
+          Popped::Frame(
+            Self::Draining {
+              pending,
+              started: true,
+            },
+            frame,
+          )
+        } else {
+          Popped::Empty(Self::Idle { pending })
+        }
+      }
+      other => Popped::Empty(other),
+    }
+  }
+
+  /// Pause a drain while an asynchronous callback runs.
+  fn pause(self) -> Self {
+    match self {
+      Self::Draining { pending, .. } => Self::Idle { pending },
+      other => other,
+    }
+  }
+
+  fn clear(self) -> Self {
+    match self {
+      Self::Hydrating { .. } => Self::Hydrating {
+        pending: VecDeque::new(),
+      },
+      Self::Idle { .. } => Self::Idle {
+        pending: VecDeque::new(),
+      },
+      Self::Draining { started, .. } => Self::Draining {
+        pending: VecDeque::new(),
+        started,
+      },
+      Self::Closed => Self::Closed,
+    }
+  }
 }
 
 #[derive(Clone)]
@@ -49,7 +167,7 @@ struct StateSubscriber {
 struct SubscriberInner {
   listener: StateListener,
   report: ErrorReporter,
-  queue: Mutex<SubscriberQueue>,
+  queue: Mutex<QueueState>,
 }
 
 impl StateSubscriber {
@@ -58,7 +176,9 @@ impl StateSubscriber {
       inner: Arc::new(SubscriberInner {
         listener,
         report,
-        queue: Mutex::new(SubscriberQueue::default()),
+        queue: Mutex::new(QueueState::Hydrating {
+          pending: VecDeque::new(),
+        }),
       }),
     }
   }
@@ -67,42 +187,30 @@ impl StateSubscriber {
     Arc::ptr_eq(&self.inner, &other.inner)
   }
 
-  fn push(&self, frame: StateDelivery) {
+  fn transition<T>(&self, apply: impl FnOnce(QueueState) -> (QueueState, T)) -> T {
     let mut queue = lock(&self.inner.queue);
-    if queue.closed {
-      return;
-    }
-    if queue.pending.len() == PENDING_LIMIT {
-      let hydration = if queue.started {
-        None
-      } else {
-        queue.pending.pop_front()
-      };
-      queue.pending.clear();
-      if let Some(hydration) = hydration {
-        queue.pending.push_back(hydration);
-      }
-    }
-    queue.pending.push_back(frame);
+    let state = std::mem::replace(&mut *queue, QueueState::Closed);
+    let (next, output) = apply(state);
+    *queue = next;
+    output
+  }
+
+  fn push(&self, frame: StateDelivery) {
+    self.transition(|state| (state.push(frame), ()));
   }
 
   fn drain(&self) {
-    {
-      let mut queue = lock(&self.inner.queue);
-      if queue.running || queue.closed {
-        return;
-      }
-      queue.running = true;
+    let claimed = self.transition(QueueState::begin_drain);
+    if !claimed {
+      return;
     }
     loop {
-      let frame = {
-        let mut queue = lock(&self.inner.queue);
-        let Some(frame) = queue.pending.pop_front() else {
-          queue.running = false;
-          return;
-        };
-        queue.started = true;
-        frame
+      let frame = self.transition(|state| match state.pop() {
+        Popped::Frame(next, frame) => (next, Some(frame)),
+        Popped::Empty(next) => (next, None),
+      });
+      let Some(frame) = frame else {
+        return;
       };
       match self
         .inner
@@ -126,17 +234,15 @@ impl StateSubscriber {
   }
 
   fn clear(&self) {
-    lock(&self.inner.queue).pending.clear();
+    self.transition(|state| (state.clear(), ()));
   }
 
   fn close(&self) {
-    let mut queue = lock(&self.inner.queue);
-    queue.closed = true;
-    queue.pending.clear();
+    self.transition(|_state| (QueueState::Closed, ()));
   }
 
   fn resume(&self) {
-    lock(&self.inner.queue).running = false;
+    self.transition(|state| (state.pause(), ()));
     self.drain();
   }
 }

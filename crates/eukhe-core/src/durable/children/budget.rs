@@ -278,7 +278,7 @@ pub async fn reconcile(
           .await?
           .children
           .into_values()
-          .filter(|row| !row.is_deleted() && !row.status.is_terminal())
+          .filter(|row| !row.is_deleted() && !row.status().is_terminal())
           .map(|row| row.session_id),
       );
     }

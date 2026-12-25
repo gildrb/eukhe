@@ -252,7 +252,7 @@ impl Supervisor {
     if matches!(
       admission,
       RouteAdmission::ClientRequest | RouteAdmission::Watch
-    ) && resident.route_state().retired
+    ) && resident.route_state().is_retired()
     {
       return Err(anyhow!(WORKER_NOT_CONNECTED));
     }
@@ -339,7 +339,7 @@ impl Supervisor {
       {
         Err(error) if error.to_string() == WORKER_NOT_CONNECTED => {
           if tokio::time::Instant::now() >= deadline
-            || resident.route_state().retired
+            || resident.route_state().is_retired()
             || self.is_stopping(resident)
           {
             return Err(error);
@@ -408,10 +408,10 @@ impl Supervisor {
     let mut state = resident.route_state_watcher();
     loop {
       let current = *state.borrow_and_update();
-      if current.connected && current.session_ready {
+      if current.is_ready() {
         return Ok(());
       }
-      if current.retired || self.is_stopping(resident) {
+      if current.is_retired() || self.is_stopping(resident) {
         bail!(WORKER_NOT_CONNECTED);
       }
       let now = tokio::time::Instant::now();

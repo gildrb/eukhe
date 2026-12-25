@@ -200,7 +200,7 @@ async fn a_user_message_ends_the_wait_and_the_child_reports_later() {
     .last()
     .cloned()
     .expect("the spawn admitted a child");
-  assert_eq!((row.status, row.read), (ChildStatus::Running, false));
+  assert_eq!((row.status(), row.read()), (ChildStatus::Running, false));
 
   host.settle(
     &row.session_id,
@@ -412,10 +412,13 @@ async fn a_report_the_parent_read_never_wakes_it() {
   assert_eq!(
     row_of(&opened.harness, row.task_id).await.unwrap(),
     ChildRow {
-      status: ChildStatus::Done,
-      answer_preview: Some("found it".to_owned()),
-      settled: true,
-      read: true,
+      run: ChildRun::Done {
+        answer_preview: Some("found it".to_owned()),
+        acceptance: row.run.acceptance().cloned(),
+        error: None,
+        settled: true,
+        read: true,
+      },
       ..row.clone()
     }
   );
@@ -484,7 +487,7 @@ async fn a_report_withdrawn_as_its_task_aborts_is_delivered_once() {
   eventually(|| async {
     row_of(&opened.harness, row.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.harness.wait_for_idle(cx()).await.unwrap();

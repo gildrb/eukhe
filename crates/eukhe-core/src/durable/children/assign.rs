@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use super::host::ChildMessageKind;
 use super::notice::rlm_child_label;
-use super::registry::{resolve, tx_children, tx_put_row, ChildRow, ChildStatus, Resolved};
+use super::registry::{resolve, tx_children, tx_put_row, ChildRow, Resolved};
 use super::requests::cx;
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::Children;
@@ -80,21 +80,14 @@ pub(super) fn retask_input(
 }
 
 pub(super) fn begin_task(row: &mut ChildRow, task_id: TaskId, prompt: &str) {
-  row.status = ChildStatus::Running;
+  row.begin_task();
   row.task = Some(task_id.get());
-  row.settled = false;
   row.replied_since_task = false;
   row.reporter = None;
-  row.error = None;
-  row.failure = None;
-  row.answer_preview = None;
   row.answer = None;
-  row.read = false;
   row.report_submission = None;
-  row.stopped = None;
   row.patch = None;
   row.handback = None;
-  row.acceptance = None;
   row.label = rlm_child_label(prompt);
 }
 

@@ -360,7 +360,7 @@ pub(crate) async fn select(
       cwd_override: options.session.cwd_from_flag.then(|| cwd.clone()),
     })
   };
-  if let Some(selector) = &options.session.resume {
+  if let crate::args::Resume::Selector(selector) = &options.session.resume {
     let resolved = resolve_session(selector, cwd, &sessions_dir, cx)
       .await
       .map_err(HeadlessSessionError::Selector)?;

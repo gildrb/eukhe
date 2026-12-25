@@ -28,25 +28,18 @@ fn the_reap_kills_the_groups_recorded_running() {
   let ended_pid = ended.id();
   let recycled_pid = recycled.id();
   let journal = [
-    Record {
+    Record::Running {
       pgid: running_pid,
       start_id: process_start_id(running_pid),
-      running: true,
     },
-    Record {
+    Record::Running {
       pgid: ended_pid,
       start_id: process_start_id(ended_pid),
-      running: true,
     },
-    Record {
-      pgid: ended_pid,
-      start_id: None,
-      running: false,
-    },
-    Record {
+    Record::Stopped { pgid: ended_pid },
+    Record::Running {
       pgid: recycled_pid,
       start_id: Some("proc:another-process".to_string()),
-      running: true,
     },
   ]
   .iter()

@@ -1,4 +1,5 @@
-use crate::chat::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView};
+use crate::chat::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard};
+use crate::tool_card::ToolRun;
 use crate::turn_usage::TurnUsage;
 use eukhe_types::daemon::{
   DaemonEventCursor, DaemonReplayInfo, DaemonSessionSnapshot, SessionActionSnapshot,
@@ -67,9 +68,11 @@ impl Reconstructed {
             id: view.id,
             name: crate::tool_card::ToolName::from(view.name),
             args: serde_json::Value::Null,
-            started: true,
-            result: Some(view.view),
-            ..Default::default()
+            run: ToolRun::Settled {
+              started_at: None,
+              ended_at: std::time::Instant::now(),
+              result: view.view,
+            },
           })));
       }
       return;
@@ -111,13 +114,10 @@ fn apply_tool_result(chat: &mut [ChatEntry], result: ToolResultReplay) -> Option
   } = result;
   for entry in chat.iter_mut() {
     if let ChatEntry::Tool(card) = entry {
-      if card.id == tool_call_id && card.result.is_none() {
-        card.started = true;
+      if card.id == tool_call_id && card.result().is_none() {
         let now = std::time::Instant::now();
-        card.started_at = Some(now);
-        card.ended_at = Some(now);
-        card.result = Some(view);
-        card.result_partial = false;
+        let taken = std::mem::take(&mut **card);
+        **card = taken.start(now).apply_result(view, false, now);
         return None;
       }
     }
@@ -306,21 +306,16 @@ fn collapse_retry_episode(
 }
 
 fn last_pending(chat: &[ChatEntry], indices: Option<&[usize]>) -> Option<usize> {
-  indices?
-    .iter()
-    .rev()
-    .copied()
-    .find(|&index| matches!(chat.get(index), Some(ChatEntry::Tool(card)) if card.result.is_none()))
+  indices?.iter().rev().copied().find(
+    |&index| matches!(chat.get(index), Some(ChatEntry::Tool(card)) if card.result().is_none()),
+  )
 }
 
 fn settle(entry: &mut ChatEntry, view: crate::chat::ToolResultView) {
   if let ChatEntry::Tool(card) = entry {
-    card.started = true;
     let now = std::time::Instant::now();
-    card.started_at = Some(now);
-    card.ended_at = Some(now);
-    card.result = Some(view);
-    card.result_partial = false;
+    let taken = std::mem::take(&mut **card);
+    **card = taken.start(now).apply_result(view, false, now);
   }
 }
 
@@ -334,9 +329,11 @@ fn orphan_card(result: ToolResultReplay) -> ChatEntry {
     id: tool_call_id,
     name: crate::tool_card::ToolName::from(tool_name),
     args: serde_json::Value::Null,
-    started: true,
-    result: Some(view),
-    ..Default::default()
+    run: ToolRun::Settled {
+      started_at: None,
+      ended_at: std::time::Instant::now(),
+      result: view,
+    },
   }))
 }
 

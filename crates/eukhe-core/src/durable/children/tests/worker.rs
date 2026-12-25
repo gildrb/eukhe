@@ -99,7 +99,7 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
   eventually(|| async {
     row_of(&opened.harness, first.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
@@ -113,7 +113,7 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
   let second = row.task.expect("the re-task's task");
   assert_ne!(second, first.task_id);
   assert_eq!(
-    (row.status, row.settled, row.worker),
+    (row.status(), row.settled(), row.worker),
     (ChildStatus::Running, false, true)
   );
   eventually(|| async { prompts(&host).len() == 2 }).await;
@@ -198,7 +198,7 @@ async fn a_finished_worker_reports_finished_and_the_next_task_reuses_it() {
   eventually(|| async {
     row_of(&opened.harness, worker.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
@@ -501,7 +501,7 @@ async fn a_paused_worker_tree_holds_the_queue_until_resume() {
   eventually(|| async {
     row_of(&opened.harness, worker.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
@@ -650,7 +650,7 @@ async fn deleting_a_worker_retargets_its_queue_to_a_fresh_worker() {
   eventually(|| async {
     row_of(&opened.harness, worker.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
@@ -750,12 +750,15 @@ async fn a_re_task_replaces_the_items_and_keeps_the_account() {
   eventually(|| async {
     row_of(&opened.harness, first.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
   assert_eq!(
-    row_of(&opened.harness, first.task_id).await.unwrap().status,
+    row_of(&opened.harness, first.task_id)
+      .await
+      .unwrap()
+      .status(),
     ChildStatus::Done
   );
 
@@ -796,7 +799,13 @@ async fn a_re_task_replaces_the_items_and_keeps_the_account() {
   opened.root.wait_for_idle(cx()).await.unwrap();
   let row = row_of(&opened.harness, first.task_id).await.unwrap();
   assert_eq!(
-    (row.status, row.stopped.map(|stopped| stopped.summary())),
+    (
+      row.status(),
+      row
+        .run
+        .stopped()
+        .map(super::super::work_list::Stopped::summary)
+    ),
     (
       ChildStatus::Stopped,
       Some("stopped: 1 of 2 items left: N1 (no account)".to_owned())

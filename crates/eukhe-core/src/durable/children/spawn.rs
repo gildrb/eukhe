@@ -22,7 +22,8 @@ use super::depth::read_max_depth_override;
 use super::host::{ChildMessageKind, RlmChildVerdict};
 use super::notice::rlm_child_label;
 use super::registry::{
-  child_identity, read_children, tx_children, tx_put_row, tx_update_row, ChildRow, ChildStatus,
+  child_identity, read_children, tx_children, tx_put_row, tx_update_row, ChildRow, ChildRun,
+  ChildStatus,
 };
 use super::requests::{
   commit, conversation_of, cx, list_argument, now_ms, optional_count, trimmed, watch_children,
@@ -428,17 +429,18 @@ pub(super) async fn admit_spawns(
               .label
               .unwrap_or_else(|| rlm_child_label(&input.prompt)),
             started_at,
-            status: ChildStatus::Spawning,
+            run: ChildRun::Spawning {
+              acceptance: input
+                .accept
+                .as_ref()
+                .map(|seed| RlmChildVerdict::pending(seed.specs().len())),
+              error: None,
+            },
             active_session_id: None,
             session_dir: None,
             model: None,
-            answer_preview: None,
-            error: None,
-            failure: None,
             replied_since_task: false,
             deletion: None,
-            settled: false,
-            read: false,
             report_submission: None,
             usage: None,
             progress: None,
@@ -448,12 +450,7 @@ pub(super) async fn admit_spawns(
             answer: None,
             task: None,
             worker: input.worker,
-            acceptance: input
-              .accept
-              .as_ref()
-              .map(|seed| RlmChildVerdict::pending(seed.specs().len())),
             patch: None,
-            stopped: None,
           };
           tx_put_row(&tx, conversation_id, &row).await?;
           allotments.extend(limits.map(|limits| Allotment {
@@ -896,7 +893,7 @@ pub(super) async fn wait_for_admission(
     if let Some(row) = state
       .children
       .swap_remove(&key)
-      .filter(|row| row.status != ChildStatus::Spawning)
+      .filter(|row| row.status() != ChildStatus::Spawning)
     {
       break Ok(row);
     }

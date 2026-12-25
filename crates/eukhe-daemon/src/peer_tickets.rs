@@ -188,15 +188,21 @@ impl Supervisor {
   ) -> Result<()> {
     let connected = resident.cmd_tx.lock().await.is_some();
     let lifecycle = resident.descriptor.lock().await.lifecycle;
-    let available =
-      connected && lifecycle == DaemonWorkerLifecycle::Ready && !self.is_stopping(resident);
+    let stopping = self.is_stopping(resident);
+    let route = resident.route_state();
+    let available = connected && lifecycle == DaemonWorkerLifecycle::Ready && !stopping;
     if !available {
+      let report = if connected {
+        route
+      } else {
+        crate::registry::RoutePhase::Disconnected
+      };
       return Err(anyhow!(
         "Session worker is {}",
-        effective_worker_state(connected, lifecycle, self.is_stopping(resident))
+        effective_worker_state(report, lifecycle, stopping)
       ));
     }
-    if !resident.route_state().session_ready {
+    if !route.is_ready() {
       return Err(anyhow!("Session worker is starting"));
     }
     Ok(())
@@ -221,7 +227,7 @@ fn ticket_response(
 }
 
 pub(crate) fn effective_worker_state(
-  connected: bool,
+  route: crate::registry::RoutePhase,
   lifecycle: DaemonWorkerLifecycle,
   stopping: bool,
 ) -> &'static str {
@@ -229,15 +235,22 @@ pub(crate) fn effective_worker_state(
     "stopping"
   } else if lifecycle == DaemonWorkerLifecycle::Failed {
     "failed"
-  } else if lifecycle == DaemonWorkerLifecycle::Ready && !connected {
-    "recovering"
   } else {
-    match lifecycle {
-      DaemonWorkerLifecycle::Starting => "starting",
-      DaemonWorkerLifecycle::Ready => "ready",
-      DaemonWorkerLifecycle::Recovering => "recovering",
-      DaemonWorkerLifecycle::Stopping => "stopping",
-      DaemonWorkerLifecycle::Failed => "failed",
+    match route {
+      crate::registry::RoutePhase::Disconnected => match lifecycle {
+        DaemonWorkerLifecycle::Starting => "starting",
+        DaemonWorkerLifecycle::Ready | DaemonWorkerLifecycle::Recovering => "recovering",
+        DaemonWorkerLifecycle::Stopping => "stopping",
+        DaemonWorkerLifecycle::Failed => "failed",
+      },
+      crate::registry::RoutePhase::Connected { .. } => match lifecycle {
+        DaemonWorkerLifecycle::Starting => "starting",
+        DaemonWorkerLifecycle::Ready => "ready",
+        DaemonWorkerLifecycle::Recovering => "recovering",
+        DaemonWorkerLifecycle::Stopping => "stopping",
+        DaemonWorkerLifecycle::Failed => "failed",
+      },
+      crate::registry::RoutePhase::Retired => "stopping",
     }
   }
 }

@@ -1,4 +1,5 @@
-use super::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView, Value};
+use super::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, Value};
+use crate::tool_card::ToolRun;
 use eukhe_types::ai::{AssistantContentBlock, StopReason};
 
 fn matching_cards<'a>(
@@ -18,7 +19,7 @@ fn matching_cards<'a>(
 }
 
 fn live_card<'a>(chat: &'a mut [ChatEntry], id: &'a str) -> Option<(usize, &'a mut ToolCallCard)> {
-  matching_cards(chat, id).find(|(_, card)| !card.aborted)
+  matching_cards(chat, id).find(|(_, card)| !card.is_aborted())
 }
 
 pub fn apply_streamed_tool_card(
@@ -40,8 +41,7 @@ pub fn apply_streamed_tool_card(
       id: id.to_string(),
       name,
       args: args.clone(),
-      started: false,
-      ..Default::default()
+      run: ToolRun::Queued,
     })));
   }
 }
@@ -56,14 +56,8 @@ pub fn settle_pending_tool_cards<S: std::hash::BuildHasher + Default>(
     aborted.insert(tool_call_id.clone());
     let newest = matching_cards(&mut view.chat, &tool_call_id).next();
     if let Some((index, card)) = newest {
-      card.result = Some(ToolResultView {
-        content: vec![serde_json::json!({ "type": "text", "text": text })],
-        details: serde_json::Value::Null,
-        is_error: true,
-      });
-      card.result_partial = false;
-      card.ended_at = Some(std::time::Instant::now());
-      card.aborted = true;
+      let taken = std::mem::take(card);
+      *card = taken.abort(text, std::time::Instant::now());
       view.mark_entry_stale(index);
     }
   }
@@ -76,14 +70,14 @@ pub fn apply_tool_execution_start(
   args: Value,
 ) {
   if let Some((index, card)) = live_card(&mut view.chat, tool_call_id) {
-    card.started = true;
-    card.started_at = Some(std::time::Instant::now());
-    if card.name.as_str().is_empty() && !tool_name.is_empty() {
-      card.name = crate::tool_card::ToolName::from(tool_name);
+    let mut started = std::mem::take(card).start(std::time::Instant::now());
+    if started.name.as_str().is_empty() && !tool_name.is_empty() {
+      started.name = crate::tool_card::ToolName::from(tool_name);
     }
     if !args.is_null() {
-      card.args = args;
+      started.args = args;
     }
+    *card = started;
     view.mark_entry_stale(index);
     return;
   }
@@ -91,9 +85,9 @@ pub fn apply_tool_execution_start(
     id: tool_call_id.to_string(),
     name: crate::tool_card::ToolName::from(tool_name),
     args,
-    started: true,
-    started_at: Some(std::time::Instant::now()),
-    ..Default::default()
+    run: ToolRun::Running {
+      started_at: Some(std::time::Instant::now()),
+    },
   })));
 }
 
@@ -164,8 +158,7 @@ pub fn assistant_value_to_entries(message: &eukhe_types::ai::AssistantMessage) -
       id,
       name: crate::tool_card::ToolName::from(name),
       args,
-      started: false,
-      ..Default::default()
+      run: ToolRun::Queued,
     })));
   }
   entries

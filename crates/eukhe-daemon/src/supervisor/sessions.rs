@@ -127,7 +127,7 @@ impl Supervisor {
     if resident.cmd_tx.lock().await.is_none() {
       return None;
     }
-    if !resident.route_state().session_ready {
+    if !resident.route_state().is_ready() {
       return None;
     }
     Some(resident)

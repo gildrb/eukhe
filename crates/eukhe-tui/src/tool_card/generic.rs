@@ -30,8 +30,7 @@ pub fn render(
     (NativeBody::Diff(diff), summary)
   } else {
     output = card
-      .result
-      .as_ref()
+      .result()
       .map_or_default(|result| result.text_output(show_images));
     let text = output.trim();
     (NativeBody::Text(text), summary_row(card, text, None))
@@ -49,7 +48,7 @@ fn summary_row<'a>(
   if card.name.as_str() == "zoom"
     && card.args["id"].is_u64()
     && !output.is_empty()
-    && card.result.as_ref().is_some_and(|result| !result.is_error)
+    && card.result().is_some_and(|result| !result.is_error)
   {
     let line = first_line(output);
     let cue = line

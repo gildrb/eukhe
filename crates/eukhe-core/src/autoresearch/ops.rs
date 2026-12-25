@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use eukhe_bend::rules::autoresearch::{
-  Config, Direction, Effect, Event, Metric, Mode, RunRow, Snapshot, Status,
+  Config, Direction, Effect, Event, Metric, Mode, RunRow, RunState, Snapshot, Status,
 };
 use eukhe_shell::Steps;
 use serde_json::{json, Value};
@@ -383,12 +383,18 @@ pub(super) fn mode_name(mode: Mode) -> &'static str {
 }
 
 fn row_json(row: &RunRow) -> Value {
+  let (status, abandoned, finished) = match row.state {
+    RunState::Running => (None, false, false),
+    RunState::Finished => (None, false, true),
+    RunState::Logged { status } => (Some(status), false, true),
+    RunState::Abandoned { finished } => (None, true, finished),
+  };
   json!({
       "id": row.id,
       "segment": row.segment,
-      "status": row.status,
-      "abandoned": row.abandoned,
-      "finished": row.finished,
+      "status": status,
+      "abandoned": abandoned,
+      "finished": finished,
       "passed": row.passed,
       "flagged": row.flagged,
       "metric": metric(row.metric.as_ref()),

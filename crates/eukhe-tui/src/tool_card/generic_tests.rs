@@ -10,17 +10,23 @@ fn done_card(name: &str, args: Value, output: &str) -> ToolCallCard {
     id: "t".into(),
     name: name.into(),
     args,
-    started: true,
-    started_at: Some(start),
-    ended_at: Some(start + Duration::from_millis(3)),
-    result: Some(super::super::ToolResultView {
-      content: vec![json!({ "type": "text", "text": output })],
-      details: json!({}),
-      is_error: false,
-    }),
-    result_partial: false,
-    aborted: false,
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: Some(start),
+      ended_at: start + Duration::from_millis(3),
+      result: super::super::ToolResultView {
+        content: vec![json!({ "type": "text", "text": output })],
+        details: json!({}),
+        is_error: false,
+      },
+    },
   }
+}
+
+fn result_mut(card: &mut ToolCallCard) -> &mut super::super::ToolResultView {
+  let crate::tool_card::ToolRun::Settled { result, .. } = &mut card.run else {
+    unreachable!("a settled card")
+  };
+  result
 }
 
 fn overview(card: &ToolCallCard) -> Vec<String> {
@@ -29,21 +35,23 @@ fn overview(card: &ToolCallCard) -> Vec<String> {
 
 fn image_card() -> ToolCallCard {
   let png = tiny_png(64, 32);
+  let start = Instant::now();
   ToolCallCard {
     id: "t".into(),
     name: "custom".into(),
     args: json!({}),
-    started: true,
-    result: Some(super::super::ToolResultView {
-      content: vec![
-        json!({ "type": "text", "text": "done" }),
-        json!({ "type": "image", "data": png, "mimeType": "image/png" }),
-      ],
-      details: json!({}),
-      is_error: false,
-    }),
-    result_partial: false,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: Some(start),
+      ended_at: start + Duration::from_millis(3),
+      result: super::super::ToolResultView {
+        content: vec![
+          json!({ "type": "text", "text": "done" }),
+          json!({ "type": "image", "data": png, "mimeType": "image/png" }),
+        ],
+        details: json!({}),
+        is_error: false,
+      },
+    },
   }
 }
 
@@ -93,7 +101,7 @@ fn edit_card(details: Value) -> ToolCallCard {
     json!({ "input": "[src/hello.rs#AB12]\nPUT 2.=2:\n+    println!(\"Hello, world!\");" }),
     "[src/hello.rs#CD34]\n1:fn greet() {\n2:    println!(\"Hello, world!\");\n3:}",
   );
-  card.result.as_mut().expect("result").details = details;
+  result_mut(&mut card).details = details;
   card
 }
 
@@ -233,7 +241,7 @@ fn a_failed_call_shows_its_output_below_the_row() {
     json!({ "path": "src/lib.rs" }),
     "no such file: src/lib.rs\n  at read",
   );
-  card.result.as_mut().expect("result").is_error = true;
+  result_mut(&mut card).is_error = true;
   for detail in [Detail::Overview, Detail::Details, Detail::All] {
     let rows = flat(&render(&card, 0, detail, &theme(), 120, true));
     assert_eq!(rows[0], "   x  read  src/lib.rs - 2 lines - 3ms");
@@ -253,9 +261,9 @@ fn a_running_card_is_one_row_that_settles_in_place() {
     id: "t".into(),
     name: "read".into(),
     args: json!({ "path": "src/lib.rs" }),
-    started: true,
-    started_at: Some(Instant::now()),
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Running {
+      started_at: Some(Instant::now()),
+    },
   };
   assert_eq!(overview(&card), ["   .  read  src/lib.rs"]);
   let settled = done_card("read", json!({ "path": "src/lib.rs" }), "one\ntwo");
@@ -306,11 +314,15 @@ fn hidden_image_blocks_fall_back_to_placeholder_text() {
 #[test]
 fn image_blocks_without_payload_data_render_no_rows() {
   let mut card = image_card();
-  card.result = Some(super::super::ToolResultView {
-    content: vec![json!({ "type": "image", "mimeType": "image/png" })],
-    details: json!({}),
-    is_error: false,
-  });
+  card.run = crate::tool_card::ToolRun::Settled {
+    started_at: None,
+    ended_at: Instant::now(),
+    result: super::super::ToolResultView {
+      content: vec![json!({ "type": "image", "mimeType": "image/png" })],
+      details: json!({}),
+      is_error: false,
+    },
+  };
   let rows = flat(&render(&card, 0, Detail::All, &theme(), 120, true));
   assert!(!rows.iter().any(|r| r.contains("[image/png")));
 }

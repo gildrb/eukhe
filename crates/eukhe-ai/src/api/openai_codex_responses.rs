@@ -45,7 +45,7 @@ use errors::{
   is_codex_non_transport_error, is_previous_response_not_found_error,
   is_websocket_connection_limit_reached_error, to_provider_error,
 };
-use events::CodexStream;
+use events::{CodexStream, StartMark, WebSocketMark};
 pub(crate) use request::extract_account_id;
 use request::{
   build_request_body, build_sse_headers, build_websocket_headers, resolve_codex_service_tier,
@@ -288,7 +288,7 @@ async fn run(
     options,
     grammar: &grammar_tool_input_properties,
     stream,
-    started: false,
+    start: StartMark::Pending,
   };
   let cache_session_id = cache_session_id.as_deref();
   if transport != Transport::Sse {
@@ -299,8 +299,8 @@ async fn run(
       let mut retried_websocket_connection_limit = false;
       let mut retried_missing_websocket_continuation = false;
       loop {
-        let mut websocket_started = false;
-        let result = process_websocket_stream(
+        let mut websocket_started = WebSocketMark::BeforeStart;
+        let (returned_stream, result) = process_websocket_stream(
           &WebSocketRequest {
             url: &url,
             body: &body,
@@ -310,11 +310,12 @@ async fn run(
             account_id: &account_id,
           },
           output,
-          &mut response_stream,
+          response_stream,
           &mut websocket_started,
         )
-        .await
-        .and_then(|()| {
+        .await;
+        response_stream = returned_stream;
+        let result = result.and_then(|()| {
           super::finish_checks(
             output,
             options.aborted(),
@@ -327,7 +328,7 @@ async fn run(
         };
         let aborted = options.aborted();
         let connection_limit_before_start =
-          !websocket_started && is_websocket_connection_limit_reached_error(&error);
+          !websocket_started.started() && is_websocket_connection_limit_reached_error(&error);
         let previous_response_not_found = is_previous_response_not_found_error(&error);
         if !aborted && previous_response_not_found && !retried_missing_websocket_continuation {
           retried_missing_websocket_continuation = true;
@@ -345,17 +346,20 @@ async fn run(
           "configuredTransport".into(),
           JsonValue::String(transport.as_str().to_owned()),
         );
-        if !websocket_started {
+        if !websocket_started.started() {
           details.insert(
             "fallbackTransport".into(),
             JsonValue::String("sse".to_owned()),
           );
         }
-        details.insert("eventsEmitted".into(), JsonValue::Bool(websocket_started));
+        details.insert(
+          "eventsEmitted".into(),
+          JsonValue::Bool(websocket_started.started()),
+        );
         details.insert(
           "phase".into(),
           JsonValue::String(
-            if websocket_started {
+            if websocket_started.started() {
               "after_message_stream_start"
             } else {
               "before_message_stream_start"
@@ -373,7 +377,7 @@ async fn run(
           ),
         );
         record_websocket_failure(cache_session_id, &error);
-        if websocket_started {
+        if websocket_started.started() {
           return Err(error);
         }
         record_websocket_sse_fallback(cache_session_id);
@@ -389,7 +393,7 @@ async fn run(
       http_timeout_ms,
     },
     output,
-    &mut response_stream,
+    response_stream,
   )
   .await?;
 

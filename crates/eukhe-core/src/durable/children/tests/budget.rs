@@ -306,7 +306,7 @@ async fn a_shared_child_leaves_at_its_end_and_joins_again_when_tasked() {
   eventually(|| async {
     row_of(&opened.harness, worker.task_id)
       .await
-      .is_some_and(|row| row.settled)
+      .is_some_and(|row| row.settled())
   })
   .await;
   opened.root.wait_for_idle(cx()).await.unwrap();
@@ -409,7 +409,7 @@ async fn a_parent_with_no_budget_spawns_without_a_ledger() {
     (
       row_of(&opened.harness, row.task_id)
         .await
-        .map(|row| row.status),
+        .map(|row| row.status()),
       host.spawn_keys().len(),
       setup.budget.report(),
       ledger(agent_dir.path(), PARENT_SESSION_ID).exists(),

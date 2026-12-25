@@ -1222,10 +1222,12 @@ async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it()
     .collect()
     .await;
   let mut encoder = AssistantMessageFrameEncoder::new();
-  let frames: Vec<_> = events
-    .iter()
-    .filter_map(|event| encoder.encode(event).unwrap())
-    .collect();
+  let mut frames = Vec::new();
+  for event in &events {
+    let (frame, next) = encoder.encode(event).unwrap();
+    encoder = next;
+    frames.extend(frame);
+  }
   let shown = reduce_assistant_message_frames(&frames)
     .unwrap()
     .map(|message| message.content);

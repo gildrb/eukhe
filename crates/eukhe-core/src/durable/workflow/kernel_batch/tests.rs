@@ -26,9 +26,9 @@ use crate::durable::children::{
   list_children, tx_put_row, unsettled_child_tasks, ChildRow, Children, ChildrenConfig,
   HandbackChecks, NoRlmChildren, RlmChildCancelRequest, RlmChildCheckRequest,
   RlmChildCommandRequest, RlmChildDeleteRequest, RlmChildHandbackRequest, RlmChildListing,
-  RlmChildObservation, RlmChildPauseRequest, RlmChildPromptRequest, RlmChildRunState,
-  RlmChildSession, RlmChildSpawnRequest, RlmChildWaitRequest, RlmHostFuture, RlmRenameRequest,
-  RlmSubagentHost, RunPause,
+  RlmChildObservation, RlmChildOutcome, RlmChildPauseRequest, RlmChildPromptRequest,
+  RlmChildRunState, RlmChildSession, RlmChildSpawnRequest, RlmChildWaitRequest, RlmHostFuture,
+  RlmRenameRequest, RlmSubagentHost, RunPause,
 };
 use crate::durable::deps::{SessionClosing, SessionShape};
 use crate::durable::settings::EukheSettings;
@@ -508,20 +508,36 @@ impl RlmSubagentHost for ControlledHost {
       let state = tokio::time::timeout(Duration::from_millis(request.timeout_ms), wait)
         .await
         .unwrap_or(Ok(RlmChildRunState::Running))?;
-      let answer = match &state {
-        RlmChildRunState::Answered { answer_preview } => answer_preview.clone(),
-        RlmChildRunState::Running
-        | RlmChildRunState::Idle { .. }
-        | RlmChildRunState::Failed { .. } => None,
+      let outcome = match state {
+        RlmChildRunState::Running => RlmChildOutcome::Running {
+          progress: None,
+          paused: false,
+        },
+        RlmChildRunState::Idle { pending_jobs } => RlmChildOutcome::Idle {
+          pending_jobs,
+          progress: None,
+          paused: false,
+        },
+        RlmChildRunState::Answered { answer_preview } => RlmChildOutcome::Answered {
+          answer: answer_preview.clone(),
+          answer_preview,
+          progress: None,
+          paused: false,
+          acceptance: None,
+          items: None,
+        },
+        RlmChildRunState::Failed { failure, error } => RlmChildOutcome::Failed {
+          failure,
+          error,
+          progress: None,
+          paused: false,
+          acceptance: None,
+          items: None,
+        },
       };
       Ok(RlmChildObservation {
-        state,
+        state: outcome,
         usage: None,
-        progress: None,
-        answer,
-        paused: false,
-        acceptance: None,
-        items: None,
       })
     })
   }

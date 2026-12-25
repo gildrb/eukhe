@@ -65,14 +65,27 @@ pub struct Refusal {
   pub text: String,
 }
 
+/// A run's lifecycle state in a snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+  /// The pending run, still running.
+  Running,
+  /// The pending run, finished and awaiting a log entry.
+  Finished,
+  /// Logged with a status.
+  Logged { status: Status },
+  /// Abandoned before a log entry; `finished` when it had finished.
+  Abandoned { finished: bool },
+}
+
+/// A run, as a snapshot shows it.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRow {
   pub id: u32,
   pub segment: u32,
-  pub status: Option<Status>,
-  pub abandoned: bool,
-  pub finished: bool,
+  pub state: RunState,
+  /// The primary metric its output printed (the last value).
   pub metric: Option<Metric>,
   pub metrics: Vec<(String, Metric)>,
   pub passed: bool,
@@ -265,6 +278,17 @@ fn get_row(r: &mut Reader<'_>) -> Result<RunRow, WireError> {
   let status = r.optional(get_status)?;
   let abandoned = r.bool()?;
   let finished = r.bool()?;
+  let state = match (status, abandoned, finished) {
+    (None, false, false) => RunState::Running,
+    (None, false, true) => RunState::Finished,
+    (None, true, finished) => RunState::Abandoned { finished },
+    (Some(status), false, true) => RunState::Logged { status },
+    (Some(_), _, _) => {
+      return Err(WireError::malformed(
+        "a logged run: finished and not abandoned",
+      ));
+    }
+  };
   let metric = r.optional(get_metric)?;
   let metrics = r.list(|r| Ok((r.str()?.to_string(), get_metric(r)?)))?;
   let passed = r.bool()?;
@@ -273,9 +297,7 @@ fn get_row(r: &mut Reader<'_>) -> Result<RunRow, WireError> {
   Ok(RunRow {
     id,
     segment,
-    status,
-    abandoned,
-    finished,
+    state,
     metric,
     metrics,
     passed,

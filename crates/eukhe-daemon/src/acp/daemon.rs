@@ -247,12 +247,15 @@ pub(crate) struct HostedSession {
   cwd: PathBuf,
   pub(crate) producer: Arc<UpdateProducer>,
   pub(crate) config: Arc<HostedConfig>,
-  cancelling: bool,
-  stop_failure: Option<Arc<DaemonCommandError>>,
   input_pause_key: Option<String>,
   input_pause_id: Option<String>,
-  cancel_task: Option<tokio::sync::watch::Receiver<bool>>,
-  turn: Option<ActiveTurn>,
+  /// The turn slot and cancel-stop lifecycle; one turn at a time. A
+  /// cancelled turn keeps the slot until its cancel stop finishes.
+  turn: TurnState,
+  /// The newest assistant stop reason observed on the event stream,
+  /// cleared when a prompt turn is admitted so a turn never reads a
+  /// previous turn's stop reason (read after the settlement for the
+  /// stop-reason response).
   assistant_stop_reason: Option<eukhe_types::ai::StopReason>,
   turn_answer: Option<String>,
   mapping: WireMappingState,
@@ -274,12 +277,9 @@ impl HostedSession {
       cwd: daemon.cwd,
       producer,
       config,
-      cancelling: false,
-      stop_failure: None,
       input_pause_key: None,
       input_pause_id: None,
-      cancel_task: None,
-      turn: None,
+      turn: TurnState::Idle,
       assistant_stop_reason: None,
       turn_answer: None,
       mapping,
@@ -302,14 +302,228 @@ impl HostedSession {
   }
 }
 
-struct ActiveTurn {
-  admission_id: String,
-  cancelled: bool,
+/// One hosted session's turn slot and stop lifecycle.
+#[derive(Default)]
+enum TurnState {
+  /// No turn and no stop in flight.
+  #[default]
+  Idle,
+  /// A prompt turn runs with `admission_id`.
+  Running {
+    /// TS `admissionId`; the stop sequence cancels the admission by it.
+    admission_id: String,
+  },
+  /// A cancelled turn's stop runs; `admission_id` names the held turn
+  /// slot, when there is one.
+  Cancelling {
+    admission_id: Option<String>,
+    cancel_task: Option<tokio::sync::watch::Receiver<bool>>,
+  },
+  /// The last stop failed; `admission_id` names the held turn slot.
+  StopFailed {
+    error: Arc<DaemonCommandError>,
+    admission_id: Option<String>,
+  },
+  /// The stop finished; the cancelled turn slot stays until released.
+  Cancelled { admission_id: String },
 }
 
-impl ActiveTurn {
-  fn belongs_to(&self, admission_id: &str) -> bool {
-    self.admission_id == admission_id
+impl TurnState {
+  /// Arm one cancel stop; answers the stop's admission and next state.
+  fn arm_cancel(
+    self,
+    cancel_task: tokio::sync::watch::Receiver<bool>,
+  ) -> Result<(Self, Option<String>), Self> {
+    match self {
+      Self::Idle | Self::Cancelling { .. } => Err(self),
+      Self::Running { admission_id } | Self::Cancelled { admission_id } => {
+        let admission_id = Some(admission_id);
+        Ok((
+          Self::Cancelling {
+            admission_id: admission_id.clone(),
+            cancel_task: Some(cancel_task),
+          },
+          admission_id,
+        ))
+      }
+      Self::StopFailed { admission_id, .. } => Ok((
+        Self::Cancelling {
+          admission_id: admission_id.clone(),
+          cancel_task: Some(cancel_task),
+        },
+        admission_id,
+      )),
+    }
+  }
+
+  /// Begin closing the session: cancel the held turn, if any.
+  fn closing(self) -> (Self, Option<String>) {
+    match self {
+      Self::Idle => (
+        Self::Cancelling {
+          admission_id: None,
+          cancel_task: None,
+        },
+        None,
+      ),
+      Self::Running { admission_id } | Self::Cancelled { admission_id } => {
+        let admission_id = Some(admission_id);
+        (
+          Self::Cancelling {
+            admission_id: admission_id.clone(),
+            cancel_task: None,
+          },
+          admission_id,
+        )
+      }
+      Self::StopFailed { admission_id, .. } => (
+        Self::Cancelling {
+          admission_id: admission_id.clone(),
+          cancel_task: None,
+        },
+        admission_id,
+      ),
+      Self::Cancelling {
+        admission_id,
+        cancel_task,
+      } => (
+        Self::Cancelling {
+          admission_id: admission_id.clone(),
+          cancel_task,
+        },
+        admission_id,
+      ),
+    }
+  }
+
+  /// End a stop or close: back to a cancelled slot, idle, or a failure.
+  fn stopped(self, error: Option<Arc<DaemonCommandError>>) -> Self {
+    match self {
+      Self::Cancelling { admission_id, .. } => match error {
+        Some(error) => Self::StopFailed {
+          error,
+          admission_id,
+        },
+        None => match admission_id {
+          Some(admission_id) => Self::Cancelled { admission_id },
+          None => Self::Idle,
+        },
+      },
+      other => other,
+    }
+  }
+
+  fn cancel_watch(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+    match self {
+      Self::Cancelling { cancel_task, .. } => cancel_task.clone(),
+      Self::Idle | Self::Running { .. } | Self::StopFailed { .. } | Self::Cancelled { .. } => None,
+    }
+  }
+
+  /// Whether `admission_id` names the held turn slot.
+  fn holds(&self, admission_id: &str) -> bool {
+    match self {
+      Self::Running {
+        admission_id: current,
+      }
+      | Self::Cancelled {
+        admission_id: current,
+      }
+      | Self::Cancelling {
+        admission_id: Some(current),
+        ..
+      }
+      | Self::StopFailed {
+        admission_id: Some(current),
+        ..
+      } => current == admission_id,
+      Self::Idle
+      | Self::Cancelling {
+        admission_id: None, ..
+      }
+      | Self::StopFailed {
+        admission_id: None, ..
+      } => false,
+    }
+  }
+
+  /// Release `admission_id`'s turn slot.
+  fn release_turn(self, admission_id: &str) -> Self {
+    match self {
+      Self::Running {
+        admission_id: current,
+      }
+      | Self::Cancelled {
+        admission_id: current,
+      } if current == admission_id => Self::Idle,
+      Self::Cancelling {
+        admission_id: Some(current),
+        cancel_task,
+      } if current == admission_id => Self::Cancelling {
+        admission_id: None,
+        cancel_task,
+      },
+      Self::StopFailed {
+        error,
+        admission_id: Some(current),
+      } if current == admission_id => Self::StopFailed {
+        error,
+        admission_id: None,
+      },
+      other => other,
+    }
+  }
+
+  /// Whether `admission_id`'s turn is still live and uncancelled.
+  fn is_live(&self, admission_id: &str) -> bool {
+    match self {
+      Self::Running {
+        admission_id: current,
+      } => current == admission_id,
+      Self::Idle | Self::Cancelling { .. } | Self::StopFailed { .. } | Self::Cancelled { .. } => {
+        false
+      }
+    }
+  }
+
+  /// Whether a turn or stop keeps the session busy.
+  fn is_busy(&self) -> bool {
+    match self {
+      Self::Idle
+      | Self::StopFailed {
+        admission_id: None, ..
+      } => false,
+      Self::Running { .. }
+      | Self::Cancelling { .. }
+      | Self::StopFailed {
+        admission_id: Some(..),
+        ..
+      }
+      | Self::Cancelled { .. } => true,
+    }
+  }
+
+  /// The turn admission a cancel reaches, when one is held.
+  fn held_admission(&self) -> Option<&str> {
+    match self {
+      Self::Running { admission_id }
+      | Self::Cancelled { admission_id }
+      | Self::Cancelling {
+        admission_id: Some(admission_id),
+        ..
+      }
+      | Self::StopFailed {
+        admission_id: Some(admission_id),
+        ..
+      } => Some(admission_id),
+      Self::Idle
+      | Self::Cancelling {
+        admission_id: None, ..
+      }
+      | Self::StopFailed {
+        admission_id: None, ..
+      } => None,
+    }
   }
 }
 
@@ -703,26 +917,28 @@ async fn admit_prompt(
       session_id: session_id.to_string(),
     });
   }
-  if hosted.cancelling {
-    return Err(AcpRefusal::Cancelling {
-      session_id: session_id.to_string(),
-    });
-  }
-  if let Some(stop_failure) = hosted.stop_failure.as_ref() {
-    return Err(AcpRefusal::StopFailed {
-      source: Arc::clone(stop_failure),
-    });
-  }
-  if hosted.turn.is_some() {
-    return Err(AcpRefusal::TurnRunning);
+  match &hosted.turn {
+    TurnState::Cancelling { .. } => {
+      return Err(AcpRefusal::Cancelling {
+        session_id: session_id.to_string(),
+      });
+    }
+    TurnState::StopFailed { error, .. } => {
+      return Err(AcpRefusal::StopFailed {
+        source: Arc::clone(error),
+      });
+    }
+    TurnState::Running { .. } | TurnState::Cancelled { .. } => {
+      return Err(AcpRefusal::TurnRunning);
+    }
+    TurnState::Idle => {}
   }
   let admission_id = format!("prompt-admission:{}", uuid::Uuid::new_v4());
   hosted.assistant_stop_reason = None;
   hosted.turn_answer = None;
-  hosted.turn = Some(ActiveTurn {
+  hosted.turn = TurnState::Running {
     admission_id: admission_id.clone(),
-    cancelled: false,
-  });
+  };
   Ok(admission_id)
 }
 
@@ -900,24 +1116,22 @@ struct PromptTurn {
 }
 
 async fn release_turn_slot(state: &Arc<Mutex<DaemonAcpState>>, admission_id: &str) {
-  let mut cancel_task = {
-    let mut guard = state.lock().await;
-    let Some(hosted) = guard.session.as_mut() else {
+  let cancel_task = {
+    let guard = state.lock().await;
+    let Some(hosted) = guard.session.as_ref() else {
       return;
     };
-    let Some(turn) = hosted.turn.as_mut() else {
-      return;
-    };
-    if !turn.belongs_to(admission_id) {
+    if !hosted.turn.holds(admission_id) {
       return;
     }
-    hosted.cancel_task.clone()
+    hosted.turn.cancel_watch()
   };
-  if let Some(cancel_task) = cancel_task.as_mut() {
+  if let Some(mut cancel_task) = cancel_task {
     let _ = cancel_task.changed().await;
   }
   if let Some(hosted) = state.lock().await.session.as_mut() {
-    hosted.turn.take_if(|turn| turn.belongs_to(admission_id));
+    let turn = std::mem::replace(&mut hosted.turn, TurnState::Idle);
+    hosted.turn = turn.release_turn(admission_id);
   }
 }
 
@@ -925,8 +1139,7 @@ fn turn_cancelled(state: &DaemonAcpState, admission_id: &str) -> bool {
   !state
     .session
     .as_ref()
-    .and_then(|hosted| hosted.turn.as_ref())
-    .is_some_and(|turn| turn.belongs_to(admission_id) && !turn.cancelled)
+    .is_some_and(|hosted| hosted.turn.is_live(admission_id))
 }
 
 fn stop_response(id: &Value, stop_reason: types::AcpStopReason) -> Value {

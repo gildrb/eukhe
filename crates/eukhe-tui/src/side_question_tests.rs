@@ -35,16 +35,17 @@ fn a_pane_bash_run_keeps_the_hint_cancelled_and_seeds_follow_ups() {
   pane.upsert(turn("a", "complete", "done"));
   assert!(!pane.running());
   // A running pane bash run owns the hint's cancel affordance.
-  let mut bash = PaneBash::new_running("echo pane", true);
-  bash.output.push_str("hi\n");
+  let bash = PaneBash::new_running("echo pane", true).append_output("hi\n");
   pane.bash = Some(bash);
   assert!(pane.running());
   assert!(pane.active_turn().is_none());
   // The finished run renders its rows and seeds the follow-up list
   // without joining the pane's turns.
-  let mut bash = pane.bash.take().unwrap();
-  bash.running = false;
-  bash.exit_code = Some(0);
+  let bash = pane
+    .bash
+    .take()
+    .unwrap()
+    .complete(Some(0), false, None, None);
   pane.bash = Some(bash);
   assert!(!pane.running());
   pane
@@ -64,8 +65,7 @@ fn a_pane_bash_run_renders_header_output_and_status() {
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::Color256);
   let mut pane = SideQuestionPane::default();
   pane.upsert(turn("a", "complete", "the answer"));
-  let mut bash = PaneBash::new_running("echo hi", true);
-  bash.output = "hi\n".to_string();
+  let bash = PaneBash::new_running("echo hi", true).append_output("hi\n");
   pane.bash = Some(bash);
   let rows = pane.render(&theme, 0, false, "Esc/Ctrl+C", 80);
   let text = |line: &crate::Line| -> String { line.iter().map(|s| s.content.as_str()).collect() };
@@ -85,8 +85,13 @@ fn a_pane_bash_run_renders_header_output_and_status() {
     "the running loader rendered: {joined:?}"
   );
   // A settled failing run shows its exit status instead.
-  pane.bash.as_mut().unwrap().running = false;
-  pane.bash.as_mut().unwrap().exit_code = Some(3);
+  pane.bash = Some(
+    pane
+      .bash
+      .take()
+      .unwrap()
+      .complete(Some(3), false, None, None),
+  );
   let joined: Vec<String> = pane
     .render(&theme, 0, false, "Esc/Ctrl+C", 80)
     .iter()

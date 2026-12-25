@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 
+use crate::args::Resume;
 use crate::config;
 use crate::mode::RunOptions;
 use eukhe_tui::interactive::{
@@ -460,16 +461,16 @@ fn session_selection(
   session: &crate::mode::SessionOptions,
   session_dir: &Path,
 ) -> SessionSelection {
-  if let Some(selector) = &session.resume {
-    return resolve_resume_selector(selector, session_dir);
+  match &session.resume {
+    Resume::Selector(selector) => resolve_resume_selector(selector, session_dir),
+    Resume::Absent | Resume::Bare => SessionSelection::New,
   }
-  SessionSelection::New
 }
 
 /// # Errors
 fn continue_startup_selection(options: &RunOptions) -> Result<Option<SessionSelection>> {
   if !options.session.continue_recent
-    || options.session.resume.is_some()
+    || options.session.resume.is_present()
     || options.session.no_session
   {
     return Ok(None);
@@ -504,7 +505,12 @@ fn fork_startup_selection(options: &RunOptions, selector: &str) -> Result<Sessio
 }
 
 fn should_open_agents_view(options: &RunOptions) -> bool {
-  options.session.resume_bare || (options.agents_view_requested && options.session.fork.is_none())
+  match &options.session.resume {
+    Resume::Bare => true,
+    Resume::Absent | Resume::Selector(_) => {
+      options.agents_view_requested && options.session.fork.is_none()
+    }
+  }
 }
 
 fn resolve_resume_selector(selector: &str, session_dir: &Path) -> SessionSelection {

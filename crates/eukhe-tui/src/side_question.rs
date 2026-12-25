@@ -42,12 +42,9 @@ pub fn turn_seeds_follow_up(turn: &SideQuestionTurn) -> bool {
 pub struct PaneBash {
   pub command: String,
   pub output: String,
-  pub running: bool,
-  pub exit_code: Option<i64>,
-  pub cancelled: bool,
-  pub omitted: Option<eukhe_types::output::OmittedOutput>,
-  pub artifact: Option<String>,
-  pub error_message: Option<String>,
+  pub run: crate::bash_card::BashRun,
+  /// The `!!` variant (TS `excludeFromContext` picks the card's color
+  /// key, so the pane card's border renders dim).
   pub excluded: bool,
 }
 
@@ -57,32 +54,58 @@ impl PaneBash {
     Self {
       command: command.to_string(),
       output: String::new(),
-      running: true,
-      exit_code: None,
-      cancelled: false,
-      omitted: None,
-      artifact: None,
-      error_message: None,
+      run: crate::bash_card::BashRun::Running,
       excluded,
     }
   }
 
+  /// Consuming transition: append one raw output chunk.
+  #[must_use]
+  pub fn append_output(mut self, chunk: &str) -> Self {
+    self.output.push_str(chunk);
+    self
+  }
+
+  /// Consuming transition: the run settled. Only a running run transitions.
+  #[must_use]
+  pub fn complete(
+    mut self,
+    exit_code: Option<i64>,
+    cancelled: bool,
+    omitted: Option<eukhe_types::output::OmittedOutput>,
+    artifact: Option<String>,
+  ) -> Self {
+    self.run = self.run.complete(exit_code, cancelled, omitted, artifact);
+    self
+  }
+
+  /// Consuming transition: the run failed. Only a running run transitions.
+  #[must_use]
+  pub fn fail(mut self, message: &str) -> Self {
+    self.run = self.run.fail(message);
+    self
+  }
+
+  /// Whether the run is still going.
+  #[must_use]
+  pub fn is_running(&self) -> bool {
+    self.run.is_running()
+  }
+
+  /// The card the pane renders (TS `addBash` appends the same
+  /// `BashExecutionComponent` the main thread mounts, so the pane's
+  /// rows come from the shared card renderer).
   #[must_use]
   pub fn execution_card(&self) -> crate::bash_card::BashExecutionCard {
-    let mut card =
-      crate::bash_card::BashExecutionCard::new_running("", &self.command, self.excluded);
-    card.append_output(&self.output);
-    if let Some(message) = &self.error_message {
-      card.set_failed(message);
-    } else if !self.running {
-      card.set_complete(
-        self.exit_code,
-        self.cancelled,
-        self.omitted,
-        self.artifact.clone(),
-      );
+    crate::bash_card::BashExecutionCard {
+      id: String::new(),
+      command: self.command.clone(),
+      excluded: self.excluded,
+      output: String::new(),
+      run: self.run.clone(),
+      suppress_leading_space: false,
     }
-    card
+    .append_output(&self.output)
   }
 }
 
@@ -114,7 +137,7 @@ impl SideQuestionPane {
       .turns
       .iter()
       .any(|turn| turn.status == TurnStatus::Running)
-      || self.bash.as_ref().is_some_and(|bash| bash.running)
+      || self.bash.as_ref().is_some_and(PaneBash::is_running)
   }
 
   pub fn upsert(&mut self, turn: SideQuestionTurn) {

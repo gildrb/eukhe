@@ -1496,7 +1496,7 @@ impl crate::memory::Summarizer for NoSummarizer {
 
 #[tokio::test]
 async fn the_read_tool_serves_internal_urls() {
-  use crate::durable::children::{tx_put_row, ChildRow, ChildStatus};
+  use crate::durable::children::{tx_put_row, ChildRow, ChildRun};
   use crate::memory::{Kind, Memory};
   let fixture = fixture();
   let child_id = "0192a000-0000-7000-8000-0000000000c1";
@@ -1568,17 +1568,18 @@ async fn the_read_tool_serves_internal_urls() {
     session_name: "scout".to_owned(),
     label: "find the bug".to_owned(),
     started_at: 0.0,
-    status: ChildStatus::Done,
+    run: ChildRun::Done {
+      answer_preview: None,
+      acceptance: None,
+      error: None,
+      settled: true,
+      read: false,
+    },
     active_session_id: None,
     session_dir: Some(child_dir.to_string_lossy().into_owned()),
     model: None,
-    answer_preview: None,
-    error: None,
-    failure: None,
     replied_since_task: false,
     deletion: None,
-    settled: true,
-    read: false,
     report_submission: None,
     usage: None,
     progress: None,
@@ -1588,9 +1589,7 @@ async fn the_read_tool_serves_internal_urls() {
     answer: None,
     task: None,
     worker: false,
-    acceptance: None,
     patch: None,
-    stopped: None,
   };
   let root = session.root().id();
   session

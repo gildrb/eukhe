@@ -20,8 +20,7 @@ pub fn render(
 ) -> Vec<Line> {
   let script = script(card);
   let output = card
-    .result
-    .as_ref()
+    .result()
     .map_or_default(|result| result.text_output(show_images));
   let output = output.trim();
   let summary = summary_row(card, script, output);
@@ -82,7 +81,7 @@ fn outcome(result: &ToolResultView) -> Outcome<'_> {
 }
 
 pub(super) fn failed(card: &ToolCallCard) -> bool {
-  card.result.as_ref().is_some_and(|result| {
+  card.result().is_some_and(|result| {
     result.is_error
       || matches!(
         outcome(result),

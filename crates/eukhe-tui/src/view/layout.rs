@@ -30,7 +30,7 @@ impl AgentView {
         crate::tool_card::panel_status(card),
         crate::element::Status::Queued | crate::element::Status::Running
       ),
-      ChatEntry::BashExecution(card) => !card.running,
+      ChatEntry::BashExecution(card) => !card.is_running(),
     }
   }
 

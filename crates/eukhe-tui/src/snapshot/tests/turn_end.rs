@@ -1,4 +1,5 @@
 use super::*;
+use crate::tool_card::ToolRun;
 
 fn user(text: &str) -> Value {
   json!({ "role": "user", "content": text })
@@ -50,11 +51,30 @@ fn running(messages: impl IntoIterator<Item = Value>) -> Vec<ChatEntry> {
   fold_transcript(&msgs(messages), TurnTail::Running)
 }
 
-fn unclocked(mut entries: Vec<ChatEntry>) -> Vec<ChatEntry> {
+/// The entries with the tool cards' fold instants normalized: two folds
+/// of the same transcript compare whole.
+fn unclocked(mut entries: Vec<ChatEntry>, anchor: std::time::Instant) -> Vec<ChatEntry> {
   for entry in &mut entries {
     if let ChatEntry::Tool(card) = entry {
-      card.started_at = None;
-      card.ended_at = None;
+      match &mut card.run {
+        ToolRun::Queued => {}
+        ToolRun::Running { started_at } | ToolRun::Streaming { started_at, .. } => {
+          *started_at = None;
+        }
+        ToolRun::Settled {
+          started_at,
+          ended_at,
+          ..
+        }
+        | ToolRun::Aborted {
+          started_at,
+          ended_at,
+          ..
+        } => {
+          *started_at = None;
+          *ended_at = anchor;
+        }
+      }
     }
   }
   entries
@@ -84,9 +104,10 @@ fn a_run_that_ended_after_a_tool_round_folds_the_no_reply_row() {
   let [call, result] = tool_round();
   let mut expected = running([user("list"), call.clone(), result.clone()]);
   expected.push(no_reply_row());
+  let anchor = std::time::Instant::now();
   assert_eq!(
-    unclocked(ended([user("list"), call, result])),
-    unclocked(expected)
+    unclocked(ended([user("list"), call, result]), anchor),
+    unclocked(expected, anchor)
   );
 }
 
@@ -100,7 +121,8 @@ fn a_run_stopped_at_its_tool_round_cap_folds_the_cap_failure() {
     &msgs([user("list"), call, result]),
     TurnTail::Ended(Some(cap)),
   );
-  assert_eq!(unclocked(entries), unclocked(expected));
+  let anchor = std::time::Instant::now();
+  assert_eq!(unclocked(entries, anchor), unclocked(expected, anchor));
 }
 
 #[test]

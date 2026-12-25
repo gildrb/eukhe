@@ -63,7 +63,7 @@ async fn resuming_another_projects_session_forks_it_here() {
   let source = saved_session(dir.path(), &project).await;
   let mut options = run_options(dir.path());
   options.config.cwd = here.clone();
-  options.session.resume = Some(source[..8].to_owned());
+  options.session.resume = crate::args::Resume::Selector(source[..8].to_owned());
 
   let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
     .await
@@ -98,7 +98,8 @@ async fn a_session_whose_cwd_is_gone_continues_here() {
   std::fs::remove_dir(&gone).expect("the project dir goes");
   let mut options = run_options(dir.path());
   options.config.cwd = here.clone();
-  options.session.resume = Some(sessions_dir(&options).join(&id).display().to_string());
+  options.session.resume =
+    crate::args::Resume::Selector(sessions_dir(&options).join(&id).display().to_string());
 
   let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
     .await

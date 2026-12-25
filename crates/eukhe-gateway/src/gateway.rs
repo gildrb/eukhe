@@ -87,6 +87,202 @@ enum Done {
   Restart(Target),
 }
 
+/// Who holds the floor and the state of the bound session's run: the
+/// Signal peer that gets the run's report (none while the CLI holds the
+/// floor), the answer held for the report, and a `/stop` pending for the
+/// run it was issued in.
+enum Floor {
+  /// The CLI holds the floor; no turn runs.
+  Cli,
+  /// The CLI holds the floor; a turn runs.
+  CliRunning,
+  /// The CLI holds the floor; a turn runs and `stop_peer` sent `/stop`:
+  /// it hears `Stopped.` when the turn ends.
+  CliStopping { stop_peer: Peer },
+  /// A Signal peer holds the floor; no turn runs.
+  SignalIdle { peer: Peer },
+  /// A Signal peer holds the floor; no turn runs and `answer` is the last
+  /// answer held for the report.
+  SignalIdleHeld { peer: Peer, answer: Answer },
+  /// A Signal peer holds the floor; a turn runs.
+  SignalRunning { peer: Peer },
+  /// A Signal peer holds the floor; a turn runs and `answer` is held.
+  SignalRunningHeld { peer: Peer, answer: Answer },
+  /// A Signal peer holds the floor; a turn runs and `stop_peer` sent
+  /// `/stop`: it hears `Stopped.` when the turn ends.
+  SignalStopping { peer: Peer, stop_peer: Peer },
+}
+
+impl Floor {
+  fn peer(&self) -> Option<&Peer> {
+    match self {
+      Self::Cli | Self::CliRunning | Self::CliStopping { .. } => None,
+      Self::SignalIdle { peer }
+      | Self::SignalIdleHeld { peer, .. }
+      | Self::SignalRunning { peer }
+      | Self::SignalRunningHeld { peer, .. }
+      | Self::SignalStopping { peer, .. } => Some(peer),
+    }
+  }
+
+  fn is_running(&self) -> bool {
+    match self {
+      Self::Cli | Self::SignalIdle { .. } | Self::SignalIdleHeld { .. } => false,
+      Self::CliRunning
+      | Self::CliStopping { .. }
+      | Self::SignalRunning { .. }
+      | Self::SignalRunningHeld { .. }
+      | Self::SignalStopping { .. } => true,
+    }
+  }
+
+  fn held(&self) -> Option<&Answer> {
+    match self {
+      Self::SignalIdleHeld { answer, .. } | Self::SignalRunningHeld { answer, .. } => Some(answer),
+      Self::Cli
+      | Self::CliRunning
+      | Self::CliStopping { .. }
+      | Self::SignalIdle { .. }
+      | Self::SignalRunning { .. }
+      | Self::SignalStopping { .. } => None,
+    }
+  }
+
+  fn lease(self, peer: Peer) -> Self {
+    match self {
+      Self::Cli | Self::SignalIdle { .. } => Self::SignalIdle { peer },
+      Self::CliRunning | Self::SignalRunning { .. } => Self::SignalRunning { peer },
+      Self::CliStopping { stop_peer } | Self::SignalStopping { stop_peer, .. } => {
+        Self::SignalStopping { peer, stop_peer }
+      }
+      Self::SignalIdleHeld { answer, .. } => Self::SignalIdleHeld { peer, answer },
+      Self::SignalRunningHeld { answer, .. } => Self::SignalRunningHeld { peer, answer },
+    }
+  }
+
+  fn take_floor(self) -> (Self, Option<Peer>) {
+    match self {
+      Self::Cli => (Self::Cli, None),
+      Self::CliRunning => (Self::CliRunning, None),
+      Self::CliStopping { stop_peer } => (Self::CliStopping { stop_peer }, None),
+      Self::SignalIdle { peer } | Self::SignalIdleHeld { peer, .. } => (Self::Cli, Some(peer)),
+      Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. } => {
+        (Self::CliRunning, Some(peer))
+      }
+      Self::SignalStopping { peer, stop_peer } => (Self::CliStopping { stop_peer }, Some(peer)),
+    }
+  }
+
+  fn note_stop(self, requester: Peer) -> Self {
+    match self {
+      Self::Cli => Self::Cli,
+      Self::CliRunning | Self::CliStopping { .. } => Self::CliStopping {
+        stop_peer: requester,
+      },
+      Self::SignalIdle { peer } => Self::SignalIdle { peer },
+      Self::SignalIdleHeld { peer, answer } => Self::SignalIdleHeld { peer, answer },
+      Self::SignalRunning { peer }
+      | Self::SignalRunningHeld { peer, .. }
+      | Self::SignalStopping { peer, .. } => Self::SignalStopping {
+        peer,
+        stop_peer: requester,
+      },
+    }
+  }
+
+  fn start_run(self) -> Self {
+    match self {
+      Self::Cli | Self::CliRunning => Self::CliRunning,
+      Self::CliStopping { stop_peer } => Self::CliStopping { stop_peer },
+      Self::SignalIdle { peer } | Self::SignalRunning { peer } => Self::SignalRunning { peer },
+      Self::SignalIdleHeld { peer, answer } | Self::SignalRunningHeld { peer, answer } => {
+        Self::SignalRunningHeld { peer, answer }
+      }
+      Self::SignalStopping { peer, stop_peer } => Self::SignalStopping { peer, stop_peer },
+    }
+  }
+
+  fn stop_run(self) -> Self {
+    match self {
+      Self::Cli | Self::CliRunning | Self::CliStopping { .. } => Self::Cli,
+      Self::SignalIdle { peer }
+      | Self::SignalRunning { peer }
+      | Self::SignalStopping { peer, .. } => Self::SignalIdle { peer },
+      Self::SignalIdleHeld { peer, answer } | Self::SignalRunningHeld { peer, answer } => {
+        Self::SignalIdleHeld { peer, answer }
+      }
+    }
+  }
+
+  /// The daemon stopped: a running turn ends, its held answer and pending
+  /// `/stop` clear, and the Signal peer to tell comes back.
+  fn abort_run(self) -> (Self, Option<Peer>) {
+    match self {
+      Self::Cli | Self::CliRunning | Self::CliStopping { .. } => (Self::Cli, None),
+      Self::SignalIdle { peer } => (Self::SignalIdle { peer }, None),
+      Self::SignalIdleHeld { peer, answer } => (Self::SignalIdleHeld { peer, answer }, None),
+      Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. } => {
+        (Self::SignalIdle { peer: peer.clone() }, Some(peer))
+      }
+      Self::SignalStopping { peer, .. } => (Self::SignalIdle { peer: peer.clone() }, Some(peer)),
+    }
+  }
+
+  /// The run ended: a pending `/stop` answers `Stopped.` with nothing
+  /// held; otherwise the held answer stays for the report step.
+  fn end_run(self) -> (Self, Option<Peer>) {
+    match self {
+      Self::Cli | Self::CliRunning => (Self::Cli, None),
+      Self::CliStopping { stop_peer } => (Self::Cli, Some(stop_peer)),
+      Self::SignalIdle { peer } | Self::SignalRunning { peer } => (Self::SignalIdle { peer }, None),
+      Self::SignalIdleHeld { peer, answer } | Self::SignalRunningHeld { peer, answer } => {
+        (Self::SignalIdleHeld { peer, answer }, None)
+      }
+      Self::SignalStopping { peer, stop_peer } => (Self::SignalIdle { peer }, Some(stop_peer)),
+    }
+  }
+
+  fn hold(self, held: Option<Answer>) -> Self {
+    match (self, held) {
+      (Self::Cli, _) => Self::Cli,
+      (Self::CliRunning, _) => Self::CliRunning,
+      (Self::CliStopping { stop_peer }, _) => Self::CliStopping { stop_peer },
+      (Self::SignalIdle { peer } | Self::SignalIdleHeld { peer, .. }, None) => {
+        Self::SignalIdle { peer }
+      }
+      (Self::SignalIdle { peer } | Self::SignalIdleHeld { peer, .. }, Some(answer)) => {
+        Self::SignalIdleHeld { peer, answer }
+      }
+      (Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. }, None) => {
+        Self::SignalRunning { peer }
+      }
+      (Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. }, Some(answer)) => {
+        Self::SignalRunningHeld { peer, answer }
+      }
+      (Self::SignalStopping { peer, stop_peer }, _) => Self::SignalStopping { peer, stop_peer },
+    }
+  }
+
+  fn answer_stop(self) -> Self {
+    match self {
+      Self::Cli => Self::Cli,
+      Self::CliRunning => Self::CliRunning,
+      Self::CliStopping { stop_peer } => Self::CliStopping { stop_peer },
+      Self::SignalIdle { peer } => Self::SignalIdle { peer },
+      Self::SignalIdleHeld { peer, answer } => Self::SignalIdleHeld { peer, answer },
+      Self::SignalRunning { peer } => Self::SignalRunning { peer },
+      Self::SignalRunningHeld { peer, answer } => Self::SignalRunningHeld { peer, answer },
+      Self::SignalStopping { peer, stop_peer } => {
+        if stop_peer == peer {
+          Self::SignalRunning { peer }
+        } else {
+          Self::SignalStopping { peer, stop_peer }
+        }
+      }
+    }
+  }
+}
+
 pub(crate) struct Gateway<L> {
   config: GatewayConfig,
   settings: Arc<dyn ClientSettings>,
@@ -97,11 +293,11 @@ pub(crate) struct Gateway<L> {
   daemon: DaemonState,
   route: Route,
   binding: Option<Binding>,
-  floor: Option<Peer>,
-  held: Option<Answer>,
-  running: bool,
+  /// Who holds the floor and the bound session's run state.
+  floor: Floor,
   typing: Option<TypingShown>,
-  stop_pending: Option<Peer>,
+  /// Prompt texts the gateway sent: their user rows do not hand the
+  /// floor to the CLI.
   sent_prompts: VecDeque<String>,
   listings: HashMap<Peer, Vec<SavedSession>>,
   stop_requested: bool,
@@ -147,11 +343,8 @@ impl<L: DaemonLauncher> Gateway<L> {
       daemon: DaemonState::Up,
       route,
       binding: None,
-      floor: None,
-      held: None,
-      running: false,
+      floor: Floor::Cli,
       typing: None,
-      stop_pending: None,
       sent_prompts: VecDeque::new(),
       listings: HashMap::new(),
       stop_requested: false,
@@ -216,14 +409,12 @@ impl<L: DaemonLauncher> Gateway<L> {
           let retry = Retry::after(reconnect_delay(None));
           self.daemon = DaemonState::Waiting(retry);
           self.stop_typing().await;
-          if self.running {
-            self.running = false;
-            self.held = None;
-            if let Some(peer) = &self.floor {
-              self
-                .fail(peer, "the daemon stopped. The next message starts it.")
-                .await;
-            }
+          let (floor, stopped_peer) = std::mem::replace(&mut self.floor, Floor::Cli).abort_run();
+          self.floor = floor;
+          if let Some(peer) = stopped_peer {
+            self
+              .fail(&peer, "the daemon stopped. The next message starts it.")
+              .await;
           }
           Some(retry)
         }
@@ -307,7 +498,7 @@ impl<L: DaemonLauncher> Gateway<L> {
   #[tracing::instrument(skip_all)]
   async fn connected(&mut self) {
     self.daemon = DaemonState::Up;
-    self.running = false;
+    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
     if let Err(error) = self.reattach().await {
       let error = format!("{error:#}");
       tracing::warn!(%error, "re-attach after reconnect failed");
@@ -324,7 +515,11 @@ impl<L: DaemonLauncher> Gateway<L> {
         .link
         .open(Some(&binding.session.path), binding.create_config)
         .await?;
-      self.running = opened.streaming;
+      self.floor = if opened.streaming {
+        std::mem::replace(&mut self.floor, Floor::Cli).start_run()
+      } else {
+        std::mem::replace(&mut self.floor, Floor::Cli).stop_run()
+      };
       self.binding = Some(opened.binding);
     }
     Ok(())
@@ -332,9 +527,11 @@ impl<L: DaemonLauncher> Gateway<L> {
 
   async fn lose_session(&mut self, reason: String) {
     self.binding = None;
-    self.running = false;
+    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
     self.stop_typing().await;
-    if let Some(peer) = self.leave_floor() {
+    let (floor, holder) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
+    self.floor = floor;
+    if let Some(peer) = holder {
       self.fail(&peer, reason).await;
     }
   }
@@ -481,9 +678,7 @@ impl<L: DaemonLauncher> Gateway<L> {
           })
           .await
           .context("stop the turn")?;
-        if self.running {
-          self.stop_pending = Some(peer.clone());
-        }
+        self.floor = std::mem::replace(&mut self.floor, Floor::Cli).note_stop(peer.clone());
         Ok("Stop sent.".to_string())
       }
       PhoneCommand::Status => self.status().await,
@@ -846,7 +1041,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         anyhow::bail!("the daemon refused the message: {reason}");
       }
     }
-    self.floor = Some(inbound.peer.clone());
+    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).lease(inbound.peer.clone());
     self.start_typing().await;
     Ok(Done::Quiet)
   }
@@ -977,11 +1172,17 @@ impl<L: DaemonLauncher> Gateway<L> {
       if let Err(error) = self.link.detach(&previous.active_session_id).await {
         tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
       }
-      self.leave_floor();
-      self.stop_pending = None;
+      // The new session's runs report to nobody on Signal yet.
+      let (floor, _) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
+      self.floor = floor;
+      self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
       self.stop_typing().await;
     }
-    self.running = streaming;
+    self.floor = if streaming {
+      std::mem::replace(&mut self.floor, Floor::Cli).start_run()
+    } else {
+      std::mem::replace(&mut self.floor, Floor::Cli).stop_run()
+    };
     Ok((&self.link.client, self.binding.insert(binding)))
   }
 
@@ -1049,7 +1250,7 @@ impl<L: DaemonLauncher> Gateway<L> {
   #[tracing::instrument(skip_all)]
   async fn relay(&mut self, active_session_id: &str, event: SessionEvent) {
     if let SessionEvent::AgentStart = event {
-      self.running = true;
+      self.floor = std::mem::replace(&mut self.floor, Floor::Cli).start_run();
       self.start_typing().await;
       return;
     }
@@ -1061,28 +1262,33 @@ impl<L: DaemonLauncher> Gateway<L> {
       let text = user.content.tagged_text_joined("\n\n");
       if let Some(index) = self.sent_prompts.iter().position(|sent| *sent == text) {
         self.sent_prompts.remove(index);
-      } else if self.leave_floor().is_some() {
-        tracing::info!("the CLI took the floor");
-        self.stop_typing().await;
+      } else {
+        let (floor, holder) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
+        self.floor = floor;
+        if holder.is_some() {
+          tracing::info!("the CLI took the floor");
+          self.stop_typing().await;
+        }
       }
       return;
     }
     let ended = matches!(event, SessionEvent::AgentEnd { .. });
     if ended {
-      self.running = false;
+      let (floor, stopped) = std::mem::replace(&mut self.floor, Floor::Cli).end_run();
+      self.floor = floor;
       self.stop_typing().await;
-      if let Some(peer) = self.stop_pending.take() {
-        self.held = None;
+      if let Some(peer) = stopped {
+        // A stopped run answers `Stopped.` only.
         self.reply(&peer, "Stopped.".to_string()).await;
         return;
       }
     }
-    let Some(peer) = &self.floor else {
+    let Some(peer) = self.floor.peer().cloned() else {
       return;
     };
     if let SessionEvent::RunReport { ran, unknown } = event {
       if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
-        self.reply(peer, text).await;
+        self.reply(&peer, text).await;
       }
       return;
     }
@@ -1091,30 +1297,27 @@ impl<L: DaemonLauncher> Gateway<L> {
     } else {
       End::No
     };
-    let step = report::step(self.held.as_ref(), answer(&event).as_ref(), &end);
-    self.held = step.held;
+    let step = report::step(self.floor.held(), answer(&event).as_ref(), &end);
+    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).hold(step.held);
     match step.send {
       None => {}
       Some(Answer::Text(text)) => {
-        if let Err(error) = self.send_markdown(peer, &text).await {
+        if let Err(error) = self.send_markdown(&peer, &text).await {
           tracing::error!(error = %format!("{error:#}"), "reply send failed");
         }
       }
-      Some(Answer::Failed(reason)) => self.fail(peer, reason).await,
+      Some(Answer::Failed(reason)) => self.fail(&peer, reason).await,
       Some(Answer::Stopped) => {
-        if self.stop_pending.as_ref() == Some(peer) {
-          self.stop_pending = None;
-        }
-        self.reply(peer, "Stopped.".to_string()).await;
+        self.floor = std::mem::replace(&mut self.floor, Floor::Cli).answer_stop();
+        self.reply(&peer, "Stopped.".to_string()).await;
       }
     }
   }
 
-  fn leave_floor(&mut self) -> Option<Peer> {
-    self.held = None;
-    self.floor.take()
-  }
-
+  /// The end of a run of the bound session, as its state tells it: whether
+  /// work the run started still runs, and what the run last found left of
+  /// its task. A state that cannot be read ends the run with nothing
+  /// running and nothing left, so the report still goes.
   #[tracing::instrument(skip_all)]
   async fn run_end(&self, active_session_id: &str) -> End {
     (self
@@ -1152,19 +1355,14 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  #[tracing::instrument(skip_all, fields(peer = ?self.floor))]
+  #[tracing::instrument(skip_all, fields(peer = ?self.floor.peer()))]
   async fn start_typing(&mut self) {
-    let Some(peer) = &self.floor else {
+    let Some(peer) = self.floor.peer().cloned() else {
       return;
     };
-    if self
-      .typing
-      .as_ref()
-      .is_some_and(|shown| shown.peer == *peer)
-    {
+    if self.typing.as_ref().is_some_and(|shown| shown.peer == peer) {
       return;
     }
-    let peer = peer.clone();
     self.stop_typing().await;
     self
       .notify_typing(&peer, Typing::Started, "typing start failed")
@@ -1189,7 +1387,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     let Some(shown) = &self.typing else {
       return;
     };
-    if !self.running && shown.since.elapsed() > TYPING_WITHOUT_TURN {
+    if !self.floor.is_running() && shown.since.elapsed() > TYPING_WITHOUT_TURN {
       self.stop_typing().await;
       return;
     }

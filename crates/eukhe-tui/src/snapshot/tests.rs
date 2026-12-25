@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::StatusKind;
+use crate::tool_card::ToolRun;
 use eukhe_types::daemon::{
   BashRun, CompactionReason, CompactionResult, ErrorSeverity, SessionEvent,
 };
@@ -1254,9 +1255,11 @@ fn transcript_replay_completes_tool_cards() {
   let Some(ChatEntry::Tool(card)) = chat.get(2) else {
     panic!("tool card at index 2: {chat:?}");
   };
-  assert!(card.started);
-  assert!(!card.result_partial);
-  let result = card.result.as_ref().expect("result replayed");
+  assert!(
+    matches!(&card.run, ToolRun::Settled { .. }),
+    "the replayed card settled"
+  );
+  let result = card.result().expect("result replayed");
   assert_eq!(
     result.content,
     vec![json!({ "type": "text", "text": "42" })]
@@ -1267,7 +1270,7 @@ fn transcript_replay_completes_tool_cards() {
     panic!("orphan card at its wire position (index 3): {chat:?}");
   };
   assert_eq!(orphan.id, "orphan");
-  assert!(orphan.result.is_some(), "the orphan keeps its own card");
+  assert!(orphan.result().is_some(), "the orphan keeps its own card");
 }
 
 #[test]
@@ -1288,8 +1291,8 @@ fn transcript_replay_keeps_pending_cards_without_results() {
   let Some(ChatEntry::Tool(card)) = chat.get(1) else {
     panic!("tool card at index 1: {chat:?}");
   };
-  assert!(!card.started);
-  assert!(card.result.is_none());
+  assert!(matches!(&card.run, ToolRun::Queued));
+  assert!(card.result().is_none());
 }
 
 #[test]
@@ -1316,7 +1319,7 @@ fn push_message_completes_pending_tool_card() {
   let Some(ChatEntry::Tool(card)) = reconstructed.chat.first() else {
     panic!("single tool card: {:?}", reconstructed.chat);
   };
-  let result = card.result.as_ref().expect("result applied");
+  let result = card.result().expect("result applied");
   assert!(result.is_error);
   assert_eq!(
     result.content,
@@ -1886,7 +1889,7 @@ fn elided_image_tool_results_render_their_marker_metadata() {
     "the marker's dimensions render: {flat:?}"
   );
   assert_eq!(
-    card.result.as_ref().unwrap().text_output(false),
+    card.result().expect("result present").text_output(false),
     "Loaded 1 image(s) into context: /tmp/shot.png\n[Image: [image/png]]"
   );
 }

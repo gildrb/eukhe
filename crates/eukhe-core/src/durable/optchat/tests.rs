@@ -1444,7 +1444,7 @@ async fn the_zoom_tool_gives_a_message_with_its_images() {
 
 #[tokio::test]
 async fn zoom_by_name_gives_an_agents_whole_chat() {
-  use crate::durable::children::{tx_put_row, ChildRow, ChildStatus};
+  use crate::durable::children::{tx_put_row, ChildRow, ChildRun};
   let setup = Setup::new(MemoryRole::Subagent).await;
   let requests = Requests::default();
   setup.faux.set_responses(vec![
@@ -1466,7 +1466,13 @@ async fn zoom_by_name_gives_an_agents_whole_chat() {
     session_name: "scout".to_string(),
     label: "find the bug".to_string(),
     started_at: 0.0,
-    status: ChildStatus::Done,
+    run: ChildRun::Done {
+      answer_preview: None,
+      acceptance: None,
+      error: None,
+      settled: true,
+      read: false,
+    },
     active_session_id: None,
     session_dir: Some(
       setup
@@ -1477,13 +1483,8 @@ async fn zoom_by_name_gives_an_agents_whole_chat() {
         .into_owned(),
     ),
     model: None,
-    answer_preview: None,
-    error: None,
-    failure: None,
     replied_since_task: false,
     deletion: None,
-    settled: true,
-    read: false,
     report_submission: None,
     usage: None,
     progress: None,
@@ -1493,9 +1494,7 @@ async fn zoom_by_name_gives_an_agents_whole_chat() {
     answer: None,
     task: None,
     worker: false,
-    acceptance: None,
     patch: None,
-    stopped: None,
   };
   parent
     .harness

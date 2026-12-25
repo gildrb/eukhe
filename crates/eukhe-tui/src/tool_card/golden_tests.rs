@@ -30,21 +30,23 @@ fn card(name: &str, args: Value, phase: &Phase, text: &str, details: Value) -> T
     details,
     is_error: matches!(phase, Phase::Error),
   };
-  let (started, result, result_partial) = match phase {
-    Phase::Queued => (false, None, false),
-    Phase::Running => (true, Some(result), true),
-    Phase::Done | Phase::Error => (true, Some(result), false),
+  let run = match phase {
+    Phase::Queued => crate::tool_card::ToolRun::Queued,
+    Phase::Running => crate::tool_card::ToolRun::Streaming {
+      started_at: Some(start),
+      result,
+    },
+    Phase::Done | Phase::Error => crate::tool_card::ToolRun::Settled {
+      started_at: Some(start),
+      ended_at: start + Duration::from_millis(1234),
+      result,
+    },
   };
   ToolCallCard {
     id: "toolu_golden".into(),
     name: name.into(),
     args,
-    started,
-    started_at: started.then_some(start),
-    ended_at: started.then_some(start + Duration::from_millis(1234)),
-    result,
-    result_partial,
-    aborted: false,
+    run,
   }
 }
 
@@ -58,7 +60,9 @@ fn png(width: u32, height: u32) -> String {
 }
 
 fn with_image(mut card: ToolCallCard) -> ToolCallCard {
-  if let Some(result) = card.result.as_mut() {
+  if let crate::tool_card::ToolRun::Streaming { result, .. }
+  | crate::tool_card::ToolRun::Settled { result, .. } = &mut card.run
+  {
     result
       .content
       .push(json!({ "type": "image", "data": png(64, 32), "mimeType": "image/png" }));

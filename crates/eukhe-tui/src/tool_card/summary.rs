@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::ipython_details::format_duration;
-use super::ToolCallCard;
+use super::{ToolCallCard, ToolRun};
 use crate::element::{Element, Fit, Inline, Status};
 use crate::rows::Gutter;
 use crate::theme::{Theme, ThemeColor};
@@ -126,9 +126,20 @@ impl SummaryRow<'_> {
 }
 
 pub(super) fn duration(card: &ToolCallCard) -> Option<String> {
-  card.final_result()?;
-  let started = card.started_at?;
-  let ended = card.ended_at?;
+  let (started, ended) = match &card.run {
+    ToolRun::Queued | ToolRun::Running { .. } | ToolRun::Streaming { .. } => return None,
+    ToolRun::Settled {
+      started_at,
+      ended_at,
+      ..
+    }
+    | ToolRun::Aborted {
+      started_at,
+      ended_at,
+      ..
+    } => (*started_at, *ended_at),
+  };
+  let started = started?;
   let elapsed = ended.saturating_duration_since(started);
   Some(format_duration(elapsed.as_secs_f64() * 1000.0))
 }

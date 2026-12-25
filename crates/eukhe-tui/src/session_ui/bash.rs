@@ -404,25 +404,28 @@ impl SessionUi {
       return;
     }
     if let Some(pane) = view.side_pane.as_mut() {
-      if let Some(bash) = pane.bash.as_mut() {
-        if bash.running {
-          bash.output.push_str(chunk);
+      if let Some(bash) = pane.bash.take() {
+        if bash.is_running() {
+          pane.bash = Some(bash.append_output(chunk));
           return;
         }
+        pane.bash = Some(bash);
       }
     }
     let Some(card_id) = self.user_bash_card.clone() else {
       return;
     };
     if let Some(card) = view.pending_bash.iter_mut().find(|card| card.id == card_id) {
-      card.append_output(chunk);
+      let taken = std::mem::take(card);
+      *card = taken.append_output(chunk);
     } else if let Some(index) = view
       .chat
       .iter()
       .position(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id))
     {
       if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
-        card.append_output(chunk);
+        let taken = std::mem::take(&mut **card);
+        **card = taken.append_output(chunk);
       }
       view.mark_entry_stale(index);
     }
@@ -460,13 +463,12 @@ impl SessionUi {
         .is_some_and(|pane| pane.bash.is_some());
       if own_run && pane_mounted {
         let pane = view.side_pane.as_mut().expect("checked");
-        if let Some(bash) = pane.bash.as_mut() {
-          bash.running = false;
-          bash.exit_code = exit_code;
-          bash.cancelled = cancelled;
-          bash.omitted = omitted;
-          bash.artifact.clone_from(&artifact);
-          bash.error_message.clone_from(&error_message);
+        if let Some(bash) = pane.bash.take() {
+          pane.bash = Some(if let Some(message) = &error_message {
+            bash.fail(message)
+          } else {
+            bash.complete(exit_code, cancelled, omitted, artifact.clone())
+          });
         }
         if run.seed_transcript && !cancelled && error_message.is_none() {
           let answer = crate::bash_bang::bash_output_to_text(
@@ -494,11 +496,12 @@ impl SessionUi {
         view.pending_bash.iter_mut().find(|card| card.id == card_id)
       };
       if let Some(card) = card {
-        if let Some(message) = &error_message {
-          card.set_failed(message);
+        let taken = std::mem::take(card);
+        *card = if let Some(message) = &error_message {
+          taken.fail(message)
         } else {
-          card.set_complete(exit_code, cancelled, omitted, artifact);
-        }
+          taken.complete(exit_code, cancelled, omitted, artifact)
+        };
       }
       if let Some(index) = mounted {
         view.mark_entry_stale(index);

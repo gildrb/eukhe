@@ -1,5 +1,6 @@
 use super::{
-  Config, Direction, Effect, Event, Lab, Metric, Mode, Outcome, Refusal, RunRow, Snapshot, Status,
+  Config, Direction, Effect, Event, Lab, Metric, Mode, Outcome, Refusal, RunRow, RunState,
+  Snapshot, Status,
 };
 
 fn config() -> Config {
@@ -99,9 +100,7 @@ fn row(id: u32, status: Status, value: Metric, passed: bool) -> RunRow {
   RunRow {
     id,
     segment: 0,
-    status: Some(status),
-    abandoned: false,
-    finished: true,
+    state: RunState::Logged { status },
     metric: Some(value),
     metrics: Vec::new(),
     passed,
@@ -223,9 +222,7 @@ fn a_session_runs_in_the_core() {
   snapshot.runs.push(RunRow {
     id: 5,
     segment: 0,
-    status: None,
-    abandoned: true,
-    finished: false,
+    state: RunState::Abandoned { finished: false },
     metric: None,
     metrics: Vec::new(),
     passed: false,

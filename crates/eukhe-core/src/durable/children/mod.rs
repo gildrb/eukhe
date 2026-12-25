@@ -55,7 +55,7 @@ pub use registry::{
   has_unsettled_children, unsettled_child_tasks, unsettled_children, UnsettledChildren,
 };
 #[cfg(test)]
-pub(crate) use registry::{tx_put_row, ChildRow, ChildStatus};
+pub(crate) use registry::{tx_put_row, ChildRow, ChildRun};
 pub use wire::{
   RlmChildResult, RlmDeleteSubagentResult, RlmSpawnHandle, RlmSubagentActivity, RlmSubagentEntry,
 };

@@ -397,14 +397,15 @@ fn python_card_done_line() {
     id: "toolu_1".into(),
     name: "python".into(),
     args: serde_json::json!({ "code": "print('visual parity ok')" }),
-    started: true,
-    result: Some(ToolResultView {
-      content: vec![serde_json::json!({ "type": "text", "text": "visual parity ok" })],
-      details: serde_json::json!({ "status": "ok", "durationMs": 2 }),
-      is_error: false,
-    }),
-    result_partial: false,
-    ..Default::default()
+    run: crate::tool_card::ToolRun::Settled {
+      started_at: None,
+      ended_at: std::time::Instant::now(),
+      result: ToolResultView {
+        content: vec![serde_json::json!({ "type": "text", "text": "visual parity ok" })],
+        details: serde_json::json!({ "status": "ok", "durationMs": 2 }),
+        is_error: false,
+      },
+    },
   };
   let rows = render_tool_card(&card, 0, Detail::Overview, &theme(), 100, true);
   let text = rows[0]

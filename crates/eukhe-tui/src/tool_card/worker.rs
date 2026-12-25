@@ -9,8 +9,7 @@ use crate::Line;
 #[must_use]
 pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) -> Vec<Line> {
   let forward = card
-    .result
-    .as_ref()
+    .result()
     .and_then(|result| Forward::from_details(&result.details));
   let kind = forward.as_ref().map_or_else(
     || {

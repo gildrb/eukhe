@@ -8,7 +8,7 @@ use crate::chat::{ChatEntry, Detail};
 use crate::custom_message::injected_prompt::render_injected_prompt;
 use crate::snapshot::{event_to_update, TurnUpdate};
 use crate::theme::{ColorMode, Theme};
-use crate::tool_card::{marks_failed, render_tool_card, ToolCallCard, ToolResultView};
+use crate::tool_card::{marks_failed, render_tool_card, ToolCallCard, ToolResultView, ToolRun};
 use crate::turn_usage::{render_turn_footer, TurnUsage};
 use crate::Line;
 
@@ -76,9 +76,9 @@ impl PrintTrace {
           id: tool_call_id.clone(),
           name: crate::tool_card::ToolName::from(tool_name.as_str()),
           args: args.clone(),
-          started: true,
-          started_at: Some(Instant::now()),
-          ..ToolCallCard::default()
+          run: ToolRun::Running {
+            started_at: Some(Instant::now()),
+          },
         });
         Vec::new()
       }
@@ -98,9 +98,10 @@ impl PrintTrace {
           }
           return Vec::new();
         };
-        let mut card = self.running.swap_remove(index);
-        card.ended_at = Some(Instant::now());
-        card.result = Some(ToolResultView::new(card.name.as_str(), result, *is_error));
+        let card = self.running.swap_remove(index);
+        let view = ToolResultView::new(card.name.as_str(), result, *is_error);
+        let card = card.apply_result(view, false, Instant::now());
+        // The footer counts the calls their cards mark failed.
         if marks_failed(&card) {
           self.usage.tool_failed();
         }

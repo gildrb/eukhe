@@ -16,21 +16,22 @@ fn session_flags_map_to_selections() {
     SessionSelection::New
   );
   session.continue_recent = false;
-  session.resume = Some("a1b2c3".to_string());
+  session.resume = crate::args::Resume::Selector("a1b2c3".to_string());
+  // A bare selector that is not a file attaches a live session id.
   assert_eq!(
     session_selection(&session, &session_dir),
     SessionSelection::Attach("a1b2c3".to_string())
   );
   let saved = session_dir.join("deadbeefcafe.jsonl");
   std::fs::write(&saved, "{}\n").expect("write file");
-  session.resume = Some("deadbeefcafe".to_string());
+  session.resume = crate::args::Resume::Selector("deadbeefcafe".to_string());
   assert_eq!(
     session_selection(&session, &session_dir),
     SessionSelection::Resume(saved)
   );
   let file = dir.path().join("saved.jsonl");
   std::fs::write(&file, "{}\n").expect("write file");
-  session.resume = Some(file.to_string_lossy().to_string());
+  session.resume = crate::args::Resume::Selector(file.to_string_lossy().to_string());
   assert_eq!(
     session_selection(&session, &session_dir),
     SessionSelection::Resume(file)
@@ -136,13 +137,13 @@ fn continue_falls_back_and_defers_to_resume_and_no_session() {
       .is_some(),
     "a session of the cwd continues"
   );
-  options.session.resume = Some("named-session".to_string());
+  options.session.resume = crate::args::Resume::Selector("named-session".to_string());
   assert_eq!(
     continue_startup_selection(&options).expect("continue resolves"),
     None,
     "an explicit --resume selector wins over --continue"
   );
-  options.session.resume = None;
+  options.session.resume = crate::args::Resume::Absent;
   options.session.no_session = true;
   assert_eq!(
     continue_startup_selection(&options).expect("continue resolves"),
@@ -496,12 +497,12 @@ fn a_fork_launch_never_opens_the_agents_view() {
     should_open_agents_view(&options),
     "an explicit agents request still opens the view"
   );
-  options.session.resume_bare = true;
+  options.session.resume = crate::args::Resume::Bare;
   assert!(
     should_open_agents_view(&options),
     "a bare --resume still opens the view"
   );
-  options.session.resume_bare = false;
+  options.session.resume = crate::args::Resume::Absent;
   options.session.fork = Some("source".to_string());
   assert!(
     !should_open_agents_view(&options),

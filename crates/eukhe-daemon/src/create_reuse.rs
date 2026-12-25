@@ -159,9 +159,9 @@ impl Supervisor {
       let mut candidates = ReuseCandidates::default();
       for resident in residents {
         let state = resident.route_state();
-        if self.is_stopping(&resident) || state.retired {
+        if self.is_stopping(&resident) || state.is_retired() {
           candidates.stopping.get_or_insert(resident);
-        } else if state.connected && state.session_ready {
+        } else if state.is_ready() {
           candidates.ready.get_or_insert(resident);
         } else {
           candidates.waitable.get_or_insert(resident);
@@ -297,9 +297,13 @@ impl Supervisor {
   }
 
   async fn effective_reuse_state(&self, resident: &Arc<ResidentWorker>) -> &'static str {
-    let connected = resident.cmd_tx.lock().await.is_some();
+    let route = if resident.cmd_tx.lock().await.is_some() {
+      resident.route_state()
+    } else {
+      crate::registry::RoutePhase::Disconnected
+    };
     let lifecycle = resident.descriptor.lock().await.lifecycle;
-    crate::peer_tickets::effective_worker_state(connected, lifecycle, self.is_stopping(resident))
+    crate::peer_tickets::effective_worker_state(route, lifecycle, self.is_stopping(resident))
   }
 }
 

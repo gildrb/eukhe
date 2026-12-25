@@ -1072,13 +1072,14 @@ impl SessionUi {
       .rposition(|entry| matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id));
     if let Some(index) = card_index {
       if let Some(ChatEntry::Tool(card)) = view.chat.get_mut(index) {
-        if self.aborted_tools.contains(tool_call_id) || card.aborted {
+        if self.aborted_tools.contains(tool_call_id) || card.is_aborted() {
           return None;
         }
-        card.result = Some(ToolResultView::new(card.name.as_str(), result, is_error));
-        card.result_partial = partial;
+        let result = ToolResultView::new(card.name.as_str(), result, is_error);
+        let now = std::time::Instant::now();
+        let taken = std::mem::take(&mut **card);
+        **card = taken.apply_result(result, partial, now);
         if !partial {
-          card.ended_at = Some(std::time::Instant::now());
           self.pending_tools.remove(tool_call_id);
         }
         let failed = crate::tool_card::marks_failed(card);

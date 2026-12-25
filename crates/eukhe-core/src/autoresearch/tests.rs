@@ -144,7 +144,12 @@ fn legacy_events_replay_and_append_in_the_same_format() -> anyhow::Result<()> {
     Some(Direction::Higher)
   );
   assert_eq!(state.mode, Mode::Off);
-  assert_eq!(state.runs[0].status, Some(Status::Keep));
+  assert!(matches!(
+    state.runs[0].state,
+    eukhe_bend::rules::autoresearch::RunState::Logged {
+      status: Status::Keep
+    }
+  ));
   assert!(state.runs[0].flagged);
   assert_eq!(std::fs::read_to_string(path)?, LOG);
 

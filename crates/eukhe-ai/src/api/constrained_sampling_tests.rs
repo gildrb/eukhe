@@ -169,46 +169,35 @@ fn falls_back_or_rejects_schemas_that_cannot_be_safely_converted() {
 
 #[test]
 fn keeps_grammar_input_json_deltas_append_only() {
-  let mut buffer = GrammarToolInputJsonBuffer::default();
-  let first = append_grammar_tool_input_json_delta(
-    &mut buffer,
-    "payload",
-    "a\"",
-    GrammarInputClose::KeepOpen,
-  )
-  .expect("first")
-  .expect("delta");
-  let second = append_grammar_tool_input_json_delta(
-    &mut buffer,
-    "payload",
-    "a\"\nb",
-    GrammarInputClose::Close,
-  )
-  .expect("second")
-  .expect("delta");
+  let (buffer, first) = GrammarToolInputJson::Empty
+    .append("payload", "a\"", GrammarInputClose::KeepOpen)
+    .expect("first");
+  let first = first.expect("delta");
+  let (buffer, second) = buffer
+    .append("payload", "a\"\nb", GrammarInputClose::Close)
+    .expect("second");
+  let second = second.expect("delta");
 
   assert_eq!(
     serde_json::from_str::<JsonValue>(&format!("{first}{second}")).expect("json"),
     json!({ "payload": "a\"\nb" })
   );
   assert_eq!(
-    append_grammar_tool_input_json_delta(
-      &mut buffer,
-      "payload",
-      "a\"\nb",
-      GrammarInputClose::Close
-    ),
-    Ok(None)
+    buffer
+      .clone()
+      .append("payload", "a\"\nb", GrammarInputClose::Close),
+    Ok((
+      GrammarToolInputJson::Closed {
+        input: "a\"\nb".to_owned()
+      },
+      None
+    ))
   );
   assert_eq!(
-    append_grammar_tool_input_json_delta(
-      &mut buffer,
-      "payload",
-      "changed",
-      GrammarInputClose::Close
-    )
-    .expect_err("closed")
-    .to_string(),
+    buffer
+      .append("payload", "changed", GrammarInputClose::Close)
+      .expect_err("closed")
+      .to_string(),
     "grammar tool input for property \"payload\" changed after it was closed"
   );
 }

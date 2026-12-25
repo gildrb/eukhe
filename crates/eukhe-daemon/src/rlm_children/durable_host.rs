@@ -469,15 +469,10 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     Box::pin(async move {
       let selector = this.durable_selector(&request.session_id);
       let (this, request) = (&this, &request);
-      let observe = move |state, progress, answer| async move {
+      let observe = move |state: durable::RlmChildOutcome| async move {
         durable::RlmChildObservation {
           state,
           usage: this.child_usage(&request.session_id).await.ok().flatten(),
-          progress,
-          answer,
-          paused: false,
-          acceptance: None,
-          items: None,
         }
       };
       let seen_running = || {
@@ -495,9 +490,13 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         !calls.spawned.contains_key(&request.session_id)
           && !calls.seen_running.contains(&request.session_id)
       };
-      let interrupted = || durable::RlmChildRunState::Failed {
+      let interrupted = || durable::RlmChildOutcome::Failed {
         failure: ChildFailure::Interrupted,
         error: INTERRUPTED_ERROR.to_owned(),
+        progress: None,
+        paused: false,
+        acceptance: None,
+        items: None,
       };
       let observed: Result<durable::RlmChildObservation> = async {
         let mut unsettled_resume =
@@ -510,7 +509,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             }
             Ok(false) => {}
             Err(error) if unknown_session(&error) => {
-              return Ok(observe(interrupted(), None, None).await);
+              return Ok(observe(interrupted()).await);
             }
             Err(error) => return Err(error),
           }
@@ -519,25 +518,23 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           .wait_for_child(&selector, Duration::from_millis(request.timeout_ms))
           .await;
         let outcome = this.child_outcome(&selector).await?;
-        if outcome.state == durable::RlmChildRunState::Running {
+        if matches!(&outcome, durable::RlmChildOutcome::Running { .. }) {
           seen_running();
-          return Ok(durable::RlmChildObservation {
-            paused: outcome.paused,
-            ..observe(outcome.state, outcome.progress, None).await
-          });
+          return Ok(observe(outcome).await);
         }
         tokio::time::sleep(Duration::from_millis(WATCH_SETTLE_GRACE_MS)).await;
         let outcome = this.child_outcome(&selector).await?;
-        let state = match outcome.state {
-          state @ (durable::RlmChildRunState::Running | durable::RlmChildRunState::Idle { .. }) => {
+        let outcome = match outcome {
+          state @ (durable::RlmChildOutcome::Running { .. }
+          | durable::RlmChildOutcome::Idle { .. }) => {
             seen_running();
             state
           }
-          state @ durable::RlmChildRunState::Failed { .. } => state,
-          durable::RlmChildRunState::Answered { .. } if unsettled_resume => {
-            return Ok(observe(interrupted(), None, None).await);
+          state @ durable::RlmChildOutcome::Failed { .. } => state,
+          durable::RlmChildOutcome::Answered { .. } if unsettled_resume => {
+            return Ok(observe(interrupted()).await);
           }
-          state @ durable::RlmChildRunState::Answered { .. } => {
+          state @ durable::RlmChildOutcome::Answered { .. } => {
             super::lifecycle::complete_child_display(
               child_dir.clone(),
               request.rlm_child_id.clone(),
@@ -546,11 +543,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             state
           }
         };
-        Ok(durable::RlmChildObservation {
-          acceptance: outcome.acceptance,
-          items: outcome.items,
-          ..observe(state, outcome.progress, outcome.answer).await
-        })
+        Ok(observe(outcome).await)
       }
       .await;
       let probe_error = match observed {
@@ -577,14 +570,14 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           Err(probe_error.context(format!("RLM child worker is {liveness:?}")))
         }
         WorkerLiveness::Gone => Ok(
-          observe(
-            durable::RlmChildRunState::Failed {
-              failure: ChildFailure::WorkerExited,
-              error: WORKER_EXITED_ERROR.to_owned(),
-            },
-            None,
-            None,
-          )
+          observe(durable::RlmChildOutcome::Failed {
+            failure: ChildFailure::WorkerExited,
+            error: WORKER_EXITED_ERROR.to_owned(),
+            progress: None,
+            paused: false,
+            acceptance: None,
+            items: None,
+          })
           .await,
         ),
       }

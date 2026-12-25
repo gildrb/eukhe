@@ -174,12 +174,18 @@ fn print_consumes_next_message() {
 
 #[test]
 fn resume_accepts_selector_bare_and_equals() {
-  assert_eq!(parse(&["-r", "abc"]).resume.as_deref(), Some("abc"));
-  assert!(parse(&["--resume", "--verbose"]).resume_bare);
-  assert_eq!(parse(&["--resume=abc"]).resume.as_deref(), Some("abc"));
-  assert!(parse(&["--resume="]).resume_bare);
+  assert_eq!(
+    parse(&["-r", "abc"]).resume,
+    Resume::Selector("abc".to_string())
+  );
+  assert_eq!(parse(&["--resume", "--verbose"]).resume, Resume::Bare);
+  assert_eq!(
+    parse(&["--resume=abc"]).resume,
+    Resume::Selector("abc".to_string())
+  );
+  assert_eq!(parse(&["--resume="]).resume, Resume::Bare);
   // A selector starting with - or @ stays bare.
-  assert!(parse(&["-r", "-x"]).resume_bare);
+  assert_eq!(parse(&["-r", "-x"]).resume, Resume::Bare);
 }
 
 #[test]

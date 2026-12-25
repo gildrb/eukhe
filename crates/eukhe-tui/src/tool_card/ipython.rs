@@ -34,7 +34,7 @@ struct Cell<'a> {
 impl<'a> Cell<'a> {
   fn new(card: &'a ToolCallCard) -> Self {
     let code = card.args["code"].as_str().unwrap_or_default().trim_end();
-    let raw = card.result.as_ref().map_or(&Value::Null, |r| &r.details);
+    let raw = card.result().map_or(&Value::Null, |r| &r.details);
     Self {
       card,
       code,
@@ -49,7 +49,7 @@ impl<'a> Cell<'a> {
 
   fn status(&self) -> Status {
     let card = self.card;
-    if let (false, Some(background)) = (card.result_partial, &self.background) {
+    if let (false, Some(background)) = (card.result_is_partial(), &self.background) {
       return match background.exit_code {
         Some(0) => Status::Done,
         Some(_) => Status::Error,
@@ -63,14 +63,14 @@ impl<'a> Cell<'a> {
     if details.status.as_deref() == Some("aborted") {
       return Status::Aborted;
     }
-    if card.result_partial {
+    if card.result_is_partial() {
       return Status::Running;
     }
-    if card.started
+    if card.started()
       || details.status.is_some()
       || details.error.is_some()
       || !details.sent_agent_messages.is_empty()
-      || card.result.as_ref().is_some_and(|r| !r.content.is_empty())
+      || card.result().is_some_and(|r| !r.content.is_empty())
     {
       Status::Done
     } else {
@@ -111,7 +111,7 @@ pub fn render(
   render_sent_agent_messages(&mut rows, &cell.details, expanded, theme, width);
   if expanded {
     output.render(&cell, &mut rows, show_images);
-    rows.extend(images(card.result.as_ref(), show_images, theme));
+    rows.extend(images(card.result(), show_images, theme));
   }
   element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
@@ -136,7 +136,7 @@ fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bo
   let mut parts = SummaryParts::new(cell.status(), language_label);
   if !preview.text.is_empty() {
     parts.push(preview.text, ThemeColor::Dim);
-  } else if dominant.is_none() && !card.started {
+  } else if dominant.is_none() && !card.started() {
     parts.push("waiting for code".to_string(), ThemeColor::Dim);
   }
   if let Some(bash) = dominant.filter(|bash| bash.count > 1) {
@@ -156,7 +156,7 @@ fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bo
     };
     parts.push(label, ThemeColor::Dim);
   }
-  if let (false, Some(ename)) = (card.result_partial, &details.error_ename) {
+  if let (false, Some(ename)) = (card.result_is_partial(), &details.error_ename) {
     parts.push(ename.clone(), ThemeColor::Error);
   }
   if let Some(exit_code) = cell
@@ -172,7 +172,7 @@ fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bo
 
 fn job_part(card: &ToolCallCard, details: &IpythonDetails) -> Option<String> {
   let job = details.job.as_ref()?;
-  match (details.status.as_deref(), card.result_partial) {
+  match (details.status.as_deref(), card.result_is_partial()) {
     (Some("detached"), false) => Some(format!("job {}", job.id)),
     (Some("waiting"), true) => Some(format!("waiting on {}", job.id)),
     (Some(_) | None, true | false) => None,
@@ -182,9 +182,8 @@ fn job_part(card: &ToolCallCard, details: &IpythonDetails) -> Option<String> {
 #[must_use]
 pub fn waited_job(card: &ToolCallCard) -> Option<eukhe_types::daemon::WaitingJob> {
   let result = card
-    .result
-    .as_ref()
-    .filter(|_| card.result_partial && card.name.is_python())?;
+    .result()
+    .filter(|_| card.result_is_partial() && card.name.is_python())?;
   if result.details["status"].as_str() != Some("waiting") {
     return None;
   }

@@ -649,7 +649,7 @@ pub(super) async fn handle_session_delete(
   let hosted = {
     let mut guard = state.lock().await;
     if let Some(hosted) = guard.hosted(session_id) {
-      if hosted.turn.is_some() || hosted.cancelling || guard.session_close_done.is_some() {
+      if hosted.turn.is_busy() || guard.session_close_done.is_some() {
         drop(guard);
         let _ = tx.send(crate::acp::internal_error(
           &id,
