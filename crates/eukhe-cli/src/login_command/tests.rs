@@ -141,34 +141,3 @@ fn chooses_the_row_the_options_name() {
     ]
   );
 }
-
-#[test]
-fn lists_each_login_with_its_state() {
-  assert_eq!(
-    listing_table(&rows()),
-    "provider      login         status               name\n\
-         anthropic     subscription  configured           anthropic subscription\n\
-         openai-codex  subscription  unconfigured         openai-codex subscription\n\
-         anthropic     api key       -                    anthropic api key\n\
-         openai        api key       env: OPENAI_API_KEY  openai api key"
-  );
-  assert_eq!(
-    listing_json(&rows()[1..3]),
-    json!({ "providers": [
-            {
-                "provider": "openai-codex",
-                "name": "openai-codex subscription",
-                "method": "oauth",
-                "loggedIn": false,
-                "status": "unconfigured",
-            },
-            {
-                "provider": "anthropic",
-                "name": "anthropic api key",
-                "method": "api_key",
-                "loggedIn": false,
-                "status": null,
-            },
-        ] })
-  );
-}

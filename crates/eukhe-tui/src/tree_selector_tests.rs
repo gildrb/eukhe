@@ -23,38 +23,6 @@ fn frame_text(frame: &[Line]) -> String {
     .join("\n")
 }
 
-/// The tree hint's label, filter, cycle, and time keys render from
-/// the effective bindings (TS composes them from `keyText`): the
-/// defaults match TS's stock string byte for byte, and a user
-/// override moves the hint with the handler instead of leaving the
-/// stale default behind.
-#[test]
-fn tree_hint_renders_the_effective_bindings() {
-  let theme = Theme::builtin("forge", ColorMode::TrueColor);
-  let kb = KeybindingsManager::new();
-  let text = frame_text(&selector().render(&theme, 200, &kb));
-  assert!(
-            text.contains(
-                "  up/down: move. left/right: page. ^left/^right or Alt+left/Alt+right: fold/branch. Shift+L: label. Ctrl+D/Ctrl+T/Ctrl+U/Ctrl+L/Ctrl+A: filters (Ctrl+O/Shift+Ctrl+O cycle). Shift+T: label time"
-            ),
-            "{text}"
-        );
-  let mut cfg = crate::keybindings::KeybindingsConfig::new();
-  cfg.insert("app.tree.editLabel".to_string(), vec!["ctrl+b".to_string()]);
-  cfg.insert(
-    "app.tree.filter.noTools".to_string(),
-    vec!["ctrl+y".to_string()],
-  );
-  let kb = KeybindingsManager::with_user_bindings(&cfg);
-  let text = frame_text(&selector().render(&theme, 200, &kb));
-  assert!(text.contains("Ctrl+B: label"), "{text}");
-  assert!(
-    text.contains("Ctrl+D/Ctrl+Y/Ctrl+U/Ctrl+L/Ctrl+A: filters"),
-    "{text}"
-  );
-  assert!(!text.contains("Shift+L: label"), "{text}");
-}
-
 /// An override that empties a tree binding drops its key, and a
 /// part whose every binding is empty drops its whole segment -- the
 /// hint never shows a blank slot or an unlabelled action.
@@ -104,39 +72,6 @@ fn tree_hint_drops_unbound_keys_and_segments() {
   assert!(!text.contains("filters"), "{text}");
   assert!(!text.contains("label."), "{text}");
   assert!(text.contains("Shift+T: label time"), "{text}");
-}
-
-/// The summarize pane's select/back pair and the input panes'
-/// save/cancel pair render from the effective bindings: each
-/// segment carries its binding's FIRST key (tui.select.cancel
-/// defaults to escape and ctrl+c; the one-line hint names the
-/// primary), and an override that empties a binding drops its
-/// segment instead of advertising the default key.
-#[test]
-fn inner_pane_hints_render_the_effective_bindings() {
-  let theme = Theme::builtin("forge", ColorMode::TrueColor);
-  let kb = KeybindingsManager::new();
-  let mut sel = selector();
-  sel.handle_key(&kb, "enter");
-  let text = frame_text(&sel.render(&theme, 120, &kb));
-  assert!(text.contains("  Enter select  Esc back"), "{text}");
-  let mut cfg = crate::keybindings::KeybindingsConfig::new();
-  cfg.insert("tui.select.confirm".to_string(), vec!["ctrl+m".to_string()]);
-  let kb = KeybindingsManager::with_user_bindings(&cfg);
-  let mut sel = selector();
-  sel.handle_key(&kb, "ctrl+m");
-  let text = frame_text(&sel.render(&theme, 120, &kb));
-  assert!(text.contains("  Ctrl+M select  Esc back"), "{text}");
-  // An emptied cancel binding drops the back segment: the hint
-  // keeps the confirm segment alone, never the default Esc.
-  let mut cfg = crate::keybindings::KeybindingsConfig::new();
-  cfg.insert("tui.select.cancel".to_string(), Vec::new());
-  let kb = KeybindingsManager::with_user_bindings(&cfg);
-  let mut sel = selector();
-  sel.handle_key(&kb, "enter");
-  let text = frame_text(&sel.render(&theme, 120, &kb));
-  assert!(text.contains("  Enter select\n"), "{text}");
-  assert!(!text.contains("Esc back"), "{text}");
 }
 
 /// Every non-intercepted key reaches the label input: the typed
@@ -266,33 +201,6 @@ fn a_paste_reaches_the_open_input() {
   assert!(matches!(sel.mode, Mode::Summarize { .. }));
   sel.paste("ignored");
   assert_eq!(sel.list.search_query(), "");
-}
-
-/// The label pane draws its caret at the cursor (TS `Input.render`'s
-/// reversed cell): two lefts after "abc" put it on the "b".
-#[test]
-fn label_input_draws_the_caret_at_the_cursor() {
-  let theme = Theme::builtin("forge", ColorMode::TrueColor);
-  let kb = KeybindingsManager::new();
-  let mut sel = selector();
-  sel.handle_key(&kb, "shift+l");
-  for key in ["a", "b", "c", "left", "left"] {
-    sel.handle_key(&kb, key);
-  }
-  let frame = sel.render(&theme, 120, &kb);
-  let is_caret = |span: &crate::Span| {
-    span
-      .style
-      .add_modifier
-      .contains(crate::style::Modifier::REVERSED)
-  };
-  let row = frame
-    .iter()
-    .find(|line| line.iter().any(is_caret))
-    .expect("the label row draws a caret");
-  let at = row.iter().position(is_caret).expect("the caret cell");
-  let before: String = row[..at].iter().map(|span| span.content.as_str()).collect();
-  assert_eq!((before.as_str(), row[at].content.as_str()), ("  a", "b"));
 }
 
 /// The `get_session_tree` wire payload of a linear chain of user

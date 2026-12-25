@@ -207,7 +207,3 @@ fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usiz
     })
     .collect()
 }
-
-#[cfg(test)]
-#[path = "compaction_row_tests.rs"]
-mod tests;

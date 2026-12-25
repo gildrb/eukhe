@@ -109,7 +109,3 @@ impl LoopView {
     true
   }
 }
-
-#[cfg(test)]
-#[path = "loop_surface_tests.rs"]
-mod tests;

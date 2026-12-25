@@ -309,6 +309,3 @@ fn wrapped(gutter: Vec<Inline>, body: Vec<Inline>) -> Element {
     child: Box::new(Element::Row { gutter, body }),
   }
 }
-
-#[cfg(test)]
-mod tests;

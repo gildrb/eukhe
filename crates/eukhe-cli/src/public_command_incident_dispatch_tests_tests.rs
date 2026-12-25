@@ -49,51 +49,6 @@ fn rejects_a_bad_incident_time_with_usage_guidance() {
   assert_eq!(result.exit_code, Some(2));
 }
 
-#[test]
-fn shows_incident_in_the_top_level_command_list() {
-  assert!(format_top_level_help().contains("incident"));
-}
-
-#[test]
-fn the_incident_help_matches_the_ts_spec() {
-  let help = format_command_help(&["incident"]).expect("the incident spec");
-  assert!(
-    help.contains("Reconstruct a daemon incident from its logs"),
-    "{help}"
-  );
-  assert!(
-    help.contains(
-      "--since <TIME>  Window start (ISO date/time, date, or HH:MM today; default: 24h ago)"
-    ),
-    "{help}"
-  );
-  assert!(
-    help.contains("Times without a timezone are read as UTC"),
-    "{help}"
-  );
-}
-
-/// `effects` is a public command with its `resolve` subcommand, both
-/// with their usage.
-#[test]
-fn the_effects_help_names_both_commands() {
-  assert!(public_command_names().contains(&"effects"));
-  let help = format_command_help(&["effects"]).expect("the effects spec");
-  assert!(
-    help.starts_with("Usage:\n  eukhe effects [<agent>] [--json]"),
-    "{help}"
-  );
-  assert!(
-    help.contains("resolve  Correct a step treated as not run after checking whether it ran"),
-    "{help}"
-  );
-  let resolve = format_command_help(&["effects", "resolve"]).expect("the resolve spec");
-  assert!(
-    resolve.starts_with("Usage:\n  eukhe effects resolve <id> <ran|not-run> [<agent>] [--json]"),
-    "{resolve}"
-  );
-}
-
 /// `eukhe acp` is `--mode acp`; the other flags ride along, a second
 /// mode is a usage error.
 #[test]

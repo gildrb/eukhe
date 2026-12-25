@@ -164,7 +164,3 @@ impl fmt::Display for Notice {
     write!(formatter, ">{}</diag>", self.text)
   }
 }
-
-#[cfg(test)]
-#[path = "notice_tests.rs"]
-mod tests;

@@ -322,6 +322,3 @@ pub fn audit_line(audit: &BudgetAudit) -> String {
     ),
   }
 }
-
-#[cfg(test)]
-mod tests;

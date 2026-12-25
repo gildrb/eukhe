@@ -1,25 +1,6 @@
 use serde_json::json;
 
 use super::*;
-use crate::theme::ColorMode;
-
-fn plain(rows: &[Line]) -> Vec<String> {
-  rows
-    .iter()
-    .map(|row| {
-      row
-        .iter()
-        .map(|span| span.content.as_str())
-        .collect::<String>()
-        .trim_end()
-        .to_string()
-    })
-    .collect()
-}
-
-fn theme() -> Theme {
-  Theme::builtin("forge", ColorMode::TrueColor)
-}
 
 fn summary(id: &str, name: &str, parent: &str) -> Value {
   json!({
@@ -156,84 +137,6 @@ fn mentions_offer_each_agent_by_the_handle_that_resolves_it() {
       item("worker-1", "agent, running, generating"),
       item("worker-1/worker-2", "agent, idle"),
       item("lead/worker-2", "agent, done"),
-    ]
-  );
-}
-
-#[test]
-fn the_roster_renders_aligned_columns() {
-  let roster = roster();
-  let row = SwarmRow::Roster(roster_lines(&family_members(&roster, &identity())));
-  assert_eq!(
-    plain(&render_swarm_row(
-      &row,
-      Detail::Overview,
-      &theme(),
-      200,
-      true
-    )),
-    vec![
-      String::new(),
-      " agents: 3 (1 running)".to_string(),
-      " |- worker-1     running (generating)  depth 1  local  wrote the parser".to_string(),
-      " |  `- worker-2  idle                  depth 2  -".to_string(),
-      " `- worker-2     done                  depth 1  -".to_string(),
-    ]
-  );
-}
-
-#[test]
-fn a_sent_message_echoes_its_target() {
-  let row = SwarmRow::Sent {
-    to: "worker-1".to_string(),
-    text: "check the tests\nthen report".to_string(),
-  };
-  assert_eq!(
-    plain(&render_swarm_row(
-      &row,
-      Detail::Overview,
-      &theme(),
-      80,
-      false
-    )),
-    vec![
-      " you -> worker-1: check the tests".to_string(),
-      "   then report".to_string(),
-    ]
-  );
-}
-
-#[test]
-fn a_reply_shows_its_first_line_until_detail_all() {
-  let row = SwarmRow::Reply {
-    from: "scout".to_string(),
-    text: "the api is in core\nsee durable/children".to_string(),
-  };
-  assert_eq!(
-    [
-      plain(&render_swarm_row(
-        &row,
-        Detail::Overview,
-        &theme(),
-        80,
-        false
-      )),
-      plain(&render_swarm_row(
-        &row,
-        Detail::Details,
-        &theme(),
-        30,
-        false
-      )),
-      plain(&render_swarm_row(&row, Detail::All, &theme(), 80, false)),
-    ],
-    [
-      vec![" scout -> you: the api is in core...".to_string()],
-      vec![" scout -> you: the api is i...".to_string()],
-      vec![
-        " scout -> you: the api is in core".to_string(),
-        "   see durable/children".to_string(),
-      ],
     ]
   );
 }

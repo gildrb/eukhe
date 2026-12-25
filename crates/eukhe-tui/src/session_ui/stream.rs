@@ -160,10 +160,9 @@ impl SessionUi {
       return;
     }
     let rate = output_tokens as f64 / (duration_ms as f64 / 1000.0);
-    self.model_perf.insert(
-      format!("{}/{}", message.provider, message.model),
-      rate,
-    );
+    self
+      .model_perf
+      .insert(format!("{}/{}", message.provider, message.model), rate);
     if !self.speed_display_enabled {
       return;
     }

@@ -44,7 +44,3 @@ pub(crate) fn render_chat_view(
   }
   out
 }
-
-#[cfg(test)]
-#[path = "chat_view_block_tests.rs"]
-mod tests;

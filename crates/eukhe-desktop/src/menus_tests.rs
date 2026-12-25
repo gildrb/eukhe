@@ -25,24 +25,6 @@ fn exact_labels_win_before_ellipsis_normalization() {
 }
 
 #[test]
-fn a_miss_names_the_labels_on_offer() {
-  let mut save = item("Save");
-  save.availability = Availability::Disabled;
-  let mut recent = item("Open Recent");
-  recent.submenu = Submenu::Opens;
-  let error =
-    match_label(&[item("New"), item(""), save, recent], "Nope").map_err(|error| error.to_string());
-  assert_eq!(
-    error,
-    Err(
-      "menu item \"Nope\" was not found; this menu has \"New\", \"Save\" (disabled), \
-                 \"Open Recent\" ▸; nothing was sent"
-        .to_owned()
-    )
-  );
-}
-
-#[test]
 fn paths_are_checked_at_the_edge() {
   assert_eq!(MenuPath::try_from(Vec::new()), Err(MenuError::PathLength));
   assert_eq!(

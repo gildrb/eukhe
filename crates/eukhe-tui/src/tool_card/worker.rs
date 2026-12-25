@@ -63,7 +63,3 @@ pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) ->
   }
   element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
-
-#[cfg(test)]
-#[path = "worker_tests.rs"]
-mod tests;

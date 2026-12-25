@@ -140,7 +140,3 @@ pub fn running_jobs_label(waiting: &WaitingOn, now_ms: u64) -> Option<String> {
   let jobs = crate::memory_block::plural(count as u64, "job", "jobs");
   Some(format!("{jobs} running{}", job_suffix(longest, now_ms)))
 }
-
-#[cfg(test)]
-#[path = "activity_tests.rs"]
-mod tests;

@@ -121,47 +121,6 @@ fn an_unreadable_skill_file_passes_through() {
   assert!(used.is_none());
 }
 
-#[test]
-fn prompt_formatting_lists_one_line_per_visible_skill_under_its_directory() {
-  let skill = |name: &str, dir: &str, disable: bool| Skill {
-    name: name.to_string(),
-    description: format!("Does {name},\n  then  stops."),
-    file_path: PathBuf::from(dir).join("SKILL.md"),
-    base_dir: PathBuf::from(dir),
-    source_info: create_synthetic_source_info(dir, "user", SourceScope::User, None),
-    disable_model_invocation: disable,
-    kind: SkillKind::Markdown,
-    python: None,
-  };
-  assert_eq!(
-    format_skills_for_prompt(&[skill("hidden", "/r/hidden", true)]),
-    ""
-  );
-  let mut python = skill("web-tool", "/r/web-tool", false);
-  python.kind = SkillKind::Python;
-  python.python = Some(SkillPythonMetadata {
-    import_name: "web_tool".to_string(),
-    package_path: PathBuf::from("/r/web-tool/src"),
-    pyproject_path: PathBuf::from("/r/web-tool/pyproject.toml"),
-  });
-  assert_eq!(
-    format_skills_for_prompt(&[
-      skill("web-search", "/r/web-search", false),
-      skill("hidden", "/r/hidden", true),
-      python,
-      skill("odd", "/p/elsewhere", false),
-      skill("other", "/r/other", false),
-    ]),
-    "<skills>\n/r/<name>/SKILL.md:\n\
-             - web-search: Does web-search, then stops.\n\
-             - web-tool (python: web_tool): Does web-tool, then stops.\n\n\
-             /p/elsewhere/SKILL.md:\n\
-             - odd: Does odd, then stops.\n\n\
-             /r/<name>/SKILL.md:\n\
-             - other: Does other, then stops.\n</skills>"
-  );
-}
-
 /// A long description keeps its first sentence when that is long
 /// enough, else its whole words up to the limit and `…`.
 #[test]

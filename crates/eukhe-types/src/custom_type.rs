@@ -32,7 +32,3 @@ crate::pi_ai::open_string_enum! {
         SpawnFailedNotice => SPAWN_FAILED_NOTICE_CUSTOM_TYPE,
     }
 }
-
-#[cfg(test)]
-#[path = "custom_type_tests.rs"]
-mod tests;

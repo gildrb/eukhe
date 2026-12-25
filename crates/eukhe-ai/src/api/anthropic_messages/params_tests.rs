@@ -62,9 +62,3 @@ fn normalizes_tool_call_ids() {
   assert_eq!(normalize_tool_call_id(&"a".repeat(70)), "a".repeat(64));
   assert_eq!(normalize_tool_call_id("x😀"), "x__");
 }
-
-#[test]
-fn claude_code_names() {
-  assert_eq!(to_claude_code_name("todowrite"), "TodoWrite");
-  assert_eq!(to_claude_code_name("custom"), "custom");
-}

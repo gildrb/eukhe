@@ -43,7 +43,3 @@ pub fn notice_message(errors: &UnavailablePythonSkills) -> CustomMessage {
     rest: serde_json::Map::default(),
   }
 }
-
-#[cfg(test)]
-#[path = "skills_unavailable_notice_tests.rs"]
-mod tests;

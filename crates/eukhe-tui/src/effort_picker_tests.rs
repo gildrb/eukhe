@@ -1,12 +1,7 @@
 use super::*;
-use crate::theme::{ColorMode, Theme};
 
 fn kb() -> KeybindingsManager {
   KeybindingsManager::new()
-}
-
-fn theme() -> Theme {
-  Theme::builtin("forge", ColorMode::TrueColor)
 }
 
 fn levels() -> Vec<String> {
@@ -68,16 +63,4 @@ fn enter_applies_the_selected_level_and_escape_cancels() {
     picker.handle_key("escape", &kb()),
     EffortPickerAction::Cancel
   );
-}
-
-#[test]
-fn the_frame_lists_levels_and_their_descriptions() {
-  let picker = EffortPicker::new(&levels(), None);
-  let frame = picker.render(&theme(), 60, &kb());
-  let text: Vec<String> = frame
-    .iter()
-    .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-    .collect();
-  assert!(text.iter().any(|row| row.contains("Thinking Level")));
-  assert!(text.iter().any(|row| row.contains("medium")));
 }

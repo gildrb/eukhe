@@ -476,10 +476,18 @@ const GRAMMARS: &[(&str, &Grammar)] = &[
   (
     "cvar",
     &words(&[
-      word("save", "Save this session's console variables to its agent cfg", &NOTHING),
+      word(
+        "save",
+        "Save this session's console variables to its agent cfg",
+        &NOTHING,
+      ),
       word("set", "Set a console variable", &text("<id> <value>")),
       word("toggle", "Flip a boolean console variable", &text("<id>")),
-      word("alias", "Define a console alias", &text("<name> \"<commands>\"")),
+      word(
+        "alias",
+        "Define a console alias",
+        &text("<name> \"<commands>\""),
+      ),
     ]),
   ),
   (

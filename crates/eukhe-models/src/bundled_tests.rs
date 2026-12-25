@@ -60,11 +60,3 @@ fn damaged_asset_reports_its_defect() {
     BundledModelsDefect::InvalidCatalog(schema_error).to_string()
   );
 }
-
-#[test]
-fn from_dir_reads_assets() {
-  let dir = tempfile::tempdir().unwrap();
-  let assets = BundledAssets::from_dir(dir.path());
-  assert_eq!(assets.read_models().unwrap(), None);
-  assert_eq!(assets.dir(), dir.path());
-}

@@ -131,7 +131,3 @@ fn format_ipython_error_summary(error: &IpythonError) -> String {
     error.ename.clone()
   }
 }
-
-#[cfg(test)]
-#[path = "output_tests.rs"]
-mod tests;

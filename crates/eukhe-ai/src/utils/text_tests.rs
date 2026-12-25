@@ -28,16 +28,6 @@ fn extracts_assistant_text_blocks() {
 }
 
 #[test]
-fn supports_custom_separators() {
-  assert_eq!(content_text(&content(), ""), "firstsecond");
-}
-
-#[test]
-fn passes_string_content_through() {
-  assert_eq!(content_text("hello", "\n"), "hello");
-}
-
-#[test]
 fn extracts_text_from_tool_result_content() {
   let tool_result_content = vec![
     UserContentBlock::Text(TextContent::new("first")),

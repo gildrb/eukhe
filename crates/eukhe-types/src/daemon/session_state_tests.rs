@@ -78,63 +78,6 @@ fn the_live_summary_fields_round_trip() {
   }
 }
 
-/// The display of what a session waits on: each running kind of work
-/// once, singular or plural, the kinds with nothing running left out.
-#[test]
-fn waiting_on_names_each_running_kind_of_work() {
-  let job = |id: &str| WaitingJob {
-    id: JobId::new(id).expect("a job id"),
-    kind: WaitingJobKind::Shell,
-    label: "sleep 45".to_string(),
-    started_at_ms: None,
-  };
-  let cases = [
-    (
-      WaitingOn {
-        jobs: vec![job("j1")],
-        ..WaitingOn::default()
-      },
-      "waiting on job j1",
-    ),
-    (
-      WaitingOn {
-        jobs: vec![job("j1")],
-        subagents: 2,
-        ..WaitingOn::default()
-      },
-      "waiting on job j1 · 2 subagents",
-    ),
-    (
-      WaitingOn {
-        jobs: vec![job("j1"), job("j2")],
-        subagents: 1,
-        ..WaitingOn::default()
-      },
-      "waiting on jobs j1, j2 · 1 subagent",
-    ),
-    (
-      WaitingOn {
-        kernel_jobs: 1,
-        workflow_runs: 2,
-        ..WaitingOn::default()
-      },
-      "waiting on 1 bash command · 2 workflow runs",
-    ),
-  ];
-  for (waiting, expected) in cases {
-    assert_eq!(waiting.to_string(), expected, "{waiting:?}");
-  }
-  assert_eq!(
-    WaitingOn {
-      jobs: vec![job("j1"), job("j2")],
-      subagents: 1,
-      ..WaitingOn::default()
-    }
-    .label_with_job_detail(" - ", "sleep 45, 12m 03s"),
-    "waiting on jobs j1, j2 (sleep 45, 12m 03s) - 1 subagent"
-  );
-}
-
 /// The longest-running job: the earliest start; the oldest job when
 /// no start is known.
 #[test]

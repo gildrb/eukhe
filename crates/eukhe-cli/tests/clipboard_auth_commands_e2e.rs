@@ -586,12 +586,18 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
     steps: vec![
       // The import: confirm, then the status row plus the imported
       // branch's messages.
-      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import-session {}", fixture.display())),
+      eukhe_tui::interactive::HeadlessStep::Submit(format!(
+        "/import-session {}",
+        fixture.display()
+      )),
       enter(),
       eukhe_tui::interactive::HeadlessStep::WaitMs(400),
       // The gone-cwd fixture: the TS missing-cwd confirm, Yes
       // retries with the fallback cwd.
-      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import-session {}", gone_fixture.display())),
+      eukhe_tui::interactive::HeadlessStep::Submit(format!(
+        "/import-session {}",
+        gone_fixture.display()
+      )),
       enter(),
       enter(),
     ],

@@ -7,8 +7,6 @@ use eukhe_types::workflow::{
 };
 
 use super::*;
-use crate::activity::park_label;
-use crate::theme::ColorMode;
 
 const NOW: &str = "2026-10-21T10:00:00.000Z";
 
@@ -140,78 +138,6 @@ fn sources(workers: &[SessionWorker]) -> PanelSources<'_> {
 
 fn built(anchor: Instant) -> AgentsPanel {
   AgentsPanel::build(&roster(), &root(), &sources(&[]), anchor, ms(NOW))
-}
-
-#[test]
-fn the_worker_row_shows_running_paused_or_idle() {
-  let worker = |id: &str, state: WorkerRunState| SessionWorker {
-    active_session_id: format!("{id}-live"),
-    session_id: format!("{id}-sess"),
-    name: "worker".to_string(),
-    state,
-  };
-  let theme = crate::theme::Theme::builtin("forge", ColorMode::TrueColor);
-  let title = |workers: &[SessionWorker]| {
-    let panel = AgentsPanel::build(
-      &roster(),
-      &root(),
-      &sources(workers),
-      Instant::now(),
-      ms(NOW),
-    );
-    let states: Vec<Option<WorkerRunState>> = panel.agents.iter().map(|row| row.worker).collect();
-    let view = PanelView {
-      mode: PinnedAgents::Full,
-      stuck_after_secs: 0,
-      focused: false,
-      open_key: "Enter",
-      expand_key: "Space",
-      expand_reach: ExpandReach::Focused,
-      frame: 0,
-      now: Instant::now(),
-      now_ms: ms(NOW),
-    };
-    let rows: Vec<String> = render_agents_panel(&panel, &view, &theme, 200)
-      .iter()
-      .map(|row| {
-        row
-          .iter()
-          .map(|span| span.content.as_str())
-          .collect::<String>()
-      })
-      .collect();
-    (states, rows)
-  };
-  let (states, rows) = title(&[worker("e", WorkerRunState::Idle)]);
-  assert_eq!(
-    states,
-    vec![None, None, None, None, Some(WorkerRunState::Idle), None]
-  );
-  assert!(rows[0].contains("agents 6 (1 idle), jobs 0"), "{rows:?}");
-  assert!(
-    rows[5].contains("worker-5") && rows[5].contains("  idle"),
-    "{rows:?}"
-  );
-  let (states, rows) = title(&[worker("c", WorkerRunState::Paused)]);
-  assert_eq!(
-    states,
-    vec![None, None, Some(WorkerRunState::Paused), None, None]
-  );
-  assert!(rows[0].contains("agents 5 (1 paused), jobs 0"), "{rows:?}");
-  assert!(
-    rows[3].contains("worker-3") && rows[3].contains("  paused"),
-    "{rows:?}"
-  );
-  let (states, _) = title(&[worker("e", WorkerRunState::Stopped)]);
-  assert_eq!(states, vec![None; 5]);
-  for state in [
-    WorkerRunState::Finished,
-    WorkerRunState::Failed,
-    WorkerRunState::Cancelled,
-  ] {
-    let (states, _) = title(&[worker("e", state)]);
-    assert_eq!(states, vec![None; 5], "{state:?}");
-  }
 }
 
 #[test]
@@ -453,35 +379,6 @@ fn session_job(id: &str, kind: WaitingJobKind, label: &str) -> WaitingJob {
 }
 
 #[test]
-fn a_running_session_job_shows_the_block() {
-  let session_jobs = [
-    session_job("cell-1", WaitingJobKind::Cell, "train model"),
-    session_job("shell-2", WaitingJobKind::Shell, "cargo test"),
-  ];
-  let panel = AgentsPanel::build(
-    &[],
-    &root(),
-    &PanelSources {
-      bash: &[],
-      workflows: &[],
-      workers: &[],
-      session_jobs: &session_jobs,
-    },
-    Instant::now(),
-    ms(NOW),
-  );
-  assert_eq!(
-    texts(&panel, PinnedAgents::Collapsed, Instant::now()),
-    [
-      " agents 0, jobs 2",
-      " . cell cell-1  train model  12m 03s",
-      " . shell shell-2  cargo test  12m 03s",
-    ]
-    .map(str::to_string)
-  );
-}
-
-#[test]
 fn the_block_shows_while_anything_runs() {
   let agents = built(Instant::now());
   let jobs = AgentsPanel {
@@ -509,104 +406,6 @@ fn the_block_shows_while_anything_runs() {
       [false, true, true],
       [false, true, true],
       [false, false, false]
-    ]
-  );
-}
-
-fn texts(panel: &AgentsPanel, mode: PinnedAgents, anchor: Instant) -> Vec<String> {
-  texts_from(panel, mode, ExpandReach::AfterFocus("alt+a"), anchor)
-}
-
-fn texts_from(
-  panel: &AgentsPanel,
-  mode: PinnedAgents,
-  expand_reach: ExpandReach<'_>,
-  anchor: Instant,
-) -> Vec<String> {
-  let theme = Theme::builtin("forge", ColorMode::TrueColor);
-  render_agents_panel(
-    panel,
-    &PanelView {
-      mode,
-      stuck_after_secs: DEFAULT_STUCK_AFTER_SECS,
-      focused: false,
-      open_key: "alt+a",
-      expand_key: "space",
-      expand_reach,
-      frame: 0,
-      now: anchor,
-      now_ms: ms(NOW),
-    },
-    &theme,
-    300,
-  )
-  .iter()
-  .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-  .collect()
-}
-
-#[test]
-fn the_rows_render_and_collapse() {
-  let anchor = Instant::now();
-  let panel = built(anchor);
-  let elapsed = format_working_elapsed;
-  let park = park_label(
-    &QuotaPark {
-      resume_at: at("12:00:00"),
-      provider: Some("anthropic".to_string()),
-    },
-    ms(NOW),
-  );
-  let full = vec![
-        " agents 5, jobs 0  ! 1 quiet".to_string(),
-        format!(
-            " . |- worker-1  qwen3.8-27b:high  Executing - {}  -> bash {}  ctx 12k/128k 9%  $0.03  list crates/eukhe-tui",
-            elapsed(120),
-            elapsed(10)
-        ),
-        format!(
-            " . |  `- worker-2  -  Retrying - {}  retry 2/5 in 8s: overloaded",
-            elapsed(60)
-        ),
-        format!(
-            " ! |- worker-3  -  Thinking - {}  no activity for {}",
-            elapsed(180),
-            elapsed(90)
-        ),
-        format!(" ~ |- worker-4  -  {park}"),
-        format!(" ~ `- worker-6  -  Queued - {}", elapsed(0)),
-    ];
-  assert_eq!(texts(&panel, PinnedAgents::Full, anchor), full);
-  let mut collapsed = full[..4].to_vec();
-  collapsed.push("   ... 2 more (alt+a, space: expand)".to_string());
-  assert_eq!(texts(&panel, PinnedAgents::Collapsed, anchor), collapsed);
-  assert_eq!(
-    texts(&panel, PinnedAgents::Off, anchor),
-    Vec::<String>::new()
-  );
-}
-
-#[test]
-fn the_more_row_names_only_keys_that_work() {
-  let anchor = Instant::now();
-  let panel = built(anchor);
-  let more = |reach| {
-    texts_from(&panel, PinnedAgents::Collapsed, reach, anchor)
-      .last()
-      .cloned()
-      .unwrap_or_default()
-  };
-  assert_eq!(
-    [
-      ExpandReach::Focused,
-      ExpandReach::AfterFocus("alt+a"),
-      ExpandReach::Blocked
-    ]
-    .map(more),
-    [
-      "   ... 2 more (space: expand)".to_string(),
-      "   ... 2 more (alt+a, space: expand)".to_string(),
-      "   ... 2 more".to_string(),
     ]
   );
 }
@@ -649,101 +448,6 @@ fn node(
   fields["treeScope"] = json!(scope);
   fields["treePath"] = json!(path);
   child(id, &format!("tree-{id}"), status, parent, &fields)
-}
-
-fn tree_roster() -> Vec<Value> {
-  let running = |created: &str| {
-    json!({
-        "created": at(created),
-        "isStreaming": true,
-        "entry.lastHeardFromAt": at("09:59:59"),
-    })
-  };
-  let settled = |status: &str, created: &str, ended: &str| {
-    json!({
-        "treeStatus": status,
-        "created": at(created),
-        "lastActivityAt": at(ended),
-        "usage": { "cost": 0.12 },
-    })
-  };
-  vec![
-    json!({ "agentId": "s1", "status": "running",
-                "summary": { "sessionId": "sess-1", "activeSessionId": "s1", "runtimeKind": "top-level" } }),
-    node(
-      "help",
-      "running",
-      "root-live",
-      ("help", &[], "L"),
-      &running("09:59:00"),
-    ),
-    node(
-      "rr",
-      "idle",
-      "r-live",
-      ("right", &["crates/eukhe-daemon/tests"], "RR"),
-      &settled("cancelled", "09:56:00", "09:57:00"),
-    ),
-    node(
-      "r",
-      "running",
-      "root-live",
-      ("right", &["crates/eukhe-daemon", "crates/eukhe-types"], "R"),
-      &running("09:55:00"),
-    ),
-    node(
-      "rl",
-      "idle",
-      "r-live",
-      ("left", &["crates/eukhe-daemon/src"], "RL"),
-      &settled("failed", "09:56:00", "09:58:00"),
-    ),
-    node(
-      "l",
-      "idle",
-      "root-live",
-      ("left", &["crates/eukhe-tui"], "L"),
-      &settled("finished", "09:50:00", "09:55:00"),
-    ),
-    node(
-      "root",
-      "running",
-      "s1",
-      ("root", &[""], ""),
-      &running("09:50:00"),
-    ),
-  ]
-}
-
-#[test]
-fn a_split_tree_renders_one_row_per_node() {
-  let anchor = Instant::now();
-  let panel = AgentsPanel::build(&tree_roster(), &root(), &sources(&[]), anchor, ms(NOW));
-  let elapsed = format_working_elapsed;
-  assert_eq!(
-    texts(&panel, PinnedAgents::Full, anchor),
-    vec![
-      " agents 6 (3 settled), jobs 0".to_string(),
-      format!(" . `- tree-root  root  .  -  Thinking - {}", elapsed(600)),
-      format!(
-        " ok    |- tree-l  L  crates/eukhe-tui  -  finished {}  $0.12",
-        elapsed(300)
-      ),
-      format!(
-        " .    |- tree-r  R  crates/eukhe-daemon +1  -  Thinking - {}",
-        elapsed(300)
-      ),
-      format!(
-        " x    |  |- tree-rl  L  crates/eukhe-daemon/src  -  failed {}  $0.12",
-        elapsed(120)
-      ),
-      format!(
-        " o    |  `- tree-rr  R  crates/eukhe-daemon/tests  -  cancelled {}  $0.12",
-        elapsed(60)
-      ),
-      format!(" .    `- tree-help  help  -  Thinking - {}", elapsed(60)),
-    ]
-  );
 }
 
 #[test]

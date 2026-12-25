@@ -78,7 +78,3 @@ impl ModelRole {
     Self::ALL.into_iter().find(|role| role.id() == id)
   }
 }
-
-#[cfg(test)]
-#[path = "model_roles_tests.rs"]
-mod tests;

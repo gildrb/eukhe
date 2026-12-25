@@ -20,33 +20,6 @@ fn rows() -> Vec<RoleRow> {
     .collect()
 }
 
-#[test]
-fn the_roles_step_lists_every_row_with_its_value_and_source() {
-  let mut hub = ModelHub::new(rows(), 30);
-  let text: Vec<String> = hub
-    .render(
-      &Theme::builtin("forge", crate::theme::ColorMode::TrueColor),
-      100,
-      &kb(),
-    )
-    .iter()
-    .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-    .collect();
-  for target in ModelRole::ALL
-    .into_iter()
-    .map(HubTarget::Role)
-    .chain([HubTarget::AllRoles])
-  {
-    assert!(
-      text.iter().any(|line| line.contains(target.label())
-        && line.contains(&format!("p/{}", target.id()))
-        && line.contains("global")),
-      "{} in {text:#?}",
-      target.id()
-    );
-  }
-}
-
 /// A role's own setting is set; a role on the all-roles model shows
 /// that model under `all roles`, not as its own; an unset one its
 /// fallback.

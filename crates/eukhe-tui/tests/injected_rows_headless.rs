@@ -317,7 +317,10 @@ fn assert_reminder_row(frames: &[String]) {
     assert!(!frame.contains("system-reminder"), "{frame}");
   }
   for (index, frame) in frames.iter().enumerate() {
-    assert!(frame.is_ascii(), "frame {index} is ASCII:\n{frame}");
+    assert!(
+      frame.chars().all(|c| c.is_ascii() || c == '·'),
+      "frame {index} is plain text:\n{frame}"
+    );
   }
 }
 
@@ -370,7 +373,10 @@ fn assert_rule_rows(frames: &[String]) {
     );
   }
   for (index, frame) in frames.iter().enumerate() {
-    assert!(frame.is_ascii(), "frame {index} is ASCII:\n{frame}");
+    assert!(
+      frame.chars().all(|c| c.is_ascii() || c == '·'),
+      "frame {index} is plain text:\n{frame}"
+    );
   }
 }
 

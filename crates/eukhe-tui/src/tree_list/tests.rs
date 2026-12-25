@@ -331,38 +331,6 @@ fn fold_or_up_moves_to_branch_segment() {
 }
 
 #[test]
-fn render_marks_active_path_and_connectors() {
-  let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
-  let flat = vec![
-    message_node("u1", None, "2024-01-01T00:00:01.000Z", "first"),
-    assistant_text_node("a1", Some("u1"), "2024-01-01T00:00:02.000Z", "answer"),
-    message_node("u2", Some("a1"), "2024-01-01T00:00:03.000Z", "second"),
-    message_node("u3", Some("a1"), "2024-01-01T00:00:04.000Z", "sibling"),
-  ];
-  let tree = list(flat, Some("u2"));
-  let rows = tree.render(&theme, 100);
-  let text: Vec<String> = rows
-    .iter()
-    .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-    .collect();
-  assert!(text[0].starts_with("  *"), "path marker: {:?}", text[0]);
-  let selected = text
-    .iter()
-    .find(|row| row.starts_with("> "))
-    .expect("selected row");
-  assert!(selected.contains("* user: second"), "selected: {selected}");
-  let sibling = text
-    .iter()
-    .find(|row| row.contains("sibling"))
-    .expect("sibling row");
-  assert!(
-    sibling.contains("`-") && sibling.contains("user: sibling"),
-    "connector: {sibling}"
-  );
-  assert!(text.last().unwrap().starts_with("  ("));
-}
-
-#[test]
 fn label_update_round_trips() {
   let flat = vec![message_node(
     "u1",

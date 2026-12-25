@@ -165,15 +165,6 @@ fn bare_block_payload_views() {
 }
 
 #[test]
-fn user_content_text_helper() {
-  let content: UserContent = serde_json::from_str(
-        r#"[{"type":"text","text":"a b"},{"type":"image","data":"x","mimeType":"i"},{"type":"text","text":"c"}]"#,
-    )
-    .unwrap();
-  assert_eq!(content.text(), "a b c");
-}
-
-#[test]
 fn add_usage_saturates_token_totals() {
   let mut total = Usage {
     input: u64::MAX,

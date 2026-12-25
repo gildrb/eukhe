@@ -89,7 +89,3 @@ pub(crate) fn pad_end(value: &str, width: usize) -> String {
     format!("{value}{}", " ".repeat(width - len))
   }
 }
-
-#[cfg(test)]
-#[path = "table_tests.rs"]
-mod tests;

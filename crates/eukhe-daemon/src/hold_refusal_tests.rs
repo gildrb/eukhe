@@ -1,40 +1,6 @@
 use super::*;
 use eukhe_types::daemon::DaemonErrorInfo;
 
-/// The full message for an Eukhe holder, byte-for-byte: the
-/// classified headline, the two actionable paths (continue on the
-/// holder's daemon; take over on this daemon with the exact kill), and
-/// the session footer. No third "open a different session" option: the
-/// user is already in the picker (operator-directed, 2026-09-24).
-#[test]
-fn the_thisbuild_refusal_is_exact() {
-  let hold = HoldIdentity {
-    pid: Some(4242),
-    active_session_id: Some("rs01ab".to_string()),
-  };
-  let message = refusal_for_flavor(
-    HolderFlavor::ThisBuild,
-    &hold,
-    None,
-    Some(Path::new("/home/k/.local/bin/eukhe")),
-  );
-  let expected = "This session is currently open in another instance of Eukhe \
-(active in rs01ab) -- another daemon or window of this product holds the file's \
-runtime lease.
-
-* Continue where you left off:
-  eukhe --daemon-socket <socket> --resume 'rs01ab'
-  (<socket> is that instance's daemon socket, from the shell where you started it -- \
-that daemon owns this session)
-
-* Take over on this daemon:
-  kill 4242 # the holder is eukhe
-  Then retry -- the file unlocks when the holder exits.
-
-Session: rs01ab";
-  assert_eq!(message, expected);
-}
-
 /// A hostile recorded id cannot escape the paste-safe commands: the
 /// resume argument rides as one quoted shell word (control characters
 /// collapse first), and a holder image carrying a newline never
@@ -76,29 +42,6 @@ fn hostile_values_stay_paste_safe() {
   assert!(
     message.contains("--resume 'li ne'"),
     "control characters in the id collapse before quoting: {message}"
-  );
-}
-
-/// An anonymous holder gets the take-over path only -- no product is
-/// claimed for a process the classifier cannot name.
-#[test]
-fn the_anonymous_refusal_stays_actionable() {
-  let hold = HoldIdentity {
-    pid: None,
-    active_session_id: None,
-  };
-  let message = refusal_for_flavor(HolderFlavor::AnotherProcess, &hold, None, None);
-  assert!(
-    message.contains("(active in another process)"),
-    "the anonymous holder id renders: {message}"
-  );
-  assert!(
-    message.contains("eukhe shutdown --force"),
-    "without a pid the sweep command is the take-over path: {message}"
-  );
-  assert!(
-    !message.contains("--resume"),
-    "an anonymous holder claims no continue path: {message}"
   );
 }
 

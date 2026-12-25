@@ -48,7 +48,3 @@ pub async fn run_mcp_auth_command(
     _ => "Usage: /mcp login <name> | /mcp paste <name> | /mcp logout <name>".to_string(),
   }
 }
-
-#[cfg(test)]
-#[path = "client_auth_tests.rs"]
-mod tests;

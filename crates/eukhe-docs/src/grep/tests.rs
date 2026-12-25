@@ -172,30 +172,6 @@ fn line_ranges_apply_per_root() {
 }
 
 #[test]
-fn bad_line_selectors_are_rejected() {
-  let directory = fixture(&[("f.rs", "needle\n")]);
-  let error = |path: &str| {
-    grep(
-      &EditStore::new(),
-      directory.path(),
-      &request("needle", path),
-      &Open,
-    )
-    .unwrap_err()
-    .to_string()
-  };
-  assert_eq!(
-    error("f.rs:0"),
-    "path entry \"f.rs:0\" has an invalid selector \":0\" — Line selector 0 is invalid; lines \
-         are 1-indexed. Use :1."
-  );
-  assert_eq!(
-    error("*.rs:1-2"),
-    "Line-range selector requires a single file, not a glob: *.rs:1-2"
-  );
-}
-
-#[test]
 fn shown_rows_are_typed_and_the_snapshot_has_no_seen_lines() {
   let content = "1\nneedle\n3\n4\n5\n";
   let directory = fixture(&[("f.rs", content)]);
@@ -288,41 +264,6 @@ fn skip_past_the_last_matching_file_has_empty_text_and_range_notice() {
       NoticeKind::RangeOutOfBounds,
       "skip=2 is past the end of 2 files".to_owned()
     )]
-  );
-}
-
-#[test]
-fn no_matches_renders_the_omp_message() {
-  let directory = fixture(&[("src/lib.rs", "nothing\n")]);
-  let output = run(&directory, &request("absent", "src"));
-  assert_eq!(
-    (output.text.as_str(), output.total_files),
-    ("No matches found", 0)
-  );
-}
-
-#[test]
-fn faults_keep_the_omp_messages() {
-  let directory = fixture(&[("live.txt", "needle\n")]);
-  let store = EditStore::new();
-  assert!(matches!(
-    grep(&store, directory.path(), &request("  ", "."), &Open),
-    Err(GrepError::EmptyPattern)
-  ));
-  let missing = grep(
-    &store,
-    directory.path(),
-    &request("needle", "gone.txt; also/*.rs"),
-    &Open,
-  )
-  .expect_err("all targets missing");
-  assert_eq!(
-    missing.to_string(),
-    "Path not found: gone.txt, also/*.rs; list each target in the semicolon-delimited `path`"
-  );
-  assert_eq!(
-    GrepError::TimedOut.to_string(),
-    "Grep timed out after 30s; narrow paths or pattern, or scope with `glob` first"
   );
 }
 

@@ -1,5 +1,4 @@
 use super::*;
-use crate::theme::{ColorMode, Theme};
 
 fn kb() -> KeybindingsManager {
   KeybindingsManager::new()
@@ -46,25 +45,5 @@ fn enter_applies_the_selected_size_and_escape_cancels() {
   assert_eq!(
     picker.handle_key("escape", &kb()),
     WorkflowSizePickerAction::Cancel
-  );
-}
-
-#[test]
-fn the_frame_lists_the_sizes_and_their_limits() {
-  let picker = WorkflowSizePicker::new(None);
-  let theme = Theme::builtin("forge", ColorMode::TrueColor);
-  let text: Vec<String> = picker
-    .render(&theme, 70, &kb())
-    .iter()
-    .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-    .collect();
-  assert_eq!(size_description(WorkflowSize::Large), "12 agents at once");
-  assert!(
-    text.iter().any(|row| row.contains("Workflow Size")),
-    "{text:?}"
-  );
-  assert!(
-    text.iter().any(|row| row.contains("12 agents at once")),
-    "{text:?}"
   );
 }

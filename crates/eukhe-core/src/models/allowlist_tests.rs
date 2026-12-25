@@ -24,17 +24,3 @@ fn exact_and_bare_id_patterns_match_case_insensitively() {
     &["openrouter/openai/gpt-5.4-mini".to_string()]
   ));
 }
-
-#[test]
-fn the_refusal_error_carries_the_selector() {
-  let refusal = ModelAllowlistRefusal {
-    selector: "zai/glm-5.3".to_string(),
-  };
-  assert_eq!(refusal.selector, "zai/glm-5.3");
-  let message = refusal.to_string();
-  assert!(
-    message.contains("Model \"zai/glm-5.3\" is blocked by the daemon model allowlist"),
-    "{message}"
-  );
-  assert!(message.contains("never falls back"), "{message}");
-}

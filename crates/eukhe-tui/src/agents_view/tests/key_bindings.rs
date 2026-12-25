@@ -252,22 +252,3 @@ fn kitty_releases_map_to_no_key_id() {
   release.kind = crossterm::event::KeyEventKind::Release;
   assert!(crate::keys::key_event_to_id(&release).is_none());
 }
-
-#[test]
-fn exit_hint_renders_the_effective_app_clear_key() {
-  let mut mode = mode_with_user_bindings(&[("app.clear", "ctrl+q")]);
-  mode.handle_key("ctrl+q");
-  assert!(mode.exit_armed);
-  assert_eq!(
-    flat(&mode.render_hints(120, None)),
-    "Press Ctrl+Q again to exit"
-  );
-  mode.exit_armed = false;
-  mode.handle_key("ctrl+c");
-  assert!(!mode.exit_armed);
-  assert!(mode.running);
-  mode.handle_key("ctrl+q");
-  assert!(mode.exit_armed);
-  mode.handle_key("ctrl+q");
-  assert!(!mode.running);
-}

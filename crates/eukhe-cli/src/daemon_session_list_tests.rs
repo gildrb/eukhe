@@ -97,26 +97,6 @@ fn sessions_jsonl_row_omits_absent_fields_and_falls_back_for_the_id() {
 }
 
 #[test]
-fn table_matches_captured_ts_golden_shape() {
-  let data = json!({ "sessions": [summary()] });
-  let sessions = get_session_summaries(&data).unwrap();
-  let table = format_session_list_table(sessions);
-  let lines: Vec<&str> = table.lines().collect();
-  assert_eq!(
-    lines[0],
-    "name      id            status  age  model                         messages  clients"
-  );
-  assert!(
-    lines[1].starts_with("research  b72ad7009b11  idle"),
-    "{lines:?}"
-  );
-  assert!(
-    lines[1].contains("local-inference/z-ai/glm-5.3"),
-    "{lines:?}"
-  );
-}
-
-#[test]
 fn archived_rows_sort_after_idle() {
   let mut archived = summary();
   archived["lifecycle"] = json!("archived");

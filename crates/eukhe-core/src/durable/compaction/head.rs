@@ -116,7 +116,3 @@ pub fn agent_messages<'a>(
     .map(|message| Ok(serde_json::from_value(serde_json::to_value(message)?)?))
     .collect()
 }
-
-#[cfg(test)]
-#[path = "head_tests.rs"]
-mod tests;

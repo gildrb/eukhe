@@ -337,9 +337,10 @@ impl ModelHub {
     if self.roles.search.value().trim().is_empty() {
       self.roles.filtered = candidates;
     } else {
-      self.roles.filtered = crate::fuzzy::fuzzy_filter(&candidates, self.roles.search.value(), |at| {
-        texts[*at].as_str()
-      });
+      self.roles.filtered =
+        crate::fuzzy::fuzzy_filter(&candidates, self.roles.search.value(), |at| {
+          texts[*at].as_str()
+        });
     }
     self.roles.selected = self
       .roles
@@ -468,7 +469,12 @@ impl ModelHub {
           self.role_tab = RoleTab::All;
           self.roles = List::new(self.rows.len());
           self.refresh_roles();
-          (Step::Targets { selection: *selection }, ModelHubAction::None)
+          (
+            Step::Targets {
+              selection: *selection,
+            },
+            ModelHubAction::None,
+          )
         }
         ModelPickerAction::Apply(selection) => (
           Step::Roles,
@@ -502,7 +508,7 @@ impl ModelHub {
           }
           (Step::Targets { selection }, ModelHubAction::None)
         }
-      },
+      }
       Step::Choices {
         target,
         items,
@@ -512,13 +518,30 @@ impl ModelHub {
         if key == "ctrl+c" || matches("tui.select.cancel") {
           (Step::Roles, ModelHubAction::None)
         } else if list.navigate(matches, page) {
-          (Step::Choices { target, items, list }, ModelHubAction::None)
+          (
+            Step::Choices {
+              target,
+              items,
+              list,
+            },
+            ModelHubAction::None,
+          )
         } else if key == "ctrl+x" {
           let action = match target {
-            HubTarget::Role(role) => ModelHubAction::EditFallback { role, selector: None },
+            HubTarget::Role(role) => ModelHubAction::EditFallback {
+              role,
+              selector: None,
+            },
             HubTarget::AllRoles => ModelHubAction::None,
           };
-          (Step::Choices { target, items, list }, action)
+          (
+            Step::Choices {
+              target,
+              items,
+              list,
+            },
+            action,
+          )
         } else if key == "ctrl+f" {
           let action = match (target, list.current()) {
             (HubTarget::Role(role), Some(at)) => ModelHubAction::EditFallback {
@@ -527,7 +550,14 @@ impl ModelHub {
             },
             _ => ModelHubAction::None,
           };
-          (Step::Choices { target, items, list }, action)
+          (
+            Step::Choices {
+              target,
+              items,
+              list,
+            },
+            action,
+          )
         } else if matches("tui.select.confirm") {
           let action = match list.current() {
             Some(at) => ModelHubAction::Assign {
@@ -540,14 +570,28 @@ impl ModelHub {
             },
             None => ModelHubAction::None,
           };
-          (Step::Choices { target, items, list }, action)
+          (
+            Step::Choices {
+              target,
+              items,
+              list,
+            },
+            action,
+          )
         } else {
           let before = list.search.value().to_owned();
           list.search.handle_key(key, kb);
           if list.search.value() != before {
             list.refilter(&choice_texts(&items));
           }
-          (Step::Choices { target, items, list }, ModelHubAction::None)
+          (
+            Step::Choices {
+              target,
+              items,
+              list,
+            },
+            ModelHubAction::None,
+          )
         }
       }
     };
@@ -648,7 +692,13 @@ impl ModelHub {
       Step::Targets { selection } => {
         let title = format!("Use {}/{} for", selection.provider, selection.model_id);
         let mut lines = vec![heading_row(theme, width, &title)];
-        lines.extend(role_list_lines(&self.rows, &self.roles, theme, width, visible));
+        lines.extend(role_list_lines(
+          &self.rows,
+          &self.roles,
+          theme,
+          width,
+          visible,
+        ));
         let hint = [
           key_hint(kb, &["tui.select.confirm"], "assign"),
           Some("Backspace/x clear".to_owned()),
@@ -708,7 +758,13 @@ impl ModelHub {
       Step::Roles => {
         let mut lines = vec![heading_row(theme, width, "Model roles")];
         lines.push(role_tabs_row(theme, width, self.role_tab));
-        lines.extend(role_list_lines(&self.rows, &self.roles, theme, width, visible));
+        lines.extend(role_list_lines(
+          &self.rows,
+          &self.roles,
+          theme,
+          width,
+          visible,
+        ));
         let hint = [
           key_hint(kb, &["tui.select.confirm"], "choose"),
           Some("Tab tabs".to_owned()),

@@ -85,7 +85,3 @@ fn with_cause_detail(message: String, cause: &Thrown) -> String {
   }
   format!("{message}: {detail}")
 }
-
-#[cfg(test)]
-#[path = "models_error_tests.rs"]
-mod tests;

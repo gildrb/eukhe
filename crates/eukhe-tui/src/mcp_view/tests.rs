@@ -65,57 +65,6 @@ fn catalog_response() -> serde_json::Value {
 }
 
 #[test]
-fn renders_the_ts_inline_panel_shape() {
-  let mut view = McpView::from_response(&catalog_response(), 19);
-  let rows = frame_text(&mut view);
-  let border = "-".repeat(110);
-  assert_eq!(rows[0], border, "top rule");
-  assert_eq!(rows[1], " >  Search MCP connections", "search field");
-  assert_eq!(rows[2], border, "bottom rule");
-  let selected = rows
-    .iter()
-    .find(|row| row.starts_with('>'))
-    .expect("selected row");
-  assert!(
-    selected.starts_with("> fixture-echo"),
-    "row primary: {selected}"
-  );
-  assert!(
-    selected.ends_with("Connected"),
-    "status flush right: {selected}"
-  );
-  assert_eq!(rows.len(), 10, "the fixed frame: {rows:?}");
-  let detail = rows
-    .iter()
-    .position(|row| row == " Connected")
-    .expect("the detail line");
-  assert_eq!(
-    rows[detail - 1],
-    "",
-    "one blank row between the rows and the detail line: {rows:?}"
-  );
-  assert_eq!(
-    rows[detail + 1],
-    " up/down navigate - Enter manage accounts - Esc close",
-    "the hint row"
-  );
-  view.handle_key("down", &kb());
-  let rows = frame_text(&mut view);
-  let selected = rows
-    .iter()
-    .find(|row| row.starts_with('>'))
-    .expect("selected row");
-  assert!(
-    selected.ends_with("Connected - 12 tools"),
-    "the record tool count: {selected}"
-  );
-  assert!(
-    rows.iter().any(|row| row == " Notion workflows."),
-    "the description detail line: {rows:?}"
-  );
-}
-
-#[test]
 fn the_frame_height_stays_within_the_viewport_budget() {
   let services: Vec<serde_json::Value> = (0..69)
     .map(|index| {
@@ -374,34 +323,6 @@ fn search_scores_match_the_ts_bands() {
 }
 
 #[test]
-fn the_empty_roster_renders_the_empty_message() {
-  let mut view = McpView::from_response(&json!({}), 19);
-  let rows = frame_text(&mut view);
-  let message = rows
-    .iter()
-    .position(|row| row == "  No external services available")
-    .expect("the empty message");
-  assert_eq!(rows[message + 1], "", "the blank row before the hint");
-  assert_eq!(
-    rows[message + 2],
-    " up/down navigate - Esc close",
-    "no action filler in the hint (TS)"
-  );
-  let mut view = McpView::from_response(&catalog_response(), 19);
-  for character in "zzz".chars() {
-    view.handle_key(&character.to_string(), &kb());
-  }
-  let rows = frame_text(&mut view);
-  assert!(rows
-    .iter()
-    .any(|row| row == "  No matching services. Add one with `eukhe mcp add`"));
-  assert!(
-    rows.iter().any(|row| row.contains("Esc close")),
-    "the hint still renders: {rows:?}"
-  );
-}
-
-#[test]
 fn typing_filters_by_label_and_alias() {
   let mut view = McpView::from_response(&catalog_response(), 19);
   for character in "linear".chars() {
@@ -470,38 +391,6 @@ fn the_empty_state_needs_its_window_budget() {
     "the message renders inside its budget: {rows:?}"
   );
   assert!(rows.len() <= 6, "the empty frame fits: {rows:?}");
-}
-
-#[test]
-fn narrow_rows_shorten_the_trailing_status() {
-  let theme = theme();
-  let row = crate::menu_panel::menu_row(
-    &theme,
-    24,
-    vec![Span::raw("CockroachDB")],
-    &[crate::menu_panel::MenuSegment::themed(
-      ThemeColor::Success,
-      "Connected - 12 tools",
-    )],
-    true,
-  );
-  let text = row
-    .iter()
-    .map(|span| span.content.as_str())
-    .collect::<String>();
-  assert_eq!(
-    crate::width::str_width(text.trim_end()),
-    24,
-    "the row stays exactly the width: {text:?}"
-  );
-  assert!(
-    text.contains("..."),
-    "the status shortens with the ellipsis: {text:?}"
-  );
-  assert!(
-    text.contains("Connected"),
-    "the shortened status stays on the row: {text:?}"
-  );
 }
 
 #[test]

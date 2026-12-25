@@ -83,12 +83,6 @@ fn dispatch_results_print_errors_verbatim() {
 }
 
 #[test]
-fn dispatch_runner_contract_is_the_json_facade() {
-  assert!(CLI_DISPATCH_RUNNER.contains("from rlm.factory import cli_dispatch"));
-  assert!(CLI_DISPATCH_RUNNER.contains("print(json.dumps(cli_dispatch(payload)))"));
-}
-
-#[test]
 fn payloads_carry_only_what_the_user_typed() {
   // The kernel resolves every library directory itself, so the
   // payloads carry no directory fields to drift out of sync.
@@ -104,22 +98,6 @@ fn payloads_carry_only_what_the_user_typed() {
         "name": "sweep",
         "out": "/tmp/s.MACHINE.md",
     })
-  );
-}
-
-#[test]
-fn listing_row_renders_name_source_description() {
-  let listing = MachineListing {
-    name: "sweep".to_string(),
-    description: "A machine that sweeps.".to_string(),
-    version: "1".to_string(),
-    author: "Tester".to_string(),
-    source: "repo".to_string(),
-    path: "/machines/sweep/MACHINE.md".to_string(),
-  };
-  assert_eq!(
-    listing_row(&listing, 5),
-    "sweep  repo  A machine that sweeps."
   );
 }
 

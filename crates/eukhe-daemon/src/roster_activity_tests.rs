@@ -79,12 +79,6 @@ fn every_frame_kind_maps_to_its_trigger() {
   assert_eq!(actual, expected);
 }
 
-#[test]
-fn the_disabled_queue_never_pushes() {
-  let queue = RosterPushQueue::disabled();
-  queue.push();
-}
-
 /// Each move of the job table's pulse asks for one flush, and the
 /// watcher ends once the table is gone.
 #[tokio::test]

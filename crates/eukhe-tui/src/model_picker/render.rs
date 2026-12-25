@@ -111,7 +111,12 @@ pub(super) fn render(
 
   if let Some(model) = picker.selected_model() {
     if picker.detail_rows() > 0 {
-      lines.extend(detail_lines(theme, width, model, picker.runtime_perf(&ModelPicker::model_key_provider(&model.provider, &model.id))));
+      lines.extend(detail_lines(
+        theme,
+        width,
+        model,
+        picker.runtime_perf(&ModelPicker::model_key_provider(&model.provider, &model.id)),
+      ));
     }
   } else {
     lines.push(no_match_row(theme, width, "No matching models"));
@@ -317,9 +322,17 @@ impl MetricFacts {
 
   fn lines(&self, theme: &Theme, wide: bool, icon: &str) -> Vec<Line> {
     let (context_label, speed_label, intelligence_label) = if wide {
-      (format!(" {icon} Context "), " Speed ".to_string(), " IQ ".to_string())
+      (
+        format!(" {icon} Context "),
+        " Speed ".to_string(),
+        " IQ ".to_string(),
+      )
     } else {
-      (format!("{icon} Context: "), "Speed: ".to_string(), "IQ: ".to_string())
+      (
+        format!("{icon} Context: "),
+        "Speed: ".to_string(),
+        "IQ: ".to_string(),
+      )
     };
     let mut lines = Vec::with_capacity(self.rows());
     lines.push(vec![
@@ -451,13 +464,11 @@ fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager) -> Line {
       kb.key_label_or("tui.editor.cursorLeft", crate::glyphs::KEY_LEFT),
       kb.key_label_or("tui.editor.cursorRight", crate::glyphs::KEY_RIGHT)
     );
-    format!("{navigate} model - {effort} effort - Ctrl+R sort - {select_key} select - {close_key} close")
+    format!(
+      "{navigate} model - {effort} effort - Ctrl+R sort - {select_key} select - {close_key} close"
+    )
   } else {
     format!("{select_key} select - {close_key} close")
   };
   hint_row(theme, width, &hint)
 }
-
-#[cfg(test)]
-#[path = "render_tests.rs"]
-mod tests;

@@ -120,13 +120,13 @@ impl SessionUi {
       set: false,
     };
     let settings = self.client_settings.as_ref();
-    let mut rows = vec![
-      if let Some(value) = settings.and_then(|settings| settings.all_roles_model()) {
-        RoleRow::from_value(HubTarget::AllRoles, &value)
-      } else {
-        unavailable(HubTarget::AllRoles)
-      },
-    ];
+    let mut rows = vec![if let Some(value) =
+      settings.and_then(|settings| settings.all_roles_model())
+    {
+      RoleRow::from_value(HubTarget::AllRoles, &value)
+    } else {
+      unavailable(HubTarget::AllRoles)
+    }];
     rows.extend(ModelRole::ALL.into_iter().map(|role| {
       if role == ModelRole::Chat {
         return RoleRow::chat((!session.is_empty()).then(|| session.clone()));
@@ -294,7 +294,11 @@ impl SessionUi {
               &format!(
                 "{} fallback chain: {}",
                 role.id(),
-                if chain.is_empty() { "(primary only)".to_owned() } else { chain.join(", ") }
+                if chain.is_empty() {
+                  "(primary only)".to_owned()
+                } else {
+                  chain.join(", ")
+                }
               ),
               view,
             ),

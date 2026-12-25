@@ -172,7 +172,11 @@ impl SessionUi {
             Err(error) => self.error_row(&format!("{error:#}"), view),
           }
         }
-        _ => self.note_as("Usage: /cvar [set|toggle|alias|save]", StatusKind::Warning, view),
+        _ => self.note_as(
+          "Usage: /cvar [set|toggle|alias|save]",
+          StatusKind::Warning,
+          view,
+        ),
       }
       return;
     }

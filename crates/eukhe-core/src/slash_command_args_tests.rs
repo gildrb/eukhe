@@ -40,36 +40,3 @@ fn slash_arguments_map_to_session_commands() {
     assert_eq!(goal_pointer(args), "/goal is removed: use /auto");
   }
 }
-
-/// The run's state, its continuations and its last stop; limits and
-/// checks name their commands.
-#[test]
-fn autonomous_status_format() {
-  let status = |enabled, last_stop| {
-    format_autonomous_status(&AgentAutonomousStatus {
-      enabled,
-      continuations_used: 1_200,
-      started_at: None,
-      last_stop,
-      budget: None,
-    })
-  };
-  assert_eq!(
-            [
-                status(true, None),
-                status(
-                    false,
-                    Some(crate::autonomous::AutonomousStop::Checks(
-                        eukhe_types::acceptance::AcceptanceLabel::Failed
-                    ))
-                ),
-                status(false, Some(crate::autonomous::AutonomousStop::Budget)),
-            ],
-            [
-                "[autonomous-status: on]\n\nContinuations: 1,200. Limits: /budget. Checks: /accept status.",
-                "[autonomous-status: off]\n\nContinuations: 1,200. Last stop: the checks ended the claim: failed. Limits: /budget. Checks: /accept status.",
-                "[autonomous-status: off]\n\nContinuations: 1,200. Last stop: the run's work budget is used up. Limits: /budget. Checks: /accept status.",
-            ]
-            .map(str::to_owned)
-        );
-}

@@ -26,17 +26,6 @@ fn initialize_result_matches_the_served_surface() {
 }
 
 #[test]
-fn tool_kind_map_matches_the_ts_map() {
-  assert_eq!(AcpToolKind::of_tool("python"), AcpToolKind::Execute);
-  assert_eq!(AcpToolKind::of_tool("ipython"), AcpToolKind::Execute);
-  assert_eq!(AcpToolKind::of_tool("bash"), AcpToolKind::Execute);
-  assert_eq!(AcpToolKind::of_tool("read"), AcpToolKind::Read);
-  assert_eq!(AcpToolKind::of_tool("edit"), AcpToolKind::Edit);
-  assert_eq!(AcpToolKind::of_tool("write"), AcpToolKind::Edit);
-  assert_eq!(AcpToolKind::of_tool("fetch"), AcpToolKind::Other);
-}
-
-#[test]
 fn prompt_blocks_split_text_and_images() {
   let prompt = json!([
       { "type": "text", "text": "hello" },

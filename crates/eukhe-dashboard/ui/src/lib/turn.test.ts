@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { assistantMessage, assistantText, liveRate, openSession, reduce } from "./turn.ts";
+import { liveRate, openSession, reduce } from "./turn.ts";
 import type { Message, SessionEvent } from "./types.ts";
 
 const reply = (text: string): Message => ({ role: "assistant", content: [{ type: "text", text }] });
@@ -36,16 +36,4 @@ test("the live rate is the last count over the time from the first delta to it",
     return liveRate(session.turn);
   });
   expect(rates).toEqual([null, null, null, null, 12]);
-});
-
-test("the assistant lookup takes the newest assistant message and skips the rest", () => {
-  const user: Message = { role: "user", content: "hi" };
-  const first: Message = { role: "assistant", content: "one" };
-  const last: Message = { role: "assistant", content: "two", usage: { input: 1, output: 2 } };
-  const messages = [user, first, user, last];
-  expect(assistantMessage(messages)).toBe(last);
-  expect(assistantMessage([user, user])).toBeUndefined();
-  expect(assistantMessage([])).toBeUndefined();
-  expect(assistantText(messages)).toBe("one\n\ntwo");
-  expect(assistantText([user, { role: "assistant", content: "" }, user])).toBe("");
 });

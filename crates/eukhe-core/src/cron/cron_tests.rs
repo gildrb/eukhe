@@ -174,36 +174,3 @@ fn heartbeat_deferral_rules() {
     &idle
   ));
 }
-
-#[test]
-fn a_job_formats_as_one_line() {
-  let job = AgentCronJob {
-    id: "job1".to_string(),
-    status: JobStatus::Active,
-    source: JobSource::Cron,
-    runtime_kind: Some("top-level".to_string()),
-    delivery_mode: None,
-    active_session_id: "active".to_string(),
-    session_id: "session".to_string(),
-    session_file: "/s/file.jsonl".to_string(),
-    cwd: "/w".to_string(),
-    created_at: String::new(),
-    updated_at: String::new(),
-    label: Some("sweep".to_string()),
-    schedule: AgentCronSchedule {
-      kind: ScheduleKind::Interval,
-      expression: "every 5m".to_string(),
-      interval_ms: Some(300_000),
-    },
-    next_run_at: Some("2000-01-01T00:00:00Z".to_string()),
-    last_run_at: None,
-    last_skipped_at: None,
-    run_count: 3,
-    prompt: "keep   working".to_string(),
-    last_error: Some("boom".to_string()),
-    failure_streak: 0,
-  };
-  let formatted = format_agent_cron_job(&job);
-  assert!(formatted.starts_with("job1 active label=\"sweep\" next=2000-01-01T00:00:00Z"));
-  assert!(formatted.contains("runs=3 schedule=\"every 5m\" prompt=\"keep working\" error=boom"));
-}

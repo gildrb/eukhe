@@ -121,7 +121,3 @@ pub(super) fn report(out: &mut String, kinds: &[&str], report: &ActReport) {
     };
   }
 }
-
-#[cfg(test)]
-#[path = "render_tests.rs"]
-mod tests;

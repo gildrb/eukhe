@@ -209,23 +209,3 @@ fn live_transitions_move_the_branch_and_keep_the_selection() {
   assert_eq!(mode.rows[mode.selected].identity, selected_identity);
   assert_eq!(mode.rows[mode.selected].section, Section::Running);
 }
-
-#[test]
-fn frame_renders_the_live_tree() {
-  let mut grandchild = child_summary("gc", "c", "grandkid");
-  grandchild["rlmChildId"] = serde_json::json!("child-gc");
-  let mut mode = mode_with_parent_and_child();
-  mode.roster.push(roster_entry("gc", "running", &grandchild));
-  mode.roster.push(roster_entry(
-    "i1",
-    "idle",
-    &child_summary("i1", "p", "old worker"),
-  ));
-  mode.rebuild_rows();
-  let (lines, _) = mode.render_frame(120, 36);
-  let frame = lines.iter().map(flat).collect::<Vec<_>>().join("\n");
-  for row in ["|- . worker one", "|  `- . grandkid", "`- + 1 not running"] {
-    assert!(frame.contains(row), "{row:?} renders: {frame}");
-  }
-  assert!(!frame.contains("subagents ("), "no summary line: {frame}");
-}

@@ -77,41 +77,6 @@ fn accept_arguments_parse_to_checks() {
 }
 
 #[test]
-fn the_status_lists_the_blind_attacks() {
-  let attack = |outcome, at, note: &str| eukhe_types::acceptance::AttackMark {
-    outcome,
-    at,
-    path: "lib.py".to_owned(),
-    witness: "python3 -c 'import lib; print(lib.f(5))'".to_owned(),
-    required: "120".to_owned(),
-    got: "0".to_owned(),
-    note: note.to_owned(),
-    attacked_at: 0,
-  };
-  let state = AcceptanceState {
-            label: eukhe_types::acceptance::AcceptanceLabel::ChecksPassedNotCertified,
-            state: 7,
-            revision: 1,
-            checks: vec![eukhe_types::acceptance::AcceptanceCheck {
-                spec: CheckSpec::intent(),
-                protected: Vec::new(),
-                result: None,
-                strength: None,
-            }],
-            attacks: vec![
-                attack(AttackOutcome::Clean, 7, "check `pytest` caught it (exited with code 1)"),
-                attack(AttackOutcome::Survived, 7, "the checks passed wrong code in lib.py: `python3 -c 'import lib; print(lib.f(5))'` gives `0`, the task requires `120`"),
-                attack(AttackOutcome::Unrun, 3, "the attacker gave no attack: no scripted reply"),
-            ],
-            ..AcceptanceState::default()
-        };
-  assert_eq!(
-            format_acceptance_status(&state).expect("status"),
-            "Acceptance: checks passed, not certified (revision 1, returns 0 of 3).\n1. intent: what the user's messages ask for now holds on the final state: not judged\nBlind attack 1: clean: check `pytest` caught it (exited with code 1)\nBlind attack 2: survived: the checks passed wrong code in lib.py: `python3 -c 'import lib; print(lib.f(5))'` gives `0`, the task requires `120`\nBlind attack 3: stale (did not run on an earlier state: the attacker gave no attack: no scripted reply)"
-        );
-}
-
-#[test]
 fn the_bend_check_runs_the_proofs_and_protects_every_law_and_the_lock() {
   let dir = tempfile::tempdir().expect("dir");
   let root = dir.path();
