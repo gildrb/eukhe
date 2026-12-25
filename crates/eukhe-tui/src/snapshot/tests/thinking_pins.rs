@@ -71,9 +71,7 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
     view.detail = detail;
     let frame = frame_text(&mut view);
     assert!(
-      frame
-        .iter()
-        .any(|row| row.contains("nightly cron again")),
+      frame.iter().any(|row| row.contains("nightly cron again")),
       "the thinking renders at {detail:?}: {frame:?}"
     );
     assert!(

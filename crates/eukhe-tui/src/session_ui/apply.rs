@@ -962,13 +962,15 @@ impl SessionUi {
     if !streaming {
       if let Some(index) = self.streaming_index {
         if let Some(ChatEntry::Assistant(open)) = view.chat.get_mut(index) {
-          let duration = i64::try_from(message.timestamp).ok().map(|timestamp| {
-            (crate::agents_view_state::now_ms() as i64 - timestamp).max(0) as u64
-          });
+          let duration = i64::try_from(message.timestamp)
+            .ok()
+            .map(|timestamp| (crate::agents_view_state::now_ms() as i64 - timestamp).max(0) as u64);
           let tokens = message.usage.output;
           for (block_index, block) in open.blocks.iter().enumerate() {
             if matches!(block, crate::chat::MessageBlock::Thinking(_)) {
-              view.thinking_meta.insert((index, block_index), (duration, tokens));
+              view
+                .thinking_meta
+                .insert((index, block_index), (duration, tokens));
             }
           }
         }

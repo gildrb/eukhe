@@ -24,7 +24,8 @@ impl SessionUi {
   }
 
   pub(super) fn open_import_confirm(&mut self, command_text: &str, view: &mut AgentView) {
-    let Some(input_path) = crate::path_argument::path_command_argument(command_text, "/import-session")
+    let Some(input_path) =
+      crate::path_argument::path_command_argument(command_text, "/import-session")
     else {
       self.error_row("Usage: /import-session <path.jsonl>", view);
       return;

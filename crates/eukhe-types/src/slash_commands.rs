@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-
 /// Session-executed commands (their behavior lives in the session engine).
 pub const SESSION_SLASH_COMMAND_NAMES: [&str; 10] = [
   "compact",

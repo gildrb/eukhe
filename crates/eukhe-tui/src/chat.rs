@@ -527,7 +527,8 @@ pub fn render_assistant_blocks(
           let dim = theme.fg_style(ThemeColor::Dim);
           let (duration_ms, tokens) = (thinking.meta)(index)
             .unwrap_or_else(|| (None, (text.chars().count() / 4).max(1) as u64));
-          let time = duration_ms.map_or(String::new(), |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
+          let time =
+            duration_ms.map_or(String::new(), |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
           rows.push(pad_to(
             vec![
               Span::raw("   ".to_owned()),

@@ -51,9 +51,9 @@ pub(super) fn detail_is_wide(width: usize) -> bool {
   width >= DETAIL_WIDE_MIN_WIDTH
 }
 
+use eukhe_types::JsNumber;
 use scope::ModelScope;
 use search::{score_model_search, SearchFields, SearchMatch, SearchQuery};
-use eukhe_types::JsNumber;
 use sort::{natural_cmp, version_desc, version_key};
 
 #[cfg(test)]
@@ -78,7 +78,6 @@ impl SortMetric {
       Self::Price => Self::Recommended,
     }
   }
-
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +241,9 @@ impl ModelPicker {
       SortMetric::Context => entry.model.context_window as f64,
       SortMetric::Price => -price(entry),
     };
-    value(b).partial_cmp(&value(a)).unwrap_or(std::cmp::Ordering::Equal)
+    value(b)
+      .partial_cmp(&value(a))
+      .unwrap_or(std::cmp::Ordering::Equal)
   }
 
   /// The active filter query.
