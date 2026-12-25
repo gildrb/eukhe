@@ -1026,7 +1026,7 @@ async fn tui_dispatches_declared_editor_keybindings() {
       eukhe_tui::interactive::HeadlessStep::Submit("hello".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
       key(KeyCode::Char('l'), KeyModifiers::CONTROL),
-      wait_render("Search roles"),
+      wait_render("Select model"),
       key(KeyCode::Esc, KeyModifiers::NONE),
       eukhe_tui::interactive::HeadlessStep::Submit("start the slow turn".to_string()),
       wait_render("Waiting - "),
@@ -1058,7 +1058,7 @@ async fn tui_dispatches_declared_editor_keybindings() {
     );
   }
   assert!(
-    rendered.contains("Search roles"),
+    rendered.contains("Select model"),
     "ctrl+l opened the model hub:\n{rendered}"
   );
   assert!(

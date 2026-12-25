@@ -405,12 +405,14 @@ fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
 
   harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-  harness.write(b"/model chat\r");
+  harness.write(b"/model\r");
   harness.wait_from_start("Search models", "the model picker");
   harness.wait_from_start("GLM 5.3 Fast", "the unauthenticated provider's model row");
   harness.wait_from_start("require sign in", "the row's sign-in marking");
 
   let mark = harness.mark();
+  harness.write(b"\r");
+  harness.wait_from(mark, "Use zai/glm-5.3-fast for", "the role target step");
   harness.write(b"\r");
   harness.wait_from(
     mark,
@@ -424,7 +426,11 @@ fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
   harness.wait_from(mark, "Enter API key:", "the API-key prompt");
   harness.write(b"sk-fake\r");
 
-  harness.wait_from(mark, "Model: glm-5.3-fast", "the automatic model retry");
+  harness.wait_from(
+    mark,
+    "All roles: zai/glm-5.3-fast",
+    "the automatic model retry",
+  );
 
   let window = harness.window_since(mark);
   assert!(

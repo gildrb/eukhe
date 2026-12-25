@@ -68,12 +68,20 @@ async fn tui_model_picker_and_cycle_key_switch_api_with_tool_calls() {
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       settle("List the files."),
-      eukhe_tui::interactive::HeadlessStep::Submit("/model chat".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Submit("/model".to_string()),
       wait_render("Search models"),
       eukhe_tui::interactive::HeadlessStep::Type("gpt-mock".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
-      wait_render("Model: gpt-mock"),
       wait_render("Search roles"),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Down,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+      wait_render("Model: gpt-mock"),
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Esc,
         crossterm::event::KeyModifiers::NONE,

@@ -314,7 +314,10 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
       eukhe_tui::interactive::HeadlessStep::Submit("/model".to_string()),
-      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Select model".to_string(),
+        timeout_ms: 30_000,
+      },
     ],
     width: 120,
     height: 36,
@@ -345,12 +348,12 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
     "the unknown-command suggestion matched the TS string:\n{rendered}"
   );
   assert!(
-    rendered.contains("Search roles"),
-    "the /model command opened the role hub:\n{rendered}"
+    rendered.contains("Select model"),
+    "the /model command opened the model picker:\n{rendered}"
   );
   assert!(
-    rendered.contains("Enter choose - Backspace/x clear - Esc close"),
-    "the hub's hint rendered:\n{rendered}"
+    rendered.contains("Enter select - Esc close"),
+    "the picker's hint rendered:\n{rendered}"
   );
   assert!(
     rendered.contains("> settings"),
@@ -361,7 +364,7 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
     "the selected item's description rendered:\n{rendered}"
   );
   assert!(
-    rendered.contains("> auto "),
+    rendered.contains("> autonomous "),
     "the best match for /aut rendered selected:\n{rendered}"
   );
 
@@ -471,14 +474,30 @@ async fn tui_model_picker_applies_and_effort_reports() {
   };
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      eukhe_tui::interactive::HeadlessStep::Submit("/model chat".to_string()),
-      eukhe_tui::interactive::HeadlessStep::Type("mock".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Submit("/model mock".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Down,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+      eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+      )),
       eukhe_tui::interactive::HeadlessStep::Submit("/effort".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("keep me".to_string()),
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Char('l'),
         crossterm::event::KeyModifiers::CONTROL,
+      )),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Search models".to_string(),
+        timeout_ms: 30_000,
+      },
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
       )),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Search roles".to_string(),
@@ -488,12 +507,8 @@ async fn tui_model_picker_applies_and_effort_reports() {
         crossterm::event::KeyCode::Enter,
         crossterm::event::KeyModifiers::NONE,
       )),
-      eukhe_tui::interactive::HeadlessStep::WaitRender {
-        needle: "Search models".to_string(),
-        timeout_ms: 30_000,
-      },
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyCode::Esc,
         crossterm::event::KeyModifiers::NONE,
       )),
     ],
@@ -617,8 +632,16 @@ async fn tui_effort_applies_on_a_map_addressable_model_without_the_reasoning_fla
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
       eukhe_tui::interactive::HeadlessStep::Submit("/model chat".to_string()),
-      eukhe_tui::interactive::HeadlessStep::Type("chat".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Down,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+      eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+      )),
       eukhe_tui::interactive::HeadlessStep::Submit("/effort xhigh".to_string()),
     ],
     width: 120,
