@@ -3145,6 +3145,32 @@
       }
     },
     {
+      "id": "accounts/fireworks/models/glm-5p4",
+      "name": "GLM-5.4",
+      "api": "openai-completions",
+      "provider": "fireworks",
+      "baseUrl": "https://api.fireworks.ai/inference/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 1.4,
+        "output": 4.4,
+        "cacheRead": 0.26,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "accounts/fireworks/models/hy4-flash",
       "name": "Hy4 flash",
       "api": "openai-completions",
@@ -3162,6 +3188,32 @@
         "cacheWrite": 0
       },
       "contextWindow": 524288,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "off": "none"
+      }
+    },
+    {
+      "id": "accounts/fireworks/models/hy4p1-flash",
+      "name": "Hy4.1 flash",
+      "api": "openai-completions",
+      "provider": "fireworks",
+      "baseUrl": "https://api.fireworks.ai/inference/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.07,
+        "output": 0.281,
+        "cacheRead": 0.003,
+        "cacheWrite": 0
+      },
+      "contextWindow": 524283,
       "maxTokens": 65536,
       "thinkingLevelMap": {
         "minimal": null,
@@ -5008,8 +5060,8 @@
       ],
       "cost": {
         "input": 0.9,
-        "output": 2.7,
-        "cacheRead": 0.0297,
+        "output": 2.1,
+        "cacheRead": 0.03,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5767,8 +5819,8 @@
         "image"
       ],
       "cost": {
-        "input": 0.92,
-        "output": 4.89,
+        "input": 0.91,
+        "output": 4.925,
         "cacheRead": 0.0793,
         "cacheWrite": 0
       },
@@ -5780,25 +5832,6 @@
         "max": "max",
         "off": null
       }
-    },
-    {
-      "id": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
-      "name": "Nemotron 3 Nano 30B A3B",
-      "api": "openai-completions",
-      "provider": "huggingface",
-      "baseUrl": "https://router.huggingface.co/v1",
-      "reasoning": true,
-      "input": [
-        "text"
-      ],
-      "cost": {
-        "input": 0.06,
-        "output": 0.24,
-        "cacheRead": 0.012,
-        "cacheWrite": 0
-      },
-      "contextWindow": 262144,
-      "maxTokens": 262144
     },
     {
       "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
@@ -6072,9 +6105,9 @@
         "text"
       ],
       "cost": {
-        "input": 1.2,
-        "output": 4,
-        "cacheRead": 0.22,
+        "input": 1.19,
+        "output": 3.74,
+        "cacheRead": 0.221,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -7767,6 +7800,58 @@
       }
     },
     {
+      "id": "subq-savant-1.4",
+      "name": "SubQ Savant 1.4",
+      "api": "openai-responses",
+      "provider": "opencode",
+      "baseUrl": "https://opencode.ai/zen/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.1,
+        "output": 0.5,
+        "cacheRead": 0.01,
+        "cacheWrite": 0
+      },
+      "contextWindow": 4194304,
+      "maxTokens": 4194304,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "subq-savant-1.5",
+      "name": "SubQ Savant 1.5",
+      "api": "openai-responses",
+      "provider": "opencode",
+      "baseUrl": "https://opencode.ai/zen/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.1,
+        "output": 0.5,
+        "cacheRead": 0.01,
+        "cacheWrite": 0
+      },
+      "contextWindow": 4194304,
+      "maxTokens": 4194304,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "beam-contributor",
       "name": "Beam Contributor",
       "api": "openai-completions",
@@ -8451,13 +8536,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.098,
-        "output": 0.294,
-        "cacheRead": 0.0029,
+        "input": 0.04,
+        "output": 0.3,
+        "cacheRead": 0.0111,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 393216,
+      "maxTokens": 384000,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
@@ -8503,13 +8588,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.012,
-        "output": 0.12,
-        "cacheRead": 0.01,
+        "input": 0.02,
+        "output": 0.1,
+        "cacheRead": 0.018,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 262144,
+      "maxTokens": 384000,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
@@ -8955,7 +9040,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 131072,
+      "maxTokens": 262144,
       "thinkingLevelMap": {
         "minimal": null,
         "xhigh": "xhigh",
@@ -9141,6 +9226,32 @@
         "medium": null,
         "max": "max",
         "off": "none"
+      }
+    },
+    {
+      "id": "moonshotai/kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
       }
     },
     {
@@ -11387,6 +11498,32 @@
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "moonshotai/kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006,
+        "cacheWrite": 0.3
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
         "max": "max",
         "off": null
       }
