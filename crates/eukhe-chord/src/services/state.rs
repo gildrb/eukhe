@@ -33,22 +33,20 @@ struct StateDelivery {
   delivery: ReplicatedStateDelivery,
 }
 
-/// One subscriber's delivery queue lifecycle.
 enum QueueState {
-  /// No drain started yet: an overflow keeps the first hydration frame.
-  Hydrating { pending: VecDeque<StateDelivery> },
-  /// A drain ran before and is not running now.
-  Idle { pending: VecDeque<StateDelivery> },
-  /// A drain is running; `started` once it popped its first frame.
+  Hydrating {
+    pending: VecDeque<StateDelivery>,
+  },
+  Idle {
+    pending: VecDeque<StateDelivery>,
+  },
   Draining {
     pending: VecDeque<StateDelivery>,
     started: bool,
   },
-  /// Closed: no further deliveries.
   Closed,
 }
 
-/// What a drain popped from its queue.
 enum Popped {
   Frame(QueueState, StateDelivery),
   Empty(QueueState),
@@ -56,8 +54,6 @@ enum Popped {
 
 fn push_pending(pending: &mut VecDeque<StateDelivery>, started: bool, frame: StateDelivery) {
   if pending.len() == PENDING_LIMIT {
-    // A cold replica can queue updates reentrantly before this
-    // subscriber's first hydration starts.
     let hydration = if started { None } else { pending.pop_front() };
     pending.clear();
     if let Some(hydration) = hydration {
@@ -68,7 +64,6 @@ fn push_pending(pending: &mut VecDeque<StateDelivery>, started: bool, frame: Sta
 }
 
 impl QueueState {
-  /// Queue one frame; closed queues drop it.
   fn push(self, frame: StateDelivery) -> Self {
     match self {
       Self::Closed => Self::Closed,
@@ -90,7 +85,6 @@ impl QueueState {
     }
   }
 
-  /// Claim the drain loop: only a non-running, open queue starts one.
   fn begin_drain(self) -> (Self, bool) {
     match self {
       Self::Hydrating { pending } => (
@@ -111,7 +105,6 @@ impl QueueState {
     }
   }
 
-  /// Pop the next queued frame of a running drain.
   fn pop(self) -> Popped {
     match self {
       Self::Draining {
@@ -134,7 +127,6 @@ impl QueueState {
     }
   }
 
-  /// Pause a drain while an asynchronous callback runs.
   fn pause(self) -> Self {
     match self {
       Self::Draining { pending, .. } => Self::Idle { pending },

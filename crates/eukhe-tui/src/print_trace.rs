@@ -101,7 +101,6 @@ impl PrintTrace {
         let card = self.running.swap_remove(index);
         let view = ToolResultView::new(card.name.as_str(), result, *is_error);
         let card = card.apply_result(view, false, Instant::now());
-        // The footer counts the calls their cards mark failed.
         if marks_failed(&card) {
           self.usage.tool_failed();
         }

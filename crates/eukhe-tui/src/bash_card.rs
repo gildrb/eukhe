@@ -6,33 +6,25 @@ use crate::{Line, Span};
 
 const PREVIEW_LINES: usize = 20;
 
-/// One user-bash run's lifecycle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BashRun {
-  /// The run is still going (the loader owns the status row).
   Running,
-  /// The run settled (TS `setComplete`); a non-zero exit marks it failed.
   Complete {
     exit_code: Option<i64>,
-    /// What the daemon's one bound left out of the run's output.
     omitted: Option<eukhe_types::output::OmittedOutput>,
-    /// Where the daemon stored the complete output.
     artifact: Option<String>,
   },
-  /// The run was cancelled (TS `setComplete` with `cancelled`).
   Cancelled {
     exit_code: Option<i64>,
     omitted: Option<eukhe_types::output::OmittedOutput>,
     artifact: Option<String>,
   },
-  /// The run failed before producing a result (TS `setFailed`, e.g. a
-  /// spawn failure).
-  Failed { message: String },
+  Failed {
+    message: String,
+  },
 }
 
 impl BashRun {
-  /// The terminal transition `complete` applies to a running run; a
-  /// non-running run keeps its state.
   #[must_use]
   pub(crate) fn complete(
     self,
@@ -79,8 +71,6 @@ impl BashRun {
     }
   }
 
-  /// The terminal transition `fail` applies to a running run; a
-  /// non-running run keeps its state.
   #[must_use]
   pub(crate) fn fail(self, message: &str) -> Self {
     match self {
@@ -109,7 +99,6 @@ impl BashRun {
     }
   }
 
-  /// Whether the run is still going.
   #[must_use]
   pub fn is_running(&self) -> bool {
     match self {
@@ -119,9 +108,6 @@ impl BashRun {
   }
 }
 
-/// One user-bash run card. `output` mirrors the TS component's
-/// accumulation (chunks merge into the open line), kept to the tail the
-/// renderer needs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BashExecutionCard {
   pub id: String,
@@ -129,8 +115,6 @@ pub struct BashExecutionCard {
   pub excluded: bool,
   pub output: String,
   pub run: BashRun,
-  /// The mounted row skips its leading spacer against an agent-message
-  /// row (TS `suppressLeadingSpace`).
   pub suppress_leading_space: bool,
 }
 
@@ -158,10 +142,6 @@ impl BashExecutionCard {
     Self::new_running("", command, excluded).complete(None, false, None, None)
   }
 
-  /// Consuming transition: one streamed chunk (TS `appendOutput`). Strip
-  /// ANSI, normalize carriage returns, merge into the accumulated output
-  /// (the first new line continues the last open line), then keep only
-  /// the tail `truncate_tail` needs.
   #[must_use]
   pub fn append_output(mut self, chunk: &str) -> Self {
     let clean = strip_ansi(chunk).replace("\r\n", "\n").replace('\r', "\n");
@@ -176,9 +156,6 @@ impl BashExecutionCard {
     self
   }
 
-  /// Consuming transition: the run settled (TS `setComplete`): cancelled
-  /// outranks the exit code; a non-zero exit marks the run failed. Only
-  /// a running run transitions.
   #[must_use]
   pub fn complete(
     mut self,
@@ -191,15 +168,12 @@ impl BashExecutionCard {
     self
   }
 
-  /// Consuming transition: the run failed before producing a result (TS
-  /// `setFailed`, e.g. a spawn failure). Only a running run transitions.
   #[must_use]
   pub fn fail(mut self, message: &str) -> Self {
     self.run = self.run.fail(message);
     self
   }
 
-  /// Whether the run is still going.
   #[must_use]
   pub fn is_running(&self) -> bool {
     self.run.is_running()
@@ -293,8 +267,6 @@ pub fn render_bash_execution(
   }
   match &card.run {
     BashRun::Running => {
-      // The loader (TS `Loader`: a blank row, then the spinner and the
-      // message, both muted around an unstyled gap).
       rows.push(Vec::new());
       let spinner = crate::glyphs::SPINNER[frame % crate::glyphs::SPINNER.len()];
       rows.push(vec![
@@ -358,8 +330,6 @@ fn push_status_rows(
       None,
     ),
   };
-  // The status rows (TS `statusParts`, each on its own padded row
-  // after a leading blank).
   let mut parts: Vec<(String, Style)> = Vec::new();
   if !expanded {
     let hidden = line_count.saturating_sub(PREVIEW_LINES);

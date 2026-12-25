@@ -96,30 +96,24 @@ type MemberKey = (Option<ServiceInstanceAddress>, String);
 type SubscriberBuffer = VecDeque<(ServiceProviderUpdate, Context)>;
 type SnapshotSequences = HashMap<MemberKey, u64>;
 
-/// One provider subscriber's lifecycle.
 enum SubscriberPhase {
-  /// Subscribed, not yet activated.
   Inactive {
     buffer: SubscriberBuffer,
     snapshot_sequences: SnapshotSequences,
   },
-  /// Disposed before activation: activation delivers the buffer, then closes.
   Terminating {
     buffer: SubscriberBuffer,
     snapshot_sequences: SnapshotSequences,
   },
-  /// Activated: updates deliver as they arrive.
   Active {
     buffer: SubscriberBuffer,
     snapshot_sequences: SnapshotSequences,
   },
-  /// A drain is running; close after its last update when requested.
   Draining {
     buffer: SubscriberBuffer,
     snapshot_sequences: SnapshotSequences,
     close_after_drain: bool,
   },
-  /// Closed: no further updates.
   Closed,
 }
 
@@ -128,7 +122,6 @@ struct ProviderSubscriber {
   state: Mutex<SubscriberPhase>,
 }
 
-/// Apply `transition` to a subscriber's phase under its lock.
 fn transition<T>(
   subscriber: &ProviderSubscriber,
   apply: impl FnOnce(SubscriberPhase) -> (SubscriberPhase, T),
@@ -162,7 +155,6 @@ fn push_update(
 }
 
 impl SubscriberPhase {
-  /// Activate delivery: the first call claims a drain.
   fn activate(self) -> (Self, bool) {
     match self {
       Self::Inactive {
@@ -191,7 +183,6 @@ impl SubscriberPhase {
     }
   }
 
-  /// Start delivering an active subscriber's buffer: only `Active` claims.
   fn start_drain(self) -> (Self, bool) {
     match self {
       Self::Active {
@@ -209,7 +200,6 @@ impl SubscriberPhase {
     }
   }
 
-  /// Pop the next buffered update of a drain.
   fn next_queued(self) -> (Self, Option<(ServiceProviderUpdate, Context)>) {
     match self {
       Self::Draining {
@@ -231,7 +221,6 @@ impl SubscriberPhase {
     }
   }
 
-  /// End a drain: back to `Active`, or closed after a dispose.
   fn finish_drain(self) -> Self {
     match self {
       Self::Draining {
@@ -252,7 +241,6 @@ impl SubscriberPhase {
     }
   }
 
-  /// Queue `update` for a subscriber that is not closed.
   fn enqueue(
     self,
     registration: &ServiceRegistration,
@@ -330,7 +318,6 @@ impl SubscriberPhase {
     }
   }
 
-  /// Close now: answers whether this call changed the phase.
   fn close(self) -> (Self, bool) {
     match self {
       Self::Closed => (Self::Closed, false),
@@ -341,8 +328,6 @@ impl SubscriberPhase {
     }
   }
 
-  /// Dispose the provider: close an active subscriber now, drain the final
-  /// updates of every other subscriber before closing.
   fn dispose(self) -> Self {
     match self {
       Self::Inactive {

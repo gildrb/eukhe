@@ -229,21 +229,14 @@ fn uncovered<'a>(delta: &'a str, remaining: &mut usize) -> Option<&'a str> {
   (!suffix.is_empty()).then_some(suffix)
 }
 
-/// The phase of one assistant stream encoder.
 enum EncoderPhase {
-  /// Before the start event.
   BeforeStart,
-  /// Between the start and terminal events.
   Streaming {
     blocks: HashMap<usize, EncoderBlockState>,
   },
-  /// After the terminal event (done or error).
   Ended,
 }
 
-/// Encodes one assistant stream. Events may carry a live, advanced `partial`
-/// (TS shares one accumulator), so per-block offsets avoid replaying deltas
-/// already visible in a start snapshot.
 pub struct AssistantMessageFrameEncoder {
   phase: EncoderPhase,
 }
@@ -326,8 +319,6 @@ impl AssistantMessageFrameEncoder {
               },
             ));
           }
-          // Progress changes no block: the frame protocol has no frame
-          // for it.
           AssistantMessageEvent::PromptProgress { .. } => None,
           AssistantMessageEvent::TextStart {
             content_index,
@@ -525,7 +516,6 @@ fn encode_delta(
     State::CatchingUp { snapshot, json } => {
       json.push_str(delta);
       let arguments = parse_streaming_json(Some(json));
-      // Legacy calls may extend the snapshot without matching it exactly.
       if json_stringify(&arguments) != *snapshot
         && !is_json_prefix(&parse_streaming_json(Some(snapshot)), &arguments)
       {

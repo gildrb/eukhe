@@ -43,8 +43,6 @@ pub struct PaneBash {
   pub command: String,
   pub output: String,
   pub run: crate::bash_card::BashRun,
-  /// The `!!` variant (TS `excludeFromContext` picks the card's color
-  /// key, so the pane card's border renders dim).
   pub excluded: bool,
 }
 
@@ -59,14 +57,12 @@ impl PaneBash {
     }
   }
 
-  /// Consuming transition: append one raw output chunk.
   #[must_use]
   pub fn append_output(mut self, chunk: &str) -> Self {
     self.output.push_str(chunk);
     self
   }
 
-  /// Consuming transition: the run settled. Only a running run transitions.
   #[must_use]
   pub fn complete(
     mut self,
@@ -79,22 +75,17 @@ impl PaneBash {
     self
   }
 
-  /// Consuming transition: the run failed. Only a running run transitions.
   #[must_use]
   pub fn fail(mut self, message: &str) -> Self {
     self.run = self.run.fail(message);
     self
   }
 
-  /// Whether the run is still going.
   #[must_use]
   pub fn is_running(&self) -> bool {
     self.run.is_running()
   }
 
-  /// The card the pane renders (TS `addBash` appends the same
-  /// `BashExecutionComponent` the main thread mounts, so the pane's
-  /// rows come from the shared card renderer).
   #[must_use]
   pub fn execution_card(&self) -> crate::bash_card::BashExecutionCard {
     crate::bash_card::BashExecutionCard {

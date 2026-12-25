@@ -17,7 +17,6 @@ fn session_flags_map_to_selections() {
   );
   session.continue_recent = false;
   session.resume = crate::args::Resume::Selector("a1b2c3".to_string());
-  // A bare selector that is not a file attaches a live session id.
   assert_eq!(
     session_selection(&session, &session_dir),
     SessionSelection::Attach("a1b2c3".to_string())

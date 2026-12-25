@@ -681,8 +681,6 @@ async fn prompt(
         };
         let error = format!("{error:#}");
         let row = tx_update_row(&tx, conversation_id, row_id, |row| {
-          // A silent child's end goes to its caller through its
-          // row, never to the inbox.
           row.failed(
             ChildFailure::Undelivered,
             error.clone(),
@@ -854,9 +852,6 @@ fn watched_next(
   })
 }
 
-/// The row of a child the watch ends as failed with `failure`, and the
-/// report of it; `acceptance` is the verdict on the child's final state
-/// its harness read, when it read one.
 fn watch_failed(
   row: &mut ChildRow,
   failure: ChildFailure,

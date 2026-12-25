@@ -48,7 +48,6 @@ fn extract_codex_event_error(event: &JsonValue) -> Thrown {
   codex_api_error(format!("Codex error: {detail}"), code.map(str::to_owned))
 }
 
-/// Whether the stream's start event has been emitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartMark {
   Pending,
@@ -56,7 +55,6 @@ pub(super) enum StartMark {
 }
 
 impl StartMark {
-  /// Emit the start event on first use; later calls leave it emitted.
   fn emit(self, stream: &AssistantMessageEventStream, output: &AssistantMessage) -> Self {
     match self {
       Self::Pending => {
@@ -68,7 +66,6 @@ impl StartMark {
   }
 }
 
-/// Whether one WebSocket attempt emitted the stream's start event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WebSocketMark {
   BeforeStart,
@@ -80,7 +77,6 @@ impl WebSocketMark {
     matches!(self, Self::Started)
   }
 
-  /// Accept one WebSocket event: the attempt has started.
   fn accept_event(self) -> Self {
     match self {
       Self::BeforeStart | Self::Started => Self::Started,
@@ -88,8 +84,6 @@ impl WebSocketMark {
   }
 }
 
-/// Both transports feed the same Responses processor. `start` is once per
-/// request, while the first accepted event belongs to one WebSocket attempt.
 pub(super) struct CodexStream<'a> {
   pub model: &'a Model,
   pub options: &'a CodexOptions,
@@ -123,7 +117,6 @@ impl CodexStream<'_> {
       while let Some(event) = source.next().await {
         let mut event = event?;
         if let Some(callback) = &self.options.stream.on_provider_stream_event {
-          // Keep callback failures out of the WebSocket retry and SSE fallback path.
           callback(&event, self.model)
             .await
             .map_err(|error| provider_stream_event_callback_error(&error))?;
@@ -169,8 +162,6 @@ impl CodexStream<'_> {
           event_type,
           Some(EventType::Done | EventType::Completed | EventType::Incomplete)
         ) {
-          // Unknown statuses are absent on this backend. Record end_turn
-          // even if the terminal frame fails finalization.
           if let Some(JsonValue::Object(response)) = event.get_mut("response") {
             if let Some(end_turn) = response.get("end_turn").and_then(JsonValue::as_bool) {
               processor.output.end_turn = Some(end_turn);

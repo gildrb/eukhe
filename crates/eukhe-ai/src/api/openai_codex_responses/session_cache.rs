@@ -477,8 +477,6 @@ pub(crate) struct WebSocketRequest<'a> {
   pub account_id: &'a str,
 }
 
-/// TS `processWebSocketStream`. A WebSocket attempt starts at the first
-/// event handed to the Responses processor.
 pub(crate) async fn process_websocket_stream<'a>(
   request: &WebSocketRequest<'_>,
   output: &mut AssistantMessage,

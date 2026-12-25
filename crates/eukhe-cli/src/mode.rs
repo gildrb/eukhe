@@ -115,7 +115,6 @@ pub struct RuntimeConfig {
 #[allow(clippy::struct_excessive_bools)] // the selection's flag set is the deliberate client-side surface
 pub struct SessionOptions {
   pub continue_recent: bool,
-  /// `--resume`'s state: absent, bare, or a selector.
   pub resume: Resume,
   pub fork: Option<String>,
   pub no_session: bool,

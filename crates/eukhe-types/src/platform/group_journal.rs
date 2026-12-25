@@ -16,16 +16,12 @@ use super::process::process_start_id;
   rename_all_fields = "camelCase"
 )]
 enum Record {
-  /// The group is running; `start_id` is its leader's recorded identity.
   Running {
-    /// The group id: the pid of its leader, the spawned command.
     pgid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_id: Option<String>,
   },
-  /// The group has ended.
   Stopped {
-    /// The group id: the pid of its leader, the spawned command.
     pgid: u32,
   },
 }
@@ -73,7 +69,6 @@ impl RunningGroup {
     let Some(journal) = JOURNAL.get() else {
       return Self(None);
     };
-    // The identity read may spawn `ps` (macOS): outside the lock.
     let record = Record::Running {
       pgid,
       start_id: process_start_id(pgid),
@@ -124,7 +119,6 @@ pub fn reap(path: &Path) -> std::io::Result<Vec<u32>> {
         {
           return None;
         }
-        // Group 0 is the caller's own and 1 is init's: never a command's.
         let group = i32::try_from(pgid).ok().filter(|group| *group > 1)?;
         nix::sys::signal::killpg(
           nix::unistd::Pid::from_raw(group),

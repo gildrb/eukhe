@@ -177,10 +177,7 @@ pub struct RlmChildWaitRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RlmChildObservation {
-  /// The child's run outcome, with the fields its state carries.
   pub state: RlmChildOutcome,
-  /// The child's cumulative billable usage (its own spend plus its
-  /// descendants'); `None` when the host has nothing to report yet.
   pub usage: Option<Usage>,
 }
 
@@ -191,54 +188,33 @@ pub struct RlmChildObservation {
   rename_all_fields = "camelCase"
 )]
 pub enum RlmChildOutcome {
-  /// The child (or one of its descendants) still has work in flight.
   Running {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<u64>,
-    /// The child's run is paused (`pause_workers` with `ownRun`): nothing
-    /// new starts until a resume or a waking message, so no progress is
-    /// due; `false` from a worker of an older binary.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
   },
-  /// The child's run ended, but background jobs it started (kernel jobs,
-  /// its own children) still run; their settlement wakes it, so the
-  /// child is not done.
   Idle {
-    /// The background jobs still running.
     pending_jobs: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
   },
-  /// The child's last run ended with an answer and nothing is pending.
-  /// Whether the child replied to this parent meanwhile is the child
-  /// row's own durable mark ([`super::mark_child_replied`]).
   Answered {
-    /// The child's final assistant text, compacted for the roster.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answer_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<u64>,
-    /// The full text of the child's last assistant answer, capped at
-    /// [`RLM_CHILD_ANSWER_MAX_BYTES`]; `None` from a worker of an older
-    /// binary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answer: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
-    /// The verdict of the child's acceptance on its final state, read
-    /// by the child's harness from its acceptance (never from the
-    /// child's words), only when its task carries checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
-    /// The child's account of its work list (`rlm.items`), read from
-    /// its own document; `None` when it gave none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     items: Option<ItemAccount>,
   },
-  /// The child's run failed.
   Failed {
     failure: ChildFailure,
     error: String,
@@ -254,7 +230,6 @@ pub enum RlmChildOutcome {
 }
 
 impl RlmChildOutcome {
-  /// The state name, without its per-state fields.
   #[must_use]
   pub fn run_state(&self) -> RlmChildRunState {
     match self {
@@ -272,7 +247,6 @@ impl RlmChildOutcome {
     }
   }
 
-  /// Whether the child's tree is paused.
   #[must_use]
   pub fn paused(&self) -> bool {
     match self {
@@ -283,8 +257,6 @@ impl RlmChildOutcome {
     }
   }
 
-  /// Attach the settled fields to a terminal outcome, consuming the old
-  /// value; a running or idle outcome is unchanged.
   #[must_use]
   pub fn settle(self, acceptance: Option<RlmChildVerdict>, items: Option<ItemAccount>) -> Self {
     match self {

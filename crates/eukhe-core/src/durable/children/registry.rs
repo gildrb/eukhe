@@ -87,7 +87,6 @@ impl ChildStatus {
   }
 }
 
-/// One run's lifecycle state, carrying only the fields that state has.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "status",
@@ -95,30 +94,23 @@ impl ChildStatus {
   rename_all_fields = "camelCase"
 )]
 pub(crate) enum ChildRun {
-  /// Admitted; the host has not created the session yet.
   Spawning {
-    /// The acceptance verdict the child's checks start at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
-    /// The delete or rollback reason, when one was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
   },
-  /// Running its task.
   Running {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
-    /// A writer's stopped report recorded before the hand-back finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped: Option<Stopped>,
   },
-  /// Answered with its work list finished.
   Done {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answer_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
-    /// The delete or cancel reason, when one was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(default)]
@@ -126,14 +118,12 @@ pub(crate) enum ChildRun {
     #[serde(default)]
     read: bool,
   },
-  /// Answered with items of its work list left.
   Stopped {
     stopped: Stopped,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answer_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
-    /// The delete or cancel reason, when one was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(default)]
@@ -141,7 +131,6 @@ pub(crate) enum ChildRun {
     #[serde(default)]
     read: bool,
   },
-  /// The run failed.
   Error {
     failure: ChildFailure,
     error: String,
@@ -152,7 +141,6 @@ pub(crate) enum ChildRun {
     #[serde(default)]
     read: bool,
   },
-  /// Cancelled (by the user or a delete).
   Cancelled {
     error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,7 +153,6 @@ pub(crate) enum ChildRun {
 }
 
 impl ChildRun {
-  /// The coarse status name.
   pub(crate) fn status(&self) -> ChildStatus {
     match self {
       Self::Spawning { .. } => ChildStatus::Spawning,
@@ -263,7 +250,6 @@ impl ChildRun {
     }
   }
 
-  /// A new task starts on this child: fresh running state.
   fn begin_task() -> Self {
     Self::Running {
       acceptance: None,
@@ -271,7 +257,6 @@ impl ChildRun {
     }
   }
 
-  /// The hosted session exists: spawning has finished.
   fn start(self) -> Self {
     match self {
       Self::Spawning { acceptance, .. } => Self::Running {
@@ -282,7 +267,6 @@ impl ChildRun {
     }
   }
 
-  /// The run failed with `failure`.
   fn failed(
     self,
     failure: ChildFailure,
@@ -300,7 +284,6 @@ impl ChildRun {
     }
   }
 
-  /// The run answered, with `stopped` when items were left.
   fn answered(
     self,
     answer_preview: Option<String>,
@@ -327,7 +310,6 @@ impl ChildRun {
     }
   }
 
-  /// Record a stopped report while the hand-back is still running.
   fn note_stopped(self, stopped: Option<Stopped>) -> Self {
     match self {
       Self::Running { acceptance, .. } => Self::Running {
@@ -338,7 +320,6 @@ impl ChildRun {
     }
   }
 
-  /// The hand-back integrated before an abort cut the run.
   fn integrated(self) -> Self {
     match self {
       Self::Running {
@@ -372,7 +353,6 @@ impl ChildRun {
     }
   }
 
-  /// The report was admitted: the row is settled.
   fn settle(self) -> Self {
     self.with_settled(true)
   }
@@ -435,7 +415,6 @@ impl ChildRun {
     }
   }
 
-  /// The parent read this settled child's outcome.
   fn mark_read(self) -> Self {
     match self {
       Self::Done {
@@ -494,7 +473,6 @@ impl ChildRun {
     }
   }
 
-  /// Cancel a non-terminal run with `error`.
   fn cancelled(self, error: String) -> Self {
     match self {
       Self::Spawning { acceptance, .. } | Self::Running { acceptance, .. } => Self::Cancelled {
@@ -507,7 +485,6 @@ impl ChildRun {
     }
   }
 
-  /// Record the delete reason where the state carries one.
   fn mark_deleted(self, reason: &str) -> Self {
     let record = |error: Option<String>| Some(error.unwrap_or_else(|| reason.to_owned()));
     match self {
@@ -548,7 +525,6 @@ impl ChildRun {
   }
 }
 
-/// One child of the conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(
@@ -574,8 +550,6 @@ pub(crate) struct ChildRow {
   pub(crate) replied_since_task: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) deletion: Option<ChildDeletion>,
-  /// The report's submission to the parent's inbox while it may be
-  /// queued: a read withdraws it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) report_submission: Option<SubmissionId>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -594,8 +568,6 @@ pub(crate) struct ChildRow {
   pub(crate) task: Option<u64>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) worker: bool,
-  /// A writing node that failed or was cancelled: its partial patch over
-  /// its units, measured and not applied (its workspace keeps the work).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) patch: Option<eukhe_bend::rules::agent_tree::Patch>,
 }

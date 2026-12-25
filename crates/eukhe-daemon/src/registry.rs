@@ -38,28 +38,17 @@ impl WorkerReply {
   }
 }
 
-/// Command-route liveness for one resident worker, watched by the
-/// supervisor's replacement-aware route (`route_command_ready`).
-/// `Connected` tracks the live worker socket (both supervisor-side pumps
-/// move it to `Disconnected` when the connection dies); `session_ready`
-/// marks the worker's session-create boundary (a fresh create and a
-/// replacement's create replay; a client command must never overtake
-/// it); `Retired` marks a worker that will not come back (restart
-/// give-up, intentional stop) so waiting routes fail fast instead of
-/// parking on the deadline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RoutePhase {
-  /// No live worker socket.
   #[default]
   Disconnected,
-  /// A live worker socket; `session_ready` once its session opens.
-  Connected { session_ready: bool },
-  /// The worker will not come back.
+  Connected {
+    session_ready: bool,
+  },
   Retired,
 }
 
 impl RoutePhase {
-  /// A live connection begins with the session boundary pending.
   fn connect(self) -> Self {
     match self {
       Self::Disconnected | Self::Retired => Self::Connected {
@@ -69,7 +58,6 @@ impl RoutePhase {
     }
   }
 
-  /// The connection died: no route until a new connection arrives.
   fn lose(self) -> Self {
     match self {
       Self::Connected { .. } => Self::Disconnected,
@@ -77,7 +65,6 @@ impl RoutePhase {
     }
   }
 
-  /// The session-create boundary completed.
   fn ready_session(self) -> Self {
     match self {
       Self::Connected { .. } => Self::Connected {
@@ -87,7 +74,6 @@ impl RoutePhase {
     }
   }
 
-  /// A replacement's create replay is pending: the boundary reopens.
   fn replay(self) -> Self {
     match self {
       Self::Connected { .. } => Self::Connected {
@@ -97,7 +83,6 @@ impl RoutePhase {
     }
   }
 
-  /// The worker will not come back.
   fn retired() -> Self {
     Self::Retired
   }
@@ -139,14 +124,7 @@ pub(crate) struct ResidentWorker {
   pub(crate) cron_snapshot: Mutex<Option<WorkerCronSnapshot>>,
   pub(crate) cron_snapshot_generation: AtomicU64,
   pub(crate) heartbeat_snapshot_generation: AtomicU64,
-  /// Route liveness, published to waiters through a watch channel (the
-  /// replacement-aware route clones a receiver and sleeps until the
-  /// worker is route-ready or retired).
   route_state_tx: tokio::sync::watch::Sender<RoutePhase>,
-  /// The root-identity transition's persist is unresolved (the
-  /// descriptor moved but the durable record write failed): the next
-  /// roster write re-runs the transition's persist from the live state
-  /// before a restart can replay the superseded session.
   identity_persist_pending: AtomicBool,
   identity_quarantined: AtomicBool,
   connection_epoch: AtomicU64,
@@ -203,8 +181,6 @@ impl ResidentWorker {
     *self.route_state_tx.borrow()
   }
 
-  /// A receiver that follows every route-state transition (the
-  /// replacement-aware route waits on it).
   pub(crate) fn route_state_watcher(&self) -> tokio::sync::watch::Receiver<RoutePhase> {
     self.route_state_tx.subscribe()
   }

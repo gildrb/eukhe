@@ -87,29 +87,14 @@ enum Done {
   Restart(Target),
 }
 
-/// Who holds the floor and the state of the bound session's run: the
-/// Signal peer that gets the run's report (none while the CLI holds the
-/// floor), the answer held for the report, and a `/stop` pending for the
-/// run it was issued in.
 enum Floor {
-  /// The CLI holds the floor; no turn runs.
   Cli,
-  /// The CLI holds the floor; a turn runs.
   CliRunning,
-  /// The CLI holds the floor; a turn runs and `stop_peer` sent `/stop`:
-  /// it hears `Stopped.` when the turn ends.
   CliStopping { stop_peer: Peer },
-  /// A Signal peer holds the floor; no turn runs.
   SignalIdle { peer: Peer },
-  /// A Signal peer holds the floor; no turn runs and `answer` is the last
-  /// answer held for the report.
   SignalIdleHeld { peer: Peer, answer: Answer },
-  /// A Signal peer holds the floor; a turn runs.
   SignalRunning { peer: Peer },
-  /// A Signal peer holds the floor; a turn runs and `answer` is held.
   SignalRunningHeld { peer: Peer, answer: Answer },
-  /// A Signal peer holds the floor; a turn runs and `stop_peer` sent
-  /// `/stop`: it hears `Stopped.` when the turn ends.
   SignalStopping { peer: Peer, stop_peer: Peer },
 }
 
@@ -214,8 +199,6 @@ impl Floor {
     }
   }
 
-  /// The daemon stopped: a running turn ends, its held answer and pending
-  /// `/stop` clear, and the Signal peer to tell comes back.
   fn abort_run(self) -> (Self, Option<Peer>) {
     match self {
       Self::Cli | Self::CliRunning | Self::CliStopping { .. } => (Self::Cli, None),
@@ -228,8 +211,6 @@ impl Floor {
     }
   }
 
-  /// The run ended: a pending `/stop` answers `Stopped.` with nothing
-  /// held; otherwise the held answer stays for the report step.
   fn end_run(self) -> (Self, Option<Peer>) {
     match self {
       Self::Cli | Self::CliRunning => (Self::Cli, None),
@@ -293,11 +274,8 @@ pub(crate) struct Gateway<L> {
   daemon: DaemonState,
   route: Route,
   binding: Option<Binding>,
-  /// Who holds the floor and the bound session's run state.
   floor: Floor,
   typing: Option<TypingShown>,
-  /// Prompt texts the gateway sent: their user rows do not hand the
-  /// floor to the CLI.
   sent_prompts: VecDeque<String>,
   listings: HashMap<Peer, Vec<SavedSession>>,
   stop_requested: bool,
@@ -1172,7 +1150,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       if let Err(error) = self.link.detach(&previous.active_session_id).await {
         tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
       }
-      // The new session's runs report to nobody on Signal yet.
       let (floor, _) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
       self.floor = floor;
       self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
@@ -1278,7 +1255,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       self.floor = floor;
       self.stop_typing().await;
       if let Some(peer) = stopped {
-        // A stopped run answers `Stopped.` only.
         self.reply(&peer, "Stopped.".to_string()).await;
         return;
       }
@@ -1314,10 +1290,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// The end of a run of the bound session, as its state tells it: whether
-  /// work the run started still runs, and what the run last found left of
-  /// its task. A state that cannot be read ends the run with nothing
-  /// running and nothing left, so the report still goes.
   #[tracing::instrument(skip_all)]
   async fn run_end(&self, active_session_id: &str) -> End {
     (self

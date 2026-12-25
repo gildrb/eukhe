@@ -65,27 +65,20 @@ pub struct Refusal {
   pub text: String,
 }
 
-/// A run's lifecycle state in a snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
-  /// The pending run, still running.
   Running,
-  /// The pending run, finished and awaiting a log entry.
   Finished,
-  /// Logged with a status.
   Logged { status: Status },
-  /// Abandoned before a log entry; `finished` when it had finished.
   Abandoned { finished: bool },
 }
 
-/// A run, as a snapshot shows it.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRow {
   pub id: u32,
   pub segment: u32,
   pub state: RunState,
-  /// The primary metric its output printed (the last value).
   pub metric: Option<Metric>,
   pub metrics: Vec<(String, Metric)>,
   pub passed: bool,

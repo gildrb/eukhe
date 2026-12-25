@@ -54,7 +54,7 @@ The user's attention is eukhe's one scarce input: a question per action caps the
 - Exhaustive `match`; no wildcard arms.
 - No `unsafe` in eukhe code, tests included; every crate inherits `unsafe_code = "forbid"` (`[lints] workspace = true`). Two exceptions, both with crate lints = workspace's with `unsafe_code = "deny"`: `crates/eukhe-bend/src/ffi.rs`, the C boundary to the compiled Bend core (`ffi.rs` carries the one `allow` with its reason); and the per-OS `ffi` modules of `crates/eukhe-desktop` (`macos`, `linux`), the platform APIs: each carries its `allow` with its reason, a `// SAFETY:` invariant on every `unsafe` block, and only safe wrappers, no raw pointers, leave it.
 - A core call on input eukhe encoded itself goes through `eukhe_bend::expect_core`, the one place eukhe panics on a compiled-core failure (only an inconsistent build); a caller already returning `Result` propagates `eukhe_bend::Error`.
-- New traits need doc comments: role, expected implementation behavior.
+- New traits: the trait and method signatures state the role and expected implementation behavior; no doc comments unless the user asks.
 - No opaque positional `bool`/`Option` parameters: use enums, named methods or newtypes; if unavoidable, an exact `/*param_name*/` comment.
 - Native RPITIT trait methods with explicit `Send` bounds (`fn foo(&self) -> impl Future<Output = T> + Send;`), not `#[async_trait]`.
 - No single-use helpers that only wrap a call; a named transformation step is its own function (Style).
@@ -65,6 +65,7 @@ The user's attention is eukhe's one scarce input: a question per action caps the
 Functional: data types first, then small pure passes from data to new data. The Bend core already works this way; the Rust around it follows.
 
 - States: enum variants with only their own fields; no boolean, string or int states.
+- Code comments: none unless the user asks. One line only for a non-obvious reason the code cannot carry (workaround, ticket, empty catch). No docstrings, top-file/section comments or code narration. Never delete or shorten an existing comment you were not asked to change.
 - State machines: one enum with mutually exclusive variants, each carrying only its own fields. A transition consumes the old state and returns the next state (or an error), so no caller can construct or observe a combination the lifecycle forbids. Bool flags, `Option` fields or a status plus side fields whose combinations runtime checks only exclude are the bug.
 - Matches on own types list every variant; no `_`.
 - Short functions named for what they compute; only a central dispatch match runs long.

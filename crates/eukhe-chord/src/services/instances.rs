@@ -19,18 +19,14 @@ pub(crate) trait InstanceDirectoryEntry: Send + Sync {
 
 pub(crate) type InstanceObserver = Arc<dyn Fn(SlotTarget, Context) -> Outcome + Send + Sync>;
 
-/// One observer's task list.
 type ObserverTasks<E> = Vec<(Arc<E>, CancelContext)>;
 
-/// An observer's phase: holding its observed tasks, or closed.
 enum ObserverPhase<E> {
   Observing(ObserverTasks<E>),
-  /// The observer yielded its tasks on close.
   Closed,
 }
 
 impl<E> ObserverPhase<E> {
-  /// Start observing `entry`: a context when it is not already observed.
   fn observe(self, entry: &Arc<E>) -> (Self, Option<Context>) {
     match self {
       Self::Closed => (Self::Closed, None),
@@ -45,7 +41,6 @@ impl<E> ObserverPhase<E> {
     }
   }
 
-  /// Remove `entry`'s task and hand back its cancel context.
   fn remove(self, entry: &Arc<E>) -> (Self, Option<CancelContext>) {
     match self {
       Self::Closed => (Self::Closed, None),
@@ -59,8 +54,6 @@ impl<E> ObserverPhase<E> {
     }
   }
 
-  /// Close the observer and hand back its tasks, to cancel once the lock is
-  /// released. A closed observer yields none.
   fn close(self) -> (Self, Option<ObserverTasks<E>>) {
     match self {
       Self::Observing(tasks) => (Self::Closed, Some(tasks)),
@@ -82,24 +75,19 @@ fn close_observer<E>(observer: &Arc<Mutex<Observer<E>>>) -> Option<Vec<(Arc<E>, 
   tasks
 }
 
-/// The directory's lifecycle.
 enum DirectoryPhase<E> {
-  /// Observers start on insertion only after [`ready`](InstanceDirectory::ready).
   Pending {
     entries: IndexMap<String, Arc<E>>,
     observers: Vec<Arc<Mutex<Observer<E>>>>,
   },
-  /// Observers start on insertion right away.
   Ready {
     entries: IndexMap<String, Arc<E>>,
     observers: Vec<Arc<Mutex<Observer<E>>>>,
   },
-  /// Disposed: no further entries or observers.
   Disposed,
 }
 
 impl<E: InstanceDirectoryEntry + 'static> DirectoryPhase<E> {
-  /// Become ready, answering the starts to run once the lock is released.
   fn ready(self) -> Result<(Self, Vec<Start>), Self> {
     match self {
       Self::Pending { entries, observers } => {
@@ -398,8 +386,6 @@ impl<E: InstanceDirectoryEntry + 'static> DirectoryPhase<E> {
   }
 }
 
-/// An entry removed under the lock; deactivation and cancellation run
-/// after releasing it.
 struct Removed<E> {
   entry: Arc<E>,
   cancels: Vec<CancelContext>,

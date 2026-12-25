@@ -249,13 +249,7 @@ pub(crate) struct HostedSession {
   pub(crate) config: Arc<HostedConfig>,
   input_pause_key: Option<String>,
   input_pause_id: Option<String>,
-  /// The turn slot and cancel-stop lifecycle; one turn at a time. A
-  /// cancelled turn keeps the slot until its cancel stop finishes.
   turn: TurnState,
-  /// The newest assistant stop reason observed on the event stream,
-  /// cleared when a prompt turn is admitted so a turn never reads a
-  /// previous turn's stop reason (read after the settlement for the
-  /// stop-reason response).
   assistant_stop_reason: Option<eukhe_types::ai::StopReason>,
   turn_answer: Option<String>,
   mapping: WireMappingState,
@@ -302,34 +296,27 @@ impl HostedSession {
   }
 }
 
-/// One hosted session's turn slot and stop lifecycle.
 #[derive(Default)]
 enum TurnState {
-  /// No turn and no stop in flight.
   #[default]
   Idle,
-  /// A prompt turn runs with `admission_id`.
   Running {
-    /// TS `admissionId`; the stop sequence cancels the admission by it.
     admission_id: String,
   },
-  /// A cancelled turn's stop runs; `admission_id` names the held turn
-  /// slot, when there is one.
   Cancelling {
     admission_id: Option<String>,
     cancel_task: Option<tokio::sync::watch::Receiver<bool>>,
   },
-  /// The last stop failed; `admission_id` names the held turn slot.
   StopFailed {
     error: Arc<DaemonCommandError>,
     admission_id: Option<String>,
   },
-  /// The stop finished; the cancelled turn slot stays until released.
-  Cancelled { admission_id: String },
+  Cancelled {
+    admission_id: String,
+  },
 }
 
 impl TurnState {
-  /// Arm one cancel stop; answers the stop's admission and next state.
   fn arm_cancel(
     self,
     cancel_task: tokio::sync::watch::Receiver<bool>,
@@ -356,7 +343,6 @@ impl TurnState {
     }
   }
 
-  /// Begin closing the session: cancel the held turn, if any.
   fn closing(self) -> (Self, Option<String>) {
     match self {
       Self::Idle => (
@@ -396,7 +382,6 @@ impl TurnState {
     }
   }
 
-  /// End a stop or close: back to a cancelled slot, idle, or a failure.
   fn stopped(self, error: Option<Arc<DaemonCommandError>>) -> Self {
     match self {
       Self::Cancelling { admission_id, .. } => match error {
@@ -420,7 +405,6 @@ impl TurnState {
     }
   }
 
-  /// Whether `admission_id` names the held turn slot.
   fn holds(&self, admission_id: &str) -> bool {
     match self {
       Self::Running {
@@ -447,7 +431,6 @@ impl TurnState {
     }
   }
 
-  /// Release `admission_id`'s turn slot.
   fn release_turn(self, admission_id: &str) -> Self {
     match self {
       Self::Running {
@@ -474,7 +457,6 @@ impl TurnState {
     }
   }
 
-  /// Whether `admission_id`'s turn is still live and uncancelled.
   fn is_live(&self, admission_id: &str) -> bool {
     match self {
       Self::Running {
@@ -486,7 +468,6 @@ impl TurnState {
     }
   }
 
-  /// Whether a turn or stop keeps the session busy.
   fn is_busy(&self) -> bool {
     match self {
       Self::Idle
@@ -503,7 +484,6 @@ impl TurnState {
     }
   }
 
-  /// The turn admission a cancel reaches, when one is held.
   fn held_admission(&self) -> Option<&str> {
     match self {
       Self::Running { admission_id }

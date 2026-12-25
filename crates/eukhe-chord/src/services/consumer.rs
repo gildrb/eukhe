@@ -370,11 +370,8 @@ impl ServiceFacade {
 
 type Subscription = Arc<dyn ServiceSubscription>;
 
-/// One start's install outcome.
 enum Install<P> {
-  /// The subscription is part of the phase; an older one may need closing.
   Current(P, Option<Subscription>),
-  /// The phase moved on; the subscription must be closed.
   Stale(P, Subscription),
 }
 
@@ -383,24 +380,23 @@ struct SingletonBinding {
   state: Mutex<SingletonPhase>,
 }
 
-/// A singleton binding's lifecycle.
 enum SingletonPhase {
-  /// Open at `revision`; no start task and no subscription.
-  Unbound { revision: u64 },
-  /// Open at `revision`; `task` starts it (or closes the prior subscription).
-  Starting { revision: u64, task: Task },
-  /// Open at `revision`; `task` attached `subscription` and finishes setup.
+  Unbound {
+    revision: u64,
+  },
+  Starting {
+    revision: u64,
+    task: Task,
+  },
   Attaching {
     revision: u64,
     task: Task,
     subscription: Subscription,
   },
-  /// Open at `revision`; `subscription` is active.
   Bound {
     revision: u64,
     subscription: Subscription,
   },
-  /// Disposed.
   Closed,
 }
 
@@ -426,7 +422,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Whether this binding still serves handles.
   fn is_active(&self) -> bool {
     match self {
       Self::Unbound { .. }
@@ -437,7 +432,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Whether this start's revision is active and current.
   fn is_current(&self, revision: u64) -> bool {
     match self {
       Self::Unbound { revision: current }
@@ -454,7 +448,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Begin a rebind to `revision`: take the old subscription to close.
   fn rebind(self, revision: u64) -> (Self, Option<Subscription>) {
     match self {
       Self::Closed => (Self::Closed, None),
@@ -465,7 +458,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Attach the task spawned for `revision`.
   fn attach_task(self, revision: u64, task: Task) -> Self {
     match self {
       Self::Unbound { revision: current } if current == revision => {
@@ -475,7 +467,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Install the transport subscription at `revision`.
   fn install(self, revision: u64, subscription: Subscription) -> Install<Self> {
     match self {
       Self::Starting {
@@ -518,7 +509,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Setup finished: drop the task and keep the active subscription.
   fn finish_start(self) -> Self {
     match self {
       Self::Attaching {
@@ -533,7 +523,6 @@ impl SingletonPhase {
     }
   }
 
-  /// Dispose: drop the phase and hand back resources to settle.
   fn close(self) -> (Self, Option<Task>, Option<Subscription>) {
     match self {
       Self::Closed | Self::Unbound { .. } => (Self::Closed, None, None),
@@ -545,7 +534,6 @@ impl SingletonPhase {
     }
   }
 
-  /// The start task to await, while it is still attached.
   fn task(&self) -> Option<Task> {
     match self {
       Self::Starting { task, .. } | Self::Attaching { task, .. } => Some(task.clone()),
@@ -653,26 +641,26 @@ struct KeyedBinding {
   state: Mutex<KeyedPhase>,
 }
 
-/// A keyed binding's lifecycle.
 enum KeyedPhase {
-  /// Open, unbound at `revision`.
-  Unbound { revision: u64 },
-  /// Open, bound at `revision`, with no start task or subscription.
-  BoundIdle { revision: u64 },
-  /// Open, bound at `revision`, starting with `task`.
-  Starting { revision: u64, task: Task },
-  /// Open, bound at `revision`; `task` attached `subscription` and finishes setup.
+  Unbound {
+    revision: u64,
+  },
+  BoundIdle {
+    revision: u64,
+  },
+  Starting {
+    revision: u64,
+    task: Task,
+  },
   Attaching {
     revision: u64,
     task: Task,
     subscription: Subscription,
   },
-  /// Open, bound at `revision`; `subscription` is active.
   Bound {
     revision: u64,
     subscription: Subscription,
   },
-  /// Closed.
   Closed,
 }
 
@@ -710,7 +698,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Whether this binding is open, at `revision`, and bound as `bound`.
   fn is_current(&self, revision: u64, bound: bool) -> bool {
     match self {
       Self::Closed => false,
@@ -728,7 +715,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Whether a new start should begin, and at which revision.
   fn idle_start(&self) -> Option<u64> {
     match self {
       Self::BoundIdle { revision } => Some(*revision),
@@ -740,7 +726,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Rebind to `bound` at `revision`: take the old resources to settle.
   fn rebind(self, bound: bool, revision: u64) -> (Self, Option<Task>, Option<Subscription>) {
     let next = if bound {
       Self::BoundIdle { revision }
@@ -758,7 +743,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Attach the task spawned for `revision`.
   fn attach_task(self, revision: u64, task: Task) -> Self {
     match self {
       Self::BoundIdle { revision: current } if current == revision => {
@@ -771,7 +755,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Install the transport subscription at `revision`.
   fn install(self, revision: u64, subscription: Subscription) -> Install<Self> {
     match self {
       Self::Starting {
@@ -818,7 +801,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Setup finished: drop the task and keep the active subscription.
   fn finish_start(self) -> Self {
     match self {
       Self::Attaching {
@@ -833,7 +815,6 @@ impl KeyedPhase {
     }
   }
 
-  /// Close: drop the phase and hand back resources to settle.
   fn close(self) -> (Self, Option<Task>, Option<Subscription>) {
     match self {
       Self::Closed | Self::Unbound { .. } | Self::BoundIdle { .. } => (Self::Closed, None, None),
@@ -845,7 +826,6 @@ impl KeyedPhase {
     }
   }
 
-  /// The start task to await, while it is still attached.
   fn task(&self) -> Option<Task> {
     match self {
       Self::Starting { task, .. } | Self::Attaching { task, .. } => Some(task.clone()),

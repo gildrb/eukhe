@@ -81,7 +81,6 @@ pub struct Args {
   pub append_system_prompt: Vec<SystemPromptInput>,
   pub thinking: Option<ModelThinkingLevel>,
   pub continue_: bool,
-  /// `--resume`'s three-way state: absent, bare, or with a selector.
   pub resume: Resume,
   pub help: bool,
   pub version: bool,
@@ -124,7 +123,6 @@ pub struct Args {
   pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The `--resume` flag: absent, bare, or with a selector.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Resume {
   #[default]
@@ -134,7 +132,6 @@ pub enum Resume {
 }
 
 impl Resume {
-  /// The state a `--resume` selector names: empty is the bare flag.
   #[must_use]
   pub fn from_selector(selector: &str) -> Self {
     if selector.is_empty() {
@@ -144,7 +141,6 @@ impl Resume {
     }
   }
 
-  /// Whether `--resume` appeared, with or without a selector.
   #[must_use]
   pub fn is_present(&self) -> bool {
     match self {
@@ -159,7 +155,6 @@ impl Args {
     self.resume.is_present()
   }
 
-  /// Set `--resume`, consuming the old args.
   #[must_use]
   pub fn with_resume(mut self, selector: &str) -> Self {
     self.resume = Resume::from_selector(selector);

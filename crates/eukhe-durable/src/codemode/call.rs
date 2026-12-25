@@ -411,28 +411,24 @@ pub(super) async fn execute(
   call.execute(&parsed.code).await
 }
 
-/// Whether this call is the first attempt or a rerun of an earlier one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Attempt {
   First,
   Rerun,
 }
 
-/// Whether this call aborted the run's VM.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RunAbort {
   NotAborted,
   Aborted,
 }
 
-/// Whether a journal commit of finished calls and counts is in flight.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PumpCommit {
   Idle,
   InFlight,
 }
 
-/// Which terminal phase the call is in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Terminal {
   No,
@@ -440,11 +436,8 @@ enum Terminal {
   Failed,
 }
 
-/// The replay position and results waiting to be delivered.
 struct Replay {
-  /// Replayed entries delivered so far.
   next_replayed: usize,
-  /// Results of journaled calls, ready to deliver in journal order.
   ready: HashMap<u64, CodemodeOutcome>,
 }
 
@@ -457,39 +450,36 @@ impl Replay {
   }
 }
 
-/// What a replayed call does with the journal.
 enum ReplayAction {
   Gate(Gated),
   Diverge(String),
 }
 
-/// The script call's lifecycle.
 enum CallPhase {
-  /// The fingerprint gate is not open: actions wait in `pending`, calls
-  /// wait in `held`, and `replay` carries the journal progress.
   Gated {
     pending: Vec<Gated>,
     replay: Replay,
     held: Vec<CodemodeHostCall>,
   },
-  /// The gate is open and the journal is replayed in order.
   Replaying {
     replay: Replay,
     held: Vec<CodemodeHostCall>,
   },
-  /// The gate is open and the journal is delivered; held calls wait for
-  /// their earlier-attempt keys to be checked before live calls launch.
-  Releasing { held: Vec<CodemodeHostCall> },
-  /// Live calls may launch once their issued count is committed.
-  Live { waiting: Vec<CodemodeHostCall> },
-  /// The call decided its outcome (divergence, mismatch, fingerprint).
-  Ended { result: ToolExecutionResult },
-  /// The call failed.
-  Failed { error: SessionError },
+  Releasing {
+    held: Vec<CodemodeHostCall>,
+  },
+  Live {
+    waiting: Vec<CodemodeHostCall>,
+  },
+  Ended {
+    result: ToolExecutionResult,
+  },
+  Failed {
+    error: SessionError,
+  },
 }
 
 impl CallPhase {
-  /// The initial phase: the fingerprint gate is closed.
   fn gated() -> Self {
     Self::Gated {
       pending: Vec::new(),
@@ -509,7 +499,6 @@ impl CallPhase {
   }
 }
 
-/// The state of one execution.
 struct CodemodeCall {
   options: Arc<CodemodeToolOptions>,
   api: Arc<dyn ToolExecutionApi>,
@@ -519,20 +508,13 @@ struct CodemodeCall {
   replayed: Vec<JournalEntry>,
   replay_index: HashMap<u64, usize>,
   journal_length: u64,
-  /// Whether an earlier attempt ran this call: its nested call keys may
-  /// already exist.
   attempt: Attempt,
-  /// The count an earlier attempt recorded after the script's first run.
   first_issued: Option<u64>,
   durable_issued: u64,
-  /// Live: finished calls waiting for their journal commit.
   queue: Vec<Finished>,
   acks: BTreeMap<u64, u64>,
   pump_commit: PumpCommit,
-  /// Whether this call aborted the run (TS `controller.signal.aborted`).
   aborted: RunAbort,
-  /// Set with a terminal phase and when the run finishes: what work in
-  /// flight checks before a paid model call.
   stopped_flag: Arc<AtomicBool>,
   model_slots: Arc<Semaphore>,
   generated_images: u64,
@@ -716,7 +698,6 @@ impl CodemodeCall {
     self.finish(result).await
   }
 
-  /// Process the run's events and the call's work until the run finishes.
   async fn drive(mut self, run: &mut CodemodeRun) -> (Self, Option<CodemodeResult>) {
     enum Driving {
       Event(Option<CodemodeRunEvent>),
@@ -782,8 +763,6 @@ impl CodemodeCall {
     }
   }
 
-  /// End the call with `message`: store it as the outcome, then stop the
-  /// VM with an error the script cannot catch.
   fn diverge(self, message: &str) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => self,
@@ -794,8 +773,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Decide `result` as the outcome: store it, then stop the VM with
-  /// `abort`.
   fn end(mut self, result: ToolExecutionResult, abort: String) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => self,
@@ -817,7 +794,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Store an outcome the call decided before or without a VM; returns it.
   async fn decide(self, decided: ToolExecutionResult) -> SessionResult<ToolExecutionResult> {
     decide_outcome(&self.api, &self.cx, &self.rows, decided).await
   }
@@ -837,8 +813,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Apply a held-calls check: a call another attempt made under a key
-  /// diverges; none found releases the held calls.
   fn apply_release(self, calls: Vec<CodemodeHostCall>, other: Option<(usize, String)>) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => return self,
@@ -860,8 +834,6 @@ impl CodemodeCall {
     ))
   }
 
-  /// Apply a journal commit: count its calls, deliver its results, and
-  /// launch what the counts cover.
   fn apply_pumped(mut self, batch: Vec<Finished>, issued: u64) -> Self {
     self.durable_issued = self.durable_issued.max(issued);
     for item in batch {
@@ -944,8 +916,6 @@ impl CodemodeCall {
     }
   }
 
-  /// A call's work failed: an abort fails the call; anything else is a key
-  /// an earlier attempt admitted with another tool or other arguments.
   fn call_failed(self, call: &CodemodeHostCall, error: SessionError) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => return self,
@@ -1190,8 +1160,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Replay: deliver journaled results in journal order, each once the VM
-  /// has issued its call.
   fn deliver_replayed(self) -> Self {
     let mut call = self;
     match call.take_phase() {
@@ -1330,7 +1298,6 @@ impl CodemodeCall {
           .get(replay.next_replayed)
           .map(|entry| entry.id)
         else {
-          // Caught up: the VM processed everything delivered and waits.
           call.phase = CallPhase::Releasing { held };
           call = call.pump();
           call = call.gate(Gated::Release);
@@ -1360,10 +1327,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Let the held calls launch, and later live calls, each once its issued
-  /// count is committed. On a rerun, an earlier attempt may have admitted
-  /// some of them under their keys, as other calls: all held calls are
-  /// checked first, and a divergence launches none.
   fn release(self) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => return self,
@@ -1443,7 +1406,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Launch the waiting calls whose issued count is committed.
   fn launch_covered(self) -> Self {
     let mut call = self;
     match call.take_phase() {
@@ -1590,8 +1552,6 @@ impl CodemodeCall {
     async move { global_result(&cx, running.await) }.boxed()
   }
 
-  /// A tool call ended: its row gets its status, duration, and error (an
-  /// error result is an error row, also when the script got its value).
   fn finish_tool(&mut self, id: u64, done: &CallDone) {
     let Some(row) = self.rows.get_mut(&id) else {
       return;
@@ -1619,9 +1579,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Journal finished calls and acknowledged counts in one commit, then
-  /// deliver the calls and launch the calls the counts cover; one commit in
-  /// flight at a time, so what arrives meanwhile goes into the next.
   fn pump(self) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => return self,
@@ -1690,8 +1647,6 @@ impl CodemodeCall {
     call
   }
 
-  /// The script's own outcome, stored with its store writes in one
-  /// transaction.
   async fn finish(self, result: CodemodeResult) -> SessionResult<ToolExecutionResult> {
     let CodemodeCall {
       api,
@@ -1728,7 +1683,6 @@ impl CodemodeCall {
         ));
       }
     }
-    // A replay that ends where the live run went on is a divergence.
     if let Some(during) = result.during.filter(|_| attempt == Attempt::Rerun) {
       let seq = result_index(during.seq);
       let continued = recorded_issued(&replayed, first_issued, during.seq).is_some()
@@ -1748,8 +1702,6 @@ impl CodemodeCall {
   }
 }
 
-/// The rows in call order; calls still running when the script ended
-/// were cancelled.
 fn details_of(rows: &BTreeMap<u64, CodemodeNestedCall>) -> CodemodeToolDetails {
   CodemodeToolDetails {
     calls: rows
@@ -1768,7 +1720,6 @@ fn details_of(rows: &BTreeMap<u64, CodemodeNestedCall>) -> CodemodeToolDetails {
   }
 }
 
-/// Result zero is the first run; subsequent counts live on their entries.
 fn recorded_issued(replayed: &[JournalEntry], first_issued: Option<u64>, seq: u64) -> Option<u64> {
   if seq == 0 {
     first_issued
@@ -1777,7 +1728,6 @@ fn recorded_issued(replayed: &[JournalEntry], first_issued: Option<u64>, seq: u6
   }
 }
 
-/// Store a decided outcome unless one is stored.
 fn store_decided(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
@@ -1796,7 +1746,6 @@ fn store_decided(
   )
 }
 
-/// Store an outcome the call decided and return it with the call's rows.
 async fn decide_outcome(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
@@ -1811,8 +1760,6 @@ async fn decide_outcome(
   Ok(result)
 }
 
-/// The script's own outcome, stored with its store writes in one
-/// transaction.
 async fn complete_script(
   api: Arc<dyn ToolExecutionApi>,
   cx: Context,
@@ -1885,7 +1832,6 @@ async fn complete_script(
     .await
 }
 
-/// A catalog or host global rejects in the script unless the call was aborted.
 fn global_result(
   cx: &Context,
   result: Result<Option<JsonValue>, impl std::fmt::Display>,

@@ -267,13 +267,14 @@ pub struct GrammarConstrainedSampling {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GrammarToolInputJson {
-  /// No expanded input has been emitted yet.
   #[default]
   Empty,
-  /// The JSON object is open; `input` is the expanded input so far.
-  Open { input: String },
-  /// The JSON object is closed; `input` is its final input.
-  Closed { input: String },
+  Open {
+    input: String,
+  },
+  Closed {
+    input: String,
+  },
 }
 
 /// # Errors
@@ -299,13 +300,6 @@ pub enum GrammarInputClose {
 }
 
 impl GrammarToolInputJson {
-  /// Extend the synthesized `{"<property>":"<input>"}` JSON by the growth of
-  /// `next_input`; returns the next state and the JSON delta, `None` when
-  /// nothing changed.
-  ///
-  /// # Errors
-  ///
-  /// When the input changed after closing or did not grow monotonically.
   pub fn append(
     self,
     input_property: &str,

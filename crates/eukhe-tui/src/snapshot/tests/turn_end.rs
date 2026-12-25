@@ -51,8 +51,6 @@ fn running(messages: impl IntoIterator<Item = Value>) -> Vec<ChatEntry> {
   fold_transcript(&msgs(messages), TurnTail::Running)
 }
 
-/// The entries with the tool cards' fold instants normalized: two folds
-/// of the same transcript compare whole.
 fn unclocked(mut entries: Vec<ChatEntry>, anchor: std::time::Instant) -> Vec<ChatEntry> {
   for entry in &mut entries {
     if let ChatEntry::Tool(card) = entry {

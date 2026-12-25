@@ -352,7 +352,6 @@ impl AgentView {
                 matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id && card.result().is_none())
             });
         if let Some((index, ChatEntry::Tool(card))) = pending {
-          // The matched card's result settles IN PLACE.
           let now = std::time::Instant::now();
           let result_view = result();
           let taken = std::mem::take(&mut **card);
