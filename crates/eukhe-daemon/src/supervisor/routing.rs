@@ -67,7 +67,7 @@ impl Drop for ReplySlot<'_> {
 
 pub(crate) const WORKER_REQUEST_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 
-fn prompt_runs_session_command(command: &DaemonCommand) -> bool {
+fn prompt_is_command(command: &DaemonCommand) -> bool {
   let DaemonCommand::Prompt { message, input, .. } = command else {
     return false;
   };
@@ -77,7 +77,7 @@ fn prompt_runs_session_command(command: &DaemonCommand) -> bool {
       .as_ref()
       .and_then(Value::as_array)
       .is_none_or(Vec::is_empty)
-    && eukhe_core::durable::classify_session_command(message).is_some()
+    && eukhe_core::durable::classify_prompt_command(message).is_some()
 }
 
 pub(crate) fn client_route(command: &DaemonCommand) -> (u64, RouteAdmission) {
@@ -89,7 +89,7 @@ pub(crate) fn client_route(command: &DaemonCommand) -> (u64, RouteAdmission) {
       | DaemonCommand::Compact { .. }
       | DaemonCommand::NavigateTree { .. }
       | DaemonCommand::RelayEditorPermission { .. }
-  ) || prompt_runs_session_command(command)
+  ) || prompt_is_command(command)
   {
     (WORKER_REQUEST_TIMEOUT_MS, RouteAdmission::Watch)
   } else if matches!(command, DaemonCommand::Kill { .. }) {

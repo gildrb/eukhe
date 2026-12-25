@@ -17,7 +17,10 @@ use eukhe_core::durable::acceptance::{
 };
 use eukhe_core::durable::autonomous::{autonomous_state, configure_autonomous, AutonomousDocState};
 use eukhe_core::durable::pending::PendingWork;
-use eukhe_core::durable::{classify_session_command, execute_session_command, SessionCommandError};
+use eukhe_core::durable::{
+  classify_prompt_command, execute_removed_command, execute_session_command, PromptCommand,
+  SessionCommandError,
+};
 use eukhe_daemon::rpc::error::RpcModeError;
 use eukhe_daemon::rpc::session::{RpcEngineError, RpcEngineRequest};
 use eukhe_daemon::worker::durable_host::{CoalesceMode, EventTranslator};
@@ -800,25 +803,33 @@ async fn drive_prompts(
     let resources = &session.deps().resources;
     let (prompt, _) = eukhe_core::skills::expand_skill_command(&prompt, &resources.skills);
     let prompt = eukhe_core::skills::expand_prompt_template(&prompt, &resources.prompts);
-    if let Some(command) = classify_session_command(&prompt) {
-      let outcome = execute_session_command(session, conversation, &command, cx).await;
-      if let Some(error) = outcome.error {
-        return Ok(PromptsEnd::CommandFailed(error));
+    match classify_prompt_command(&prompt) {
+      Some(PromptCommand::Session(command)) => {
+        let outcome = execute_session_command(session, conversation, &command, cx).await;
+        if let Some(error) = outcome.error {
+          return Ok(PromptsEnd::CommandFailed(error));
+        }
       }
-    } else {
-      let submission = conversation
-        .submit(
-          InputSubmissionDraft {
-            request_id: None,
-            content: user_content(&prompt, images.iter().cloned()),
-            when_busy: Some(WhenBusy::Steer),
-            origin: InputOrigin::User,
-            entry: None,
-          },
-          cx,
-        )
-        .await?;
-      submission.wait(cx).await?;
+      Some(PromptCommand::Removed(command)) => {
+        if let Err(error) = execute_removed_command(conversation, &command, cx).await {
+          return Ok(PromptsEnd::CommandFailed(error));
+        }
+      }
+      None => {
+        let submission = conversation
+          .submit(
+            InputSubmissionDraft {
+              request_id: None,
+              content: user_content(&prompt, images.iter().cloned()),
+              when_busy: Some(WhenBusy::Steer),
+              origin: InputOrigin::User,
+              entry: None,
+            },
+            cx,
+          )
+          .await?;
+        submission.wait(cx).await?;
+      }
     }
     if let Settled::GaveUp {
       work,

@@ -167,9 +167,10 @@ pub use open::{open_session, session_artifact_dir_for_log, EukheSession, OpenErr
 pub use prompt::{CLOSING_KEYS, PROMPT_EXTENSION, SECTION_KEYS, SHARED_SECTIONS};
 pub use registry::create_eukhe_registry;
 pub use session_commands::{
-  classify_session_command, commit_session_command_echo, commit_session_command_failure,
-  execute_session_command, SessionCommand, SessionCommandError, SessionCommandName,
-  SessionCommandOutcome,
+  classify_prompt_command, classify_removed_command, classify_session_command,
+  commit_session_command_echo, commit_session_command_failure, execute_removed_command,
+  execute_session_command, PromptCommand, RemovedCommand, RemovedCommandName, SessionCommand,
+  SessionCommandError, SessionCommandName, SessionCommandOutcome,
 };
 pub use settings::{
   carried_thinking_level, default_thinking_level, harness_settings, EukheSettings,

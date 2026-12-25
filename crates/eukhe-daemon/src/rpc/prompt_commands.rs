@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use eukhe_chord::context::Context;
 use eukhe_core::durable::{
-  classify_session_command, execute_session_command, EukheSession, SessionCommand,
+  classify_prompt_command, execute_removed_command, execute_session_command, EukheSession,
+  PromptCommand, SessionCommand,
 };
 use eukhe_durable::errors::ConversationBusy;
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
@@ -35,8 +36,16 @@ pub(crate) async fn prompt(
   let session = &handle.session;
   let main = session.main();
   let cx = rpc_context();
-  if let Some(command) = classify_session_command(message) {
-    run_session_command(state, session, &main, &command, &cx).await?;
+  if let Some(command) = classify_prompt_command(message) {
+    match command {
+      PromptCommand::Session(command) => {
+        run_session_command(state, session, &main, &command, &cx).await?;
+      }
+      PromptCommand::Removed(command) => {
+        let _ops = state.session_ops.lock().await;
+        execute_removed_command(&main, &command, &cx).await?;
+      }
+    }
     return Ok(ResponseData::Absent);
   }
   let message = if behavior.is_none() && is_busy(session.harness(), main.id(), &cx).await? {

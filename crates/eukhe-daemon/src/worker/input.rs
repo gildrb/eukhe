@@ -327,20 +327,29 @@ impl Worker {
           .await
           .map_err(PromptError::Limits);
       }
-      if let Some(session_command) = eukhe_core::durable::classify_session_command(message) {
+      if let Some(prompt_command) = eukhe_core::durable::classify_prompt_command(message) {
         let committed = commit_admission()?;
         let queue_behind_turn =
           payload.get("streamingBehavior").and_then(Value::as_str) == Some("followUp");
-        return self
-          .run_session_command(
-            hosted,
-            command,
-            session_command,
-            queue_behind_turn,
-            committed,
-          )
-          .await
-          .map_err(PromptError::Message);
+        let result = match prompt_command {
+          eukhe_core::durable::PromptCommand::Session(session_command) => {
+            self
+              .run_session_command(
+                hosted,
+                command,
+                session_command,
+                queue_behind_turn,
+                committed,
+              )
+              .await
+          }
+          eukhe_core::durable::PromptCommand::Removed(removed_command) => {
+            self
+              .run_removed_command(hosted, removed_command, committed)
+              .await
+          }
+        };
+        return result.map_err(PromptError::Message);
       }
     }
     let message = if custom_row.is_some() {
@@ -465,6 +474,22 @@ impl Worker {
     } else {
       Ok(outcome.rule_result.map(|text| json!({ "text": text })))
     }
+  }
+
+  async fn run_removed_command(
+    &self,
+    hosted: Arc<HostedSession>,
+    removed: eukhe_core::durable::RemovedCommand,
+    mut committed: Option<CommittedAdmission>,
+  ) -> Result<Option<Value>, String> {
+    let session = hosted.session().map_err(|error| error.to_string())?;
+    let main = session.main();
+    start_command(&mut committed).map_err(|error| error.to_string())?;
+    eukhe_core::durable::execute_removed_command(&main, &removed, &BACKGROUND_CONTEXT)
+      .await
+      .map_err(|error| error.to_string())?;
+    hosted.events_delivered().await;
+    Ok(None)
   }
 
   async fn run_compact_command(

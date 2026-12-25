@@ -138,7 +138,6 @@ pub enum SessionCommandName {
   Refine,
   Rules,
   Auto(AutoName),
-  Goal,
   Accept,
   Remind,
   Force,
@@ -155,7 +154,6 @@ impl SessionCommandName {
       Self::Refine => "refine",
       Self::Rules => "rules",
       Self::Auto(_) => "auto",
-      Self::Goal => "goal",
       Self::Accept => "accept",
       Self::Remind => "remind",
       Self::Force => "force",
@@ -173,7 +171,6 @@ impl SessionCommandName {
       "rules" => Self::Rules,
       "auto" => Self::Auto(AutoName::Auto),
       "autonomous" => Self::Auto(AutoName::Autonomous),
-      "goal" => Self::Goal,
       "accept" => Self::Accept,
       "remind" => Self::Remind,
       "force" => Self::Force,
@@ -190,6 +187,38 @@ pub struct SessionCommand {
   pub name: SessionCommandName,
   pub args: String,
   pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovedCommandName {
+  Goal,
+}
+
+impl RemovedCommandName {
+  fn as_str(self) -> &'static str {
+    match self {
+      Self::Goal => "goal",
+    }
+  }
+
+  fn pointer(self, args: &str) -> String {
+    match self {
+      Self::Goal => goal_pointer(args),
+    }
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedCommand {
+  name: RemovedCommandName,
+  args: String,
+  text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptCommand {
+  Session(SessionCommand),
+  Removed(RemovedCommand),
 }
 
 #[derive(Debug, Default)]
@@ -225,6 +254,44 @@ pub fn classify_session_command(text: &str) -> Option<SessionCommand> {
   })
 }
 
+#[must_use]
+pub fn classify_removed_command(text: &str) -> Option<RemovedCommand> {
+  let (name, args) = eukhe_types::slash_commands::parse_slash_command(text)?;
+  let name = match name.as_str() {
+    "goal" => RemovedCommandName::Goal,
+    _ => return None,
+  };
+  Some(RemovedCommand {
+    name,
+    args,
+    text: text.to_owned(),
+  })
+}
+
+#[must_use]
+pub fn classify_prompt_command(text: &str) -> Option<PromptCommand> {
+  if let Some(command) = classify_removed_command(text) {
+    return Some(PromptCommand::Removed(command));
+  }
+  classify_session_command(text).map(PromptCommand::Session)
+}
+
+/// # Errors
+pub async fn execute_removed_command(
+  conversation: &Conversation,
+  command: &RemovedCommand,
+  cx: &Context,
+) -> Result<(), SessionCommandError> {
+  append_row(conversation, echo_row(command), cx).await?;
+  show_result(
+    conversation,
+    command,
+    command.name.pointer(&command.args),
+    cx,
+  )
+  .await
+}
+
 pub async fn execute_session_command(
   session: &EukheSession,
   conversation: &Conversation,
@@ -255,10 +322,6 @@ pub async fn execute_session_command(
     }
     SessionCommandName::Auto(name) => {
       execute_auto(session, conversation, command, name, &mut outcome, cx).await
-    }
-    SessionCommandName::Goal => {
-      let pointer = goal_pointer(&command.args);
-      show_result(conversation, command, pointer, cx).await
     }
     SessionCommandName::Accept => {
       execute_accept(session, conversation, command, &mut outcome, cx).await
@@ -340,20 +403,54 @@ struct Row {
   details: Value,
 }
 
-fn command_details(command: &SessionCommand) -> Value {
+trait CommandRowIdentity {
+  fn row_name(&self) -> &str;
+  fn row_args(&self) -> &str;
+  fn row_text(&self) -> &str;
+}
+
+impl CommandRowIdentity for SessionCommand {
+  fn row_name(&self) -> &str {
+    self.name.as_str()
+  }
+
+  fn row_args(&self) -> &str {
+    &self.args
+  }
+
+  fn row_text(&self) -> &str {
+    &self.text
+  }
+}
+
+impl CommandRowIdentity for RemovedCommand {
+  fn row_name(&self) -> &str {
+    self.name.as_str()
+  }
+
+  fn row_args(&self) -> &str {
+    &self.args
+  }
+
+  fn row_text(&self) -> &str {
+    &self.text
+  }
+}
+
+fn command_details(command: &impl CommandRowIdentity) -> Value {
   json!({
       "command": {
-          "name": command.name.as_str(),
-          "args": command.args,
-          "text": command.text,
+          "name": command.row_name(),
+          "args": command.row_args(),
+          "text": command.row_text(),
       }
   })
 }
 
-fn echo_row(command: &SessionCommand) -> Row {
+fn echo_row(command: &impl CommandRowIdentity) -> Row {
   Row {
     custom_type: SESSION_SLASH_COMMAND_CUSTOM_TYPE,
-    text: command.text.clone(),
+    text: command.row_text().to_owned(),
     display: true,
     details: command_details(command),
   }
@@ -365,7 +462,7 @@ enum Visibility {
   Hidden,
 }
 
-fn result_row(command: &SessionCommand, text: String, visibility: Visibility) -> Row {
+fn result_row(command: &impl CommandRowIdentity, text: String, visibility: Visibility) -> Row {
   let mut details = command_details(command);
   details["success"] = json!(true);
   details["severity"] = json!("info");
@@ -377,7 +474,7 @@ fn result_row(command: &SessionCommand, text: String, visibility: Visibility) ->
   }
 }
 
-fn failure_row(command: &SessionCommand, error: &str) -> Row {
+fn failure_row(command: &impl CommandRowIdentity, error: &str) -> Row {
   let mut details = command_details(command);
   details["success"] = json!(false);
   details["severity"] = json!("error");
@@ -392,7 +489,7 @@ fn failure_row(command: &SessionCommand, error: &str) -> Row {
 
 async fn show_result(
   conversation: &Conversation,
-  command: &SessionCommand,
+  command: &impl CommandRowIdentity,
   text: String,
   cx: &Context,
 ) -> Result<(), SessionCommandError> {

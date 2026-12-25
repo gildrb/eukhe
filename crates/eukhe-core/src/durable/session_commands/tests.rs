@@ -152,21 +152,27 @@ fn command(text: &str) -> SessionCommand {
   classify_session_command(text).expect("a session command")
 }
 
+fn command_details_for(text: &str) -> Value {
+  match classify_prompt_command(text) {
+    Some(PromptCommand::Session(command)) => command_details(&command),
+    Some(PromptCommand::Removed(command)) => command_details(&command),
+    None => panic!("a command: {text}"),
+  }
+}
+
 fn echo(text: &str) -> CustomEntryData {
-  let command = command(text);
   CustomEntryData {
     custom_type: SESSION_SLASH_COMMAND_CUSTOM_TYPE.to_owned(),
     content: Some(UserContent::Text(text.to_owned())),
     display: true,
-    details: Some(command_details(&command)),
+    details: Some(command_details_for(text)),
     input: false,
     origin: None,
   }
 }
 
 fn result(text: &str, content: &str, display: bool) -> CustomEntryData {
-  let command = command(text);
-  let mut details = command_details(&command);
+  let mut details = command_details_for(text);
   details["success"] = json!(true);
   details["severity"] = json!("info");
   CustomEntryData {
@@ -180,8 +186,7 @@ fn result(text: &str, content: &str, display: bool) -> CustomEntryData {
 }
 
 fn failure(text: &str, error: &str) -> CustomEntryData {
-  let command = command(text);
-  let mut details = command_details(&command);
+  let mut details = command_details_for(text);
   details["success"] = json!(false);
   details["severity"] = json!("error");
   details["error"] = json!(error);
@@ -211,14 +216,28 @@ fn classify_recognizes_only_session_commands() {
       text: "/compact focus on tests".to_owned(),
     })
   );
+  assert_eq!(classify_session_command("/goal"), None);
   assert_eq!(
-    classify_session_command("/goal"),
-    Some(SessionCommand {
-      name: SessionCommandName::Goal,
-      args: String::new(),
-      text: "/goal".to_owned(),
-    })
+    classify_removed_command("/goal --budget 5000 ship it").map(|command| (
+      command.name.as_str(),
+      command.args,
+      command.text,
+    )),
+    Some((
+      "goal",
+      "--budget 5000 ship it".to_owned(),
+      "/goal --budget 5000 ship it".to_owned(),
+    ))
   );
+  assert_eq!(classify_removed_command("/goals"), None);
+  assert!(matches!(
+    classify_prompt_command("/goal"),
+    Some(PromptCommand::Removed(_))
+  ));
+  assert!(matches!(
+    classify_prompt_command("/auto ship it"),
+    Some(PromptCommand::Session(_))
+  ));
   assert_eq!(
     classify_session_command("/refine --global tweak").map(|command| command.name),
     Some(SessionCommandName::Refine)
@@ -248,7 +267,6 @@ fn classify_recognizes_only_session_commands() {
     SessionCommandName::Refine,
     SessionCommandName::Rules,
     SessionCommandName::Auto(AutoName::Auto),
-    SessionCommandName::Goal,
     SessionCommandName::Accept,
     SessionCommandName::Remind,
     SessionCommandName::Force,
@@ -272,12 +290,11 @@ async fn goal_answers_only_its_pointer() {
     "/goal --budget nope ship it",
   ];
   for text in texts {
-    let outcome = fixture.run(text).await;
-    assert_eq!(
-      (failed(&outcome), outcome.autonomous),
-      (None, None),
-      "{text}"
-    );
+    let command = classify_removed_command(text).expect("a removed command");
+    assert_eq!(classify_session_command(text), None, "{text}");
+    execute_removed_command(&fixture.session.main(), &command, cx())
+      .await
+      .expect("the pointer is recorded");
   }
   fixture.idle().await;
   let expected: Vec<CustomEntryData> = texts
