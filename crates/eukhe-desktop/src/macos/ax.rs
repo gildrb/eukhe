@@ -391,7 +391,7 @@ fn identity(
       DESCRIPTION => description.hash(&mut hasher),
       URL => {
         let Ok(Some(Value::Url(url))) = read else {
-          None.hash(&mut hasher);
+          None::<&str>.hash(&mut hasher);
           continue;
         };
         Some(url.as_str()).hash(&mut hasher);
