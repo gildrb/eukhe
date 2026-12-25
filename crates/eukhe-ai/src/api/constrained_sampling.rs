@@ -300,6 +300,7 @@ pub enum GrammarInputClose {
 }
 
 impl GrammarToolInputJson {
+  /// # Errors
   pub fn append(
     self,
     input_property: &str,
