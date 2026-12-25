@@ -1214,7 +1214,7 @@ impl CodemodeCall {
     }
   }
 
-  #[allow(clippy::too_many_lines)] // One ordered idle-acknowledge transition table across every phase.
+  #[allow(clippy::too_many_lines)]
   fn on_idle(self, seq: u64, issued: u64) -> Self {
     match self.phase.terminal() {
       Terminal::Ended | Terminal::Failed => return self,
