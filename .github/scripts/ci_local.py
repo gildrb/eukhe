@@ -101,14 +101,14 @@ def output(*args: str) -> str:
   return result.stdout.rstrip("\n")
 
 
-def make(target: str) -> None:
-  run("make", "--no-print-directory", target)
+def make(target: str, env: dict[str, str] | None = None) -> None:
+  run("make", "--no-print-directory", target, env=env)
 
 
-def gate(name: str, step, *args) -> None:
+def gate(name: str, step, *args, **kwargs) -> None:
   print(f"==> ci-{MODE}: {name}")
   try:
-    step(*args)
+    step(*args, **kwargs)
   except FileNotFoundError as missing:
     print(f"{missing.filename}: command not found", file=sys.stderr)
     code = 127
@@ -614,7 +614,10 @@ def side_lane() -> None:
     [
       ("secrets, deny", secrets_and_deny),
       ("laws", lambda: gate("laws", laws)),
-      ("runtime-test", lambda: gate("runtime-test", make, "runtime-test")),
+      (
+        "runtime-test",
+        lambda: gate("runtime-test", make, "runtime-test", env=clean_env()),
+      ),
       ("nix-test, nix-vendor", nix_gates),
       ("embedded js, dashboard-ui", ui_gates),
     ]
